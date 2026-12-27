@@ -51,7 +51,7 @@ A warm runner is a sandbox that is ready before work arrives. The first request 
 - For a GitHub job profile, SandRun keeps the warm count for each connected GitHub organization. With two organizations and a warm count of 2, you get up to 4 warm runners.
 - When a warm runner reaches a time limit, OwnSand deletes it and SandRun creates a new one. If a warm runner takes a job shortly before its maximum TTL, the job does not get more time. Use a long maximum TTL for profiles with warm runners.
 
-If a warm runner cannot start, SandRun waits and tries again. When OwnSand rejects the sandbox three times in a row, for example because the template does not exist, SandRun stops trying. Correct the profile and save it again.
+If a warm runner cannot start, SandRun waits and tries again. The wait grows with repeated failures, up to 10 minutes. For example, when no device is eligible for the profile, warm runners start again after an eligible device appears. SandRun stops trying only after OwnSand rejects the sandbox three times in a row for an invalid request, something not found or missing permission, for example a template that does not exist. In that case, correct the profile and save it again.
 
 ## Examples
 

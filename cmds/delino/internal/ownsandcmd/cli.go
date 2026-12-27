@@ -57,7 +57,7 @@ const (
 )
 
 // parseFormat accepts only "text" and "json". An explicitly empty value is
-// unsupported: an omitted --output keeps the "text" default that newApp sets
+// unsupported: an omitted --output keeps the "text" default that run sets
 // before parsing, so "" can only come from a supplied empty value.
 func parseFormat(s string) (Format, error) {
 	switch s {
@@ -310,10 +310,23 @@ func (a *app) registerGlobals(fs *flag.FlagSet) {
 	fs.StringVar(&a.g.transport, "transport", a.g.transport, "data path transport: auto, peer-to-peer or relay (env "+EnvTransport+")")
 }
 
+// unsetGlobals returns the global settings of an invocation that passes no
+// global flag.
+func unsetGlobals() globals {
+	return globals{format: formatFlag{value: "text"}}
+}
+
 func (a *app) newFlags(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	a.registerGlobals(fs)
+	// The registration takes the current values as defaults, and the flags
+	// before the command already set them. The help must show the default of
+	// an omitted flag, so copy the defaults of an unset registration. DefValue
+	// changes only the help text, not the values.
+	unset := flag.NewFlagSet(name, flag.ContinueOnError)
+	(&app{g: unsetGlobals()}).registerGlobals(unset)
+	unset.VisitAll(func(f *flag.Flag) { fs.Lookup(f.Name).DefValue = f.DefValue })
 	return fs
 }
 
@@ -606,7 +619,7 @@ const rootFlagSetName = "ownsand"
 
 func (a *app) run(ctx context.Context, args []string) error {
 	a.ctx = ctx
-	a.g.format.value = "text"
+	a.g = unsetGlobals()
 	root := a.newFlags(rootFlagSetName)
 	rest, terminated, err := a.parseUntil(root, args, 1)
 	if err != nil {
@@ -800,6 +813,13 @@ func (a *app) sdk() (*ownsand.Client, error) {
 	} else {
 		src, err := a.tokenSource()
 		if err != nil {
+			// A rejected API origin is a usage error with or without a
+			// sign-in, so report it before the missing credential.
+			if errors.Is(err, signin.ErrNotSignedIn) {
+				if oerr := checkOrigin(opts); oerr != nil {
+					return nil, oerr
+				}
+			}
 			return nil, err
 		}
 		opts.TokenSource = markTokenSourceCancellation(src)
@@ -807,14 +827,33 @@ func (a *app) sdk() (*ownsand.Client, error) {
 	}
 	c, err := ownsand.New(opts)
 	if err != nil {
-		// An API origin that the user supplied with --api-url or
-		// OWNSAND_API_URL and that the SDK rejects is a usage error. Other
-		// construction errors keep the operational exit status.
-		if errors.Is(err, ownsand.ErrInvalidBaseURL) {
-			return nil, usageErr("%v", err)
-		}
-		return nil, err
+		return nil, originError(err)
 	}
 	a.client = c
 	return c, nil
+}
+
+// originError classifies a client construction error. An API origin that the
+// user supplied with --api-url or OWNSAND_API_URL and that the SDK rejects is
+// a usage error. Other construction errors keep the operational exit status.
+func originError(err error) error {
+	if errors.Is(err, ownsand.ErrInvalidBaseURL) {
+		return usageErr("%v", err)
+	}
+	return err
+}
+
+// checkOrigin returns the usage error of an API origin that the SDK rejects,
+// and nil otherwise. It sends no request.
+//
+// Workaround: the SDK validates the origin only when it builds a client, which
+// needs a credential. A caller without one therefore builds a client with a
+// placeholder key and discards it. Remove this when the SDK can validate an
+// origin without a credential.
+func checkOrigin(opts ownsand.Options) error {
+	opts.APIKey = "origin-check"
+	if _, err := ownsand.New(opts); errors.Is(err, ownsand.ErrInvalidBaseURL) {
+		return originError(err)
+	}
+	return nil
 }

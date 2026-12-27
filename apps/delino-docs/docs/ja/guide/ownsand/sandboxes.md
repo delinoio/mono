@@ -91,6 +91,7 @@ OwnSand はこれらのデバイスの中から、負荷が最も低いものを
 | **組織の削除**              | `organization-deleted` | 組織が削除されました                                                     |
 | **作成失敗**                | `create-failed`        | デバイスがサンドボックスを起動できませんでした                           |
 | **デバイス上での消失**      | `lost-on-device`       | エージェントまたはコンピューターが再起動したか、仮想マシンが停止しました |
+| **復元に失敗**              | `restore-failed`       | 再開時に、保存されたメモリ状態を復元できませんでした                     |
 
 `sandbox list` には、表に示した短い名前が表示されます。`sandbox get` と JSON 出力には、`SANDBOX_END_REASON_IDLE_TTL_EXPIRED` などの完全な名前が表示されます。
 

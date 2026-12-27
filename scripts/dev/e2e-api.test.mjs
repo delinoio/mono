@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import test from "node:test";
 import { appId, consoles, startIssuer } from "./e2e-api/issuer.ts";
 import { Processes, reservePort } from "./e2e-api/process.ts";
+import { runSuites } from "./e2e-api/suites.ts";
 
 for (const app of consoles) {
   test(`${app} provisions separate users with console-specific sessions`, async (context) => {
@@ -80,4 +81,28 @@ test("a service failure interrupts the runner and fixtures receive EOF", async (
   await processes.resources.disposeAsync();
   assert.equal(fixture.child.exitCode, 0);
   assert.equal(runner.child.signalCode, "SIGTERM");
+});
+
+test("API suites start together and report all failures after cleanup", async () => {
+  const gate = Promise.withResolvers();
+  const started = [];
+  let cleaned = false;
+  const run = runSuites(consoles, async (app) => {
+    started.push(app);
+    if (app === consoles[0]) throw new Error("first failure");
+    await gate.promise;
+    cleaned = true;
+    if (app === consoles[1]) throw new Error("second failure");
+  });
+  assert.deepEqual(started, consoles);
+  gate.resolve();
+  await assert.rejects(run, (error) => {
+    assert.ok(cleaned);
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(
+      error.errors.map((failure) => failure.cause.message),
+      ["first failure", "second failure"],
+    );
+    return true;
+  });
 });

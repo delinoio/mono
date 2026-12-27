@@ -10,6 +10,12 @@ import {
 import { Console } from "./console";
 import { rememberSession, type Values } from "./operations";
 
+const day = 86_400_000;
+
+/** A retirement time relative to the test clock. */
+const inDays = (days: number) =>
+  new Date(Date.now() + days * day).toISOString();
+
 afterEach(() => {
   cleanup();
   window.history.replaceState(null, "", window.location.href.split("#")[0]);
@@ -21,13 +27,15 @@ interface Held {
   input: Values;
   /** Answers the request with the rows of the named models, or fails it. */
   release: (models: string[] | Error) => Promise<void>;
+  /** Answers the request with these rows. */
+  releaseRows: (rows: Values[] | Error) => Promise<void>;
 }
 
 /**
  * Signs in as an owner on the retirements tab. Each `model.retirements` request
  * stays pending until the test releases it.
  */
-function openRetirements() {
+function openRetirements(overrides: Values = {}) {
   const requests: Held[] = [];
   const results: Values = {
     "identity.list": {
@@ -46,6 +54,7 @@ function openRetirements() {
       { Provider: "alpha", ID: "alpha-model" },
       { Provider: "beta", ID: "beta-model" },
     ],
+    ...overrides,
   };
   rs.spyOn(globalThis, "fetch").mockImplementation((_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
@@ -55,26 +64,27 @@ function openRetirements() {
       return Promise.resolve(reply(results[action] ?? []));
     }
     return new Promise<Response>((resolve) => {
+      const releaseRows = (rows: Values[] | Error) =>
+        act(async () => {
+          resolve(
+            rows instanceof Error
+              ? Response.json({ code: "internal" }, { status: 500 })
+              : reply(rows),
+          );
+          // Lets the console read the response body and render it.
+          await new Promise((done) => setTimeout(done, 0));
+        });
       requests.push({
         input: JSON.parse(inputJson) as Values,
         release: (models) =>
-          act(async () => {
-            resolve(
-              models instanceof Error
-                ? Response.json({ code: "internal" }, { status: 500 })
-                : reply(
-                    models.map((ID) => ({
-                      Model: {
-                        Provider: "alpha",
-                        ID,
-                        RetiresAt: "2027-01-01T00:00:00Z",
-                      },
-                    })),
-                  ),
-            );
-            // Lets the console read the response body and render it.
-            await new Promise((done) => setTimeout(done, 0));
-          }),
+          releaseRows(
+            models instanceof Error
+              ? models
+              : models.map((ID) => ({
+                  Model: { Provider: "alpha", ID, RetiresAt: inDays(6) },
+                })),
+          ),
+        releaseRows,
       });
     });
   });
@@ -229,13 +239,29 @@ test("each visit reads the list for the current provider filter", async () => {
     ),
   ).toBeTruthy();
 
-  reopenWithProvider("all");
+  reopenWithProvider("");
   const all = await request(requests, 2);
   expect(all.input).toEqual({ Days: 30 });
   await all.release(["all-model", "other-model"]);
   expect(scope("alpha")).toBeNull();
   expect(row("all-model")).toBeTruthy();
   expect(row("other-model")).toBeTruthy();
+});
+
+test("a provider named all limits the list", async () => {
+  const requests = openRetirements({
+    "model.list": [
+      { Provider: "all", ID: "all-model" },
+      { Provider: "beta", ID: "beta-model" },
+    ],
+  });
+  await (await request(requests, 0)).release([]);
+
+  reopenWithProvider("all");
+  const scoped = await request(requests, 1);
+  expect(scoped.input).toEqual({ Days: 30, Provider: "all" });
+  await scoped.release([]);
+  expect(scope("all")).toBeTruthy();
 });
 
 test("each window of a filtered list keeps the provider", async () => {
@@ -277,4 +303,115 @@ test("a failed reload keeps no rows of the previous provider", async () => {
   expect(screen.getByRole("alert")).toBeTruthy();
   expect(row("all-model")).toBeNull();
   expect(empty()).toBeNull();
+});
+
+test("a past retirement is neither counted nor listed", async () => {
+  const models = [
+    { Provider: "alpha", ID: "past-model", RetiresAt: inDays(-723) },
+    { Provider: "alpha", ID: "soon-model", RetiresAt: inDays(6) },
+    { Provider: "alpha", ID: "later-model", RetiresAt: inDays(60) },
+  ];
+  const requests = openRetirements({ "model.list": models });
+  // `model.retirements` returns past retirements of the window too.
+  await (
+    await request(requests, 0)
+  ).releaseRows(models.slice(0, 2).map((Model) => ({ Model })));
+
+  await expect.poll(() => row("soon-model")).toBeTruthy();
+  expect(row("past-model")).toBeNull();
+  expect(
+    screen.getByRole("tab", { name: /^Upcoming retirements/ }).textContent,
+  ).toBe("Upcoming retirements1");
+
+  openTab(/^Catalog/);
+  expect(
+    screen.getByText("1 model is scheduled to retire within 30 days."),
+  ).toBeTruthy();
+});
+
+test("a page refresh reads the open list again", async () => {
+  const models = [
+    { Provider: "alpha", ID: "first-model", RetiresAt: inDays(6) },
+  ];
+  const requests = openRetirements({ "model.list": models });
+  await (await request(requests, 0)).release(["first-model"]);
+  fireEvent.click(pill("90 days"));
+  await (await request(requests, 1)).release(["first-model"]);
+
+  models.push({ Provider: "alpha", ID: "added-model", RetiresAt: inDays(6) });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+  const refreshed = await request(requests, 2);
+  expect(refreshed.input).toEqual({ Days: 90 });
+  await refreshed.release(["first-model", "added-model"]);
+  expect(row("added-model")).toBeTruthy();
+  expect(
+    screen.getByRole("tab", { name: /^Upcoming retirements/ }).textContent,
+  ).toBe("Upcoming retirements2");
+});
+
+/** Opens **Edit** for a catalog model and returns the retirement input. */
+async function editModel(id: string) {
+  const edit = await screen.findByRole("button", {
+    name: new RegExp(`^Edit ${id} from `),
+  });
+  fireEvent.click(edit);
+  return screen.getByLabelText<HTMLInputElement>(/^Retirement/);
+}
+
+test("the model editor keeps or clears the saved retirement", async () => {
+  // A time with seconds, which the input does not show.
+  const scheduled = {
+    Provider: "alpha",
+    ID: "scheduled-model",
+    Context: 10_000,
+    RetiresAt: new Date(2030, 0, 2, 15, 26, 30).toISOString(),
+  };
+  const requests = openRetirements({
+    "model.list": [
+      scheduled,
+      {
+        Provider: "alpha",
+        ID: "open-model",
+        RetiresAt: "0001-01-01T00:00:00Z",
+      },
+    ],
+  });
+  await (await request(requests, 0)).release([]);
+  openTab(/^Catalog/);
+  const fetched = rs.mocked(globalThis.fetch);
+  const saved = () =>
+    fetched.mock.calls
+      .map(([, options]) => JSON.parse(String(options?.body)))
+      .filter(({ action }) => action === "model.set")
+      .map(({ inputJson }) => JSON.parse(inputJson));
+  const save = () =>
+    fireEvent.submit(screen.getByLabelText(/^Retirement/).closest("form")!);
+
+  expect((await editModel("open-model")).value).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+  expect((await editModel("scheduled-model")).value).toBe("2030-01-02T15:26");
+  fireEvent.change(screen.getByLabelText(/^Context limit/), {
+    target: { value: "10001" },
+  });
+  save();
+  await expect.poll(() => saved().length).toBe(1);
+  expect(saved()[0]).toEqual({
+    Provider: "alpha",
+    ID: "scheduled-model",
+    Context: 10_001,
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.change(await editModel("scheduled-model"), {
+    target: { value: "" },
+  });
+  save();
+  await expect.poll(() => saved().length).toBe(2);
+  expect(saved()[1]).toEqual({
+    Provider: "alpha",
+    ID: "scheduled-model",
+    Clear: ["RetiresAt"],
+  });
 });

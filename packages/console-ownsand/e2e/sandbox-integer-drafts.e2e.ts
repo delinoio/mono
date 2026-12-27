@@ -162,3 +162,50 @@ describe("sandbox create TTL integer drafts", () => {
     }
   }
 });
+
+describe("sandbox create corrected values", () => {
+  testCreateForm(
+    "clears the message and the invalid state after a correction and blur",
+    async ({ browser, screen, attempts }) => {
+      const dialog = screen.getByRole("dialog", "Create a sandbox");
+      const vcpus = dialog.getByLabel("vCPUs");
+      const error = dialog.getByText("Enter at least 1 vCPU.");
+
+      await vcpus.fill("0");
+      await dialog.getByRole("button", "Create").tap();
+      await expect(error).toBeVisible();
+      await expect(vcpus).toHaveAttribute("aria-invalid", "true");
+
+      await vcpus.fill("2");
+      await browser.keyboard.press("Tab");
+      await expect(error).not.toBeVisible();
+      await expect(vcpus).not.toHaveAttribute("aria-invalid", "true");
+      expect(await attempts(), "CreateSandbox attempts").toBe(0);
+    },
+  );
+});
+
+describe("sandbox create invalid submit focus", () => {
+  for (const height of [568, 1000]) {
+    testCreateForm(
+      `focuses the first invalid field at 320x${height}`,
+      async ({ browser, screen, attempts }) => {
+        await browser.setViewport({ width: 320, height });
+        const dialog = screen.getByRole("dialog", "Create a sandbox");
+        const vcpus = dialog.getByLabel("vCPUs");
+        const create = dialog.getByRole("button", "Create");
+
+        await vcpus.fill("0");
+        await create.scrollIntoView();
+        await create.tap();
+        await expect(vcpus).toBeFocused();
+        // The label above the field and the message below it are visible too.
+        await expect(dialog.getByText("vCPUs")).toBeInViewport();
+        await expect(
+          dialog.getByText("Enter at least 1 vCPU."),
+        ).toBeInViewport();
+        expect(await attempts(), "CreateSandbox attempts").toBe(0);
+      },
+    );
+  }
+});

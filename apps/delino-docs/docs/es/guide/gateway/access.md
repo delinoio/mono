@@ -51,7 +51,7 @@ Para trabajar en otro espacio de trabajo, selecciónelo en la lista **Espacio de
    ```
 
 2. El resultado contiene un token de invitación que empieza por `dgi_`. La puerta de enlace no envía ningún correo electrónico. Entregue el token a la persona por un canal privado.
-3. En un plazo de 24 horas, la persona debe abrir la consola, seleccionar **Aceptar un token de invitación** e introducir el token y una contraseña de al menos 12 caracteres.
+3. En un plazo de 24 horas, la persona debe abrir la consola, seleccionar **Aceptar un token de invitación** e introducir el token y una contraseña de entre 12 y 1024 bytes.
 
 Las invitaciones solo funcionan con direcciones de correo electrónico que no tengan una cuenta asociada. Si la persona ya tiene una cuenta, asígnele un rol en su lugar.
 

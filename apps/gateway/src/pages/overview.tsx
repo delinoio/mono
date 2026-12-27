@@ -31,6 +31,16 @@ interface ReadinessSummary {
   statuses?: Values[];
 }
 
+interface Readiness {
+  workspace?: string;
+  // The last successful result of each check in this workspace.
+  summary: ReadinessSummary;
+  // The checks whose latest request failed.
+  failed: (keyof ReadinessSummary)[];
+}
+
+const noReadiness: Readiness = { summary: {}, failed: [] };
+
 // The `status.get` health values that the summary counts by name.
 enum ServiceHealth {
   Healthy = "healthy",
@@ -39,12 +49,28 @@ enum ServiceHealth {
   Unknown = "unknown",
 }
 
-const setupSteps: { page: Page; fallbackHint: MessageKey }[] = [
-  { page: "Providers", fallbackHint: "overview.hintProviders" },
-  { page: "Provider keys", fallbackHint: "overview.hintProviderKeys" },
-  { page: "Aliases", fallbackHint: "overview.hintAliases" },
+const setupSteps: {
+  page: Page;
+  fallbackHint: MessageKey;
+  check?: keyof ReadinessSummary;
+}[] = [
+  {
+    page: "Providers",
+    fallbackHint: "overview.hintProviders",
+    check: "providers",
+  },
+  {
+    page: "Provider keys",
+    fallbackHint: "overview.hintProviderKeys",
+    check: "credentials",
+  },
+  { page: "Aliases", fallbackHint: "overview.hintAliases", check: "aliases" },
   { page: "Policies", fallbackHint: "overview.hintPolicies" },
-  { page: "Virtual keys", fallbackHint: "overview.hintVirtualKeys" },
+  {
+    page: "Virtual keys",
+    fallbackHint: "overview.hintVirtualKeys",
+    check: "keys",
+  },
   { page: "Requests", fallbackHint: "overview.hintRequests" },
 ];
 
@@ -55,7 +81,10 @@ export function OverviewPage({
   navigate,
 }: PageContext) {
   const { state: copyState, copy } = useCopyState();
-  const [summary, setSummary] = useState<ReadinessSummary>({});
+  const [readiness, setReadiness] = useState(noReadiness);
+  // Never show the results of one workspace in another one.
+  const { summary, failed } =
+    readiness.workspace === session.Workspace ? readiness : noReadiness;
   const usage = asRecord(data);
   const endpoint = (getHost()?.origin ?? location.origin) + "/v1";
   const showHealth = pageDefinition("Health") !== undefined;
@@ -78,19 +107,49 @@ export function OverviewPage({
         queries.map(([, action]) => execute(session, action, {}, signal)),
       );
       if (signal.aborted) return;
-      const next: ReadinessSummary = {};
-      results.forEach((res, idx) => {
-        if (res.status === "fulfilled" && Array.isArray(res.value.data)) {
-          next[queries[idx][0]] = asArray(res.value.data);
-        }
+      setReadiness((previous) => {
+        // A failed request says nothing about the setup, so it keeps the
+        // earlier result of the same workspace.
+        const next: ReadinessSummary =
+          previous.workspace === session.Workspace
+            ? { ...previous.summary }
+            : {};
+        const failed: (keyof ReadinessSummary)[] = [];
+        results.forEach((res, idx) => {
+          const check = queries[idx][0];
+          if (res.status === "rejected") failed.push(check);
+          else
+            next[check] = Array.isArray(res.value.data)
+              ? asArray(res.value.data)
+              : undefined;
+        });
+        return { workspace: session.Workspace, summary: next, failed };
       });
-      setSummary(next);
     }
     void loadReadiness();
     return () => controller.abort();
   }, [session, permissions]);
 
-  function stepStatus({ page, fallbackHint }: (typeof setupSteps)[number]): {
+  function stepStatus(step: (typeof setupSteps)[number]): {
+    done: boolean;
+    unknown?: boolean;
+    hint: string;
+  } {
+    const { check } = step;
+    const info = lastKnownStatus(step);
+    if (!check || !failed.includes(check)) return info;
+    if (!summary[check])
+      return { done: false, unknown: true, hint: t("overview.statusUnknown") };
+    return {
+      ...info,
+      hint: t("overview.notRefreshed", { status: info.hint }),
+    };
+  }
+
+  function lastKnownStatus({
+    page,
+    fallbackHint,
+  }: (typeof setupSteps)[number]): {
     done: boolean;
     hint: string;
   } {
@@ -178,6 +237,11 @@ export function OverviewPage({
     .filter((step) => pageDefinition(step.page))
     .map((step) => ({ step, info: stepStatus(step) }));
   const readyCount = stepStatuses.filter((item) => item.info.done).length;
+  const unknownSteps = stepStatuses.filter((item) => item.info.unknown).length;
+  const setupFailed = stepStatuses.some(
+    ({ step }) => step.check && failed.includes(step.check),
+  );
+  const healthFailed = failed.includes("statuses");
 
   return (
     <>
@@ -247,11 +311,31 @@ export function OverviewPage({
               </p>
             </div>
             <Badge
-              tone={readyCount > 0 ? BadgeTone.Success : BadgeTone.Neutral}
+              tone={
+                setupFailed
+                  ? BadgeTone.Warning
+                  : readyCount > 0
+                    ? BadgeTone.Success
+                    : BadgeTone.Neutral
+              }
             >
-              {t("overview.ready", { readyCount, count: stepStatuses.length })}
+              {[
+                t("overview.ready", {
+                  readyCount,
+                  count: stepStatuses.length,
+                }),
+                unknownSteps > 0 &&
+                  t("overview.unknownCount", { count: unknownSteps }),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </Badge>
           </div>
+          {setupFailed && (
+            <p className="notice" role="alert">
+              {t("overview.setupChecksFailed")}
+            </p>
+          )}
           <ol className="setup-grid">
             {stepStatuses.map(({ step, info }, index) => (
               <li key={step.page}>
@@ -269,7 +353,7 @@ export function OverviewPage({
                       }
                       aria-hidden="true"
                     >
-                      {info.done ? "✓" : index + 1}
+                      {info.done ? "✓" : info.unknown ? "?" : index + 1}
                     </span>
                     <span className="setup-tile-copy">
                       <span className="setup-tile-title">
@@ -329,8 +413,21 @@ export function OverviewPage({
                   {t("overview.viewHealth")}
                 </button>
               </div>
+              {healthFailed && (
+                <p className="notice" role="alert">
+                  {t(
+                    summary.statuses
+                      ? "overview.healthNotRefreshed"
+                      : "overview.healthLoadFailed",
+                  )}
+                </p>
+              )}
               <div className="health-summary-row">
-                {statuses.length === 0 ? (
+                {healthFailed && !summary.statuses ? (
+                  <Badge tone={BadgeTone.Neutral}>
+                    {t("overview.healthUnknown")}
+                  </Badge>
+                ) : statuses.length === 0 ? (
                   <Badge tone={BadgeTone.Neutral}>
                     {t("overview.noProbeDataYet")}
                   </Badge>
@@ -353,7 +450,11 @@ export function OverviewPage({
                     {unconfirmedSummary}
                   </Badge>
                 ) : (
-                  <Badge tone={BadgeTone.Success} dot>
+                  // An earlier result does not confirm the current health.
+                  <Badge
+                    tone={healthFailed ? BadgeTone.Neutral : BadgeTone.Success}
+                    dot
+                  >
                     {plural("overview.allModelsHealthy", statuses.length)}
                   </Badge>
                 )}
@@ -364,9 +465,11 @@ export function OverviewPage({
                     })}
                   </span>
                 ) : (
-                  <span className="caption">
-                    {t("overview.sendTrafficOrConfigureMonitoring")}
-                  </span>
+                  !healthFailed && (
+                    <span className="caption">
+                      {t("overview.sendTrafficOrConfigureMonitoring")}
+                    </span>
+                  )
                 )}
               </div>
             </article>

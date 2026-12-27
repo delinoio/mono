@@ -138,7 +138,7 @@ Delino のホスト環境では、Delino Console でチームとメンバーを�
 
 ## スクリプトでの出力 {#scripts}
 
-- `--output json` を指定すると、CLI は 1 つの JSON オブジェクトを出力します。フィールド名は `sandbox_id` のような形式、状態は `SANDBOX_STATE_RUNNING` のような形式で、`memory_mib` などの大きな整数は文字列として出力されます。
+- `--output json` を指定すると、CLI は 1 つの JSON オブジェクトを出力します。ただし `sandbox exec` は例外で、イベントごとに [JSON オブジェクトを 1 行に 1 つ出力し](/ja/guide/ownsand/commands-and-files#run-a-command)、最後の行が結果（`exited`、`failed`、`sandbox_ended`、`data_path_error` のいずれか）になります。フィールド名は `sandbox_id` のような形式、状態は `SANDBOX_STATE_RUNNING` のような形式で、`memory_mib` などの大きな整数は文字列として出力されます。
 - 一覧の項目数は最大 50 件ですが、`--page-size` を指定すると最大 200 件まで取得できます。続きがある場合、JSON には `next_page_token` フィールドが含まれます。テキスト形式では、CLI に `More results: pass --page-token <token>` と表示されます。この値を `--page-token` に指定してください。
 - 結果は標準出力に、メッセージとエラーは標準エラー出力に送られます。
 

@@ -5,6 +5,7 @@ import {
   asArray,
   asRecord,
   BadgeTone,
+  dateTimeInputValue,
   formatCompactTokens,
   formatDateShort,
   formatDateTime,
@@ -443,7 +444,10 @@ export function ProvidersPage({
                 })}
               </div>
             ) : (
-              !presetBusy && (
+              // Only a successful search can report that no presets match.
+              presets &&
+              !presetBusy &&
+              !presetError && (
                 <p className="caption">
                   {t("providers.noMatchingProviderPresetsFound")}
                 </p>
@@ -505,6 +509,10 @@ function keyState(row: Values, now: number): KeyState {
     : KeyState.Active;
 }
 
+// The value of the **All providers** option of a provider filter. No provider
+// name is empty, but a provider can have any other name, also "all".
+const ALL_PROVIDERS = "";
+
 export function ProviderKeysPage({
   directory,
   permissions,
@@ -512,7 +520,7 @@ export function ProviderKeysPage({
   open,
 }: PageContext) {
   const [filter, setFilter] = useState("");
-  const [providerFilter, setProviderFilter] = useState("all");
+  const [providerFilter, setProviderFilter] = useState(ALL_PROVIDERS);
   const rows = asArray<Values>(data);
   const canManageKeys = canOperate("credential.set", permissions);
 
@@ -522,8 +530,8 @@ export function ProviderKeysPage({
   // A revoke can remove the last key of the selected provider. Without its
   // option, the select would show "All providers" while the table stays
   // filtered, so the filter goes away with the option.
-  if (providerFilter !== "all" && !providers.includes(providerFilter))
-    setProviderFilter("all");
+  if (providerFilter !== ALL_PROVIDERS && !providers.includes(providerFilter))
+    setProviderFilter(ALL_PROVIDERS);
   const quotaGroups = new Set(
     rows.map((r) => String(r.QuotaGroup ?? "")).filter(Boolean),
   );
@@ -537,7 +545,7 @@ export function ProviderKeysPage({
   const query = filter.trim().toLowerCase();
   const matches = rows.filter((row) => {
     if (
-      providerFilter !== "all" &&
+      providerFilter !== ALL_PROVIDERS &&
       String(row.Provider ?? "") !== providerFilter
     )
       return false;
@@ -636,7 +644,9 @@ export function ProviderKeysPage({
                   value={providerFilter}
                   onChange={(e) => setProviderFilter(e.target.value)}
                 >
-                  <option value="all">{t("common.allProviders")}</option>
+                  <option value={ALL_PROVIDERS}>
+                    {t("common.allProviders")}
+                  </option>
                   {providers.map((p) => (
                     <option key={p} value={p}>
                       {p}
@@ -881,7 +891,7 @@ export function ModelsPage({
   refresh,
 }: PageContext) {
   const [filter, setFilter] = useState("");
-  const [providerFilter, setProviderFilter] = useState("all");
+  const [providerFilter, setProviderFilter] = useState(ALL_PROVIDERS);
   const [selected, setSelected] = useState<string[]>([]);
   const [comparing, setComparing] = useState(false);
   const [compareError, setCompareError] = useState("");
@@ -910,12 +920,19 @@ export function ModelsPage({
     new Set(rows.map((r) => String(r.Provider ?? "")).filter(Boolean)),
   ).sort();
 
-  const soonThreshold = Date.now() + 30 * 86_400_000;
+  // The catalog and `model.retirements` also return retirements that already
+  // happened, so count and list only the later ones.
+  const now = Date.now();
+  const soonThreshold = now + 30 * 86_400_000;
+  const retirementTime = (value: unknown) =>
+    isZeroTime(value) ? Number.NaN : new Date(String(value)).getTime();
   const retiringSoon = rows.filter((r) => {
-    if (isZeroTime(r.RetiresAt)) return false;
-    const t = new Date(String(r.RetiresAt)).getTime();
-    return Number.isFinite(t) && t <= soonThreshold;
+    const t = retirementTime(r.RetiresAt);
+    return t > now && t <= soonThreshold;
   });
+  const upcomingRetirements = retirements?.filter(
+    (item) => retirementTime(asRecord(item.Model ?? item).RetiresAt) > now,
+  );
 
   function keyOf(row: Values) {
     return `${String(row.Provider ?? "")}\0${String(row.ID ?? "")}`;
@@ -956,7 +973,7 @@ export function ModelsPage({
       const input: Values = {
         Days: Number.isSafeInteger(n) && n >= 0 ? n : 30,
       };
-      if (providerFilter !== "all") input.Provider = providerFilter;
+      if (providerFilter !== ALL_PROVIDERS) input.Provider = providerFilter;
       const res = await execute(session, "model.retirements", input);
       if (request !== retireRequest.current) return;
       setRetirements(asArray<Values>(res.data));
@@ -1001,9 +1018,10 @@ export function ModelsPage({
 
   useEffect(() => {
     // Each visit reads the list again, because the provider filter that
-    // scopes it changes on another tab.
+    // scopes it changes on another tab. A workspace refresh reads it again
+    // too, so that it agrees with the count from the new page data.
     if (tab === "retirements") void loadRetirements(days);
-  }, [tab]);
+  }, [tab, data]);
 
   // A workspace refresh can add providers while this page stays open.
   const providerSet = providers.join("\0");
@@ -1018,7 +1036,7 @@ export function ModelsPage({
   const query = filter.trim().toLowerCase();
   const matches = rows.filter((row) => {
     if (
-      providerFilter !== "all" &&
+      providerFilter !== ALL_PROVIDERS &&
       String(row.Provider ?? "") !== providerFilter
     )
       return false;
@@ -1135,7 +1153,9 @@ export function ModelsPage({
                       value={providerFilter}
                       onChange={(e) => setProviderFilter(e.target.value)}
                     >
-                      <option value="all">{t("common.allProviders")}</option>
+                      <option value={ALL_PROVIDERS}>
+                        {t("common.allProviders")}
+                      </option>
                       {providers.map((p) => (
                         <option key={p} value={p}>
                           {p}
@@ -1223,6 +1243,7 @@ export function ModelsPage({
                                 type="checkbox"
                                 aria-label={t("models.selectForComparison", {
                                   id,
+                                  provider,
                                 })}
                                 checked={checked}
                                 onChange={() => toggleSelect(k)}
@@ -1277,6 +1298,10 @@ export function ModelsPage({
                                   <button
                                     type="button"
                                     className="link"
+                                    aria-label={t("models.edit", {
+                                      id,
+                                      provider,
+                                    })}
                                     onClick={() =>
                                       open({
                                         action: "model.set",
@@ -1294,6 +1319,9 @@ export function ModelsPage({
                                               ? String(row.Context)
                                               : "",
                                           "Features?": features.join(", "),
+                                          "RetiresAt?": dateTimeInputValue(
+                                            row.RetiresAt,
+                                          ),
                                           "Replacement?": String(
                                             row.Replacement ?? "",
                                           ),
@@ -1307,7 +1335,10 @@ export function ModelsPage({
                                 <button
                                   type="button"
                                   className="link"
-                                  aria-label={t("models.inspect", { id })}
+                                  aria-label={t("models.inspect", {
+                                    id,
+                                    provider,
+                                  })}
                                   onClick={() => open({ row, page: "Models" })}
                                 >
                                   {t("common.inspect")}
@@ -1333,7 +1364,7 @@ export function ModelsPage({
                 <p className="card-subtitle">
                   {t("models.checkScheduledModelRetirementsAnd")}
                 </p>
-                {providerFilter !== "all" && (
+                {providerFilter !== ALL_PROVIDERS && (
                   <p className="caption">
                     {t("models.showingOnlyProvider", {
                       provider: providerFilter,
@@ -1373,9 +1404,9 @@ export function ModelsPage({
               <p className="caption" role="status">
                 {t("models.checkingRetirements")}
               </p>
-            ) : retirements && retirements.length > 0 ? (
+            ) : upcomingRetirements && upcomingRetirements.length > 0 ? (
               <div className="inset-list">
-                {retirements.map((item, idx) => {
+                {upcomingRetirements.map((item, idx) => {
                   const model = asRecord(item.Model ?? item);
                   const aliases = asArray<string>(item.Aliases);
                   return (
@@ -1412,12 +1443,12 @@ export function ModelsPage({
                   );
                 })}
               </div>
-            ) : retirements && !retireError ? (
+            ) : upcomingRetirements && !retireError ? (
               // Only a successful reply can report that nothing retires.
               <EmptyState
                 title={t("models.noRetirementsInThisWindow")}
                 description={
-                  providerFilter === "all"
+                  providerFilter === ALL_PROVIDERS
                     ? t("models.noConfiguredModelsAreScheduled", { days })
                     : t("models.noProviderModelsAreScheduled", {
                         provider: providerFilter,

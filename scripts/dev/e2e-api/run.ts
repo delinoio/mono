@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { appId, consoles, startIssuer, type ConsoleName } from "./issuer.ts";
 import { enroll, stunAddress } from "./ownsand.ts";
 import { Processes, reservePort, waitUntil } from "./process.ts";
+import { runSuites } from "./suites.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
 const fixtures = {
@@ -237,4 +238,4 @@ async function suite(app: ConsoleName, args: string[]) {
 const [selected, ...args] = process.argv.slice(2);
 const apps = consoles.filter((app) => !selected || selected === app);
 if (!apps.length) throw new Error(`Expected one of: ${consoles.join(", ")}`);
-for (const app of apps) await suite(app, args);
+await runSuites(apps, (app) => suite(app, args));

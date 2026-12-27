@@ -161,7 +161,7 @@ Les listes comportent un seul champ contenant un tableau :
 delino sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
-`session exec` et `session attach` affichent un objet par ligne. Dans ce format, le code de sortie est `0` si la commande a été exécutée. Consultez `exit_code` pour connaître son résultat.
+`session exec` et `session attach` affichent un objet par ligne. Dans ce format, le code de sortie est `255` après un `stream_error` ou si une partie de la sortie a été perdue. Sinon, il est `0` après un résultat final. Consultez `exit_code` pour connaître son résultat.
 
 ```text
 {"event":"started","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6"}

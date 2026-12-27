@@ -28,7 +28,7 @@ The commands on this page use Bash.
 
    Keep this terminal open. If you start the gateway again with another key, it cannot read the database.
 
-2. Create the owner. Use a password of at least 12 characters.
+2. Create the owner. The password must be 12 to 1024 bytes long.
 
    ```bash
    read -rs -p 'Owner password: ' password

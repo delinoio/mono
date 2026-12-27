@@ -51,7 +51,7 @@ Pour travailler dans un autre espace de travail, sélectionnez-le dans la liste 
    ```
 
 2. Le résultat contient un jeton d’invitation qui commence par `dgi_`. La passerelle n’envoie aucun e-mail. Transmettez le jeton à la personne par un canal privé.
-3. Dans les 24 heures, la personne doit ouvrir la console, sélectionner **Accepter un jeton d’invitation**, puis saisir le jeton et un mot de passe d’au moins 12 caractères.
+3. Dans les 24 heures, la personne doit ouvrir la console, sélectionner **Accepter un jeton d’invitation**, puis saisir le jeton et un mot de passe comportant entre 12 et 1024 octets.
 
 Une invitation ne fonctionne que pour une adresse e-mail qui n’est associée à aucun compte. Si la personne possède déjà un compte, attribuez-lui plutôt un rôle.
 

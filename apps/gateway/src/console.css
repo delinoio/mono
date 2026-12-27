@@ -1414,6 +1414,7 @@ strong.value {
   margin-top: 1rem;
 }
 
+.surface-card .card-header-compact + .notice,
 .surface-card .endpoint-row + .notice {
   margin-top: 0.75rem;
 }

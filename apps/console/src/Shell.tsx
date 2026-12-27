@@ -79,12 +79,16 @@ export function userInitials(userId: string): string {
 }
 
 function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63);
+  return (
+    value
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+/, "")
+      .slice(0, 63)
+      // Strip after truncating, which can expose a separator at the end.
+      .replace(/-+$/, "")
+  );
 }
 
 export function ChevronDownIcon() {
@@ -753,8 +757,12 @@ export function ConsoleTopBar({
                     const target = grantedProducts.find(
                       (item) => item.path === value,
                     );
-                    if (target && target.path !== selectedProduct.path) {
-                      window.location.assign(`${base}/${target.path}`);
+                    if (!target) return;
+                    // Reselecting the current product away from its root goes
+                    // back there, so a missing page has a way out.
+                    const root = `${base}/${target.path}`;
+                    if (window.location.pathname.replace(/\/$/, "") !== root) {
+                      window.location.assign(root);
                     }
                   }}
                 >
@@ -1100,7 +1108,7 @@ export function CreateOrganizationDialog({
             required
             minLength={3}
             maxLength={63}
-            pattern="[a-z0-9][a-z0-9\-]*[a-z0-9]"
+            pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]"
             placeholder={t("slugPlaceholder")}
             description={t("slugDescription", {
               slug: slug || t("slugPlaceholder"),
