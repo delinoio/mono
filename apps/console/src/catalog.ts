@@ -4,6 +4,7 @@ import {
   Product,
   ProductRole,
   type OrganizationMember,
+  type Organization,
 } from "@delino/accounts-protos/v1/organization_pb";
 
 export const products = [
@@ -28,4 +29,20 @@ export function callbackTarget() {
   if (!path || !/^\/(?!\/)[^\\?#\s]*$/.test(path)) return "/";
   const url = new URL(path, window.location.origin);
   return url.pathname === path && path !== "/callback" ? path : "/";
+}
+
+/** Resolve links from clients that know only an immutable organization ID. */
+export function productTarget(org: Organization | undefined, parts: string[]) {
+  const [path, ...resource] = parts;
+  const entry = products.find((item) => item.path === path);
+  if (
+    !entry ||
+    !org?.membership ||
+    !access(org.membership, entry.product) ||
+    resource.some((segment) => !/^[a-z0-9_-]+$/i.test(segment))
+  )
+    return;
+  return (
+    "/" + [org.slug, entry.path, ...resource].map(encodeURIComponent).join("/")
+  );
 }

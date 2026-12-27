@@ -2,15 +2,17 @@
 
 ## Scope
 
-The `sandflow-console` component lives in `apps/sandflow/` (`@apps/sandflow`). Workflow owners use https://sandflow.delino.io to write a goal or a TypeScript workflow, follow live runs, and manage each workflow's memory.
+The `sandflow-console` component lives in `packages/console-sandflow/` (`@console/sandflow`). Workflow owners use https://console.delino.io/{slug}/sandflow to write a goal or a TypeScript workflow, follow live runs, and manage each workflow's memory.
 
 ## Runtime and Language
 
-The console is a React and TypeScript single-page application. Rsbuild produces static assets for the Cloudflare Pages project `sandflow-console`. Reads use Connect Query and React Query. The [localization contract](repository-localization-contract.md) applies to every page. Development uses `https://sandflow.delino.localhost` through Portless, with `127.0.0.1:14000` for direct development.
+`@console/sandflow/embed` is the production entry point for `/{slug}/sandflow`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment. The standalone routes, app configuration and mock credentials described below apply only to test fixtures. Do not use them to publish a second app.
+
+The React and TypeScript module loads through [Console](apps-console-foundation.md). Reads use Connect Query and React Query. The [localization contract](repository-localization-contract.md) applies to every page.
 
 ## Users and Operators
 
-A workflow belongs to the signed-in user. Operators configure the Logto single-page application and the callback at `/callback`. The production build maps `LOGTO_ENDPOINT` and `SANDFLOW_CONSOLE_LOGTO_APP_ID` to `PUBLIC_LOGTO_ENDPOINT` and `PUBLIC_LOGTO_APP_ID`. Development uses the Infisical folder `/apps/sandflow`. Set `PUBLIC_API_ORIGIN` to use the local API.
+A workflow belongs to the signed-in user. Use the Console Logto registration and set `PUBLIC_SANDFLOW_API_ORIGIN` to select a local API.
 
 ## Interfaces and Contracts
 
@@ -23,7 +25,7 @@ Before automatic sign-in, run the [in-app browser script](packages-delino-ui-fou
 
 ## Storage
 
-When [Console](apps-console-foundation.md) loads `@apps/sandflow/embed`, it supplies a dedicated transport, query cache, language and organization. The editor uses that organization for profile lookup and new workflows. It does not show a second organization selector. The standalone app keeps its selector until the service switches directories.
+When [Console](apps-console-foundation.md) loads `@console/sandflow/embed`, it supplies a dedicated transport, query cache, language and organization. The editor uses that organization for profile lookup and new workflows. It does not show a second organization selector.
 
 React Query keeps per-session data in memory. The console keeps drafts in component state and saves the language under `delino.language`. The server owns workflow revisions and durable execution. Closing a tab does not stop a run.
 
@@ -37,7 +39,7 @@ Show request failures in the affected view. Never log tokens, prompts, workflow 
 
 ## Build and Test
 
-Run `pnpm --filter @apps/sandflow dev` to develop. Run the package scripts `build`, `typecheck` and `test` to validate the bundle, generated API usage, catalogs, run rendering and owner actions. Deployment acceptance also needs a real Logto registration, the Pages project and the SandFlow API.
+Run `pnpm --filter @apps/console dev` to develop. Build `@apps/console` and run the module scripts `typecheck` and `test` to validate the bundle, generated API usage, catalogs, run rendering and owner actions. Deployment acceptance also needs a real Logto registration, the Pages project and the SandFlow API.
 
 ## Dependencies and Integrations
 

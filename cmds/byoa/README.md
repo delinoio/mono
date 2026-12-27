@@ -4,6 +4,8 @@ BYOA ("Bring Your Own Agent") runs an installed coding agent with its user's log
 
 BYOA is not an agent. It finds the installed program, starts it, converts its messages to one protocol and shows its permission requests.
 
+The [BYOA guides](https://docs.delino.io/guide/byoa) describe how to install, use and integrate it.
+
 ## Agents
 
 | Agent           | Name          | Minimum version | Login with `byoa login` | Login with the agent  |
@@ -32,10 +34,10 @@ byoa run --agent claude-code "Explain this repository"
 
 As the application developer, you install `byoa` and the agents for your application, for example by shipping `byoa` in the application bundle and installing the agent from your setup screen. Your users do not have to install them. In a Tauri application, set the paths with `command_path` and `agent_path`.
 
-- `byoa serve --stdio` serves the [protocol](../../docs/protos-byoa-contract.md) on stdin and stdout.
-- [`tauri-plugin-byoa`](../../docs/crates-tauri-plugin-byoa-foundation.md) and `@delino/byoa-tauri` connect a Tauri application to the command.
-- [`@delino/byoa-react`](../../docs/packages-byoa-react-foundation.md) provides the list of agents with their setup and login, and a view of each run with its permission requests.
-- The Go packages `agent`, `codex`, `claude` and `acp` run the agents in a Go program.
+- `byoa serve --stdio` serves the [protocol](https://docs.delino.io/guide/byoa/protocol) on stdin and stdout.
+- [`tauri-plugin-byoa`](https://docs.delino.io/guide/byoa/tauri) and `@delino/byoa-tauri` connect a Tauri application to the command.
+- [`@delino/byoa-react`](https://docs.delino.io/guide/byoa/react-components) provides the list of agents with their setup and login, and a view of each run with its permission requests.
+- The [Go packages](https://docs.delino.io/guide/byoa/go) `agent`, `codex`, `claude` and `acp` run the agents in a Go program.
 
 Download `byoa` for Linux, macOS or Windows from the [GitHub Releases](https://github.com/delinoio/mono/releases) named `byoa@<version>`, and check the file with `SHA256SUMS`. You can also build the command from a checkout of the repository:
 
@@ -49,7 +51,7 @@ The `byoa` command is released on GitHub Releases as `byoa@<version>`. To releas
 
 The packages `@delino/byoa-protocol`, `@delino/byoa-react` and `@delino/byoa-tauri` are released on npm and share one version. To release them, add a changeset that names the changed packages and run the Deploy workflow. See [npm packages](../../docs/repository-workflow-contract.md#npm-packages).
 
-The Rust crate has no release yet. See the [open decisions](../../docs/project-byoa.md#open-decisions).
+The Rust crate is not on crates.io. An application adds it as a Git dependency with a `byoa@<version>` tag, as the [Tauri guide](https://docs.delino.io/guide/byoa/tauri) shows. How to distribute the crate is an [open decision](../../docs/project-byoa.md#open-decisions).
 
 To build the command with a version number, run this command at the root of a checkout:
 

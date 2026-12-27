@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns browser end-to-end (e2e) tests for web apps under `apps/` and the MCP server that coding agents use to write and debug them. It applies to `accounts`, `delino-site`, `delino-docs`, `ownsand-console`, `sandrun-console` and `sandcrew-console`. Unit tests, API server tests and native platform tests are out of scope.
+This contract owns browser end-to-end (e2e) tests for web apps under `apps/` and Console product fixtures under `packages/console-*` and the MCP server that coding agents use to write and debug them. It applies to `accounts`, `delino-site`, `delino-docs`, `ownsand-console`, `sandrun-console` and `sandcrew-console`. Unit tests, API server tests and native platform tests are out of scope.
 
 ## Framework
 
@@ -23,7 +23,7 @@ Each app that has e2e tests owns these paths:
 
 An app with a [real API suite](#real-api-suites) also owns `apps/<app>/e2e-api.config.ts` and `apps/<app>/e2e-api/`.
 
-- `projectId` is the app's package name, `@apps/<app>`.
+- `projectId` is the app's package name, `@apps/<app>`. For a Console module use `@console/<product>` and the same layout under `packages/console-<product>/`. The Rsbuild entry in that package is a test fixture only, not an application or a deployment target.
 - The config and the tests are part of the app's TypeScript project. Include `e2e` and `e2e.config.ts` in the app `tsconfig.json`, so `typecheck` covers them.
 - Root `pnpm test:e2e` runs the default suite of each app through Turbo. The four consoles use the real API runner. Docs and Site run `e2e run` without a backend. `pnpm test:e2e:mock` runs only the four consoles with fake responses. `pnpm test:e2e:ui` runs `test:e2e:mock` and the two `test:e2e:site` tasks without Postgres.
 
@@ -56,14 +56,14 @@ A suite against a fake API cannot find a difference between the fake and the ser
 After `pnpm install`, build the workspace dependencies and install Chromium. Set `E2E_TEST_DATABASE_URL` to a Postgres URL whose user can create databases. Run these commands from the repository root:
 
 ```sh
-pnpm exec turbo run build --filter='@apps/accounts^...' --filter='@apps/ownsand^...' --filter='@apps/sandrun^...' --filter='@apps/sandcrew^...'
-pnpm --filter @apps/ownsand exec e2e-web install chromium
+pnpm exec turbo run build --filter='@apps/accounts^...' --filter='@console/ownsand^...' --filter='@console/sandrun^...' --filter='@console/sandcrew^...'
+pnpm --filter @console/ownsand exec e2e-web install chromium
 pnpm test:e2e:api
 ```
 
 Append `accounts`, `ownsand`, `sandrun` or `sandcrew` to run one suite. Arguments after the app name go to `e2e run`. Set `E2E_API_LOGS=1` to print service logs.
 
-- Put the config in `apps/<app>/e2e-api.config.ts` and the tests in `apps/<app>/e2e-api/`. The output goes to `.e2e/api/`. The `e2e` MCP sessions of the app config and the `flaky-test` job do not run these tests.
+- Put `e2e-api.config.ts` and `e2e-api/` in `apps/accounts/` for Accounts or `packages/console-<product>/` for a Console module. The output goes to `.e2e/api/`. The `e2e` MCP sessions of the app config and the `flaky-test` job do not run these tests.
 - The TypeScript runner in `scripts/dev/e2e-api/` builds the required Go programs, starts the database and external service fixtures, starts the API and waits for it to become healthy. It runs `e2e run` with the app config and stops the processes on exit. The database fixture creates a unique database per suite and drops it when the runner closes its input. Go tests do not start browser tests.
 - The suites import modules of the runner, so the `typecheck` and `lint` tasks of each console read them. The console `turbo.json` declares `scripts/dev/e2e-api/*` as an input of these tasks, and a change there selects the `workspace` output. Without them, CI does not check the console types again, or Turbo restores a cached pass.
 - The runner reserves a loopback port for the console and gives the origin to the server as its allowed CORS origin. The config fails without the variables of the runner.
@@ -77,7 +77,7 @@ Append `accounts`, `ownsand`, `sandrun` or `sandcrew` to run one suite. Argument
 Coding agents use [`e2e mcp`](https://e2e.com/docs/reference/mcp) to open a live session on an app, try locators and run one test while they write or debug tests.
 
 - `.mcp.json` (Claude Code) and `.codex/config.toml` (Codex) register the server as `e2e`. Both run `pnpm exec e2e mcp` in the directory where the client starts, so start the client at the repository root after `pnpm install`. Claude Code asks for approval before it first starts a project server, and Codex reads the file only in a trusted project.
-- The root has no e2e config. Pass an app's config to `open_session`, for example `{config: "apps/ownsand/e2e.config.ts"}`. Without it the call fails with `CONFIG_NOT_FOUND`.
+- The root has no e2e config. Pass an app's config to `open_session`, for example `{config: "packages/console-ownsand/e2e.config.ts"}`. Without it the call fails with `CONFIG_NOT_FOUND`.
 - The app directory is the project root of a session, so `test` and screenshot `path` values are relative to it, for example `{config: "apps/accounts/e2e.config.ts", test: "e2e/home.e2e.ts:35"}`.
 - A screenshot with a `path` is written into the app directory, and a hidden directory is refused. Omit `path` to only receive the image, or delete the file afterwards. Recordings go to `apps/<app>/.e2e/videos/`.
 - A session starts the app with the config's `app.command`, not with the `dev` script, so it has the same fixtures and fake APIs as the tests. It does not verify a real backend.
@@ -98,7 +98,7 @@ The replay cache is local state under `.e2e/cache/` and is not committed. Local 
 
 Run from the repository root after `pnpm install --frozen-lockfile`:
 
-- `pnpm exec turbo run test:e2e --filter=@apps/<app>`: run one app suite. Missing browsers download on first run.
+- Run one suite with `pnpm test:e2e --filter=@apps/<app>` for an app or `pnpm test:e2e --filter=@console/<product>` for a Console module. Missing browsers download on first run.
 - `pnpm test:e2e`: run the real API suites and static sites. Set `E2E_TEST_DATABASE_URL` as described in [Real API suites](#real-api-suites). Turbo builds the workspace dependencies first.
 - `pnpm test:e2e -- --exclude-tag agent`: run without agent-tagged tests, for example without a model key.
 - `pnpm --filter @apps/<app> exec e2e-web install chromium`: install Chromium once before parallel runs, so several suites do not download it at the same time.
@@ -108,11 +108,11 @@ All browser tasks are uncached. They pass `CI`, `E2E_TELEMETRY_DISABLED` and `PL
 ## CI
 
 - On pull requests, the separate `flaky-test` job runs each app's added or modified `*.e2e.ts` files 20 times with browser retries (`--retries 0`) and the replay cache (`--no-cache`) disabled. Ten runners run two rounds each in parallel. A failure cancels the remaining batches. As in the full suite, a missing model key excludes tests tagged `agent`. A selected file containing only these tests may then have no runnable cases.
-- The CI planner selects the `e2e` job when a path inside an `apps/<app>/` package changes or when a path starts with any of these workspace package prefixes: `apps/gateway/`, `apps/gateway-cloud/`, `apps/sandcrew/`, `apps/sandflow/`, `packages/byoa-react/`, `packages/delino-auth/`, `packages/delino-i18n/`, `packages/delino-ui/`, `packages/sandrun-sdk/`, `protos/delino/accounts/`, `protos/delino/gateway/`, `protos/delino/ownsand/`, `protos/delino/sandcrew/` and `protos/delino/sandrun/`. The app suites render sources from these packages. A change under either SandRun path selects `e2e` even if no app directory changes. A planner test keeps the package list in sync with the apps' workspace dependencies. The planner also selects `e2e` when `.github/workflows/ci-e2e.yml`, `.nvmrc`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` or `turbo.json` changes. An edit, deletion or rename of a `.patch` file under `patches/` also selects `e2e`, and so does a change to `assets/delino-logo*.png`, which the Rspress sites build with and their suites compare. The planner selects `e2e` for every push to `refs/heads/main`, regardless of the comparison, so a cancelled main-push run cannot leave its e2e validation unrun. The job runs the mock and static site suites on Ubuntu.
-- The `e2e` matrix runs ten jobs in parallel with `fail-fast: false`. Each runner installs Chromium with system dependencies and runs `pnpm test:e2e:ui <filters> -- --reporter list,junit`. Three jobs run `ownsand` with `--shard 1/3` through `--shard 3/3`. Four jobs run `sandrun` with `--shard 1/4` through `--shard 4/4`. The test runner keeps serial groups together. One job runs all of `accounts` and one job runs all of `delino-docs`. Each of these jobs selects its app with `--filter=./apps/<app>`. The `other` group uses `--filter=!./apps/ownsand --filter=!./apps/sandrun --filter=!./apps/accounts --filter=!./apps/delino-docs` to run every remaining suite, including new ones.
+- The CI planner selects the `e2e` job when a path inside an `apps/<app>/` package changes or when a path starts with any of these workspace package prefixes: `apps/gateway/`, `packages/byoa-react/`, `packages/console-gateway-cloud/`, `packages/console-ownsand/`, `packages/console-sandcrew/`, `packages/console-sandflow/`, `packages/console-sandrun/`, `packages/delino-auth/`, `packages/delino-i18n/`, `packages/delino-ui/`, `packages/sandrun-sdk/`, `protos/delino/accounts/`, `protos/delino/byoa/`, `protos/delino/gateway/`, `protos/delino/lino/`, `protos/delino/ownsand/`, `protos/delino/sandcrew/`, `protos/delino/sandflow/`, `protos/delino/sandrun/`. The app suites render sources from these packages. A change under either SandRun path selects `e2e` even if no app directory changes. A planner test keeps the package list in sync with the apps' workspace dependencies. The planner also selects `e2e` when `.github/workflows/ci-e2e.yml`, `.nvmrc`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` or `turbo.json` changes. An edit, deletion or rename of a `.patch` file under `patches/` also selects `e2e`, and so does a change to `assets/delino-logo*.png`, which the Rspress sites build with and their suites compare. The planner selects `e2e` for every push to `refs/heads/main`, regardless of the comparison, so a cancelled main-push run cannot leave its e2e validation unrun. The job runs the mock and static site suites on Ubuntu.
+- The `e2e` matrix runs ten jobs in parallel with `fail-fast: false`. Each runner installs Chromium with system dependencies and runs `pnpm test:e2e:ui <filters> -- --reporter list,junit`. Three jobs run `ownsand` with `--shard 1/3` through `--shard 3/3`. Four jobs run `sandrun` with `--shard 1/4` through `--shard 4/4`. The test runner keeps serial groups together. One job runs all of `accounts` and one job runs all of `delino-docs`. Select a module with `--filter=./packages/console-<product>` and an app with `--filter=./apps/<app>`. The `other` group uses `--filter=!./packages/console-ownsand --filter=!./packages/console-sandrun --filter=!./apps/accounts --filter=!./apps/delino-docs` to run every remaining suite, including new ones.
 - The separate `e2e-api` job runs `pnpm test:e2e:api` on Ubuntu with a Postgres service container. The planner output `e2eApi` selects it for changes to the four consoles, their workspace dependencies, the shared runner, their API servers, the OwnSand agent and guest, shared Go packages and protocols they use, `go.mod`, `go.sum`, or a shared input that also selects `e2e`. Every push to `refs/heads/main` also selects it. A server-only change selects this job without selecting the `e2e` matrix. The job needs no secret and uploads results as `e2e-results-api`.
 - The model key comes from the `AI_GATEWAY_API_KEY` repository secret. Pull requests from forks do not receive secrets; when the key is empty, the job excludes tests tagged `agent` and records that in the job summary.
-- Each job uploads its `apps/*/.e2e/` reports, results and logs as a separate `e2e-results-<group>` artifact for seven days. The group names are `ownsand-1`, `ownsand-2`, `ownsand-3`, `sandrun-1`, `sandrun-2`, `sandrun-3`, `sandrun-4`, `accounts`, `delino-docs` and `other`. The upload sets `include-hidden-files: true`, because `.e2e/` is a hidden directory. The replay cache is not uploaded.
+- Each job uploads its `apps/*/.e2e/` and `packages/console-*/.e2e/` reports, results and logs as a separate `e2e-results-<group>` artifact for seven days. The group names are `ownsand-1`, `ownsand-2`, `ownsand-3`, `sandrun-1`, `sandrun-2`, `sandrun-3`, `sandrun-4`, `accounts`, `delino-docs` and `other`. The upload sets `include-hidden-files: true`, because `.e2e/` is a hidden directory. The replay cache is not uploaded.
 - The job sets `E2E_TELEMETRY_DISABLED=1`.
 - The job reads the Vercel Remote Cache for the cached dependency builds that the mock suites depend on, and writes it only on `refs/heads/main`. The suites themselves stay uncached. See [CI caching](repository-workflow-contract.md#validation).
 - See the [workflow contract](repository-workflow-contract.md#validation) for the planner and the aggregate `ci-result` check.

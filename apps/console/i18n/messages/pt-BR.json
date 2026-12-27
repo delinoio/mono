@@ -36,5 +36,8 @@
   "products": "Produtos",
   "missing": "Você não tem acesso a esta página.",
   "slug": "URL da organização",
-  "confirm": "Confirmar"
+  "confirm": "Confirmar",
+  "browser.open": "Abrir no navegador",
+  "browser.continue": "Continuar aqui",
+  "browser.help": "Se a página não abrir, selecione “Abrir no navegador” no menu do aplicativo."
 }

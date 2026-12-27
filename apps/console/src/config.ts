@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export const resource = "https://accounts.api.delino.io";
+export const ownsandResource = "https://ownsand.api.delino.io";
+export const sandrunResource = "https://sandrun.api.delino.io";
 export const sandflowResource = "https://sandflow.api.delino.io";
 export const sandcrewResource = "https://sandcrew.api.delino.io";
 export const gatewayResource = "https://gateway.api.delino.io";
@@ -34,12 +36,16 @@ export function readConfig(
             appId,
             resources: [
               resource,
+              ownsandResource,
+              sandrunResource,
               sandflowResource,
               gatewayResource,
               sandcrewResource,
             ],
             scopes: [
               "accounts:organizations",
+              "ownsand:use",
+              "sandrun:use",
               "sandflow:use",
               "sandcrew:use",
               "gateway:manage",

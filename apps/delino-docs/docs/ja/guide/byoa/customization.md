@@ -163,6 +163,13 @@ export function AgentCards() {
 | `Run.Status`, `Run.Detail`, `Run.Cancel`                        | 実行の状態、終了した実行の説明、実行を停止するためのコントロールです。                                                   |
 | `Run.useCurrentRun()`, `Run.useToolTitle(call)`                 | 最も近い `Run.Root` の実行と、相対パスを使ったツール呼び出しのタイトルをそれぞれ返します。                               |
 
+### アプリケーションが管理する実行
+
+`Run.PermissionOptions`、`Run.CancelButton`、`Run.Diff` は、`ByoaProvider` と `useRun` がなくても動作します。たとえば、リモートセッションの実行を表示する場合に使用できます。この場合、接続の管理とエラーの処理はアプリケーションが行います。
+
+- `Run.PermissionOptions` は、`options` の項目ごとにボタンを 1 つ表示し、選択された選択肢の ID を渡して `onAnswer` を呼び出します。`onAnswer` が返す Promise が完了するまで、すべてのボタンが無効になります。独自のボタンを使用するには、`renderButton` を渡します。
+- `Run.CancelButton` は、`status` が `Starting`、`Running`、`WaitingForPermission` のいずれかである間、子要素をボタンとして表示し、ユーザーが選択すると `onCancel` を呼び出します。
+
 ### 要素を変更する
 
 各コンポーネントは、対応する要素の通常のプロパティに加えて、`render` プロパティを受け取ります。`render` には、要素またはプロパティを受け取る関数を指定します。

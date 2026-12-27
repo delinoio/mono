@@ -163,6 +163,13 @@ A component renders nothing when it has no purpose in the current state. For exa
 | `Run.Status`, `Run.Detail`, `Run.Cancel`                        | The state, the explanation for an ended run, and the control that stops it.                                           |
 | `Run.useCurrentRun()`, `Run.useToolTitle(call)`                 | The run of the nearest `Run.Root`, and the title of a tool call with relative paths.                                  |
 
+### Runs that your application manages
+
+`Run.PermissionOptions`, `Run.CancelButton` and `Run.Diff` also work without `ByoaProvider` and `useRun`, for example to show a run of a remote session. Your application then owns the connection and handles the errors.
+
+- `Run.PermissionOptions` shows one button for each entry in `options` and calls `onAnswer` with the ID of the selected option. All buttons stay disabled until the promise that `onAnswer` returns settles. To use your own button, pass `renderButton`.
+- `Run.CancelButton` shows its children as a button while `status` is `Starting`, `Running` or `WaitingForPermission`, and calls `onCancel` when the user selects it.
+
 ### Change the element
 
 Each component accepts the normal properties of its element and the property `render`. `render` is an element or a function that receives the properties:

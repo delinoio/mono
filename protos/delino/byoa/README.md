@@ -9,6 +9,6 @@ import { AgentStatusSchema } from "@delino/byoa-protocol/v1/agent_pb";
 import type { Transport } from "@delino/byoa-protocol/transport";
 ```
 
-The [protocol contract](https://github.com/delinoio/mono/blob/main/docs/protos-byoa-contract.md) describes the messages and their order.
+The [protocol guide](https://docs.delino.io/guide/byoa/protocol) describes the messages and their order.
 
 License: Apache-2.0.

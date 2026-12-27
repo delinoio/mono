@@ -147,6 +147,7 @@ Für eine Richtlinie mit Inhalts- oder Toolregeln gelten folgende Einschränkung
 - Das Gateway hält Teile eines Streams zurück, bis es sie prüfen kann, der erste Text kann daher später eintreffen.
 - Wenn eine Regel eine Antwort blockiert, hat der Anbieter die Arbeit bereits ausgeführt. Die Anfrage erhält den Status `uncertain`, und Sie müssen [ihre Kosten abrechnen](/de/guide/gateway/usage#settle).
 - Bei Inhaltsregeln erhält in Versionen nach 0.6.4 eine Anfrage nach Audioausgabe den Status 403, und das Gateway blockiert Antworten, die Audio enthalten, weil es Audio nicht prüfen kann. Eine Richtlinie, die nur Tool-Regeln enthält, behält die Audioausgabe.
+- Trifft in Versionen nach 0.6.4 eine `mask`-Regel auf JSON-Toolargumente mit doppelten Schlüsseln oder mehr als 128 Verschachtelungsebenen zu, blockiert das Gateway den Aufruf, statt den Treffer zu maskieren.
 
 Das Gateway führt niemals ein Tool aus. Das Programm, das das Tool ausführt, muss selbst prüfen, ob es das darf. Das Anfrageprotokoll erfasst die Regel-ID und das Ergebnis, aber nicht den Text des Treffers.
 

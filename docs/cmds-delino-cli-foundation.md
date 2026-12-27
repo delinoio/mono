@@ -32,6 +32,7 @@ The credential file is in `cmds/internal/credstore` and the Logto device flow is
 | Service   | Contract                                           |
 | --------- | -------------------------------------------------- |
 | `ownsand` | [OwnSand commands](cmds-ownsand-cli-foundation.md) |
+| `sandrun` | [SandRun commands](cmds-sandrun-cli-foundation.md) |
 
 ### Commands
 

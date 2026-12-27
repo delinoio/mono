@@ -1,6 +1,5 @@
 ---
 "@apps/console": patch
-"@apps/sandflow": patch
 "@servers/sandflow-api": patch
 ---
 
