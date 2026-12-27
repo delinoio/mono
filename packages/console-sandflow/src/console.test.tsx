@@ -576,6 +576,56 @@ test("refreshes an active memory search when the owner returns", async () => {
   expect(queries).not.toContain(tooLong);
 });
 
+test("shows a save conflict that arrived while Edit was hidden before dropping the draft", async () => {
+  const revealed: Element[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    revealed.push(this);
+  };
+  let head = savedWorkflow("one", "First");
+  let release: (() => void) | undefined;
+  try {
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [head] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: async () => {
+        await new Promise<void>((resolve) => (release = resolve));
+        throw new ConnectError("workflow changed", Code.Aborted);
+      },
+    });
+    await screen.findByRole("heading", { name: "First" });
+    tab(messages.edit);
+    await screen.findByText("Linux dev");
+    head = create(WorkflowSchema, { ...head, revision: 2, name: "Renamed" });
+    enter(messages.goal, "Stale change");
+    tab(messages.save);
+    await waitFor(() => expect(release).toBeDefined());
+    tab(messages.runs);
+    await act(async () => release?.());
+    const message = await screen.findByText(messages.saveConflict);
+    // A hidden editor cannot bring its message into view.
+    expect(revealed).toHaveLength(0);
+
+    // The owner has not seen the message yet, so the draft is still there.
+    tab(messages.edit);
+    expect(field(messages.goal)).toBe("Stale change");
+    expect(revealed).toHaveLength(1);
+    expect(revealed[0].contains(message)).toBe(true);
+    expect(document.activeElement).toBe(revealed[0]);
+
+    tab(messages.runs);
+    tab(messages.edit);
+    expect(field(messages.name)).toBe("Renamed");
+    expect(screen.queryByText(messages.saveConflict)).toBeNull();
+    expect(revealed).toHaveLength(1);
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
 test("saves twice in a row and keeps the view that the owner chose during a save", async () => {
   let head = savedWorkflow("one", "First");
   const revisions: number[] = [];
