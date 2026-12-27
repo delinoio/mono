@@ -15,6 +15,7 @@ import consoleKorean from "../../gateway/i18n/messages/ko.json";
 import korean from "../i18n/messages/ko.json";
 import { App, Console } from "./App.tsx";
 import { LogtoBridge } from "./auth.tsx";
+import GatewayCloud from "./embed.tsx";
 import { LanguageProvider, loadInitialLanguage } from "./i18n.tsx";
 
 const CONFIG = {
@@ -135,6 +136,27 @@ function pendingRedirect() {
     }),
   );
 }
+
+test("the embedded workspace uses the host session and organization", async () => {
+  render(
+    <GatewayCloud
+      organizationId="studio"
+      origin={CONFIG.apiOrigin}
+      token={async () => "host-token"}
+      lang="en"
+      onReset={rs.fn()}
+      onSignOut={rs.fn()}
+    />,
+  );
+  await screen.findByText("https://api.example/v1");
+  expect(signIns).toHaveLength(0);
+  expect(requests.length).toBeGreaterThan(0);
+  for (const [, init] of rs.mocked(globalThis.fetch).mock.calls) {
+    const headers = new Headers(init?.headers);
+    expect(headers.get("Authorization")).toBe("Bearer host-token");
+    expect(headers.get("Delino-Organization-Id")).toBe("studio");
+  }
+});
 
 test("a signed-in user gets the console with an authorized request", async () => {
   open();
