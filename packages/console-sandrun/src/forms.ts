@@ -286,12 +286,29 @@ function multiplicity(n: number, factor: number): number {
   return count;
 }
 
+/** A number with a period as the decimal separator, with an optional exponent. */
+const DURATION_TEXT = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
 /**
- * Converts a native number field draft of a profile duration, in minutes or
- * hours (`unitMs` milliseconds). The draft is checked as an exact decimal, so
- * that Number cannot round a genuine fraction of a millisecond to a whole
- * value, however large or small its exponent is. A draft that is not a whole
- * number of milliseconds returns a number whose millisecond value is
+ * Reads the text of a duration field. Returns the number, which is what
+ * parseProfileDurationFieldDraft takes, `""` for an empty field, or
+ * `undefined` for text that is not a number. Only a truly empty text is an
+ * empty field.
+ *
+ * A native number input cannot do this: it hides text that is not a number.
+ */
+export function readDurationText(text: string): string | undefined {
+  if (text === "") return "";
+  const number = text.trim();
+  return DURATION_TEXT.test(number) ? number : undefined;
+}
+
+/**
+ * Converts the number that readDurationText returns for a profile duration, in
+ * minutes or hours (`unitMs` milliseconds). The draft is checked as an exact
+ * decimal, so that Number cannot round a genuine fraction of a millisecond to a
+ * whole value, however large or small its exponent is. A draft that is not a
+ * whole number of milliseconds returns a number whose millisecond value is
  * fractional, which sends it to the whole millisecond field error. Other
  * drafts follow Number.
  *
@@ -339,14 +356,14 @@ export function parseProfileDurationDraft(
 }
 
 /**
- * Converts a native number field draft of a profile duration like
- * parseProfileDurationDraft, except that a draft with the exact decimal value
- * of the text that the form shows for the saved value returns the saved value
- * itself. A different decimal that Number rounds to the saved value is checked
- * like a new draft. The form shows a saved duration in
- * minutes or hours (see formFromProfile), and a millisecond count such as 1 ms
- * has no terminating decimal in minutes, so retyping the displayed text would
- * otherwise become a fractional millisecond draft and change the update mask.
+ * Converts a duration draft like parseProfileDurationDraft, except that a draft
+ * with the exact decimal value of the text that the form shows for the saved
+ * value returns the saved value itself. A different decimal that Number rounds
+ * to the saved value is checked like a new draft. The form shows a saved
+ * duration in minutes or hours (see formFromProfile), and a millisecond count
+ * such as 1 ms has no terminating decimal in minutes, so retyping the displayed
+ * text would otherwise become a fractional millisecond draft and change the
+ * update mask.
  * `saved` is null when the field has no saved value (create, or unset).
  */
 export function parseProfileDurationFieldDraft(

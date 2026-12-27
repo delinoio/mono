@@ -47,6 +47,7 @@ import {
   profileErrors as profileErrorDescriptors,
   profileFromForm,
   profileUpdateMask,
+  readDurationText,
   SourceKind,
   workspacePathIssue,
 } from "./forms.ts";
@@ -664,6 +665,24 @@ describe("runner profile form", () => {
     ).not.toBe(Number(`1e-${length}`));
     expect(performance.now() - started).toBeLessThan(2000);
   });
+
+  test.each([
+    ["1.5", "1.5"],
+    [" 1.5 ", "1.5"],
+    ["-1.5", "-1.5"],
+    [".5", ".5"],
+    ["1001e-3", "1001e-3"],
+    ["", ""],
+  ])("reads the duration text %j", (text, expected) => {
+    expect(readDurationText(text)).toBe(expected);
+  });
+
+  test.each(["e", "-", ".", " ", "1,5", "1h", "0x10", "Infinity"])(
+    "rejects the duration text %j",
+    (text) => {
+      expect(readDurationText(text)).toBeUndefined();
+    },
+  );
 
   test("formats the resource maxima for the selected language", () => {
     const form = {

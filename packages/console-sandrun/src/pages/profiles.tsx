@@ -50,6 +50,7 @@ import {
   type ProfileFormValues,
   profileFromForm,
   profileUpdateMask,
+  readDurationText,
   SourceKind,
 } from "../forms.ts";
 import { enumLabel, formatDuration, guestOsName, labels } from "../format.ts";
@@ -615,20 +616,19 @@ function ProfileDialog({
           <TextField
             key={field}
             label={t(label)}
-            type="number"
+            // A text field: a number input hides text that is no number.
             inputMode="decimal"
-            step="any"
+            autoComplete="off"
             defaultValue={String(initial[field] ?? "")}
             onChange={(event) => {
-              // The browser reports text that is no number as an empty value.
-              // Keep it apart from a cleared field, which has a meaning for the
-              // maximum TTL of a dev session profile.
-              const { validity, value } = event.currentTarget;
+              // Text that is no number is not an empty field, which has a
+              // meaning for the maximum TTL of a dev session profile.
+              const draft = readDurationText(event.currentTarget.value);
               const next =
-                value === "" && validity.badInput
+                draft === undefined
                   ? Number.NaN
                   : parseProfileDurationFieldDraft(
-                      value,
+                      draft,
                       unitMs,
                       initial[field],
                     );
