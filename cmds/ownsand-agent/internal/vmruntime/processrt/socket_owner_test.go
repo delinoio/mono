@@ -254,3 +254,45 @@ func TestDeleteUntrackedRetainsRecordWhenOwnerMarkerIsUnreadable(t *testing.T) {
 	mustNotExist(t, socketDir)
 	mustNotExist(t, dir)
 }
+
+// TestDeleteUntrackedKeepsOwnerMarkerWhenRemovalFailsPartway checks that a
+// failed recursive removal keeps the owner marker, so a retry still sees an
+// owned directory and removes all of it instead of treating the leftover as a
+// legacy directory that holds foreign entries.
+func TestDeleteUntrackedKeepsOwnerMarkerWhenRemovalFailsPartway(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("removal must fail without root privileges")
+	}
+	vmsDir := t.TempDir()
+	dir := writeSandboxFiles(t, vmsDir, ownerTestID)
+	socketDir := newOsbDir(t)
+	if err := recordSocketDir(dir, socketDir); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(socketDir, guestSocketName), "")
+	nested := filepath.Join(socketDir, "nested")
+	if err := os.MkdirAll(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(nested, "leftover"), "x")
+	// A directory without write permission cannot lose its entries.
+	if err := os.Chmod(nested, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(nested, 0o700) })
+	rt := newRuntimeWithVMsDir(t, vmsDir)
+	if err := rt.Delete(context.Background(), ownerTestID); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("Delete = %v; want a permission error", err)
+	}
+	mustExist(t, filepath.Join(socketDir, socketOwnerFile))
+	mustExist(t, filepath.Join(nested, "leftover"))
+	mustExist(t, filepath.Join(dir, socketDirFile))
+	if err := os.Chmod(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Delete(context.Background(), ownerTestID); err != nil {
+		t.Fatalf("Delete after restoring access: %v", err)
+	}
+	mustNotExist(t, socketDir)
+	mustNotExist(t, dir)
+}
