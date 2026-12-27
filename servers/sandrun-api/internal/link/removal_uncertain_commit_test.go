@@ -39,6 +39,9 @@ func newUncertainRemovalFixture(t *testing.T) *uncertainRemovalFixture {
 	t.Cleanup(cancel)
 	f := &uncertainRemovalFixture{t: t, ctx: ctx, fake: ownsandfake.New(), fault: dbfixture.NewCommitFault(unlinkCommitMarker)}
 	f.env = testenv.New(t, testenv.WithCommitFault(t, f.fault), testenv.WithLayers(f.fake, &f.wired))
+	// SetOwnSandLink wakes a dispatcher pass, which looks up the client in the
+	// background. A late pass could change the cache that a test asserts.
+	f.env.StopBackground()
 	// The notice marks the transaction that deletes the link for the fault.
 	for _, stmt := range []string{
 		`CREATE FUNCTION announce_link_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE '` + unlinkCommitMarker + `'; RETURN OLD; END $$`,
