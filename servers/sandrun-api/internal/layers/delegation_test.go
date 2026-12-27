@@ -169,6 +169,8 @@ type delegatedDirectory struct {
 	api.Directory
 	admin, member   productaccess.Grant
 	direct, revoked bool
+	// sandcrewRevoked ends the grant that SandCrew itself holds for the viewer.
+	sandcrewRevoked bool
 }
 
 func (directory *delegatedDirectory) Check(_ context.Context, user, org string) (productaccess.Grant, error) {
@@ -184,7 +186,7 @@ func (directory *delegatedDirectory) Check(_ context.Context, user, org string) 
 }
 
 func (directory *delegatedDirectory) CheckDelegated(_ context.Context, user, org, client string) (productaccess.Grant, error) {
-	if user == "viewer" && org == directory.member.OrganizationID && (client == serviceID || client == "workflow" && !directory.revoked) {
+	if user == "viewer" && org == directory.member.OrganizationID && (client == serviceID && !directory.sandcrewRevoked || client == "workflow" && !directory.revoked) {
 		return directory.member, nil
 	}
 	return productaccess.Grant{}, productaccess.ErrDenied
@@ -221,6 +223,18 @@ func TestSharedDelegatedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := env.Bearer(token)
+	// The viewer has no local membership and no direct SandRun grant. Only the
+	// grant that SandCrew holds for the viewer authorizes the profile list.
+	var memberships int
+	if err := env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM memberships WHERE organization_id=$1 AND user_id='viewer'`, org).Scan(&memberships); err != nil || memberships != 0 {
+		t.Fatalf("local memberships of the viewer before delegation = %d, %v", memberships, err)
+	}
+	profiles, err := service.DevSession.ListDevSessionProfiles(ctx, actingAs("viewer", &sandrunv1.ListDevSessionProfilesRequest{OrganizationId: org}))
+	if err != nil || len(profiles.Msg.GetProfiles()) != 1 || profiles.Msg.Profiles[0].GetRunnerProfileId() != profile.Msg.Profile.RunnerProfileId {
+		t.Fatalf("delegated profile list = %v, %v", profiles, err)
+	}
+	_, err = env.User("viewer").DevSession.ListDevSessionProfiles(ctx, connect.NewRequest(&sandrunv1.ListDevSessionProfilesRequest{OrganizationId: org}))
+	wantCode(t, "direct profile list", err, connect.CodeNotFound)
 	create := actingAs("viewer", &sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: profile.Msg.Profile.RunnerProfileId})
 	create.Header().Set("Delino-Origin-Client", "workflow")
 	created, err := service.DevSession.CreateDevSession(ctx, create)
@@ -264,6 +278,14 @@ func TestSharedDelegatedSession(t *testing.T) {
 	_, err = service.DevSession.GetDevSession(ctx, delegated)
 	wantCode(t, "revoked origin", err, connect.CodeNotFound)
 	wantCode(t, "revoked dispatch", env.App.Service.CheckSessionDispatch(ctx, org, "viewer", id), connect.CodeNotFound)
+
+	// Revoking the grant of SandCrew itself denies the profile list and a new
+	// session, with no local membership to fall back on.
+	directory.sandcrewRevoked = true
+	_, err = service.DevSession.ListDevSessionProfiles(ctx, actingAs("viewer", &sandrunv1.ListDevSessionProfilesRequest{OrganizationId: org}))
+	wantCode(t, "revoked sandcrew profile list", err, connect.CodeNotFound)
+	_, err = service.DevSession.CreateDevSession(ctx, actingAs("viewer", &sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: profile.Msg.Profile.RunnerProfileId}))
+	wantCode(t, "revoked sandcrew create", err, connect.CodeNotFound)
 }
 
 func TestDelegatedSession(t *testing.T) {
