@@ -560,6 +560,20 @@ export function isRustInput(path) {
   );
 }
 
+// The `rust-test` job also runs the Go tests of the SandFlow API with the built
+// worker (`SANDFLOW_TEST_WORKER`). The worker tests skip in every other job, so
+// a change to a Go input of those tests must run that job too: the server, the
+// shared server packages, the Go packages that they import and their schema
+// migrations. It selects no macOS or Windows Rust job, because those run no Go.
+const sandflowWorkerTestInput =
+  /^(?:(?:servers\/(?:sandflow-api|internal)|go\/(?:sandrun|uuidv7)|protos\/delino\/(?:accounts|sandcrew|sandflow|sandrun))\/.+\.go|servers\/(?:sandflow-api|internal)\/.+\.sql)$/;
+
+export function isSandflowWorkerTestInput(path) {
+  return (
+    path === "go.mod" || path === "go.sum" || sandflowWorkerTestInput.test(path)
+  );
+}
+
 // The DeliDev app builds. They compile the complete app for every target, so
 // only paths that change the bundles select them: the app itself, the `byoa`
 // command and plugin that it contains, the Rust workspace files and the
@@ -718,6 +732,7 @@ export function plan(cwd, base, head) {
   );
   const go = paths.some(isGoInput);
   const rust = paths.some(isRustInput);
+  const sandflowWorker = paths.some(isSandflowWorkerTestInput);
   const e2e = paths.some(isE2eInput);
   const e2eApi = paths.some(isE2eApiInput);
   const workspace = paths.some(isWorkspaceInput);
@@ -730,6 +745,7 @@ export function plan(cwd, base, head) {
     changesets,
     go,
     rust,
+    sandflowWorker,
     e2e,
     e2eApi,
     workspace,
@@ -807,14 +823,18 @@ export function main(env = process.env, cwd) {
   const runners = pullRequest
     ? [...changedTests(repositoryRoot(cwd), env.CI_BASE, env.CI_HEAD).keys()]
     : [];
+  // `sandflowWorker` is not an output. It selects the Linux Rust jobs through
+  // `rust`, but not `rustPlatforms`.
+  const { sandflowWorker, ...selections } = diffPlan;
+  const rust = diffPlan.rust || sandflowWorker;
   const result = {
-    ...diffPlan,
+    ...selections,
     format: diffPlan.format || pullRequest,
     fixtures: diffPlan.fixtures || mainPush,
     fixtureTests: mainPush ? [] : diffPlan.fixtureTests,
     changesets: diffPlan.changesets || mainPush,
     go: diffPlan.go || mainPush,
-    rust: diffPlan.rust || mainPush,
+    rust: rust || mainPush,
     e2e: diffPlan.e2e || mainPush,
     e2eApi: diffPlan.e2eApi || mainPush,
     workspace: diffPlan.workspace || mainPush,
@@ -847,7 +867,7 @@ export function main(env = process.env, cwd) {
     head: env.CI_HEAD,
     ...result,
     goReason: reasonOf(diffPlan.go),
-    rustReason: reasonOf(diffPlan.rust),
+    rustReason: reasonOf(rust),
     fixturesReason: reasonOf(diffPlan.fixtures),
     changesetsReason: reasonOf(diffPlan.changesets),
     e2eReason: reasonOf(diffPlan.e2e),
