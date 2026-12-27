@@ -86,6 +86,10 @@ const fixtureTestInputs = new Map([
   [".github/workflows/lino-ios.yml", ["scripts/ci/lino-release.test.mjs"]],
   [".github/workflows/nightly-tests.yml", ["scripts/ci/ci-workflows.test.mjs"]],
   [
+    ".github/workflows/ownsand-linux-image.yml",
+    ["scripts/ci/deploy-scripts.test.mjs"],
+  ],
+  [
     ".github/workflows/ci-e2e.yml",
     ["scripts/ci/e2e-summary-cache-outcome.test.mjs"],
   ],
@@ -122,12 +126,26 @@ const fixtureTestInputs = new Map([
   ],
 ]);
 
+// The files of a Tauri app, besides `package.json` and `tauri.conf.json`, that
+// hold its version. The native version test compares them in this repository.
+const nativeVersionInput =
+  /^(?:Cargo\.lock|apps\/[^/]+\/src-tauri\/(?:Cargo\.toml|gen\/apple\/(?:project\.yml|[^/]+\/Info\.plist)))$/;
+
+// The real API suites. A Turbo fixture checks that the TypeScript tasks of
+// their package declare the files that they import from outside it.
+const realApiSuiteInput =
+  /^(?:apps|packages)\/[^/]+\/(?:e2e-api\/|e2e-api\.config\.ts$)/;
+
 // Publish only fixed test paths. A shared or unknown tooling input selects
 // the complete suite, even if another file selected a narrower set.
 function planFixtures(paths) {
   const tests = new Set();
   for (const path of paths) {
     for (const test of fixtureTestInputs.get(path) ?? []) tests.add(test);
+    if (nativeVersionInput.test(path))
+      tests.add("scripts/ci/native-version.test.mjs");
+    if (realApiSuiteInput.test(path))
+      tests.add("scripts/ci/turbo-env.test.mjs");
     if (
       path.startsWith(".agents/skills/") ||
       path === "skills-lock.json" ||
@@ -147,6 +165,9 @@ function planFixtures(paths) {
     } else if (path === "docs/repository-workflow-contract.md") {
       tests.add("scripts/ci/deploy-signing-budget.test.mjs");
     } else if (isTurboConfigInput(path)) {
+      // The planner tests check that the planner selects the files that a
+      // `turbo.json` names outside its package.
+      tests.add("scripts/ci/plan.test.mjs");
       tests.add("scripts/ci/turbo-env.test.mjs");
       tests.add("scripts/ci/turbo-node-pin.test.mjs");
     } else if (

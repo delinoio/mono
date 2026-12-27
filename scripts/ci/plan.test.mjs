@@ -399,6 +399,28 @@ test("files that tooling tests read select those tests", async (t) => {
     ["servers/sandrun-api/scripts/dev.mjs", [workspaceNode]],
     ["oss-servers/gateway/dev/dev.mjs", [workspaceNode]],
     ["apps/delidev/src-tauri/entitlements/helper.plist", [delidevRelease]],
+    [
+      ".github/workflows/ownsand-linux-image.yml",
+      ["scripts/ci/deploy-scripts.test.mjs"],
+    ],
+    ...[
+      "Cargo.lock",
+      "apps/delidev/src-tauri/Cargo.toml",
+      "apps/lino/src-tauri/gen/apple/project.yml",
+      "apps/lino/src-tauri/gen/apple/lino_iOS/Info.plist",
+    ].map((path) => [path, ["scripts/ci/native-version.test.mjs"]]),
+    ...[
+      "apps/accounts/e2e-api/billing.e2e.ts",
+      "packages/console-ownsand/e2e-api.config.ts",
+    ].map((path) => [path, ["scripts/ci/turbo-env.test.mjs"]]),
+    [
+      "apps/accounts/turbo.json",
+      [
+        "scripts/ci/plan.test.mjs",
+        "scripts/ci/turbo-env.test.mjs",
+        "scripts/ci/turbo-node-pin.test.mjs",
+      ],
+    ],
   ]) {
     await t.test(path, (t) => {
       for (const selected of expected)
