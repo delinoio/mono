@@ -39,6 +39,8 @@ const upstreamTexts = {
   "MIT https://github.com/madsmtm/objc2": "objc2-MIT.txt",
   // LICENSE at d0304f3bcd2ceae6688277091ee7473aa7480e51.
   "MIT https://github.com/OpenByteDev/dlopen2": "dlopen2-MIT.txt",
+  // LICENSE at edc2caf886175ccaebe86078c9cfe1ae2a187328.
+  "MIT https://github.com/wravery/webview2-rs": "webview2-rs-MIT.txt",
   // LICENSE at 0a81fd6928ea3b33c8cd484aa4575d50ffb98012.
   "BSD-3-Clause https://github.com/dropbox/rust-alloc-no-stdlib":
     "rust-alloc-no-stdlib-BSD-3-Clause.txt",
