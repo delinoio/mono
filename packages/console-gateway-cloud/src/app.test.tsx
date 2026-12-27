@@ -198,8 +198,28 @@ test("the embedded workspace omits the topbar and bridges mobile navigation even
     );
     await screen.findByText("https://api.example/v1");
     expect(screen.queryByRole("banner")).toBeNull();
-    expect(document.querySelector(".gw-embedded-bar")).toBeTruthy();
+    const bar = document.querySelector(".gw-embedded-bar") as HTMLElement;
+    expect(bar).toBeTruthy();
     expect(registerStates).toEqual([true]);
+
+    // Without a host bridge ready, users can open the navigation drawer locally.
+    const localTrigger = within(bar).getByRole("button", {
+      name: "Delino Gateway console",
+    });
+    fireEvent.click(localTrigger);
+    expect(screen.getByRole("dialog", { name: "Workspace" })).toBeTruthy();
+    expect(drawerStates.at(-1)).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Workspace" })).toBeNull();
+    expect(drawerStates.at(-1)).toBe(false);
+
+    // Once the host announces readiness, the local trigger hides and host toggle works.
+    act(() => {
+      window.dispatchEvent(new CustomEvent("delino:mobile-nav-host-ready"));
+    });
+    expect(
+      within(bar).queryByRole("button", { name: "Delino Gateway console" }),
+    ).toBeNull();
 
     act(() => {
       window.dispatchEvent(new CustomEvent("delino:mobile-nav-toggle"));

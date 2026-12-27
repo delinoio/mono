@@ -164,15 +164,33 @@ test("embedded mode omits topbar, renders compact utility strip, and bridges mob
     expect(within(bar).getByRole("status")).toBeTruthy();
     expect(within(bar).getByRole("button", { name: "Refresh" })).toBeTruthy();
 
+    // Without a host bridge ready, embedded mode keeps a local mobile nav trigger.
+    const localTrigger = within(bar).getByRole("button", {
+      name: "Delino Gateway console",
+    });
+    expect(localTrigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(localTrigger);
+    expect(localTrigger.getAttribute("aria-expanded")).toBe("true");
+    const localDrawer = screen.getByRole("dialog", { name: "Workspace" });
+    expect(
+      within(localDrawer).getByRole("button", { name: "Installations" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Workspace" })).toBeNull();
+    expect(document.activeElement).toBe(localTrigger);
+
     // Desktop sidebar is omitted at <= 900px and host registration fired.
     expect(shell.querySelector("aside.app-sidebar")).toBeNull();
     expect(registerEvents).toEqual([true]);
 
-    // Host-ready re-announces active state.
+    // Host-ready re-announces active state and hides the local fallback trigger.
     act(() => {
       window.dispatchEvent(new CustomEvent("delino:mobile-nav-host-ready"));
     });
     expect(registerEvents).toEqual([true, true]);
+    expect(
+      within(bar).queryByRole("button", { name: "Delino Gateway console" }),
+    ).toBeNull();
 
     // Host toggle opens the grouped slide-in navigation drawer.
     act(() => {
@@ -207,6 +225,35 @@ test("embedded mode omits topbar, renders compact utility strip, and bridges mob
   } finally {
     window.removeEventListener("delino:mobile-nav-register", onRegister);
     window.removeEventListener("delino:mobile-nav-state", onState);
+  }
+});
+
+test("embedded mode hides local mobile trigger when host acknowledges registration synchronously", async () => {
+  mockMatchMedia(true);
+  setHost(makeHost({ organizationId: "org-1" }));
+
+  const onRegister = (event: Event) => {
+    if ((event as CustomEvent<{ active: boolean }>).detail.active) {
+      event.preventDefault();
+    }
+  };
+  window.addEventListener("delino:mobile-nav-register", onRegister);
+
+  try {
+    render(
+      <Workspace
+        session={{ ID: "hosted" }}
+        onReset={rs.fn()}
+        onSignOut={rs.fn()}
+      />,
+    );
+    await screen.findByText("https://api.example/v1");
+    const bar = document.querySelector(".gw-embedded-bar") as HTMLElement;
+    expect(
+      within(bar).queryByRole("button", { name: "Delino Gateway console" }),
+    ).toBeNull();
+  } finally {
+    window.removeEventListener("delino:mobile-nav-register", onRegister);
   }
 });
 

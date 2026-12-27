@@ -2678,9 +2678,14 @@ strong.value {
 
   .gw-embedded-bar-left {
     flex: 1 1 100%;
+    flex-wrap: nowrap;
   }
 
-  .gw-embedded-bar .workspace-picker,
+  .gw-embedded-bar .workspace-picker {
+    flex: 1;
+    min-width: 0;
+  }
+
   .gw-embedded-bar .workspace-picker select {
     width: 100%;
     max-width: none;

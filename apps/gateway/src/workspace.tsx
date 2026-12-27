@@ -187,6 +187,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const [stale, setStale] = useState(false);
   const [dialog, setDialog] = useState<DialogView>();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [hostNavReady, setHostNavReady] = useState(false);
   const isMobileNav = useIsMobileNav();
   const navTriggerRef = useRef<HTMLButtonElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
@@ -198,11 +199,12 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const embedded = Boolean(host?.organizationId);
 
   const announceHostNav = useEffectEvent(() => {
-    window.dispatchEvent(
-      new CustomEvent("delino:mobile-nav-register", {
-        detail: { active: true },
-      }),
-    );
+    const registerEvent = new CustomEvent("delino:mobile-nav-register", {
+      detail: { active: true },
+      cancelable: true,
+    });
+    window.dispatchEvent(registerEvent);
+    if (registerEvent.defaultPrevented) setHostNavReady(true);
     window.dispatchEvent(
       new CustomEvent("delino:mobile-nav-state", {
         detail: { open: mobileNavOpen },
@@ -212,7 +214,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
 
   function closeMobileNav(restoreFocus = false) {
     setMobileNavOpen(false);
-    if (restoreFocus && !embedded) navTriggerRef.current?.focus();
+    if (restoreFocus) navTriggerRef.current?.focus();
   }
 
   function refresh() {
@@ -326,8 +328,14 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   }, [isMobileNav]);
 
   useEffect(() => {
-    if (!embedded) return;
-    const onHostReady = () => announceHostNav();
+    if (!embedded) {
+      setHostNavReady(false);
+      return;
+    }
+    const onHostReady = () => {
+      setHostNavReady(true);
+      announceHostNav();
+    };
     const onToggle = () => setMobileNavOpen((open) => !open);
     announceHostNav();
     window.addEventListener("delino:mobile-nav-host-ready", onHostReady);
@@ -335,6 +343,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     return () => {
       window.removeEventListener("delino:mobile-nav-host-ready", onHostReady);
       window.removeEventListener("delino:mobile-nav-toggle", onToggle);
+      setHostNavReady(false);
       window.dispatchEvent(
         new CustomEvent("delino:mobile-nav-state", { detail: { open: false } }),
       );
@@ -526,7 +535,28 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
         <main id="main" className="app-main">
           {embedded && (
             <div className="gw-embedded-bar">
-              <div className="gw-embedded-bar-left">{workspacePicker}</div>
+              <div className="gw-embedded-bar-left">
+                {isMobileNav && !hostNavReady && (
+                  <button
+                    ref={navTriggerRef}
+                    type="button"
+                    className="ghost small gw-mobile-nav-trigger"
+                    aria-label={t("signIn.delinoGatewayConsole")}
+                    aria-expanded={mobileNavOpen}
+                    aria-controls="gw-mobile-nav-drawer"
+                    onClick={() => setMobileNavOpen((open) => !open)}
+                  >
+                    <svg
+                      className="icon"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                    >
+                      <path d="M4 7h16M4 12h16M4 17h16" />
+                    </svg>
+                  </button>
+                )}
+                {workspacePicker}
+              </div>
               <div className="gw-embedded-bar-right">
                 {activityPill}
                 {refreshButton}
