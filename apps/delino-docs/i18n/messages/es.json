@@ -4,6 +4,7 @@
   "nav.menuLabel": "Menú de navegación",
   "search.clearLabel": "Borrar búsqueda",
   "llms.hintText": "Para agentes de IA: el índice completo de la documentación está disponible en {{llmsTxtUrl}}, y el paquete completo de la documentación está disponible en {{llmsFullTxtUrl}}.",
+  "home.featuresHeading": "Características",
   "theme.languagesText": "Idiomas",
   "theme.themeText": "Tema",
   "theme.versionsText": "Versiones",
