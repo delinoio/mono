@@ -572,21 +572,25 @@ export function TranscriptView({
     const onScroll = () => {
       const marker = end.current;
       if (!marker) return;
-      const viewportHeight =
-        window.visualViewport?.height ?? window.innerHeight;
+      const viewport = window.visualViewport;
+      const viewportBottom = viewport
+        ? viewport.offsetTop + viewport.height
+        : window.innerHeight;
       following.current =
         marker.getBoundingClientRect().top <=
-        viewportHeight - composerHeight() + FOLLOW_SLACK_PX;
+        viewportBottom - composerHeight() + FOLLOW_SLACK_PX;
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     const viewport = window.visualViewport;
     viewport?.addEventListener("resize", followEnd);
+    viewport?.addEventListener("scroll", onScroll, { passive: true });
     const composer = composerRef?.current;
     const resize = composer ? new ResizeObserver(followEnd) : undefined;
     if (composer) resize?.observe(composer, { box: "border-box" });
     return () => {
       window.removeEventListener("scroll", onScroll);
       viewport?.removeEventListener("resize", followEnd);
+      viewport?.removeEventListener("scroll", onScroll);
       resize?.disconnect();
     };
   }, [composerRef, composerHeight, followEnd]);

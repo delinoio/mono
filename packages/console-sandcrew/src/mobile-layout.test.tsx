@@ -265,9 +265,10 @@ describe("TranscriptView visualViewport handling", () => {
       ),
     );
 
-  test("follows on visualViewport resize and checks scroll position against visualViewport.height", () => {
+  test("follows on visualViewport resize and checks scroll position against visualViewport.offsetTop + height", () => {
     const listeners = new Map<string, Set<EventListener>>();
     const viewport = {
+      offsetTop: 0,
       height: 360,
       addEventListener(type: string, listener: EventListener) {
         let set = listeners.get(type);
@@ -314,7 +315,7 @@ describe("TranscriptView visualViewport handling", () => {
       });
       expect(scrolls).toHaveLength(2);
 
-      // Marker is below visualViewport.height (360) even if inside window.innerHeight.
+      // Marker is below visualViewport bottom (0 + 360) even if inside window.innerHeight.
       const marker = container.querySelector(".chat")!.lastElementChild!;
       marker.getBoundingClientRect = () => ({ top: 500 }) as DOMRect;
       fireEvent.scroll(window);
@@ -324,6 +325,84 @@ describe("TranscriptView visualViewport handling", () => {
 
       unmount();
       expect(listeners.get("resize")?.size ?? 0).toBe(0);
+      expect(listeners.get("scroll")?.size ?? 0).toBe(0);
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
+  test("keeps following when pinch-zoomed with a nonzero visualViewport.offsetTop", () => {
+    const listeners = new Map<string, Set<EventListener>>();
+    const viewport = {
+      offsetTop: 300,
+      height: 400,
+      addEventListener(type: string, listener: EventListener) {
+        let set = listeners.get(type);
+        if (!set) {
+          set = new Set();
+          listeners.set(type, set);
+        }
+        set.add(listener);
+      },
+      removeEventListener(type: string, listener: EventListener) {
+        listeners.get(type)?.delete(listener);
+      },
+      dispatch(type: string) {
+        for (const listener of listeners.get(type) ?? []) {
+          listener(new Event(type));
+        }
+      },
+    };
+    Object.defineProperty(window, "visualViewport", {
+      configurable: true,
+      value: viewport,
+    });
+
+    const composer = document.createElement("form");
+    composer.getBoundingClientRect = () => ({ height: 100 }) as DOMRect;
+    const composerRef = { current: composer };
+
+    const scrolls: unknown[] = [];
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (arg) {
+      scrolls.push(arg);
+    };
+    try {
+      const view = (values: string[]) => (
+        <TranscriptView
+          transcript={chunks(...values)}
+          loaded
+          loadError={undefined}
+          onRetry={() => {}}
+          composerRef={composerRef}
+        />
+      );
+      const { rerender, container, unmount } = render(view(["Hi"]));
+      expect(scrolls).toHaveLength(1);
+
+      // Visual viewport spans layout-viewport y=[300, 700]; with a 100px composer
+      // the unobstructed bottom edge is at y=600, so top=600 must stay following.
+      const marker = container.querySelector(".chat")!.lastElementChild!;
+      marker.getBoundingClientRect = () => ({ top: 600 }) as DOMRect;
+      act(() => {
+        viewport.dispatch("scroll");
+      });
+
+      rerender(view(["Hi", " more"]));
+      expect(scrolls).toHaveLength(2);
+
+      // Once scrolled above the end (marker past 600 + 24px slack), stop following.
+      marker.getBoundingClientRect = () => ({ top: 650 }) as DOMRect;
+      act(() => {
+        viewport.dispatch("scroll");
+      });
+
+      rerender(view(["Hi", " more", " chunks"]));
+      expect(scrolls).toHaveLength(2);
+
+      unmount();
+      expect(listeners.get("resize")?.size ?? 0).toBe(0);
+      expect(listeners.get("scroll")?.size ?? 0).toBe(0);
     } finally {
       Element.prototype.scrollIntoView = originalScrollIntoView;
     }
