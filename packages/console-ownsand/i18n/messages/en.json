@@ -399,6 +399,7 @@
   "invitations.createDialog.role": "Role",
   "invitations.secret.title": "Your invitation link",
   "invitations.secret.label": "Invitation link",
+  "apiKeys.personal": "Personal API keys",
   "apiKeys.title": "API keys",
   "apiKeys.description": "Programs such as CI jobs and AI agents use API keys to manage sandboxes. API keys cannot read member information.",
   "apiKeys.create": "Create API key",

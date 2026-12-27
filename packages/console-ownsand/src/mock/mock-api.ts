@@ -496,6 +496,7 @@ function revokeInvitationsByCreator(org: OrgState, userId: string) {
 
 interface Membership {
   membershipId: string;
+  personalKeys: ApiKey[];
   member: Member;
 }
 
@@ -616,6 +617,7 @@ function newMembership(
 ): Membership {
   return {
     membershipId: newMockId(),
+    personalKeys: [],
     member: create(MemberSchema, {
       organizationId: orgId,
       userId,
@@ -1644,12 +1646,10 @@ function createMockTransportFor(
   // a caller's spelling case-insensitively for every organization-scoped RPC.
   // The server also validates the ID before it authorizes the caller, so a
   // malformed ID is invalid_argument and only a UUID v7 can be not_found.
-  const membership = (orgId: string): { org: OrgState; role: Role } => {
+  const membership = (orgId: string) => {
     requireUuidV7(orgId, "organization_id");
     const org = orgs.get(orgId.toLowerCase());
-    const m = org?.members.find(
-      ({ member }) => member.userId === userId,
-    )?.member;
+    const m = org?.members.find(({ member }) => member.userId === userId);
     if (org === undefined || m === undefined) {
       throw new ConnectError("organization not found", Code.NotFound);
     }
@@ -1658,7 +1658,7 @@ function createMockTransportFor(
     if (billingOf(org).phase === BillingPhase.SUSPENDED) {
       pauseSandboxesForSuspension(org);
     }
-    return { org, role: m.role };
+    return { org, role: m.member.role, membership: m };
   };
   const requireAdmin = (role: Role) => {
     if (role !== Role.OWNER && role !== Role.ADMIN) {
@@ -2316,15 +2316,28 @@ function createMockTransportFor(
       },
     });
 
+    function scopedKeys(organizationId: string, headers: Headers) {
+      const { org, role, membership: caller } = membership(organizationId);
+      const scope = headers.get("Delino-Key-Scope");
+      if (scope === "personal") return caller.personalKeys;
+      if (scope && scope !== "organization") {
+        throw new ConnectError(
+          "invalid Delino-Key-Scope",
+          Code.InvalidArgument,
+        );
+      }
+      requireAdmin(role);
+      return org.apiKeys;
+    }
+
     router.service(ApiKeyService, {
-      createApiKey(req) {
-        const { org, role } = membership(req.organizationId);
-        requireAdmin(role);
+      createApiKey(req, ctx) {
+        const keys = scopedKeys(req.organizationId, ctx.requestHeader);
         const name = requireDisplayName(req.name);
         const value = secret("osk");
         const apiKey = create(ApiKeySchema, {
           apiKeyId: newMockId(),
-          organizationId: org.organization.organizationId,
+          organizationId: req.organizationId.toLowerCase(),
           name,
           state: ApiKeyState.ACTIVE,
           createdBy: { kind: PrincipalKind.USER, id: userId },
@@ -2333,27 +2346,24 @@ function createMockTransportFor(
         });
         // The control plane lists in ascending ID order (UUID v7), so a new key
         // is last.
-        org.apiKeys.push(apiKey);
+        keys.push(apiKey);
         return { apiKey, apiKeySecret: value };
       },
-      listApiKeys(req) {
-        const { org, role } = membership(req.organizationId);
-        requireAdmin(role);
+      listApiKeys(req, ctx) {
         const { page, nextPageToken } = pageOf(
-          org.apiKeys,
+          scopedKeys(req.organizationId, ctx.requestHeader),
           req,
           (k) => k.apiKeyId,
         );
         return { apiKeys: page, nextPageToken };
       },
-      revokeApiKey(req) {
-        const { org, role } = membership(req.organizationId);
-        requireAdmin(role);
+      revokeApiKey(req, ctx) {
+        const keys = scopedKeys(req.organizationId, ctx.requestHeader);
         requireUuidV7(req.apiKeyId, "api_key_id");
         // API key IDs are stored in canonical lowercase; like the server,
         // match a caller's spelling case-insensitively.
         const apiKeyId = req.apiKeyId.toLowerCase();
-        const key = org.apiKeys.find((k) => k.apiKeyId === apiKeyId);
+        const key = keys.find((k) => k.apiKeyId === apiKeyId);
         if (key === undefined)
           throw new ConnectError("API key not found", Code.NotFound);
         if (key.state === ApiKeyState.REVOKED) return { apiKey: key };
