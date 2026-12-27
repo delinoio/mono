@@ -13,7 +13,7 @@ import (
 
 // The caller's membership lock of CreateDevSession. The recheck of a profile
 // write reads the same row under FOR SHARE (membershipRecheckQuery).
-const devSessionMembershipQuery = "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE"
+const devSessionMembershipQuery = "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 AND membership_id=$3 FOR UPDATE"
 
 // devSessionProfileWrites are the profile writes that lock the profile row
 // exclusively.

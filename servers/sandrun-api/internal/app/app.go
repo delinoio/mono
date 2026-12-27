@@ -51,9 +51,11 @@ type Extension func(r *Registry) error
 
 // Options configures the control plane.
 type Options struct {
-	DB     *db.DB
-	Logger *slog.Logger
-	Now    func() time.Time
+	Directory        api.Directory
+	SandCrewClientID string
+	DB               *db.DB
+	Logger           *slog.Logger
+	Now              func() time.Time
 
 	Logto   api.TokenValidator
 	Secrets *secrets.Keyring
@@ -164,6 +166,9 @@ func (r *Registry) OnOrganizationDeletion(h api.OrganizationDeletionHook) {
 // registerCore mounts the services of the core layer and its daily job.
 func registerCore(r *Registry) error {
 	s := r.Service
+	if s.Directory != nil {
+		r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "directory", RunFunc: s.DirectoryWorker})
+	}
 	r.Handle(sandrunv1connect.NewOrganizationServiceHandler(api.OrganizationHandler{Service: s}, r.HandlerOptions()...))
 	r.Handle(sandrunv1connect.NewMemberServiceHandler(api.MemberHandler{Service: s}, r.HandlerOptions()...))
 	r.Handle(sandrunv1connect.NewApiKeyServiceHandler(api.APIKeyHandler{Service: s}, r.HandlerOptions()...))
@@ -188,6 +193,7 @@ func New(opts Options) (*App, error) {
 		opts.InstanceID = api.NewID()
 	}
 	svc := &api.Service{
+		Directory: opts.Directory, SandCrewClientID: opts.SandCrewClientID,
 		DB:           opts.DB,
 		Logger:       opts.Logger,
 		Now:          opts.Now,

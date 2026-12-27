@@ -466,6 +466,9 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 	if err != nil {
 		return nil, err
 	}
+	if s.Directory != nil && ownsandOrg != c.OrganizationID {
+		return nil, api.ErrPermission("select the same OwnSand organization")
+	}
 	key := req.Msg.GetOwnsandApiKey()
 	if err := validateAPIKey(key); err != nil {
 		return nil, err

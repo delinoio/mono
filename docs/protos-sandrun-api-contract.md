@@ -34,6 +34,8 @@ This contract owns the Connect RPC schemas of [`sandrun`](project-sandrun.md) in
 
 ### Public services
 
+In [shared directory mode](servers-sandrun-api-foundation.md#shared-directory), use Accounts for organization and membership administration. SandRun rejects those operations with `failed_precondition`. It retains `GetOrganization`, `ListOrganizations` and `UpdateOrganizationSettings`. Only direct users can list organizations. Delegated clients must supply the selected organization on resource requests. Direct session operations cannot address sessions created by a delegated client, or vice versa.
+
 The control plane serves every public service at `https://sandrun.api.delino.io`. Every RPC except `OrganizationService.CreateOrganization`, `OrganizationService.ListOrganizations` and `MemberService.AcceptInvitation` takes an `organization_id`. The [control plane contract](servers-sandrun-api-foundation.md#authorization) owns the role that each RPC requires.
 
 | Service                | RPC                          | Kind             | Purpose                                                                                                                                                                                                                                                                                                                          |

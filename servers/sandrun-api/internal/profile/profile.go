@@ -512,6 +512,9 @@ func (h *Handler) CreateRunnerProfile(ctx context.Context, req *connect.Request[
 		if err := insert(ctx, tx, p); err != nil {
 			return err
 		}
+		if err := s.QueueActivation(ctx, tx, c); err != nil {
+			return err
+		}
 		if err := ps.checkGitHubLabelClaim(ctx, tx, p, claim); err != nil {
 			return err
 		}

@@ -93,9 +93,11 @@ func DefaultLimits(now func() time.Time) Limits {
 // Service holds the dependencies of every handler, of the core layer and of
 // later layers.
 type Service struct {
-	DB     *db.DB
-	Logger *slog.Logger
-	Now    func() time.Time
+	Directory        Directory
+	SandCrewClientID string
+	DB               *db.DB
+	Logger           *slog.Logger
+	Now              func() time.Time
 	// Secrets encrypts stored organization credentials.
 	Secrets      *secrets.Keyring
 	Limits       Limits
