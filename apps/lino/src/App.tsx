@@ -27,6 +27,7 @@ import {
   linoTransport,
   native,
   PlatformContext,
+  supportsSetup,
   useDesktop,
   type Session,
 } from "./ipc.ts";
@@ -49,7 +50,7 @@ export function App() {
   const [code, setCode] = useState("");
   const generation = useRef(0);
   useEffect(() => {
-    if (session?.platform === "macos" || session?.platform === "windows")
+    if (supportsSetup(session?.platform))
       void native
         .tray({
           open: t("common.open"),
@@ -289,6 +290,7 @@ function Home({
   const { t } = useI18n();
   const cache = useQueryClient();
   const desktop = useDesktop();
+  const canSetup = supportsSetup(useContext(PlatformContext));
   const home = useQuery(
     LinoService.method.getHome,
     {},
@@ -330,7 +332,7 @@ function Home({
         </Card>
       </main>
     );
-  const View = desktop ? DesktopAssistant : Assistant;
+  const View = canSetup ? DesktopAssistant : Assistant;
   return (
     <View
       data={home.data}
@@ -512,7 +514,8 @@ function Assistant({
 }: AssistantProps & { setup?: ReturnType<typeof useOnboarding> }) {
   const { t, lang } = useI18n();
   const platform = useContext(PlatformContext);
-  const desktop = Boolean(setup);
+  const desktop = useDesktop();
+  const hasSetup = Boolean(setup);
   const computer = setup && computerStatus(setup.state);
   const [page, setPage] = useState<Page>();
   const [references, setReferences] = useState<Memory[]>([]);
@@ -535,12 +538,12 @@ function Assistant({
     setMemoryId(id);
   }
   useEffect(() => {
-    if (!desktop) return;
+    if (!hasSetup) return;
     const listener = native.onComputer(() => navigate("computer"));
     return () => {
       void listener.then((off) => off()).catch(() => {});
     };
-  }, [desktop]);
+  }, [hasSetup]);
 
   function renderNavButton(item: { id: Page; icon: IconName }) {
     const active = item.id === current;
@@ -584,7 +587,7 @@ function Assistant({
           <Separator className="lino-nav-divider" />
           <div className="lino-nav-group">
             {navItems.system
-              .filter((item) => desktop || item.id !== "computer")
+              .filter((item) => setup || item.id !== "computer")
               .map(renderNavButton)}
           </div>
         </nav>
@@ -663,7 +666,7 @@ function Assistant({
             setReferences((list) => list.filter((m) => m.memoryId !== id))
           }
           openMemory={openMemory}
-          setup={desktop ? () => navigate("computer") : undefined}
+          setup={setup ? () => navigate("computer") : undefined}
         />
         {current === "memory" && (
           <Memories

@@ -2801,6 +2801,7 @@ version = "0.1.10"
 dependencies = [
  "base64 0.22.1",
  "cc",
+ "gtk4",
  "native-session",
  "objc2-foundation",
  "reqwest",
@@ -2815,6 +2816,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
+ "tauri-runtime-cef",
  "tauri-runtime-wry",
  "tempfile",
  "tokio",

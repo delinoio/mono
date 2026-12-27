@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "targets": ["deb", "rpm", "appimage"],
+    "linux": {
+      "deb": { "depends": ["libgtk-4-1 (>= 4.10)"] },
+      "rpm": { "depends": ["libgtk-4.so.1()(64bit)"] }
+    }
+  }
+}
