@@ -42,6 +42,23 @@ describe("glossary", () => {
     assert.deepEqual(words(source, "Inicie el gateway.", "es"), ["gateway"]);
   });
 
+  it("ignores a link destination on the next line", () => {
+    const source = "Open the [guide](\n/guide/snapshot).";
+    const reference = "Open the [guide][g].\n\n[g]:\n/guide/snapshot";
+    for (const [english, translation] of [
+      [`A snapshot. ${source}`, "Abra la [guía](\n/es/guide/snapshot)."],
+      [
+        `A snapshot. ${reference}`,
+        "Abra la [guía][g].\n\n[g]:\n/es/guide/snapshot",
+      ],
+    ])
+      assert.deepEqual(words(english, translation, "es"), [], translation);
+    assert.deepEqual(
+      words("A snapshot.", "Un [snapshot](\n/es/guide/snapshot).", "es"),
+      ["snapshot"],
+    );
+  });
+
   it("checks the prose between two code blocks", () => {
     const translation = "```sh\na\n````\n\nInicie el gateway.\n\n```sh\nb\n```";
     assert.deepEqual(words("Start the gateway.", translation, "es"), [

@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs";
 
-import { maskMarkdownCode } from "./markdown-translation.mjs";
+import { maskMarkdownCodeAndDestinations } from "./markdown-translation.mjs";
 
 /** One word per concept and language, shared by every app and guide. */
 export const glossary = JSON.parse(
@@ -21,12 +21,13 @@ const notProse = [
   /https?:\/\/[^\s)]+/gu,
   /Delino Gateway(?: Cloud)?|Gateway Cloud|Delino Accounts/gu,
 ];
-// The Markdown scanner finds the code of a page, so that a fence in a block
-// quote or with a longer closing run is code here as it is for the renderer.
+// The Markdown scanner finds the code and the link destinations of a page, so
+// that a fence in a block quote or with a longer closing run, or a destination
+// on the line after its link text, is read here as the renderer reads it.
 const prose = (text, markdown) =>
   notProse.reduce(
     (rest, pattern) => rest.replace(pattern, " "),
-    markdown ? maskMarkdownCode(text) : text,
+    markdown ? maskMarkdownCodeAndDestinations(text) : text,
   );
 
 // Identifiers such as delino-gateway. Only translations drop them, because

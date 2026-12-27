@@ -912,9 +912,17 @@ function editOutsideCode(text, edit) {
   return edit(maskRanges(text, scan.code), scan);
 }
 
-// The text with its code blocks and code spans masked at the original offsets.
-export function maskMarkdownCode(text) {
-  return editOutsideCode(text, (masked) => masked);
+// The text with its code blocks, code spans and link destinations masked at the
+// original offsets. A destination can be on the line after its `](` or `]:`,
+// which only the link scanner follows. The frontmatter is not Markdown, so the
+// scanner reads it blanked and the result keeps it.
+export function maskMarkdownCodeAndDestinations(text) {
+  return editOutsideCode(text, (masked, scan) => {
+    const body = masked.replace(FRONTMATTER, (head) =>
+      "\u0000".repeat(head.length),
+    );
+    return maskRanges(masked, markdownLinkRanges(body, scan));
+  });
 }
 
 function maskCode(text, replace) {
