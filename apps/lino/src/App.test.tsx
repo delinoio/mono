@@ -548,3 +548,71 @@ test("desktop removal waits for confirmation and preserves the service", async (
   );
   await waitFor(() => expect(changes).toEqual(["lino_uninstall"]));
 });
+
+test("briefing highlights urgent findings with evidence and marks items read", async () => {
+  const marked: unknown[] = [];
+  mount((method, message) => {
+    if (method === "GetHome")
+      return {
+        ...home,
+        briefings: [
+          {
+            briefingId: "b-urgent",
+            text: "Rail pass reservations opened",
+            evidence: "JR West booking table updated",
+            urgent: true,
+            read: false,
+            taskId: "t-1",
+            memoryIds: ["m-1"],
+          },
+          {
+            briefingId: "b-read",
+            text: "Hotel booking checked",
+            urgent: false,
+            read: true,
+          },
+        ],
+        tasks: [
+          {
+            taskId: "t-1",
+            condition: "Watch rail pass dates",
+            status: "TASK_STATUS_ACTIVE",
+            checkCount: 4,
+          },
+        ],
+      };
+    if (method === "MarkRead") marked.push(message);
+    return {};
+  });
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: new RegExp(source["nav.briefing"]),
+    }),
+  );
+  expect(screen.getByText(source["brief.urgent"])).toBeTruthy();
+  expect(screen.getByText("JR West booking table updated")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: source["brief.read"] }));
+  await waitFor(() => expect(marked).toEqual([{ briefingId: "b-urgent" }]));
+  fireEvent.click(screen.getByRole("button", { name: source["brief.task"] }));
+  expect(await screen.findByText("Watch rail pass dates")).toBeTruthy();
+});
+
+test("settings stepper controls adjust numeric budgets within bounds", async () => {
+  mount((method) => {
+    if (method === "GetHome") return home;
+    return {};
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const concurrent = screen.getByLabelText<HTMLInputElement>(
+    source["settings.concurrent"],
+  );
+  expect(concurrent.value).toBe("2");
+  fireEvent.click(
+    screen.getByRole("button", { name: `+ ${source["settings.concurrent"]}` }),
+  );
+  expect(concurrent.value).toBe("3");
+  fireEvent.click(
+    screen.getByRole("button", { name: `- ${source["settings.concurrent"]}` }),
+  );
+  expect(concurrent.value).toBe("2");
+});
