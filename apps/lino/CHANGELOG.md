@@ -1,5 +1,11 @@
 # @apps/lino
 
+## 0.1.10
+
+### Patch Changes
+
+- a69a328: Keep users signed in when DeliDev or Lino restarts on iOS and Android. DeliDev hides the workspace immediately on sign-out and lets users retry if the device cannot clear the saved session.
+
 ## 0.1.9
 
 ### Patch Changes
