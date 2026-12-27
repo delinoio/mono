@@ -16,6 +16,8 @@ Set `PUBLIC_LOGTO_ENDPOINT` and `PUBLIC_LOGTO_APP_ID` from `LOGTO_ENDPOINT` and 
 
 On sign-in ensure the personal organization, then list all pages of current memberships. Select the personal organization at `/`. Load a fresh document on organization change. Owners can create invitations, change roles, manage grants, rename and delete teams, and transfer ownership. Administrators can invite and remove ordinary members. Non-owners can leave. Share the invitation link with the intended recipient. Opening `/invite/{id}` requires explicit acceptance. Billing settings link to Accounts and do not create a billing link.
 
+A successful Create organization opens the new team while the dialog that sent the request is still open. If the user dismisses the dialog while the request is pending, a later success refreshes the organization list and keeps the current page and its drafts.
+
 ## Interfaces and Contracts
 
 The home link in the top bar and the sign-in, loading and authentication error cards show the Delino Console logo. The product switcher and catalog show each product’s own logo.

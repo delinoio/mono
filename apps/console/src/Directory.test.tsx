@@ -256,6 +256,76 @@ test("organization switcher switches organizations and opens the create dialog",
   expect(replace).toHaveBeenCalledWith("/acme-labs/");
 });
 
+async function submitCreateOrganization(name: string) {
+  fireEvent.click(screen.getAllByRole("button", { name: messages.create })[0]);
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(messages.name), {
+    target: { value: name },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+  return dialog;
+}
+
+const dismissals: [string, (dialog: HTMLElement) => void][] = [
+  ["Escape", (dialog) => fireEvent.keyDown(dialog, { key: "Escape" })],
+  [
+    "an outside press",
+    () => {
+      fireEvent.pointerDown(document.body);
+      fireEvent.pointerUp(document.body);
+      // The dialog swallows the click that ends the press.
+      fireEvent.click(document.body);
+    },
+  ],
+];
+
+test.each(dismissals)(
+  "a creation that finishes after %s keeps the current page",
+  async (_, dismiss) => {
+    using replace = rs
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => {});
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const organizations = [personal, team];
+    let requested = false;
+    mount("/studio/", {
+      listOrganizations: () => ({ organizations: [...organizations] }),
+      createOrganization: async (request) => {
+        requested = true;
+        await gate;
+        const organization = {
+          ...team,
+          organizationId: "new-org",
+          name: request.name,
+          slug: request.slug,
+        };
+        organizations.push(organization);
+        return { organization };
+      },
+    });
+    await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+    const dialog = await submitCreateOrganization("Acme Labs");
+    await waitFor(() => expect(requested).toBe(true));
+    dismiss(dialog);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    release();
+
+    // The switcher lists the new team once the directory is read again.
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Organization: Studio" }),
+    );
+    await screen.findByRole("menuitem", { name: /Acme Labs/ });
+    expect(replace).not.toHaveBeenCalled();
+  },
+);
+
 test("does not fall back to a personal product on an inaccessible route", async () => {
   mount("/studio/ownsand", {
     listOrganizations: () => ({

@@ -24,7 +24,7 @@ import { PageHeader } from "delino-ui/page-header";
 import { Skeleton } from "delino-ui/skeleton";
 import { StatCard, StatGrid } from "delino-ui/stat-card";
 import { ToastRegion } from "delino-ui/toast";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { access, products, productTarget } from "./catalog.ts";
 import { useChange } from "./changes.ts";
 import { useI18n } from "./i18n.ts";
@@ -127,6 +127,9 @@ export function Directory({
   );
   const change = useChange();
   const [createOpen, setCreateOpen] = useState(false);
+  // Counts dismissals of the Create organization dialog. A request can finish
+  // after its dialog closed, and navigating then would discard newer work.
+  const createDismissals = useRef(0);
 
   const personal = useQuery({
     queryKey: ["personal"],
@@ -162,6 +165,29 @@ export function Directory({
       return result;
     },
   });
+
+  const createDialog = (
+    <CreateOrganizationDialog
+      open={createOpen}
+      onOpenChange={(open) => {
+        if (!open) createDismissals.current += 1;
+        setCreateOpen(open);
+      }}
+      pending={change.isPending}
+      error={change.isError}
+      onSubmit={({ name, slug: newSlug }) => {
+        const dismissals = createDismissals.current;
+        change.mutate(async () => {
+          const { organization } = await api.createOrganization({
+            name,
+            slug: newSlug,
+          });
+          if (createDismissals.current === dismissals)
+            openOrganization(organization);
+        });
+      }}
+    />
+  );
 
   const logoutBanner = logoutFailed ? (
     <div className="console-global-banner">
@@ -322,24 +348,7 @@ export function Directory({
           />
           {logoutBanner}
           {rendered}
-          <CreateOrganizationDialog
-            open={createOpen}
-            onOpenChange={setCreateOpen}
-            pending={change.isPending}
-            error={change.isError}
-            onSubmit={({ name, slug: newSlug }) => {
-              change.mutate(async () =>
-                openOrganization(
-                  (
-                    await api.createOrganization({
-                      name,
-                      slug: newSlug,
-                    })
-                  ).organization,
-                ),
-              );
-            }}
-          />
+          {createDialog}
         </div>
       </AppShellNavProvider>
     );
@@ -369,24 +378,7 @@ export function Directory({
           />
           {logoutBanner}
           {renderProduct(org)}
-          <CreateOrganizationDialog
-            open={createOpen}
-            onOpenChange={setCreateOpen}
-            pending={change.isPending}
-            error={change.isError}
-            onSubmit={({ name, slug: newSlug }) => {
-              change.mutate(async () =>
-                openOrganization(
-                  (
-                    await api.createOrganization({
-                      name,
-                      slug: newSlug,
-                    })
-                  ).organization,
-                ),
-              );
-            }}
-          />
+          {createDialog}
         </div>
       </AppShellNavProvider>
     );
@@ -733,24 +725,7 @@ export function Directory({
         )}
       </AppShell>
 
-      <CreateOrganizationDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        pending={change.isPending}
-        error={change.isError}
-        onSubmit={({ name, slug: newSlug }) => {
-          change.mutate(async () =>
-            openOrganization(
-              (
-                await api.createOrganization({
-                  name,
-                  slug: newSlug,
-                })
-              ).organization,
-            ),
-          );
-        }}
-      />
+      {createDialog}
     </>
   );
 }
