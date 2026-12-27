@@ -308,6 +308,23 @@ export function CreateSandboxDialog({
       setValidation({ ...validation, values });
     }
   });
+  // A submit with errors moves the focus to the first invalid field in the form
+  // and scrolls the dialog to it. Otherwise the focus stays on Create, and on a
+  // short screen every message can be outside the visible part.
+  const resourceRow = useRef<HTMLDivElement>(null);
+  const focusInvalidField = useRef(false);
+  useEffect(() => {
+    // Only the submit moves the focus, not the later checks of the fields.
+    if (!focusInvalidField.current) return;
+    focusInvalidField.current = false;
+    const field = resourceRow.current
+      ?.closest("form")
+      ?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    // Center the field, so its label and its message are visible too. The
+    // scroll of `focus()` can stop with the field at the edge of the dialog.
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: "center" });
+  }, [validation]);
   // A typed draft can change without a state change, for example `2` typed
   // over a kept `0` while the value is still 2. So the number fields also
   // render on the events that can change their text.
@@ -497,6 +514,7 @@ export function CreateSandboxDialog({
             fieldErrors(values, i18n),
           ) as CheckedField[];
           const parsed = parseLabels(labelText, i18n);
+          focusInvalidField.current = reported.length > 0;
           setValidation(
             reported.length > 0
               ? { reported: new Set(reported), values }
@@ -731,7 +749,7 @@ export function CreateSandboxDialog({
           )}
         </QueryBoundary>
       )}
-      <div className="field-row" {...draftEvents}>
+      <div ref={resourceRow} className="field-row" {...draftEvents}>
         <NumberInput
           label={t("sandboxes.createDialog.vcpus")}
           decrementLabel={t("common.decrease")}
