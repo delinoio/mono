@@ -78,8 +78,8 @@ function shown() {
       .querySelectorAll("tbody .cell-strong"),
     (cell) => cell.textContent,
   );
-  expect(screen.getByText(/^\d+ credentials$/).textContent).toBe(
-    `${names.length} credentials`,
+  expect(screen.getByText(/^\d+ credentials?$/).textContent).toBe(
+    `${names.length} ${names.length === 1 ? "credential" : "credentials"}`,
   );
   return names;
 }

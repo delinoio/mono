@@ -213,10 +213,10 @@ export function AccessPage({
             />
             <KpiCard
               label={t("access.scopes")}
-              value={t("access.orgsAndTeams", {
-                orgs: orgs.length,
-                teams: teams.length,
-              })}
+              value={[
+                plural("access.orgsCount", orgs.length),
+                plural("access.teamsCount", teams.length),
+              ].join(" · ")}
               caption={plural(
                 "access.workspacesAccessibleCount",
                 workspaces.length,
@@ -1037,11 +1037,11 @@ export function ConfigurationPage({
                 </button>
               </div>
               <div className="pill-list mt-md">
-                <Badge>{t("config.providers", { providersCount })}</Badge>
-                <Badge>{t("config.aliases", { aliasesCount })}</Badge>
-                <Badge>{t("config.keyPolicies", { keyPoliciesCount })}</Badge>
+                <Badge>{plural("config.providers", providersCount)}</Badge>
+                <Badge>{plural("config.aliases", aliasesCount)}</Badge>
+                <Badge>{plural("config.keyPolicies", keyPoliciesCount)}</Badge>
                 <Badge>
-                  {t("config.customerPolicies", { customerPoliciesCount })}
+                  {plural("config.customerPolicies", customerPoliciesCount)}
                 </Badge>
               </div>
             </article>

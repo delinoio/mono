@@ -864,7 +864,7 @@ export function PoliciesPage({
               <dt>{t("policies.maxQueueDepth")}</dt>
               <dd className="tabular">
                 {typeof queue.Depth === "number" && queue.Depth > 0
-                  ? t("policies.requests", { depth: formatNumber(queue.Depth) })
+                  ? plural("policies.requests", queue.Depth)
                   : t("policies.default")}
               </dd>
             </div>

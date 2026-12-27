@@ -69,12 +69,7 @@ test.each([
     "1 degraded · 1 healthy",
     "warning",
   ],
-  [
-    "healthy rows",
-    [row("gpt-5", "healthy")],
-    "All 1 models healthy",
-    "success",
-  ],
+  ["healthy rows", [row("gpt-5", "healthy")], "1 model healthy", "success"],
 ])("summarizes %s", async (_, statuses, text, tone) => {
   const badge = await healthBadge(statuses, /healthy$/);
   expect(badge.textContent).toBe(text);
