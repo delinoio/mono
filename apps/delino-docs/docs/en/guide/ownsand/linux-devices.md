@@ -61,7 +61,7 @@ For sandboxes with outbound access, the agent:
 
 - creates one network device for each sandbox. Its name starts with `osb-`.
 - enables IPv4 forwarding.
-- owns one `nftables` table named `inet ownsand`. The table gives sandboxes internet access and blocks the device and private networks. The agent does not change other tables.
+- owns one `nftables` table named `inet ownsand`. The table gives sandboxes internet access and blocks access to the device and to private networks. The agent does not change other tables.
 - forwards DNS queries from sandboxes to the first name server in the device's `/etc/resolv.conf`.
 
 The agent checks every 30 seconds that its table exists, and recreates it if another program removed it. If your own firewall rules drop forwarded traffic, allow traffic from the `osb-*` devices.
