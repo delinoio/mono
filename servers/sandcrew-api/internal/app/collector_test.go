@@ -4,6 +4,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -381,4 +382,72 @@ func TestProtocolVersions(t *testing.T) {
 		return e.metric("collector_lag_events") > 0 && e.metric("collector_event_age_seconds") > 0
 	})
 	time.Sleep(time.Millisecond)
+}
+
+// A response without its event breaks only its own stream.
+func TestResponseWithoutEvent(t *testing.T) {
+	e := newEnv(t).setup()
+	c := e.manual()
+	s, m := e.idleSession(c)
+	other, n := e.idleSession(c)
+	last, otherLast := e.sequence(s.SessionId), e.sequence(other.SessionId)
+	attaches := len(m.g.Attaches(m.x))
+	// The open stream is the one of the bridge start.
+	m.g.SendEmptyResponse()
+	e.eventually("the next attach", func() bool { return len(m.g.Attaches(m.x)) > attaches })
+	m.emit(says("after"))
+	n.emit(says("other"))
+	e.eventually("the events", func() bool {
+		return e.sequence(s.SessionId) == last+1 && e.sequence(other.SessionId) == otherLast+1 && e.offset(s.SessionId) == m.g.StdoutSize(m.x)
+	})
+	if len(e.events(alice, s.SessionId)) != last+1 || len(e.events(alice, other.SessionId)) != otherLast+1 {
+		t.Fatal("transcript")
+	}
+}
+
+// A response without its event confirms no attach.
+func TestResponseWithoutEventBeforeAttach(t *testing.T) {
+	e := newEnv(t).setup()
+	s, m := e.idleSession(e.manual())
+	last := e.sequence(s.SessionId)
+	e.stop()
+	e.exec(`UPDATE sessions SET runtime=((runtime::jsonb-'bridge_started')||'{"catching_up":true}')::json WHERE session_id=$1`, s.SessionId)
+	// The wait after the broken stream leaves time to read the state.
+	e.options.Timing.BackoffMin, e.options.Timing.BackoffMax = time.Second, time.Second
+	m.g.SendEmptyResponse()
+	e.start()
+	e.eventually("the broken stream", func() bool {
+		return slices.ContainsFunc(e.logs.records("sandrun_call"), func(r map[string]any) bool {
+			return r["rpc"] == "AttachDevSessionExec" && r["code"] == "unavailable"
+		})
+	})
+	attach := `SELECT format('%s/%s',coalesce(runtime->>'bridge_started','false'),coalesce(runtime->>'catching_up','false')) FROM sessions WHERE session_id=$1`
+	if got := scalar[string](e, attach, s.SessionId); got != "false/true" {
+		t.Fatal(got)
+	}
+	e.eventually("the attach", func() bool { return scalar[string](e, attach, s.SessionId) == "true/false" })
+	m.emit(says("after"))
+	e.eventually("the event", func() bool { return e.sequence(s.SessionId) == last+1 })
+}
+
+// SandRun answers a bridge start with a response without its event. The
+// collector attaches to that exec instead of starting another one.
+func TestResponseWithoutEventAtStart(t *testing.T) {
+	e := newEnv(t).setup()
+	c := e.manual()
+	var once sync.Once
+	e.fake.Before("ExecDevSession", func(_ context.Context, k sandrunfake.Call) error {
+		for _, g := range e.fake.Guests() {
+			if g.ID() == k.Dev {
+				once.Do(g.SendEmptyResponse)
+			}
+		}
+		return nil
+	})
+	s, m := e.idleSession(c)
+	m.emit(says("after"))
+	e.eventually("the event", func() bool { return e.offset(s.SessionId) == m.g.StdoutSize(m.x) })
+	if len(m.g.Attaches(m.x)) == 0 || len(c) != 0 {
+		t.Fatal("not attached to the first exec")
+	}
 }
