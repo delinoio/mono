@@ -110,7 +110,9 @@ Les propriétaires et les administrateurs reçoivent les e-mails suivants. Ils s
 | `A linked organization was blocked for non-payment`         | Une organisation est bloquée. L’e-mail indique l’heure de la suspension.                                    |
 | `A linked organization was suspended for non-payment`       | Une organisation est restée bloquée pendant 3 jours.                                                        |
 
-Pour modifier le seuil d’alerte de solde faible, ouvrez **Paramètres** et saisissez un montant dans **Seuil d’alerte (crédits)**. La valeur par défaut est de 10 000 crédits et le minimum est de 0 crédits. Vous recevez un e-mail chaque fois que le solde passe sous ce seuil. Saisissez un multiple de 10 crédits.
+Pour modifier le seuil d’alerte de solde faible, ouvrez **Paramètres** et saisissez un montant dans **Seuil d’alerte (crédits)**. Saisissez un multiple de 10 crédits. La valeur par défaut est de 10 000 crédits et le minimum est de 0 crédits. Vous recevez un e-mail chaque fois que le solde passe sous ce seuil.
+
+Chaque propriétaire et administrateur peut ne plus recevoir ces e-mails en désactivant **Avis relatifs à la facturation et au compte** sur la page **Préférences** de Delino Accounts. Les e-mails d’invitation sont toujours envoyés.
 
 ## Étapes suivantes
 

@@ -4,7 +4,7 @@ Un seul compte Delino vous identifie dans [Delino Console](https://console.delin
 
 ## Créer un compte
 
-1. [Delino Console](https://console.delino.io) → **Se connecter avec Delino**
+1. Ouvrez [Delino Console](https://console.delino.io) et sélectionnez **Se connecter avec Delino**.
 2. Sur la page de connexion, créez un compte. Vous pouvez utiliser un compte Google ou saisir un nom d’utilisateur, un mot de passe et une adresse e-mail.
 3. Si vous avez saisi une adresse e-mail, confirmez-la à l’aide du code que vous recevez.
 
@@ -19,12 +19,13 @@ Utilisez l’une des méthodes suivantes :
 - Votre nom d’utilisateur ou votre adresse e-mail, avec votre mot de passe.
 - Votre adresse e-mail, avec un code envoyé depuis la page de connexion.
 - Google.
+- Une clé d’accès que vous avez ajoutée à votre compte.
 
 La page de connexion peut également vous demander de configurer un second facteur d’authentification : une application d’authentification, une clé d’accès ou des codes de secours.
 
 Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement.
 
-Si vous avez oublié votre mot de passe, connectez-vous avec votre adresse e-mail et un code. La page de connexion ne permet pas de réinitialiser le mot de passe.
+Si vous avez oublié votre mot de passe, connectez-vous avec votre adresse e-mail et un code. La page de connexion ne permet pas de réinitialiser le mot de passe. Après vous être connecté, vous pouvez définir un nouveau mot de passe sur la page **Sécurité** de [Delino Accounts](https://accounts.delino.io).
 
 ## Se déconnecter
 
@@ -36,20 +37,45 @@ Chaque console dispose d’un menu **Langue** en haut de la page, accessible ava
 
 - Par défaut, une console utilise la langue de votre navigateur si elle est disponible, et l’anglais dans le cas contraire.
 - Le navigateur enregistre votre choix séparément pour chaque console. Ce choix n’est pas transmis aux autres navigateurs ou appareils.
+- Dans Delino Accounts, vous pouvez aussi enregistrer une langue dans votre compte depuis la page **Préférences**.
 - La page de paiement Polar s’ouvre dans la langue que vous utilisez dans Delino Accounts. Polar ne prend pas en charge le chinois simplifié : dans cette langue, la page de paiement s’affiche en anglais.
 - Les e-mails d’invitation et de facturation sont toujours en anglais. Certains messages d’erreur du serveur sont également en anglais.
 
-Le format des montants et des dates dépend de la langue sélectionnée. Saisissez un multiple de 10 crédits. `25000` / `25,000`.
+Le format des montants et des dates dépend de la langue sélectionnée. Saisissez les crédits par multiples de 10, par exemple `25000` ou `25,000`.
 
-## Profil et suppression du compte
+## Gérer votre compte {#manage-account}
 
-Cette version ne propose aucune page permettant de modifier le nom, l’adresse e-mail, le mot de passe ou les méthodes de connexion de votre compte. Sur la page d’accueil de Delino Accounts, la rubrique **Compte** porte la mention **Bientôt disponible**. Il n’existe pas non plus de page permettant de supprimer un compte Delino.
+Sélectionnez **Gérer le compte** sur la page d’accueil de [Delino Accounts](https://accounts.delino.io). Le groupe **Compte** de la barre latérale contient les pages suivantes :
 
-Vous pouvez effectuer vous-même les opérations suivantes :
+| Page                 | Ce que vous pouvez faire                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Profil**           | Modifier votre nom d’affichage, votre nom d’utilisateur et votre photo. Pour changer d’adresse, sélectionnez **Modifier l’adresse e-mail**. |
+| **Sécurité**         | Gérer les clés d’accès, le mot de passe, une application d’authentification et les codes de récupération.                                   |
+| **Sessions**         | Déconnecter les autres appareils et révoquer l’accès d’applications autorisées.                                                             |
+| **Comptes associés** | Associer ou dissocier les fournisseurs qui vous permettent de vous connecter.                                                               |
+| **Préférences**      | Définir la langue, le fuseau horaire, le thème de couleur et les notifications par e-mail.                                                  |
+| **Zone de danger**   | Exporter les données de votre compte ou supprimer le compte.                                                                                |
+
+Certaines de ces tâches ouvrent les paramètres de connexion Delino, qui peuvent vous demander de vérifier à nouveau votre identité.
+
+## Exporter vos données ou supprimer votre compte {#delete-account}
+
+Pour exporter vos données, ouvrez **Zone de danger** et sélectionnez **Demander l’export des données**. Delino envoie à votre adresse e-mail principale votre profil, vos préférences et vos appartenances à des comptes de facturation au format JSON. Vous pouvez demander jusqu’à trois exports en 24 heures.
+
+Avant de supprimer votre compte, effectuez les opérations suivantes :
+
+- Transférez ou supprimez chaque compte de facturation dont vous êtes propriétaire. Consultez [Membres et rôles](/fr/guide/accounts-billing/members#transfer).
+- Transférez ou supprimez chaque organisation d’équipe dont vous êtes propriétaire dans [Delino Console](https://console.delino.io), sous **Paramètres** → **Membres**.
+
+Ensuite, dans **Zone de danger**, sélectionnez **Supprimer le compte**, saisissez `DELETE` et confirmez.
+
+**Avertissement :** la suppression est irréversible. Elle efface votre profil, vos préférences, vos clés d’accès, vos sessions et votre organisation personnelle, et met fin à votre appartenance aux équipes et aux comptes de facturation partagés.
+
+## Quitter un compte de facturation ou gérer une équipe
 
 - **Quitter un compte de facturation :** consultez [Membres et rôles](/fr/guide/accounts-billing/members#leave).
 - **Supprimer un compte de facturation :** consultez [Membres et rôles](/fr/guide/accounts-billing/members#delete).
-- Gérez les membres de l’équipe dans [Delino Console](https://console.delino.io) sous **Paramètres** → **Membres**. Seul le propriétaire peut nommer des administrateurs ou transférer la propriété. Un administrateur peut retirer des membres ordinaires.
+- **Gérer les membres de l’équipe :** dans [Delino Console](https://console.delino.io), ouvrez **Paramètres** → **Membres**. Seul le propriétaire peut nommer des administrateurs ou transférer la propriété. Un administrateur peut retirer des membres ordinaires.
 
 ## Données dans Delino Accounts
 

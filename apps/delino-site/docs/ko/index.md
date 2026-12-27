@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: Delino
   text: 내 하드웨어에서 나를 위해 일하는 AI
-  tagline: 공유한 내용을 기억하고 변화를 감지하는 개인 비서 Lino를 만나보세요. Delino는 Lino와 함께 팀을 위한 프라이빗 AI 게이트웨이와 샌드박스도 개발합니다.
+  tagline: 공유한 내용을 기억하고 변화를 감지하는 개인 비서 Lino를 만나보세요. Delino는 팀을 위한 프라이빗 AI 게이트웨이와 샌드박스도 만듭니다.
   actions:
     - theme: brand
       text: Lino 만나보기

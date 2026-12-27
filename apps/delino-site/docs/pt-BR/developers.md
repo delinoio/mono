@@ -33,7 +33,7 @@ Execute jobs do GitHub Actions e sessões interativas de desenvolvimento a parti
 
 ### BYOA by Delino
 
-Integre agentes de programação — incluindo OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI e OpenCode — a aplicativos para desktop desenvolvidos com Tauri. Cada usuário executa o agente com seu próprio login e plano por meio do comando `byoa`, do plugin para Tauri e dos componentes React.
+Integre agentes de programação como OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI e OpenCode a aplicativos para desktop desenvolvidos com Tauri. Cada usuário executa o agente com seu próprio login e plano por meio do comando `byoa`, do plugin para Tauri e dos componentes React.
 
 [Leia o guia do BYOA](https://docs.delino.io/guide/byoa)
 

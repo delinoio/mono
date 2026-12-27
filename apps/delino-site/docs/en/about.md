@@ -18,7 +18,7 @@ Delino wants AI tools to be convenient without taking control away from you.
 
 ## Open source and source-available code
 
-Delino publishes its monorepo openly at [github.com/delinoio/mono](https://github.com/delinoio/mono). Client applications, the Delino CLI, SDKs, BYOA, web consoles, and Delino Gateway use the **Apache License 2.0**. Hosted control planes and the OwnSand device agent use the **Functional Source License (`FSL-1.1-ALv2`)**, converting to Apache 2.0 two years after each release.
+Delino publishes its monorepo at [github.com/delinoio/mono](https://github.com/delinoio/mono). Client applications, the Delino CLI, SDKs, BYOA, web consoles, and Delino Gateway use the **Apache License 2.0**. Hosted control planes and the OwnSand device agent use the **Functional Source License (`FSL-1.1-ALv2`)**, converting to Apache 2.0 two years after each release.
 
 ## Links
 
