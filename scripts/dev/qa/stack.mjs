@@ -190,6 +190,8 @@ export function configure(dir, port) {
       "ec",
       "-pkeyopt",
       "ec_paramgen_curve:prime256v1",
+      "-pkeyopt",
+      "ec_param_enc:named_curve",
       "-nodes",
       "-days",
       "2",
