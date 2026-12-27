@@ -421,7 +421,7 @@ export function SandboxesPage() {
               </Empty>
             ) : (
               <TableRegion label={t("sandboxes.table.label")}>
-                <table className="table">
+                <table className="table table-responsive-cards">
                   <thead>
                     <tr>
                       <th scope="col">{t("sandboxes.table.sandbox")}</th>
@@ -460,14 +460,16 @@ export function SandboxesPage() {
               <ErrorNotice error={list.error} onRetry={requestNextPage} />
             ) : null}
             {list.hasNextPage && !rejectionShown ? (
-              <Button
-                variant={ButtonVariant.Secondary}
-                disabled={list.isFetchingNextPage}
-                pendingAnnouncement={t("common.loading")}
-                onClick={requestNextPage}
-              >
-                {t("common.showMore")}
-              </Button>
+              <div className="pagination-actions">
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  disabled={list.isFetchingNextPage}
+                  pendingAnnouncement={t("common.loading")}
+                  onClick={requestNextPage}
+                >
+                  {t("common.showMore")}
+                </Button>
+              </div>
             ) : null}
           </>
         )}
@@ -511,11 +513,13 @@ function SandboxRow({
   deviceName: string | undefined;
 }) {
   const i18n = useI18n();
+  const { t } = i18n;
   const ended = sandboxEnded(s);
   return (
     <tr>
-      <td>
+      <td data-card-slot="title">
         <Link
+          className="resource-card-link"
           to={routePath({
             id: RouteId.Sandbox,
             organizationId,
@@ -525,14 +529,26 @@ function SandboxRow({
           <ShortId id={s.sandboxId} />
         </Link>
       </td>
-      <td>
+      <td data-card-slot="status">
         <SandboxStateBadge state={s.state} lastKnownState={s.lastKnownState} />
       </td>
-      <td>{deviceName ?? <ShortId id={s.deviceId} />}</td>
-      <td>{resourcesText(s.resources, i18n)}</td>
-      <td>{ended ? "—" : formatTime(s.idleDeadline, i18n.lang)}</td>
-      <td>{maxDeadlineText(s, i18n)}</td>
-      <td className="wrap">
+      <td data-card-slot="meta" data-label={t("sandboxes.table.device")}>
+        {deviceName ?? <ShortId id={s.deviceId} />}
+      </td>
+      <td data-card-slot="meta" data-label={t("sandboxes.table.resources")}>
+        {resourcesText(s.resources, i18n)}
+      </td>
+      <td data-card-slot="meta" data-label={t("sandboxes.table.idleDeadline")}>
+        {ended ? "—" : formatTime(s.idleDeadline, i18n.lang)}
+      </td>
+      <td data-card-slot="meta" data-label={t("sandboxes.table.maxDeadline")}>
+        {maxDeadlineText(s, i18n)}
+      </td>
+      <td
+        className="wrap"
+        data-card-slot="full-separated"
+        data-label={t("sandboxes.table.labels")}
+      >
         <LabelList labels={s.labels} />
       </td>
     </tr>

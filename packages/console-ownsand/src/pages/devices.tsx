@@ -219,7 +219,7 @@ export function DevicesPage() {
                 </StatGrid>
               </div>
               <TableRegion label={t("devices.table.label")}>
-                <table className="table">
+                <table className="table table-responsive-cards">
                   <thead>
                     <tr>
                       <th scope="col">{t("devices.table.device")}</th>
@@ -247,9 +247,10 @@ export function DevicesPage() {
                       );
                       return (
                         <tr key={d.deviceId}>
-                          <td>
+                          <td data-card-slot="title">
                             <div className="list-title-row">
                               <Link
+                                className="resource-card-link"
                                 to={routePath({
                                   id: RouteId.Device,
                                   organizationId,
@@ -266,11 +267,19 @@ export function DevicesPage() {
                               ) : null}
                             </div>
                           </td>
-                          <td>
+                          <td data-card-slot="status">
                             <DeviceStateBadge state={d.state} />
                           </td>
-                          <td>{platformText(d, i18n)}</td>
-                          <td>
+                          <td
+                            data-card-slot="full"
+                            data-label={t("devices.table.platform")}
+                          >
+                            {platformText(d, i18n)}
+                          </td>
+                          <td
+                            data-card-slot="meter"
+                            data-label={t("devices.table.vcpus")}
+                          >
                             <div className="cell-meter">
                               <span className="cell-meter-text">
                                 {vcpuSummary(d, i18n)}
@@ -287,7 +296,10 @@ export function DevicesPage() {
                               </div>
                             </div>
                           </td>
-                          <td>
+                          <td
+                            data-card-slot="meter"
+                            data-label={t("devices.table.memory")}
+                          >
                             <div className="cell-meter">
                               <span className="cell-meter-text">
                                 {t("devices.memoryAllocated", {
@@ -313,7 +325,10 @@ export function DevicesPage() {
                               </div>
                             </div>
                           </td>
-                          <td>
+                          <td
+                            data-card-slot="meter"
+                            data-label={t("devices.table.disk")}
+                          >
                             <div className="cell-meter">
                               <span className="cell-meter-text">
                                 {t("devices.diskAllocated", {
@@ -339,7 +354,12 @@ export function DevicesPage() {
                               </div>
                             </div>
                           </td>
-                          <td>{agentText(d, i18n)}</td>
+                          <td
+                            data-card-slot="meta"
+                            data-label={t("devices.table.agent")}
+                          >
+                            {agentText(d, i18n)}
+                          </td>
                         </tr>
                       );
                     })}

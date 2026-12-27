@@ -69,6 +69,71 @@ describe("sandbox detail labels", () => {
     expect(short).toEqual({ fits: true, lines: 1 });
   });
 
+  test("wraps long labels inside mobile sandbox cards at 320px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const longLabel = `purpose=${"W".repeat(255)}`;
+    const shortLabel = "team=mobile";
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${ACME}/sandboxes`);
+    await screen.getByRole("button", "Create sandbox").tap();
+    const dialog = screen.getByRole("dialog", "Create a sandbox");
+    await dialog.getByLabel("Labels").fill(`${longLabel}\n${shortLabel}`);
+    await dialog.getByRole("button", "Create").tap();
+    await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+
+    await browser.setViewport({ width: 320, height: 800 });
+    await screen.getByRole("link", "Go to sandboxes").tap();
+    await expect(browser).toHaveURL(`/orgs/${ACME}/sandboxes`);
+    await expect(screen.getByText(longLabel)).toBeVisible();
+    await expect(screen.getByText(shortLabel)).toBeVisible();
+    const layout = await browser.evaluate(
+      async (expectedLabels) => {
+        await document.fonts.ready;
+        const card = Array.from(
+          document.querySelectorAll(".table-responsive-cards tbody tr"),
+        ).find((row) => row.textContent?.includes(expectedLabels[0]!));
+        if (!card) throw new Error("The sandbox card is missing");
+        const bounds = card.getBoundingClientRect();
+        const badges = Array.from(card.querySelectorAll(".labels .dui-badge"));
+        return {
+          viewportWidth: window.innerWidth,
+          clientWidth: document.documentElement.clientWidth,
+          scrollWidth: document.documentElement.scrollWidth,
+          labels: expectedLabels.map((text) => {
+            const badge = badges.find(
+              (element) => element.textContent === text,
+            );
+            if (!badge) throw new Error("The full label is missing");
+            const range = document.createRange();
+            range.selectNodeContents(badge);
+            const fragments = Array.from(range.getClientRects());
+            return {
+              fits:
+                badge.getBoundingClientRect().right <= bounds.right &&
+                fragments.every(
+                  ({ left, right }) =>
+                    left >= bounds.left && right <= bounds.right,
+                ),
+              lines: new Set(fragments.map(({ top }) => top)).size,
+            };
+          }),
+        };
+      },
+      [longLabel, shortLabel],
+    );
+
+    expect(layout.viewportWidth).toBe(320);
+    expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth);
+    const [long, short] = layout.labels;
+    expect(long.fits).toBe(true);
+    expect(long.lines).toBeGreaterThan(1);
+    expect(short).toEqual({ fits: true, lines: 1 });
+  });
+
   test("shows None when the sandbox has no labels", async ({ app, screen }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();

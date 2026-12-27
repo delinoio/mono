@@ -98,7 +98,7 @@ describe("the sandbox and device tables", () => {
 
 describe("the billing usage table", () => {
   test(
-    "stays in a plain wrapper that is not a focus stop",
+    "is a named, keyboard-focusable scroll region",
     async () => {
       renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
       const table = await screen.findByRole(
@@ -106,11 +106,17 @@ describe("the billing usage table", () => {
         { name: USAGE_TABLE_NAME },
         WAIT,
       );
-      const wrapper = table.closest(".table-wrap");
-      expect(wrapper).not.toBeNull();
-      expect(wrapper?.getAttribute("role")).toBeNull();
-      expect(wrapper?.getAttribute("aria-label")).toBeNull();
-      expect(wrapper?.getAttribute("tabindex")).toBeNull();
+      const region = await screen.findByRole(
+        "region",
+        { name: USAGE_TABLE_NAME },
+        WAIT,
+      );
+      expect(region.getAttribute("tabindex")).toBe("0");
+      expect(region.classList.contains("table-wrap")).toBe(true);
+      expect(region.children).toHaveLength(1);
+      expect(region.firstElementChild).toBe(table);
+      region.focus();
+      expect(document.activeElement).toBe(region);
     },
     WAIT.timeout + TEST_SETUP_MS,
   );
