@@ -14,7 +14,7 @@ import (
 const (
 	// execUnconfirmedDiagnostic is the diagnostic of an interrupted exec whose
 	// started event never arrived.
-	execUnconfirmedDiagnostic = "error: interrupted; the command start is unconfirmed: it may or may not be running in the sandbox\n"
+	execUnconfirmedDiagnostic = "error: interrupted; the command start was not confirmed: it may or may not be running in the sandbox\n"
 )
 
 // runUntilRelayEvent runs one invocation, cancels its context once the fake

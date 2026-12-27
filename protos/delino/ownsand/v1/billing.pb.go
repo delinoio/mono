@@ -200,8 +200,8 @@ func (BillingAccountRole) EnumDescriptor() ([]byte, []int) {
 type OrganizationBilling struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The phase that billing enforcement applies now. When the cached status
-	// of a linked organization is older than 1 hour, the control plane fails
-	// open and reports ALLOWED.
+	// of a linked organization is older than 1 hour, the control plane stops
+	// enforcing it and reports ALLOWED.
 	Phase BillingPhase `protobuf:"varint,1,opt,name=phase,proto3,enum=delino.ownsand.v1.BillingPhase" json:"phase,omitempty"`
 	// Reason that a rejected RPC carries in ErrorDetail.billing_reason:
 	// UNSPECIFIED for ALLOWED, ACCOUNT_REQUIRED for a BLOCKED organization

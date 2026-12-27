@@ -75,9 +75,9 @@
 | 사유                                                                                                                                | 해결 방법                                                                                                      |
 | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `the device is offline`                                                                                                             | [기기가 오프라인 상태임](#offline)을 참조하세요                                                                |
-| `running sandboxes hold the vCPU capacity`, 그리고 메모리와 디스크에 관한 같은 메시지                                               | 기다리거나 샌드박스를 삭제하세요. 일시 중지된 샌드박스도 용량을 사용합니다                                     |
+| `running sandboxes hold the vCPU capacity` 및 메모리와 디스크에 관한 같은 형식의 메시지                                             | 기다리거나 샌드박스를 삭제하세요. 일시 중지된 샌드박스도 용량을 사용합니다                                     |
 | `the device does not have enough free disk space`                                                                                   | 스냅샷을 삭제하거나 기기의 디스크 공간을 확보하세요                                                            |
-| `the device runs two macOS guests`                                                                                                  | 기다리거나 macOS 샌드박스를 삭제하세요                                                                         |
+| `the device already runs two macOS guests`                                                                                          | 기다리거나 macOS 샌드박스를 삭제하세요                                                                         |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 동일한 원본에서 만든 macOS 샌드박스는 한 번에 하나만 실행할 수 있습니다. 기다리거나 다른 샌드박스를 삭제하세요 |
 | `the device has not reported its capabilities`                                                                                      | 에이전트가 연결된 지 얼마 되지 않았습니다. 1분 후에 다시 시도하세요                                            |
 | `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | 실행 중인 샌드박스가 종료되고 [업데이트](/ko/guide/ownsand/manage-devices#updates)가 설치될 때까지 기다리세요  |
@@ -148,7 +148,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `invalid organization_id: must be a canonical UUID v7`     | **설정**에서 조직 ID를 복사하세요. 조직 이름은 사용할 수 없습니다             |
 | `unauthenticated: invalid API key`                         | 키가 잘못되었거나 폐기되었습니다                                              |
 | `not_found: organization not found`                        | 키가 `OWNSAND_ORG`에 지정된 조직과 다른 조직에 속해 있습니다                  |
-| `permission_denied: API keys cannot perform this action`   | 로그인한 사용자가 필요한 명령입니다. 콘솔을 사용하세요                        |
+| `permission_denied: API keys cannot perform this action`   | 로그인한 사용자만 실행할 수 있는 명령입니다. 콘솔을 사용하세요                |
 | `rate limit exceeded`                                      | 잘못된 요청이 너무 많거나 요청이 너무 빠릅니다. 잠시 기다리고 키를 확인하세요 |
 
 ## 결제 {#billing}
@@ -159,7 +159,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `billing blocked`          | 구독이 활성 상태가 아니거나 잔액이 0 이하입니다 | 위와 동일합니다                                                                             |
 | `billing suspended`        | 위 원인 중 하나가 3일 동안 지속되었습니다       | 추가로 OwnSand가 실행 중인 샌드박스를 일시 중지하고 명령과 파일 작업을 거부합니다           |
 
-이 문제를 해결하려면 **설정**의 **결제 및 사용량**에서 결제 계정을 연결하거나 [Delino Accounts](https://accounts.delino.io)에서 구독을 갱신하고 크레딧을 충전하세요. OwnSand는 약 1분 후에 변경 사항을 인식합니다. 그런 다음 OwnSand가 일시 중지했던 샌드박스를 재개하며, 최대 TTL에 도달한 샌드박스는 제외됩니다. 읽기와 삭제는 항상 가능합니다. 결제 문제가 해결되기 전에는 거부된 요청을 다시 시도하지 마세요.
+이 문제를 해결하려면 **설정**의 **결제 및 사용량**에서 결제 계정을 연결하거나 [Delino Accounts](https://accounts.delino.io)에서 구독을 갱신하고 크레딧을 충전하세요. OwnSand는 약 1분 후에 변경 사항을 인식합니다. 그런 다음 일시 중지했던 샌드박스를 재개합니다. 단, 최대 TTL에 도달한 샌드박스는 재개하지 않습니다. 읽기와 삭제는 항상 가능합니다. 결제 문제가 해결되기 전에는 거부된 요청을 다시 시도하지 마세요.
 
 `delino ownsand billing status`로 현재 상태를 확인할 수 있습니다.
 

@@ -186,7 +186,7 @@ printf '%s\n' '{"Provider":"openai","ID":"<upstream-model>","Clear":["InputUSD"]
 
 Una sincronización aplica de inmediato el primer precio de un modelo y los cambios de precio pequeños. Un cambio espera su decisión si deja un precio en cero, si lo multiplica por más de 4 o si lo reduce a menos de una cuarta parte. Hasta entonces, se mantiene el precio actual.
 
-En la consola, abra **Modelos**. Si hay un cambio pendiente, la tabla **Cambios de precio por revisar** muestra el precio actual y el nuevo por cada millón de tokens. Compare el precio nuevo con la página de precios del proveedor y seleccione **Aceptar** o **Mantener actual**.
+En la consola, abra **Modelos**. Si hay un cambio pendiente, la tabla **Cambios de precio por revisar** muestra el precio actual y el nuevo por cada millón de tokens. Compare el precio nuevo con la página de precios del proveedor y seleccione **Aceptar** o **Mantener el actual**.
 
 Con la CLI:
 

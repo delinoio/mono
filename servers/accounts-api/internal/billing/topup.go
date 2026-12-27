@@ -229,7 +229,7 @@ func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key s
 		if disputed, err := hasOpenDispute(ctx, tx, accountID); err != nil {
 			return err
 		} else if disputed {
-			return failedPrecondition("a payment of the billing account is disputed; top-ups are possible after the decision")
+			return failedPrecondition("a payment on the billing account is disputed; you can top up after the dispute is decided")
 		}
 		id, err := newID()
 		if err != nil {

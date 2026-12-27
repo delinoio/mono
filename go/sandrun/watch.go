@@ -73,7 +73,7 @@ type QueueEvent struct {
 // QueueEventGap before each reconnect and uses exponential backoff from
 // 1 second to 30 seconds. The backoff resets after a stream delivers its
 // snapshot. After each successful receive, WatchQueue checks ctx before
-// dispatch. If ctx has ended, or its absolute deadline has passed before the
+// it calls handle. If ctx has ended, or its absolute deadline has passed before the
 // context reports it, it closes the stream and returns ctx.Err() or
 // [context.DeadlineExceeded]. If ctx ends while WatchQueue decides whether to
 // reconnect after a stream error, it returns the context error, not the stream

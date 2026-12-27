@@ -11,6 +11,7 @@ if (incoming && incoming !== "invalid") {
   sessionStorage.setItem(draftKey, incoming);
 }
 const byId = (id) => document.getElementById(id);
+const shell = byId("shell");
 const language = byId("language");
 const primary = byId("primary");
 const cancel = byId("cancel");
@@ -48,6 +49,8 @@ let status = "busy";
 function render() {
   const t = messages[language.value];
   document.documentElement.lang = language.value;
+  if (shell?.dataset) shell.dataset.status = status;
+  else shell?.setAttribute?.("data-status", status);
   language.setAttribute("aria-label", t.language);
   byId("heading").textContent = draft
     ? t.review
@@ -63,18 +66,23 @@ function render() {
   preview.hidden = !draft;
   if (draft) {
     for (const item of draft.items) {
-      for (const value of [
-        item.title,
-        item.text,
-        item.url !== item.text && item.url,
-        item.file &&
-          item.name +
-            " · " +
-            item.file.size.toLocaleString(language.value) +
-            " B",
-      ]) {
+      const entries = [
+        [item.title, "draft-title"],
+        [item.text, ""],
+        [item.url !== item.text && item.url, "draft-meta"],
+        [
+          item.file &&
+            item.name +
+              " · " +
+              item.file.size.toLocaleString(language.value) +
+              " B",
+          "draft-meta",
+        ],
+      ];
+      for (const [value, kind] of entries) {
         if (!value) continue;
         const line = document.createElement("p");
+        if (kind) line.className = kind;
         line.textContent = value;
         preview.append(line);
       }

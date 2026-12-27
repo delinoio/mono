@@ -115,7 +115,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 
 ## Fehler
 
-Ein Treiberfehler ist vom Typ `*agent.Error` mit den Feldern `Code`, `Message` und `RetryTime`. `agent.ProtoError(err)` wandelt jeden Fehler in die entsprechende Protokollnachricht um und blendet den Text unbekannter Fehler aus. Siehe [alle Fehlercodes](/de/guide/byoa/troubleshooting#error-codes).
+Ein Treiberfehler ist vom Typ `*agent.Error` mit den Feldern `Code`, `Message` und `RetryTime`. `agent.ProtoError(err)` wandelt jeden Fehler in den Fehlermeldungstyp des Protokolls um und blendet den Text unbekannter Fehler aus. Siehe [alle Fehlercodes](/de/guide/byoa/troubleshooting#error-codes).
 
 ## Nächste Schritte
 

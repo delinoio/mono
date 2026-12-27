@@ -77,7 +77,7 @@ These reasons have the code `unavailable`. Try again later:
 | `the device is offline`                                                                                                             | See [Device is offline](#offline)                                                                         |
 | `running sandboxes hold the vCPU capacity`, and the same for memory and disk                                                        | Wait, or delete sandboxes. Paused sandboxes also use capacity                                             |
 | `the device does not have enough free disk space`                                                                                   | Delete snapshots, or free up space on the device's disk                                                   |
-| `the device runs two macOS guests`                                                                                                  | Wait, or delete a macOS sandbox                                                                           |
+| `the device already runs two macOS guests`                                                                                          | Wait, or delete a macOS sandbox                                                                           |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | Only one macOS sandbox from the same original can run at a time. Wait, or delete the other one            |
 | `the device has not reported its capabilities`                                                                                      | The agent has only just connected. Try again in a minute                                                  |
 | `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | Wait until the current sandboxes end and the [update](/guide/ownsand/manage-devices#updates) is installed |
@@ -148,7 +148,7 @@ Common causes:
 | `invalid organization_id: must be a canonical UUID v7`     | Copy the organization ID from **Settings**. The name of the organization does not work |
 | `unauthenticated: invalid API key`                         | The key is incorrect or revoked                                                        |
 | `not_found: organization not found`                        | The key belongs to a different organization than the one in `OWNSAND_ORG`              |
-| `permission_denied: API keys cannot perform this action`   | The command needs a person. Use the console                                            |
+| `permission_denied: API keys cannot perform this action`   | The command needs a signed-in user. Use the console                                    |
 | `rate limit exceeded`                                      | Too many invalid requests, or requests sent too fast. Wait, and check the key          |
 
 ## Billing {#billing}

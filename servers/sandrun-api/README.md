@@ -8,7 +8,7 @@ SANDRUN_TEST_DATABASE_URL=... pnpm exec turbo run test --filter=@servers/sandrun
 ```
 
 The development server listens on `127.0.0.1:18400` (HTTP, h2c) and
-`127.0.0.1:19400` (metrics). Postgres-backed tests skip without
+`127.0.0.1:19400` (metrics). Postgres-backed tests are skipped without
 `SANDRUN_TEST_DATABASE_URL`, a Postgres URL whose user may create databases.
 
 Configuration: [`.env.example`](.env.example). Contract:

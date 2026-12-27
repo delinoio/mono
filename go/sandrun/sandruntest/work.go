@@ -218,7 +218,7 @@ func (w *workService) CancelRequest(_ context.Context, req *connect.Request[sand
 	// Mirror the server: a requeue increments the count, so a mismatch means
 	// the confirmation targeted an earlier attempt.
 	if req.Msg.ExpectedStartAttempts != nil && r.GetStartAttempts() != req.Msg.GetExpectedStartAttempts() {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the request start attempts changed since the confirmation"))
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the request was requeued after you confirmed this action"))
 	}
 	if ds != nil {
 		cancelQueuedSessionLocked(ds.session)

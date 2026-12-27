@@ -71,7 +71,7 @@ func (s *Service) Handler(v validator) http.Handler {
 				case errors.Is(err, pgx.ErrNoRows):
 					return nil, rpcError(connect.CodeNotFound, "resource not found")
 				case errors.Is(err, context.Canceled):
-					return nil, rpcError(connect.CodeCanceled, "request cancelled")
+					return nil, rpcError(connect.CodeCanceled, "request canceled")
 				case errors.Is(err, context.DeadlineExceeded):
 					return nil, rpcError(connect.CodeDeadlineExceeded, "deadline exceeded")
 				default:

@@ -26,8 +26,8 @@ export const file_delino_ownsand_v1_billing: GenFile = /*@__PURE__*/
 export type OrganizationBilling = Message<"delino.ownsand.v1.OrganizationBilling"> & {
   /**
    * The phase that billing enforcement applies now. When the cached status
-   * of a linked organization is older than 1 hour, the control plane fails
-   * open and reports ALLOWED.
+   * of a linked organization is older than 1 hour, the control plane stops
+   * enforcing it and reports ALLOWED.
    *
    * @generated from field: delino.ownsand.v1.BillingPhase phase = 1;
    */

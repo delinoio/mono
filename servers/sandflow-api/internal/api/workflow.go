@@ -93,7 +93,7 @@ func (s *Service) SaveWorkflow(ctx context.Context, r *connect.Request[v1.SaveWo
 				return err
 			}
 			if w.Revision != current.Revision || w.Revision == ^uint32(0) {
-				return rpcError(connect.CodeAborted, "workflow changed, refresh before saving")
+				return rpcError(connect.CodeAborted, "workflow changed; refresh before saving")
 			}
 			w.WorkflowId = current.WorkflowId
 		}
@@ -185,7 +185,7 @@ func (s *Service) SaveMemory(ctx context.Context, r *connect.Request[v1.SaveMemo
 			return err
 		}
 		if m.Revision != head.Revision {
-			return rpcError(connect.CodeAborted, "memory changed, refresh before saving")
+			return rpcError(connect.CodeAborted, "memory changed; refresh before saving")
 		}
 		saved, err = appendMemory(ctx, tx, m.WorkflowId, m.Markdown, m.Revision)
 		return err

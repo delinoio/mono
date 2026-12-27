@@ -88,7 +88,7 @@ func (h *fakeBilling) GetBillingUsage(_ context.Context, r *connect.Request[owns
 }
 
 const (
-	relinkNote = "The billing account changed during the read. Rerun this command to refresh the result."
+	relinkNote = "The billing account changed while it was being read. Run this command again to refresh the result."
 )
 
 // billingMsgFor returns a synthetic server message for a billing reason. The

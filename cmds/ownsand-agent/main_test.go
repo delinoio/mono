@@ -758,7 +758,7 @@ func TestStatusPrintsCapabilities(t *testing.T) {
 		},
 		CapabilitiesAt: at,
 	}, colors{})
-	want := "Capabilities: guest OSes GUEST_OS_LINUX, GUEST_OS_MACOS; base images BASE_IMAGE_LINUX (report of 2026-11-22 14:25:28)\n" +
+	want := "Capabilities: guest OSes linux, macos; base images linux (reported 2026-11-22 14:25:28)\n" +
 		"  virtualization-entitlement: passed (the agent executable has the entitlement)\n" +
 		"  macos-base-image: failed (the macOS base image is not built)\n" +
 		"  outbound-network: passed\n"
@@ -976,7 +976,7 @@ func TestStatusValidStatusFile(t *testing.T) {
 					{ID: "outbound-network", Passed: true},
 				},
 			},
-			wantCapabilities: " guest OSes GUEST_OS_LINUX, GUEST_OS_MACOS; base images BASE_IMAGE_LINUX (report of 2026-11-22 14:25:28)\n" +
+			wantCapabilities: " guest OSes linux, macos; base images linux (reported 2026-11-22 14:25:28)\n" +
 				"  virtualization-entitlement: passed (the agent executable has the entitlement)\n" +
 				"  macos-base-image: failed (the macOS base image is not built)\n" +
 				"  outbound-network: passed",
@@ -1016,7 +1016,7 @@ func TestStatusControlPlaneURL(t *testing.T) {
 	const enrollmentURL = "https://enrollment.example.test"
 	const runtimeURL = "https://effective.example.test"
 	const runtimeSnapshot = `{"api_url":"https://effective.example.test","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`
-	const connected = "connected (status of 2026-01-01 00:00:00)"
+	const connected = "connected (as of 2026-01-01 00:00:00)"
 	// The sentinel stands for stored user information. It must never print.
 	const userinfoSnapshot = `{"api_url":"https://user:sentinel-secret@effective.example.test:8443/prefix","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`
 	tests := []struct {
@@ -1186,10 +1186,10 @@ func TestStatusOutputWrite(t *testing.T) {
 	}
 	const wantReport = "Enrollment: enrolled (device dev-1, organization org-1)\n" +
 		"Control plane: https://ownsand.example.com\n" +
-		"Connection: connected (status of 2026-11-22 14:25:28)\n" +
+		"Connection: connected (as of 2026-11-22 14:25:28)\n" +
 		"Agent: 1.2.3, runtime process\n" +
 		"Update: available 1.2.4\n" +
-		"Capabilities: guest OSes GUEST_OS_LINUX; base images BASE_IMAGE_LINUX (report of 2026-11-22 14:25:28)\n" +
+		"Capabilities: guest OSes linux; base images linux (reported 2026-11-22 14:25:28)\n" +
 		"  outbound-network: passed (available)\n" +
 		"Sandboxes: 0 records\n" +
 		"Snapshots: 0\n"

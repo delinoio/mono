@@ -112,7 +112,7 @@ func (a *app) status(ctx context.Context, name string, args []string) error {
 			fmt.Sprintf("%d/%d", al.GetDiskGib(), d.GetLimits().GetDiskGib())})
 	}
 	if len(drows) > 0 {
-		if err := a.printTable(w, []string{"device", "state", "platform", "vcpu", "memory mib", "disk gib"}, drows); err != nil {
+		if err := a.printTable(w, []string{"device", "state", "platform", "vcpu", "memory MiB", "disk GiB"}, drows); err != nil {
 			return err
 		}
 	}

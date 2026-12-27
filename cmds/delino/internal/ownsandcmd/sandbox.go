@@ -480,7 +480,7 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 				return err
 			}
 			if !started.Load() {
-				return &exitError{code: ExitInterrupted, msg: "interrupted; the command start is unconfirmed: it may or may not be running in the sandbox"}
+				return &exitError{code: ExitInterrupted, msg: "interrupted; the command start was not confirmed: it may or may not be running in the sandbox"}
 			}
 			return &exitError{code: ExitInterrupted, msg: "interrupted; the command keeps running in the sandbox"}
 		}

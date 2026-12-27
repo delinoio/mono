@@ -39,7 +39,7 @@ type profileFlags struct {
 // SandRun requires OUTBOUND for every runner. Remove the wording about the
 // limitation, here and in the --os and --template help, when the API accepts
 // Windows runner profiles.
-var errWindowsBaseImage = usageErr("no Windows base image is available, and Windows guest profiles cannot currently be saved, with a base image or with --template: OwnSand Windows guests require NONE networking but SandRun requires OUTBOUND; use --os linux or --os macos")
+var errWindowsBaseImage = usageErr("no Windows base image is available, and Windows guest profiles cannot currently be saved, with a base image or with --template: OwnSand Windows guests have no network access, but SandRun needs outbound access; use --os linux or --os macos")
 
 func addProfileFlags(fs *flag.FlagSet, create bool) *profileFlags {
 	f := &profileFlags{}

@@ -22,7 +22,7 @@ const departureFile = "departures.json"
 
 // errDeparted stops 'org use' from saving an organization that a concurrent
 // command deleted or left after the lookup started.
-var errDeparted = errors.New("this organization was deleted or left while 'delino sandrun org use' checked it, so it is not saved")
+var errDeparted = errors.New("this organization was deleted or left while 'delino sandrun org use' was checking it, so it was not saved")
 
 type departures struct {
 	// Organizations maps a lowercase organization ID to a random token that

@@ -226,7 +226,7 @@ func TestOrganizationNoticeDescribesTransitionAfterRecovery(t *testing.T) {
 		event   string
 	}{
 		{NotifyOrganizationBlocked, "A linked organization was blocked for non-payment", "was blocked because"},
-		{NotifyOrganizationSuspended, "A linked organization was suspended for non-payment", "was suspended after 3 days of unpaid billing"},
+		{NotifyOrganizationSuspended, "A linked organization was suspended for non-payment", "was suspended after 3 days of non-payment"},
 	} {
 		t.Run(string(test.kind), func(t *testing.T) {
 			f, account, org := organizationNoticeFixture(t)
