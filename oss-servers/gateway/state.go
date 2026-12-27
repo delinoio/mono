@@ -46,7 +46,10 @@ type gateway struct {
 	reference  referenceData
 	// modelsDev is the source of the daily download. It is empty when the
 	// download is off. client is nil outside tests.
-	modelsDev                                      string
+	modelsDev string
+	// publicOrigin is the configured origin of the links that the gateway
+	// returns for managed resources. It is empty when links stay relative.
+	publicOrigin                                   string
 	client                                         *http.Client
 	requestTTL, auditTTL, usageTTL, idempotencyTTL time.Duration
 
