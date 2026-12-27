@@ -21,11 +21,11 @@ Success criterion (feature completion): an organization member creates a Claude 
 A `planned` path changes to an actual path in the change that creates it, together with its workspace membership and its validation scripts.
 
 - `servers/sandcrew-api/`: Go control plane on Fly.io in Ashburn, served at `https://sandcrew.api.delino.io`. It owns sessions, transcripts, vendor credentials, session secrets, the organization settings of SandCrew, the event collector and Web Push notifications.
-- `apps/sandcrew/`: Rsbuild React web console (workspace package `@apps/sandcrew`) served at `https://sandcrew.delino.io`. The chat uses [BYOA React](packages-byoa-react-foundation.md) for permission choices, the Stop button and tool diffs.
+- `packages/console-sandcrew/`: private React module for [Console](project-console.md) (workspace package `@console/sandcrew`) served at `https://console.delino.io/{slug}/sandcrew`. The chat uses [BYOA React](packages-byoa-react-foundation.md) for permission choices, the Stop button and tool diffs.
 - `cmds/sandcrew-bridge/`: Go guest program (the bridge) that SandCrew copies into each session sandbox. It starts the vendor agent, speaks ACP with it over local stdio, reads input from an inbox directory and writes normalized events.
 - `protos/delino/sandcrew/`: the workspace package `@delino/sandcrew-protos` with the Connect RPC schemas and the bridge event schema in `v1/`, the committed Go bindings and the committed TypeScript bindings.
 
-The project has one hosted server deployable (the control plane), one static site (the console) and one distributed program (the bridge, which SandCrew distributes itself into session sandboxes). The project has no `crates` or `packages` paths.
+The project has one hosted server deployable (the control plane), one module in Delino Console and one distributed program (the bridge, which SandCrew distributes itself into session sandboxes). The project has no `crates` or `packages` paths.
 
 ## Domain Contract Documents
 
@@ -38,12 +38,12 @@ The project has one hosted server deployable (the control plane), one static sit
 
 ### Components
 
-| Component ID       | Path                         | Kind                  | Production origin or distribution                        |
-| ------------------ | ---------------------------- | --------------------- | -------------------------------------------------------- |
-| `sandcrew-api`     | `servers/sandcrew-api/`      | Fly Machine           | `https://sandcrew.api.delino.io`                         |
-| `sandcrew-console` | `apps/sandcrew/`             | Cloudflare Pages site | `https://sandcrew.delino.io`                             |
-| `sandcrew-bridge`  | `cmds/sandcrew-bridge/`      | Guest program binary  | Embedded in `sandcrew-api`, copied into each session     |
-| `sandcrew-protos`  | `protos/delino/sandcrew/v1/` | Schemas and bindings  | Root Go module and the `@delino/sandcrew-protos` package |
+| Component ID       | Path                         | Kind                 | Production origin or distribution                        |
+| ------------------ | ---------------------------- | -------------------- | -------------------------------------------------------- |
+| `sandcrew-api`     | `servers/sandcrew-api/`      | Fly Machine          | `https://sandcrew.api.delino.io`                         |
+| `sandcrew-console` | `packages/console-sandcrew/` | Console module       | `https://console.delino.io/{slug}/sandcrew`              |
+| `sandcrew-bridge`  | `cmds/sandcrew-bridge/`      | Guest program binary | Embedded in `sandcrew-api`, copied into each session     |
+| `sandcrew-protos`  | `protos/delino/sandcrew/v1/` | Schemas and bindings | Root Go module and the `@delino/sandcrew-protos` package |
 
 ### Layering
 
@@ -82,7 +82,7 @@ SandCrew : ACP sessions, transcripts, chat UI
 
 ### Pause and resume
 
-- When the agent waits for user input, SandCrew pauses the session after the organization's pause delay (default 10 minutes). A paused session holds no vCPU or memory on its device, only disk, and its agent process continues with its state after the resume.
+- When the agent waits for user input, SandCrew pauses the session after the organization's pause delay (default 10 minutes). On a device that offers the [memory-state pause](servers-sandrun-api-foundation.md#dev-session-pause-and-resume), a paused session holds no vCPU or memory, only disk. On another device OwnSand keeps the paused VM in memory, and the pause frees no capacity. The agent process continues with its state after the resume.
 - A message or a permission answer to a paused session starts the resume. One that arrives while the session is still pausing is saved at once, and the resume starts when the pause completes. The resume waits in the SandRun queue with the priority of the session's runner profile, for capacity on the device that holds the sandbox.
 - A paused session survives an agent restart, an agent update and a host reboot of its device.
 - Device temporarily offline: the session shows `DISCONNECTED` and waits for the device. Device lost or restore failed: the session ends with `DEVICE_LOST` or `RESTORE_FAILED`.

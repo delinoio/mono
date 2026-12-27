@@ -2,13 +2,15 @@
 
 ## Scope
 
-`apps/gateway-cloud/` owns the web console of [Gateway Cloud](project-delino-gateway-cloud.md) at `https://gateway.delino.io`. Users manage hosted workspaces and their Hybrid installations there.
+`packages/console-gateway-cloud/` owns the web console of [Gateway Cloud](project-delino-gateway-cloud.md) at `https://console.delino.io/{slug}/gateway`. Users manage hosted workspaces and their Hybrid installations there.
 
 ## Runtime and Language
 
-The private workspace package `@apps/gateway-cloud` is a React single-page application in strict TypeScript, built with Rsbuild. It embeds the workspace pages and the stylesheet of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use). Its own code covers the configuration, sign-in and the Installations page.
+`@console/gateway-cloud/embed` is the production entry point for `/{slug}/gateway`. The [Console contract](apps-console-foundation.md) owns navigation, shared organization management, sign-in, language and deployment. The standalone routes, app configuration and mock credentials described below apply only to test fixtures. Do not use them to publish a second app.
 
-The [deployment workflow](repository-workflow-contract.md#deployment-workflow) publishes the static output to the Cloudflare Pages project `gateway-console`. The project and its custom domain must exist before the first deployment. The build reads the repository variables `LOGTO_ENDPOINT` and `GATEWAY_CONSOLE_LOGTO_APP_ID`. A missing variable fails the whole deployment run before its first upload.
+The private workspace package `@console/gateway-cloud` is a React module in strict TypeScript, built with Rsbuild. It embeds the workspace pages and the stylesheet of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use). Its own code covers the configuration, sign-in and the Installations page.
+
+Deployment: [Console](apps-console-foundation.md) owns the Pages project, Logto registration, callback and public build settings. This module is not a deployment target.
 
 ## Users and Operators
 
@@ -16,11 +18,11 @@ People with a Delino account who route model requests through Gateway Cloud or m
 
 ## Interfaces and Contracts
 
-The `./embed` entry loads the same hosted pages in [Console](apps-console-foundation.md) with its session, language and selected organization. Send the organization ID on both management actions and Hybrid user requests. The standalone entry remains for servers that have not switched to the shared directory.
+The `./embed` entry loads the same hosted pages in [Console](apps-console-foundation.md) with its session, language and selected organization. Send the organization ID on both management actions and Hybrid user requests.
 
 Before automatic sign-in, run the [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers). Sign-in callbacks stay in the original browser.
 
-The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at its absolute origin. `PUBLIC_API_ORIGIN` replaces the default `https://gateway.api.delino.io`. The API must allow the console origin in `CORS_ORIGINS`.
+The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at its absolute origin. `PUBLIC_GATEWAY_API_ORIGIN` replaces the default `https://gateway.api.delino.io`. The API must allow the console origin in `CORS_ORIGINS`.
 
 Offer only the management actions in `src/actions.ts`. The API must permit each of them. Agent runs, Health, Configuration, invitations, member roles, service accounts and local sessions are unavailable. The top bar shows `Cloud` and links to [Delino Accounts](https://accounts.delino.io).
 
@@ -44,7 +46,7 @@ The Logto SDK keeps its session in the browser. The browser also keeps the selec
 
 ## Security
 
-Register a Logto single-page application with the redirect URI `https://gateway.delino.io/callback`, the post-sign-out redirect URI `https://gateway.delino.io` and the CORS origin `https://gateway.delino.io`. The console requests the API resource `https://gateway.api.delino.io` with the scope `gateway:manage`. Send the access token only to the configured API origin. Never send cookies.
+Register a Logto single-page application with the redirect URI `https://console.delino.io/callback`, the post-sign-out redirect URI `https://console.delino.io` and the CORS origin `https://console.delino.io`. The console requests the API resource `https://gateway.api.delino.io` with the scope `gateway:manage`. Send the access token only to the configured API origin. Never send cookies.
 
 All `PUBLIC_` settings are visible in the bundle. Reject an invalid origin at build time. Render server values as text and show fixed error messages instead of server details.
 
@@ -54,9 +56,9 @@ The console sends no logs. Never write tokens, credentials or policies to the br
 
 ## Build and Test
 
-Run `pnpm exec turbo run build lint typecheck test --filter=@apps/gateway-cloud`. The tests cover sign-in, the callback, session recovery, sign-out, configuration, the language selection and the Installations page. The `test` script also runs `delino-i18n check`. One test compares the offered actions with the API source. It reads `oss-servers/gateway/managed.go`, so `turbo.json` of the package declares that file as a `test` input. Without it, Turbo restores a cached pass after a change to the API.
+Run `pnpm exec turbo run lint typecheck test --filter=@console/gateway-cloud`. The tests cover sign-in, the callback, session recovery, sign-out, configuration, the language selection and the Installations page. The `test` script also runs `delino-i18n check`. One test compares the offered actions with the API source. It reads `oss-servers/gateway/managed.go`, so `turbo.json` of the package declares that file as a `test` input. Without it, Turbo restores a cached pass after a change to the API.
 
-`pnpm dev` or `pnpm --filter @apps/gateway-cloud dev` serves `https://gateway.delino.localhost`, or `http://127.0.0.1:13900` with `PORTLESS=0`. The development build calls the local API at `http://127.0.0.1:18800` by default. Set the Logto values in the Infisical folder `/apps/delino-gateway-cloud` or in the shell. Without them, the console reports that sign-in is not configured. Add the development origin and its `/callback` to the Logto application.
+Use `pnpm --filter @apps/console dev` and open `https://console.delino.localhost/{slug}/gateway`. Set `PUBLIC_GATEWAY_API_ORIGIN` to use a local API.
 
 ## Dependencies and Integrations
 

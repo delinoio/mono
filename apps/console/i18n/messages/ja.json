@@ -14,6 +14,7 @@
   "name": "組織名",
   "create": "組織を作成",
   "invite": "招待",
+  "inviteMember": "招待する",
   "inviteLink": "招待リンク",
   "accept": "招待を承諾",
   "revoke": "無効にする",
@@ -36,5 +37,11 @@
   "products": "製品",
   "missing": "このページへのアクセス権がありません。",
   "slug": "組織の URL",
-  "confirm": "確認"
+  "confirm": "確認",
+  "browser.open": "ブラウザで開く",
+  "browser.continue": "ここで続ける",
+  "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。",
+  "confirmTransfer": "{user} に所有権を移譲しますか？",
+  "confirmRemove": "{user} を削除しますか？",
+  "confirmDelete": "{name}（{slug}）を削除しますか？"
 }

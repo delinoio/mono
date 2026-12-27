@@ -74,7 +74,7 @@ SandRun protokolliert folgende Aktionen:
 - Änderungen an Runner-Profilen
 - von Benutzern abgebrochene Anfragen und gelöschte Runner
 - Erstellung und Widerruf persönlicher API-Schlüssel
-- Erstellung und Löschung von Entwicklungssitzungen
+- Erstellung, Pausieren, Fortsetzen und Löschung von Entwicklungssitzungen
 
 SandRun protokolliert weder Befehle noch Dateiübertragungen in Entwicklungssitzungen. Audit-Ereignisse enthalten niemals Zugangsdaten, Befehle, Ausgaben oder Dateien.
 

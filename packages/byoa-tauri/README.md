@@ -8,6 +8,6 @@ import { createTauriTransport } from "@delino/byoa-tauri";
 const transport = createTauriTransport();
 ```
 
-The application also needs the Rust plugin `tauri-plugin-byoa` and the permission `byoa:default`. The [Tauri contract](https://github.com/delinoio/mono/blob/main/docs/crates-tauri-plugin-byoa-foundation.md) describes both. Pass the transport to `ByoaProvider` from `@delino/byoa-react`.
+The application also needs the Rust plugin `tauri-plugin-byoa` and the permission `byoa:default`. The [Tauri guide](https://docs.delino.io/guide/byoa/tauri) describes both. Pass the transport to `ByoaProvider` from `@delino/byoa-react`.
 
 License: Apache-2.0.

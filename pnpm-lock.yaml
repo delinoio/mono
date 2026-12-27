@@ -131,15 +131,6 @@ importers:
 
   apps/console:
     dependencies:
-      '@apps/gateway-cloud':
-        specifier: workspace:*
-        version: link:../gateway-cloud
-      '@apps/sandcrew':
-        specifier: workspace:*
-        version: link:../sandcrew
-      '@apps/sandflow':
-        specifier: workspace:*
-        version: link:../sandflow
       '@bufbuild/protobuf':
         specifier: 2.16.0
         version: 2.16.0
@@ -152,6 +143,21 @@ importers:
       '@connectrpc/connect-web':
         specifier: 2.3.0
         version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
+      '@console/gateway-cloud':
+        specifier: workspace:*
+        version: link:../../packages/console-gateway-cloud
+      '@console/ownsand':
+        specifier: workspace:*
+        version: link:../../packages/console-ownsand
+      '@console/sandcrew':
+        specifier: workspace:*
+        version: link:../../packages/console-sandcrew
+      '@console/sandflow':
+        specifier: workspace:*
+        version: link:../../packages/console-sandflow
+      '@console/sandrun':
+        specifier: workspace:*
+        version: link:../../packages/console-sandrun
       '@delino/accounts-protos':
         specifier: workspace:*
         version: link:../../protos/delino/accounts
@@ -419,82 +425,6 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
-  apps/gateway-cloud:
-    dependencies:
-      '@apps/gateway':
-        specifier: workspace:*
-        version: link:../gateway
-      '@bufbuild/protobuf':
-        specifier: 2.16.0
-        version: 2.16.0
-      '@connectrpc/connect':
-        specifier: 2.3.0
-        version: 2.3.0(@bufbuild/protobuf@2.16.0)
-      '@connectrpc/connect-query':
-        specifier: 2.3.1
-        version: 2.3.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))(@tanstack/query-core@5.106.1)(@tanstack/react-query@5.106.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@connectrpc/connect-web':
-        specifier: 2.3.0
-        version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
-      '@delino/gateway-protos':
-        specifier: workspace:*
-        version: link:../../protos/delino/gateway
-      '@logto/react':
-        specifier: 4.1.3
-        version: 4.1.3(patch_hash=807a4d166d8ac489f7648eb568c26cdb9e869cb0f6759c2ff466d6f412461173)(react@19.3.1)
-      '@tanstack/react-query':
-        specifier: 5.106.1
-        version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
-      delino-auth:
-        specifier: workspace:*
-        version: link:../../packages/delino-auth
-      delino-i18n:
-        specifier: workspace:*
-        version: link:../../packages/delino-i18n
-      delino-ui:
-        specifier: workspace:*
-        version: link:../../packages/delino-ui
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: 19.3.1
-        version: 19.3.1(react@19.3.1)
-    devDependencies:
-      '@rsbuild/core':
-        specifier: 2.3.10
-        version: 2.3.10
-      '@rsbuild/plugin-react':
-        specifier: 2.1.1
-        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
-      '@rstest/core':
-        specifier: 0.12.6
-        version: 0.12.6(happy-dom@21.0.4)
-      '@testing-library/dom':
-        specifier: 10.4.2
-        version: 10.4.2
-      '@testing-library/react':
-        specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/node':
-        specifier: 24.19.4
-        version: 24.19.4
-      '@types/react':
-        specifier: 19.3.4
-        version: 19.3.4
-      '@types/react-dom':
-        specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.4)
-      happy-dom:
-        specifier: 21.0.4
-        version: 21.0.4
-      portless:
-        specifier: 0.18.1
-        version: 0.18.1
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
   apps/lino:
     dependencies:
       '@bufbuild/protobuf':
@@ -570,337 +500,6 @@ importers:
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
-  apps/ownsand:
-    dependencies:
-      '@bufbuild/protobuf':
-        specifier: 2.16.0
-        version: 2.16.0
-      '@connectrpc/connect':
-        specifier: 2.3.0
-        version: 2.3.0(@bufbuild/protobuf@2.16.0)
-      '@connectrpc/connect-query':
-        specifier: 2.3.1
-        version: 2.3.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))(@tanstack/query-core@5.106.1)(@tanstack/react-query@5.106.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@connectrpc/connect-web':
-        specifier: 2.3.0
-        version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
-      '@delino/ownsand-protos':
-        specifier: workspace:*
-        version: link:../../protos/delino/ownsand
-      '@logto/react':
-        specifier: 4.1.3
-        version: 4.1.3(patch_hash=807a4d166d8ac489f7648eb568c26cdb9e869cb0f6759c2ff466d6f412461173)(react@19.3.1)
-      '@tanstack/react-query':
-        specifier: 5.106.1
-        version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
-      delino-auth:
-        specifier: workspace:*
-        version: link:../../packages/delino-auth
-      delino-i18n:
-        specifier: workspace:*
-        version: link:../../packages/delino-i18n
-      delino-ui:
-        specifier: workspace:*
-        version: link:../../packages/delino-ui
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: 19.3.1
-        version: 19.3.1(react@19.3.1)
-    devDependencies:
-      '@e2e-dev/web':
-        specifier: 0.17.2
-        version: 0.17.2(@e2e-dev/core@0.26.1(ai@7.0.188(zod@4.6.7)))(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))
-      '@rsbuild/core':
-        specifier: 2.3.10
-        version: 2.3.10
-      '@rsbuild/plugin-react':
-        specifier: 2.1.1
-        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
-      '@rstest/core':
-        specifier: 0.12.6
-        version: 0.12.6(happy-dom@21.0.4)
-      '@testing-library/dom':
-        specifier: 10.4.2
-        version: 10.4.2
-      '@testing-library/react':
-        specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/node':
-        specifier: 24.19.4
-        version: 24.19.4
-      '@types/react':
-        specifier: 19.3.4
-        version: 19.3.4
-      '@types/react-dom':
-        specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.4)
-      ai:
-        specifier: 7.0.188
-        version: 7.0.188(zod@4.6.7)
-      e2e:
-        specifier: 0.26.1
-        version: 0.26.1(ai@7.0.188(zod@4.6.7))
-      happy-dom:
-        specifier: 21.0.4
-        version: 21.0.4
-      portless:
-        specifier: 0.18.1
-        version: 0.18.1
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
-  apps/sandcrew:
-    dependencies:
-      '@bufbuild/protobuf':
-        specifier: 2.16.0
-        version: 2.16.0
-      '@connectrpc/connect':
-        specifier: 2.3.0
-        version: 2.3.0(@bufbuild/protobuf@2.16.0)
-      '@connectrpc/connect-query':
-        specifier: 2.3.1
-        version: 2.3.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))(@tanstack/query-core@5.106.1)(@tanstack/react-query@5.106.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@connectrpc/connect-web':
-        specifier: 2.3.0
-        version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
-      '@delino/byoa-react':
-        specifier: workspace:*
-        version: link:../../packages/byoa-react
-      '@delino/sandcrew-protos':
-        specifier: workspace:*
-        version: link:../../protos/delino/sandcrew
-      '@logto/react':
-        specifier: 4.1.3
-        version: 4.1.3(patch_hash=807a4d166d8ac489f7648eb568c26cdb9e869cb0f6759c2ff466d6f412461173)(react@19.3.1)
-      '@tanstack/react-query':
-        specifier: 5.106.1
-        version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
-      delino-auth:
-        specifier: workspace:*
-        version: link:../../packages/delino-auth
-      delino-i18n:
-        specifier: workspace:*
-        version: link:../../packages/delino-i18n
-      delino-ui:
-        specifier: workspace:*
-        version: link:../../packages/delino-ui
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: 19.3.1
-        version: 19.3.1(react@19.3.1)
-      react-markdown:
-        specifier: 10.1.0
-        version: 10.1.0(@types/react@19.3.4)(react@19.3.1)
-      remark-gfm:
-        specifier: 4.0.1
-        version: 4.0.1
-    devDependencies:
-      '@e2e-dev/web':
-        specifier: 0.17.2
-        version: 0.17.2(@e2e-dev/core@0.26.1(ai@7.0.188(zod@4.6.7)))(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))
-      '@rsbuild/core':
-        specifier: 2.3.10
-        version: 2.3.10
-      '@rsbuild/plugin-react':
-        specifier: 2.1.1
-        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
-      '@rstest/core':
-        specifier: 0.12.6
-        version: 0.12.6(happy-dom@21.0.4)
-      '@testing-library/dom':
-        specifier: 10.4.2
-        version: 10.4.2
-      '@testing-library/react':
-        specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/node':
-        specifier: 24.19.4
-        version: 24.19.4
-      '@types/react':
-        specifier: 19.3.4
-        version: 19.3.4
-      '@types/react-dom':
-        specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.4)
-      ai:
-        specifier: 7.0.188
-        version: 7.0.188(zod@4.6.7)
-      e2e:
-        specifier: 0.26.1
-        version: 0.26.1(ai@7.0.188(zod@4.6.7))
-      happy-dom:
-        specifier: 21.0.4
-        version: 21.0.4
-      portless:
-        specifier: 0.18.1
-        version: 0.18.1
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
-  apps/sandflow:
-    dependencies:
-      '@bufbuild/protobuf':
-        specifier: 2.16.0
-        version: 2.16.0
-      '@connectrpc/connect':
-        specifier: 2.3.0
-        version: 2.3.0(@bufbuild/protobuf@2.16.0)
-      '@connectrpc/connect-query':
-        specifier: 2.3.1
-        version: 2.3.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))(@tanstack/query-core@5.106.1)(@tanstack/react-query@5.106.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@connectrpc/connect-web':
-        specifier: 2.3.0
-        version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
-      '@delino/sandflow-protos':
-        specifier: workspace:*
-        version: link:../../protos/delino/sandflow
-      '@logto/react':
-        specifier: 4.1.3
-        version: 4.1.3(patch_hash=807a4d166d8ac489f7648eb568c26cdb9e869cb0f6759c2ff466d6f412461173)(react@19.3.1)
-      '@tanstack/react-query':
-        specifier: 5.106.1
-        version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
-      delino-auth:
-        specifier: workspace:*
-        version: link:../../packages/delino-auth
-      delino-i18n:
-        specifier: workspace:*
-        version: link:../../packages/delino-i18n
-      delino-ui:
-        specifier: workspace:*
-        version: link:../../packages/delino-ui
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: 19.3.1
-        version: 19.3.1(react@19.3.1)
-    devDependencies:
-      '@rsbuild/core':
-        specifier: 2.3.10
-        version: 2.3.10
-      '@rsbuild/plugin-react':
-        specifier: 2.1.1
-        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
-      '@rstest/core':
-        specifier: 0.12.6
-        version: 0.12.6(happy-dom@21.0.4)
-      '@testing-library/dom':
-        specifier: 10.4.2
-        version: 10.4.2
-      '@testing-library/react':
-        specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/node':
-        specifier: 24.19.4
-        version: 24.19.4
-      '@types/react':
-        specifier: 19.3.4
-        version: 19.3.4
-      '@types/react-dom':
-        specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.4)
-      happy-dom:
-        specifier: 21.0.4
-        version: 21.0.4
-      portless:
-        specifier: 0.18.1
-        version: 0.18.1
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
-  apps/sandrun:
-    dependencies:
-      '@bufbuild/protobuf':
-        specifier: 2.16.0
-        version: 2.16.0
-      '@connectrpc/connect':
-        specifier: 2.3.0
-        version: 2.3.0(@bufbuild/protobuf@2.16.0)
-      '@connectrpc/connect-query':
-        specifier: 2.3.1
-        version: 2.3.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))(@tanstack/query-core@5.106.1)(@tanstack/react-query@5.106.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@connectrpc/connect-web':
-        specifier: 2.3.0
-        version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
-      '@delino/sandrun-protos':
-        specifier: workspace:*
-        version: link:../../protos/delino/sandrun
-      '@logto/react':
-        specifier: 4.1.3
-        version: 4.1.3(patch_hash=807a4d166d8ac489f7648eb568c26cdb9e869cb0f6759c2ff466d6f412461173)(react@19.3.1)
-      '@tanstack/react-query':
-        specifier: 5.106.1
-        version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
-      delino-auth:
-        specifier: workspace:*
-        version: link:../../packages/delino-auth
-      delino-i18n:
-        specifier: workspace:*
-        version: link:../../packages/delino-i18n
-      delino-ui:
-        specifier: workspace:*
-        version: link:../../packages/delino-ui
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: 19.3.1
-        version: 19.3.1(react@19.3.1)
-      sandrun-sdk:
-        specifier: workspace:*
-        version: link:../../packages/sandrun-sdk
-    devDependencies:
-      '@e2e-dev/web':
-        specifier: 0.17.2
-        version: 0.17.2(@e2e-dev/core@0.26.1(ai@7.0.188(zod@4.6.7)))(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))
-      '@rsbuild/core':
-        specifier: 2.3.10
-        version: 2.3.10
-      '@rsbuild/plugin-react':
-        specifier: 2.1.1
-        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
-      '@rstest/core':
-        specifier: 0.12.6
-        version: 0.12.6(happy-dom@21.0.4)
-      '@testing-library/dom':
-        specifier: 10.4.2
-        version: 10.4.2
-      '@testing-library/react':
-        specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/node':
-        specifier: 24.19.4
-        version: 24.19.4
-      '@types/react':
-        specifier: 19.3.4
-        version: 19.3.4
-      '@types/react-dom':
-        specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.4)
-      ai:
-        specifier: 7.0.188
-        version: 7.0.188(zod@4.6.7)
-      e2e:
-        specifier: 0.26.1
-        version: 0.26.1(ai@7.0.188(zod@4.6.7))
-      happy-dom:
-        specifier: 21.0.4
-        version: 21.0.4
-      portless:
-        specifier: 0.18.1
-        version: 0.18.1
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -982,6 +581,398 @@ importers:
       '@tauri-apps/api':
         specifier: 3.0.0-alpha.4
         version: 3.0.0-alpha.4
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  packages/console-gateway-cloud:
+    dependencies:
+      '@apps/gateway':
+        specifier: workspace:*
+        version: link:../../apps/gateway
+      '@bufbuild/protobuf':
+        specifier: 2.16.0
+        version: 2.16.0
+      '@connectrpc/connect':
+        specifier: 2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.16.0)
+      '@connectrpc/connect-query':
+        specifier: 2.3.1
+        version: 2.3.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))(@tanstack/query-core@5.106.1)(@tanstack/react-query@5.106.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@connectrpc/connect-web':
+        specifier: 2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
+      '@delino/gateway-protos':
+        specifier: workspace:*
+        version: link:../../protos/delino/gateway
+      '@logto/react':
+        specifier: 4.1.3
+        version: 4.1.3(patch_hash=807a4d166d8ac489f7648eb568c26cdb9e869cb0f6759c2ff466d6f412461173)(react@19.3.1)
+      '@tanstack/react-query':
+        specifier: 5.106.1
+        version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
+      delino-auth:
+        specifier: workspace:*
+        version: link:../delino-auth
+      delino-i18n:
+        specifier: workspace:*
+        version: link:../delino-i18n
+      delino-ui:
+        specifier: workspace:*
+        version: link:../delino-ui
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@rsbuild/core':
+        specifier: 2.3.10
+        version: 2.3.10
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(happy-dom@21.0.4)
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      '@types/react':
+        specifier: 19.3.4
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.4)
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  packages/console-ownsand:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.16.0
+        version: 2.16.0
+      '@connectrpc/connect':
+        specifier: 2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.16.0)
+      '@connectrpc/connect-query':
+        specifier: 2.3.1
+        version: 2.3.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))(@tanstack/query-core@5.106.1)(@tanstack/react-query@5.106.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@connectrpc/connect-web':
+        specifier: 2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
+      '@delino/ownsand-protos':
+        specifier: workspace:*
+        version: link:../../protos/delino/ownsand
+      '@logto/react':
+        specifier: 4.1.3
+        version: 4.1.3(patch_hash=807a4d166d8ac489f7648eb568c26cdb9e869cb0f6759c2ff466d6f412461173)(react@19.3.1)
+      '@tanstack/react-query':
+        specifier: 5.106.1
+        version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
+      delino-auth:
+        specifier: workspace:*
+        version: link:../delino-auth
+      delino-i18n:
+        specifier: workspace:*
+        version: link:../delino-i18n
+      delino-ui:
+        specifier: workspace:*
+        version: link:../delino-ui
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@e2e-dev/web':
+        specifier: 0.17.2
+        version: 0.17.2(@e2e-dev/core@0.26.1(ai@7.0.188(zod@4.6.7)))(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))
+      '@rsbuild/core':
+        specifier: 2.3.10
+        version: 2.3.10
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(happy-dom@21.0.4)
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      '@types/react':
+        specifier: 19.3.4
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.4)
+      ai:
+        specifier: 7.0.188
+        version: 7.0.188(zod@4.6.7)
+      e2e:
+        specifier: 0.26.1
+        version: 0.26.1(ai@7.0.188(zod@4.6.7))
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  packages/console-sandcrew:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.16.0
+        version: 2.16.0
+      '@connectrpc/connect':
+        specifier: 2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.16.0)
+      '@connectrpc/connect-query':
+        specifier: 2.3.1
+        version: 2.3.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))(@tanstack/query-core@5.106.1)(@tanstack/react-query@5.106.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@connectrpc/connect-web':
+        specifier: 2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
+      '@delino/byoa-react':
+        specifier: workspace:*
+        version: link:../byoa-react
+      '@delino/sandcrew-protos':
+        specifier: workspace:*
+        version: link:../../protos/delino/sandcrew
+      '@logto/react':
+        specifier: 4.1.3
+        version: 4.1.3(patch_hash=807a4d166d8ac489f7648eb568c26cdb9e869cb0f6759c2ff466d6f412461173)(react@19.3.1)
+      '@tanstack/react-query':
+        specifier: 5.106.1
+        version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
+      delino-auth:
+        specifier: workspace:*
+        version: link:../delino-auth
+      delino-i18n:
+        specifier: workspace:*
+        version: link:../delino-i18n
+      delino-ui:
+        specifier: workspace:*
+        version: link:../delino-ui
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+      react-markdown:
+        specifier: 10.1.0
+        version: 10.1.0(@types/react@19.3.4)(react@19.3.1)
+      remark-gfm:
+        specifier: 4.0.1
+        version: 4.0.1
+    devDependencies:
+      '@e2e-dev/web':
+        specifier: 0.17.2
+        version: 0.17.2(@e2e-dev/core@0.26.1(ai@7.0.188(zod@4.6.7)))(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))
+      '@rsbuild/core':
+        specifier: 2.3.10
+        version: 2.3.10
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(happy-dom@21.0.4)
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      '@types/react':
+        specifier: 19.3.4
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.4)
+      ai:
+        specifier: 7.0.188
+        version: 7.0.188(zod@4.6.7)
+      e2e:
+        specifier: 0.26.1
+        version: 0.26.1(ai@7.0.188(zod@4.6.7))
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  packages/console-sandflow:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.16.0
+        version: 2.16.0
+      '@connectrpc/connect':
+        specifier: 2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.16.0)
+      '@connectrpc/connect-query':
+        specifier: 2.3.1
+        version: 2.3.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))(@tanstack/query-core@5.106.1)(@tanstack/react-query@5.106.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@connectrpc/connect-web':
+        specifier: 2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
+      '@delino/sandflow-protos':
+        specifier: workspace:*
+        version: link:../../protos/delino/sandflow
+      '@logto/react':
+        specifier: 4.1.3
+        version: 4.1.3(patch_hash=807a4d166d8ac489f7648eb568c26cdb9e869cb0f6759c2ff466d6f412461173)(react@19.3.1)
+      '@tanstack/react-query':
+        specifier: 5.106.1
+        version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
+      delino-auth:
+        specifier: workspace:*
+        version: link:../delino-auth
+      delino-i18n:
+        specifier: workspace:*
+        version: link:../delino-i18n
+      delino-ui:
+        specifier: workspace:*
+        version: link:../delino-ui
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@rsbuild/core':
+        specifier: 2.3.10
+        version: 2.3.10
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(happy-dom@21.0.4)
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      '@types/react':
+        specifier: 19.3.4
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.4)
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  packages/console-sandrun:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.16.0
+        version: 2.16.0
+      '@connectrpc/connect':
+        specifier: 2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.16.0)
+      '@connectrpc/connect-query':
+        specifier: 2.3.1
+        version: 2.3.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))(@tanstack/query-core@5.106.1)(@tanstack/react-query@5.106.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@connectrpc/connect-web':
+        specifier: 2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
+      '@delino/sandrun-protos':
+        specifier: workspace:*
+        version: link:../../protos/delino/sandrun
+      '@logto/react':
+        specifier: 4.1.3
+        version: 4.1.3(patch_hash=807a4d166d8ac489f7648eb568c26cdb9e869cb0f6759c2ff466d6f412461173)(react@19.3.1)
+      '@tanstack/react-query':
+        specifier: 5.106.1
+        version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
+      delino-auth:
+        specifier: workspace:*
+        version: link:../delino-auth
+      delino-i18n:
+        specifier: workspace:*
+        version: link:../delino-i18n
+      delino-ui:
+        specifier: workspace:*
+        version: link:../delino-ui
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+      sandrun-sdk:
+        specifier: workspace:*
+        version: link:../sandrun-sdk
+    devDependencies:
+      '@e2e-dev/web':
+        specifier: 0.17.2
+        version: 0.17.2(@e2e-dev/core@0.26.1(ai@7.0.188(zod@4.6.7)))(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))
+      '@rsbuild/core':
+        specifier: 2.3.10
+        version: 2.3.10
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(happy-dom@21.0.4)
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      '@types/react':
+        specifier: 19.3.4
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.4)
+      ai:
+        specifier: 7.0.188
+        version: 7.0.188(zod@4.6.7)
+      e2e:
+        specifier: 0.26.1
+        version: 0.26.1(ai@7.0.188(zod@4.6.7))
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4

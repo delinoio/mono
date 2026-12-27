@@ -14,6 +14,7 @@
   "name": "Nom de l’organisation",
   "create": "Créer une organisation",
   "invite": "Invitation",
+  "inviteMember": "Inviter",
   "inviteLink": "Lien d’invitation",
   "accept": "Accepter l’invitation",
   "revoke": "Révoquer",
@@ -36,5 +37,11 @@
   "products": "Produits",
   "missing": "Vous n’avez pas accès à cette page.",
   "slug": "URL de l’organisation",
-  "confirm": "Confirmer"
+  "confirm": "Confirmer",
+  "browser.open": "Ouvrir dans le navigateur",
+  "browser.continue": "Continuer ici",
+  "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application.",
+  "confirmTransfer": "Transférer la propriété à {user} ?",
+  "confirmRemove": "Retirer {user} ?",
+  "confirmDelete": "Supprimer {name} ({slug}) ?"
 }

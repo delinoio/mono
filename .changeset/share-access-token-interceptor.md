@@ -1,8 +1,6 @@
 ---
 "@apps/accounts": patch
-"@apps/ownsand": patch
-"@apps/sandcrew": patch
-"@apps/sandrun": patch
+"@apps/console": patch
 "delino-auth": patch
 ---
 

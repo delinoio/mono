@@ -14,6 +14,7 @@
   "name": "Organization name",
   "create": "Create organization",
   "invite": "Invitation",
+  "inviteMember": "Invite",
   "inviteLink": "Invitation link",
   "accept": "Accept invitation",
   "revoke": "Revoke",
@@ -36,5 +37,11 @@
   "products": "Products",
   "missing": "You do not have access to this page.",
   "slug": "Organization URL",
-  "confirm": "Confirm"
+  "confirm": "Confirm",
+  "browser.open": "Open in browser",
+  "browser.continue": "Continue here",
+  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu.",
+  "confirmTransfer": "Transfer ownership to {user}?",
+  "confirmRemove": "Remove {user}?",
+  "confirmDelete": "Delete {name} ({slug})?"
 }

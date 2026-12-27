@@ -1,6 +1,6 @@
 ---
 "@apps/accounts": patch
-"@apps/ownsand": patch
+"@apps/console": patch
 "@apps/delino-docs": patch
 "@servers/accounts-api": patch
 "delino-cli": patch

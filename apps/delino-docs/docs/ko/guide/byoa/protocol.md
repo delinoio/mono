@@ -45,7 +45,7 @@ byoa serve --stdio --allow-dir /home/user/project
 - 첫 번째 요청은 반드시 `hello`여야 합니다. `byoa`는 그보다 앞서 들어오는 모든 요청을 거부합니다.
 - `runId`와 `targetId`는 `startRun` 또는 `login` 요청의 `id`입니다.
 - `cancel` 요청 후 대상이 이미 종료된 경우가 아니라면 대상은 `ERROR_CODE_CANCELLED`로 종료됩니다.
-- `byoa`가 클라이언트가 보낸 줄의 ID를 사용할 수 없는 경우에만 오류에서 `requestId`가 생략됩니다.
+- 클라이언트가 보낸 줄의 ID를 `byoa`가 사용할 수 없었던 경우에만 오류에 `requestId`가 없습니다.
 
 ## 예시
 

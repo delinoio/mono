@@ -38,7 +38,7 @@ The commands below also work without the MCP server. Add `--cloud` for Cloud and
 
 ## Connect an account
 
-1. Find the service: `search_services`, or `delino-gateway rpc catalog.search`. Give the person the policy link (`PolicyURL`), and stop if the provider does not allow this use.
+1. Find the service: `search_services`, or `delino-gateway rpc catalog.search`. Give the person the policy link (`PolicyURL` from `search_services`, `References.Policy` from `catalog.search`), and stop if the provider does not allow this use.
 2. Call `connect_account` with the service, a new name and the pool. Without the MCP server, run `delino-gateway account connect SERVICE --name NAME --pool POOL --local-form`. This command waits up to 10 minutes, so run it in the background and read the address from its output. For OpenRouter, use `sign_in` or `--oauth`, so that nobody copies a key.
 3. The person opens the address, creates a key on the linked page, pastes it and selects the statement. Do not fill in the statement yourself, unless the person tells you in this conversation that both parts are true for this account.
 4. Wait with `get_account_connection`, or for the command to end. Then do what `NextSteps` says. `unverified` means that the key is saved, but nothing shows yet that the provider accepts it.
