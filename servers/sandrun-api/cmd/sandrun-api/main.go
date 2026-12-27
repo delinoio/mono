@@ -156,6 +156,7 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 		CORSOrigins:       cfg.CORSOrigins,
 		ClientAddressMode: cfg.ClientAddressMode,
 		Metrics:           tel.MeterProvider,
+		TracerProvider:    tel.TracerProvider,
 		Extensions: layers.Extensions(layers.Options{
 			OwnSand:        ownSand,
 			OwnSandRemoval: link.RemovalOptions{ReclaimLegacy: cfg.ReclaimLegacyOwnSandRemovals},
@@ -316,7 +317,7 @@ func startAndServe(ctx context.Context, stop func(), cfg config.Config, tel *tel
 	logger.Info("server_started", slog.String("addr", listener.Addr().String()), slog.String("log_level", string(cfg.LogLevel)),
 		slog.String("client_address_mode", string(cfg.ClientAddressMode)), slog.String("metrics_addr", metricsAddr),
 		slog.String("secret_primary_key_id", cfg.SecretKeys.PrimaryKeyID()), slog.Bool("github_app", cfg.GitHub != nil),
-		slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport), slog.Bool("error_reports", tel.ErrorReports), slog.Bool("continuous_profiling", tel.Profiling))
+		slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport), slog.Bool("otlp_traces_export", tel.TracesExport), slog.Bool("error_reports", tel.ErrorReports), slog.Bool("continuous_profiling", tel.Profiling))
 	return runServers(ctx, stop, srv, listener, logger, shutdownTimeout, stopAndWait, metricsSrv, metricsListener)
 }
 

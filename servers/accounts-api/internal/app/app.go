@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/api"
 	"github.com/delinoio/mono/servers/accounts-api/internal/auth"
@@ -20,6 +22,7 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/server"
+	"github.com/delinoio/mono/servers/internal/requesttrace"
 )
 
 // Options are the dependencies of the handler.
@@ -41,6 +44,9 @@ type Options struct {
 	// they may use on UsageService.
 	UsageClients   map[string][]accountsv1.ServiceId
 	ProductClients map[string]accountsv1.Product
+	// TracerProvider creates the server span of each request; nil records
+	// none.
+	TracerProvider trace.TracerProvider
 }
 
 // Handler returns the root HTTP handler. Interceptor order: the RPC log
@@ -61,6 +67,7 @@ func Handler(opts Options) http.Handler {
 		ProductClients: opts.ProductClients,
 	})
 	mounts := svc.Mounts(
+		requesttrace.Interceptor(),
 		api.NewLogInterceptor(opts.Logger),
 		auth.NewInterceptor(opts.Validator, auth.DefaultPolicy, opts.Audience, opts.Logger),
 		api.CallerObserver{},
@@ -69,8 +76,8 @@ func Handler(opts Options) http.Handler {
 	// Polar signature is its only credential, so it is outside the Connect
 	// interceptors.
 	mounts = append(mounts, server.Mount{Path: billing.WebhookPath, Handler: opts.Billing.WebhookHandler()})
-	return server.NewHandler(opts.Logger,
+	return requesttrace.Handler(opts.TracerProvider, server.NewHandler(opts.Logger,
 		server.WithCORSOrigins(opts.CORSOrigins),
 		server.WithMounts(mounts...),
-	)
+	))
 }
