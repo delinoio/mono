@@ -1094,6 +1094,18 @@ h1[tabindex="-1"]:focus {
     min-width: 0;
   }
 
+  .table-responsive-cards .labels,
+  .table-responsive-cards .labels > li,
+  .table-responsive-cards .labels .dui-badge {
+    max-inline-size: 100%;
+  }
+
+  .table-responsive-cards .labels .dui-badge {
+    padding-block: 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .table-responsive-cards td[data-label]::before {
     content: attr(data-label);
     font-size: 0.75rem;

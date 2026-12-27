@@ -59,6 +59,12 @@ describe("mobile layout CSS rules", () => {
       /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.table-responsive-cards\s+tbody\s+tr\s*\{/,
     );
     expect(css).toMatch(
+      /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.table-responsive-cards\s+\.labels,\s*\.table-responsive-cards\s+\.labels\s*>\s*li,\s*\.table-responsive-cards\s+\.labels\s+\.dui-badge\s*\{[^}]*max-inline-size:\s*100%;/,
+    );
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.table-responsive-cards\s+\.labels\s+\.dui-badge\s*\{[^}]*padding-block:\s*4px;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/,
+    );
+    expect(css).toMatch(
       /@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.filters\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/,
     );
     expect(css).toMatch(
