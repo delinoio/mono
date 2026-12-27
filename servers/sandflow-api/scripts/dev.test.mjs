@@ -28,10 +28,6 @@ test("run the SandFlow command and propagate its exit status", async () => {
   );
   assert.equal(status, 42);
   assert.deepEqual(env.CORS_ORIGINS.split(","), [
-    "https://sandflow.delino.io",
-    "http://127.0.0.1:14000",
-    "https://sandflow.delino.localhost",
-    "http://sandflow.delino.localhost",
     "https://console.delino.io",
     "http://127.0.0.1:14100",
     "https://console.delino.localhost",

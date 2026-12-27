@@ -11,7 +11,7 @@ import (
 )
 
 func TestCORS(t *testing.T) {
-	const console = "https://gateway.delino.io"
+	const console = "https://console.delino.io"
 	const execute = gatewayv1connect.ManagementServiceExecuteProcedure
 	handler := cors([]string{console}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
@@ -25,6 +25,7 @@ func TestCORS(t *testing.T) {
 		{"console preflight", "OPTIONS", execute, console, true, 204, console, "Origin"},
 		{"console request", "POST", execute, console, false, 418, console, "Origin"},
 		{"installation service", "POST", gatewayv1connect.CloudServiceListInstallationsProcedure, console, false, 418, console, "Origin"},
+		{"retired origin", "OPTIONS", execute, "https://gateway.delino.io", true, 403, "", "Origin"},
 		{"other preflight", "OPTIONS", execute, "https://example.org", true, 403, "", "Origin"},
 		{"other request", "POST", execute, "https://example.org", false, 418, "", "Origin"},
 		{"no origin", "POST", execute, "", false, 418, "", "Origin"},
@@ -61,11 +62,11 @@ func TestCORSOrigins(t *testing.T) {
 	env := testEnvironment()
 	get := func(key string) string { return env[key] }
 	c, err := load(get, false)
-	if err != nil || len(c.corsOrigins) != 1 || c.corsOrigins[0] != "https://gateway.delino.io" {
+	if err != nil || len(c.corsOrigins) != 1 || c.corsOrigins[0] != "https://console.delino.io" {
 		t.Fatalf("production default %v, %v", c.corsOrigins, err)
 	}
 	c, err = load(get, true)
-	if err != nil || len(c.corsOrigins) != 3 || c.corsOrigins[1] != "https://gateway.delino.localhost" {
+	if err != nil || len(c.corsOrigins) != 3 || c.corsOrigins[1] != "https://console.delino.localhost" {
 		t.Fatalf("development default %v, %v", c.corsOrigins, err)
 	}
 	env["CORS_ORIGINS"] = "https://console.example, http://127.0.0.1:3000"

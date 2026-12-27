@@ -94,7 +94,7 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[sa
 		// deleted the row, so the key is not created; a removal that starts
 		// later waits for this commit and then revokes the new key too.
 		var locked int
-		err = tx.QueryRow(ctx, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR KEY SHARE", c.OrganizationID, c.UserID).Scan(&locked)
+		err = tx.QueryRow(ctx, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 AND membership_id=$3 FOR KEY SHARE", c.OrganizationID, c.UserID, c.MembershipID).Scan(&locked)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound("organization")
 		}
@@ -110,9 +110,9 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[sa
 			return err
 		}
 		id := NewID()
-		key, err := h.scanAPIKey(tx.QueryRow(ctx, `INSERT INTO api_keys (api_key_id, organization_id, user_id, name, secret_sha256, display_prefix, create_time, expire_time)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+apiKeyColumns,
-			id, c.OrganizationID, c.UserID, req.Msg.GetName(), secret.Hash, secret.DisplayPrefix, now, expires))
+		key, err := h.scanAPIKey(tx.QueryRow(ctx, `INSERT INTO api_keys (api_key_id, organization_id, user_id, name, secret_sha256, display_prefix, create_time, expire_time,key_membership_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8,$9) RETURNING `+apiKeyColumns,
+			id, c.OrganizationID, c.UserID, req.Msg.GetName(), secret.Hash, secret.DisplayPrefix, now, expires, c.MembershipID))
 		if err != nil {
 			return err
 		}

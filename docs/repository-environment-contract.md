@@ -93,6 +93,8 @@ Rules:
 - A changed secret takes effect with the next deployment of the server. To deploy a configuration change without a code change, add a changeset with the release type `none` for the server; the deployment deploys it without a new version.
 - Logs and job summaries name the folder, the number of variables and the SHA-256 digest of the env snapshot, never a value. Error messages name the secret, never its value.
 
+An authorized production operator can explicitly invoke [`$setup-infisical-dev prod <server>`](../.agents/skills/setup-infisical-dev/references/production.md) with their own login. The bare invocation still selects `dev`. The skill asks for a server scope when omitted and confirms the checkout's host, organization and project against the deployment target before reading `prod` secrets. It inventories only direct shared names, requires explicit approval of the production plan and each replacement, and rechecks the target before writing. It verifies name coverage without starting development servers or deploying. This grants no additional access and does not use the deployment identity.
+
 ## Workflow and assistant credentials
 
 [SandFlow](servers-sandflow-api-foundation.md) and [Lino](servers-lino-api-foundation.md) each need their own Postgres database and Logto application. Store the service credentials in `/servers/sandflow-api` and `/servers/lino-api`, respectively. Give SandFlow the delegated SandRun and SandCrew scopes and give Lino only the read-only SandCrew scope from the [authentication contract](repository-auth-contract.md). Do not put the machine credentials in a console or desktop build. Keep telemetry settings in each server's own folder.

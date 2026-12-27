@@ -89,7 +89,13 @@ export function resolveChildEnv(baseEnv, platform = process.platform) {
   applyEnvDefault(
     env,
     "CORS_ORIGINS",
-    [ProductionConsoleOrigin, ...DevelopmentConsoleOrigins].join(","),
+    [
+      ProductionConsoleOrigin,
+      ...DevelopmentConsoleOrigins,
+      ...(env.ACCOUNTS_API_URL
+        ? ["https://console.delino.io", "http://127.0.0.1:14100"]
+        : []),
+    ].join(","),
     platform,
   );
   applyAbsoluteTemporaryDirs(env, platform);

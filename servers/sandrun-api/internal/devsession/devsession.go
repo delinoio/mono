@@ -106,6 +106,7 @@ func newExecID() string {
 
 // session is a dev session with its runner and profile details.
 type session struct {
+	caller      api.Caller
 	req         *work.Request
 	runner      *work.Runner
 	profileName string
@@ -237,13 +238,24 @@ func (h *Handler) profileSnapshots(ctx context.Context, q db.Querier, reqs []*wo
 }
 
 // load reads one dev session of the organization (not_found otherwise).
-func (h *Handler) load(ctx context.Context, q db.Querier, orgID, rawID string) (*session, error) {
+type sessionScope struct{ client, origin, member, user string }
+
+func (h *Handler) scope(caller api.Caller) sessionScope {
+	if h.svc.Directory == nil {
+		return sessionScope{}
+	}
+	return sessionScope{client: caller.Principal.ClientID, origin: caller.Principal.OriginClientID, member: caller.MembershipID, user: caller.UserID}
+}
+
+func (h *Handler) load(ctx context.Context, q db.Querier, caller api.Caller, rawID string) (*session, error) {
 	id, err := api.NormalizeID("dev_session_id", rawID)
 	if err != nil {
 		return nil, err
 	}
-	r, err := work.ScanRequest(q.QueryRow(ctx, "SELECT "+work.RequestColumns+" FROM requests WHERE organization_id = $1 AND request_id = $2 AND kind = $3",
-		orgID, id, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION)))
+	scope := h.scope(caller)
+	r, err := work.ScanRequest(q.QueryRow(ctx, "SELECT "+work.RequestColumns+` FROM requests WHERE organization_id = $1 AND request_id = $2 AND kind = $3
+		AND session_client=$4 AND session_origin=$5 AND ($6='' OR session_membership_id::text=$6 OR ($4='' AND owner_user_id<>$7))`,
+		caller.OrganizationID, id, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION), scope.client, scope.origin, scope.member, scope.user))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, api.ErrNotFound("dev session")
 	}
@@ -254,6 +266,7 @@ func (h *Handler) load(ctx context.Context, q db.Querier, orgID, rawID string) (
 	if err != nil {
 		return nil, err
 	}
+	all[0].caller = caller
 	return all[0], nil
 }
 
@@ -331,7 +344,7 @@ func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[san
 		// deletions lock the caller's membership first too, so the reverse
 		// order can deadlock with the caller's own profile write.
 		var locked int
-		if err := tx.QueryRow(ctx, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", c.OrganizationID, c.UserID).Scan(&locked); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 AND membership_id=$3 FOR UPDATE", c.OrganizationID, c.UserID, c.MembershipID).Scan(&locked); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return api.ErrNotFound("organization")
 			}
@@ -369,6 +382,11 @@ func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[san
 		if err != nil {
 			return err
 		}
+		if s.Directory != nil {
+			if _, err := tx.Exec(ctx, `UPDATE requests SET session_client=$2,session_origin=$3,session_membership_id=$4 WHERE request_id=$1`, r.ID, c.Principal.ClientID, c.Principal.OriginClientID, c.MembershipID); err != nil {
+				return err
+			}
+		}
 		if err := s.WriteAudit(ctx, tx, api.AuditEvent{
 			OrganizationID: c.OrganizationID, Action: sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_CREATED, Actor: c.Principal,
 			TargetKind: sandrunv1.AuditTargetKind_AUDIT_TARGET_KIND_DEV_SESSION, TargetID: r.ID, SubjectUserID: c.UserID,
@@ -392,7 +410,7 @@ func (h *Handler) GetDevSession(ctx context.Context, req *connect.Request[sandru
 	if err != nil {
 		return nil, err
 	}
-	sess, err := h.load(ctx, s.DB.Pool, c.OrganizationID, req.Msg.GetDevSessionId())
+	sess, err := h.load(ctx, s.DB.Pool, c, req.Msg.GetDevSessionId())
 	if err != nil {
 		return nil, s.Internal(ctx, "get dev session", err)
 	}
@@ -437,7 +455,7 @@ func (h *Handler) ListDevSessions(ctx context.Context, req *connect.Request[sand
 	if err != nil {
 		return nil, err
 	}
-	reqs, err := listRequests(ctx, s.DB.Pool, c.OrganizationID, api.AfterKey(after), owner, profileID, states, limit)
+	reqs, err := listRequests(ctx, s.DB.Pool, c.OrganizationID, api.AfterKey(after), owner, profileID, states, limit, h.scope(c))
 	if err != nil {
 		return nil, s.Internal(ctx, "list dev sessions", err)
 	}
@@ -455,11 +473,12 @@ func (h *Handler) ListDevSessions(ctx context.Context, req *connect.Request[sand
 	return connect.NewResponse(resp), nil
 }
 
-func listRequests(ctx context.Context, q db.Querier, orgID, after, owner, profileID string, states []int16, limit int32) ([]*work.Request, error) {
+func listRequests(ctx context.Context, q db.Querier, orgID, after, owner, profileID string, states []int16, limit int32, scope sessionScope) ([]*work.Request, error) {
 	rows, err := q.Query(ctx, "SELECT "+work.RequestColumns+` FROM requests
 		WHERE organization_id = $1 AND kind = $2 AND request_id > $3 AND ($4 = '' OR owner_user_id = $4) AND ($5 = '' OR runner_profile_id::text = $5)
+		AND session_client=$8 AND session_origin=$9 AND ($10='' OR session_membership_id::text=$10 OR ($8='' AND owner_user_id<>$11))
 		AND ($6::smallint[] IS NULL OR state = ANY($6)) ORDER BY request_id LIMIT $7`,
-		orgID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION), after, owner, profileID, states, limit)
+		orgID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION), after, owner, profileID, states, limit, scope.client, scope.origin, scope.member, scope.user)
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +532,7 @@ func (h *Handler) changePause(ctx context.Context, rawOrgID, rawSessionID, verb 
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
 			return err
 		}
-		sess, err := h.load(ctx, tx, c.OrganizationID, rawSessionID)
+		sess, err := h.load(ctx, tx, c, rawSessionID)
 		if err != nil {
 			return err
 		}
@@ -567,7 +586,7 @@ func (h *Handler) DeleteDevSession(ctx context.Context, req *connect.Request[san
 			if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
 				return err
 			}
-			sess, err := h.load(ctx, tx, c.OrganizationID, req.Msg.GetDevSessionId())
+			sess, err := h.load(ctx, tx, c, req.Msg.GetDevSessionId())
 			if err != nil {
 				return err
 			}
@@ -615,7 +634,7 @@ func (h *Handler) DeleteDevSession(ctx context.Context, req *connect.Request[san
 	}
 	h.e.FinishDeletion(ctx, d)
 	h.e.Kick(authorized.OrganizationID)
-	sess, err := h.load(ctx, s.DB.Pool, authorized.OrganizationID, sessionID)
+	sess, err := h.load(ctx, s.DB.Pool, authorized, sessionID)
 	if err != nil {
 		return nil, s.Internal(ctx, "delete dev session", err)
 	}
@@ -774,7 +793,7 @@ func (h *Handler) operable(ctx context.Context, orgIDRaw, sessionIDRaw string) (
 	if err != nil {
 		return nil, err
 	}
-	sess, err := h.load(ctx, s.DB.Pool, c.OrganizationID, sessionIDRaw)
+	sess, err := h.load(ctx, s.DB.Pool, c, sessionIDRaw)
 	if err != nil {
 		return nil, s.Internal(ctx, "load dev session", err)
 	}

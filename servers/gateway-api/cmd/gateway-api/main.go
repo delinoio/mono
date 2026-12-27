@@ -39,7 +39,7 @@ const resource = "https://gateway.api.delino.io"
 const shutdownWindow = 15 * time.Second
 
 // defaultCORSOrigin is the production console origin.
-const defaultCORSOrigin = "https://gateway.delino.io"
+const defaultCORSOrigin = "https://console.delino.io"
 
 // defaultMaxInstallations bounds the installations of one owner when
 // MAX_INSTALLATIONS_PER_USER is unset.
@@ -160,14 +160,8 @@ func load(get func(string) string, dev bool) (config, error) {
 	cors := get("CORS_ORIGINS")
 	if cors == "" {
 		cors = defaultCORSOrigin
-		if c.directory != nil {
-			cors = "https://console.delino.io"
-			if dev {
-				cors += ",https://console.delino.localhost,http://127.0.0.1:14100"
-			}
-		}
 		if dev {
-			cors += ",https://gateway.delino.localhost,http://127.0.0.1:13900"
+			cors += ",https://console.delino.localhost,http://127.0.0.1:14100"
 		}
 	}
 	for origin := range strings.SplitSeq(cors, ",") {

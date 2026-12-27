@@ -461,7 +461,8 @@ export function selectSteps(
         "exec",
         "turbo",
         "run",
-        "test:e2e",
+        "test:e2e:mock",
+        "test:e2e:site",
         ...workspaceFilter(paths, base, true),
       ],
     });

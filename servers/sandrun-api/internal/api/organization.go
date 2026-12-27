@@ -189,6 +189,9 @@ func (h OrganizationHandler) ListOrganizations(ctx context.Context, req *connect
 	if !p.IsUser() && p.Kind != auth.PrincipalDelegated {
 		return nil, ErrPermission("this credential cannot list organizations")
 	}
+	if h.Directory != nil {
+		return h.productOrganizations(ctx, p, req.Msg)
+	}
 	limit, after, err := PageArgs(req.Msg.GetPageSize(), req.Msg.GetPageToken())
 	if err != nil {
 		return nil, err

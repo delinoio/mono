@@ -140,7 +140,7 @@ func TestDevSessionCompleteRows(t *testing.T) {
 func TestDevSessionListRequestRowError(t *testing.T) {
 	t.Run("iteration fails", func(t *testing.T) {
 		q := sessionQuery{rows: &sessionRows{iteration: errSessionRows}}
-		requests, err := listRequests(t.Context(), q, "org", api.AfterKey(""), "", "", nil, 10)
+		requests, err := listRequests(t.Context(), q, "org", api.AfterKey(""), "", "", nil, 10, sessionScope{})
 		if requests != nil || !errors.Is(err, errSessionRows) {
 			t.Fatalf("listRequests = %v, %v", requests, err)
 		}
@@ -155,14 +155,14 @@ func TestDevSessionListRequestRowError(t *testing.T) {
 			}
 			return nil
 		}}
-		requests, err := listRequests(t.Context(), sessionQuery{rows: rows}, "org", api.AfterKey(""), "", "", nil, 10)
+		requests, err := listRequests(t.Context(), sessionQuery{rows: rows}, "org", api.AfterKey(""), "", "", nil, 10, sessionScope{})
 		if requests != nil || !errors.Is(err, scanErr) || !rows.closed {
 			t.Fatalf("listRequests = %v, %v (closed: %t)", requests, err, rows.closed)
 		}
 	})
 	t.Run("no rows", func(t *testing.T) {
 		rows := &sessionRows{}
-		requests, err := listRequests(t.Context(), sessionQuery{rows: rows}, "org", api.AfterKey(""), "", "", nil, 10)
+		requests, err := listRequests(t.Context(), sessionQuery{rows: rows}, "org", api.AfterKey(""), "", "", nil, 10, sessionScope{})
 		if err != nil || len(requests) != 0 || !rows.closed {
 			t.Fatalf("listRequests = %v, %v (closed: %t)", requests, err, rows.closed)
 		}

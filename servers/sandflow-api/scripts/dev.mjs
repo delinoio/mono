@@ -11,10 +11,6 @@ export async function start(env, serve, build = buildWorker) {
   }
   if (!env.CORS_ORIGINS?.trim()) {
     env.CORS_ORIGINS = [
-      "https://sandflow.delino.io",
-      "http://127.0.0.1:14000",
-      "https://sandflow.delino.localhost",
-      "http://sandflow.delino.localhost",
       "https://console.delino.io",
       "http://127.0.0.1:14100",
       "https://console.delino.localhost",

@@ -155,6 +155,8 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 		}
 		return err
 	}
+	ctx, stop := s.WatchGrant(ctx, c)
+	defer stop()
 	admitted, rejected := h.watchSlots.acquire(c.UserID, h.watch.StreamsPerUser, s.Now)
 	if !admitted {
 		if rejected > 0 {
@@ -367,7 +369,7 @@ func (h *Handler) readWatchBatch(ctx context.Context, orgID, membershipID, check
 		cond = "state = ANY($2)"
 		reqArgs, runArgs = []any{orgID, openRequestStates}, []any{orgID, openRunnerStates}
 	}
-	rows, err := tx.Query(ctx, "SELECT "+requestColumns+" FROM requests WHERE organization_id = $1 AND "+cond, reqArgs...)
+	rows, err := tx.Query(ctx, "SELECT "+requestColumns+" FROM requests WHERE organization_id = $1 AND session_client='' AND "+cond, reqArgs...)
 	if err != nil {
 		return watchBatch{}, err
 	}
@@ -385,7 +387,7 @@ func (h *Handler) readWatchBatch(ctx context.Context, orgID, membershipID, check
 	if err := rows.Err(); err != nil {
 		return watchBatch{}, err
 	}
-	rows, err = tx.Query(ctx, "SELECT "+runnerColumns+" FROM runners WHERE organization_id = $1 AND "+cond, runArgs...)
+	rows, err = tx.Query(ctx, "SELECT "+runnerColumns+" FROM runners WHERE organization_id = $1 AND "+h.visibleRunner()+" AND "+cond, runArgs...)
 	if err != nil {
 		return watchBatch{}, err
 	}

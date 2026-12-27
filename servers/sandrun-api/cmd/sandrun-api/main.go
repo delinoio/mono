@@ -21,8 +21,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pressly/goose/v3"
 
+	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/internal/flyproxy"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/telemetry"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
@@ -131,7 +134,12 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 		}
 	}
 
+	var directory api.Directory
+	if cfg.AccountsURL != "" {
+		directory = productaccess.New(cfg.AccountsURL, cfg.TokenEndpoint, cfg.MachineClientID, cfg.MachineSecret, accounts.Product_PRODUCT_SANDRUN)
+	}
 	a, err := app.New(app.Options{
+		Directory: directory, SandCrewClientID: cfg.SandCrewClientID,
 		DB:     database,
 		Logger: logger,
 		Logto: auth.NewLogtoValidator(auth.LogtoConfig{

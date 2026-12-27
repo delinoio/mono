@@ -155,6 +155,9 @@ func (a *authInterceptor) authenticate(ctx context.Context, procedure string, he
 	if p.IsAPIKey() && !authz.APIKeyAcceptedForProcedure(procedure) {
 		return ctx, ErrPermission("a personal API key is accepted only on DevSessionService RPCs")
 	}
+	if a.authn.Service.Directory != nil && directoryProcedure(procedure) {
+		return ctx, ErrPrecondition("manage organizations and memberships in Delino Accounts")
+	}
 	if p.Kind == auth.PrincipalDelegated {
 		if !authz.DelegationAcceptedForProcedure(procedure) {
 			return ctx, ErrPermission("this RPC does not accept delegated calls")
@@ -173,6 +176,12 @@ func (a *authInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 		ctx, err := a.authenticate(ctx, req.Spec().Procedure, req.Header())
 		if err != nil {
 			return nil, err
+		}
+		if a.authn.Service.Directory != nil {
+			ctx, err = a.authn.Service.prepareRequest(ctx, req.Any())
+			if err != nil {
+				return nil, err
+			}
 		}
 		return next(ctx, req)
 	}
@@ -217,6 +226,12 @@ func (a *Authenticator) Authenticate(ctx context.Context, headers http.Header, c
 		return auth.Principal{}, err
 	}
 	users := headers.Values(actingUserHeader)
+	if origins := headers.Values("Delino-Origin-Client"); len(origins) > 0 {
+		if a.Service.Directory == nil || p.Kind != auth.PrincipalDelegated || p.ClientID == "" || p.ClientID != a.Service.SandCrewClientID || len(origins) != 1 || !validActingUser(origins[0]) || origins[0] == p.ClientID {
+			return auth.Principal{}, ErrPermission("invalid upstream client")
+		}
+		p.OriginClientID = origins[0]
+	}
 	if p.Kind != auth.PrincipalDelegated {
 		if len(users) != 0 {
 			return auth.Principal{}, ErrInvalidf("%s requires a delegated token", actingUserHeader)
@@ -303,8 +318,9 @@ func (a *Authenticator) apiKey(ctx context.Context, token, client string) (auth.
 	var keyID, orgID, userID string
 	var stored []byte
 	var expires, revoked *time.Time
-	err := s.DB.Pool.QueryRow(ctx, `SELECT api_key_id::text, organization_id::text, user_id, secret_sha256, expire_time, revoke_time
-		FROM api_keys WHERE secret_sha256 = $1`, hash).Scan(&keyID, &orgID, &userID, &stored, &expires, &revoked)
+	var keyMember string
+	err := s.DB.Pool.QueryRow(ctx, `SELECT api_key_id::text, organization_id::text, user_id, secret_sha256, expire_time, revoke_time, coalesce(key_membership_id::text,'')
+		FROM api_keys WHERE secret_sha256 = $1`, hash).Scan(&keyID, &orgID, &userID, &stored, &expires, &revoked, &keyMember)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !auth.HashEqual(stored, hash)) {
 		return fail()
 	}
@@ -316,5 +332,5 @@ func (a *Authenticator) apiKey(ctx context.Context, token, client string) (auth.
 		return fail()
 	}
 	refund()
-	return auth.Principal{Kind: auth.PrincipalAPIKey, UserID: userID, APIKeyID: keyID, OrganizationID: orgID}, nil
+	return auth.Principal{Kind: auth.PrincipalAPIKey, UserID: userID, APIKeyID: keyID, OrganizationID: orgID, KeyMembershipID: keyMember}, nil
 }

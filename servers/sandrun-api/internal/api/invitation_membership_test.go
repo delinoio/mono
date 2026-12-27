@@ -169,7 +169,7 @@ func TestCreateInvitationDuringMembershipChange(t *testing.T) {
 				go change()
 				changePID := waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holderPID, queryPrefix: "SELECT invitation_id::text FROM invitations"})
 				go create()
-				waitForLockWaiter(t, ctx, env, lockWait{blockerPID: changePID, queryPrefix: "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR SHARE"})
+				waitForLockWaiter(t, ctx, env, lockWait{blockerPID: changePID, queryPrefix: "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 AND membership_id=$3 FOR SHARE"})
 			}
 			if err := holder.Commit(ctx); err != nil {
 				t.Fatal(err)
@@ -358,7 +358,7 @@ func TestRevokeInvitationRechecksCallerMembership(t *testing.T) {
 				}))
 				done <- err
 			}()
-			waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR SHARE"})
+			waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 AND membership_id=$3 FOR SHARE"})
 			holder.commit()
 			wantCode(t, "revoke after membership change", <-done, tc.wantCode)
 

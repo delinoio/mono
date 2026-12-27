@@ -45,6 +45,14 @@ Layout, following the `accounts-api` server conventions:
 
 ## Interfaces and Contracts
 
+### Shared directory
+
+For a new or drained, empty installation set `ACCOUNTS_API_URL`, `LOGTO_TOKEN_ENDPOINT`, `LOGTO_M2M_CLIENT_ID`, `LOGTO_M2M_CLIENT_SECRET` and `SANDCREW_CLIENT_ID`. Register the SandRun machine client with Accounts for `accounts:product-access` and map each calling machine client to its product. Include `https://console.delino.io` in explicit `CORS_ORIGINS`. Do not mix modes or reuse a shared store in standalone mode. When the directory is unset the standalone rules below apply.
+
+Accounts owns membership and organization changes in shared mode. List accessible organizations without provisioning resources. On an organization request, check the live product grant and project the current organization and membership into SandRun for settings, locking and cleanup. Never authorize from a stored role alone. Recheck long streams and check queued sessions before dispatch. A directory failure does not authorize work. Reconcile membership separately from product grants. After removal or rejoin, revoke personal keys, discard pending GitHub install state and run the session cleanup hooks for the former membership. An access revocation alone does not erase data.
+
+A delegated session belongs to the acting user, membership, verified machine client and optional upstream client. Only the configured SandCrew machine may identify an upstream client with `Delino-Origin-Client`. Check the originating grant through Accounts and never confer administrative rights. Keep delegated sessions out of direct session and queue views. Accept only an OwnSand link to the same organization. Queue activation in the transaction that creates a runner profile. The lease holder retries delivery after commit and does not activate on discovery or delegated requests.
+
 List handlers validate enum filters after authorization and before querying the list. See the [Connect RPC API contract](protos-sandrun-api-contract.md#general-rules).
 
 The shared handler error mapper preserves existing Connect errors. It maps a context deadline to `deadline_exceeded` with `request deadline exceeded` and context cancellation to `canceled` with `request canceled`, including wrapped causes. It logs unexpected errors and returns `internal` with `internal error`.

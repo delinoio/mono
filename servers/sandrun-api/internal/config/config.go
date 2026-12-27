@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -76,8 +77,9 @@ const (
 // Config is the validated server configuration. It holds secrets; never log
 // it as a whole.
 type Config struct {
-	Addr     string
-	LogLevel loglevel.Name
+	AccountsURL, TokenEndpoint, MachineClientID, MachineSecret, SandCrewClientID string
+	Addr                                                                         string
+	LogLevel                                                                     loglevel.Name
 	// DatabaseURL is the Postgres URL of the request pool. It can point to a
 	// transaction pooler such as PgBouncer when DirectDatabaseURL is set.
 	DatabaseURL string
@@ -206,6 +208,26 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		cfg.LogtoAudience = v
 	}
 
+	if endpoint := get("ACCOUNTS_API_URL"); endpoint != "" {
+		cfg.AccountsURL, err = parseOrigin("ACCOUNTS_API_URL", endpoint, "https://accounts.api.delino.io")
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.TokenEndpoint = get("LOGTO_TOKEN_ENDPOINT")
+		for _, raw := range []string{cfg.AccountsURL, cfg.TokenEndpoint} {
+			target, err := url.Parse(raw)
+			if err != nil || target.Hostname() == "" || target.User != nil || strings.ContainsAny(raw, "?#") || (target.Scheme != "https" && (target.Scheme != "http" || target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback())) {
+				return Config{}, errors.New("invalid Accounts or machine token endpoint")
+			}
+		}
+		cfg.MachineClientID = get("LOGTO_M2M_CLIENT_ID")
+		cfg.MachineSecret = get("LOGTO_M2M_CLIENT_SECRET")
+		cfg.SandCrewClientID = get("SANDCREW_CLIENT_ID")
+		if cfg.MachineClientID == "" || cfg.MachineSecret == "" || cfg.SandCrewClientID == "" || cfg.SandCrewClientID == cfg.MachineClientID {
+			return Config{}, errors.New("configure distinct SandRun and SandCrew machine identities")
+		}
+		cfg.CORSOrigins = append(cfg.CORSOrigins, "https://console.delino.io")
+	}
 	if v := get(EnvCORSOrigins); v != "" {
 		cfg.CORSOrigins = nil
 		for _, origin := range splitList(v) {

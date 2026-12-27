@@ -26,7 +26,7 @@ import (
 // A fixture holds an uncommitted removal or demotion of that membership: the
 // RPC still passes the unlocked Authorize read, waits on the recheck, and must
 // be denied once the change commits.
-const membershipRecheckQuery = "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR SHARE"
+const membershipRecheckQuery = "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 AND membership_id=$3 FOR SHARE"
 
 type profileWrite struct {
 	name string
