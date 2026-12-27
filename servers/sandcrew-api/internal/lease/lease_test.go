@@ -5,12 +5,15 @@ package lease
 import (
 	"bytes"
 	"context"
+	"errors"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"log/slog"
 	"net"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -73,10 +76,9 @@ func (c cancelAtAcquire) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func TestRunReleasesACanceledAcquisition(t *testing.T) {
-	d := dbtest.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+// wrapped returns the database of d through connections that wrap changes.
+func wrapped(t *testing.T, d *db.DB, wrap func(net.Conn) net.Conn) *db.DB {
+	t.Helper()
 	config := d.Pool.Config()
 	// One message then carries the statement and runs it.
 	config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
@@ -86,17 +88,175 @@ func TestRunReleasesACanceledAcquisition(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return cancelAtAcquire{conn, cancel}, nil
+		return wrap(conn), nil
 	}
 	pool, err := pgxpool.NewWithConfig(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
-	a := Lease{DB: &db.DB{Pool: pool}, InstanceID: "a", Logger: slog.Default()}
+	t.Cleanup(pool.Close)
+	return &db.DB{Pool: pool}
+}
+
+func TestRunReleasesACanceledAcquisition(t *testing.T) {
+	d := dbtest.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	faulty := wrapped(t, d, func(c net.Conn) net.Conn { return cancelAtAcquire{c, cancel} })
+	a := Lease{DB: faulty, InstanceID: "a", Logger: slog.Default()}
 	a.Run(ctx, func(context.Context) { t.Error("work started") })
 	b := Lease{DB: d, InstanceID: "b"}
 	if ok, err := b.TryAcquire(t.Context()); !ok || err != nil {
 		t.Fatal("the lease stayed held", ok, err)
+	}
+}
+
+type fault int
+
+const (
+	// loseReply lets the server apply the acquisition, and fails the client.
+	loseReply fault = iota
+	// loseStatement fails the client before the server gets the acquisition.
+	loseStatement
+)
+
+// failAcquire fails the first acquisition of all connections that share armed
+// and done.
+type failAcquire struct {
+	net.Conn
+	fault       fault
+	armed       atomic.Bool
+	done        *atomic.Bool
+	afterFailed func()
+}
+
+var errFault = errors.New("connection fault")
+
+func (c *failAcquire) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("INSERT INTO lease")) && c.done.CompareAndSwap(false, true) {
+		if c.fault == loseStatement {
+			c.Conn.Close()
+			c.afterFailed()
+			return 0, errFault
+		}
+		c.armed.Store(true)
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *failAcquire) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if c.armed.CompareAndSwap(true, false) {
+		// The server replies only after it committed the statement.
+		c.Conn.Close()
+		c.afterFailed()
+		return 0, errFault
+	}
+	return n, err
+}
+
+func failing(t *testing.T, d *db.DB, f fault, afterFailed func()) *db.DB {
+	t.Helper()
+	done := new(atomic.Bool)
+	t.Cleanup(func() {
+		if !done.Load() {
+			t.Error("no acquisition failed")
+		}
+	})
+	return wrapped(t, d, func(c net.Conn) net.Conn {
+		return &failAcquire{Conn: c, fault: f, done: done, afterFailed: afterFailed}
+	})
+}
+
+type row struct {
+	holder string
+	expiry time.Time
+}
+
+func leaseRows(t *testing.T, d *db.DB) []row {
+	t.Helper()
+	rows, err := d.Pool.Query(context.Background(), "SELECT holder,expire_time FROM lease WHERE lease_name=$1", Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
+		var v row
+		return v, r.Scan(&v.holder, &v.expiry)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all
+}
+
+func TestRunReleasesAfterAFailedAcquisition(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		fault   fault
+		applied int
+	}{
+		{"applied", loseReply, 1},
+		{"not applied", loseStatement, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d := dbtest.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			faulty := failing(t, d, test.fault, func() {
+				if got := len(leaseRows(t, d)); got != test.applied {
+					t.Errorf("want %d rows after the fault, got %d", test.applied, got)
+				}
+				cancel()
+			})
+			a := Lease{DB: faulty, InstanceID: "a", Logger: slog.Default()}
+			a.Run(ctx, func(context.Context) { t.Error("work started") })
+			if got := leaseRows(t, d); len(got) != 0 {
+				t.Fatal("the lease stayed held", got)
+			}
+			b := Lease{DB: d, InstanceID: "b"}
+			if ok, err := b.TryAcquire(t.Context()); !ok || err != nil {
+				t.Fatal(ok, err)
+			}
+		})
+	}
+}
+
+func TestRunKeepsAnotherLeaseAfterAFailedAcquisition(t *testing.T) {
+	d := dbtest.New(t)
+	b := Lease{DB: d, InstanceID: "b"}
+	if ok, err := b.TryAcquire(t.Context()); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	before := leaseRows(t, d)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	a := Lease{DB: failing(t, d, loseReply, cancel), InstanceID: "a", Logger: slog.Default()}
+	a.Run(ctx, func(context.Context) { t.Error("work started") })
+	if after := leaseRows(t, d); !slices.Equal(before, after) {
+		t.Fatal("the lease of another instance changed", before, after)
+	}
+}
+
+// Without a shutdown the next attempt re-holds the row. It waits for one
+// RenewInterval.
+func TestRunHoldsTheLeaseAfterAFailedAcquisition(t *testing.T) {
+	d := dbtest.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*RenewInterval)
+	defer cancel()
+	a := Lease{DB: failing(t, d, loseReply, func() {}), InstanceID: "a", Logger: slog.Default()}
+	ran := 0
+	a.Run(ctx, func(period context.Context) {
+		ran++
+		if got := leaseRows(t, d); len(got) != 1 || got[0].holder != "a" {
+			t.Error("work without the lease", got)
+		}
+		cancel()
+		<-period.Done()
+	})
+	if ran != 1 {
+		t.Fatal("work started", ran, "times")
+	}
+	if got := leaseRows(t, d); len(got) != 0 {
+		t.Fatal("the lease stayed held", got)
 	}
 }
