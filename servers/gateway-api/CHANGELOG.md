@@ -1,5 +1,15 @@
 # @servers/gateway-api
 
+## 0.7.5
+
+### Patch Changes
+
+- 3cf0862: Return a request ID and a `Failure` detail for Logto authentication failures, and log the request ID with each authentication outcome.
+- 2fd2316: Reject inference requests with a missing or invalid API key before the Gateway reads the request body.
+- ad4d782: Rebuild multipart upload bodies from the validated fields before forwarding them, so that a provider reads the same fields that the Gateway checked.
+- 3a4065e: Let a provider model that the Gateway marked unhealthy recover without a probe: after a cooldown, one request tries the model again.
+- f987dc9: Keep error-level log calls from panicking when `SENTRY_DSN` is set and the first error attribute is a value whose `Error` method panics, such as a nil pointer. The error report now uses the same text as standard output.
+
 ## 0.7.4
 
 ### Patch Changes

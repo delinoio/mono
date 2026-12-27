@@ -1,5 +1,14 @@
 # @apps/delino-site
 
+## 0.2.9
+
+### Patch Changes
+
+- Updated dependencies [b5c8378]
+- Updated dependencies [81fd9c9]
+- Updated dependencies [6d1e2a8]
+  - delino-ui@0.0.6
+
 ## 0.2.8
 
 ### Patch Changes

@@ -1,5 +1,21 @@
 # @apps/accounts
 
+## 0.2.11
+
+### Patch Changes
+
+- 0c81ad5: Show the ended-session notice of a failed subscription resume above the loaded subscription data, like the notices of the other billing sections.
+- d5e85d6: Allow the owner to delete a billing account that owes less than $0.01.
+- Updated dependencies [a1601d9]
+- Updated dependencies [4b0908c]
+- Updated dependencies [b5c8378]
+- Updated dependencies [605bf9a]
+- Updated dependencies [6a23d44]
+- Updated dependencies [81fd9c9]
+- Updated dependencies [6d1e2a8]
+  - delino-i18n@0.1.7
+  - delino-ui@0.0.6
+
 ## 0.2.10
 
 ### Patch Changes

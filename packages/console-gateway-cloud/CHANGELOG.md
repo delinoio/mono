@@ -1,5 +1,21 @@
 # @apps/gateway-cloud
 
+## 0.3.6
+
+### Patch Changes
+
+- 5b1ea98: Keep the saved page and tab when the user retries sign-in after a failed callback.
+- 97d642e: Fix mobile and tablet layouts for Gateway and embedded Gateway Cloud: remove the duplicate sticky top bar when embedded in Delino Console, bridge the grouped slide-in mobile navigation drawer with the host top bar, scope `console.css` rules to Gateway shells, and adapt installation tables, secrets, and forms for narrow viewports.
+- Updated dependencies [a1601d9]
+- Updated dependencies [fd9af7c]
+- Updated dependencies [4b0908c]
+- Updated dependencies [97d642e]
+- Updated dependencies [605bf9a]
+- Updated dependencies [7b410c9]
+- Updated dependencies [6a23d44]
+  - delino-i18n@0.1.7
+  - @apps/gateway@0.4.5
+
 ## 0.3.5
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # ownsand-sdk
 
+## 0.1.6
+
+### Patch Changes
+
+- 439807e: Reject with the abort reason of the caller, and not with `OwnSandHandleClosedError`, when an `exec` handle that nobody has read cached the closure of the sandbox handle and the caller then aborts before the first `next()` or `wait()`.
+
 ## 0.1.5
 
 ### Patch Changes
