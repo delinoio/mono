@@ -89,7 +89,7 @@ func testNewHandlerServesTheBillingServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	handler, _, err := newHandler(cfg, database, slog.New(slog.NewJSONHandler(io.Discard, nil)), nil)
+	handler, _, err := newHandler(cfg, database, slog.New(slog.NewJSONHandler(io.Discard, nil)), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

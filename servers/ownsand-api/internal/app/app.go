@@ -16,11 +16,13 @@ import (
 
 	"connectrpc.com/connect"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/internal/clientaddr"
+	"github.com/delinoio/mono/servers/internal/requesttrace"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
@@ -137,6 +139,9 @@ type Options struct {
 	// Metrics provides the meters of the control plane metrics; nil records
 	// none.
 	Metrics metric.MeterProvider
+	// TracerProvider creates the server span of each request; nil records
+	// none.
+	TracerProvider trace.TracerProvider
 }
 
 // App is a wired control plane.
@@ -247,7 +252,9 @@ func New(opts Options) (*App, error) {
 	// inflated request ends with resource_exhausted before authentication
 	// and before any rate limit token is taken.
 	handlerOpts := []connect.HandlerOption{
-		connect.WithInterceptors(svc.Interceptors(authn, opts.ClientAddressMode)...),
+		// The trace interceptor is first, so that it sees the result of the
+		// others.
+		connect.WithInterceptors(append([]connect.Interceptor{requesttrace.Interceptor()}, svc.Interceptors(authn, opts.ClientAddressMode)...)...),
 		connect.WithReadMaxBytes(api.MaxRequestBytes),
 	}
 
@@ -289,7 +296,8 @@ func New(opts Options) (*App, error) {
 		Metering: metering,
 		Billing:  statuses,
 		Enforcer: enforcer,
-		handler:  server.NewHandler(server.Options{Logger: opts.Logger, CORSOrigins: opts.CORSOrigins, Mounts: mounts}),
+		handler: requesttrace.Handler(opts.TracerProvider,
+			server.NewHandler(server.Options{Logger: opts.Logger, CORSOrigins: opts.CORSOrigins, Mounts: mounts})),
 	}, nil
 }
 

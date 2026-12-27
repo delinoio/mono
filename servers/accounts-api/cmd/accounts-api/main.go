@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/delinoio/mono/servers/accounts-api/internal/app"
 	"github.com/delinoio/mono/servers/accounts-api/internal/auth"
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
@@ -123,7 +125,7 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 	if err != nil {
 		return err
 	}
-	handler, billingService, err := newHandler(cfg, database, logger, appMetrics)
+	handler, billingService, err := newHandler(cfg, database, logger, appMetrics, tel.TracerProvider)
 	if err != nil {
 		return err
 	}
@@ -170,7 +172,7 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 
 	onStart := func() {
 		logger.Info("server_started", slog.String("addr", listener.Addr().String()), slog.String("log_level", string(cfg.LogLevel)),
-			slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport), slog.Bool("error_reports", tel.ErrorReports), slog.Bool("continuous_profiling", tel.Profiling))
+			slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport), slog.Bool("otlp_traces_export", tel.TracesExport), slog.Bool("error_reports", tel.ErrorReports), slog.Bool("continuous_profiling", tel.Profiling))
 	}
 	worker := func(background context.Context) {
 		billingService.RunWorker(background, billing.DefaultWorkerInterval)
@@ -327,7 +329,7 @@ func runAsync(fn func() error) <-chan error {
 
 // newHandler builds the production handler and the billing service, whose
 // worker run starts, from the configuration.
-func newHandler(cfg config.Config, database *db.DB, logger *slog.Logger, appMetrics *metrics.Metrics) (http.Handler, *billing.Service, error) {
+func newHandler(cfg config.Config, database *db.DB, logger *slog.Logger, appMetrics *metrics.Metrics, tracerProvider trace.TracerProvider) (http.Handler, *billing.Service, error) {
 	sender, err := email.NewResend(email.ResendConfig{APIKey: cfg.ResendAPIKey, From: cfg.EmailFrom, Logger: logger})
 	if err != nil {
 		return nil, nil, err
@@ -368,6 +370,7 @@ func newHandler(cfg config.Config, database *db.DB, logger *slog.Logger, appMetr
 
 		UsageClients:   cfg.UsageServiceClients,
 		ProductClients: cfg.ProductAccessClients,
+		TracerProvider: tracerProvider,
 	}), billingService, nil
 }
 

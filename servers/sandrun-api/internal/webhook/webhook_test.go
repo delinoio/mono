@@ -36,6 +36,30 @@ func TestReadBody(t *testing.T) {
 	}
 }
 
+// TestReadBodyClosesWrappedConnection checks that an oversized body still
+// closes the connection behind a wrapper of the response writer.
+func TestReadBodyClosesWrappedConnection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := webhook.ReadBody(wrappedWriter{w}, r); !errors.Is(err, webhook.ErrTooLarge) {
+			t.Errorf("ReadBody: %v", err)
+		}
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+	}))
+	defer srv.Close()
+	resp, err := http.Post(srv.URL, "application/json", bytes.NewReader(make([]byte, documentedBodyLimit+1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if !resp.Close {
+		t.Error("the connection stays open after an oversized body")
+	}
+}
+
+type wrappedWriter struct{ http.ResponseWriter }
+
+func (w wrappedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func TestRecordAndRetention(t *testing.T) {
 	d := dbtest.New(t)
 	ctx := context.Background()

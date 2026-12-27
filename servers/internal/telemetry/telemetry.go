@@ -4,8 +4,9 @@
 // provider, the Go runtime metrics, a Prometheus exposition handler for the
 // internal metrics listener and a structured logger. When the standard
 // OpenTelemetry environment variables configure an OTLP endpoint, it also
-// exports metrics and log records over OTLP/HTTP (for example to self-hosted
-// Grafana). When SENTRY_DSN is set, it also sends error-level log records to
+// exports metrics, log records and traces over OTLP/HTTP (for example to
+// self-hosted Grafana). The trace export needs spans, which a server creates
+// with servers/internal/requesttrace. When SENTRY_DSN is set, it also sends error-level log records to
 // GlitchTip through the Sentry SDK (errorreport.go). When
 // PYROSCOPE_SERVER_ADDRESS is set, it also pushes continuous profiles to
 // Grafana Pyroscope (profiling.go). Without an OTLP endpoint, a DSN and a
@@ -37,12 +38,15 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	otelprometheus "go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/metric"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Environment variables that turn on OTLP export. The OTLP exporters also
@@ -53,6 +57,7 @@ const (
 	EnvOTLPEndpoint        = "OTEL_EXPORTER_OTLP_ENDPOINT"
 	EnvOTLPMetricsEndpoint = "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"
 	EnvOTLPLogsEndpoint    = "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"
+	EnvOTLPTracesEndpoint  = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 )
 
 const envResourceAttributes = "OTEL_RESOURCE_ATTRIBUTES"
@@ -84,9 +89,14 @@ type Telemetry struct {
 	// Logger writes JSON records to standard output and, when OTLP log
 	// export is on, also sends them to the OpenTelemetry SDK.
 	Logger *slog.Logger
-	// MetricsExport and LogsExport tell whether OTLP export is on.
+	// TracerProvider creates the tracers of the server spans and exports them
+	// over OTLP. It is nil when trace export is off.
+	TracerProvider trace.TracerProvider
+	// MetricsExport, LogsExport and TracesExport tell whether OTLP export of
+	// the signal is on.
 	MetricsExport bool
 	LogsExport    bool
+	TracesExport  bool
 	// ErrorReports tells whether error-level log records go to GlitchTip.
 	ErrorReports bool
 	// Profiling tells whether continuous profiles go to Grafana Pyroscope.
@@ -95,6 +105,7 @@ type Telemetry struct {
 	registry       *prometheus.Registry
 	meterProvider  *sdkmetric.MeterProvider
 	loggerProvider *sdklog.LoggerProvider
+	tracerProvider *sdktrace.TracerProvider
 	reporter       *errorReporter
 	profiler       *profilerStopper
 	failureLogger  *slog.Logger
@@ -165,6 +176,7 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 		registry:      prometheus.NewRegistry(),
 		MetricsExport: envSet(lookup, EnvOTLPEndpoint) || envSet(lookup, EnvOTLPMetricsEndpoint),
 		LogsExport:    envSet(lookup, EnvOTLPEndpoint) || envSet(lookup, EnvOTLPLogsEndpoint),
+		TracesExport:  envSet(lookup, EnvOTLPEndpoint) || envSet(lookup, EnvOTLPTracesEndpoint),
 		failureLogger: failureLogger,
 	}
 
@@ -217,6 +229,20 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 		handler = slog.NewMultiHandler(handler, &levelHandler{Handler: bridge, level: level})
 	}
 
+	// The trace exporter trims the endpoint values itself and falls back to the
+	// generic endpoint when the signal-specific value is not a URL, so it needs
+	// no counterpart of normalizedLogEndpointOptions. The sampler is the SDK
+	// default, which OTEL_TRACES_SAMPLER changes: it follows the sampling
+	// decision of an incoming parent and samples every other request.
+	if t.TracesExport {
+		exp, err := otlptracehttp.New(ctx)
+		if err != nil {
+			return nil, err
+		}
+		t.tracerProvider = sdktrace.NewTracerProvider(sdktrace.WithResource(res), sdktrace.WithBatcher(exp))
+		t.TracerProvider = t.tracerProvider
+	}
+
 	if dsn, _ := lookup(EnvSentryDSN); strings.TrimSpace(dsn) != "" {
 		reporter, err := newErrorReporter(strings.TrimSpace(dsn), failureLogger)
 		if err != nil {
@@ -267,6 +293,9 @@ func (t *Telemetry) abort(ctx context.Context) {
 	if t.loggerProvider != nil {
 		wg.Go(func() { _ = awaitShutdown(ctx, t.loggerProvider.Shutdown) })
 	}
+	if t.tracerProvider != nil {
+		wg.Go(func() { _ = awaitShutdown(ctx, t.tracerProvider.Shutdown) })
+	}
 	if t.reporter != nil {
 		wg.Go(func() { _ = t.reporter.shutdown(ctx) })
 	}
@@ -304,14 +333,14 @@ func (t *Telemetry) MetricsHandler(errorLog *log.Logger) http.Handler {
 // profiling. It returns when ctx is done, or at the latest
 // failureReportGrace later while it writes its failure record, even while
 // another call to Shutdown still holds the SDK shutdown of a provider. The
-// metrics, the log export, the error reports and the profiles shut down in
-// parallel under the same ctx: run one after the other, a collector that does
+// metrics, the log export, the trace export, the error reports and the
+// profiles shut down in parallel under the same ctx: run one after the other, a collector that does
 // not answer would use up the whole deadline and the queued records of the
 // others would never be sent. The profiler stops once: a call that overlaps or
 // follows another one waits for the same stop. Shutdown reports failures on
 // stdout and returns the joined errors.
 func (t *Telemetry) Shutdown(ctx context.Context) error {
-	var metricsErr, logsErr, reportsErr, profilesErr error
+	var metricsErr, logsErr, tracesErr, reportsErr, profilesErr error
 	var wg sync.WaitGroup
 	// Workaround for the SDK shutdown: MeterProvider.Shutdown runs its work in a
 	// sync.Once, so a second caller waits for the first one to finish, however
@@ -323,6 +352,9 @@ func (t *Telemetry) Shutdown(ctx context.Context) error {
 	if t.loggerProvider != nil {
 		wg.Go(func() { logsErr = awaitShutdown(ctx, t.loggerProvider.Shutdown) })
 	}
+	if t.tracerProvider != nil {
+		wg.Go(func() { tracesErr = awaitShutdown(ctx, t.tracerProvider.Shutdown) })
+	}
 	if t.reporter != nil {
 		wg.Go(func() { reportsErr = t.reporter.shutdown(ctx) })
 	}
@@ -330,7 +362,7 @@ func (t *Telemetry) Shutdown(ctx context.Context) error {
 		wg.Go(func() { profilesErr = t.profiler.stop(ctx) })
 	}
 	wg.Wait()
-	err := errors.Join(metricsErr, logsErr, reportsErr, profilesErr)
+	err := errors.Join(metricsErr, logsErr, tracesErr, reportsErr, profilesErr)
 	reportShutdownFailure(ctx, t.failureLogger, err)
 	return err
 }
