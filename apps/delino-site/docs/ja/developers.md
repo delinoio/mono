@@ -21,7 +21,7 @@ outline: false
 
 ### OwnSand
 
-お手持ちの Linux、macOS、Windows マシンをプライベートなサンドボックスクラウドとして利用できます。各サンドボックスは隔離された仮想マシンとして動作し、ディスクはお使いのデバイス上に保持されます。デバイスとサンドボックスは、ウェブコンソール、Delino CLI、Go SDK から管理できます。
+お使いの Linux、macOS、Windows マシンでプライベートなサンドボックスクラウドを構築できます。各サンドボックスは隔離された仮想マシンとして動作し、ディスクはお使いのデバイス上に保持されます。デバイスはウェブコンソールで管理し、サンドボックスはコンソール、Delino CLI、Go SDK から操作できます。
 
 [OwnSand ガイドを読む](https://docs.delino.io/guide/ownsand) · [OwnSand を開く](https://console.delino.io/products/ownsand)
 
@@ -51,9 +51,12 @@ GitHub Actions のジョブと対話型の開発セッションを、優先順�
 
 ### Delino CLI
 
-`delino login` で一度ログインすれば、ターミナルから `delino ownsand` でデバイスとサンドボックスを管理し、`delino sandrun` でジョブや開発セッションを操作できます。
+ダウンロード版の CLI は、まだ `delino login` に対応していません。サービスごとに別の API キーを使用してください。
 
-[Delino CLI をインストール](https://docs.delino.io/guide/getting-started/downloads)
+- `delino ownsand` では OwnSand の組織キーを使用して、デバイスの一覧表示やサンドボックスの管理ができます。
+- `delino sandrun` では SandRun の個人キーを使用します。利用できるのは開発セッションと MCP サーバーのみです。GitHub Actions ジョブは [Delino Console](https://console.delino.io/products/sandrun) で確認してください。
+
+[Delino CLI をインストール](https://docs.delino.io/guide/getting-started/downloads) · [API キーを設定](https://docs.delino.io/guide/getting-started/downloads#access)
 
 ### BYOA by Delino
 
@@ -70,7 +73,7 @@ OpenAI Codex、Claude Code、Grok Build、Google Antigravity CLI、OpenCode な�
 - **SandRun** は OwnSand を基盤としているため、CI ジョブと開発セッションで 1 つのキューと同じマシンを共有できます。
 - **SandCrew** は、各エージェントセッションを SandRun の開発セッション内で実行します。チームが利用できるランナープロファイルは管理者が選択します。
 - **SandFlow** は、コマンドを SandRun に、エージェントの作業を SandCrew に送信します。実行の詳細からリンク先のセッションを開くと、エージェントの作業内容を確認できます。
-- **DeliDev** と **Delino CLI** はクライアントです。キューの確認に使用するコンピューターを登録する必要はありません。
+- **DeliDev** と **Delino CLI** はクライアントです。サンドボックスへの接続に使用するコンピューターを登録する必要はありません。
 - **BYOA by Delino** は単独で利用でき、Delino アカウントは不要です。
 
 [組織と請求の設定](https://docs.delino.io/guide/getting-started) · [アカウントの管理](https://accounts.delino.io)

@@ -35,7 +35,7 @@ features:
     details: Continue agent sessions, check the queue, and manage sandboxes from one desktop or mobile app.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: Sign in once from your terminal to manage OwnSand devices and sandboxes and work with the SandRun queue.
+    details: Use a separate API key for each service to manage OwnSand sandboxes and run SandRun dev sessions from your terminal.
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: Add coding agents to desktop applications so each user runs the agent with their own login and plan.

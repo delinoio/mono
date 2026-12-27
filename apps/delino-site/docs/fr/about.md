@@ -19,7 +19,7 @@ Delino veut rendre les outils d’IA pratiques sans vous en faire perdre le cont
 
 ## Comment travailler avec votre équipe
 
-Utilisez [Delino Console](https://console.delino.io) pour passer d’un produit à l’autre au sein d’une même organisation. Reprenez une session d’agent dans [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) ou gérez vos bacs à sable et vos tâches depuis votre terminal avec la [CLI Delino](https://docs.delino.io/guide/getting-started/downloads).
+Utilisez [Delino Console](https://console.delino.io) pour passer d’un produit à l’autre au sein d’une même organisation et consulter les tâches SandRun. Poursuivez une session d’agent dans [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) ou utilisez la [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) pour gérer les bacs à sable OwnSand et lancer des sessions de développement SandRun depuis votre terminal.
 
 ## Code open source et code source accessible
 

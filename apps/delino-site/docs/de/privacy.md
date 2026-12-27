@@ -27,7 +27,7 @@ Wenn Sie eine Sandbox auf Ihrem Computer ausführen, bleibt deren Festplatte lok
 
 ## Produktübergreifender Zugriff
 
-[Delino Accounts](https://accounts.delino.io) verwaltet die Mitgliedschaft in Organisationen und die Rollen für einzelne Produkte. Wenn Sie sich bei Delino Console, DeliDev oder der Delino CLI anmelden, erhalten Sie dadurch nicht automatisch Zugriff auf alle Produkte. Jeder Dienst überprüft Ihre Berechtigungen, bevor er Daten zurückgibt.
+[Delino Accounts](https://accounts.delino.io) verwaltet die Mitgliedschaft in Organisationen und die Rollen für die einzelnen Produkte. Wenn Sie sich bei Delino Console oder DeliDev anmelden, erhalten Sie dadurch nicht automatisch Zugriff auf alle Produkte. Die Delino CLI verwendet für jeden Dienst einen eigenen API-Schlüssel. Jeder Dienst prüft Ihre Berechtigungen, bevor er Daten zurückgibt.
 
 ## Klare Grenzen in Lino
 

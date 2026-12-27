@@ -19,7 +19,7 @@ Delino 希望让您在享受 AI 工具带来的便利的同时，始终掌握主
 
 ## 团队协作方式
 
-使用 [Delino Console](https://console.delino.io) 在同一组织内切换不同产品。您可以在 [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) 中继续智能体会话，也可以通过 [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) 在终端中管理沙箱和作业。
+使用 [Delino Console](https://console.delino.io) 在同一组织内切换产品并查看 SandRun 作业。您可以在 [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) 中继续智能体会话，也可以使用 [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) 在终端中管理 OwnSand 沙箱并运行 SandRun 开发会话。
 
 ## 开源代码与源码可用代码
 

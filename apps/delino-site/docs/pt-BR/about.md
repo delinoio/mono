@@ -19,7 +19,7 @@ A Delino quer que as ferramentas de IA sejam práticas sem tirar o controle das 
 
 ## Formas de trabalhar com sua equipe
 
-Use o [Delino Console](https://console.delino.io) para alternar entre produtos na mesma organização. Retome uma sessão de agente no [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) ou gerencie sandboxes e tarefas pelo terminal com a [Delino CLI](https://docs.delino.io/guide/getting-started/downloads).
+Use o [Delino Console](https://console.delino.io) para alternar entre produtos em uma mesma organização e consultar as tarefas do SandRun. Continue uma sessão de agente no [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) ou use a [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) para gerenciar sandboxes do OwnSand e executar sessões de desenvolvimento do SandRun pelo terminal.
 
 ## Código aberto e código-fonte disponível
 

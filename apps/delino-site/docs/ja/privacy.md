@@ -27,7 +27,7 @@ outline: false
 
 ## 製品間のアクセス権限
 
-[Delino Accounts](https://accounts.delino.io) が組織のメンバーシップと製品ごとのロールを管理します。Delino Console、DeliDev、Delino CLI のいずれかにログインしても、すべての製品へのアクセス権が付与されるわけではありません。各サービスはデータを返す前にユーザーの権限を確認します。
+[Delino Accounts](https://accounts.delino.io) が組織のメンバーシップと製品ごとのロールを管理します。Delino Console や DeliDev にログインしても、すべての製品へのアクセス権が付与されるわけではありません。Delino CLI はサービスごとに異なる API キーを使用します。各サービスはデータを返す前にユーザーの権限を確認します。
 
 ## Lino が明確に定めている制約
 

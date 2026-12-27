@@ -35,7 +35,7 @@ features:
     details: 데스크톱이나 모바일에서 하나의 앱으로 에이전트 세션을 이어가고 대기열을 확인하고 샌드박스를 관리하세요.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: 터미널에서 한 번만 로그인하면 OwnSand 기기와 샌드박스를 관리하고 SandRun 대기열을 사용할 수 있습니다.
+    details: 서비스마다 별도의 API 키를 사용해 터미널에서 OwnSand 샌드박스를 관리하고 SandRun 개발 세션을 실행하세요.
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: 데스크톱 애플리케이션에 코딩 에이전트를 추가해 각 사용자가 자신의 로그인 정보와 요금제로 에이전트를 실행할 수 있도록 하세요.

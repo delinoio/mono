@@ -21,7 +21,7 @@ Give your applications one endpoint for your model providers. Manage model alias
 
 ### OwnSand
 
-Turn your Linux, macOS, and Windows machines into a private sandbox cloud. Each sandbox runs as an isolated virtual machine whose disk stays on your device. Manage devices and sandboxes from the web console, the Delino CLI, or the Go SDK.
+Turn your Linux, macOS, and Windows machines into a private sandbox cloud. Each sandbox runs as an isolated virtual machine whose disk stays on your device. Manage devices in the web console and work with sandboxes from the console, the Delino CLI, or the Go SDK.
 
 [Read the OwnSand guide](https://docs.delino.io/guide/ownsand) · [Open OwnSand](https://console.delino.io/products/ownsand)
 
@@ -51,9 +51,12 @@ Use one native app on desktop or mobile to continue a SandCrew conversation, res
 
 ### Delino CLI
 
-Sign in once with `delino login`. Use `delino ownsand` to manage devices and sandboxes and `delino sandrun` to work with jobs and dev sessions from your terminal.
+The downloadable CLI does not yet support `delino login`. Use a separate API key for each service:
 
-[Install the Delino CLI](https://docs.delino.io/guide/getting-started/downloads)
+- Use an OwnSand organization key with `delino ownsand` to list devices and manage sandboxes.
+- Use a SandRun personal key with `delino sandrun` for dev sessions and the MCP server only. Check GitHub Actions jobs in [Delino Console](https://console.delino.io/products/sandrun).
+
+[Install the Delino CLI](https://docs.delino.io/guide/getting-started/downloads) · [Set up API keys](https://docs.delino.io/guide/getting-started/downloads#access)
 
 ### BYOA by Delino
 
@@ -70,7 +73,7 @@ In [Delino Console](https://console.delino.io), choose an organization and switc
 - **SandRun** builds on OwnSand so CI jobs and dev sessions share one queue and the same machines.
 - **SandCrew** runs each agent session in a SandRun dev session. An administrator selects which runner profiles the team can use.
 - **SandFlow** sends commands to SandRun and agent work to SandCrew. Open the linked session from a run to see what the agent did.
-- **DeliDev** and the **Delino CLI** are clients. You do not need to register the computer you use to check the queue.
+- **DeliDev** and the **Delino CLI** are clients. You do not need to register the computer you use to connect to a sandbox.
 - **BYOA by Delino** works on its own and requires no Delino account.
 
 [Set up an organization and billing](https://docs.delino.io/guide/getting-started) · [Manage your account](https://accounts.delino.io)

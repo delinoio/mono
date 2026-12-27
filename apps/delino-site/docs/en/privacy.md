@@ -27,7 +27,7 @@ Running a sandbox on your machine keeps its disk local. It does not mean every r
 
 ## Access across products
 
-[Delino Accounts](https://accounts.delino.io) manages organization membership and product roles. Signing in to Delino Console, DeliDev, or the Delino CLI does not grant access to every product. Each service checks your permissions before it returns data.
+[Delino Accounts](https://accounts.delino.io) manages organization membership and product roles. Signing in to Delino Console or DeliDev does not grant access to every product. The Delino CLI uses a separate API key for each service. Each service checks your permissions before it returns data.
 
 ## Explicit boundaries in Lino
 

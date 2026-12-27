@@ -27,7 +27,7 @@ outline: false
 
 ## 跨产品访问权限
 
-[Delino Accounts](https://accounts.delino.io) 管理组织成员资格和产品角色。登录 Delino Console、DeliDev 或 Delino CLI 并不意味着您可以访问所有产品。每项服务都会在返回数据前检查您的权限。
+[Delino Accounts](https://accounts.delino.io) 管理组织成员资格和产品角色。登录 Delino Console 或 DeliDev 并不意味着您可以访问所有产品。Delino CLI 为每项服务使用单独的 API 密钥。每项服务都会在返回数据之前检查您的权限。
 
 ## Lino 的明确边界
 

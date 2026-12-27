@@ -21,7 +21,7 @@ Stellen Sie Ihren Anwendungen einen gemeinsamen Endpunkt für Ihre Modellanbiete
 
 ### OwnSand
 
-Verwandeln Sie Ihre Linux-, macOS- und Windows-Computer in eine private Sandbox-Cloud. Jede Sandbox läuft als isolierte virtuelle Maschine, deren Festplatte auf Ihrem Gerät verbleibt. Verwalten Sie Geräte und Sandboxes über die Webkonsole, die Delino CLI oder das Go-SDK.
+Verwandeln Sie Ihre Linux-, macOS- und Windows-Computer in eine private Sandbox-Cloud. Jede Sandbox läuft als isolierte virtuelle Maschine, deren virtuelle Festplatte auf Ihrem Gerät bleibt. Verwalten Sie Geräte in der Webkonsole und arbeiten Sie über die Konsole, die Delino CLI oder das Go SDK mit Sandboxes.
 
 [Leitfaden zu OwnSand lesen](https://docs.delino.io/guide/ownsand) · [OwnSand öffnen](https://console.delino.io/products/ownsand)
 
@@ -51,9 +51,12 @@ Mit einer einzigen nativen App für Desktop- und Mobilgeräte können Sie ein Sa
 
 ### Delino CLI
 
-Melden Sie sich einmal mit `delino login` an. Verwalten Sie mit `delino ownsand` Geräte und Sandboxes und arbeiten Sie mit `delino sandrun` direkt im Terminal mit Jobs und Entwicklungssitzungen.
+Die zum Download verfügbare CLI unterstützt `delino login` noch nicht. Verwenden Sie für jeden Dienst einen eigenen API-Schlüssel:
 
-[Delino CLI installieren](https://docs.delino.io/guide/getting-started/downloads)
+- Verwenden Sie einen OwnSand-Organisationsschlüssel mit `delino ownsand`, um Geräte aufzulisten und Sandboxes zu verwalten.
+- Verwenden Sie einen persönlichen SandRun-Schlüssel mit `delino sandrun` ausschließlich für Entwicklungssitzungen und den MCP-Server. Prüfen Sie GitHub Actions-Jobs in [Delino Console](https://console.delino.io/products/sandrun).
+
+[Delino CLI installieren](https://docs.delino.io/guide/getting-started/downloads) · [API-Schlüssel einrichten](https://docs.delino.io/guide/getting-started/downloads#access)
 
 ### BYOA by Delino
 
@@ -70,7 +73,7 @@ Wählen Sie in [Delino Console](https://console.delino.io) eine Organisation aus
 - **SandRun** baut auf OwnSand auf, sodass CI-Jobs und Entwicklungssitzungen dieselbe Warteschlange und dieselben Computer nutzen.
 - **SandCrew** führt jede Agentensitzung in einer SandRun-Entwicklungssitzung aus. Ein Administrator legt fest, welche Runner-Profile das Team verwenden kann.
 - **SandFlow** sendet Befehle an SandRun und Aufgaben für Agenten an SandCrew. Öffnen Sie die in einer Ausführung verknüpfte Sitzung, um zu sehen, was der Agent getan hat.
-- **DeliDev** und die **Delino CLI** sind Clients. Sie müssen den Computer, auf dem Sie die Warteschlange prüfen, nicht registrieren.
+- **DeliDev** und die **Delino CLI** sind Clients. Sie müssen den Computer, mit dem Sie eine Verbindung zu einer Sandbox herstellen, nicht registrieren.
 - **BYOA by Delino** funktioniert eigenständig und erfordert kein Delino-Konto.
 
 [Organisation und Abrechnung einrichten](https://docs.delino.io/guide/getting-started) · [Konto verwalten](https://accounts.delino.io)

@@ -21,7 +21,7 @@ outline: false
 
 ### OwnSand
 
-Linux, macOS, Windows 컴퓨터로 프라이빗 샌드박스 클라우드를 구축하세요. 각 샌드박스는 격리된 가상 머신으로 실행되며 디스크는 해당 기기에 보관됩니다. 웹 콘솔, Delino CLI 또는 Go SDK에서 기기와 샌드박스를 관리하세요.
+Linux, macOS, Windows 컴퓨터를 프라이빗 샌드박스 클라우드로 활용하세요. 각 샌드박스는 격리된 가상 머신으로 실행되며 디스크는 사용자 기기에 그대로 유지됩니다. 웹 콘솔에서 기기를 관리하고 콘솔, Delino CLI 또는 Go SDK에서 샌드박스를 사용하세요.
 
 [OwnSand 가이드 읽기](https://docs.delino.io/guide/ownsand) · [OwnSand 열기](https://console.delino.io/products/ownsand)
 
@@ -51,9 +51,12 @@ Linux, macOS, Windows 컴퓨터로 프라이빗 샌드박스 클라우드를 구
 
 ### Delino CLI
 
-`delino login`으로 한 번만 로그인하세요. 터미널에서 `delino ownsand`로 기기와 샌드박스를 관리하고 `delino sandrun`으로 작업과 개발 세션을 관리하세요.
+다운로드할 수 있는 CLI는 아직 `delino login`을 지원하지 않습니다. 서비스마다 별도의 API 키를 사용하세요.
 
-[Delino CLI 설치](https://docs.delino.io/guide/getting-started/downloads)
+- `delino ownsand`에서 OwnSand 조직 키를 사용해 기기 목록을 확인하고 샌드박스를 관리하세요.
+- `delino sandrun`에서는 SandRun 개인 키를 개발 세션과 MCP 서버에만 사용하세요. GitHub Actions 작업은 [Delino Console](https://console.delino.io/products/sandrun)에서 확인하세요.
+
+[Delino CLI 설치](https://docs.delino.io/guide/getting-started/downloads) · [API 키 설정](https://docs.delino.io/guide/getting-started/downloads#access)
 
 ### BYOA by Delino
 
@@ -70,7 +73,7 @@ OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI, OpenCode 등의 �
 - **SandRun**은 OwnSand를 기반으로 하므로 CI 작업과 개발 세션이 하나의 대기열과 동일한 컴퓨터를 공유합니다.
 - **SandCrew**는 각 에이전트 세션을 SandRun 개발 세션에서 실행합니다. 관리자가 팀에서 사용할 수 있는 러너 프로필을 선택합니다.
 - **SandFlow**는 명령을 SandRun으로 보내고 에이전트 작업을 SandCrew로 보냅니다. 실행 내역에서 연결된 세션을 열어 에이전트가 수행한 작업을 확인하세요.
-- **DeliDev**와 **Delino CLI**는 클라이언트입니다. 대기열을 확인하는 데 사용하는 컴퓨터는 등록할 필요가 없습니다.
+- **DeliDev**와 **Delino CLI**는 클라이언트입니다. 샌드박스에 연결할 때 사용하는 컴퓨터는 등록할 필요가 없습니다.
 - **BYOA by Delino**는 독립적으로 작동하며 Delino 계정이 필요하지 않습니다.
 
 [조직 및 결제 설정](https://docs.delino.io/guide/getting-started) · [계정 관리](https://accounts.delino.io)

@@ -27,7 +27,7 @@ outline: false
 
 ## 제품별 접근 권한
 
-[Delino Accounts](https://accounts.delino.io)는 조직 멤버십과 제품별 역할을 관리합니다. Delino Console, DeliDev 또는 Delino CLI에 로그인해도 모든 제품에 대한 접근 권한이 부여되지는 않습니다. 각 서비스는 데이터를 반환하기 전에 사용자의 권한을 확인합니다.
+[Delino Accounts](https://accounts.delino.io)는 조직 멤버십과 제품별 역할을 관리합니다. Delino Console이나 DeliDev에 로그인해도 모든 제품에 대한 접근 권한이 부여되지는 않습니다. Delino CLI는 서비스별로 별도의 API 키를 사용합니다. 각 서비스는 데이터를 반환하기 전에 사용자의 권한을 확인합니다.
 
 ## Lino의 명확한 작동 범위
 

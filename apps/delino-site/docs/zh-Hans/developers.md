@@ -21,7 +21,7 @@ outline: false
 
 ### OwnSand
 
-将您的 Linux、macOS 和 Windows 机器打造成私有沙箱云。每个沙箱都作为独立的虚拟机运行，其磁盘始终保留在您的设备上。您可以通过 Web 控制台、Delino CLI 或 Go SDK 管理设备和沙箱。
+将您的 Linux、macOS 和 Windows 机器打造成私有沙箱云。每个沙箱都以独立的虚拟机运行，磁盘保留在您的设备上。您可以在 Web 控制台中管理设备，并通过控制台、Delino CLI 或 Go SDK 操作沙箱。
 
 [阅读 OwnSand 指南](https://docs.delino.io/guide/ownsand) · [打开 OwnSand](https://console.delino.io/products/ownsand)
 
@@ -51,9 +51,12 @@ outline: false
 
 ### Delino CLI
 
-使用 `delino login` 登录一次即可。在终端中，使用 `delino ownsand` 管理设备和沙箱，使用 `delino sandrun` 处理作业和开发会话。
+目前可下载的 CLI 尚不支持 `delino login`。请为每项服务使用单独的 API 密钥：
 
-[安装 Delino CLI](https://docs.delino.io/guide/getting-started/downloads)
+- 使用 OwnSand 组织密钥配合 `delino ownsand` 列出设备并管理沙箱。
+- 在 `delino sandrun` 中，SandRun 个人密钥仅适用于开发会话和 MCP 服务器。请在 [Delino Console](https://console.delino.io/products/sandrun) 中查看 GitHub Actions 作业。
+
+[安装 Delino CLI](https://docs.delino.io/guide/getting-started/downloads) · [设置 API 密钥](https://docs.delino.io/guide/getting-started/downloads#access)
 
 ### BYOA by Delino
 
@@ -70,7 +73,7 @@ outline: false
 - **SandRun** 基于 OwnSand 构建，让 CI 作业和开发会话共用一个队列和同一批机器。
 - **SandCrew** 在 SandRun 开发会话中运行每个智能体会话。管理员可指定团队能够使用的运行器配置文件。
 - **SandFlow** 将命令发送给 SandRun，将智能体任务交给 SandCrew。您可以从工作流运行记录中打开关联会话，查看智能体执行了哪些操作。
-- **DeliDev** 和 **Delino CLI** 都是客户端。您无需注册用于查看队列的计算机。
+- **DeliDev** 和 **Delino CLI** 都是客户端。您无需注册用于连接沙箱的计算机。
 - **BYOA by Delino** 可独立使用，无需 Delino 账户。
 
 [设置组织和结算信息](https://docs.delino.io/guide/getting-started) · [管理您的账户](https://accounts.delino.io)

@@ -27,7 +27,7 @@ Quando você executa um sandbox no seu computador, o disco do sandbox permanece 
 
 ## Acesso entre produtos
 
-O [Delino Accounts](https://accounts.delino.io) gerencia a participação dos membros nas organizações e as funções em cada produto. Entrar no Delino Console, no DeliDev ou na CLI da Delino não dá acesso a todos os produtos. Cada serviço verifica suas permissões antes de retornar dados.
+O [Delino Accounts](https://accounts.delino.io) gerencia a participação em organizações e as funções em cada produto. Entrar no Delino Console ou no DeliDev não dá acesso a todos os produtos. A Delino CLI usa uma chave de API distinta para cada serviço. Cada serviço verifica suas permissões antes de retornar dados.
 
 ## Limites explícitos no Lino
 

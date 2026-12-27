@@ -27,7 +27,7 @@ Lorsque vous exécutez un bac à sable sur votre ordinateur, son disque reste en
 
 ## Accès aux différents produits
 
-[Delino Accounts](https://accounts.delino.io) gère l’appartenance aux organisations et les rôles dans chaque produit. Vous connecter à Delino Console, à DeliDev ou à la CLI Delino ne vous donne pas accès à tous les produits. Chaque service vérifie vos autorisations avant de vous transmettre des données.
+[Delino Accounts](https://accounts.delino.io) gère l’appartenance aux organisations et les rôles dans les produits. Vous connecter à Delino Console ou à DeliDev ne vous donne pas accès à tous les produits. Delino CLI utilise une clé API distincte pour chaque service. Chaque service vérifie vos autorisations avant de vous transmettre des données.
 
 ## Limites explicites de Lino
 

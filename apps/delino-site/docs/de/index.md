@@ -35,7 +35,7 @@ features:
     details: Setzen Sie Agentensitzungen fort, prüfen Sie die Warteschlange und verwalten Sie Sandboxes – alles in einer einzigen Desktop- oder Mobil-App.
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: Melden Sie sich einmal im Terminal an, um OwnSand-Geräte und Sandboxes zu verwalten und mit der SandRun-Warteschlange zu arbeiten.
+    details: Verwenden Sie für jeden Dienst einen eigenen API-Schlüssel, um OwnSand-Sandboxes zu verwalten und SandRun-Entwicklungssitzungen über Ihr Terminal auszuführen.
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: Integrieren Sie Coding-Agenten in Desktop-Anwendungen, sodass jeder Nutzer den Agenten mit seinen eigenen Zugangsdaten und seinem eigenen Tarif ausführt.

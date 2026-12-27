@@ -19,7 +19,7 @@ Delino는 사용자가 제어권을 유지하면서도 AI 도구를 편리하게
 
 ## 팀과 협업하는 방법
 
-[Delino Console](https://console.delino.io)에서 하나의 조직 내 여러 제품을 전환하며 사용하세요. [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)에서 에이전트 세션을 이어가거나 [Delino CLI](https://docs.delino.io/guide/getting-started/downloads)를 사용해 터미널에서 샌드박스와 작업을 관리하세요.
+[Delino Console](https://console.delino.io)에서 하나의 조직 내 여러 제품을 전환하며 사용하고 SandRun 작업을 확인하세요. [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)에서 에이전트 세션을 이어가거나 [Delino CLI](https://docs.delino.io/guide/getting-started/downloads)를 사용해 터미널에서 OwnSand 샌드박스를 관리하고 SandRun 개발 세션을 실행하세요.
 
 ## 오픈 소스 및 소스 공개 코드
 

@@ -35,7 +35,7 @@ features:
     details: 在同一个桌面或移动应用中继续智能体会话、查看队列和管理沙箱。
     link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
   - title: Delino CLI
-    details: 在终端中只需登录一次，即可管理 OwnSand 设备和沙箱，并操作 SandRun 队列。
+    details: 为每项服务使用独立的 API 密钥，在终端中管理 OwnSand 沙箱并运行 SandRun 开发会话。
     link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: 将编程智能体集成到桌面应用中，让每位用户都能使用自己的登录账户和套餐运行智能体。

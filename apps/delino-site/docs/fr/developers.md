@@ -21,7 +21,7 @@ Donnez à vos applications un point de terminaison unique pour tous vos fourniss
 
 ### OwnSand
 
-Transformez vos machines Linux, macOS et Windows en un cloud privé de bacs à sable. Chaque bac à sable s’exécute dans une machine virtuelle isolée dont le disque reste sur votre appareil. Gérez vos appareils et vos bacs à sable depuis la console web, la CLI Delino ou le SDK Go.
+Transformez vos machines Linux, macOS et Windows en un cloud privé de bacs à sable. Chaque bac à sable s’exécute dans une machine virtuelle isolée dont le disque reste sur votre appareil. Gérez vos appareils dans la console web et utilisez vos bacs à sable depuis la console, l’interface en ligne de commande Delino CLI ou le SDK Go.
 
 [Consulter le guide d’OwnSand](https://docs.delino.io/guide/ownsand) · [Ouvrir OwnSand](https://console.delino.io/products/ownsand)
 
@@ -51,9 +51,12 @@ Utilisez une seule application native sur ordinateur ou mobile pour poursuivre u
 
 ### Delino CLI
 
-Connectez-vous une seule fois avec `delino login`. Utilisez `delino ownsand` pour gérer vos appareils et vos bacs à sable et `delino sandrun` pour gérer vos tâches et vos sessions de développement depuis votre terminal.
+La version téléchargeable de l’interface en ligne de commande ne prend pas encore en charge `delino login`. Utilisez une clé API distincte pour chaque service :
 
-[Installer la CLI Delino](https://docs.delino.io/guide/getting-started/downloads)
+- Utilisez une clé d’organisation OwnSand avec `delino ownsand` pour afficher la liste des appareils et gérer les bacs à sable.
+- Utilisez une clé personnelle SandRun avec `delino sandrun` uniquement pour les sessions de développement et le serveur MCP. Consultez les tâches GitHub Actions dans [Delino Console](https://console.delino.io/products/sandrun).
+
+[Installer Delino CLI](https://docs.delino.io/guide/getting-started/downloads) · [Configurer les clés API](https://docs.delino.io/guide/getting-started/downloads#access)
 
 ### BYOA by Delino
 
@@ -70,7 +73,7 @@ Dans [Delino Console](https://console.delino.io), choisissez une organisation et
 - **SandRun** s’appuie sur OwnSand pour que les tâches de CI et les sessions de développement partagent une même file d’attente et les mêmes machines.
 - **SandCrew** exécute chaque session d’agent dans une session de développement SandRun. Un administrateur sélectionne les profils d’exécuteur que l’équipe peut utiliser.
 - **SandFlow** envoie les commandes à SandRun et confie les tâches des agents à SandCrew. Depuis une exécution, ouvrez la session associée pour voir ce que l’agent a fait.
-- **DeliDev** et la **CLI Delino** sont des clients. Vous n’avez pas besoin d’enregistrer l’ordinateur que vous utilisez pour consulter la file d’attente.
+- **DeliDev** et **Delino CLI** sont des clients. Vous n’avez pas besoin d’inscrire l’ordinateur que vous utilisez pour vous connecter à un bac à sable.
 - **BYOA by Delino** fonctionne de manière autonome et ne nécessite aucun compte Delino.
 
 [Configurer une organisation et la facturation](https://docs.delino.io/guide/getting-started) · [Gérer votre compte](https://accounts.delino.io)
