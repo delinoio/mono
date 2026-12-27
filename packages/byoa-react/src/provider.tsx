@@ -18,7 +18,7 @@ export interface ByoaProviderProps {
   transport: Transport;
   /** The name and version of the application, for the log of `byoa`. */
   client?: ClientOptions;
-  /** Replaces a part of the English text. */
+  /** Replaces some or all of the English text. */
   messages?: Partial<Messages>;
   /**
    * Opens a login page in the browser of the user. The default is
@@ -28,7 +28,7 @@ export interface ByoaProviderProps {
   openUrl?: (url: string) => void;
   /** Selects the installation commands. The default is the current one. */
   platform?: Platform;
-  /** The command that installs `byoa`, for the case that it is missing. */
+  /** The command that installs `byoa`, shown when `byoa` is missing. */
   installCommand?: string;
   children?: ReactNode;
 }

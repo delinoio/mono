@@ -17,8 +17,8 @@ export interface AgentSetupProps {
 }
 
 /**
- * The list of all agents. The user selects a ready agent, and completes the
- * next step of another agent in its row. It needs `styles.css`.
+ * The list of all agents. The user can select a ready agent. Each other agent
+ * shows its next step in its row. It needs `styles.css`.
  */
 export function AgentSetup({
   value,

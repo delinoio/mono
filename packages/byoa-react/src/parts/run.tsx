@@ -221,7 +221,10 @@ export interface PermissionOptionsProps extends Omit<
   renderButton?: (option: Choice) => ReactElement<Record<string, unknown>>;
 }
 
-/** The options of one request. A remote answer can stay pending until its RPC settles. */
+/**
+ * The options of one request. When `onAnswer` returns a promise, all buttons
+ * stay disabled until it settles.
+ */
 export function PermissionOptions({
   options,
   onAnswer,
