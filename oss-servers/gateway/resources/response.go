@@ -106,6 +106,25 @@ func (s *stateRewriter) proxy(g Grant, account string, k Kind, upstream string, 
 	return id, nil
 }
 
+// references rewrites the references in a provider result of q to the handles
+// of g. It grants nothing.
+func (s *stateRewriter) references(g Grant, q Request, account string, data map[string]any, now time.Time) error {
+	visit := func(k Kind, upstream string) (string, error) {
+		return s.proxy(g, account, k, upstream, false, now)
+	}
+	if q.kind != Response {
+		return walkRefs(data, visit)
+	}
+	return walkResponsesRefs(data, func(upstream string) (string, error) {
+		// A file that the provider wrote in a container has no record. A
+		// citation of a file with a record follows the grant of that record.
+		if _, _, ok := s.find(identity{account, File, upstream}); !ok {
+			return upstream, nil
+		}
+		return visit(File, upstream)
+	}, visit)
+}
+
 func videoLinks(data map[string]any, base, id string) error {
 	path := strings.TrimRight(base, "/") + string(Video) + "/" + id
 	data["polling_url"] = path
@@ -209,9 +228,7 @@ func (s *stateRewriter) item(g Grant, q Request, account string, data map[string
 		}
 	}
 	s.Records[id] = r
-	return walkRefs(data, func(k Kind, upstream string) (string, error) {
-		return s.proxy(g, account, k, upstream, false, now)
-	})
+	return s.references(g, q, account, data, now)
 }
 
 func (s *stateRewriter) list(g Grant, q Request, account string, data map[string]any, now time.Time) error {
@@ -272,9 +289,7 @@ func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte,
 	case q.method == http.MethodGet && q.id == "" && (q.kind == File || q.kind == Batch):
 		err = s.list(g, q, account, data, now)
 	case q.kind == Response && strings.HasSuffix(q.Path, "/input_items"):
-		err = walkRefs(data, func(k Kind, id string) (string, error) {
-			return s.proxy(g, account, k, id, false, now)
-		})
+		err = s.references(g, q, account, data, now)
 	case q.kind == Response && data["type"] != nil:
 		// Stream events carry the same response in multiple frames. Keep its ID
 		// stable through completion, including partial output events.
@@ -284,9 +299,7 @@ func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte,
 			delete(data, "response")
 		}
 		if err == nil {
-			err = walkRefs(data, func(k Kind, id string) (string, error) {
-				return s.proxy(g, account, k, id, false, now)
-			})
+			err = s.references(g, q, account, data, now)
 		}
 		if ok {
 			data["response"] = obj

@@ -328,6 +328,100 @@ func TestUnmappedResponsesConversationAndContainer(t *testing.T) {
 	}
 }
 
+// A provider names the container that it created for an automatic container
+// request. That ID grants nothing, so the result must reach the client.
+func TestResponsesReleasesProviderContainer(t *testing.T) {
+	var s State
+	const auto = `{"tools":[{"type":"code_interpreter","container":{"type":"auto"}}]}`
+	call := `{"type":"code_interpreter_call","id":"ci_1","status":"completed","container_id":"cntr_up","code":"print(1)"}`
+	message := func(citation string) string {
+		return `{"type":"message","id":"msg_1","content":[{"type":"output_text","text":"x","annotations":[{"type":"container_file_citation",` + citation + `}]}]}`
+	}
+	items := []string{
+		call,
+		message(`"container_id":"cntr_up"`),
+		message(`"file_id":"cfile_up"`),
+		message(`"container_id":"cntr_up","file_id":"cfile_up"`),
+	}
+	contains := func(out []byte, item string) {
+		t.Helper()
+		want, err := decode([]byte(item))
+		if err != nil {
+			t.Fatal(err)
+		}
+		canonical, _ := json.Marshal(want)
+		if !bytes.Contains(out, canonical) {
+			t.Fatalf("output item changed: %s", out)
+		}
+	}
+	q := prepare(t, &s, alice, "POST", "/v1/responses", auto)
+	for _, item := range items {
+		unary := `{"id":"raw-response","object":"response","status":"completed","output":[` + item + `]}`
+		out, err := s.Response(alice, q, "provider", []byte(unary), now)
+		if err != nil {
+			t.Fatal(item, err)
+		}
+		contains(out, item)
+		for _, event := range []string{
+			`{"type":"response.output_item.done","output_index":0,"item":` + item + `}`,
+			`{"type":"response.completed","response":` + unary + `}`,
+		} {
+			out, err = s.Response(alice, q, "provider", []byte("data: "+event+"\r\n\r\n"), now)
+			if err != nil || !bytes.HasSuffix(out, []byte("\r\n\r\n")) {
+				t.Fatal(event, string(out), err)
+			}
+			contains(out, item)
+		}
+	}
+	// The response and no container or container file get a record.
+	if len(s.Records) != 1 {
+		t.Fatal(s.Records)
+	}
+	var id string
+	for key := range s.Records {
+		id = key
+	}
+	follow := prepare(t, &s, alice, "GET", "/v1/responses/"+id+"/input_items", "")
+	out, err := s.Response(alice, follow, "provider", []byte(`{"object":"list","data":[`+strings.Join(items, ",")+`]}`), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		contains(out, item)
+	}
+	// A client still cannot name a container or a container file, also when it
+	// replays a provider output item.
+	for _, item := range items {
+		if _, err := s.Prepare(alice, "POST", "/v1/responses", "", []byte(`{"input":[`+item+`]}`), now); err != ErrUnavailable {
+			t.Fatal(item, err)
+		}
+	}
+}
+
+// A citation that names a file with a grant record follows the grant of that
+// record, as other file references do.
+func TestResponsesContainerCitationKeepsFileGrants(t *testing.T) {
+	var s State
+	owned := create(t, &s, alice, File, "provider", "owned")
+	create(t, &s, bob, File, "provider", "foreign")
+	q := prepare(t, &s, alice, "POST", "/v1/responses", `{}`)
+	body := func(file string) []byte {
+		return []byte(`{"id":"raw-response","output":[{"type":"message","content":[{"annotations":[{"type":"container_file_citation","container_id":"cntr_up","file_id":"` + file + `"}]}]}]}`)
+	}
+	out, err := s.Response(alice, q, "provider", body("owned"), now)
+	if err != nil || !bytes.Contains(out, []byte(owned)) || bytes.Contains(out, []byte(`"owned"`)) {
+		t.Fatal(string(out), err)
+	}
+	if _, err := s.Response(alice, q, "provider", body("foreign"), now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	// Only a container citation can name a file without a record.
+	other := `{"id":"raw-response","output":[{"type":"message","content":[{"annotations":[{"type":"file_citation","file_id":"unknown"}]}]}]}`
+	if _, err := s.Response(alice, q, "provider", []byte(other), now); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+}
+
 func TestStaleBatchDoesNotRegrantDeletedOutput(t *testing.T) {
 	var s State
 	input := create(t, &s, alice, File, "a", "raw")
