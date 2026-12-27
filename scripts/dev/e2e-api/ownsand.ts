@@ -66,7 +66,10 @@ export async function enroll(
         "-",
         "--force",
         "--entitlements",
-        "cmds/ownsand-agent/entitlements.plist",
+        join(
+          import.meta.dirname,
+          "../../../cmds/ownsand-agent/entitlements.plist",
+        ),
         agent,
       ],
       { mode: "command" },

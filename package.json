@@ -16,6 +16,8 @@
     "test": "turbo run test test:tooling",
     "test:e2e": "turbo run test:e2e",
     "test:e2e:api": "node scripts/dev/e2e-api/run.ts",
+    "test:e2e:mock": "turbo run test:e2e:mock",
+    "test:e2e:ui": "turbo run test:e2e:mock test:e2e:site",
     "test:tooling": "node --test scripts/ci/*.test.mjs scripts/dev/*.test.mjs",
     "format": "node scripts/ci/format-changed.mjs --write",
     "format:check": "node scripts/ci/format-changed.mjs",

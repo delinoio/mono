@@ -8,6 +8,15 @@
     "typecheck": {
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/dev/e2e-api/*"]
     },
+    "test:e2e": {
+      "passThroughEnv": [
+        "CI",
+        "E2E_*",
+        "SANDCREW_TEST_DATABASE_URL",
+        "PG*",
+        "PLAYWRIGHT_BROWSERS_PATH"
+      ]
+    },
     "dev": {
       "passThroughEnv": [
         "PUBLIC_API_ORIGIN",

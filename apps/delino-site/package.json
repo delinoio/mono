@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "test": "delino-i18n check",
     "test:e2e": "e2e run",
+    "test:e2e:site": "e2e run",
     "i18n:check": "delino-i18n check",
     "i18n:translate": "delino-i18n translate"
   },
