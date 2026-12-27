@@ -40,7 +40,10 @@ export function resolveDelinoProduct(
 ): DelinoProduct {
   if (!product) return DelinoProduct.Delino;
   const normalized = product.trim().toLowerCase();
-  return PRODUCT_ALIASES[normalized] ?? DelinoProduct.Delino;
+  // Own keys only, so that "constructor" and "__proto__" are unknown names.
+  return Object.hasOwn(PRODUCT_ALIASES, normalized)
+    ? PRODUCT_ALIASES[normalized]
+    : DelinoProduct.Delino;
 }
 
 export interface DelinoLogoMarkProps {

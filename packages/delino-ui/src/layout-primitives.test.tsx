@@ -8,6 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   AppShell,
   AppShellNavProvider,
@@ -20,6 +21,7 @@ import {
   DelinoProduct,
   MOBILE_NAV_REGISTER_EVENT,
   MOBILE_NAV_TOGGLE_EVENT,
+  resolveDelinoProduct,
 } from "./app-shell.tsx";
 import { Banner, BannerVariant } from "./banner.tsx";
 import { DataTableRegion } from "./data-table.tsx";
@@ -174,6 +176,38 @@ describe("AppShell and suite primitives", () => {
     );
     expect(defsIds.length).toBeGreaterThan(0);
     expect(new Set(defsIds).size).toBe(defsIds.length);
+  });
+
+  test("resolves inherited object keys and unknown names to the Delino product", () => {
+    for (const name of [
+      "constructor",
+      "__proto__",
+      "  Constructor  ",
+      "toString",
+      "valueOf",
+      "hasOwnProperty",
+      "bogus",
+      "",
+    ]) {
+      expect(resolveDelinoProduct(name)).toBe(DelinoProduct.Delino);
+    }
+
+    expect(resolveDelinoProduct("Lino")).toBe(DelinoProduct.Lino);
+    expect(resolveDelinoProduct("gateway-cloud")).toBe(DelinoProduct.Gateway);
+    expect(resolveDelinoProduct("  DELINO CONSOLE  ")).toBe(
+      DelinoProduct.Console,
+    );
+    for (const product of Object.values(DelinoProduct)) {
+      expect(resolveDelinoProduct(product)).toBe(product);
+    }
+
+    // Each static render starts `useId()` over, so equal marks give equal markup.
+    const fallback = renderToStaticMarkup(<DelinoLogoMark />);
+    for (const name of ["constructor", "__proto__"]) {
+      const markup = renderToStaticMarkup(<DelinoLogoMark product={name} />);
+      expect(markup).toContain('data-product="delino"');
+      expect(markup).toBe(fallback);
+    }
   });
 
   test("opens AppSidebar in a slide-in Drawer on compact viewports (<= 900px) when opted in", async () => {
