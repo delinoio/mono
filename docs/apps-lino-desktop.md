@@ -49,6 +49,8 @@ Use the tracked hosts under `gen/apple` and `gen/android`. With Xcode and the `a
 
 ### iOS encryption
 
+Use the [TestFlight release procedure](repository-workflow-contract.md#lino-testflight-releases) to sign and distribute the iOS build.
+
 For iOS, reqwest uses `native-tls` and Apple's Security framework for HTTPS. The webview and browser use system networking. Desktop installer verification and the Android and desktop Rustls provider are not part of this build. Set `ITSAppUsesNonExemptEncryption` to Boolean `false` in both the XcodeGen source and the app property list. This declares no **non-exempt** encryption, not a lack of HTTPS. [Apple's documentation table](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/) requires no App Store Connect encryption document for encryption limited to the Apple OS.
 
 Before distribution, the exporter must review the actual build, destination countries and any separate reporting obligations under [EAR § 740.17](https://www.bis.gov/regulations/ear/740). The plist is not a government filing. Reassess the declaration and any required documentation before shipping changes to encryption, bundled SDKs, network providers or distribution territories.
