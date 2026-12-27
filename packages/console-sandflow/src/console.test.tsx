@@ -708,3 +708,133 @@ test("places inline Start and Event validation errors cleanly below the input ro
     expect(error.classList.contains("field-error")).toBe(true);
   }
 });
+
+test("discarding a rejected memory draft clears its error and restores the saved document", async () => {
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [{ revision: 1, markdown: "beta" }] }),
+    saveMemory: () => {
+      throw new ConnectError("invalid memory document", Code.InvalidArgument);
+    },
+  });
+  await screen.findByDisplayValue("beta");
+  enter("Markdown", "too long");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await screen.findByText(/invalid memory document/);
+  fireEvent.click(screen.getByRole("button", { name: messages.discard }));
+  await screen.findByDisplayValue("beta");
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+test("discarding a conflicting memory draft shows the newer revision and saves against it", async () => {
+  let head = { revision: 1, markdown: "revision A" };
+  const revisions: number[] = [];
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [head] }),
+    saveMemory: ({ revision, markdown }) => {
+      revisions.push(revision);
+      if (revision !== head.revision)
+        throw new ConnectError("memory changed", Code.Aborted);
+      head = { revision: revision + 1, markdown };
+      return { memory: head };
+    },
+  });
+  await screen.findByDisplayValue("revision A");
+  enter("Markdown", "stale draft");
+  head = { revision: 2, markdown: "revision C" };
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  // The conflict loads the newer revision but keeps the draft for copying.
+  await screen.findByText(messages.changed);
+  expect(screen.getByDisplayValue("stale draft")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: messages.discard }));
+  await screen.findByDisplayValue("revision C");
+  expect(screen.queryByRole("alert")).toBeNull();
+  enter("Markdown", "revision D");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(revisions).toEqual([1, 2]));
+  await screen.findByDisplayValue("revision D");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test.each(["processed update", ""])(
+  "keeps a confirmed memory save of %j visible when the history refresh fails",
+  async (markdown) => {
+    let head = { revision: 1, markdown: "test fresh" };
+    let offline = false;
+    mount(<MemoryPanel workflowId="workflow" />, {
+      listMemory: () => {
+        if (offline) throw new ConnectError("offline", Code.Unavailable);
+        return { memories: [head] };
+      },
+      saveMemory: (request) => {
+        head = { revision: 2, markdown: request.markdown };
+        offline = true;
+        return { memory: head };
+      },
+    });
+    await screen.findByDisplayValue("test fresh");
+    if (markdown) {
+      enter("Markdown", markdown);
+      fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    } else {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: messages.delete }));
+      });
+      await act(async () => {
+        fireEvent.click(
+          within(screen.getByRole("alertdialog")).getByRole("button", {
+            name: messages.delete,
+          }),
+        );
+      });
+    }
+    await screen.findByText(messages.savedNotRefreshed);
+    const editor = screen.getByLabelText("Markdown") as HTMLTextAreaElement;
+    expect(editor.value).toBe(markdown);
+    expect(screen.queryByText(/offline/)).toBeNull();
+    // A deletion removes the earlier revisions from the shown history.
+    expect(
+      screen.queryAllByText("test fresh", { selector: "pre" }),
+    ).toHaveLength(markdown ? 1 : 0);
+    offline = false;
+    fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+    await waitFor(() =>
+      expect(screen.queryByText(messages.savedNotRefreshed)).toBeNull(),
+    );
+    expect(editor.value).toBe(markdown);
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+test("reports an over-limit or failed memory search without an empty result", async () => {
+  const queries: string[] = [];
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: ({ query }) => {
+      queries.push(query);
+      if (query === "broken")
+        throw new ConnectError("search failed", Code.Unavailable);
+      return {
+        memories:
+          query === "absent" ? [] : [{ revision: 1, markdown: "Notes" }],
+      };
+    },
+  });
+  await screen.findByDisplayValue("Notes");
+  const submit = (value: string) => {
+    enter(messages.search, value);
+    fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  };
+  submit("absent");
+  await screen.findByText(messages.empty);
+  // 171 three-byte characters are 513 UTF-8 bytes but 171 UTF-16 units.
+  submit("한".repeat(171));
+  await screen.findByText(messages.searchTooLong);
+  expect(screen.queryByText(messages.empty)).toBeNull();
+  submit("broken");
+  await screen.findByText(/search failed/);
+  expect(screen.queryByText(messages.searchTooLong)).toBeNull();
+  expect(screen.queryByText(messages.empty)).toBeNull();
+  submit("한".repeat(170));
+  await screen.findByText("Notes", { selector: "pre" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(queries).toEqual(["", "absent", "broken", "한".repeat(170)]);
+});
