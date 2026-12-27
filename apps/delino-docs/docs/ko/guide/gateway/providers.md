@@ -24,7 +24,7 @@
 
 프리셋은 권장 값의 모음일 뿐이며, 내 계정으로 그 API를 사용할 수 있다는 뜻은 아닙니다. 가격은 [모델 카탈로그](#models)에서 제공합니다.
 
-`subscription` 종류의 프리셋은 고정 요금 플랜에 사용합니다. 이러한 플랜은 먼저 제공업체의 규칙을 읽은 다음 [본인 계정 풀](/ko/guide/gateway/account-pools)을 따르세요. 이 프리셋을 사용하려면 0.3.0보다 높은 버전이 필요합니다.
+`subscription` 종류의 프리셋은 고정 요금 플랜에 사용합니다. 이러한 플랜은 먼저 제공업체의 규칙을 읽은 다음 [본인 계정 풀](/ko/guide/gateway/account-pools)의 절차를 따르세요. 이 프리셋을 사용하려면 0.3.0보다 높은 버전이 필요합니다.
 
 콘솔에서는 새 이름으로만 제공업체를 추가할 수 있습니다. 이미 존재하는 이름이면 `That provider already exists. Choose a new name.`이 표시됩니다. 제공업체를 변경하려면 CLI를 사용하세요.
 
@@ -257,4 +257,4 @@ printf '%s\n' '{
 ## 다음 단계
 
 - [별칭 및 라우팅](/ko/guide/gateway/routing)에서는 애플리케이션이 제공업체를 사용할 수 있게 하는 방법을 설명합니다.
-- [본인 계정 풀](/ko/guide/gateway/account-pools)에서는 명령어 하나로 여러 구독을 연결합니다.
+- [본인 계정 풀](/ko/guide/gateway/account-pools)에서는 명령어 하나로 여러 구독을 연결하는 방법을 설명합니다.

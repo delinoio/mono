@@ -442,18 +442,26 @@ export async function signMacOs(input, out, { env }) {
   );
 }
 
+function allowsGroup(entitlements, group) {
+  const groups = entitlements["com.apple.security.application-groups"];
+  return Array.isArray(groups) && groups.includes(group);
+}
+
 // Checks that a decoded profile can sign this app for App Store Connect, and
 // returns the values that the export needs.
 export function readProfile(
   profile,
   now = Date.now(),
   identifier = IDENTIFIER,
+  group,
 ) {
   const [team] = profile.TeamIdentifier ?? [];
   if (!team || !profile.UUID) fail("the provisioning profile is not valid");
   const application = profile.Entitlements?.["application-identifier"];
   if (application !== `${team}.${identifier}`)
     fail(`the provisioning profile is for ${application}, not ${identifier}`);
+  if (group && !allowsGroup(profile.Entitlements, group))
+    fail(`the provisioning profile for ${identifier} does not allow ${group}`);
   if (profile.ProvisionedDevices || profile.ProvisionsAllDevices)
     fail("the provisioning profile must be an App Store Connect profile");
   if (!(Date.parse(profile.ExpirationDate) > now))
@@ -498,6 +506,7 @@ export async function signIos(
     identifier = IDENTIFIER,
     archive = archiveName,
     checkArchive,
+    extension,
   },
 ) {
   const version = requireVersion(env);
@@ -523,54 +532,105 @@ export async function signIos(
       { certificate, password, kind: "Apple Distribution", work },
       ({ identity }) => {
         const altool = appStoreConnect(env, work);
-        const profileFile = join(work, "profile.mobileprovision");
-        writeFileSync(profileFile, Buffer.from(profileText, "base64"));
-        const decoded = join(work, "profile.plist");
-        run("security", ["cms", "-D", "-i", profileFile, "-o", decoded]);
-        // JSON has no type for the certificates and the dates of a profile.
-        const value = (path) => {
-          const result = spawnSync(
-            "plutil",
-            ["-extract", path, "raw", "-o", "-", decoded],
-            { encoding: "utf8" },
-          );
-          return result.status === 0 ? result.stdout.trim() : undefined;
-        };
-        const profile = readProfile(
-          {
-            UUID: value("UUID"),
-            TeamIdentifier: [value("TeamIdentifier.0")],
-            Entitlements: {
-              "application-identifier": value(
-                "Entitlements.application-identifier",
-              ),
-            },
-            ProvisionedDevices: value("ProvisionedDevices"),
-            ProvisionsAllDevices: value("ProvisionsAllDevices"),
-            ExpirationDate: value("ExpirationDate"),
-          },
-          Date.now(),
-          identifier,
-        );
         const installed = join(
           homedir(),
           "Library/Developer/Xcode/UserData/Provisioning Profiles",
         );
         mkdirSync(installed, { recursive: true });
-        const installedProfile = join(
-          installed,
-          `${profile.uuid}.mobileprovision`,
-        );
-        copyFileSync(profileFile, installedProfile);
+        const installedFiles = [];
+        const provisioningProfiles = {};
+        const install = (bundleId, text, bundle) => {
+          const profileFile = join(work, `${bundleId}.mobileprovision`);
+          writeFileSync(profileFile, Buffer.from(text, "base64"));
+          const decoded = join(work, `${bundleId}.plist`);
+          run("security", ["cms", "-D", "-i", profileFile, "-o", decoded]);
+          // JSON has no type for the certificates and the dates of a profile.
+          const value = (path) => {
+            const result = spawnSync(
+              "plutil",
+              ["-extract", path, "raw", "-o", "-", decoded],
+              { encoding: "utf8" },
+            );
+            return result.status === 0 ? result.stdout.trim() : undefined;
+          };
+          const profile = readProfile(
+            {
+              UUID: value("UUID"),
+              TeamIdentifier: [value("TeamIdentifier.0")],
+              Entitlements: extension
+                ? JSON.parse(
+                    run("plutil", [
+                      "-extract",
+                      "Entitlements",
+                      "json",
+                      "-o",
+                      "-",
+                      decoded,
+                    ]),
+                  )
+                : {
+                    "application-identifier": value(
+                      "Entitlements.application-identifier",
+                    ),
+                  },
+              ProvisionedDevices: value("ProvisionedDevices"),
+              ProvisionsAllDevices: value("ProvisionsAllDevices"),
+              ExpirationDate: value("ExpirationDate"),
+            },
+            Date.now(),
+            bundleId,
+            extension?.group,
+          );
+          const installedProfile = join(
+            installed,
+            `${profile.uuid}.mobileprovision`,
+          );
+          copyFileSync(profileFile, installedProfile);
+          installedFiles.push(installedProfile);
+          provisioningProfiles[bundleId] = profile.uuid;
+          if (extension) {
+            const entitlements = join(work, `${bundleId}.entitlements`);
+            writePlist(entitlements, {
+              "application-identifier": `${profile.team}.${bundleId}`,
+              "com.apple.developer.team-identifier": profile.team,
+              "com.apple.security.application-groups": [extension.group],
+            });
+            copyFileSync(profileFile, join(bundle, "embedded.mobileprovision"));
+            run("codesign", [
+              "--force",
+              "--sign",
+              identity,
+              "--entitlements",
+              entitlements,
+              bundle,
+            ]);
+          }
+          return profile.team;
+        };
         try {
+          const app = join(
+            archivePath,
+            "Products/Applications",
+            `${product}.app`,
+          );
+          const extensionTeam =
+            extension &&
+            install(
+              extension.identifier,
+              requireSecrets(env, extension.profileSecret)[0],
+              join(app, "PlugIns", `${extension.product}.appex`),
+            );
+          const teamID = install(identifier, profileText, app);
+          if (extension && teamID !== extensionTeam)
+            fail("the app and extension require the same team");
           const options = join(work, "ExportOptions.plist");
           writePlist(options, {
             method: "app-store-connect",
             destination: "export",
             signingStyle: "manual",
             signingCertificate: identity,
-            teamID: profile.team,
-            provisioningProfiles: { [identifier]: profile.uuid },
+            teamID,
+            provisioningProfiles,
             // The version of the app is the version of the release.
             manageAppVersionAndBuildNumber: false,
           });
@@ -579,6 +639,26 @@ export async function signIos(
           run("xcodebuild", ["-exportArchive", "-archivePath", archivePath, "-exportPath", exported, "-exportOptionsPlist", options], { stdio: ["ignore", "inherit", "inherit"] });
           const ipa = join(out, `${product}.ipa`);
           copyFileSync(onlyFile(exported, ".ipa"), ipa);
+          if (extension) {
+            const signed = join(work, "signed");
+            run("ditto", ["-x", "-k", ipa, signed]);
+            const host = join(signed, "Payload", `${product}.app`);
+            for (const bundle of [
+              host,
+              join(host, "PlugIns", `${extension.product}.appex`),
+            ]) {
+              const file = join(work, "signed.plist");
+              writeFileSync(
+                file,
+                run("codesign", ["-d", "--entitlements", "-", "--xml", bundle]),
+              );
+              const entitlements = JSON.parse(
+                run("plutil", ["-convert", "json", "-o", "-", file]),
+              );
+              if (!allowsGroup(entitlements, extension.group))
+                fail(`missing app group in signed ${basename(bundle)}`);
+            }
+          }
           const validation = altool(["--validate-app", "-f", ipa, "-t", "ios"]);
           if (validation.status !== 0)
             fail(
@@ -586,7 +666,7 @@ export async function signIos(
             );
           summarize(env, "## iOS signing", `Identity: \`${identity}\``);
         } finally {
-          rmSync(installedProfile, { force: true });
+          for (const file of installedFiles) rmSync(file, { force: true });
         }
       },
     );

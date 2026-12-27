@@ -11,10 +11,7 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 
 ## 웹 콘솔 사용 {#console}
 
-1. [Delino Console](https://console.delino.io)에 로그인하세요. 개인 조직이 자동으로 생성됩니다. 제품 링크는 개인 조직을 엽니다. 팀에서 작업하려면 Delino Console에서 팀 조직을 먼저 선택한 다음 해당 조직에서 제품을 여세요.
-
-   [Gateway Cloud](https://console.delino.io/products/gateway) → **개요**. Gateway Cloud에서 Gateway 관리자가 **액세스**에서 첫 팀과 워크스페이스를 만듭니다.
-
+1. [Delino Console](https://console.delino.io)에 로그인하세요. 개인 조직이 자동으로 생성됩니다. [Gateway Cloud](https://console.delino.io/products/gateway)를 열면 개인 조직의 **개요**가 표시됩니다. 팀에서 작업하려면 Delino Console에서 팀 조직을 먼저 선택한 다음 그 조직에서 Gateway Cloud를 여세요. 그런 다음 Gateway 관리자가 **접근**에서 첫 팀과 워크스페이스를 만듭니다.
 2. 제공업체, 제공업체 키, 별칭을 추가합니다. [Gateway Cloud에서 지원하지 않는 기능](#differences)을 제외하면 자체 설치 환경의 콘솔과 같은 페이지입니다.
 3. 가상 키를 발급합니다. **개요**에 SDK용 기본 URL이 표시됩니다.
 4. 본인 구독을 여러 개 사용하려면 **계정**을 엽니다. **모델**에는 결정을 기다리는 큰 가격 변경이 표시됩니다.
@@ -27,7 +24,7 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 
 ## 명령어 사용 준비 {#before-you-start}
 
-- `delino-gateway` 버전 0.2.0 이상의 [아카이브 또는 이미지를 설치합니다](/ko/guide/gateway/installation).
+- `delino-gateway` 버전 0.7.0 이상의 [아카이브 또는 이미지를 설치합니다](/ko/guide/gateway/installation).
 - 접근 권한을 준 관리자에게 프리뷰용 로그인 엔드포인트와 애플리케이션 ID를 받습니다. 명령어에는 이 값의 기본값이 없습니다.
 - `jq`를 설치합니다. 예제는 Bash를 기준으로 합니다.
 
@@ -50,7 +47,7 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 
 이 명령어는 이후 `cloud` 명령어에서 사용할 [로그인 정보를 저장](/ko/guide/gateway/cli#saved-login)하고 첫 번째 워크스페이스도 저장합니다. 액세스 토큰은 자동으로 갱신됩니다. 로그인 정보를 폐기하고 삭제하려면 `delino-gateway cloud logout`을 실행합니다.
 
-`--save`를 사용하려면 0.3.0보다 높은 버전이 필요합니다. 현재 터미널에서만 토큰을 보관하려면 다음 명령어를 사용합니다.
+대신 현재 터미널에서만 토큰을 보관하려면 다음 명령어를 사용합니다.
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
@@ -86,7 +83,7 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
      -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
    ```
 
-실제 제공업체를 사용하려면 `cloud rpc`와 `--workspace`를 사용해 [제공업체 및 키](/ko/guide/gateway/providers)를 따릅니다. 키를 발급하기 전에 [한도](/ko/guide/gateway/policies)를 설정하세요. 애플리케이션에서 OpenAI SDK의 기본 URL은 `https://gateway.api.delino.io/v1`로, Anthropic과 Google SDK의 기본 URL은 `https://gateway.api.delino.io`로 설정하세요.
+실제 제공업체를 사용하려면 [제공업체 및 키](/ko/guide/gateway/providers)의 절차를 따르되 `cloud rpc`와 `--workspace`를 사용하세요. 키를 발급하기 전에 [한도](/ko/guide/gateway/policies)를 설정하세요. 애플리케이션에서 OpenAI SDK의 기본 URL은 `https://gateway.api.delino.io/v1`로, Anthropic과 Google SDK의 기본 URL은 `https://gateway.api.delino.io`로 설정하세요.
 
 다음 명령어도 Gateway Cloud에서 작동합니다.
 

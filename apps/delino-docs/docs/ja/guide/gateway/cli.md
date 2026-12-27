@@ -1,6 +1,6 @@
 # コマンドリファレンス
 
-`delino-gateway` は、サーバーと管理ツールを 1 つの実行ファイルにまとめたものです。`init` と、`service.create` のフィールド `ExpiresAt` は、バージョン 0.3.0 で追加されました。`setup`、`whoami`、`logout`、オプションの `--save` と `--token`、料金確認のアクション、フィールド `CachedUSD`、`CacheWriteUSD`、`Tiers`、`Clear` には、バージョン 0.4.0 以降が必要です。`account`、`mcp`、`skill`、`actions`、アカウントとプールのアクションには、0.4.0 より新しいバージョンが必要です。
+`delino-gateway` は、サーバーと管理ツールを 1 つの実行ファイルにまとめたものです。`init` と、`service.create` のフィールド `ExpiresAt` は、バージョン 0.3.0 で追加されました。`setup`、`whoami`、`logout`、オプションの `--save` と `--token`、料金確認のアクション、フィールド `CachedUSD`、`CacheWriteUSD`、`Tiers`、`Clear` には、バージョン 0.4.0 以降が必要です。`actions` と、アカウントとプールのアクションには、バージョン 0.5.0 以降が必要です。`account`、`mcp`、`skill` には、バージョン 0.6.0 以降が必要です。`DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` には、バージョン 0.7.0 以降が必要です。
 
 ## コマンド
 
@@ -60,19 +60,20 @@
 
 ## 環境変数
 
-| 変数                            | 説明                                                                                                                                                |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`            | `login` と `rpc` で使用するゲートウェイのアドレス。                                                                                                 |
-| `DELINO_GATEWAY_TOKEN`          | `rpc` と `actions` で使用する個人セッションまたはサービスアカウントのトークン。設定しない場合は、[保存したログイン情報](#saved-login)を使用します。 |
-| `DELINO_GATEWAY_WORKSPACE`      | `rpc` で使用するワークスペース ID。                                                                                                                 |
-| `DELINO_GATEWAY_PASSWORD`       | `bootstrap` と `login` で使用するパスワード。未設定の場合は、パイプでパスワードを渡してください。                                                   |
-| `DELINO_GATEWAY_KEY`            | `setup` で使用する仮想キー。                                                                                                                        |
-| `DELINO_GATEWAY_PROVIDER_KEY`   | `account connect` と `account reconnect` で使用するプロバイダーキー。                                                                               |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | `cloud` コマンドで使用するアクセストークン。                                                                                                        |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | `cloud login` のログインエンドポイント。                                                                                                            |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | `cloud login` のアプリケーション ID。                                                                                                               |
-| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain`（デフォルト）または `file`。[ログイン情報](#saved-login)の保存先。                                                                       |
-| `NO_COLOR`                      | 任意の値を設定すると、エラーの色表示が無効になります。                                                                                              |
+| 変数                                   | 説明                                                                                                                                                                                |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`                   | `login`、`rpc`、その他の管理コマンドで使用する、自分のインストール環境のアドレス。                                                                                                  |
+| `DELINO_GATEWAY_TOKEN`                 | `rpc`、`actions`、`account`、`mcp` などのコマンドで使用する、個人セッションまたはサービスアカウントのトークン。設定しない場合は、[保存したログイン情報](#saved-login)を使用します。 |
+| `DELINO_GATEWAY_WORKSPACE`             | これらのコマンドで使用するワークスペース ID。                                                                                                                                       |
+| `DELINO_GATEWAY_PASSWORD`              | `bootstrap` と `login` で使用するパスワード。未設定の場合は、パイプでパスワードを渡してください。                                                                                   |
+| `DELINO_GATEWAY_KEY`                   | `setup` で使用する仮想キー。                                                                                                                                                        |
+| `DELINO_GATEWAY_PROVIDER_KEY`          | `account connect` と `account reconnect` で使用するプロバイダーキー。                                                                                                               |
+| `DELINO_GATEWAY_CLOUD_TOKEN`           | `cloud` コマンドと `--cloud` で使用する、アクセストークンまたはサービストークン。                                                                                                   |
+| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | Gateway Cloud の組織 ID。CLI は Gateway Cloud へのリクエストにこの ID を付けて送ります。                                                                                            |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | `cloud login` のログインエンドポイント。                                                                                                                                            |
+| `DELINO_GATEWAY_LOGTO_APP_ID`          | `cloud login` のアプリケーション ID。                                                                                                                                               |
+| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain`（デフォルト）または `file`。[ログイン情報](#saved-login)の保存先。                                                                                                       |
+| `NO_COLOR`                             | 任意の値を設定すると、エラーの色表示が無効になります。                                                                                                                              |
 
 コマンドがターミナルでパスワードの入力を求めることはありません。ログイン情報を保存するのは `--save` を指定した場合のみです。
 

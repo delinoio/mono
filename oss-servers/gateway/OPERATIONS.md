@@ -18,7 +18,7 @@ When upgrading an existing Delino Gateway installation, remove the `DELINO_GATEW
 
 Use a dedicated PostgreSQL database. Give replicas the same database URL, installation key and security settings. Do not generate a new key when you restart. Terminate TLS before remote access. Restrict ingress to trusted clients and restrict outbound traffic to approved provider and integration endpoints. Disable body, credential and query logging at intermediaries.
 
-For a Linux archive, verify its SHA-256 digest against the trusted release manifest, extract the executable and keep the bundled licenses and notices. For a locally built image, select the tag for your architecture. The container runs as UID 65532. Use a database address reachable from inside the container. The example relies on environment variables already injected by a secret manager.
+For a Linux archive, verify its SHA-256 digest against the `SHA256SUMS` file of the release, extract the executable and keep the bundled licenses and notices. For a locally built image, select the tag for your architecture. The container runs as UID 65532. Use a database address reachable from inside the container. The example relies on environment variables already injected by a secret manager.
 
 ```sh
 docker run --rm -p 127.0.0.1:8080:8080 \
@@ -40,7 +40,7 @@ Set `DELINO_GATEWAY_IMAGE` to the verified image reference for this example. For
 | `SECRET_STORES`, `WEBHOOKS`                                         | Optional local JSON arrays. See the integration sections below.                                                                                          |
 | `OPENAI_BILLING`                                                    | Optional JSON array for [daily billing](#daily-billing).                                                                                                 |
 | `MODELS_DEV_URL`                                                    | Source of the daily [model catalog](#model-catalog-values). Default `https://models.dev/api.json`. Set an HTTPS mirror URL, or `off` to send no request. |
-| `STOP_ATTEMPTS`                                                     | Set from 1 to 20 for runtime stop notifications.                                                                                                         |
+| `STOP_ATTEMPTS`                                                     | Attempts for runtime stop notifications, from 1 to 20. Default 1.                                                                                        |
 | `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY`                      | Optional installation policy sync. Configure all three together.                                                                                         |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Optional OTLP HTTP endpoint or trace endpoint. Prefer HTTPS. Without an endpoint the gateway does not export traces.                                     |
 
@@ -371,7 +371,7 @@ The provider runs the model that each line of a batch input file names, so the g
 - Allow the operation on the provider. Declare `streaming`, `tools`, `reasoning`, `structured_outputs` and, for screenshots, `images` in the features of the route when the model supports them.
 - Set `TimeoutSeconds` in the workspace configuration and on the route above the duration of a long answer, for example 1800. Each defaults to 120 seconds, and the shorter one also ends a stream in progress.
 - `GET /v1/models` returns a provider's list, not the aliases of the workspace. Do not enable model discovery in the client.
-- The gateway replaces the body of a provider error. A client therefore cannot repair a request that names a capability that the provider does not support. Select a model that supports the request.
+- The gateway replaces the body of a provider error. A client therefore cannot fix a request that asks for a capability that the provider lacks. Select a model that supports the request.
 
 ### AI agents that operate the gateway
 
@@ -617,7 +617,7 @@ printf '%s\n' '{"Rules":[{"Name":"pool half down","Kind":"pool","Threshold":50},
   delino-gateway rpc monitor.configure --input -
 ```
 
-For `anomaly`, set a multiplier greater than 1, `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). Compare the current UTC hour with populated matching hours in the previous four weeks. Inspect `monitor.get` before replaying held deliveries with `monitor.replay` and `ID`. Verify `X-Delino-Gateway-Signature` against the HMAC-SHA256 of the raw body and deduplicate by `X-Delino-Gateway-Event-ID`. A replay keeps the original ID.
+For `anomaly`, set a multiplier greater than 1, `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). The gateway compares the current UTC hour with the average of the same weekday and hour in the previous four weeks, using only the weeks that have data. Inspect `monitor.get` before replaying held deliveries with `monitor.replay` and `ID`. Verify `X-Delino-Gateway-Signature` against the HMAC-SHA256 of the raw body and deduplicate by `X-Delino-Gateway-Event-ID`. A replay keeps the original ID.
 
 The gateway keeps a held delivery for 30 days from the time it held the delivery. Then it discards the record, and you can no longer replay it. `monitor.get` shows in `Discarded` how many held deliveries of the workspace the gateway discarded. A replay ends the hold. If the delivery is held again, a new 30-day period starts. For a delivery that an earlier version held, the period starts at the first cleanup after the upgrade.
 

@@ -1,0 +1,3 @@
+"review" = "Open Lino within 15 minutes to review and save these items.";
+"failed" = "Lino could not import the shared items. Try fewer or smaller items.";
+"done" = "Done";

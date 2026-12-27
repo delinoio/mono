@@ -11,10 +11,7 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
 
 ## 使用 Web 控制台 {#console}
 
-1. 请登录 [Delino Console](https://console.delino.io)。系统会自动创建您的个人组织。 产品链接会打开您的个人组织。如需团队协作，请先在 Delino Console 中选择团队组织，再从该组织打开产品。
-
-   [Gateway Cloud](https://console.delino.io/products/gateway) → **概览**. Gateway 管理员在 Gateway Cloud 的**访问**中创建第一个团队和工作区。
-
+1. 请登录 [Delino Console](https://console.delino.io)。系统会自动创建您的个人组织。打开 [Gateway Cloud](https://console.delino.io/products/gateway)，您会看到个人组织的**概览**页面。如需团队协作，请先在 Delino Console 中选择团队组织，再在该组织中打开 Gateway Cloud。然后，由 Gateway 管理员在**访问管理**中创建第一个团队和工作区。
 2. 添加提供商、提供商密钥和别名。各页面与您自己的安装实例的控制台相同，但不包含 [Gateway Cloud 不支持的功能](#differences)。
 3. 签发虚拟密钥。**概览** 页面会显示供各 SDK 使用的基础 URL。
 4. 要使用自己的多个订阅，请打开 **账号**。**模型** 会显示等待您决定的大幅价格变更。
@@ -27,7 +24,7 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
 
 ## 准备命令行工具 {#before-you-start}
 
-- [安装归档包或镜像](/zh-Hans/guide/gateway/installation)，`delino-gateway` 版本需为 0.2.0 或更高版本。
+- [安装归档包或镜像](/zh-Hans/guide/gateway/installation)，`delino-gateway` 版本需为 0.7.0 或更高版本。
 - 向授予您访问权限的管理员获取预览版的登录端点和应用 ID。命令行工具没有为这两个值设置默认值。
 - 安装 `jq`。示例使用 Bash。
 
@@ -50,7 +47,7 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
 
 命令会[保存登录信息](/zh-Hans/guide/gateway/cli#saved-login)和您的第一个工作区，供后续 `cloud` 命令使用。命令行工具会自动续期访问令牌。要吊销并删除登录信息，请运行 `delino-gateway cloud logout`。
 
-`--save` 需要高于 0.3.0 的版本。要仅在当前终端中保留令牌，请使用以下命令：
+如果只想在当前终端中保留令牌，请改用以下命令：
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"

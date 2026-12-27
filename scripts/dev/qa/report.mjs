@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-export function summarize(area, run) {
+export function summarize(job, run, live = []) {
   const result = run?.explore;
-  if (!result) return { area, status: "error", steps: 0, findings: [] };
-  const { steps, findings, ended, summary } = result;
+  if (!result) return { ...job, status: "error", steps: 0, findings: live };
+  const { steps, ended, summary } = result;
+  const findings = [
+    ...result.findings,
+    ...live.filter(
+      (item) => !result.findings.some((recorded) => recorded.id === item.id),
+    ),
+  ];
   const issue = findings.some((f) => f.kind === "issue");
   const incomplete =
     !steps.length ||
@@ -24,7 +30,7 @@ export function summarize(area, run) {
       result.attempts.flatMap((attempt) => attempt.artifacts),
     ) ?? [];
   return {
-    area,
+    ...job,
     status,
     ended,
     steps: steps.length,
@@ -34,24 +40,86 @@ export function summarize(area, run) {
         (item) => item.id === finding.artifactId && item.kind === "screenshot",
       );
       return screenshot
-        ? { ...finding, evidence: `./${area}/results/${screenshot.path}` }
+        ? {
+            ...finding,
+            evidence: `./${job.area}/${job.scenario}/results/${screenshot.path}`,
+          }
         : finding;
     }),
   };
 }
 
-export function report(dir, areas) {
-  const runs = areas.map((area) => {
-    let run;
-    try {
-      run = JSON.parse(
-        readFileSync(resolve(dir, area, "report.json"), "utf8"),
-      ).run;
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-    return summarize(area, run);
-  });
+function findingKey(area, finding) {
+  const normalize = (text) => text.trim().replace(/\s+/g, " ").toLowerCase();
+  return JSON.stringify([
+    area,
+    finding.kind,
+    finding.path,
+    normalize(finding.title),
+    normalize(finding.actual),
+  ]);
+}
+
+export function createReport(dir, jobs) {
+  const live = new Map(jobs.map((job) => [job, []]));
+  const seen = new Set();
+  const stream = resolve(dir, "findings.jsonl");
+  writeFileSync(stream, "");
+
+  function record(job, finding) {
+    live.get(job).push(finding);
+    const key = findingKey(job.area, finding);
+    if (seen.has(key)) return;
+    seen.add(key);
+    appendFileSync(stream, JSON.stringify({ ...job, finding }) + "\n");
+    console.log(
+      `${job.area}/${job.scenario}`,
+      finding.kind,
+      finding.severity,
+      finding.title,
+    );
+  }
+
+  function finish() {
+    const unique = new Map();
+    const runs = jobs.map((job) => {
+      let run;
+      try {
+        run = JSON.parse(
+          readFileSync(
+            resolve(dir, job.area, job.scenario, "report.json"),
+            "utf8",
+          ),
+        ).run;
+      } catch (error) {
+        if (error.code !== "ENOENT" && !(error instanceof SyntaxError))
+          throw error;
+      }
+      const summary = summarize(job, run, live.get(job));
+      summary.findings = summary.findings.filter((finding) => {
+        const key = findingKey(job.area, finding);
+        if (!seen.has(key)) record(job, finding);
+        const first = unique.get(key);
+        if (!first) {
+          unique.set(key, finding);
+          return true;
+        }
+        first.severity = Math.max(first.severity, finding.severity);
+        (first.duplicates ??= []).push({
+          scenario: job.scenario,
+          id: finding.id,
+          evidence: finding.evidence,
+        });
+        return false;
+      });
+      return summary;
+    });
+    return writeSummary(dir, runs);
+  }
+  return { record, finish };
+}
+
+function writeSummary(dir, runs) {
   const lines = [
     "# Local Console Bug Bash",
     "",
@@ -59,22 +127,29 @@ export function report(dir, areas) {
     "",
   ];
   for (const run of runs) {
-    lines.push(`## ${run.area} — ${run.status}`, "");
+    const label = `${run.area}/${run.scenario}`;
+    lines.push(`## ${label} — ${run.status}`, "");
     if (!run.ended) {
-      lines.push("No report. Check the runner output.", "");
-      continue;
-    }
-    lines.push(
-      `[${run.steps} steps](./${run.area}/report.json) · ${run.ended}`,
-      "",
-      run.summary ?? "No closing summary.",
-      "",
-    );
+      lines.push("No complete report. Check the runner output.", "");
+    } else
+      lines.push(
+        `[${run.steps} steps](./${label}/report.json) · ${run.ended}`,
+        "",
+        run.summary ?? "No closing summary.",
+        "",
+      );
     for (const f of run.findings) {
       lines.push(
         `### ${f.kind} (${f.severity}/5) — ${f.title}`,
         "",
         ...(f.evidence ? [`[Screenshot](${f.evidence})`, ""] : []),
+        ...(f.duplicates ?? []).flatMap((duplicate) => [
+          `Also reported by ${run.area}/${duplicate.scenario}` +
+            (duplicate.evidence
+              ? ` ([Screenshot](${duplicate.evidence}))`
+              : ""),
+          "",
+        ]),
         ...f.reproduction.map((step, i) => `${i + 1}. ${step}`),
         "",
         `Expected ${f.expected}`,

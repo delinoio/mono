@@ -2,7 +2,7 @@
 
 Un pool réunit derrière un seul alias plusieurs comptes de fournisseur qui vous appartiennent, par exemple deux abonnements. Si un compte atteint une limite, la passerelle continue avec un autre compte du pool.
 
-Les fonctionnalités de cette page nécessitent une version ultérieure à la 0.4.0. Elles fonctionnent dans votre propre installation et dans [Gateway Cloud](/fr/guide/gateway/cloud). Pour Gateway Cloud, ajoutez `--cloud` aux commandes `account` et utilisez `cloud rpc` au lieu de `rpc`.
+Les commandes `account` et la page **Comptes** nécessitent la version 0.6.0 ou une version ultérieure. Les actions relatives aux comptes et aux pools nécessitent la version 0.5.0 ou une version ultérieure. Toutes ces fonctionnalités sont disponibles dans votre propre installation et dans [Gateway Cloud](/fr/guide/gateway/cloud). Pour Gateway Cloud, ajoutez `--cloud` aux commandes `account` et utilisez `cloud rpc` au lieu de `rpc`.
 
 ## Règles applicables à un compte {#rules}
 
@@ -33,9 +33,9 @@ Un pool peut aussi contenir un compte facturé au jeton, par exemple `openai` ou
 
 ## Connecter un compte {#connect}
 
-Pour connecter un compte, vous n’avez besoin que de l’autorisation `manage_keys`. La recherche de l’étape 1, la vérification gratuite, l’état et les autres commandes `account` nécessitent aussi `view`. L’alias nécessite `manage`, et la clé virtuelle nécessite `manage` et `use`. Commencez par [enregistrer une connexion](/fr/guide/gateway/cli#saved-login).
+`account connect` ne nécessite à lui seul que l’autorisation `manage_keys`. La recherche de l’étape 1, la vérification gratuite, l’état et les autres commandes `account` nécessitent aussi `view`. L’alias nécessite `manage`, et la clé virtuelle nécessite `manage` et `use`. Commencez par [enregistrer une connexion](/fr/guide/gateway/cli#saved-login).
 
-1. Recherchez le service et lisez la page indiquée dans `Policy` :
+1. Recherchez le service et lisez la politique du fournisseur à l’adresse indiquée dans `Policy` :
 
    ```bash
    printf '%s\n' '{"Query":"opencode"}' |

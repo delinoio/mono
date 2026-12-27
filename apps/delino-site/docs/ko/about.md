@@ -1,6 +1,6 @@
 ---
 title: 소개
-description: Delino가 개인용 AI 소프트웨어와 사용자 소유의 하드웨어에서 실행할 수 있는 프라이빗 인프라를 만드는 이유를 소개합니다.
+description: Delino가 개인용 AI 소프트웨어와 내 하드웨어에서 실행할 수 있는 프라이빗 인프라를 만드는 이유를 소개합니다.
 sidebar: false
 outline: false
 ---

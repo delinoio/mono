@@ -2,7 +2,7 @@
 
 プールは、2 つのサブスクリプションなど、自分が所有する複数のプロバイダーアカウントを 1 つにまとめます。1 つのエイリアスで、プール内のすべてのアカウントを使用できます。あるアカウントが上限に達すると、ゲートウェイはプール内の別のアカウントで処理を続けます。
 
-このページの機能には 0.4.0 より新しいバージョンが必要です。自分のインストール環境と [Gateway Cloud](/ja/guide/gateway/cloud) の両方で使用できます。Gateway Cloud では、`account` コマンドに `--cloud` を追加し、`rpc` の代わりに `cloud rpc` を使用してください。
+`account` コマンドと**アカウント**ページには、バージョン 0.6.0 以降が必要です。アカウントとプールのアクションには、バージョン 0.5.0 以降が必要です。これらの機能はすべて、自分のインストール環境と [Gateway Cloud](/ja/guide/gateway/cloud) の両方で使用できます。Gateway Cloud では、`account` コマンドに `--cloud` を追加し、`rpc` の代わりに `cloud rpc` を使用してください。
 
 ## アカウントのルール {#rules}
 
@@ -33,9 +33,9 @@ Z.AI の GLM Coding Plan と、Alibaba Cloud の Coding Plan および Token Pla
 
 ## アカウントを接続する {#connect}
 
-アカウントの接続に必要なのは `manage_keys` 権限だけです。手順 1 の検索、無料の確認、ステータスの表示、ほかの `account` コマンドには `view` 権限も必要です。エイリアスには `manage` 権限が、仮想キーには `manage` 権限と `use` 権限が必要です。先に[ログイン情報を保存](/ja/guide/gateway/cli#saved-login)してください。
+`account connect` 自体に必要なのは `manage_keys` 権限だけです。手順 1 の検索、無料の確認、ステータスの表示、ほかの `account` コマンドには `view` 権限も必要です。エイリアスには `manage` 権限が、仮想キーには `manage` 権限と `use` 権限が必要です。先に[ログイン情報を保存](/ja/guide/gateway/cli#saved-login)してください。
 
-1. サービスを探し、`Policy` に示されたページを読みます。
+1. サービスを探し、`Policy` のアドレスにあるプロバイダーのポリシーを読みます。
 
    ```bash
    printf '%s\n' '{"Query":"opencode"}' |

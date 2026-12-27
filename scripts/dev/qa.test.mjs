@@ -1,10 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import {
+  mkdirSync,
+  mkdtempDisposableSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
 import { test } from "node:test";
-import { summarize } from "./qa/report.mjs";
-import { parseBashArgs } from "./qa/run.mjs";
+import { setImmediate } from "node:timers/promises";
+import { createReport, summarize } from "./qa/report.mjs";
+import { parseBashArgs, planScenarios, runScenarios } from "./qa/run.mjs";
 
-test("Bug Bash defaults to Luna with xhigh effort for every area", () => {
+const journey = { area: "console", scenario: "journey" };
+
+test("Bug Bash defaults to seven workers and Luna with high effort", () => {
   assert.deepEqual(parseBashArgs([]), {
     areas: [
       "console",
@@ -16,7 +27,8 @@ test("Bug Bash defaults to Luna with xhigh effort for every area", () => {
       "gateway",
     ],
     model: "gpt-6-luna",
-    reasoningEffort: "xhigh",
+    reasoningEffort: "high",
+    concurrency: 7,
   });
 });
 
@@ -26,9 +38,9 @@ test("Bug Bash overrides model and effort independently for the selected areas",
     ...defaults,
     model: "another-model",
   });
-  assert.deepEqual(parseBashArgs(["--reasoning-effort=high"]), {
+  assert.deepEqual(parseBashArgs(["--reasoning-effort=xhigh"]), {
     ...defaults,
-    reasoningEffort: "high",
+    reasoningEffort: "xhigh",
   });
   assert.deepEqual(
     parseBashArgs([
@@ -37,8 +49,14 @@ test("Bug Bash overrides model and effort independently for the selected areas",
       "--model=another-model",
       "--reasoning-effort",
       "low",
+      "--concurrency=1",
     ]),
-    { areas: ["console"], model: "another-model", reasoningEffort: "low" },
+    {
+      areas: ["console"],
+      model: "another-model",
+      reasoningEffort: "low",
+      concurrency: 1,
+    },
   );
 });
 
@@ -49,8 +67,64 @@ test("Bug Bash rejects empty overrides before launching the stack", () => {
   }
 });
 
+test("Bug Bash rejects invalid worker counts before startup", () => {
+  for (const count of ["", "0", "-1", "1.5", "1e2", "7x", "9007199254740992"])
+    assert.throws(
+      () => parseBashArgs([`--concurrency=${count}`]),
+      /positive integer/,
+    );
+});
+
+test("Workers cover all areas first and run each scenario once within the limit", async () => {
+  const { areas } = parseBashArgs([]);
+  const jobs = planScenarios(areas);
+  assert.deepEqual(
+    jobs.slice(0, areas.length).map((job) => job.area),
+    areas,
+  );
+  assert.equal(jobs.length, 14);
+  assert.deepEqual(planScenarios(["console"]), [
+    journey,
+    { area: "console", scenario: "navigation" },
+  ]);
+  for (const concurrency of [1, 3, 7, 1000000]) {
+    let active = 0;
+    let peak = 0;
+    const started = [];
+    await runScenarios(
+      jobs,
+      concurrency,
+      new AbortController().signal,
+      async (job) => {
+        started.push(job);
+        peak = Math.max(peak, ++active);
+        await setImmediate();
+        active--;
+      },
+    );
+    assert.equal(peak, Math.min(concurrency, jobs.length));
+    assert.deepEqual(started, jobs);
+  }
+});
+
+test("An interrupt stops queued scenarios and waits for active workers", async () => {
+  const stop = new AbortController();
+  const completed = [];
+  await runScenarios(
+    planScenarios(parseBashArgs([]).areas),
+    2,
+    stop.signal,
+    async (job) => {
+      await setImmediate();
+      stop.abort();
+      completed.push(job.area);
+    },
+  );
+  assert.deepEqual(completed, ["console", "accounts"]);
+});
+
 function result(overrides = {}, exitCode = 0) {
-  return summarize("console", {
+  return summarize(journey, {
     exitCode,
     explore: {
       steps: [{ status: "passed" }],
@@ -65,7 +139,7 @@ test("A recorded warning keeps an otherwise successful run green", () => {
   assert.equal(result({ findings: [{ kind: "issue" }] }, 1).status, "issue");
 });
 test("An absent, interrupted or empty exploration never counts as a pass", () => {
-  assert.equal(summarize("console").status, "error");
+  assert.equal(summarize(journey).status, "error");
   assert.equal(result({}, 1).status, "error");
   for (const ended of ["time", "stuck", "skipped", "step-limit", "aborted"])
     assert.equal(result({ ended }).status, "incomplete");
@@ -98,10 +172,102 @@ test("A finding links to its own screenshot even when a later step ran out of ti
       },
     ],
   };
-  const summary = summarize("console", run);
+  const summary = summarize(journey, run);
   assert.equal(summary.status, "incomplete");
   assert.equal(
     summary.findings[0].evidence,
-    "./console/results/case/attempt-1/finding.png",
+    "./console/journey/results/case/attempt-1/finding.png",
+  );
+});
+
+const finding = {
+  id: "first",
+  kind: "issue",
+  severity: 2,
+  path: "/acme/",
+  title: "Wrong catalog",
+  actual: "Personal catalog",
+  expected: "Team catalog",
+  reproduction: ["Switch to Acme"],
+};
+
+function saveRun(dir, job, findings) {
+  const output = resolve(dir, job.area, job.scenario);
+  mkdirSync(output, { recursive: true });
+  const run = {
+    exitCode: findings.some((item) => item.kind === "issue") ? 1 : 0,
+    explore: { steps: [{ status: "passed" }], ended: "finished", findings },
+    results: [
+      {
+        attempts: [
+          {
+            artifacts: [{ kind: "screenshot", id: "proof", path: "proof.png" }],
+          },
+        ],
+      },
+    ],
+  };
+  writeFileSync(resolve(output, "report.json"), JSON.stringify({ run }));
+}
+
+test("Live and final reports deduplicate across scenarios without losing status or evidence", () => {
+  using temp = mkdtempDisposableSync(resolve(tmpdir(), "qa-"));
+  const jobs = planScenarios(["console"]);
+  const report = createReport(temp.path, jobs);
+  const duplicate = {
+    ...finding,
+    id: "second",
+    title: " wrong  CATALOG ",
+    severity: 4,
+    artifactId: "proof",
+  };
+  report.record(jobs[1], duplicate);
+  report.record(jobs[0], finding);
+  const stream = readFileSync(resolve(temp.path, "findings.jsonl"), "utf8");
+  assert.deepEqual(JSON.parse(stream), { ...jobs[1], finding: duplicate });
+  saveRun(temp.path, jobs[0], [finding]);
+  saveRun(temp.path, jobs[1], [duplicate]);
+  assert.equal(report.finish(), 1);
+  const runs = JSON.parse(
+    readFileSync(resolve(temp.path, "summary.json"), "utf8"),
+  );
+  assert.deepEqual(
+    runs.map((run) => run.status),
+    ["issue", "issue"],
+  );
+  assert.equal(runs[1].findings.length, 0);
+  assert.equal(runs[0].findings[0].severity, 4);
+  assert.equal(
+    runs[0].findings[0].duplicates[0].evidence,
+    "./console/navigation/results/proof.png",
+  );
+  const markdown = readFileSync(resolve(temp.path, "summary.md"), "utf8");
+  assert.equal(markdown.match(/### issue/g).length, 1);
+  assert.match(markdown, /console\/navigation\/results\/proof.png/);
+});
+
+test("Interrupted scenarios keep live findings and completed reports backfill distinct observations", () => {
+  using temp = mkdtempDisposableSync(resolve(tmpdir(), "qa-"));
+  const jobs = planScenarios(["console", "accounts"]);
+  const report = createReport(temp.path, jobs);
+  report.record(jobs[0], finding);
+  saveRun(temp.path, jobs[1], [finding]);
+  saveRun(temp.path, jobs[2], [
+    { ...finding, kind: "warning" },
+    { ...finding, path: "/other" },
+    { ...finding, actual: "Empty" },
+  ]);
+  assert.equal(report.finish(), 2);
+  const runs = JSON.parse(
+    readFileSync(resolve(temp.path, "summary.json"), "utf8"),
+  );
+  assert.equal(runs[0].status, "error");
+  assert.deepEqual(runs[0].findings, [finding]);
+  assert.equal(runs.flatMap((run) => run.findings).length, 5);
+  assert.equal(
+    readFileSync(resolve(temp.path, "findings.jsonl"), "utf8")
+      .trim()
+      .split("\n").length,
+    5,
   );
 });

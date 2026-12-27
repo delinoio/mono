@@ -4,7 +4,7 @@ One Delino account identifies you in [Delino Console](https://console.delino.io)
 
 ## Create an account
 
-1. [Delino Console](https://console.delino.io) → **Sign in with Delino**
+1. Open [Delino Console](https://console.delino.io) and select **Sign in with Delino**.
 2. On the sign-in page, create an account. You can use a Google account, or enter a username, a password and an email address.
 3. If you entered an email address, confirm it with the code that you receive.
 
@@ -19,12 +19,13 @@ Use one of these methods:
 - Your username or email address, with your password.
 - Your email address, with a code that the sign-in page sends you.
 - Google.
+- A passkey that you added to your account.
 
 The sign-in page can also ask you to set up a second factor: an authenticator app, a passkey or backup codes.
 
 Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically.
 
-If you forgot your password, sign in with your email address and a code. You cannot reset a password on the sign-in page.
+If you forgot your password, sign in with your email address and a code. You cannot reset a password on the sign-in page. After you sign in, you can set a new password on the **Security** page of [Delino Accounts](https://accounts.delino.io).
 
 ## Sign out
 
@@ -36,20 +37,45 @@ Each console has a **Language** menu at the top of the page, before and after yo
 
 - At first, a console uses your browser's language if it is available, and English otherwise.
 - The browser stores your selection separately for each console. The selection does not carry over to another browser or device.
+- In Delino Accounts, you can also save a language with your account on the **Preferences** page.
 - The Polar checkout opens in the language that you use in Delino Accounts. Polar has no Simplified Chinese version, so with that language the checkout is in English.
 - Emails about invitations and billing are always in English. Some error messages from the server are also in English.
 
 Amounts and dates follow the selected language. Enter credit amounts in multiples of 10, for example `25000` or `25,000`.
 
-## Profile and account deletion
+## Manage your account {#manage-account}
 
-This version has no page for changing the name, email address, password or sign-in methods of your account. The home page of Delino Accounts shows **Account** with the label **Coming soon**. There is also no page for deleting a Delino account.
+Select **Manage account** on the home page of [Delino Accounts](https://accounts.delino.io). The **Account** group in the sidebar has these pages:
 
-You can do the following yourself:
+| Page                   | What you can do                                                                                     |
+| ---------------------- | --------------------------------------------------------------------------------------------------- |
+| **Profile**            | Change your display name, username and photo. Select **Change email** to change your email address. |
+| **Security**           | Manage passkeys, your password, an authenticator app and recovery codes.                            |
+| **Sessions**           | Sign out other devices and revoke the access of authorized applications.                            |
+| **Connected accounts** | Connect or disconnect the providers that you can sign in with.                                      |
+| **Preferences**        | Set your language, time zone, color theme and email notifications.                                  |
+| **Danger zone**        | Export your account data or delete your account.                                                    |
+
+Some of these tasks open the Delino sign-in settings, which can ask you to verify your identity again.
+
+## Export your data or delete your account {#delete-account}
+
+To export your data, open **Danger zone** and select **Request data export**. Delino emails your profile, preferences and billing account memberships as JSON to your primary email address. You can request up to three exports in 24 hours.
+
+Before you delete your account, do these tasks:
+
+- Transfer or delete each billing account that you own. See [Members and roles](/guide/accounts-billing/members#transfer).
+- Transfer or delete each team organization that you own, in [Delino Console](https://console.delino.io) under **Settings** → **Members**.
+
+Then, in **Danger zone**, select **Delete account**, type `DELETE` and confirm.
+
+**Warning:** Deletion cannot be undone. It removes your profile, preferences, passkeys, sessions and personal organization, and ends your membership in teams and shared billing accounts.
+
+## Leave a billing account or manage a team
 
 - **Leave a billing account:** See [Members and roles](/guide/accounts-billing/members#leave).
 - **Delete a billing account:** See [Members and roles](/guide/accounts-billing/members#delete).
-- Manage team members in [Delino Console](https://console.delino.io) under **Settings** → **Members**. Only the owner can appoint admins or transfer ownership. An admin can remove ordinary members.
+- **Manage team members:** In [Delino Console](https://console.delino.io), open **Settings** → **Members**. Only the owner can appoint admins or transfer ownership. An admin can remove ordinary members.
 
 ## Data in Delino Accounts
 

@@ -1,6 +1,6 @@
 # Command reference
 
-`delino-gateway` is the server and the management tool in one executable. `init` and the `ExpiresAt` field of `service.create` were added in version 0.3.0. These features require version 0.4.0 or later: `setup`, `whoami`, `logout`, the options `--save` and `--token`, the price review actions, and the fields `CachedUSD`, `CacheWriteUSD`, `Tiers` and `Clear`. These features require a version later than 0.4.0: `account`, `mcp`, `skill`, `actions`, and the account and pool actions.
+`delino-gateway` is the server and the management tool in one executable. `init` and the `ExpiresAt` field of `service.create` were added in version 0.3.0. These features require version 0.4.0 or later: `setup`, `whoami`, `logout`, the options `--save` and `--token`, the price review actions, and the fields `CachedUSD`, `CacheWriteUSD`, `Tiers` and `Clear`. `actions` and the account and pool actions require version 0.5.0 or later. `account`, `mcp` and `skill` require version 0.6.0 or later. `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` requires version 0.7.0 or later.
 
 ## Commands
 
@@ -60,19 +60,20 @@ The address must use HTTPS. HTTP works only with a loopback IP address, such as 
 
 ## Environment variables
 
-| Variable                        | Meaning                                                                                                                  |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `DELINO_GATEWAY_URL`            | Address of the gateway for `login` and `rpc`.                                                                            |
-| `DELINO_GATEWAY_TOKEN`          | Personal session or service account token for `rpc` and `actions`. Without it, they use the [saved login](#saved-login). |
-| `DELINO_GATEWAY_WORKSPACE`      | Workspace ID for `rpc`.                                                                                                  |
-| `DELINO_GATEWAY_PASSWORD`       | Password for `bootstrap` and `login`. If it is not set, pipe the password.                                               |
-| `DELINO_GATEWAY_KEY`            | Virtual key for `setup`.                                                                                                 |
-| `DELINO_GATEWAY_PROVIDER_KEY`   | Provider key for `account connect` and `account reconnect`.                                                              |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | Access token for the `cloud` commands.                                                                                   |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Sign-in endpoint for `cloud login`.                                                                                      |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | Application ID for `cloud login`.                                                                                        |
-| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (default) or `file`. Where a [saved login](#saved-login) is stored.                                           |
-| `NO_COLOR`                      | Any value turns off color in errors.                                                                                     |
+| Variable                               | Meaning                                                                                                                                                     |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`                   | Address of your installation for `login`, `rpc` and the other management commands.                                                                          |
+| `DELINO_GATEWAY_TOKEN`                 | Personal session or service account token for commands such as `rpc`, `actions`, `account` and `mcp`. Without it, they use the [saved login](#saved-login). |
+| `DELINO_GATEWAY_WORKSPACE`             | Workspace ID for these commands.                                                                                                                            |
+| `DELINO_GATEWAY_PASSWORD`              | Password for `bootstrap` and `login`. If it is not set, pipe the password.                                                                                  |
+| `DELINO_GATEWAY_KEY`                   | Virtual key for `setup`.                                                                                                                                    |
+| `DELINO_GATEWAY_PROVIDER_KEY`          | Provider key for `account connect` and `account reconnect`.                                                                                                 |
+| `DELINO_GATEWAY_CLOUD_TOKEN`           | Access token or service token for the `cloud` commands and for `--cloud`.                                                                                   |
+| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | ID of your organization in Gateway Cloud. The CLI sends it with requests to Gateway Cloud.                                                                  |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | Sign-in endpoint for `cloud login`.                                                                                                                         |
+| `DELINO_GATEWAY_LOGTO_APP_ID`          | Application ID for `cloud login`.                                                                                                                           |
+| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain` (default) or `file`. Where a [saved login](#saved-login) is stored.                                                                              |
+| `NO_COLOR`                             | Any value turns off color in errors.                                                                                                                        |
 
 The command never asks for a password in the terminal. It stores a login only with `--save`.
 

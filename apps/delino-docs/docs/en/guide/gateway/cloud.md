@@ -11,10 +11,7 @@ You need a [Delino account](/guide/accounts-billing/account).
 
 ## Use the web console {#console}
 
-1. Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically. Product links open your personal organization. To work with a team, select its organization in Delino Console first, then open the product there.
-
-   [Gateway Cloud](https://console.delino.io/products/gateway) → **Overview**. In Gateway Cloud, a Gateway admin creates the first team and workspace under **Access**.
-
+1. Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically. Open [Gateway Cloud](https://console.delino.io/products/gateway), which starts on **Overview** in your personal organization. To work with a team, select its organization in Delino Console first, and open Gateway Cloud there. A Gateway admin then creates the first team and workspace under **Access**.
 2. Add a provider, a provider key and an alias. The pages are the same as in your own installation's console, except for the features that [Gateway Cloud does not have](#differences).
 3. Issue a virtual key. **Overview** shows the base URL for the SDKs.
 4. To use several of your own subscriptions, open **Accounts**. **Models** shows large price changes that are waiting for your decision.
@@ -27,7 +24,7 @@ The next sections describe the same tasks with the command-line tool.
 
 ## Prepare the command {#before-you-start}
 
-- [Install the archive or the image](/guide/gateway/installation) of `delino-gateway` version 0.2.0 or later.
+- [Install the archive or the image](/guide/gateway/installation) of `delino-gateway` version 0.7.0 or later.
 - Get the sign-in endpoint and the application ID for the preview from the administrator who gave you access. The command has no default for these values.
 - Install `jq`. The examples are for Bash.
 
@@ -50,7 +47,7 @@ The next sections describe the same tasks with the command-line tool.
 
 The command [saves the login](/guide/gateway/cli#saved-login) and your first workspace for later `cloud` commands. It renews the access token automatically. To revoke and delete the login, run `delino-gateway cloud logout`.
 
-`--save` requires a version later than 0.3.0. To keep the token only in the current terminal, use this command:
+To keep the token only in the current terminal instead, use this command:
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"

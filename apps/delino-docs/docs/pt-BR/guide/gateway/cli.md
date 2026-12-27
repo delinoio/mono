@@ -1,6 +1,6 @@
 # Referência de comandos
 
-O `delino-gateway` reúne o servidor e a ferramenta de gerenciamento em um único executável. O comando `init` e o campo `ExpiresAt` de `service.create` foram adicionados na versão 0.3.0. Estes recursos exigem a versão 0.4.0 ou posterior: `setup`, `whoami`, `logout`, as opções `--save` e `--token`, as ações para análises de preços e os campos `CachedUSD`, `CacheWriteUSD`, `Tiers` e `Clear`. Estes recursos exigem uma versão posterior à 0.4.0: `account`, `mcp`, `skill`, `actions` e as ações para contas e pools.
+O `delino-gateway` reúne o servidor e a ferramenta de gerenciamento em um único executável. O comando `init` e o campo `ExpiresAt` de `service.create` foram adicionados na versão 0.3.0. Estes recursos exigem a versão 0.4.0 ou posterior: `setup`, `whoami`, `logout`, as opções `--save` e `--token`, as ações para análises de preços e os campos `CachedUSD`, `CacheWriteUSD`, `Tiers` e `Clear`. `actions` e as ações para contas e pools exigem a versão 0.5.0 ou posterior. `account`, `mcp` e `skill` exigem a versão 0.6.0 ou posterior. `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` exige a versão 0.7.0 ou posterior.
 
 ## Comandos
 
@@ -60,19 +60,20 @@ O endereço deve usar HTTPS. HTTP funciona apenas com um endereço IP de loopbac
 
 ## Variáveis de ambiente
 
-| Variável                        | Significado                                                                                                                             |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`            | Endereço do gateway para `login` e `rpc`.                                                                                               |
-| `DELINO_GATEWAY_TOKEN`          | Token de uma sessão pessoal ou de uma conta de serviço para `rpc` e `actions`. Sem ele, os comandos usam o [login salvo](#saved-login). |
-| `DELINO_GATEWAY_WORKSPACE`      | ID do espaço de trabalho para `rpc`.                                                                                                    |
-| `DELINO_GATEWAY_PASSWORD`       | Senha para `bootstrap` e `login`. Se a variável não estiver definida, envie a senha por um pipe.                                        |
-| `DELINO_GATEWAY_KEY`            | Chave virtual para `setup`.                                                                                                             |
-| `DELINO_GATEWAY_PROVIDER_KEY`   | Chave do provedor para `account connect` e `account reconnect`.                                                                         |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | Token de acesso para os comandos `cloud`.                                                                                               |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Endpoint de login para `cloud login`.                                                                                                   |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | ID do aplicativo para `cloud login`.                                                                                                    |
-| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (padrão) ou `file`. Local de armazenamento de um [login salvo](#saved-login).                                                |
-| `NO_COLOR`                      | Qualquer valor desativa as cores nas mensagens de erro.                                                                                 |
+| Variável                               | Significado                                                                                                                                                             |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`                   | Endereço da sua instalação para `login`, `rpc` e os outros comandos de gerenciamento.                                                                                   |
+| `DELINO_GATEWAY_TOKEN`                 | Token de uma sessão pessoal ou de uma conta de serviço para comandos como `rpc`, `actions`, `account` e `mcp`. Sem ele, os comandos usam o [login salvo](#saved-login). |
+| `DELINO_GATEWAY_WORKSPACE`             | ID do espaço de trabalho para esses comandos.                                                                                                                           |
+| `DELINO_GATEWAY_PASSWORD`              | Senha para `bootstrap` e `login`. Se a variável não estiver definida, envie a senha por um pipe.                                                                        |
+| `DELINO_GATEWAY_KEY`                   | Chave virtual para `setup`.                                                                                                                                             |
+| `DELINO_GATEWAY_PROVIDER_KEY`          | Chave do provedor para `account connect` e `account reconnect`.                                                                                                         |
+| `DELINO_GATEWAY_CLOUD_TOKEN`           | Token de acesso ou token de serviço para os comandos `cloud` e para `--cloud`.                                                                                          |
+| `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` | ID da sua organização no Gateway Cloud. A CLI o envia com as solicitações ao Gateway Cloud.                                                                             |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT`        | Endpoint de login para `cloud login`.                                                                                                                                   |
+| `DELINO_GATEWAY_LOGTO_APP_ID`          | ID do aplicativo para `cloud login`.                                                                                                                                    |
+| `DELINO_GATEWAY_LOGIN_STORE`           | `keychain` (padrão) ou `file`. Local de armazenamento de um [login salvo](#saved-login).                                                                                |
+| `NO_COLOR`                             | Qualquer valor desativa as cores nas mensagens de erro.                                                                                                                 |
 
 O comando nunca solicita uma senha no terminal. Ele só armazena o login com `--save`.
 

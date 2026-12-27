@@ -15,7 +15,7 @@ outline: false
 
 ### Delino Gateway
 
-애플리케이션에서 하나의 엔드포인트로 여러 모델 제공업체에 연결하세요. 애플리케이션을 수정하지 않고도 모델 별칭, 워크스페이스 키, 자격 증명 교체, 예산을 관리하고 요청 내역을 확인할 수 있습니다. Apache 2.0 라이선스가 적용되는 자체 호스팅 개발 프리뷰와 호스팅 프리뷰(Gateway Cloud)로 제공됩니다.
+애플리케이션에서 하나의 엔드포인트로 여러 모델 제공업체에 연결하세요. 애플리케이션을 수정하지 않고도 모델 별칭, 워크스페이스 키, 자격 증명 교체, 예산을 관리하고 요청 내역을 확인할 수 있습니다. Apache 2.0 라이선스가 적용되는 자체 호스팅 개발 프리뷰와 호스팅형 프리뷰(Gateway Cloud)로 제공됩니다.
 
 [Delino Gateway 가이드 읽기](https://docs.delino.io/guide/gateway) · [Gateway Cloud 열기](https://console.delino.io/products/gateway)
 

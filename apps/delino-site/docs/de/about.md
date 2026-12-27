@@ -23,7 +23,7 @@ Mit der [Delino Console](https://console.delino.io) können Sie innerhalb einer 
 
 ## Open Source und öffentlich einsehbarer Quellcode
 
-Delino stellt sein Monorepo unter [github.com/delinoio/mono](https://github.com/delinoio/mono) öffentlich zur Verfügung. Clientanwendungen, die Delino CLI, SDKs, BYOA, Webkonsolen und das selbst gehostete Delino Gateway stehen unter der **Apache License 2.0**. Die gehosteten Dienste, der OwnSand-Geräteagent und sein Hilfsprogramm für das Gastsystem stehen unter der **Functional Source License (`FSL-1.1-ALv2`)**. Zwei Jahre nach der jeweiligen Veröffentlichung wechselt die Lizenz zu Apache 2.0.
+Delino veröffentlicht sein Monorepo unter [github.com/delinoio/mono](https://github.com/delinoio/mono). Clientanwendungen, die Delino CLI, SDKs, BYOA, Webkonsolen und das selbst gehostete Delino Gateway stehen unter der **Apache License 2.0**. Die gehosteten Dienste, der OwnSand-Geräteagent und sein Hilfsprogramm für das Gastsystem stehen unter der **Functional Source License (`FSL-1.1-ALv2`)**. Zwei Jahre nach der jeweiligen Veröffentlichung wechselt die Lizenz zu Apache 2.0.
 
 ## Links
 

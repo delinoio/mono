@@ -2,7 +2,7 @@
 
 A pool combines several provider accounts that belong to you, such as two subscriptions, behind one alias. If one account reaches a limit, the gateway continues with another account in the pool.
 
-The features on this page require a version later than 0.4.0. They work in your own installation and in [Gateway Cloud](/guide/gateway/cloud). For Gateway Cloud, add `--cloud` to the `account` commands, and use `cloud rpc` instead of `rpc`.
+The `account` commands and the **Accounts** page require version 0.6.0 or later. The account and pool actions require version 0.5.0 or later. All of these features work in your own installation and in [Gateway Cloud](/guide/gateway/cloud). For Gateway Cloud, add `--cloud` to the `account` commands, and use `cloud rpc` instead of `rpc`.
 
 ## Rules for an account {#rules}
 
@@ -33,9 +33,9 @@ A pool can also contain an account that is billed per token, such as `openai` or
 
 ## Connect an account {#connect}
 
-To connect an account, you need only the `manage_keys` permission. The search in step 1, the free check, the status and the other `account` commands also need `view`. The alias needs `manage`, and the virtual key needs `manage` and `use`. [Save a login](/guide/gateway/cli#saved-login) first.
+`account connect` itself needs only the `manage_keys` permission. The search in step 1, the free check, the status and the other `account` commands also need `view`. The alias needs `manage`, and the virtual key needs `manage` and `use`. [Save a login](/guide/gateway/cli#saved-login) first.
 
-1. Find the service, and read the page in `Policy`:
+1. Find the service, and read the provider's policy at the address in `Policy`:
 
    ```bash
    printf '%s\n' '{"Query":"opencode"}' |

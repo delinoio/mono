@@ -120,6 +120,8 @@ struct Token {
 
 struct Session {
     id: Uuid,
+    #[cfg(target_os = "ios")]
+    owner: Option<String>,
     refresh: Secret,
     tokens: HashMap<&'static str, (Instant, Secret)>,
 }
@@ -288,6 +290,8 @@ impl Auth {
             *attempt = None;
             *self.session.lock().await = Some(Session {
                 id,
+                #[cfg(target_os = "ios")]
+                owner: None,
                 refresh,
                 tokens: HashMap::new(),
             });
@@ -415,11 +419,34 @@ pub async fn lino_rpc(
         .map_err(rpc_error)?;
     let value: Value = serde_json::from_slice(&body).map_err(|_| rpc_error(UNAVAILABLE))?;
     if status.is_success() {
+        #[cfg(target_os = "ios")]
+        if procedure == "/delino.lino.v1.LinoService/GetHome" {
+            let mut current = auth.session.lock().await;
+            let session = current
+                .as_mut()
+                .filter(|session| session.id == session_id)
+                .ok_or_else(|| rpc_error(EXPIRED))?;
+            session.owner = value["userId"].as_str().map(String::from);
+        }
         Ok(value)
     } else if value["code"].is_string() {
         Err(value)
     } else {
         Err(rpc_error(UNAVAILABLE))
+    }
+}
+
+#[cfg(target_os = "ios")]
+impl Auth {
+    pub async fn share_owner(&self, id: Uuid) -> std::result::Result<String, Value> {
+        self.session
+            .lock()
+            .await
+            .as_ref()
+            .filter(|session| session.id == id)
+            .and_then(|session| session.owner.clone())
+            .filter(|owner| !owner.is_empty())
+            .ok_or_else(|| rpc_error(EXPIRED))
     }
 }
 

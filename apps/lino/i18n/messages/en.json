@@ -40,6 +40,8 @@
   "chat.prompt": "Ask Lino or save a memory",
   "chat.send": "Send",
   "chat.save": "Save only",
+  "share.review": "Save shared items to {account}?",
+  "share.discard": "Discard these shared items from this iPhone?",
   "chat.saved": "Saved to memories. No task started.",
   "chat.attach": "Attach files",
   "chat.remove": "Remove attachment",

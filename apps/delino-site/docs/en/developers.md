@@ -57,7 +57,7 @@ Sign in once with `delino login`. Use `delino ownsand` to manage devices and san
 
 ### BYOA by Delino
 
-Embed coding agents — including OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI, and OpenCode — into Tauri desktop applications. Each user runs the agent with their own login and plan through the `byoa` command, Tauri plugin, and React components.
+Embed coding agents such as OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI, and OpenCode into Tauri desktop applications. Each user runs the agent with their own login and plan through the `byoa` command, Tauri plugin, and React components.
 
 [Read the BYOA guide](https://docs.delino.io/guide/byoa)
 

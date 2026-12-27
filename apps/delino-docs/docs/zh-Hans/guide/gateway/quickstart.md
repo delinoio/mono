@@ -150,7 +150,7 @@ printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v2","
 
 ## 清理
 
-1. 要在过期前结束会话，请在第二个终端中吊销会话。在控制台中，选择**退出登录**。会话将在 12 小时后过期。
+1. 会话将在 12 小时后过期。如需提前结束会话，请在控制台中选择**退出登录**。对于第二个终端中的会话，请使用 `delino-gateway rpc session.list` 和 `session.revoke`。
 2. 清除终端中的凭据：
 
    ```bash

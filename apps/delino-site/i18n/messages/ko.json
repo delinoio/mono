@@ -76,7 +76,7 @@
   "lino.preview.evidence1": "저녁 약속.txt",
   "lino.preview.evidence2": "항공편 세부 정보.pdf",
   "developers.stack.eyebrow": "개발자 인프라",
-  "developers.stack.heading": "기술 스택 구성 요소 간의 연동 방식",
+  "developers.stack.heading": "스택 구성 요소의 연동 방식",
   "developers.stack.hardware": "사용자 하드웨어",
   "developers.stack.hardwareSub": "Linux · macOS · Windows",
   "developers.stack.ownsandSub": "가상 머신 샌드박스",

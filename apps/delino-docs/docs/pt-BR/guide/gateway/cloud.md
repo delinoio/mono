@@ -11,10 +11,7 @@ Você precisa de uma [conta Delino](/pt-BR/guide/accounts-billing/account).
 
 ## Usar o console web {#console}
 
-1. Entre no [Delino Console](https://console.delino.io). Sua organização pessoal é criada automaticamente. Os links de produtos abrem sua organização pessoal. Para trabalhar em equipe, selecione a organização da equipe no Delino Console e abra o produto nela.
-
-   [Gateway Cloud](https://console.delino.io/products/gateway) → **Visão geral**. No Gateway Cloud, um administrador do Gateway cria a primeira equipe e o primeiro espaço de trabalho em **Acesso**.
-
+1. Entre no [Delino Console](https://console.delino.io). Sua organização pessoal é criada automaticamente. Abra o [Gateway Cloud](https://console.delino.io/products/gateway), que mostra a **Visão geral** da sua organização pessoal. Para trabalhar em equipe, selecione primeiro a organização da equipe no Delino Console e abra o Gateway Cloud nela. Em seguida, um administrador do Gateway cria a primeira equipe e o primeiro espaço de trabalho em **Acesso**.
 2. Adicione um provedor, uma chave de provedor e um alias. As páginas são as mesmas do console da sua própria instalação, exceto pelos recursos que [não estão disponíveis no Gateway Cloud](#differences).
 3. Emita uma chave virtual. A página **Visão geral** mostra a URL base para os SDKs.
 4. Para usar várias das suas próprias assinaturas, abra **Contas**. **Modelos** mostra as grandes alterações de preço que aguardam sua decisão.
@@ -27,7 +24,7 @@ As próximas seções descrevem como realizar as mesmas tarefas pela linha de co
 
 ## Preparar a linha de comando {#before-you-start}
 
-- [Instale o pacote ou a imagem](/pt-BR/guide/gateway/installation) do `delino-gateway` na versão 0.2.0 ou posterior.
+- [Instale o pacote ou a imagem](/pt-BR/guide/gateway/installation) do `delino-gateway` na versão 0.7.0 ou posterior.
 - Solicite ao administrador que concedeu seu acesso o endpoint de login e o ID do aplicativo para a prévia. O comando não tem valores padrão para esses parâmetros.
 - Instale o `jq`. Os exemplos são para Bash.
 
@@ -50,7 +47,7 @@ As próximas seções descrevem como realizar as mesmas tarefas pela linha de co
 
 O comando [salva o login](/pt-BR/guide/gateway/cli#saved-login) e seu primeiro espaço de trabalho para os próximos comandos `cloud`. Ele renova o token de acesso automaticamente. Para revogar e excluir o login, execute `delino-gateway cloud logout`.
 
-A opção `--save` exige uma versão posterior à 0.3.0. Para manter o token apenas no terminal atual, use este comando:
+Para manter o token apenas no terminal atual, use este comando:
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"

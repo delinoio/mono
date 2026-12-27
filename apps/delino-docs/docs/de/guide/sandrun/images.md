@@ -74,7 +74,7 @@ Sie benötigen die [Delino CLI](/de/guide/ownsand/cli) oder die OwnSand-Konsole 
 
 7. Erstellen oder bearbeiten Sie in der SandRun-Konsole ein Runner-Profil. Wählen Sie unter **Quelle** die Option **OwnSand-Vorlage** aus und geben Sie die **Vorlagen-ID** ein.
 
-Wenn die Verknüpfung aktiv ist, prüft SandRun die Vorlage beim Speichern des Profils. SandRun lehnt eine Vorlage ab, die nicht existiert oder ein anderes Gastsystem hat.
+SandRun prüft die Vorlage beim Speichern des Profils. SandRun lehnt eine Vorlage ab, die nicht existiert oder ein anderes Gastsystem hat.
 
 **Warnung:** Der gesamte Inhalt der Vorlage steht jedem Job und jeder Sitzung zur Verfügung, die diese Vorlage verwenden. Speichern Sie darin keine langlebigen Zugangsdaten. Wenn ein Tool Zugangsdaten benötigt, verwenden Sie solche mit möglichst wenigen Zugriffsrechten.
 

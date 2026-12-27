@@ -150,7 +150,7 @@ The response now contains `"model":"demo-v2"`.
 
 ## Clean up
 
-1. To end your sessions before they expire, revoke them in the second terminal. In the console, select **Sign out**. A session expires after 12 hours.
+1. A session expires after 12 hours. To end your sessions earlier, select **Sign out** in the console. For the session in the second terminal, use `delino-gateway rpc session.list` and `session.revoke`.
 2. Clear the credentials from the terminal:
 
    ```bash

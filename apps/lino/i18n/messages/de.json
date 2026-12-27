@@ -171,5 +171,7 @@
   "memory.attachment": "Dateiinhalt",
   "task.running": "Wird gerade ausgeführt",
   "settings.utc": "Die Tageszähler werden um Mitternacht (UTC) zurückgesetzt.",
-  "setup.console": "Delino Console öffnen"
+  "setup.console": "Delino Console öffnen",
+  "share.review": "Geteilte Elemente in {account} speichern?",
+  "share.discard": "Diese geteilten Elemente auf diesem iPhone verwerfen?"
 }

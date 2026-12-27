@@ -23,7 +23,7 @@ Delino は、ユーザーが主導権を保ちながら、便利に使える AI 
 
 ## オープンソースとソースアベイラブルのコード
 
-Delino は、モノレポを [github.com/delinoio/mono](https://github.com/delinoio/mono) で一般公開しています。クライアントアプリケーション、Delino CLI、SDK、BYOA、ウェブコンソール、セルフホスト版の Delino Gateway には、**Apache License 2.0** を採用しています。ホステッドサービス、OwnSand のデバイスエージェント、およびそのゲストヘルパーには、**Functional Source License（`FSL-1.1-ALv2`）** を採用しており、各リリースの 2 年後に Apache 2.0 に移行します。
+Delino は、モノレポを [github.com/delinoio/mono](https://github.com/delinoio/mono) で公開しています。クライアントアプリケーション、Delino CLI、SDK、BYOA、ウェブコンソール、セルフホスト版の Delino Gateway には、**Apache License 2.0** を採用しています。ホステッドサービス、OwnSand のデバイスエージェント、およびそのゲストヘルパーには、**Functional Source License（`FSL-1.1-ALv2`）** を採用しており、各リリースの 2 年後に Apache 2.0 に移行します。
 
 ## リンク
 

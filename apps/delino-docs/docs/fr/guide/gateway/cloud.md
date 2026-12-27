@@ -11,10 +11,7 @@ Vous avez besoin d’un [compte Delino](/fr/guide/accounts-billing/account).
 
 ## Utiliser la console web {#console}
 
-1. Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement. Les liens des produits ouvrent votre organisation personnelle. Pour travailler en équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez le produit depuis cette organisation.
-
-   [Gateway Cloud](https://console.delino.io/products/gateway) → **Vue d’ensemble**. Dans Gateway Cloud, un administrateur Gateway crée la première équipe et le premier espace de travail sous **Accès**.
-
+1. Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement. Ouvrez [Gateway Cloud](https://console.delino.io/products/gateway), qui affiche la **Vue d’ensemble** de votre organisation personnelle. Pour travailler en équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez Gateway Cloud depuis cette organisation. Un administrateur Gateway crée ensuite la première équipe et le premier espace de travail sous **Accès**.
 2. Ajoutez un fournisseur, une clé de fournisseur et un alias. Les pages sont les mêmes que dans la console de votre propre installation, à l’exception des [fonctionnalités indisponibles dans Gateway Cloud](#differences).
 3. Créez une clé virtuelle. La page **Vue d’ensemble** affiche l’URL de base à utiliser avec les SDK.
 4. Pour utiliser plusieurs de vos propres abonnements, ouvrez **Comptes**. **Modèles** affiche les changements de tarif importants qui attendent votre décision.
@@ -27,7 +24,7 @@ Les sections suivantes décrivent les mêmes tâches en ligne de commande.
 
 ## Préparer la ligne de commande {#before-you-start}
 
-- [Installez l’archive ou l’image](/fr/guide/gateway/installation) de `delino-gateway` en version 0.2.0 ou ultérieure.
+- [Installez l’archive ou l’image](/fr/guide/gateway/installation) de `delino-gateway` en version 0.7.0 ou ultérieure.
 - Demandez à l’administrateur qui vous a donné accès à la préversion le point de terminaison de connexion et l’ID d’application. La commande ne définit aucune valeur par défaut pour ces paramètres.
 - Installez `jq`. Les exemples sont écrits pour Bash.
 
@@ -50,7 +47,7 @@ Les sections suivantes décrivent les mêmes tâches en ligne de commande.
 
 La commande [enregistre vos informations de connexion](/fr/guide/gateway/cli#saved-login) ainsi que votre premier espace de travail pour les prochaines commandes `cloud`. Elle renouvelle automatiquement le jeton d’accès. Pour révoquer et supprimer les informations de connexion, exécutez `delino-gateway cloud logout`.
 
-L’option `--save` nécessite une version postérieure à la 0.3.0. Pour conserver le jeton uniquement dans le terminal actuel, utilisez cette commande :
+Pour conserver plutôt le jeton uniquement dans le terminal actuel, utilisez cette commande :
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"

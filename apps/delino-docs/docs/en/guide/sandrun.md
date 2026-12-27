@@ -13,7 +13,7 @@ SandRun is for teams that already own a few machines and want every machine to t
 
 ## Concepts
 
-- SandRun uses the OwnSand devices in the same organization. You do not need to share an OwnSand API key with SandRun.
+- An **organization** holds the members, the settings and the queue. SandRun uses the OwnSand devices in the same organization, so you do not need to share an OwnSand API key with it.
 - A **runner profile** describes one kind of runner: the type of work, the guest operating system, the image, the resources, the time limits and the priority.
 - A **request** is one unit of work: one job or one dev session. It waits in the queue until a device has capacity.
 - A **runner** is one OwnSand sandbox that SandRun creates from a runner profile. It serves at most one request and is never used again.
@@ -36,7 +36,7 @@ All work follows the same path:
 
 ## Current limits
 
-- Runners cannot use Windows. The console shows Windows as a guest system, but you cannot save such a profile.
+- Runners cannot use Windows yet. OwnSand Windows guests have no outbound networking, which SandRun requires, so runner profiles offer only Linux and macOS.
 - GitHub Actions jobs need a GitHub organization on github.com. SandRun does not support repositories of personal accounts or GitHub Enterprise Server.
 - The CLI uses a personal API key, which works only for dev sessions. Use the console for everything else. See [CLI reference](/guide/sandrun/cli).
 - Dev sessions have no interactive terminal and no standard input. You cannot forward a port.

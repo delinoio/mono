@@ -48,7 +48,7 @@ Open **Health**. The **Service health** tab shows one row for each provider and 
 
 Only server errors, broken connections and timeouts count as failures here. A refused request or a problem with the provider key does not.
 
-This page describes real requests. The decision to stop using a route follows different rules. See [Health and recovery](/guide/gateway/routing#health). **Providers** shows this state.
+The **Health** page reports the results of real requests. The gateway follows different rules when it decides to stop using a route. See [Health and recovery](/guide/gateway/routing#health). **Providers** shows that state.
 
 ## Send alerts to a webhook {#alerts}
 

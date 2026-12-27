@@ -36,19 +36,20 @@ The commands, output and files of dev sessions go through the SandRun service to
 
 A dev session gets no credential from SandRun. It contains only what you copy or pass to it.
 
+SandRun uses the OwnSand devices in the same organization, so you do not need to share an OwnSand API key with it.
+
 ## Who can see what
 
 - All members of the SandRun organization can see the requests, the repository and job names, the labels of dev sessions and the audit events.
 - Only the owner of a dev session can run commands and read files in it. This rule also applies to admins.
-- Members and API keys of the **OwnSand** organization can run commands in every sandbox. A person with administrator access to a device can read the sandboxes on it. Give this access only to people you trust with all work.
+- Members and API keys of the organization cannot run commands in runner sandboxes through OwnSand. A person with administrator access to a device can read the sandboxes on it. Give this access only to people you trust with all work.
 
 ## Recommendations
 
-1. SandRun uses the OwnSand devices in the same organization. You do not need to share an OwnSand API key with SandRun.
-2. Do not save credentials in templates. All work that uses the template can read them.
-3. Use short expiry times for personal API keys, and one key for each program.
-4. Do not run jobs for public repositories unless you accept that a fork can run code on your devices. See [GitHub Actions](/guide/sandrun/github-actions).
-5. Read the [audit events](/guide/sandrun/organization) regularly.
+1. Do not save credentials in templates. All work that uses the template can read them.
+2. Use short expiry times for personal API keys, and one key for each program.
+3. Do not run jobs for public repositories unless you accept that a fork can run code on your devices. See [GitHub Actions](/guide/sandrun/github-actions).
+4. Read the [audit events](/guide/sandrun/organization) regularly.
 
 ## Replace a credential
 
@@ -57,7 +58,7 @@ A dev session gets no credential from SandRun. It contains only what you copy or
 | Personal API key | Create a new key, switch your programs to it, and then revoke the old key. See [Organization](/guide/sandrun/organization). |
 | GitHub App       | Nothing to do. SandRun creates a new registration for each runner.                                                          |
 
-If a credential has leaked, revoke it first. Work then stops until you enter the new one.
+If a personal API key has leaked, revoke it first. Programs that use it stop working until you give them a new key.
 
 ## Network access
 

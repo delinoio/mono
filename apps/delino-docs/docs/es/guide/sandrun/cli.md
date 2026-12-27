@@ -40,19 +40,19 @@ error: logto: the tenant endpoint and the application ID are required (DELINO_LO
 
 Use la [consola](https://console.delino.io/products/sandrun) para estas tareas:
 
-| Comandos                               | Página de la consola                               |
-| -------------------------------------- | -------------------------------------------------- |
-| `org create`, `org list`, `org delete` | **Organizaciones** y **Configuración**             |
-| `org-settings`                         | **Configuración**                                  |
-| `member`                               | **Miembros**                                       |
-| `github`                               | **Integraciones**                                  |
-| `profile`                              | **Perfiles de ejecutor**                           |
-| `request`, `runner`, `status`          | **Solicitudes**, **Ejecutores**, **Vista general** |
-| `api-key`                              | **Claves de API**                                  |
+| Comandos                               | Página de la consola                                             |
+| -------------------------------------- | ---------------------------------------------------------------- |
+| `org create`, `org list`, `org delete` | El selector de organizaciones y **Configuración** → **Miembros** |
+| `org-settings`                         | **SandRun** → **Configuración**                                  |
+| `member`                               | **Configuración** → **Miembros**                                 |
+| `github`                               | **Integraciones**                                                |
+| `profile`                              | **Perfiles de ejecutor**                                         |
+| `request`, `runner`, `status`          | **Solicitudes**, **Ejecutores**, **Vista general**               |
+| `api-key`                              | **Claves de API**                                                |
 
 ## Seleccionar la organización
 
-Copie el ID de la organización de la configuración. El nombre de la URL no es el ID.
+Copie el ID de la organización en **OwnSand** → **Configuración**. SandRun usa el mismo ID. El nombre de la URL no es el ID.
 
 La CLI usa el primero de estos valores que esté disponible:
 

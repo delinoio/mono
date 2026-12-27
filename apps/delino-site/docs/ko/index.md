@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: Delino
   text: 내 하드웨어에서 나를 위해 일하는 AI
-  tagline: Lino는 공유해 주신 내용을 기억하고 변경 사항을 감지합니다. 팀을 위해 Delino는 모델 요청을 라우팅하고 팀의 기기에서 CI, 코딩 에이전트, 워크플로를 실행합니다.
+  tagline: Lino는 공유한 내용을 기억하고 변화를 감지합니다. Delino는 팀의 모델 요청을 라우팅하고 팀 기기에서 CI, 코딩 에이전트, 워크플로를 실행합니다.
   actions:
     - theme: brand
       text: Lino 만나보기

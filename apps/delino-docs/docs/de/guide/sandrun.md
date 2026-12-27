@@ -13,7 +13,7 @@ SandRun richtet sich an Teams, die bereits einige Rechner besitzen und alle für
 
 ## Konzepte
 
-- SandRun nutzt die OwnSand-Geräte derselben Organisation. Sie müssen keinen OwnSand-API-Schlüssel an SandRun weitergeben.
+- Eine **Organisation** enthält die Mitglieder, die Einstellungen und die Warteschlange. SandRun nutzt die OwnSand-Geräte derselben Organisation. Deshalb müssen Sie keinen OwnSand-API-Schlüssel an SandRun weitergeben.
 - Ein **Runner-Profil** beschreibt eine Art von Runner: die Art der Aufgabe, das Gastbetriebssystem, das Image, die Ressourcen, die Zeitlimits und die Priorität.
 - Eine **Anfrage** steht für eine einzelne Aufgabe: einen Job oder eine Entwicklungssitzung. Sie bleibt in der Warteschlange, bis ein Gerät über freie Kapazitäten verfügt.
 - Ein **Runner** ist eine einzelne OwnSand-Sandbox, die SandRun anhand eines Runner-Profils erstellt. Er bearbeitet höchstens eine Anfrage und wird nie wiederverwendet.
@@ -36,7 +36,7 @@ Alle Aufgaben durchlaufen die folgenden Schritte:
 
 ## Aktuelle Einschränkungen
 
-- Runner können Windows nicht verwenden. Die Konsole zeigt Windows als Gastsystem an, Sie können ein solches Profil jedoch nicht speichern.
+- Runner können Windows noch nicht verwenden. Windows-Gäste von OwnSand haben keinen ausgehenden Netzwerkzugriff, den SandRun benötigt. Runner-Profile bieten deshalb nur Linux und macOS an.
 - GitHub Actions-Jobs erfordern eine GitHub-Organisation auf github.com. SandRun unterstützt weder Repositorys persönlicher Konten noch GitHub Enterprise Server.
 - Die CLI verwendet einen persönlichen API-Schlüssel, der nur für Entwicklungssitzungen funktioniert. Verwenden Sie für alle anderen Aufgaben die Konsole. Siehe [CLI-Referenz](/de/guide/sandrun/cli).
 - Entwicklungssitzungen bieten weder ein interaktives Terminal noch eine Standardeingabe. Sie können auch keine Ports weiterleiten.

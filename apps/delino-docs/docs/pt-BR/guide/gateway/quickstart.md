@@ -150,7 +150,7 @@ Agora a resposta contém `"model":"demo-v2"`.
 
 ## Limpeza
 
-1. No segundo terminal, revogue suas sessões se quiser encerrá-las antes que expirem. No console, selecione **Sair**. Uma sessão expira após 12 horas.
+1. Uma sessão expira após 12 horas. Para encerrar as sessões antes disso, selecione **Sair** no console. Para a sessão do segundo terminal, use `delino-gateway rpc session.list` e `session.revoke`.
 2. Remova as credenciais do terminal:
 
    ```bash

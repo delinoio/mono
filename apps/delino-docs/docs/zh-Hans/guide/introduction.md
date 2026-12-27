@@ -16,7 +16,7 @@ Delino 为在自有硬件上运行 AI 工作负载、沙箱和 CI 作业的团�
 
 如果多个应用或团队需要调用模型提供商的服务，可以使用 Delino Gateway。每个应用都会获得一个工作区密钥，并通过模型别名发起调用。更改别名对应的提供商、模型或凭据时，无需修改应用。您还可以设置预算，并查看每个请求。
 
-Delino Gateway 目前处于开发预览阶段。您需要在配有 PostgreSQL 数据库的 Linux 服务器上自行托管。Delino 还提供托管预览版 [Gateway Cloud](/zh-Hans/guide/gateway)，使用该版本需要 Delino 账户。
+Delino Gateway 目前处于开发预览阶段。您需要在配有 PostgreSQL 数据库的 Linux 服务器上自行托管。Delino 还提供托管预览版 [Gateway Cloud](/zh-Hans/guide/gateway/cloud)，使用该版本需要 Delino 账户。
 
 ### OwnSand
 

@@ -19,6 +19,17 @@ export interface Session {
   sessionId: string | null;
 }
 
+async function shareCommand<T>(sessionId: string, command: string, args = {}) {
+  try {
+    return await invoke<T>(command, { sessionId, ...args });
+  } catch (error) {
+    if ((error as { code?: string } | null)?.code === "unauthenticated") {
+      expired.dispatchEvent(new CustomEvent("expired", { detail: sessionId }));
+    }
+    throw error;
+  }
+}
+
 export const native = {
   available: isTauri,
   status: () => invoke<Session>("lino_status"),
@@ -28,6 +39,18 @@ export const native = {
     return invoke<string>("lino_sign_in", { code });
   },
   signOut: () => invoke<void>("lino_sign_out"),
+  share: (sessionId: string) =>
+    shareCommand<{ id: string; items: string[] } | null>(
+      sessionId,
+      "lino_share",
+    ),
+  finishShare: (
+    sessionId: string,
+    account: string,
+    id: string,
+    save: boolean,
+  ) =>
+    shareCommand<void>(sessionId, "lino_finish_share", { account, id, save }),
   open: (url: string) => invoke<void>("lino_open", { url }),
   save: (name: string, content: Uint8Array) =>
     invoke<boolean>("lino_save_file", { name, content: base64Encode(content) }),

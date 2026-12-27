@@ -10,42 +10,81 @@
 		208E080B97684F05CF8D13DF /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DDD68F34D315EF5772464031 /* Security.framework */; };
 		410E4A492F4019C77026464D /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 815377508494E1098644C026 /* assets */; };
 		5EF6C7E3E58961862D601A26 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0786268C650AEFB646E9340B /* MetalKit.framework */; };
+		625F3B291C6205418D2C234A /* LinoShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 196AA1A64EC394C2CABDA728 /* LinoShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		75A6F3A2F66EB57BAA045967 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F2BF0F1C82473F59E7663BDF /* QuartzCore.framework */; };
 		7C3932D7FD365A2EA972255A /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 82E7D31C13317B7316BC99C4 /* Metal.framework */; };
 		852864F8FA58B8B5101546FA /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 3A0D05AF500BEC80B73BDA6C /* main.mm */; };
 		9A15054A8EB8CE6D5D16F16F /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1B9A57AAE0C60A9C584B9C51 /* UIKit.framework */; };
 		9BF52A7FF841B4AA0604CFD7 /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 9C384C62F8771C62D53CC2CF /* libapp.a */; };
 		9CD68B5805C606921966C397 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 741CECE277C06B5A1580DAFF /* WebKit.framework */; };
+		A59F6333DADA124C01006A56 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 6F045730AC79E8E27ACC3D51 /* Localizable.strings */; };
 		C944881B063CF8AF6AA1F0C6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6EAC36F60404977FCF7DC6A8 /* Assets.xcassets */; };
 		DB47570681A4B961039FE3D1 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 6249FA2B3A06465CEC648C66 /* LaunchScreen.storyboard */; };
 		E3860566CCC30270866E90F0 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 32A6DF68620D1ECBBA1B6B77 /* CoreGraphics.framework */; };
+		F71C526A0B081CB1AA90C1E3 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB77D314A3E2DAB72D44D8CB /* ShareViewController.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		F5778AFBB0899D972BB25D0A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 878D12E6F414D600E6A3FC0E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1EB1C66F1E674F0ADFAF97ED;
+			remoteInfo = LinoShare;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7BA98A5985F7A11F5152B62D /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				625F3B291C6205418D2C234A /* LinoShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		014D02D20D9F3626C16182B9 /* windows.rs */ = {isa = PBXFileReference; path = windows.rs; sourceTree = "<group>"; };
+		067C4566A1CC8577998F2474 /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/Localizable.strings; sourceTree = "<group>"; };
 		0786268C650AEFB646E9340B /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
+		0A233FE5344655B72C74088F /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		1536B91962A273F08C73330C /* installer.rs */ = {isa = PBXFileReference; path = installer.rs; sourceTree = "<group>"; };
+		196AA1A64EC394C2CABDA728 /* LinoShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = LinoShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		1AD15EFCDC0526363E4F1427 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		1B9A57AAE0C60A9C584B9C51 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
 		2878FBF39868D1E9572D8DB3 /* mod.rs */ = {isa = PBXFileReference; path = mod.rs; sourceTree = "<group>"; };
 		2F509B28B0BA0905AA9A7FAD /* recognize.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = recognize.m; sourceTree = "<group>"; };
 		32A6DF68620D1ECBBA1B6B77 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
+		3567A458B4906BF0BDA5DAC8 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
 		3A0D05AF500BEC80B73BDA6C /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
 		4420EA0D64B0ABDD5F03E600 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		44C4FF53EECD1AC4C085F872 /* service.rs */ = {isa = PBXFileReference; path = service.rs; sourceTree = "<group>"; };
+		4DBB5672E418824539DFCE63 /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/Localizable.strings; sourceTree = "<group>"; };
+		5977EEFAF512625A1AF8222A /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
 		6249FA2B3A06465CEC648C66 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		6E72CA6398335400B8C6EFE6 /* lino_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = lino_iOS.entitlements; sourceTree = "<group>"; };
 		6EAC36F60404977FCF7DC6A8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		741CECE277C06B5A1580DAFF /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		7A2F3115E54A3710582944E3 /* macos.rs */ = {isa = PBXFileReference; path = macos.rs; sourceTree = "<group>"; };
+		7BB01AA4F14BCEC3A04E4C7B /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
 		7FBB5FEFABD690CE89A675AA /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
 		815377508494E1098644C026 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
 		826224ADC40542890E2B7AD1 /* lino_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = lino_iOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		82E7D31C13317B7316BC99C4 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+		871C3EE5B7FF335F2086B8AE /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		9C384C62F8771C62D53CC2CF /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
 		B533C28DE3914583C9522B79 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
 		C9EE9D44A0FF5A02819CEEC0 /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
+		CB77D314A3E2DAB72D44D8CB /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		D3D2994AA7BE8B0FC8D6E75A /* auth.rs */ = {isa = PBXFileReference; path = auth.rs; sourceTree = "<group>"; };
+		DA6788576F4C8F643924FCD9 /* LinoShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LinoShare.entitlements; sourceTree = "<group>"; };
 		DDD68F34D315EF5772464031 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		E8142EECBFD35DBC603B2255 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		EB04D0C1B47DA76F9C16EC9D /* recognize.rs */ = {isa = PBXFileReference; path = recognize.rs; sourceTree = "<group>"; };
 		F2BF0F1C82473F59E7663BDF /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
@@ -94,6 +133,7 @@
 				6249FA2B3A06465CEC648C66 /* LaunchScreen.storyboard */,
 				28519799F986D7E21C2820D8 /* Externals */,
 				010979ABC1ACCB8E84C07799 /* lino_iOS */,
+				C1AF5A264D22597B72E23905 /* LinoShare */,
 				0D61F416E2C2061B653F4BDE /* Sources */,
 				FEE93BFE8202112EA3A73D7E /* src */,
 				A0A154F4C7769E2B77A6E813 /* Frameworks */,
@@ -145,6 +185,17 @@
 			path = bindings;
 			sourceTree = "<group>";
 		};
+		C1AF5A264D22597B72E23905 /* LinoShare */ = {
+			isa = PBXGroup;
+			children = (
+				E8142EECBFD35DBC603B2255 /* Info.plist */,
+				DA6788576F4C8F643924FCD9 /* LinoShare.entitlements */,
+				CB77D314A3E2DAB72D44D8CB /* ShareViewController.swift */,
+				6F045730AC79E8E27ACC3D51 /* Localizable.strings */,
+			);
+			path = LinoShare;
+			sourceTree = "<group>";
+		};
 		ED84B3213FD22C6ACBFED589 /* lino */ = {
 			isa = PBXGroup;
 			children = (
@@ -158,6 +209,7 @@
 			isa = PBXGroup;
 			children = (
 				826224ADC40542890E2B7AD1 /* lino_iOS.app */,
+				196AA1A64EC394C2CABDA728 /* LinoShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -177,6 +229,24 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		1EB1C66F1E674F0ADFAF97ED /* LinoShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F9DB81AD2725E0CF82224631 /* Build configuration list for PBXNativeTarget "LinoShare" */;
+			buildPhases = (
+				91A147314BF26CE06D48F3BD /* Sources */,
+				DC7846799C468F285D852A10 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LinoShare;
+			packageProductDependencies = (
+			);
+			productName = LinoShare;
+			productReference = 196AA1A64EC394C2CABDA728 /* LinoShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		78483DB503E41E1E360B5B2B /* lino_iOS */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 17B3A2F0BCBC4CBED9ACD701 /* Build configuration list for PBXNativeTarget "lino_iOS" */;
@@ -185,10 +255,12 @@
 				5AA5FB762CD9FB10668C3F57 /* Sources */,
 				0CA1D325D92A5FD0430165DB /* Resources */,
 				DF25DE7BD9249D76E156C511 /* Frameworks */,
+				7BA98A5985F7A11F5152B62D /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				CC23B3347E95A057AF474887 /* PBXTargetDependency */,
 			);
 			name = lino_iOS;
 			packageProductDependencies = (
@@ -213,7 +285,14 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				Base,
+				de,
 				en,
+				es,
+				fr,
+				ja,
+				ko,
+				"pt-BR",
+				"zh-Hans",
 			);
 			mainGroup = 15F836E5A3E36E7C76465184;
 			minimizedProjectReferenceProxies = 1;
@@ -223,6 +302,7 @@
 			projectRoot = "";
 			targets = (
 				78483DB503E41E1E360B5B2B /* lino_iOS */,
+				1EB1C66F1E674F0ADFAF97ED /* LinoShare */,
 			);
 		};
 /* End PBXProject section */
@@ -235,6 +315,14 @@
 				C944881B063CF8AF6AA1F0C6 /* Assets.xcassets in Resources */,
 				DB47570681A4B961039FE3D1 /* LaunchScreen.storyboard in Resources */,
 				410E4A492F4019C77026464D /* assets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DC7846799C468F285D852A10 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A59F6333DADA124C01006A56 /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -273,7 +361,41 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		91A147314BF26CE06D48F3BD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F71C526A0B081CB1AA90C1E3 /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		CC23B3347E95A057AF474887 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1EB1C66F1E674F0ADFAF97ED /* LinoShare */;
+			targetProxy = F5778AFBB0899D972BB25D0A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		6F045730AC79E8E27ACC3D51 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				7BB01AA4F14BCEC3A04E4C7B /* de */,
+				1AD15EFCDC0526363E4F1427 /* en */,
+				3567A458B4906BF0BDA5DAC8 /* es */,
+				067C4566A1CC8577998F2474 /* fr */,
+				5977EEFAF512625A1AF8222A /* ja */,
+				4DBB5672E418824539DFCE63 /* ko */,
+				0A233FE5344655B72C74088F /* pt-BR */,
+				871C3EE5B7FF335F2086B8AE /* zh-Hans */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		2836AA9663638096A22FE87A /* debug */ = {
@@ -370,6 +492,25 @@
 			};
 			name = debug;
 		};
+		3691F4927AC770C3C69363EF /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = LinoShare/LinoShare.entitlements;
+				INFOPLIST_FILE = LinoShare/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.delino.lino.share;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = release;
+		};
 		B0709D88DB2DEDD3E6F76992 /* release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -400,6 +541,25 @@
 				VALID_ARCHS = arm64;
 			};
 			name = release;
+		};
+		BD68C3482592D88DCC737F4F /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = LinoShare/LinoShare.entitlements;
+				INFOPLIST_FILE = LinoShare/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.delino.lino.share;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = debug;
 		};
 		C4A9D809FC42A49932FA08B1 /* release */ = {
 			isa = XCBuildConfiguration;
@@ -474,6 +634,15 @@
 			buildConfigurations = (
 				2836AA9663638096A22FE87A /* debug */,
 				C4A9D809FC42A49932FA08B1 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		F9DB81AD2725E0CF82224631 /* Build configuration list for PBXNativeTarget "LinoShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BD68C3482592D88DCC737F4F /* debug */,
+				3691F4927AC770C3C69363EF /* release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = debug;

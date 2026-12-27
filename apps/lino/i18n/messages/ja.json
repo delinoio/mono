@@ -171,5 +171,7 @@
   "memory.attachment": "ファイルの内容",
   "task.running": "実行中",
   "settings.utc": "1 日ごとのカウントは UTC の午前 0 時にリセットされます。",
-  "setup.console": "Delino Console を開く"
+  "setup.console": "Delino Console を開く",
+  "share.review": "共有されたアイテムを{account}に保存しますか？",
+  "share.discard": "これらの共有アイテムをこのiPhoneから削除しますか？"
 }

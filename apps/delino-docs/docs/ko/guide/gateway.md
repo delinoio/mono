@@ -73,7 +73,7 @@ Delino Gateway는 자체 호스팅 방식의 AI 게이트웨이입니다. 애플
 - [사용자 및 접근 권한](/ko/guide/gateway/access)
 - [에이전트 실행](/ko/guide/gateway/agent-runs)
 
-사용과 확인:
+사용 및 모니터링:
 
 - [애플리케이션](/ko/guide/gateway/applications) 또는 Claude Code, Codex, OpenCode 같은 코딩 에이전트 연결
 - [추론 API](/ko/guide/gateway/inference-api)

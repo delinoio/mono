@@ -11,10 +11,7 @@ Sie benötigen ein [Delino-Konto](/de/guide/accounts-billing/account).
 
 ## Webkonsole verwenden {#console}
 
-1. Melden Sie sich bei [Delino Console](https://console.delino.io) an. Ihre persönliche Organisation wird automatisch erstellt. Produktlinks öffnen Ihre persönliche Organisation. Wählen Sie für die Teamarbeit zuerst die Teamorganisation in Delino Console und öffnen Sie dort das Produkt.
-
-   [Gateway Cloud](https://console.delino.io/products/gateway) → **Übersicht**. In Gateway Cloud erstellt ein Gateway-Administrator unter **Zugriff** das erste Team und den ersten Arbeitsbereich.
-
+1. Melden Sie sich bei [Delino Console](https://console.delino.io) an. Ihre persönliche Organisation wird automatisch erstellt. Öffnen Sie [Gateway Cloud](https://console.delino.io/products/gateway); Sie gelangen zur **Übersicht** Ihrer persönlichen Organisation. Wählen Sie für die Teamarbeit zuerst die Teamorganisation in Delino Console und öffnen Sie dort Gateway Cloud. Anschließend erstellt ein Gateway-Administrator unter **Zugriff** das erste Team und den ersten Arbeitsbereich.
 2. Fügen Sie einen Anbieter, einen Anbieterschlüssel und einen Alias hinzu. Die Seiten entsprechen denen der Konsole Ihrer eigenen Installation, allerdings ohne die Funktionen, die [in Gateway Cloud nicht verfügbar sind](#differences).
 3. Stellen Sie einen virtuellen Schlüssel aus. Unter **Übersicht** finden Sie die Basis-URL für die SDKs.
 4. Um mehrere Ihrer eigenen Abonnements zu nutzen, öffnen Sie **Konten**. **Modelle** zeigt große Preisänderungen, die auf Ihre Entscheidung warten.
@@ -27,7 +24,7 @@ Die nächsten Abschnitte beschreiben dieselben Aufgaben auf der Befehlszeile.
 
 ## Befehlszeile vorbereiten {#before-you-start}
 
-- [Installieren Sie das Archiv oder das Image](/de/guide/gateway/installation) von `delino-gateway` in Version 0.2.0 oder höher.
+- [Installieren Sie das Archiv oder das Image](/de/guide/gateway/installation) von `delino-gateway` in Version 0.7.0 oder höher.
 - Lassen Sie sich den Anmeldeendpunkt und die Anwendungs-ID für die Vorschauversion von dem Administrator geben, der Ihnen den Zugriff gewährt hat. Der Befehl hat für diese Werte keine Standardwerte.
 - Installieren Sie `jq`. Die Beispiele sind für Bash ausgelegt.
 
@@ -50,7 +47,7 @@ Die nächsten Abschnitte beschreiben dieselben Aufgaben auf der Befehlszeile.
 
 Der Befehl [speichert die Anmeldung](/de/guide/gateway/cli#saved-login) und Ihren ersten Arbeitsbereich für spätere `cloud`-Befehle. Er erneuert das Zugriffstoken automatisch. Um die Anmeldung zu widerrufen und zu löschen, führen Sie `delino-gateway cloud logout` aus.
 
-`--save` erfordert eine neuere Version als 0.3.0. Um das Token nur im aktuellen Terminal zu speichern, verwenden Sie diesen Befehl:
+Um das Token stattdessen nur im aktuellen Terminal zu speichern, verwenden Sie diesen Befehl:
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
