@@ -716,3 +716,130 @@ func TestAccountDeletionDurableWorkerRecovery(t *testing.T) {
 		t.Fatalf("expected exactly 1 account_deleted audit event after idempotent retry, got %d", auditCountAfter)
 	}
 }
+
+func TestAccountWritesRejectedOnceDeletionRecorded(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t, testenv.WithMinPoolConns(4))
+	ctx := context.Background()
+
+	_ = env.User("usr_alex", "alex@delino.io", "Alex Kim")
+	_ = env.User("usr_bob", "bob@delino.io", "Bob Lee")
+	alexAccount := env.AccountClient(env.Issuer.UserToken(t, "usr_alex"))
+	bobAccount := env.AccountClient(env.Issuer.UserToken(t, "usr_bob"))
+
+	// Seed profile and preferences before deletion.
+	if _, err := alexAccount.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+		DisplayName: "Alex Kim",
+		Username:    "alexgone",
+	})); err != nil {
+		t.Fatalf("initial UpdateProfile: %v", err)
+	}
+	if _, err := alexAccount.UpdatePreferences(ctx, connect.NewRequest(&accountsv1.UpdatePreferencesRequest{
+		Language:   "en",
+		Appearance: accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_LIGHT,
+	})); err != nil {
+		t.Fatalf("initial UpdatePreferences: %v", err)
+	}
+
+	// Simulate an in-flight CompleteAccountDeletion holding the exclusive
+	// account_delete advisory lock while profile and preference writes race.
+	tx, err := env.DB.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin deletion lock tx: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('account_delete:' || $1, 0))`, "usr_alex"); err != nil {
+		t.Fatalf("acquire account_delete lock: %v", err)
+	}
+
+	profileErrCh := make(chan error, 1)
+	go func() {
+		_, err := alexAccount.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+			DisplayName: "Alex Resurrected",
+			Username:    "alexgone",
+		}))
+		profileErrCh <- err
+	}()
+	prefErrCh := make(chan error, 1)
+	go func() {
+		_, err := alexAccount.UpdatePreferences(ctx, connect.NewRequest(&accountsv1.UpdatePreferencesRequest{
+			Language:   "ko",
+			Appearance: accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_DARK,
+		}))
+		prefErrCh <- err
+	}()
+
+	// Wait until both writers are waiting on the account_delete advisory lock.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		err := env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database()
+				AND wait_event_type = 'Lock'
+				AND query LIKE '%account_delete:%'`).Scan(&waiting)
+		if err != nil {
+			t.Fatalf("query waiting locks: %v", err)
+		}
+		if waiting >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for UpdateProfile and UpdatePreferences to block on account_delete lock (waiting=%d)", waiting)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Finish deletion in the lock-holding transaction and commit.
+	now := env.Clock.Now()
+	if _, err := tx.Exec(ctx, `DELETE FROM account_profiles WHERE user_id = 'usr_alex'`); err != nil {
+		t.Fatalf("delete profile: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM account_preferences WHERE user_id = 'usr_alex'`); err != nil {
+		t.Fatalf("delete preferences: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO account_deletions (user_id, request_time, complete_time) VALUES ('usr_alex', $1, $1)`, now); err != nil {
+		t.Fatalf("insert completed deletion: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit completed deletion: %v", err)
+	}
+
+	assertCode(t, <-profileErrCh, connect.CodeFailedPrecondition)
+	assertCode(t, <-prefErrCh, connect.CodeFailedPrecondition)
+
+	// Subsequent writes with an unexpired JWT must also be rejected.
+	_, err = alexAccount.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+		DisplayName: "Alex Again",
+		Username:    "alexgone",
+	}))
+	assertCode(t, err, connect.CodeFailedPrecondition)
+
+	_, err = alexAccount.UpdatePreferences(ctx, connect.NewRequest(&accountsv1.UpdatePreferencesRequest{
+		Appearance: accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_DARK,
+	}))
+	assertCode(t, err, connect.CodeFailedPrecondition)
+
+	_, err = alexAccount.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+	assertCode(t, err, connect.CodeFailedPrecondition)
+
+	// Confirm no personal data rows were recreated and the username is free.
+	var profileCount, prefCount, exportCount int
+	if err := env.DB.Pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM account_profiles WHERE user_id = 'usr_alex'),
+		(SELECT count(*) FROM account_preferences WHERE user_id = 'usr_alex'),
+		(SELECT count(*) FROM account_data_exports WHERE user_id = 'usr_alex')`).
+		Scan(&profileCount, &prefCount, &exportCount); err != nil {
+		t.Fatalf("check post-deletion counts: %v", err)
+	}
+	if profileCount != 0 || prefCount != 0 || exportCount != 0 {
+		t.Fatalf("expected zero rows after deletion, got profile=%d pref=%d export=%d",
+			profileCount, prefCount, exportCount)
+	}
+
+	if _, err := bobAccount.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+		DisplayName: "Bob Lee",
+		Username:    "alexgone",
+	})); err != nil {
+		t.Fatalf("expected released username to be claimable by another user: %v", err)
+	}
+}

@@ -222,6 +222,17 @@ func (s *Service) recordAccountAudit(ctx context.Context, tx pgx.Tx, userID, kin
 	return err
 }
 
+func lockAndCheckAccountNotDeleting(ctx context.Context, tx pgx.Tx, userID string) (bool, error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('account_delete:' || $1, 0))`, userID); err != nil {
+		return false, err
+	}
+	var deleting bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = $1)`, userID).Scan(&deleting); err != nil {
+		return false, err
+	}
+	return deleting, nil
+}
+
 func (h *AccountHandler) hydrateProfile(ctx context.Context, userID string, dirUser directory.User) (displayName, username, avatarURL string, createTime, updateTime time.Time, err error) {
 	candidate := strings.ToLower(strings.TrimSpace(dirUser.Username))
 	if candidate != "" {
@@ -241,16 +252,16 @@ func (h *AccountHandler) hydrateProfile(ctx context.Context, userID string, dirU
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('account_profile:' || $1, 0))`, userID); err != nil {
-		return "", "", "", time.Time{}, time.Time{}, err
-	}
-
-	var deleting bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = $1)`, userID).Scan(&deleting); err != nil {
+	deleting, err := lockAndCheckAccountNotDeleting(ctx, tx, userID)
+	if err != nil {
 		return "", "", "", time.Time{}, time.Time{}, err
 	}
 	if deleting {
 		return dirUser.Name, "", dirUser.Avatar, dirUser.CreatedAt, time.Time{}, nil
+	}
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('account_profile:' || $1, 0))`, userID); err != nil {
+		return "", "", "", time.Time{}, time.Time{}, err
 	}
 
 	// Reserve the directory username in account_profiles before exposing it so
@@ -355,6 +366,14 @@ func (h *AccountHandler) UpdateProfile(ctx context.Context, req *connect.Request
 		return nil, h.internal(ctx, "update_profile.begin", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	deleting, err := lockAndCheckAccountNotDeleting(ctx, tx, userID)
+	if err != nil {
+		return nil, h.internal(ctx, "update_profile.delete_lock", err)
+	}
+	if deleting {
+		return nil, failedPrecondition("cannot update profile after account deletion has started")
+	}
 
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('account_profile:' || $1, 0))`, userID); err != nil {
 		return nil, h.internal(ctx, "update_profile.lock", err)
@@ -468,6 +487,14 @@ func (h *AccountHandler) UpdatePreferences(ctx context.Context, req *connect.Req
 		return nil, h.internal(ctx, "update_preferences.begin", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	deleting, err := lockAndCheckAccountNotDeleting(ctx, tx, userID)
+	if err != nil {
+		return nil, h.internal(ctx, "update_preferences.delete_lock", err)
+	}
+	if deleting {
+		return nil, failedPrecondition("cannot update preferences after account deletion has started")
+	}
 
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('account_preferences:' || $1, 0))`, userID); err != nil {
 		return nil, h.internal(ctx, "update_preferences.lock", err)
@@ -622,6 +649,14 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	deleting, err := lockAndCheckAccountNotDeleting(ctx, tx, userID)
+	if err != nil {
+		return nil, h.internal(ctx, "request_data_export.delete_lock", err)
+	}
+	if deleting {
+		return nil, failedPrecondition("cannot export account data after account deletion has started")
+	}
+
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('account_export:' || $1, 0))`, userID); err != nil {
 		return nil, h.internal(ctx, "request_data_export.lock", err)
 	}
@@ -743,6 +778,14 @@ func (h *AccountHandler) completeDataExport(ctx context.Context, userID, exportI
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	deleting, err := lockAndCheckAccountNotDeleting(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	if deleting {
+		return tx.Commit(ctx)
+	}
 
 	tag, err := tx.Exec(ctx, `UPDATE account_data_exports
 		SET status = 'completed', recipient_email = '', payload = ''
