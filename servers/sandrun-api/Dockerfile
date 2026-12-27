@@ -8,7 +8,7 @@
 # The `deploy` field of package.json makes the VPS deployment proxy h2c
 # to the container (see docs/servers-sandrun-api-foundation.md, Runtime and
 # Language).
-FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 LABEL io.delino.sandrun.ownsand-removal="rollback-guard-v1"
 # The VPS checks this historical label for durable program start recovery, still used by GitHub.
 LABEL io.delino.sandrun.cursor-start="reservation-v1"
