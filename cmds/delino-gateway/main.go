@@ -407,15 +407,22 @@ func compacted(data []byte) []byte {
 func visibleJSON(data []byte) string {
 	var b strings.Builder
 	for _, r := range string(data) {
-		switch {
-		case r == '\n' || strconv.IsPrint(r):
+		if r == '\n' || strconv.IsPrint(r) {
 			b.WriteRune(r)
-		case r <= 0xffff:
-			fmt.Fprintf(&b, `\u%04x`, r)
-		default:
-			high, low := utf16.EncodeRune(r)
-			fmt.Fprintf(&b, `\u%04x\u%04x`, high, low)
+		} else {
+			writeUnicodeEscape(&b, r)
 		}
 	}
 	return b.String()
+}
+
+// writeUnicodeEscape writes r as the \u escape of JSON. A character above
+// U+FFFF becomes the two escapes of its surrogate pair.
+func writeUnicodeEscape(b *strings.Builder, r rune) {
+	if r <= 0xffff {
+		fmt.Fprintf(b, `\u%04x`, r)
+		return
+	}
+	high, low := utf16.EncodeRune(r)
+	fmt.Fprintf(b, `\u%04x\u%04x`, high, low)
 }
