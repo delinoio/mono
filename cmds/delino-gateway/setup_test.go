@@ -297,6 +297,28 @@ func TestSetupContext(t *testing.T) {
 	}
 }
 
+func TestSetupRerunsOnOneLineFile(t *testing.T) {
+	path := filepath.Join(setupHome(t), ".config/opencode/opencode.json")
+	setupWrite(t, path, `{"providers": {"other": {"name": "Other"}}}`)
+	for _, model := range []string{"first", "second"} {
+		setupRun(t, setupTestKey, "opencode", "--model", model)
+		format := jsonConfig{}
+		tree, err := format.decode([]byte(setupRead(t, path)))
+		if err != nil {
+			t.Fatalf("model %s: %v", model, err)
+		}
+		if got, _ := lookup(tree, []string{"model"}); got != "delino-gateway/"+model {
+			t.Errorf("model %v, want %s", got, model)
+		}
+		if got, _ := lookup(tree, []string{"providers", "delino-gateway", "models", model, "name"}); got != model {
+			t.Errorf("provider model %v, want %s", got, model)
+		}
+		if got, _ := lookup(tree, []string{"providers", "other"}); !reflect.DeepEqual(got, map[string]any{"name": "Other"}) {
+			t.Errorf("other provider changed: %v", got)
+		}
+	}
+}
+
 func TestSetupUndoKeepsLaterChanges(t *testing.T) {
 	for _, tt := range setupFixtures {
 		t.Run(string(tt.client), func(t *testing.T) {
@@ -1084,6 +1106,25 @@ func TestJSONConfigEdits(t *testing.T) {
 			}
 			if tree, err := c.decode(removed); err != nil || !reflect.DeepEqual(tree, want) {
 				t.Errorf("after removal: %q, %v", removed, err)
+			}
+		})
+	}
+	// A replaced object gets the leading white space of its line as its prefix,
+	// also when other members precede it on that line.
+	for _, tt := range []struct {
+		name, before, after string
+		comments            bool
+	}{
+		{"one line replacement", `{"x":{},"a":{"b":0},"y":1}`, "{\"x\":{},\"a\":{\n  \"b\": 1\n},\"y\":1}", false},
+		{"one line replacement with comments", `{/* mine */"x":{},"a":{"b":0},} // end`, "{/* mine */\"x\":{},\"a\":{\n  \"b\": 1\n},} // end", true},
+		{"replacement on an indented line", "{\n  \"x\": {}, \"a\": {}\n}", "{\n  \"x\": {}, \"a\": {\n    \"b\": 1\n  }\n}", false},
+		{"pretty replacement", "{\n  \"a\": {}\n}", "{\n  \"a\": {\n    \"b\": 1\n  }\n}", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			format := jsonConfig{comments: tt.comments}
+			got, err := format.set([]byte(tt.before), []string{"a"}, `{"b":1}`)
+			if err != nil || string(got) != tt.after {
+				t.Fatalf("got %q, error %v", got, err)
 			}
 		})
 	}
