@@ -134,7 +134,9 @@ El proveedor almacena estos objetos. La puerta de enlace sustituye los ID del pr
 - Todas las solicitudes posteriores se envían a la misma cuenta del proveedor. Mantenga disponibles esta clave de proveedor y esta ruta.
 - La puerta de enlace no puede recuperar un objeto que el proveedor haya eliminado. `ResourceSeconds` en la configuración del espacio de trabajo puede acortar el tiempo de acceso.
 - Las listas solo muestran los objetos de la clave virtual. Incluso una página vacía puede tener `"has_more": true`. En ese caso, continúe con su `last_id`.
-- Las solicitudes que incluyen almacenes de vectores, conversaciones o contenedores del proveedor se rechazan con el estado 404.
+- Las solicitudes que indican un almacén de vectores o un contenedor del proveedor se rechazan con el estado 404. Una herramienta `code_interpreter` con el contenedor `{"type": "auto"}` funciona. El campo `conversation` no se admite y una solicitud que lo contiene recibe el estado 400.
+- En las versiones posteriores a la 0.6.4, un archivo de entrada de lote debe tener el propósito `batch` y todas sus líneas deben indicar el mismo ID de modelo del proveedor en `body.model`. Los demás archivos se rechazan con el estado 400. La clave virtual debe tener permiso para usar este modelo y el modelo necesita precios por token. Vuelva a subir los archivos que subió con una versión anterior.
+- En las versiones posteriores a la 0.6.4, la puerta de enlace registra el uso de un lote la primera vez que usted lo consulta o lo lista a través de la puerta de enlace después de que termine. No lo comprueba en segundo plano. Hasta entonces, la solicitud queda [pendiente de liquidación](/es/guide/gateway/usage#settle) y mantiene una reserva por todo el archivo.
 - La puerta de enlace no puede cancelar un vídeo en OpenRouter. `video.cancel` solo registra su solicitud y el proveedor puede cobrarle de todos modos.
 
 ## Límites {#limits}

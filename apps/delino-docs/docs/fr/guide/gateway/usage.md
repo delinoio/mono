@@ -31,13 +31,13 @@ Les filtres suivants fonctionnent avec les deux actions : `Provider`, `Account`,
 
 La passerelle utilise le tarif en vigueur au moment de l’exécution de la requête. Une modification ultérieure du tarif ne change pas les anciens relevés. Le champ `Basis` d’un relevé indique l’origine du montant :
 
-| Basis       | Signification                                                                                                               |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `measured`  | Nombre de jetons communiqué par le fournisseur, multiplié par le tarif de la route.                                         |
-| `provider`  | Le fournisseur a communiqué le coût, comme le fait OpenRouter, ou une personne a régularisé la requête.                     |
-| `estimated` | Le fournisseur n’a pas communiqué le nombre de jetons. La passerelle a utilisé sa propre estimation préalable à la requête. |
-| `free`      | La route est gratuite.                                                                                                      |
-| `unknown`   | Le tarif ou une quantité manque. `Unpriced` comptabilise ces requêtes et leur coût n’est pas inclus dans le total.          |
+| Basis       | Signification                                                                                                                                                   |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `measured`  | Nombre de jetons communiqué par le fournisseur, multiplié par le tarif de la route.                                                                             |
+| `provider`  | Le fournisseur a communiqué le coût, comme le fait OpenRouter, ou une personne a régularisé la requête.                                                         |
+| `estimated` | Le fournisseur n’a pas communiqué le nombre de jetons d’une réponse qui n’est pas un flux. La passerelle a utilisé sa propre estimation préalable à la requête. |
+| `free`      | La route est gratuite.                                                                                                                                          |
+| `unknown`   | Le tarif ou une quantité manque. `Unpriced` comptabilise ces requêtes et leur coût n’est pas inclus dans le total.                                              |
 
 L’estimation repose sur 4 octets par jeton d’entrée et un maximum de 256 jetons de sortie. Elle peut donc être largement inférieure au coût réel d’une réponse longue. Les flux compatibles avec OpenAI ne communiquent le nombre de jetons que si la requête le demande. Envoyez ce champ dans chaque requête de chat en streaming :
 
@@ -45,13 +45,15 @@ L’estimation repose sur 4 octets par jeton d’entrée et un maximum de 256 je
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
+Dans les versions ultérieures à la 0.6.4, la passerelle n’estime pas un flux terminé qui ne communique pas le nombre de jetons. Sauf si la route est gratuite, la requête reste [à régulariser](#settle) et sa base est `unknown` jusqu’à ce que vous la régularisiez.
+
 Les décomptes des jetons d’entrée et de sortie incluent les jetons mis en cache et les jetons de raisonnement. `CacheWrite` compte les jetons que le fournisseur a écrits dans son cache. Si ni la route ni le [catalogue de modèles](/fr/guide/gateway/providers#models) ne contiennent `CachedUSD` ou `CacheWriteUSD`, la passerelle leur applique le tarif d’entrée normal. Les [écritures dans le cache d’Anthropic](/fr/guide/gateway/routing#price-tiers) font exception : elles coûtent plus cher, selon leur durée de vie. Sans `ReasoningUSD`, elle applique le tarif de sortie.
 
 Pour un abonnement, le coût est la valeur de l’utilisation aux tarifs publics, et non un montant facturé par le fournisseur. [Pools de vos propres comptes](/fr/guide/gateway/account-pools#usage) explique comment le comparer au prix du forfait.
 
 ## Régulariser une requête au coût incertain {#settle}
 
-Une requête reste à régulariser si la passerelle ne connaît pas son coût définitif. Cela peut être dû à une interruption de la connexion, à l’expiration du délai après l’envoi de la requête, à l’annulation d’un flux, au blocage d’une réponse ou à l’arrêt d’un processus de la passerelle. L’état de la requête est `uncertain` et le montant réservé reste bloqué dans tous les budgets.
+Une requête reste à régulariser si la passerelle ne connaît pas son coût définitif. Cela peut être dû à une interruption de la connexion, à l’expiration du délai après l’envoi de la requête, à l’annulation d’un flux, au blocage d’une réponse ou à l’arrêt d’un processus de la passerelle. Dans ces cas, l’état de la requête est `uncertain`. Dans les versions ultérieures à la 0.6.4, un flux terminé sans nombre de jetons sur une route payante, ainsi qu’un [lot](/fr/guide/gateway/inference-api#resources) dont l’utilisation n’est pas encore enregistrée, restent aussi à régulariser, même si la requête n’a pas échoué. Le montant réservé d’une requête à régulariser reste bloqué dans tous les budgets.
 
 1. Dans la console, ouvrez **Requêtes** et sélectionnez le filtre **Non clôturées**. Avec la CLI :
 
