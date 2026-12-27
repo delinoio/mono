@@ -270,7 +270,8 @@ function isImportedSkillPath(path, imported) {
 }
 
 // Instruction and documentation Markdown that this repository owns: every
-// `AGENTS.md`, `docs/*.md` and the files of repository-owned skills.
+// `AGENTS.md`, `docs/**/*.md` (at any depth) and the files of repository-owned
+// skills.
 export function ownedAgentText(repo) {
   const imported = importedSkillNames(repo);
   return repo.files.filter(
@@ -278,7 +279,7 @@ export function ownedAgentText(repo) {
       path.endsWith(".md") &&
       !isImportedSkillPath(path, imported) &&
       (posix.basename(path) === "AGENTS.md" ||
-        /^docs\/[^/]+\.md$/.test(path) ||
+        /^docs\/.+\.md$/.test(path) ||
         path.startsWith(".agents/skills/")),
   );
 }
@@ -958,7 +959,8 @@ export function checkMarkdownLinks(repo) {
 
 export function checkDocsCatalog(repo) {
   const problems = [];
-  const docs = repo.entries.filter((path) => /^docs\/[^/]+$/.test(path));
+  // Every file below `docs/`, at any depth.
+  const docs = repo.entries.filter((path) => path.startsWith("docs/"));
   // The documents that the catalog links reach, however the path is written.
   const catalog = new Set();
   if (repo.tracked.has("docs/README.md")) {
@@ -983,7 +985,7 @@ export function checkDocsCatalog(repo) {
         ),
       );
     }
-    if (name !== "README.md" && !catalog.has(path)) {
+    if (path !== "docs/README.md" && !catalog.has(path)) {
       problems.push(
         problem(
           RuleKind.DocsCatalog,

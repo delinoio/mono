@@ -403,6 +403,55 @@ test("docs must be catalogued, well named and register every component", (t) => 
   ]);
 });
 
+test("a nested docs file follows the same rules as a top-level one", (t) => {
+  const content =
+    "# Notes\n\nTracked in `ENG-42`.\n\nSee [gone](missing.md).\n";
+  // The problems of one file with its path replaced, so that two paths with
+  // the same content compare by rule, line and message.
+  const problemsOf = (path, { tracked }) => {
+    const root = fixture(t, tracked ? { [path]: content } : {});
+    if (!tracked) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), content);
+    }
+    return verifyRepositoryRules(root, { untracked: !tracked })
+      .map(
+        ({ rule, path: where, message }) =>
+          `${rule} ${where.replace(path, "<path>")} ${message}`,
+      )
+      .sort();
+  };
+  const control = problemsOf("docs/control-notes.md", { tracked: true });
+  assert.deepEqual(
+    control.map((line) => line.split(" ")[0]),
+    [
+      RuleKind.DocsCatalog,
+      RuleKind.DocsFileName,
+      RuleKind.IssueReference,
+      RuleKind.MarkdownLink,
+    ],
+  );
+  assert.ok(control.some((line) => line.includes("<path>:3")));
+  for (const tracked of [true, false]) {
+    assert.deepEqual(
+      problemsOf("docs/archive/notes.md", { tracked }),
+      control,
+      `tracked: ${tracked}`,
+    );
+  }
+  // A nested document that the catalog links passes. A nested README is not
+  // the root catalog, so the catalog must link it too.
+  const root = fixture(t, {
+    "docs/README.md":
+      "# Docs\n\n## Catalog\n\n- [Demo](project-demo.md)\n- [License](repository-license-contract.md)\n- [Old](archive/project-old.md)\n",
+    "docs/archive/project-old.md": "# Old\n",
+    "docs/archive/README.md": "# Archive\n",
+  });
+  assert.deepEqual(rulesOf(root), [
+    `${RuleKind.DocsCatalog} docs/archive/README.md`,
+  ]);
+});
+
 test("catalog membership follows the document that a link reaches", (t) => {
   const problemsOf = (target) =>
     rulesOf(
