@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,8 @@ import (
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestParseAccount(t *testing.T) {
@@ -516,6 +519,57 @@ func TestUnconfirmedAccountChange(t *testing.T) {
 	}
 }
 
+// A refused account command names the field next to the code, in the
+// diagnostic and in the result of the account.
+func TestAccountRefusalNamesField(t *testing.T) {
+	field := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Action string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Request-ID", "req-7")
+		if in.Action == "catalog.search" {
+			_ = json.NewEncoder(w).Encode(map[string]string{"resultJson": `[{"ID":"vendor","BaseURL":"https://vendor.test/v1","RequiresKey":true}]`})
+			return
+		}
+		detail, err := proto.Marshal(&v1.Failure{Code: "invalid_input", Message: "This pool is wrong.", Field: field, Hint: "Use another pool."})
+		if err != nil {
+			t.Error(err)
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": "invalid_argument", "details": []map[string]string{{"type": "delino.gateway.v1.Failure", "value": base64.RawStdEncoding.EncodeToString(detail)}}})
+	}))
+	defer srv.Close()
+	t.Setenv("DELINO_GATEWAY_URL", srv.URL)
+	t.Setenv("DELINO_GATEWAY_TOKEN", "session")
+	t.Setenv("DELINO_GATEWAY_WORKSPACE", "ws")
+	t.Setenv("HOME", t.TempDir())
+	// account.connect keeps its refusal in the result of the account. list
+	// returns the refusal of account.usage itself.
+	connectArgs := []string{"connect", "vendor", "--name", "mine", "--pool", "plans", "--own-account"}
+	for _, field = range []string{"/Pool", ""} {
+		for _, args := range [][]string{connectArgs, {"list"}} {
+			out, notice, err := accountRun(t, vendorKey, args...)
+			if err == nil || !strings.Contains(notice, "code=invalid_argument request_id=req-7") ||
+				strings.Contains(notice, "field=") != (field != "") || field != "" && !strings.Contains(notice, "request_id=req-7 field=/Pool\n") {
+				t.Errorf("%q %q: %q %v", field, args, notice, err)
+			}
+			if args[0] == "connect" && (!strings.Contains(out, "\nCode: invalid_argument\n") ||
+				strings.Contains(out, "Field:") != (field != "") || field != "" && !strings.Contains(out, "\nField: /Pool\n")) {
+				t.Errorf("%q result: %q", field, out)
+			}
+			_, notice, err = accountRun(t, vendorKey, append(slices.Clone(args), "--json")...)
+			var diagnostic map[string]any
+			if err == nil || json.Unmarshal([]byte(notice), &diagnostic) != nil || diagnostic["code"] != "invalid_argument" || diagnostic["request_id"] != "req-7" {
+				t.Errorf("%q %q: %q %v", field, args, notice, err)
+			}
+			if got, ok := diagnostic["field"]; ok != (field != "") || ok && got != field {
+				t.Errorf("%q %q: field %v", field, args, got)
+			}
+		}
+	}
+}
+
 var (
 	pagePattern  = regexp.MustCompile(`http://127\.0\.0\.1:\d+/\S+`)
 	tokenPattern = regexp.MustCompile(`name="token" value="([^"]+)"`)
@@ -596,7 +650,7 @@ func TestAccountTextEscapesNextStepsAndErrors(t *testing.T) {
 		{Code: connect.StepVerify, Text: plain, Command: plain},
 	}
 	wantSteps := "Next steps:\n  route_alias: text " + shown + "\n    command " + shown + "\n  verify: " + plain + "\n    " + plain + "\n"
-	failure := &connect.Problem{Code: "invalid_argument", Message: "bad " + hidden, Hint: "use " + hidden}
+	failure := &connect.Problem{Code: "invalid_argument", Message: "bad " + hidden, Field: "/" + hidden, Hint: "use " + hidden}
 	result := connect.Result{Name: "n", Status: connect.Failed, CheckedBy: connect.Unchecked, Error: failure, NextSteps: steps}
 	for name, tc := range map[string]struct {
 		want  string
@@ -605,7 +659,7 @@ func TestAccountTextEscapesNextStepsAndErrors(t *testing.T) {
 		"status": {"Account: n\n" + wantSteps, func(w io.Writer) error {
 			return printAccount(w, connect.Report{Overview: connect.Overview{Name: "n"}, NextSteps: steps})
 		}},
-		"result": {"Account: n\nResult: failed\nError: bad " + shown + " use " + shown + "\n" + wantSteps, func(w io.Writer) error {
+		"result": {"Account: n\nResult: failed\nError: bad " + shown + " use " + shown + "\nCode: invalid_argument\nField: /" + shown + "\n" + wantSteps, func(w io.Writer) error {
 			return printResult(w, result)
 		}},
 	} {
