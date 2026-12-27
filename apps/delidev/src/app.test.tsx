@@ -2070,6 +2070,53 @@ test("manages AI Gateway virtual keys and hybrid installations natively", async 
   expect(await screen.findByText("vk_secret_once")).toBeTruthy();
 });
 
+test("revokes AI Gateway virtual keys using key.revoke", async () => {
+  const executed: Array<{ action: string; input: Record<string, unknown> }> =
+    [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      const input = JSON.parse(String(body.inputJson ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+      executed.push({ action, input });
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "key.list") {
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify([{ ID: "vk-1", Name: "ci-runner" }]),
+        };
+      }
+      if (action === "key.revoke") {
+        return { requestId: "r3", resultJson: "{}" };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  fireEvent.click(await screen.findByRole("tab", { name: /Virtual Keys/ }));
+  expect(await screen.findByText("ci-runner")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+  await waitFor(() =>
+    expect(executed).toContainEqual({
+      action: "key.revoke",
+      input: { KeyID: "vk-1" },
+    }),
+  );
+  expect(executed.some((e) => e.action === "key.cancel")).toBe(false);
+});
+
 test("invites organization members and creates session secrets in Workspace Admin", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),

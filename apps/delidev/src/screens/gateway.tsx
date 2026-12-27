@@ -294,10 +294,10 @@ export function GatewayWorkspace({
     },
   });
 
-  const cancelKey = useMutation({
+  const revokeKey = useMutation({
     mutationFn: (keyId: string) =>
       mgmt!.execute({
-        action: "key.cancel",
+        action: "key.revoke",
         workspace: activeWs,
         inputJson: JSON.stringify({ KeyID: keyId }),
       }),
@@ -701,8 +701,8 @@ export function GatewayWorkspace({
                           <Button
                             size={ButtonSize.Small}
                             variant={ButtonVariant.Danger}
-                            disabled={cancelKey.isPending}
-                            onClick={() => cancelKey.mutate(id)}
+                            disabled={revokeKey.isPending}
+                            onClick={() => revokeKey.mutate(id)}
                           >
                             {t("common.revoke")}
                           </Button>
