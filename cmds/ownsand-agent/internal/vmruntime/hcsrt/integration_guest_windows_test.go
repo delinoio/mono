@@ -35,7 +35,8 @@ import (
 //	$env:OWNSAND_HV_TEST_WINDOWS_IMAGE = "<state>\images\windows"
 //	.\hcsrt.test.exe -test.v -test.run TestHyperVWindowsIntegration -test.timeout 60m
 //
-// OWNSAND_HV_TEST_STATE_DIR keeps the VM directories, as for the Linux test.
+// OWNSAND_HV_TEST_STATE_DIR keeps the agent state and the console logs, as for
+// the Linux test.
 const envWindowsImage = "OWNSAND_HV_TEST_WINDOWS_IMAGE"
 
 // windowsCommand builds a create command whose disk request is diskGiB. The
@@ -110,6 +111,9 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 		if !bytes.Equal(data, imageMetadata) {
 			t.Fatalf("sandbox %s metadata differs from the source image", sandboxID)
 		}
+	}
+	if os.Getenv(envStateDir) != "" {
+		keepConsoleLogs(t, vmsDir, st.Path(consoleLogsDir))
 	}
 	hv, err := hcsrt.New(hcsrt.Options{WindowsImage: imageDir, VMsDir: vmsDir, Logger: logger})
 	if err != nil {

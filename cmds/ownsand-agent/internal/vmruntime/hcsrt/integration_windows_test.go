@@ -53,8 +53,9 @@ import (
 // OWNSAND_HV_TEST_OUTBOUND=1 also runs the OUTBOUND network policy checks,
 // which need internet access. OWNSAND_HV_TEST_LAN_ADDR names the host LAN
 // address to probe (default: the first non-loopback IPv4 address).
-// OWNSAND_HV_TEST_STATE_DIR keeps the agent state (VM directories with
-// console.log) in a directory instead of a temporary one. It must not be the
+// OWNSAND_HV_TEST_STATE_DIR keeps the agent state in a directory instead of a
+// temporary one, and keeps the console log of each VM in its console-logs
+// directory after the VM is deleted (see keepConsoleLogs). It must not be the
 // state directory of an installed agent: the fixtures own every VM that has a
 // directory there (see fixtureInventory).
 const (
@@ -250,10 +251,10 @@ func consoleTail(b []byte) []byte {
 }
 
 // consoleMarkerWait bounds the wait for a marker in console.log, and
-// consoleMarkerPoll is the pause between two reads.
+// consoleLogPoll is the pause between two looks at the console logs.
 const (
 	consoleMarkerWait = 30 * time.Second
-	consoleMarkerPoll = 100 * time.Millisecond
+	consoleLogPoll    = 100 * time.Millisecond
 )
 
 // waitForConsoleMarker reads the console log at path until it contains marker
@@ -268,7 +269,7 @@ func waitForConsoleMarker(ctx context.Context, path, marker string) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("%s has no %q (%d bytes, last read error %v, tail %q): %w", path, marker, len(b), err, consoleTail(b), ctx.Err())
-		case <-time.After(consoleMarkerPoll):
+		case <-time.After(consoleLogPoll):
 		}
 	}
 }
@@ -317,6 +318,9 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 		t.Fatal(err)
 	}
 	vmsDir := st.Path(store.VMsDir)
+	if os.Getenv(envStateDir) != "" {
+		keepConsoleLogs(t, vmsDir, st.Path(consoleLogsDir))
+	}
 	hv, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
