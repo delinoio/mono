@@ -21,6 +21,8 @@
   "include": [
     "src",
     "e2e",
+    "e2e-api",
+    "e2e-api.config.ts",
     "rsbuild.config.ts",
     "e2e.config.ts",
     "rstest.config.ts"

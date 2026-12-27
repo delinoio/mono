@@ -98,7 +98,7 @@ func (r *Runtime) windowsImageCheck(ctx context.Context) windowsImageState {
 	case images.ProbeDeferred:
 		slog.Debug("Windows base image probe deferred", "image_dir", r.opts.WindowsImage, "error", res.Err)
 		return windowsImageState{state: images.ProbeDeferred, cause: res.Err,
-			detail: fmt.Sprintf("the Windows base image was not sampled because an image build or recovery is in progress or the probe was canceled; the previous result stays until the next probe: %v", res.Err)}
+			detail: fmt.Sprintf("the Windows base image was not checked because an image build or recovery is in progress or the probe was canceled; the previous result stays until the next probe: %v", res.Err)}
 	}
 	return windowsImageState{state: images.ProbeAbsent, detail: windowsImageAbsentDetail(r.opts.WindowsImage, res.Err)}
 }

@@ -109,7 +109,7 @@ func TestParseProcessList(t *testing.T) {
 	}
 }
 
-func TestGroupsBelow(t *testing.T) {
+func TestWalkGroups(t *testing.T) {
 	procs := []process{
 		{pid: 10, ppid: 1, pgid: 10},   // helper (root)
 		{pid: 11, ppid: 10, pgid: 10},  // helper thread-like child in the helper group
@@ -124,10 +124,11 @@ func TestGroupsBelow(t *testing.T) {
 		{pid: 60, ppid: 1, pgid: 60},   // detached: parent is init
 		{pid: 61, ppid: 999, pgid: 61}, // parent missing from the list
 	}
-	got := groupsBelow(procs, 10, map[int]bool{0: true, 1: true, 10: true, 99: true})
+	groups, _ := walkGroups(procs, []int{10}, map[int]bool{0: true, 1: true, 10: true, 99: true})
+	got := sortedGroups(groups)
 	want := []int{20, 22, 30, 51}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("groupsBelow = %v; want %v", got, want)
+		t.Fatalf("walkGroups = %v; want %v", got, want)
 	}
 }
 

@@ -102,25 +102,36 @@ function checkSitemapLocations(sitemap: string, expected: string[]) {
   assert.equal(new Set(locations).size, locations.length);
 }
 
+const siteRoutes = ["index", "lino", "developers", "privacy", "about"] as const;
+
+/** Returns the routes of all pages for a registered language. */
+function localeRoutes(lang: string) {
+  return siteRoutes.map((route) =>
+    lang === registry.sourceLang ? route : `${lang}/${route}`,
+  );
+}
+
 /**
- * Asserts that the sitemap lists the home page of every registered language
+ * Asserts that the sitemap lists every page of every registered language
  * at the URL that the page publishes as its own hreflang alternate.
  */
 async function checkSitemap(outDir: string) {
   const sitemap = await readFile(join(outDir, "sitemap.xml"), "utf8");
   const expected: string[] = [];
   for (const lang of languages) {
-    const route = homeRoute(lang);
-    const html = await readFile(join(outDir, `${route}.html`), "utf8");
-    const own = languageAlternates(html).find(
-      ([hreflang]) => hreflang === lang,
-    );
-    assert.equal(
-      own?.[1],
-      alternateUrl(lang, sourceRoute(route, lang)),
-      `${route}.html must publish its own hreflang alternate`,
-    );
-    expected.push(own?.[1] ?? "");
+    for (const route of localeRoutes(lang)) {
+      const html = await readFile(join(outDir, `${route}.html`), "utf8");
+      assertLanguageAlternates(html, route, lang);
+      const own = languageAlternates(html).find(
+        ([hreflang]) => hreflang === lang,
+      );
+      assert.equal(
+        own?.[1],
+        alternateUrl(lang, sourceRoute(route, lang)),
+        `${route}.html must publish its own hreflang alternate`,
+      );
+      expected.push(own?.[1] ?? "");
+    }
   }
   checkSitemapLocations(sitemap, expected);
 }
@@ -524,7 +535,7 @@ async function checkHomeOutline(outDir: string) {
     assert.match(main, /<h1\b/, `${file} must keep its h1 in main`);
     assert.equal(
       main.match(/<h2\b[^>]*\sclass="rp-home-feature__title"/g)?.length,
-      3,
+      4,
       `${file} must keep its feature card titles at level 2`,
     );
   }
@@ -597,6 +608,7 @@ async function checkMarkdownDiscovery(outDir: string) {
       ["Delino Gateway", "gateway"],
       ["OwnSand", "ownsand"],
       ["SandRun", "sandrun"],
+      ["BYOA by Delino", "byoa"],
     ]) {
       const link = `- [**${title}**](https://docs.delino.io${docsPrefix}/guide/${page}): `;
       assert.ok(
@@ -819,7 +831,13 @@ describe("production Markdown discovery", () => {
       );
       await checkLogos(outDir);
       await checkMarkdownDiscovery(outDir);
-      await checkMarkdownPreambles(outDir, ["index.md"]);
+      await checkMarkdownPreambles(outDir, [
+        "index.md",
+        "lino.md",
+        "developers.md",
+        "privacy.md",
+        "about.md",
+      ]);
       await checkSitemap(outDir);
       await checkHomeSiblingLinks(outDir);
       await checkHomeOutline(outDir);

@@ -4,11 +4,22 @@ import {
   type GetHomeResponse,
   type Memory,
 } from "@delino/lino-protos/v1/lino_pb";
-import { useEffect, useRef, useState } from "react";
+import { Banner, BannerVariant } from "delino-ui/banner";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { EmptyState } from "delino-ui/empty-state";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.ts";
-import { native, uuidV7 } from "./ipc.ts";
+import { native, PlatformContext, uuidV7 } from "./ipc.ts";
 import { Sources } from "./Memories.tsx";
-import { DateTime, Failure, RichText, useAction, useLino } from "./shared.tsx";
+import {
+  DateTime,
+  Failure,
+  Icon,
+  IconName,
+  RichText,
+  useAction,
+  useLino,
+} from "./shared.tsx";
 
 export function linkOnly(text: string) {
   if (!/^https?:\/\/\S+$/i.test(text.trim())) return false;
@@ -58,7 +69,7 @@ export function Chat({
   references: Reference[];
   removeReference: (id: string) => void;
   openMemory: (id: string) => void;
-  setup: () => void;
+  setup?: () => void;
 }) {
   const { t, lang } = useI18n();
   const client = useLino();
@@ -66,13 +77,7 @@ export function Chat({
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Attachment[]>([]);
   const [title, setTitle] = useState("");
-  const [mac, setMac] = useState(false);
-  useEffect(() => {
-    void native
-      .status()
-      .then((s) => setMac(s.platform === "macos"))
-      .catch(() => setMac(false));
-  }, []);
+  const mac = useContext(PlatformContext) === "macos";
   const [recognize, setRecognize] = useState(false);
   const [limit, setLimit] = useState(false);
   const [saved, setSaved] = useState<string[]>([]);
@@ -149,9 +154,9 @@ export function Chat({
           ) {
             try {
               // Keep the recognized text for retries with the same request ID.
-              const text = await native.recognize(content, file.type);
-              if (!text.trim()) throw new RecognitionFailure();
-              attachment.extractedText = text;
+              const extracted = await native.recognize(content, file.type);
+              if (!extracted.trim()) throw new RecognitionFailure();
+              attachment.extractedText = extracted;
             } catch {
               throw new RecognitionFailure();
             }
@@ -201,7 +206,7 @@ export function Chat({
   return (
     <section
       hidden={!active}
-      className={drag ? "chat drag" : "chat"}
+      className={drag ? "lino-chat drag" : "lino-chat"}
       onDragOver={(e) => {
         e.preventDefault();
         if (!busy) setDrag(true);
@@ -227,14 +232,27 @@ export function Chat({
         }
       }}
     >
-      {!data.execution?.organizationId && (
-        <div className="notice line">
-          {t("chat.setup")}
-          <button onClick={setup}>{t("nav.computer")}</button>
+      {setup && !data.execution?.organizationId && (
+        <div className="lino-chat-banner">
+          <Banner
+            variant={BannerVariant.Info}
+            actions={
+              <Button
+                type="button"
+                variant={ButtonVariant.Secondary}
+                size={ButtonSize.Small}
+                onClick={setup}
+              >
+                {t("nav.computer")}
+              </Button>
+            }
+          >
+            {t("chat.setup")}
+          </Banner>
         </div>
       )}
       <div
-        className="messages"
+        className="lino-messages"
         ref={log}
         role="log"
         aria-label={t("nav.chat")}
@@ -245,48 +263,126 @@ export function Chat({
         }}
       >
         {!data.messages.length && (
-          <div className="empty">
-            <img src="/icon.svg" width="60" height="60" alt="" />
-            <h2>{t("chat.welcome")}</h2>
-            <p>{t("chat.hint")}</p>
-          </div>
+          <EmptyState
+            className="lino-chat-empty"
+            icon={<img src="/icon.svg" width="56" height="56" alt="" />}
+            title={t("chat.welcome")}
+            description={t("chat.hint")}
+          />
         )}
-        {data.messages.map((message) => (
-          <article
-            key={message.messageId}
-            className={message.role === Role.USER ? "message mine" : "message"}
-          >
-            <div className="line">
-              <strong>
-                {message.role === Role.USER ? t("chat.you") : "Lino"}
-              </strong>
-              <DateTime at={message.createdAt} />
-            </div>
-            <RichText text={message.text} />
-            <Sources ids={message.memoryIds} onOpen={openMemory} />
-          </article>
-        ))}
+        {data.messages.map((message) => {
+          const mine = message.role === Role.USER;
+          return (
+            <article
+              key={message.messageId}
+              className={mine ? "lino-message mine" : "lino-message"}
+            >
+              <div className="lino-message-meta">
+                {!mine && (
+                  <img
+                    src="/icon.svg"
+                    width="20"
+                    height="20"
+                    alt=""
+                    className="lino-message-avatar"
+                  />
+                )}
+                <strong>{mine ? t("chat.you") : "Lino"}</strong>
+                <DateTime at={message.createdAt} />
+              </div>
+              <div className="lino-message-bubble">
+                <RichText text={message.text} />
+                <Sources ids={message.memoryIds} onOpen={openMemory} />
+              </div>
+            </article>
+          );
+        })}
       </div>
       {data.pendingCount > 0 && (
-        <div className="activity" role="status">
-          {t("task.pending")} · {data.pendingCount.toLocaleString(lang)}{" "}
-          {data.blockedReason && " · " + data.blockedReason}
+        <div className="lino-activity-wrap">
+          <div className="lino-activity" role="status">
+            <span className="lino-pulse-dot" aria-hidden="true" />
+            <span>
+              {t("task.pending")} · {data.pendingCount.toLocaleString(lang)}
+              {data.blockedReason && ` · ${data.blockedReason}`}
+            </span>
+          </div>
         </div>
       )}
       <form
-        className="composer"
+        className="lino-composer"
         onSubmit={(e) => {
           e.preventDefault();
           submit(saveOnly);
         }}
       >
         {action.error instanceof RecognitionFailure ? (
-          <p role="alert">{t("chat.recognizeFailed")}</p>
+          <Banner variant={BannerVariant.Danger} role="alert">
+            {t("chat.recognizeFailed")}
+          </Banner>
         ) : (
           action.isError && <Failure />
         )}
+        {tooLong && (
+          <Banner variant={BannerVariant.Danger} role="alert">
+            {t("chat.tooLong")}
+          </Banner>
+        )}
+        {tooMany && (
+          <Banner variant={BannerVariant.Danger} role="alert">
+            {t("chat.tooMany")}
+          </Banner>
+        )}
+        {limit && (
+          <Banner variant={BannerVariant.Danger} role="alert">
+            {t("chat.limit")}
+          </Banner>
+        )}
+        {saved.length > 0 && (
+          <div className="lino-saved-toast" role="status">
+            <span>{t("chat.saved")}</span>
+            <Sources ids={saved} onOpen={openMemory} />
+          </div>
+        )}
+        {(files.length > 0 || references.length > 0) && (
+          <div className="lino-attachments">
+            {files.map(({ file, id }) => (
+              <button
+                key={id}
+                type="button"
+                className="lino-chip"
+                disabled={busy}
+                aria-label={t("chat.remove") + " · " + file.name}
+                onClick={() => {
+                  const remaining = files.filter((f) => f.id !== id);
+                  if (!remaining.some((f) => supportsRecognition(f.file)))
+                    setRecognize(false);
+                  setFiles(remaining);
+                }}
+              >
+                <Icon name={IconName.Paperclip} size={14} />
+                <span className="lino-chip-label">{file.name}</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            ))}
+            {references.map(({ title: refTitle, memoryId }) => (
+              <button
+                key={memoryId}
+                type="button"
+                className="lino-chip ref"
+                disabled={busy}
+                aria-label={t("chat.remove") + " · " + refTitle}
+                onClick={() => removeReference(memoryId)}
+              >
+                <Icon name={IconName.Bookmark} size={14} />
+                <span className="lino-chip-label">{refTitle}</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            ))}
+          </div>
+        )}
         {mac && files.some((item) => supportsRecognition(item.file)) && (
-          <label className="recognition">
+          <label className="lino-recognition">
             <input
               type="checkbox"
               checked={recognize}
@@ -303,52 +399,15 @@ export function Chat({
               }}
             />
             <span>
-              {t("chat.recognize")}
+              <strong>{t("chat.recognize")}</strong>
               <small>{t("chat.recognizeHint")}</small>
             </span>
           </label>
         )}
-        {tooLong && <p role="alert">{t("chat.tooLong")}</p>}
-        {tooMany && <p role="alert">{t("chat.tooMany")}</p>}
-        {limit && <p role="alert">{t("chat.limit")}</p>}
-        {saved.length > 0 && (
-          <div role="status">
-            {t("chat.saved")}
-            <Sources ids={saved} onOpen={openMemory} />
-          </div>
-        )}
-        <div className="line attachments">
-          {files.map(({ file, id }) => (
-            <button
-              key={id}
-              type="button"
-              disabled={busy}
-              aria-label={t("chat.remove") + " · " + file.name}
-              onClick={() => {
-                const remaining = files.filter((f) => f.id !== id);
-                if (!remaining.some((f) => supportsRecognition(f.file)))
-                  setRecognize(false);
-                setFiles(remaining);
-              }}
-            >
-              {file.name} ×
-            </button>
-          ))}
-          {references.map(({ title, memoryId }) => (
-            <button
-              key={memoryId}
-              type="button"
-              disabled={busy}
-              aria-label={t("chat.remove") + " · " + title}
-              onClick={() => removeReference(memoryId)}
-            >
-              {title} ×
-            </button>
-          ))}
-        </div>
-        {title && <small>{title}</small>}
+        {title && <small className="lino-link-title">{title}</small>}
         <textarea
           ref={input}
+          className="lino-composer-input"
           rows={3}
           readOnly={busy}
           aria-label={t("chat.prompt")}
@@ -376,7 +435,7 @@ export function Chat({
             } else if (receiveLink(e.clipboardData)) e.preventDefault();
           }}
         />
-        <div className="line">
+        <div className="lino-composer-bar">
           <input
             type="file"
             multiple
@@ -387,30 +446,36 @@ export function Chat({
               e.target.value = "";
             }}
           />
-          <button
+          <Button
             disabled={busy}
             type="button"
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
             onClick={() => picker.current?.click()}
           >
-            ＋ {t("chat.attach")}
-          </button>
-          <div className="spacer" />
+            <Icon name={IconName.Paperclip} size={15} />
+            {t("chat.attach")}
+          </Button>
+          <div className="lino-spacer" />
           {!saveOnly && (
-            <button
+            <Button
               disabled={invalid}
               type="button"
+              variant={ButtonVariant.Secondary}
+              size={ButtonSize.Small}
               onClick={() => submit(true)}
             >
               {t("chat.save")}
-            </button>
+            </Button>
           )}
-          <button
+          <Button
             disabled={invalid || tooLong}
             type="submit"
-            className="primary"
+            variant={ButtonVariant.Primary}
+            size={ButtonSize.Small}
           >
             {t(busy ? "chat.pending" : saveOnly ? "chat.save" : "chat.send")}
-          </button>
+          </Button>
         </div>
       </form>
     </section>

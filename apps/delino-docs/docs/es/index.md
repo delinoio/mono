@@ -17,7 +17,7 @@ hero:
     alt: Logotipo de Delino
 features:
   - title: Delino Gateway
-    details: Ofrezca un único punto de conexión para sus proveedores de modelos desde su propio servidor. Configure rutas, claves de espacios de trabajo y presupuestos.
+    details: Ofrezca un único endpoint para sus proveedores de modelos desde su propio servidor. Configure rutas, claves de espacios de trabajo y presupuestos.
     link: /es/guide/gateway
   - title: OwnSand
     details: Convierta sus dispositivos Linux, macOS y Windows en una nube privada de sandboxes. Añada dispositivos y cree sandboxes.

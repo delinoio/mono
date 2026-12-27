@@ -516,6 +516,19 @@ func (h *BillingAccountHandler) AcceptInvitation(ctx context.Context, req *conne
 	var acceptTime time.Time
 	audit := &auditLog{}
 	err = h.db.InTx(ctx, func(tx pgx.Tx) error {
+		// Serialize with DeleteAccount in the same lock order
+		// (account_delete:<userID> before billing_accounts) so an account
+		// being deleted cannot join a billing account concurrently.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('account_delete:' || $1, 0))`, userID); err != nil {
+			return err
+		}
+		var deleting bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = $1)`, userID).Scan(&deleting); err != nil {
+			return err
+		}
+		if deleting {
+			return failedPrecondition("cannot accept an invitation while your account is being deleted")
+		}
 		// Lock the billing account first, as every other change does, then
 		// read the invitation again under that lock.
 		var name string

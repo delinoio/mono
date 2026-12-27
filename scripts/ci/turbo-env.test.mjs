@@ -35,7 +35,7 @@ const shellEnv = {
 const expectedPassThroughEnv = {
   // Turbo reports the pass-through list sorted.
   "@apps/gateway#dev": null,
-  "@apps/lino#dev": null,
+  "@apps/lino#dev": ["TAURI_DEV_HOST"],
   "@delino-gateway/gateway#dev": [
     "ADDR",
     "AUDIT_TTL",

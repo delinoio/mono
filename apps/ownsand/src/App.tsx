@@ -270,7 +270,7 @@ function SignIn({ configured }: { configured: boolean }) {
       {/* The heading below already names the product. */}
       <PublicTopBar brand={false} />
       <main className="sign-in">
-        <DelinoLogoMark />
+        <DelinoLogoMark product="OwnSand" />
         {/* tabindex="-1" makes the heading a focus target, like PageHeader's,
             so a navigation to this page can focus it; it is not a Tab stop. */}
         <h1 tabIndex={-1}>OwnSand</h1>

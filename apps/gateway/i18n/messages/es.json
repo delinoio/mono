@@ -979,7 +979,7 @@
   "priceReview.currentInOutPer1m": "Actual (entrada / salida por 1M)",
   "priceReview.newInOutPer1m": "Nuevo (entrada / salida por 1M)",
   "priceReview.decision": "Decisión",
-  "priceReview.keepCurrent": "Mantener actual",
+  "priceReview.keepCurrent": "Mantener el actual",
   "priceReview.keepCurrentPriceOfFrom": "Mantener el precio actual de {model} de {provider}",
   "priceReview.accept": "Aceptar",
   "priceReview.acceptNewPriceOfFrom": "Aceptar el nuevo precio de {model} de {provider}",

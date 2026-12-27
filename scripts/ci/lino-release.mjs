@@ -17,6 +17,8 @@ import {
   requireSecrets,
   requireVersion,
   run,
+  signIos,
+  uploadTestFlight,
   withIdentity,
   withWorkDirectory,
 } from "./delidev-release.mjs";
@@ -26,6 +28,12 @@ const packageName = "@apps/lino";
 const tagName = (version) => `${packageName}@${version}`;
 const diskImage = (version) => `Lino_${version}_macos-arm64.dmg`;
 const licenses = ["LICENSE-APACHE", "NOTICE"];
+const ios = {
+  product: "Lino",
+  identifier: "io.delino.lino",
+  archive: "lino_iOS.xcarchive",
+  checkArchive: checkIosArchive,
+};
 
 // deploy-release.sh can replay the version commit onto a newer main. The
 // annotated tag still points at the original commit. Build its sole parent,
@@ -86,7 +94,10 @@ export function checkApp(app, version, runner = run) {
     runner("lipo", ["-archs", join(contents, "MacOS/lino")]) !== "arm64"
   )
     throw new Error("Unexpected Lino application, version or architecture");
-  const directory = join(contents, "Resources/licenses");
+  return checkNotices(join(contents, "Resources/licenses"));
+}
+
+function checkNotices(directory) {
   for (const name of [
     ...licenses,
     "npm/LICENSES.txt",
@@ -97,6 +108,47 @@ export function checkApp(app, version, runner = run) {
       throw new Error(`Empty notice: ${name}`);
   }
   return directory;
+}
+
+export function checkIosArchive(archive, version, runner = run) {
+  const applications = join(archive, "Products/Applications");
+  const app = join(applications, "Lino.app");
+  const plist = (field, ...options) =>
+    runner("plutil", [
+      "-extract",
+      field,
+      "raw",
+      ...options,
+      "-o",
+      "-",
+      join(app, "Info.plist"),
+    ]);
+  if (
+    readdirSync(applications).length !== 1 ||
+    readdirSync(archive, { recursive: true, withFileTypes: true }).some(
+      (entry) => !entry.isFile() && !entry.isDirectory(),
+    ) ||
+    plist("CFBundleIdentifier") !== ios.identifier ||
+    plist("CFBundleExecutable") !== ios.product ||
+    plist("CFBundleShortVersionString") !== version ||
+    plist("CFBundleVersion") !== version ||
+    plist("CFBundleSupportedPlatforms.0") !== "iPhoneOS" ||
+    runner("lipo", ["-archs", join(app, ios.product)]) !== "arm64"
+  )
+    throw new Error("Unexpected Lino iOS application, version or architecture");
+  const directory = checkNotices(join(app, "assets/licenses"));
+  const crates = readFileSync(join(directory, "rust/LICENSES.txt"), "utf8");
+  if (
+    plist("ITSAppUsesNonExemptEncryption", "-expect", "bool") !== "false" ||
+    !/^native-tls /m.test(crates) ||
+    !/^security-framework /m.test(crates) ||
+    /^(?:rustls|ring|openssl(?:-sys)?|aws-lc-(?:rs|sys)|boring(?:-sys)?) /m.test(
+      crates,
+    )
+  )
+    throw new Error(
+      "Review Lino iOS encryption and export compliance before signing",
+    );
 }
 
 async function sign(env) {
@@ -174,7 +226,7 @@ async function sign(env) {
   });
 }
 
-export function draft(env, runner = run) {
+function verifyTag(env, runner) {
   const version = requireVersion(env);
   const [repo, tagId] = requireSecrets(
     env,
@@ -187,6 +239,11 @@ export function draft(env, runner = run) {
   const ref = JSON.parse(gh("api", `repos/${repo}/git/ref/tags/${tag}`));
   if (ref.object.type !== "tag" || ref.object.sha !== tagId)
     throw new Error("Lino release tag changed");
+  return { version, repo, tag, gh };
+}
+
+export function draft(env, runner = run) {
+  const { version, repo, tag, gh } = verifyTag(env, runner);
   const pages = JSON.parse(
     gh("api", `repos/${repo}/releases?per_page=100`, "--paginate", "--slurp"),
   );
@@ -232,7 +289,23 @@ if (isWorkspaceCli(import.meta)) {
     case "draft":
       draft(process.env);
       break;
+    case "sign-ios":
+      await signIos(
+        join(process.env.RUNNER_TEMP, "unsigned"),
+        join(process.env.RUNNER_TEMP, "signed"),
+        { ...ios, env: process.env },
+      );
+      break;
+    case "upload-testflight":
+      verifyTag(process.env, run);
+      await uploadTestFlight(join(process.env.RUNNER_TEMP, "signed"), {
+        ...ios,
+        env: process.env,
+      });
+      break;
     default:
-      throw new Error("Expected plan, sign or draft");
+      throw new Error(
+        "Expected plan, sign, draft, sign-ios or upload-testflight",
+      );
   }
 }

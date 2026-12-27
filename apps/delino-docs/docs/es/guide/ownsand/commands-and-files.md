@@ -52,7 +52,7 @@ El comando se ejecuta en el dispositivo independientemente de la conexión. Si s
 - Ctrl+C solo cierra la CLI. El comando sigue ejecutándose en el sandbox. Para detenerlo, use `--timeout` o detenga su proceso con un segundo comando.
 - La CLI no puede volver a conectarse a un comando que haya iniciado anteriormente. El SDK sí puede hacerlo.
 - Cuando se agota el tiempo de espera, OwnSand solicita a los procesos de un sandbox de Linux o macOS que se detengan y fuerza su cierre 10 segundos después. En un sandbox de Windows, los finaliza de inmediato.
-- El dispositivo conserva los últimos 8 MiB de la salida estándar y los últimos 8 MiB del error estándar por si se interrumpe la conexión. Si se pierden más datos, la CLI muestra `warning: output was lost`. Si la salida es grande, escríbala en un archivo del sandbox y lea el archivo.
+- El dispositivo conserva los últimos 8 MiB de la salida estándar y los últimos 8 MiB del error estándar por si se interrumpe la conexión. Si la salida que la CLI no llegó a recibir supera esa cantidad, muestra `warning: output was lost`. Si la salida es grande, escríbala en un archivo del sandbox y lea el archivo.
 
 Para iniciar un proceso que siga ejecutándose una vez finalizado el comando, ejecútelo en segundo plano y redirija su salida a un archivo:
 

@@ -13,7 +13,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
-import { checkApp, draft, plan } from "./lino-release.mjs";
+import { readProfile } from "./delidev-release.mjs";
+import { checkApp, checkIosArchive, draft, plan } from "./lino-release.mjs";
 
 isolateGitEnvironment(process.env);
 
@@ -63,9 +64,7 @@ test("plan follows the recorded deployment even when its version commit was repl
   assert.throws(() => plan(root), /deployment record/);
 });
 
-test("checkApp requires the Lino executable, the exact arm64 build and bundled notices", (t) => {
-  const app = workspace(t);
-  const licenses = join(app, "Contents/Resources/licenses");
+function writeNotices(licenses) {
   for (const name of [
     "LICENSE-APACHE",
     "NOTICE",
@@ -77,6 +76,12 @@ test("checkApp requires the Lino executable, the exact arm64 build and bundled n
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "notice");
   }
+}
+
+test("checkApp requires the Lino executable, the exact arm64 build and bundled notices", (t) => {
+  const app = workspace(t);
+  const licenses = join(app, "Contents/Resources/licenses");
+  writeNotices(licenses);
   const fields = {
     CFBundleIdentifier: "io.delino.lino",
     CFBundleExecutable: "lino",
@@ -95,6 +100,69 @@ test("checkApp requires the Lino executable, the exact arm64 build and bundled n
   );
   writeFileSync(join(licenses, "NOTICE"), "");
   assert.throws(() => checkApp(app, version, runner), /Empty notice/);
+});
+
+test("iOS signing requires an iPhoneOS archive with the reviewed encryption settings", (t) => {
+  const archive = workspace(t);
+  const licenses = join(
+    archive,
+    "Products/Applications/Lino.app/assets/licenses",
+  );
+  writeNotices(licenses);
+  const notices = join(licenses, "rust/LICENSES.txt");
+  const systemTls =
+    "native-tls 0.2.18\nsecurity-framework 3.7.0\nrustls-pki-types 1.16.0\n";
+  writeFileSync(notices, systemTls);
+  const fields = {
+    CFBundleIdentifier: "io.delino.lino",
+    CFBundleExecutable: "Lino",
+    CFBundleShortVersionString: version,
+    CFBundleVersion: version,
+    "CFBundleSupportedPlatforms.0": "iPhoneOS",
+    ITSAppUsesNonExemptEncryption: "false",
+  };
+  const runner = (tool, args) => {
+    if (tool === "lipo") return "arm64";
+    if (args[1] === "ITSAppUsesNonExemptEncryption")
+      assert.deepEqual(args.slice(3, 5), ["-expect", "bool"]);
+    return fields[args[1]];
+  };
+  checkIosArchive(archive, version, runner);
+  assert.throws(() => checkIosArchive(archive, "0.1.2", runner), /version/);
+  fields["CFBundleSupportedPlatforms.0"] = "iPhoneSimulator";
+  assert.throws(() => checkIosArchive(archive, version, runner), /application/);
+  fields["CFBundleSupportedPlatforms.0"] = "iPhoneOS";
+  fields.ITSAppUsesNonExemptEncryption = "true";
+  assert.throws(() => checkIosArchive(archive, version, runner), /encryption/);
+  fields.ITSAppUsesNonExemptEncryption = "false";
+  for (const crates of [
+    "",
+    systemTls + "ring 0.17.0",
+    systemTls + "rustls 0.23.0",
+  ]) {
+    writeFileSync(notices, crates || "other 1.0.0");
+    assert.throws(
+      () => checkIosArchive(archive, version, runner),
+      /encryption/,
+    );
+  }
+});
+
+test("the Lino and DeliDev App Store profiles are not interchangeable", () => {
+  const profile = {
+    TeamIdentifier: ["TEAM"],
+    UUID: "uuid",
+    ExpirationDate: "2030-01-01",
+    Entitlements: { "application-identifier": "TEAM.io.delino.lino" },
+  };
+  const now = Date.parse("2026-01-01");
+  assert.equal(readProfile(profile, now, "io.delino.lino").uuid, "uuid");
+  assert.throws(() => readProfile(profile, now), /not io.delino.delidev/);
+  profile.Entitlements["application-identifier"] = "TEAM.io.delino.delidev";
+  assert.throws(
+    () => readProfile(profile, now, "io.delino.lino"),
+    /not io.delino.lino/,
+  );
 });
 
 test("draft verifies the tag and preserves existing releases and drafts", (t) => {
@@ -177,4 +245,31 @@ test("the manual workflow isolates signing from the build and downloads by artif
   assert.match(sign, /if: needs\.build\.outputs\.artifact == ''\s+run: exit 1/);
   assert.match(sign, /artifact-ids: \$\{\{ needs.build.outputs.artifact \}\}/);
   assert.doesNotMatch(sign, /upload-artifact|pnpm install|tauri build/);
+});
+
+test("TestFlight requires export review and signs the exact unsigned archive on a fresh runner", () => {
+  const workflow = readFileSync(
+    new URL("../../.github/workflows/lino-ios.yml", import.meta.url),
+    "utf8",
+  );
+  const [build, sign] = workflow.split("\n  testflight:\n");
+  assert.match(build, /workflow_dispatch:/);
+  assert.match(build, /if: github.ref == 'refs\/heads\/main'/);
+  assert.match(build, /!inputs.export_reviewed \}\}\s+run: exit 1/);
+  assert.match(build, /ref: \$\{\{ needs.plan.outputs.revision \}\}/);
+  assert.match(build, /native-version\.mjs set @apps\/lino/);
+  assert.match(build, /tauri ios build --ci --archive-only --no-sign/);
+  assert.doesNotMatch(build, /secrets\.|contents: write|environment: releases/);
+  assert.match(sign, /environment: releases/);
+  assert.match(sign, /if: needs\.build\.outputs\.artifact == ''\s+run: exit 1/);
+  assert.match(sign, /artifact-ids: \$\{\{ needs.build.outputs.artifact \}\}/);
+  assert.match(sign, /secrets\.LINO_APPLE_APP_STORE_PROVISIONING_PROFILE/);
+  assert.match(
+    sign,
+    /lino-release\.mjs sign-ios[\s\S]*needs.plan.outputs.tag_id[\s\S]*lino-release\.mjs upload-testflight/,
+  );
+  assert.doesNotMatch(
+    sign,
+    /secrets\.APPLE_APP_STORE_PROVISIONING_PROFILE|upload-artifact|pnpm install|tauri ios build/,
+  );
 });

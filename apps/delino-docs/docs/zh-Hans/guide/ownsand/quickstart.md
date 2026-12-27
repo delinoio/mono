@@ -30,7 +30,7 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 1. 准备一个订阅有效且有可用额度的[计费账户](/zh-Hans/guide/accounts-billing)。
 2. 在 OwnSand 控制台中，打开**设置**，然后打开**计费与用量**。
-3. 选择**关联结算账号**，选择账户，然后选择**关联**。
+3. 选择**关联计费账户**，选择账户，然后选择**关联**。
 
 控制台顶部的受限提示将消失。
 

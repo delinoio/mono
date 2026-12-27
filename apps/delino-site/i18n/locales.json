@@ -1,6 +1,6 @@
 {
   "sourceLang": "en",
-  "context": "Public marketing website of Delino, built with Rspress. Keep the product names Delino, Delino Docs, Delino Gateway, OwnSand and SandRun unchanged.",
+  "context": "Public marketing website of Delino, built with Rspress. Keep the product names Delino, Delino Docs, Delino Accounts, Lino, Delino Gateway, OwnSand, SandRun, and BYOA by Delino unchanged.",
   "locales": [
     { "lang": "en", "label": "English" },
     { "lang": "ko", "label": "한국어" },

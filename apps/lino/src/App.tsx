@@ -10,15 +10,34 @@ import {
   QueryClientProvider,
   useQueryClient,
 } from "@tanstack/react-query";
+import { Badge, BadgeVariant } from "delino-ui/badge";
+import { Banner, BannerVariant } from "delino-ui/banner";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { Card } from "delino-ui/card";
+import { Progress } from "delino-ui/progress";
+import { Separator } from "delino-ui/separator";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useI18n, type MessageKey } from "./i18n.ts";
-import { expired, linoTransport, native, type Session } from "./ipc.ts";
-import { Failure, LanguageMenu } from "./shared.tsx";
 import { Chat } from "./Chat.tsx";
-import { Memories } from "./Memories.tsx";
-import { Tasks, Briefing, Settings } from "./Work.tsx";
 import { Computer } from "./Computer.tsx";
-import { useOnboarding } from "./onboarding/index.ts";
+import { useI18n, type MessageKey } from "./i18n.ts";
+import {
+  expired,
+  linoTransport,
+  native,
+  PlatformContext,
+  useDesktop,
+  type Session,
+} from "./ipc.ts";
+import { Memories } from "./Memories.tsx";
+import { useOnboarding, type SetupState } from "./onboarding/index.ts";
+import { Failure, Icon, IconName, LanguageMenu } from "./shared.tsx";
+import { Briefing, Settings, Tasks } from "./Work.tsx";
+
+enum ComputerTone {
+  Ready = "ready",
+  Attention = "attention",
+  Offline = "offline",
+}
 
 export function App() {
   const { t } = useI18n();
@@ -28,7 +47,7 @@ export function App() {
   const [code, setCode] = useState("");
   const generation = useRef(0);
   useEffect(() => {
-    if (native.available())
+    if (session?.platform === "macos" || session?.platform === "windows")
       void native
         .tray({
           open: t("common.open"),
@@ -41,7 +60,7 @@ export function App() {
           setup: t("setup.error"),
         })
         .catch(() => console.warn("lino_tray_unavailable"));
-  }, [t]);
+  }, [session?.platform, t]);
 
   async function run(operation: (current: number) => Promise<Session>) {
     const current = ++generation.current;
@@ -76,7 +95,7 @@ export function App() {
       ) {
         generation.current++;
         setBusy(false);
-        setSession({ configured: true, sessionId: null });
+        setSession({ ...session, sessionId: null });
         setError("auth.expired");
       }
     };
@@ -86,61 +105,125 @@ export function App() {
 
   const signOut = () =>
     run(async () => {
-      setSession({ configured: true, sessionId: null });
+      setSession((previous) => previous && { ...previous, sessionId: null });
       await native.signOut();
-      return { configured: true, sessionId: null };
+      return native.status();
     });
-  const signIn = () =>
+  const signIn = (currentSession: Session) =>
     run(async (current) => {
       const sessionId = await native.signIn((next) => {
         if (current === generation.current) setCode(next);
       });
-      return { configured: true, sessionId };
+      return { ...currentSession, sessionId };
     });
 
   if (session?.sessionId)
     return (
-      <Workspace
-        key={session.sessionId}
-        sessionId={session.sessionId}
-        signOut={signOut}
-      />
+      <PlatformContext value={session.platform}>
+        <Workspace
+          key={session.sessionId}
+          sessionId={session.sessionId}
+          signOut={signOut}
+        />
+      </PlatformContext>
     );
+
+  const highlights: Array<{
+    icon: IconName;
+    title: MessageKey;
+    desc: MessageKey;
+  }> = [
+    {
+      icon: IconName.Memory,
+      title: "nav.memory",
+      desc: "memory.empty",
+    },
+    {
+      icon: IconName.Tasks,
+      title: "nav.tasks",
+      desc: "task.empty",
+    },
+    {
+      icon: IconName.Briefing,
+      title: "nav.briefing",
+      desc: "brief.empty",
+    },
+  ];
+
   return (
-    <main className="welcome">
-      <div className="corner">
-        <LanguageMenu />
+    <main className="lino-welcome">
+      <div className="lino-welcome-corner">
+        <LanguageMenu compact />
       </div>
-      <section>
-        <img src="/icon.svg" alt="" width="82" height="82" />
-        <h1>{t("auth.welcome")}</h1>
-        <p>{t("auth.intro")}</p>
+      <Card className="lino-welcome-card" aria-label={t("auth.welcome")}>
+        <img
+          src="/icon.svg"
+          alt=""
+          width="72"
+          height="72"
+          className="lino-welcome-logo"
+        />
+        <div className="lino-welcome-head">
+          <h1>{t("auth.welcome")}</h1>
+          <p className="lino-muted">{t("auth.intro")}</p>
+        </div>
+        <ul className="lino-welcome-highlights">
+          {highlights.map((item) => (
+            <li key={item.title}>
+              <span className="lino-highlight-icon" aria-hidden="true">
+                <Icon name={item.icon} size={18} />
+              </span>
+              <div>
+                <strong>{t(item.title)}</strong>
+                <p>{t(item.desc)}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
         {!native.available() ? (
-          <p>{t("app.browser")}</p>
+          <Banner variant={BannerVariant.Info}>{t("app.browser")}</Banner>
         ) : session?.configured === false ? (
-          <p role="alert">{t("auth.disabled")}</p>
+          <Banner variant={BannerVariant.Danger} role="alert">
+            {t("auth.disabled")}
+          </Banner>
         ) : busy ? (
-          <div role="status">
+          <div className="lino-auth-pending" role="status">
             {code ? (
-              <>
+              <div className="lino-code-box">
                 <p>{t("auth.code")}</p>
-                <strong className="code">{code}</strong>
-              </>
+                <strong className="lino-code">{code}</strong>
+              </div>
             ) : (
-              t("common.loading")
+              <Progress label={t("common.loading")} value={null} />
             )}
-            {session && <button onClick={signOut}>{t("common.cancel")}</button>}
+            {session && (
+              <Button
+                type="button"
+                variant={ButtonVariant.Secondary}
+                fullWidth
+                onClick={signOut}
+              >
+                {t("common.cancel")}
+              </Button>
+            )}
           </div>
         ) : (
-          <button
-            className="primary"
-            onClick={session ? signIn : () => run(native.status)}
+          <Button
+            type="button"
+            variant={ButtonVariant.Primary}
+            size={ButtonSize.Large}
+            fullWidth
+            onClick={() => (session ? signIn(session) : run(native.status))}
           >
             {t(session ? "auth.signIn" : "common.retry")}
-          </button>
+          </Button>
         )}
-        {error && <p role="alert">{t(error)}</p>}
-      </section>
+        {error && (
+          <Banner variant={BannerVariant.Danger} role="alert">
+            {t(error)}
+          </Banner>
+        )}
+      </Card>
     </main>
   );
 }
@@ -172,16 +255,22 @@ function Workspace({
   );
 }
 
-const icons = {
-  chat: "M20 12a8 8 0 0 1-11 7.4L4 21l1.6-5A8 8 0 1 1 20 12Z M9 11h.1m3 0h.1m3 0h.1",
-  memory: "M4 6l8-3 8 3-8 3-8-3Zm0 6 8 3 8-3M4 18l8 3 8-3",
-  tasks: "M4 4h16v16H4z M8 12l3 3 5-6",
-  briefing: "M5 17h14l-1-3v-4a6 6 0 0 0-12 0v4l-1 3Zm5 3q2 2 4 0",
-  computer: "M3 4h18v13H3z M12 17v3m-5 0h10",
-  settings:
-    "M4 7h4m4 0h8M4 17h9m4 0h3M8 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
-};
-type Page = keyof typeof icons;
+const navItems = {
+  primary: [
+    { id: "chat", icon: IconName.Chat },
+    { id: "memory", icon: IconName.Memory },
+    { id: "tasks", icon: IconName.Tasks },
+    { id: "briefing", icon: IconName.Briefing },
+  ],
+  system: [
+    { id: "computer", icon: IconName.Computer },
+    { id: "settings", icon: IconName.Settings },
+  ],
+} as const;
+
+type Page =
+  | (typeof navItems.primary)[number]["id"]
+  | (typeof navItems.system)[number]["id"];
 
 function Home({
   sessionId,
@@ -192,34 +281,51 @@ function Home({
 }) {
   const { t } = useI18n();
   const cache = useQueryClient();
+  const desktop = useDesktop();
   const home = useQuery(
     LinoService.method.getHome,
     {},
     {
       refetchInterval: 10000,
-      refetchIntervalInBackground: true,
+      refetchIntervalInBackground: desktop,
     },
   );
   useEffect(() => {
     // An unchanged response can share its data object with the previous poll.
-    if (home.data)
+    if (desktop && home.data)
       notifyUrgent(home.data, t("nav.briefing") + " · " + t("brief.urgent"));
-  }, [home.data, home.dataUpdatedAt, t]);
+  }, [desktop, home.data, home.dataUpdatedAt, t]);
   if (!home.data)
     return (
-      <main className="welcome">
-        <section>
+      <main className="lino-welcome">
+        <Card className="lino-welcome-card lino-loading-card">
+          <img
+            src="/icon.svg"
+            alt=""
+            width="56"
+            height="56"
+            className="lino-welcome-logo"
+          />
           {home.isError ? (
             <Failure retry={home.refetch} />
           ) : (
-            <p role="status">{t("common.loading")}</p>
+            <div className="lino-loading-status" role="status">
+              <Progress label={t("common.loading")} value={null} />
+            </div>
           )}
-          <button onClick={signOut}>{t("auth.signOut")}</button>
-        </section>
+          <Button
+            type="button"
+            variant={ButtonVariant.Secondary}
+            onClick={signOut}
+          >
+            {t("auth.signOut")}
+          </Button>
+        </Card>
       </main>
     );
+  const View = desktop ? DesktopAssistant : Assistant;
   return (
-    <Assistant
+    <View
       data={home.data}
       sessionId={sessionId}
       stale={home.isError}
@@ -257,35 +363,82 @@ export function notifyUrgent(data: GetHomeResponse, body: string) {
   }
 }
 
-function Assistant({
-  data,
-  sessionId,
-  stale,
-  signOut,
-  refresh,
-}: {
+interface AssistantProps {
   data: GetHomeResponse;
   sessionId: string;
   stale: boolean;
   signOut: () => void;
   refresh: () => void;
-}) {
-  const { t, lang } = useI18n();
+}
+
+function DesktopAssistant(props: AssistantProps) {
+  const { sessionId, data } = props;
   const auth = useMemo(
     () => ({ sessionId, userId: data.userId }),
     [sessionId, data.userId],
   );
   const setup = useOnboarding(auth);
+  useEffect(() => {
+    if (setup.state.step === "ready") props.refresh();
+  }, [setup.state.step]);
+  return <Assistant {...props} setup={setup} />;
+}
+
+function computerStatus(state: SetupState) {
+  const { step, mode, device, organizations, organizationId } = state;
+  const managed =
+    mode !== "chat" &&
+    !!device?.deviceId &&
+    !!organizationId &&
+    device.organizationId === organizationId;
+  const computerStatusKey: MessageKey =
+    step === "ready" && device && managed
+      ? !device.connected
+        ? "setup.offline"
+        : device.newWorkPaused
+          ? "setup.paused"
+          : device.sandboxes
+            ? "setup.running"
+            : "setup.ready"
+      : step === "ready"
+        ? "setup.ready"
+        : step === "conflict" || step === "unsupported" || step === "error"
+          ? "setup.error"
+          : "nav.computer";
+  const computerTone: ComputerTone =
+    step === "ready" &&
+    (!managed || (device?.connected && !device.newWorkPaused))
+      ? ComputerTone.Ready
+      : step === "error" || (managed && device && !device.connected)
+        ? ComputerTone.Offline
+        : ComputerTone.Attention;
+  const workspaceName = organizations.find(
+    (o) => o.id === organizationId,
+  )?.name;
+  return { computerStatusKey, computerTone, workspaceName };
+}
+
+function Assistant({
+  data,
+  stale,
+  signOut,
+  refresh,
+  setup,
+}: AssistantProps & { setup?: ReturnType<typeof useOnboarding> }) {
+  const { t, lang } = useI18n();
+  const desktop = Boolean(setup);
+  const computer = setup && computerStatus(setup.state);
   const [page, setPage] = useState<Page>();
   const [references, setReferences] = useState<Memory[]>([]);
   const [memoryId, setMemoryId] = useState("");
   const [taskId, setTaskId] = useState("");
   const current =
     page ??
-    (setup.state.step === "ready" && setup.state.mode !== "worker"
+    (!setup || (setup.state.step === "ready" && setup.state.mode !== "worker")
       ? "chat"
       : "computer");
   const unread = data.briefings.filter((b) => !b.read).length;
+
   function navigate(next: Page) {
     setMemoryId("");
     setTaskId("");
@@ -296,53 +449,122 @@ function Assistant({
     setMemoryId(id);
   }
   useEffect(() => {
+    if (!desktop) return;
     const listener = native.onComputer(() => navigate("computer"));
     return () => {
       void listener.then((off) => off()).catch(() => {});
     };
-  }, []);
-  useEffect(() => {
-    if (setup.state.step === "ready") refresh();
-  }, [setup.state.step]);
+  }, [desktop]);
+
+  function renderNavButton(item: { id: Page; icon: IconName }) {
+    const active = item.id === current;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        className="lino-nav-item"
+        aria-current={active ? "page" : undefined}
+        onClick={() => navigate(item.id)}
+      >
+        <Icon name={item.icon} size={20} />
+        <span className="lino-nav-label">{t(`nav.${item.id}`)}</span>
+        {item.id === "briefing" && unread > 0 && (
+          <Badge variant={BadgeVariant.Accent} className="lino-nav-count">
+            {unread.toLocaleString(lang)}
+          </Badge>
+        )}
+        {item.id === "computer" && computer && (
+          <span
+            className="lino-status-dot"
+            data-tone={computer.computerTone}
+            aria-hidden="true"
+          />
+        )}
+      </button>
+    );
+  }
 
   return (
-    <div className="workspace">
-      <aside>
-        <div className="brand">
-          <img src="/icon.svg" width="34" height="34" alt="" />
-          Lino
+    <div className={desktop ? "lino-workspace" : "lino-workspace lino-mobile"}>
+      <aside className="lino-sidebar">
+        <div className="lino-brand">
+          <img src="/icon.svg" width="32" height="32" alt="" />
+          <span>Lino</span>
         </div>
-        <nav aria-label={t("app.navigation")}>
-          {(Object.keys(icons) as Page[]).map((id) => (
+        <nav className="lino-nav" aria-label={t("app.navigation")}>
+          <div className="lino-nav-group">
+            {navItems.primary.map(renderNavButton)}
+          </div>
+          <Separator className="lino-nav-divider" />
+          <div className="lino-nav-group">
+            {navItems.system
+              .filter((item) => desktop || item.id !== "computer")
+              .map(renderNavButton)}
+          </div>
+        </nav>
+        {computer && (
+          <div className="lino-sidebar-footer">
             <button
-              key={id}
-              aria-current={id === current ? "page" : undefined}
-              onClick={() => navigate(id)}
+              type="button"
+              className="lino-computer-pill"
+              onClick={() => navigate("computer")}
             >
-              <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden>
-                <path d={icons[id]} />
-              </svg>
-              {t(`nav.${id}`)}
-              {id === "briefing" && unread > 0 && (
-                <strong className="count">{unread.toLocaleString(lang)}</strong>
+              <span className="lino-computer-pill-head">
+                <span
+                  className="lino-status-dot"
+                  data-tone={computer.computerTone}
+                  aria-hidden="true"
+                />
+                <span className="lino-computer-pill-status">
+                  {t(computer.computerStatusKey)}
+                </span>
+              </span>
+              {computer.workspaceName && (
+                <span className="lino-computer-pill-sub">
+                  {computer.workspaceName}
+                </span>
               )}
             </button>
-          ))}
-        </nav>
-        <div className="account">
-          <LanguageMenu />
-          <button onClick={signOut}>{t("auth.signOut")}</button>
-        </div>
+            <div className="lino-account-row">
+              <LanguageMenu compact />
+              <button
+                type="button"
+                className="lino-signout-btn"
+                onClick={signOut}
+              >
+                {t("auth.signOut")}
+              </button>
+            </div>
+          </div>
+        )}
       </aside>
-      <main>
-        <header>
-          <h1>{t(`nav.${current}`)}</h1>
-          <button onClick={refresh}>{t("common.refresh")}</button>
+      <main className="lino-main">
+        <header className="lino-header">
+          <div className="lino-header-title">
+            <h1>{t(`nav.${current}`)}</h1>
+            {current === "briefing" && unread > 0 && (
+              <Badge variant={BadgeVariant.AccentSubtle}>
+                {unread.toLocaleString(lang)}
+              </Badge>
+            )}
+          </div>
+          <Button
+            type="button"
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
+            className="lino-refresh-btn"
+            onClick={refresh}
+          >
+            <Icon name={IconName.Refresh} size={15} />
+            {t("common.refresh")}
+          </Button>
         </header>
         {stale && (
-          <p className="notice" role="alert">
-            {t("common.stale")}
-          </p>
+          <div className="lino-global-banner">
+            <Banner variant={BannerVariant.Warning} role="alert">
+              {t("common.stale")}
+            </Banner>
+          </div>
         )}
         <Chat
           active={current === "chat"}
@@ -352,7 +574,7 @@ function Assistant({
             setReferences((list) => list.filter((m) => m.memoryId !== id))
           }
           openMemory={openMemory}
-          setup={() => navigate("computer")}
+          setup={desktop ? () => navigate("computer") : undefined}
         />
         {current === "memory" && (
           <Memories
@@ -384,7 +606,7 @@ function Assistant({
         {current === "settings" && data.settings && (
           <Settings settings={data.settings} signOut={signOut} />
         )}
-        {current === "computer" && (
+        {setup && current === "computer" && (
           <Computer setup={setup} chat={() => navigate("chat")} />
         )}
       </main>

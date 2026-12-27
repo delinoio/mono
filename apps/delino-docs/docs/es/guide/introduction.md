@@ -4,13 +4,13 @@ Delino crea herramientas de desarrollo para equipos que ejecutan cargas de traba
 
 ## Productos
 
-| Producto                                            | Finalidad                                                                                                                                       |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Delino Gateway](/es/guide/gateway)                 | Ofrezca a las aplicaciones un único punto de conexión para los proveedores de modelos. Usted gestiona las rutas, las claves y los presupuestos. |
-| [OwnSand](/es/guide/ownsand)                        | Convierta sus dispositivos Linux, macOS y Windows en una nube privada de sandboxes.                                                             |
-| [SandRun](/es/guide/sandrun)                        | Ejecute trabajos de GitHub Actions y sesiones de desarrollo en los dispositivos de su organización de OwnSand.                                  |
-| [BYOA](/es/guide/byoa)                              | Añada un agente de programación a una aplicación de escritorio. Se ejecuta con la cuenta y el plan del usuario.                                 |
-| [Cuentas y facturación](/es/guide/accounts-billing) | Use una sola cuenta para los servicios alojados y pague el uso con crédito prepago.                                                             |
+| Producto                                            | Finalidad                                                                                                                              |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| [Delino Gateway](/es/guide/gateway)                 | Ofrezca a las aplicaciones un único endpoint para los proveedores de modelos. Usted gestiona las rutas, las claves y los presupuestos. |
+| [OwnSand](/es/guide/ownsand)                        | Convierta sus dispositivos Linux, macOS y Windows en una nube privada de sandboxes.                                                    |
+| [SandRun](/es/guide/sandrun)                        | Ejecute trabajos de GitHub Actions y sesiones de desarrollo en los dispositivos de su organización de OwnSand.                         |
+| [BYOA](/es/guide/byoa)                              | Añada un agente de programación a una aplicación de escritorio. Se ejecuta con la cuenta y el plan del usuario.                        |
+| [Cuentas y facturación](/es/guide/accounts-billing) | Use una sola cuenta para los servicios alojados y pague el uso con crédito prepago.                                                    |
 
 ### Delino Gateway
 

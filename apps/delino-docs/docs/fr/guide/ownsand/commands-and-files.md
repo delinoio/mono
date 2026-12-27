@@ -52,7 +52,7 @@ La commande s’exécute sur l’appareil, indépendamment de la connexion. Si l
 - Ctrl+C met uniquement fin à la CLI. La commande continue de s’exécuter dans le bac à sable. Pour arrêter une commande, utilisez `--timeout` ou arrêtez son processus à l’aide d’une deuxième commande.
 - La CLI ne peut pas se rattacher à une commande qu’elle a lancée précédemment. Le SDK le permet.
 - À l’expiration du délai, OwnSand demande aux processus d’un bac à sable Linux ou macOS de s’arrêter, puis force leur arrêt 10 secondes plus tard. Dans un bac à sable Windows, il y met fin immédiatement.
-- Pour le cas où la connexion serait interrompue, l’appareil conserve les 8 derniers Mio de la sortie standard et les 8 derniers Mio de la sortie d’erreur standard. Si la quantité de données perdues dépasse cette limite, la CLI affiche `warning: output was lost`. Si la sortie est volumineuse, écrivez-la dans un fichier du bac à sable, puis lisez ce fichier.
+- Pour le cas où la connexion serait interrompue, l’appareil conserve les 8 derniers Mio de la sortie standard et les 8 derniers Mio de la sortie d’erreur standard. Si la sortie que la CLI n’a pas reçue dépasse cette quantité, elle affiche `warning: output was lost`. Si la sortie est volumineuse, écrivez-la dans un fichier du bac à sable, puis lisez ce fichier.
 
 Pour lancer un processus qui continue de s’exécuter après la fin de la commande, placez-le en arrière-plan et redirigez sa sortie vers un fichier :
 

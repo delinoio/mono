@@ -88,7 +88,7 @@
   "billingStatus.unknown": "알 수 없음",
   "billingStatus.active": "활성",
   "billingStatus.blocked": "차단됨",
-  "billingStatus.suspended": "일시 중지됨",
+  "billingStatus.suspended": "이용 정지됨",
   "billingStatusReason.noActiveSubscription": "활성 구독 없음",
   "billingStatusReason.noCreditLeft": "남은 크레딧 없음",
   "billingAccounts.title": "결제 계정",

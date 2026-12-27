@@ -1,0 +1,84 @@
+name: Dependency audit
+# Report known vulnerabilities in the dependencies of the main head. The run is
+# scheduled, not a pull request check, so that a new advisory does not block
+# unrelated changes. See "Dependency vulnerabilities" in
+# docs/repository-workflow-contract.md.
+on:
+  schedule:
+    # 18:43 UTC is 03:43 in Korea.
+    - cron: "43 18 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  go:
+    name: Go vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run govulncheck
+        # govulncheck reads the files of one GOOS per run, and the agent, guest
+        # and CLI code differs by operating system. Install it for the runner
+        # first, because GOOS also selects the platform of `go run`.
+        run: |
+          set -euo pipefail
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          status=0
+          for goos in linux windows darwin; do
+            echo "GOOS=$goos"
+            GOOS="$goos" "$(go env GOPATH)/bin/govulncheck" ./... || status=$?
+          done
+          exit "$status"
+  rust:
+    name: Rust vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - name: Install Rust toolchain
+        run: |
+          set -euo pipefail
+          toolchain="$(tr -d '[:space:]' < rust-toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal
+      - name: Run cargo audit
+        run: |
+          set -euo pipefail
+          cargo install cargo-audit --version 0.23.0 --locked
+          cargo audit
+  npm:
+    name: npm vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Audit the workspace lockfile
+        run: pnpm audit --audit-level=high
+      - name: Audit the pinned SandCrew adapter lockfiles
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          status=0
+          for directory in cmds/sandcrew-bridge/internal/pins/npm/*/; do
+            echo "$directory"
+            (cd "$directory" && npm audit --package-lock-only --audit-level=high) || status=$?
+          done
+          exit "$status"

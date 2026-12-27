@@ -6,7 +6,7 @@ The web console lives in `apps/gateway/`.
 
 ## Runtime and Language
 
-The private workspace package `@apps/gateway` uses React and strict TypeScript. Rsbuild compiles the entry point in `src/main.tsx` with the React plugin. The Go handler serves the document at `/`, the JavaScript bundle, stylesheet and runtime license notices under `/console/`, and one text catalog for each language besides English under `/console/messages/`. The executable requires no external asset host, Pages deployment or Node.js runtime.
+The private workspace package `@apps/gateway` uses React and strict TypeScript. Rsbuild compiles the entry point in `src/main.tsx` with the React plugin. The Go handler serves the document at `/`, the JavaScript bundle, stylesheet, SVG icon and runtime license notices under `/console/`, and one text catalog for each language besides English under `/console/messages/`. The executable requires no external asset host, Pages deployment or Node.js runtime.
 
 The development and distribution builds use the `gateway_console` build tag. Missing generated assets must fail compilation. A Go-only build without that tag provides the CLI and API and returns an installation notice with HTTP 503 at `/`. Never serve directory listings, source maps or package metadata.
 

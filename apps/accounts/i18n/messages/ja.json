@@ -88,7 +88,7 @@
   "billingStatus.unknown": "不明",
   "billingStatus.active": "有効",
   "billingStatus.blocked": "ブロック済み",
-  "billingStatus.suspended": "一時停止中",
+  "billingStatus.suspended": "利用停止中",
   "billingStatusReason.noActiveSubscription": "有効なサブスクリプションがありません",
   "billingStatusReason.noCreditLeft": "クレジット残高がありません",
   "billingAccounts.title": "請求先アカウント",

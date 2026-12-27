@@ -74,7 +74,7 @@ func (k *Connector) Check(ctx context.Context, results []Result, wait bool) {
 			r.reject()
 		}
 		if r.Status == Unverified {
-			r.step(StepVerify, "Nothing shows yet that the provider accepts the key. Check the status again later. Add --test to send one test request, which can cost money.", k.Commands.account("status", quote(r.Name)))
+			r.step(StepVerify, "There is no sign yet that the provider accepts the key. Check the status again later. Add --test to send one test request, which can cost money.", k.Commands.account("status", quote(r.Name)))
 		}
 		if r.Overview != nil {
 			r.NextSteps = append(r.NextSteps, k.steps(w, *r.Overview)...)

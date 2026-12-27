@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package uuidv7 generates and parses UUID version 7 identifiers
-// (RFC 9562) in canonical text form. Repository services use them as the
+// (RFC 9562) in canonical text form. Delino services use them as the
 // default identifier of persisted entities. OwnSand also uses them for
 // caller-generated exec_id, read_id, write_id, idempotency_key and
 // authorization_id values.

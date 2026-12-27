@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/internal/loglevel"
 	"github.com/delinoio/mono/servers/internal/clientaddr"
 )
 
@@ -73,7 +74,7 @@ func TestLoadValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Addr != "0.0.0.0:8080" || cfg.LogLevel != LogLevelDebug || cfg.LogtoJWKSFile != "/etc/jwks.json" || cfg.LogtoJWKSURL != "" ||
+	if cfg.Addr != "0.0.0.0:8080" || cfg.LogLevel != loglevel.Debug || cfg.LogtoJWKSFile != "/etc/jwks.json" || cfg.LogtoJWKSURL != "" ||
 		len(cfg.NonceKey) != 32 || len(cfg.CORSOrigins) != 2 || !cfg.TrustProxyClientAddress || cfg.RunMigrations {
 		t.Fatalf("cfg = %+v", cfg)
 	}
@@ -714,15 +715,15 @@ func TestLoadRejectsNonASCIILogLevelThatFoldsToLevelName(t *testing.T) {
 }
 
 func TestLoadAcceptsASCIILogLevelInAnyCase(t *testing.T) {
-	for value, want := range map[string]LogLevel{
-		"DEBUG": LogLevelDebug,
-		"WARN":  LogLevelWarn,
-		"Error": LogLevelError,
-		"INFO":  LogLevelInfo,
-		"iNfO":  LogLevelInfo,
-		" Warn": LogLevelWarn,
-		"":      LogLevelInfo,
-		" \t ":  LogLevelInfo,
+	for value, want := range map[string]loglevel.Name{
+		"DEBUG": loglevel.Debug,
+		"WARN":  loglevel.Warn,
+		"Error": loglevel.Error,
+		"INFO":  loglevel.Info,
+		"iNfO":  loglevel.Info,
+		" Warn": loglevel.Warn,
+		"":      loglevel.Info,
+		" \t ":  loglevel.Info,
 	} {
 		v := minimal()
 		v[EnvLogLevel] = value

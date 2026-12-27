@@ -3,9 +3,18 @@ import { base64Encode } from "@bufbuild/protobuf/wire";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { createContext, useContext } from "react";
+
+export type Platform = "macos" | "windows" | "ios" | "android";
+export const PlatformContext = createContext<Platform | undefined>(undefined);
+
+export function useDesktop() {
+  const platform = useContext(PlatformContext);
+  return platform === "macos" || platform === "windows";
+}
 
 export interface Session {
-  platform?: string;
+  platform: Platform;
   configured: boolean;
   sessionId: string | null;
 }

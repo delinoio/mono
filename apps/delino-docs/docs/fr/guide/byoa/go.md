@@ -115,7 +115,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 
 ## Erreurs
 
-Une erreur de pilote est de type `*agent.Error` et comporte les champs `Code`, `Message` et `RetryTime`. `agent.ProtoError(err)` convertit chaque erreur en message du protocole et masque le texte des erreurs inconnues. Consultez [la liste de tous les codes d’erreur](/fr/guide/byoa/troubleshooting#error-codes).
+Une erreur de pilote est de type `*agent.Error` et comporte les champs `Code`, `Message` et `RetryTime`. `agent.ProtoError(err)` convertit chaque erreur en message d’erreur du protocole et masque le texte des erreurs inconnues. Consultez [la liste de tous les codes d’erreur](/fr/guide/byoa/troubleshooting#error-codes).
 
 ## Étapes suivantes
 

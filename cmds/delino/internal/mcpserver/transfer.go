@@ -51,7 +51,7 @@ func (s *Server) drainTransfers() {
 type syncArgs struct {
 	SessionID   string `json:"session_id" jsonschema:"the dev session ID"`
 	LocalPath   string `json:"local_path,omitempty" jsonschema:"local directory in a Git working tree; default: the server's working directory"`
-	Force       bool   `json:"force,omitempty" jsonschema:"remove a sync lock that a stopped sync left"`
+	Force       bool   `json:"force,omitempty" jsonschema:"remove the sync lock that a stopped sync left behind"`
 	WaitSeconds *int   `json:"wait_seconds,omitempty" jsonschema:"seconds to wait for the end, 0 to 50, default 50"`
 }
 

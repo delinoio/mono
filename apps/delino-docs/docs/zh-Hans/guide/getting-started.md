@@ -42,7 +42,7 @@
 OwnSand 组织从一开始就需要结算账户。如果没有结算账户，OwnSand 会拒绝新设备、新沙箱和新快照。请按以下步骤准备结算账户：
 
 1. 在 [Delino Accounts](https://accounts.delino.io) 中创建结算账户并开始订阅。
-2. 在 OwnSand 控制台中，依次打开**设置**和**计费与用量**，然后选择**关联结算账号**。
+2. 在 OwnSand 控制台中，依次打开**设置**和**计费与用量**，然后选择**关联计费账户**。
 
 完整步骤请参阅[账户与计费](/zh-Hans/guide/accounts-billing#set-up-billing)。
 

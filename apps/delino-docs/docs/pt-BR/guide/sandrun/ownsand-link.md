@@ -30,7 +30,7 @@ Quando o vínculo fica **Ativo**, o SandRun inicia os executores das solicitaç�
 | **Ativo**    | O SandRun pode criar sandboxes.                                                                               |
 | **Inválido** | O OwnSand rejeitou a chave salva, por exemplo, porque alguém a revogou. O SandRun não inicia nenhum executor. |
 
-Quando o vínculo está **Inválido**, todas as páginas exibem a mensagem **O despacho de solicitações foi interrompido**. As solicitações novas e as que já estavam em espera permanecem na fila até atingir o tempo máximo de espera. Substitua a chave para continuar.
+Quando o vínculo está **Inválido**, todas as páginas exibem a mensagem **A distribuição de solicitações foi interrompida**. As solicitações novas e as que já estavam em espera permanecem na fila até atingir o tempo máximo de espera. Substitua a chave para continuar.
 
 ## Substituir a chave de API
 

@@ -33,7 +33,7 @@
   "nav.memory": "记忆",
   "nav.tasks": "任务",
   "nav.briefing": "简报",
-  "nav.computer": "我的电脑",
+  "nav.computer": "我的计算机",
   "nav.settings": "设置",
   "chat.welcome": "有什么可以帮您的吗？",
   "chat.hint": "拖入文件、粘贴链接，或告诉我需要留意什么。",
@@ -46,7 +46,7 @@
   "chat.limit": "请选择每个不超过 16 MiB 的文件。",
   "chat.reference": "在聊天中使用",
   "chat.you": "您",
-  "chat.setup": "请设置一台电脑来执行请求。您仍可保存记忆。",
+  "chat.setup": "请设置一台计算机来执行请求。您仍可保存记忆。",
   "chat.pending": "正在发送…",
   "memory.search": "按关键词或线索搜索",
   "memory.empty": "在聊天中保存链接、文档或笔记，即可在此处找到。",
@@ -165,7 +165,7 @@
   "setup.uninstall": "卸载 Lino Desktop",
   "setup.keep": "卸载 Lino Desktop 时是否保留 OwnSand 和所有正在运行的沙盒？默认情况下会保留。如需同时卸载两者，请在此处取消，然后先卸载 OwnSand。",
   "setup.keepAction": "仅卸载 Lino",
-  "chat.recognize": "在此电脑上识别文字并随文件一起保存",
+  "chat.recognize": "在此计算机上识别文字并随文件一起保存",
   "chat.recognizeHint": "适用于共享的 JPEG 和 PNG 图片，以及受支持的 Mac 上的 PDF 文件。识别出的文字会随文件一起发送到 Lino。",
   "chat.recognizeFailed": "无法识别文字。请重试，或关闭文字识别以仅保存文件。",
   "memory.extracted": "自动识别的文字",
@@ -174,5 +174,5 @@
   "memory.attachment": "文件内容",
   "task.running": "正在运行",
   "settings.utc": "每日计数在协调世界时（UTC）午夜重置。",
-  "setup.acceptHelp": "接受邀请即表示加入工作区。共享您的电脑之前，请确认哪些团队成员可以访问您的沙盒。"
+  "setup.acceptHelp": "接受邀请即表示加入工作区。共享您的计算机之前，请确认哪些团队成员可以访问您的沙盒。"
 }

@@ -2,11 +2,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(any(target_os = "macos", windows))]
-mod desktop;
-
-#[cfg(any(target_os = "macos", windows))]
 fn main() {
-    desktop::run();
+    lino_lib::run();
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]

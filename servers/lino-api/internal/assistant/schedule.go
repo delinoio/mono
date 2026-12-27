@@ -144,7 +144,7 @@ func (s *State) deadline(now time.Time, t *Task) error {
 		t.NextCheck = time.Time{}
 		t.record(now, "expired", t.Condition)
 		if t.BlockedReason != "" {
-			return s.brief(now, Briefing{TaskID: t.ID, Text: "The deadline passed while I could not check this request.", Evidence: t.BlockedReason, Urgent: true, MemoryIDs: t.MemoryIDs})
+			return s.brief(now, Briefing{TaskID: t.ID, Text: "I could not check this request before its deadline passed.", Evidence: t.BlockedReason, Urgent: true, MemoryIDs: t.MemoryIDs})
 		}
 	} else if !t.Warned && t.BlockedReason != "" && !t.Deadline.After(now.Add(warningWindow)) {
 		t.Warned = true

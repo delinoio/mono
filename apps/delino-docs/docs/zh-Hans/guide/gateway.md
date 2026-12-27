@@ -75,7 +75,7 @@ Delino Gateway 是一个自托管的 AI 网关。应用程序使用您定义的�
 
 使用网关并查看运行情况：
 
-- [连接应用程序](/zh-Hans/guide/gateway/applications)，或接入 Claude Code、Codex、OpenCode 等编码智能体
+- [连接应用程序](/zh-Hans/guide/gateway/applications)，或接入 Claude Code、Codex、OpenCode 等编程智能体
 - [推理 API](/zh-Hans/guide/gateway/inference-api)
 - [用量和费用](/zh-Hans/guide/gateway/usage)
 - [请求与监控](/zh-Hans/guide/gateway/monitoring)

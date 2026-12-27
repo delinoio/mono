@@ -91,7 +91,7 @@ response = client.models.generate_content(model="gemini", contents="Hello")
 print(response.text)
 ```
 
-## 连接编码智能体 {#coding-agents}
+## 连接编程智能体 {#coding-agents}
 
 `delino-gateway setup` 可将 Claude Code、Codex 或 OpenCode 2 配置为使用某个别名。它适用于 Linux 和 macOS，需要高于 0.3.0 的版本。发行版只包含 Linux 可执行文件，因此在 macOS 上请[从源代码构建该命令](/zh-Hans/guide/gateway/installation#build)。
 

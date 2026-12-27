@@ -246,7 +246,7 @@ func (s *Server) runAction(ctx context.Context, req *mcp.CallToolRequest, in run
 			if err != nil {
 				return nil, out, err
 			}
-			p.Details = append(p.Details, "Present settings: "+cmp.Or(string(present), "none"))
+			p.Details = append(p.Details, "Current settings: "+cmp.Or(string(present), "none"))
 			state = present
 		}
 		confirmation := in.Confirmation
@@ -337,7 +337,7 @@ func (s *Server) registerManage() {
 			if err != nil {
 				return nil, gated[clientKeyResult]{}, err
 			}
-			p := preview{"Issue a virtual key and change the configuration of " + in.Client + " on this computer?", []string{"All work of the client then uses the alias " + cmp.Or(in.Model, "?") + ".", "Planned changes: " + string(raw)}}
+			p := preview{"Issue a virtual key and change the configuration of " + in.Client + " on this computer?", []string{"All of the client's work then uses the alias " + cmp.Or(in.Model, "?") + ".", "Planned changes: " + string(raw)}}
 			confirmation := in.Confirmation
 			in.Confirmation = ""
 			res, out, ok, err := approve[clientKeyResult](ctx, s, req, in, json.RawMessage(raw), confirmation, p)

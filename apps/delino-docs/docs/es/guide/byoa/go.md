@@ -115,7 +115,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 
 ## Errores
 
-Un error de un controlador es de tipo `*agent.Error` y tiene los campos `Code`, `Message` y `RetryTime`. `agent.ProtoError(err)` convierte cada error en el mensaje del protocolo y oculta el texto de los errores desconocidos. Consulte [todos los códigos de error](/es/guide/byoa/troubleshooting#error-codes).
+Un error de un controlador es de tipo `*agent.Error` y tiene los campos `Code`, `Message` y `RetryTime`. `agent.ProtoError(err)` convierte cada error al tipo de mensaje de error del protocolo y oculta el texto de los errores desconocidos. Consulte [todos los códigos de error](/es/guide/byoa/troubleshooting#error-codes).
 
 ## Próximos pasos
 

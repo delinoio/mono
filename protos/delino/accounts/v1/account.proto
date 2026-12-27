@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package delino.accounts.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/delinoio/mono/protos/delino/accounts/v1;accountsv1";
+
+// Account profile, preferences, data export and account deletion of the
+// Delino Accounts API. The owning contract is
+// docs/protos-accounts-api-contract.md.
+
+// Preferred color appearance across Delino web applications.
+enum AccountAppearance {
+  ACCOUNT_APPEARANCE_UNSPECIFIED = 0;
+  ACCOUNT_APPEARANCE_SYSTEM = 1;
+  ACCOUNT_APPEARANCE_LIGHT = 2;
+  ACCOUNT_APPEARANCE_DARK = 3;
+}
+
+// Delivery state of a requested account data export.
+enum AccountDataExportStatus {
+  ACCOUNT_DATA_EXPORT_STATUS_UNSPECIFIED = 0;
+  ACCOUNT_DATA_EXPORT_STATUS_COMPLETED = 1;
+}
+
+// AccountService manages the signed-in user's shared Delino profile,
+// preferences, personal data export and account deletion. Every RPC needs a
+// user token with the scope `accounts:billing`.
+service AccountService {
+  // Read the caller's shared account profile.
+  rpc GetProfile(GetProfileRequest) returns (GetProfileResponse);
+  // Update the caller's shared display name, username and avatar.
+  rpc UpdateProfile(UpdateProfileRequest) returns (UpdateProfileResponse);
+  // Read the caller's shared account preferences.
+  rpc GetPreferences(GetPreferencesRequest) returns (GetPreferencesResponse);
+  // Replace the caller's shared account preferences.
+  rpc UpdatePreferences(UpdatePreferencesRequest) returns (UpdatePreferencesResponse);
+  // Read account deletion preconditions and the latest data export summary.
+  rpc GetAccountDeletionStatus(GetAccountDeletionStatusRequest) returns (GetAccountDeletionStatusResponse);
+  // Request a JSON archive of the caller's account data sent by email.
+  rpc RequestDataExport(RequestDataExportRequest) returns (RequestDataExportResponse);
+  // Permanently delete the caller's Delino account when no deletion blockers
+  // remain.
+  rpc DeleteAccount(DeleteAccountRequest) returns (DeleteAccountResponse);
+}
+
+// Shared profile attached to a Logto user ID.
+message AccountProfile {
+  // Canonical Logto user ID (`sub`), read-only.
+  string user_id = 1;
+  // Shared display name shown across Delino services.
+  string display_name = 2;
+  // Optional unique handle used in mentions and shared activity logs.
+  string username = 3;
+  // Optional profile photo URL or data URI.
+  string avatar_url = 4;
+  // Primary email address from Logto, read-only.
+  string primary_email = 5;
+  // Whether Logto reports the primary email address as verified.
+  bool email_verified = 6;
+  // Time when the account profile was first created.
+  google.protobuf.Timestamp create_time = 7;
+  // Time when the account profile was last updated.
+  google.protobuf.Timestamp update_time = 8;
+}
+
+// Shared preferences attached to a Logto user ID.
+message AccountPreferences {
+  // Preferred interface language BCP-47 tag, or empty for the browser default.
+  string language = 1;
+  // Preferred IANA time zone name, or empty for UTC / browser default.
+  string time_zone = 2;
+  // Preferred color appearance across Delino web apps.
+  AccountAppearance appearance = 3;
+  // Whether billing invitations, ownership transfers and account notices are
+  // emailed to the user.
+  bool billing_and_account_notices_enabled = 4;
+  // Whether occasional product updates and release announcements are emailed.
+  bool product_updates_enabled = 5;
+  // Time when preferences were last saved.
+  google.protobuf.Timestamp update_time = 6;
+}
+
+// Live billing account owned by the caller that blocks account deletion until
+// ownership is transferred or the billing account is deleted.
+message BlockingBillingAccount {
+  string billing_account_id = 1;
+  string name = 2;
+}
+
+// Summary of a recorded personal data export request.
+message AccountDataExport {
+  string export_id = 1;
+  AccountDataExportStatus status = 2;
+  google.protobuf.Timestamp create_time = 3;
+}
+
+message GetProfileRequest {}
+
+message GetProfileResponse {
+  AccountProfile profile = 1;
+}
+
+message UpdateProfileRequest {
+  // Display name: 1 to 100 Unicode code points after trimming, without control
+  // characters.
+  string display_name = 1;
+  // Optional username: empty to clear, or 3 to 32 lowercase ASCII letters,
+  // digits, hyphens or underscores starting and ending with an alphanumeric
+  // character.
+  string username = 2;
+  // Optional avatar URL: empty to remove, an `https://` URL up to 2048 bytes,
+  // or a base64 `data:image/(png|jpeg|webp);base64,...` URI up to 524,288
+  // bytes.
+  string avatar_url = 3;
+}
+
+message UpdateProfileResponse {
+  AccountProfile profile = 1;
+}
+
+message GetPreferencesRequest {}
+
+message GetPreferencesResponse {
+  AccountPreferences preferences = 1;
+}
+
+message UpdatePreferencesRequest {
+  // Empty for browser default, or a registered BCP-47 tag (`en`, `ko`, `ja`,
+  // `zh-Hans`, `es`, `fr`, `de`, `pt-BR`).
+  string language = 1;
+  // Empty for default, or a valid IANA time zone identifier up to 100 bytes.
+  string time_zone = 2;
+  // Required appearance choice (`UNSPECIFIED` fails with `invalid_argument`).
+  AccountAppearance appearance = 3;
+  bool billing_and_account_notices_enabled = 4;
+  bool product_updates_enabled = 5;
+}
+
+message UpdatePreferencesResponse {
+  AccountPreferences preferences = 1;
+}
+
+message GetAccountDeletionStatusRequest {}
+
+message GetAccountDeletionStatusResponse {
+  // True when no deletion blockers remain.
+  bool can_delete = 1;
+  // Live billing accounts where the caller is the owner.
+  repeated BlockingBillingAccount blocking_billing_accounts = 2;
+  // Most recent personal data export request, if any.
+  AccountDataExport latest_export = 3;
+}
+
+message RequestDataExportRequest {}
+
+message RequestDataExportResponse {
+  AccountDataExport export = 1;
+}
+
+message DeleteAccountRequest {}
+
+message DeleteAccountResponse {}
