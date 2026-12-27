@@ -2,7 +2,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import { LinoService, Vendor } from "@delino/lino-protos/v1/lino_pb";
-import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
 import {
   BillingService,
   BillingPhase,
@@ -20,9 +19,6 @@ import {
   SandboxService,
   type CreateSandboxRequest,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
-import { OwnSandLinkState } from "@delino/sandrun-protos/v1/common_pb";
-import { OrganizationService as RunnerService } from "@delino/sandrun-protos/v1/organization_pb";
-import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import {
   RunnerProfileService,
   type RunnerProfile,
@@ -55,7 +51,7 @@ function fixture(
     loseCreate?: boolean;
     sandboxFailed?: boolean;
     missingVendor?: boolean;
-    rejectLink?: boolean;
+    noAccess?: boolean;
     expired?: boolean;
     subject?: string;
   } = {},
@@ -122,9 +118,6 @@ function fixture(
     return { ...localState };
   };
   let linked = !options.blocked;
-  let existing =
-    !!options.registered || !!options.lostToken || !!options.configured;
-  let linkedRunner = !!options.configured;
   let profile: RunnerProfile | undefined;
   let allowed = ["project"];
   let limits = options.registered
@@ -144,12 +137,6 @@ function fixture(
     state: options.sandboxFailed ? SandboxState.FAILED : SandboxState.RUNNING,
   };
   let createRequest: CreateSandboxRequest | undefined;
-  const link = {
-    organizationId: "runner",
-    ownsandOrganizationId: organizationId,
-    state: OwnSandLinkState.ACTIVE,
-    credentialSet: true,
-  };
   const transport = createRouterTransport((router) => {
     router.service(OrganizationService, {
       listOrganizations: ({ pageToken }) => {
@@ -159,23 +146,11 @@ function fixture(
             organizations: [{ ...org, organizationId: "work" }],
             nextPageToken: "more",
           };
-        return {
-          organizations:
-            existing || options.multiple || options.shared ? [org] : [],
-        };
-      },
-      createOrganization: () => {
-        existing = true;
-        events.push("create-org");
-        return { organization: org };
+        return { organizations: options.noAccess ? [] : [org] };
       },
     });
     router.service(MemberService, {
       listMembers: () => ({ members: options.shared ? [{}, {}] : [{}] }),
-      acceptInvitation: () => {
-        events.push("accept");
-        return { organization: org };
-      },
     });
     router.service(BillingService, {
       getBillingStatus: () => ({
@@ -227,34 +202,6 @@ function fixture(
         return {};
       },
     });
-    router.service(RunnerService, {
-      listOrganizations: () => ({
-        organizations: linkedRunner ? [{ organizationId: "runner" }] : [],
-      }),
-      createOrganization: () => ({
-        organization: { organizationId: "runner" },
-      }),
-    });
-    router.service(ApiKeyService, {
-      createApiKey: () => ({
-        apiKey: { apiKeyId: "unused" },
-        apiKeySecret: "temporary",
-      }),
-      revokeApiKey: ({ apiKeyId }) => {
-        events.push("revoke-" + apiKeyId);
-        return {};
-      },
-    });
-    router.service(OwnSandLinkService, {
-      getOwnSandLink: () => ({ link: linkedRunner ? link : undefined }),
-      setOwnSandLink: (request) => {
-        events.push("link-" + request.createOnly);
-        if (options.rejectLink)
-          throw new ConnectError("conflict", Code.AlreadyExists);
-        linkedRunner = true;
-        return { link };
-      },
-    });
     router.service(RunnerProfileService, {
       listRunnerProfiles: () => ({ profiles: profile ? [profile] : [] }),
       createRunnerProfile: (request) => {
@@ -300,7 +247,7 @@ function fixture(
         if (options.configured)
           return {
             execution: {
-              organizationId: "runner",
+              organizationId,
               runnerProfileId: "assistant",
               vendor: Vendor.CODEX,
             },
@@ -350,12 +297,11 @@ describe("Lino computer setup", () => {
     await f.actions.linkBilling("account");
     expect(f.snapshot()).toMatchObject({
       step: "ready",
-      runnerOrganizationId: "runner",
+      organizationId: "designated",
     });
     expect(f.limits()).toEqual(resources(minimum));
     expect(f.events).toEqual([
       "list",
-      "create-org",
       "list",
       "bill-account",
       "issue",
@@ -363,8 +309,7 @@ describe("Lino computer setup", () => {
       "test",
       "recover-" + f.request()?.idempotencyKey,
       "delete-sample",
-      "link-true",
-      "runner-assistant-CODEX",
+      "designated-assistant-CODEX",
     ]);
     expect(f.request()).toMatchObject({
       placement: { deviceId: "computer" },
@@ -372,7 +317,6 @@ describe("Lino computer setup", () => {
     });
     expect(f.allowed()).toEqual(["project", "assistant"]);
     expect(JSON.stringify(f.snapshot())).not.toContain("enroll-once");
-    expect(JSON.stringify(f.snapshot())).not.toContain("temporary");
   });
   it("never starts setup on a computer registered elsewhere", async () => {
     const f = fixture({ registered: "company" });
@@ -390,19 +334,19 @@ describe("Lino computer setup", () => {
       expect(f.requests).toEqual([{ action: "status" }]);
     }
   });
-  it("requires the exact invitation destination and a separate workspace choice", async () => {
-    const secret = "osi_" + "x".repeat(43);
-    const f = fixture({ shared: true });
-    await f.actions.acceptInvitation(
-      "https://unrelated.invalid/invitations/accept#secret=" + secret,
-    );
-    expect(f.events).toEqual([]);
-    await f.actions.acceptInvitation(
-      "https://ownsand.delino.io/invitations/accept#secret=" + secret,
-    );
-    expect(f.events).toEqual(["accept", "list"]);
-    expect(f.snapshot().step).toBe("organization");
-    expect(JSON.stringify(f.snapshot())).not.toContain(secret);
+  it("waits for Console access before registering the computer", async () => {
+    const options = { noAccess: true };
+    const f = fixture(options);
+    await f.actions.start("both");
+    expect(f.snapshot()).toMatchObject({
+      step: "organization",
+      organizations: [],
+    });
+    expect(f.requests).toEqual([{ action: "status" }]);
+    options.noAccess = false;
+    await f.actions.retry();
+    expect(f.snapshot().step).toBe("ready");
+    expect(f.events.at(-1)).toBe("designated-assistant-CODEX");
   });
   it("rechecks the machine on a canceled installation and never creates a second workspace", async () => {
     const f = fixture({ denyFirst: true });
@@ -411,7 +355,7 @@ describe("Lino computer setup", () => {
     expect(f.events).not.toContain("issue");
     await f.actions.retry();
     expect(f.snapshot().step).toBe("ready");
-    expect(f.events.filter((e) => e === "create-org")).toHaveLength(1);
+    expect(f.events.filter((e) => e === "list")).toHaveLength(2);
   });
   it("repairs an outdated package with the same registration and does not override a pause", async () => {
     const f = fixture({ registered: "designated" });
@@ -472,10 +416,8 @@ describe("Lino computer setup", () => {
     expect(f.snapshot()).toMatchObject({
       step: "ready",
       organizationId: "designated",
-      runnerOrganizationId: "runner",
     });
-    expect(f.events).not.toContain("link-true");
-    expect(f.events).not.toContain("runner-assistant-CODEX");
+    expect(f.events).not.toContain("designated-assistant-CODEX");
     const conflict = fixture({
       configured: true,
       multiple: true,
@@ -548,14 +490,7 @@ describe("Lino computer setup", () => {
     expect(f.snapshot().step).toBe("vendor");
     await f.actions.retry();
     expect(f.events.filter((e) => e === "test")).toHaveLength(1);
-    expect(f.events.filter((e) => e === "link-true")).toHaveLength(1);
-    expect(f.events).not.toContain("runner-assistant-CODEX");
-  });
-  it("revokes an unused key if another link won", async () => {
-    const f = fixture({ rejectLink: true });
-    await f.actions.start("both");
-    expect(f.events.at(-1)).toBe("revoke-unused");
-    expect(f.snapshot().error).toBe("configuration");
+    expect(f.events).not.toContain("designated-assistant-CODEX");
   });
   it("isolates stored modes by user and never writes setup state during refresh", async () => {
     const owner = fixture({ registered: "designated", subject: "owner" });

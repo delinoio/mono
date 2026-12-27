@@ -64,21 +64,6 @@ function checkOrganization(device: DeviceStatus, organizationId: string) {
     throw "organization_conflict";
 }
 
-function invitationSecret(input: string) {
-  let secret = input.trim();
-  if (secret.startsWith("https://")) {
-    const url = new URL(secret);
-    if (
-      url.origin !== "https://ownsand.delino.io" ||
-      url.pathname !== "/invitations/accept"
-    )
-      throw "configuration";
-    secret = new URLSearchParams(url.hash.slice(1)).get("secret") ?? "";
-  }
-  if (!/^osi_[A-Za-z0-9_-]{43}$/.test(secret)) throw "configuration";
-  return secret;
-}
-
 export function createSetup(
   transport: Transport,
   local: Local,
@@ -224,14 +209,6 @@ export function createSetup(
         .filter((o) => !pool || o.organizationId === pool)
         .map((o) => ({ id: o.organizationId, name: o.name })),
     });
-    if (choice === "personal" || (!choice && !all.length)) {
-      if (registered || pool) throw "organization_conflict";
-      const { organization } = await organizations.createOrganization({
-        name: "Personal",
-      });
-      if (!organization?.organizationId) throw "configuration";
-      return organization;
-    }
     if (choice || pool) {
       if (pool && choice && pool !== choice) throw "organization_conflict";
       const org = all.find((o) => o.organizationId === (choice || pool));
@@ -321,7 +298,6 @@ export function createSetup(
       organizationId: "",
       billingAccounts: [],
       billingLinked: false,
-      runnerOrganizationId: "",
       limits,
     });
     if (mode === "chat") {
@@ -390,12 +366,9 @@ export function createSetup(
     }
     update({ step: "connecting" });
     if (!current.connected) await managed();
-    const link = await connectAssistant(guarded, organizationId);
-    update({
-      step: link.ready ? "ready" : "vendor",
-      runnerOrganizationId: link.organizationId,
-    });
-    if (link.ready) persist();
+    const ready = await connectAssistant(guarded, organizationId);
+    update({ step: ready ? "ready" : "vendor" });
+    if (ready) persist();
   }
 
   async function managed() {
@@ -485,13 +458,6 @@ export function createSetup(
           )
             throw "permission_denied";
           await setup(state.mode, state.organizationId, id);
-        }),
-      acceptInvitation: (input: string) =>
-        action(async () => {
-          await members.acceptInvitation({
-            invitationSecret: invitationSecret(input),
-          });
-          await setup(state.mode);
         }),
       retry: () => action(() => setup(state.mode, state.organizationId)),
       refresh,

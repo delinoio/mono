@@ -686,7 +686,6 @@ function makeSetup(
     start: noop,
     chooseOrganization: noop,
     linkBilling: noop,
-    acceptInvitation: noop,
     retry: noop,
     refresh: noop,
     pause: noop,
@@ -698,6 +697,22 @@ function makeSetup(
     ...overrides,
   };
 }
+
+test("computer setup opens Console for access and the selected SandCrew settings for credentials", () => {
+  const view = (step: "organization" | "vendor") => (
+    <I18nProvider initial={{ lang: "en", messages: source }}>
+      <Computer setup={makeSetup({ step })} chat={() => {}} />
+    </I18nProvider>
+  );
+  const { rerender } = render(view("organization"));
+  expect(
+    screen.getByRole("button", { name: source["setup.console"] }).title,
+  ).toBe("https://console.delino.io/");
+  rerender(view("vendor"));
+  expect(
+    screen.getByRole("button", { name: source["setup.openVendor"] }).title,
+  ).toBe("https://console.delino.io/orgs/workspace/sandcrew/settings");
+});
 
 test("computer resource limits allow arbitrary valid integers while nudging by 512 MiB and 4 GiB", () => {
   let saved: Limits | undefined;

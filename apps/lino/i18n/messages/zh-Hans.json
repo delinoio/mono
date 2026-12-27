@@ -102,10 +102,7 @@
   "setup.workerHint": "关闭此窗口后，任务仍会继续运行。",
   "setup.checking": "正在检查这台计算机…",
   "setup.organization": "选择工作区",
-  "setup.warning": "其他成员可以访问共享工作区中的沙箱。请使用个人工作区处理私人任务。",
-  "setup.personal": "创建个人工作区",
-  "setup.invite": "邀请链接",
-  "setup.accept": "接受邀请",
+  "setup.warning": "登录 Delino Console 即可获得个人组织。如需使用团队组织，请向所有者申请 OwnSand、SandRun 和 SandCrew 的访问权限。其他 OwnSand 成员也可以访问共享沙箱。",
   "setup.billing": "关联结算账户",
   "setup.billingHelp": "使用 OwnSand 需要在 Delino Accounts 中拥有有效订阅，且账户余额大于零。",
   "setup.installing": "正在安装 OwnSand…",
@@ -174,5 +171,5 @@
   "memory.attachment": "文件内容",
   "task.running": "正在运行",
   "settings.utc": "每日计数在协调世界时（UTC）午夜重置。",
-  "setup.acceptHelp": "接受邀请即表示加入工作区。共享您的计算机之前，请确认哪些团队成员可以访问您的沙箱。"
+  "setup.console": "打开 Delino Console"
 }

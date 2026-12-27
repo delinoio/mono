@@ -102,10 +102,7 @@
   "setup.workerHint": "Les tâches continuent de s’exécuter après la fermeture de cette fenêtre.",
   "setup.checking": "Vérification de cet ordinateur…",
   "setup.organization": "Choisir un espace de travail",
-  "setup.warning": "Les autres membres peuvent accéder aux bacs à sable d’un espace de travail partagé. Utilisez un espace de travail personnel pour vos tâches privées.",
-  "setup.personal": "Créer un espace de travail personnel",
-  "setup.invite": "Lien d’invitation",
-  "setup.accept": "Accepter l’invitation",
+  "setup.warning": "Connectez-vous à Delino Console pour accéder à votre organisation personnelle. Pour travailler en équipe, demandez au propriétaire de vous donner accès à OwnSand, SandRun et SandCrew. Les autres membres de OwnSand peuvent accéder aux bacs à sable partagés.",
   "setup.billing": "Associer un compte de facturation",
   "setup.billingHelp": "OwnSand nécessite un abonnement actif et un solde positif dans Delino Accounts.",
   "setup.installing": "Installation d’OwnSand…",
@@ -174,5 +171,5 @@
   "memory.attachment": "Contenu du fichier",
   "task.running": "En cours d’exécution",
   "settings.utc": "Les compteurs quotidiens sont remis à zéro à minuit UTC.",
-  "setup.acceptHelp": "En acceptant une invitation, vous rejoignez l’espace de travail. Avant de partager votre ordinateur, vérifiez quels membres de l’équipe peuvent accéder à vos bacs à sable."
+  "setup.console": "Ouvrir Delino Console"
 }
