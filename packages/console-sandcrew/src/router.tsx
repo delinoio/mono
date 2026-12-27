@@ -209,10 +209,13 @@ export function RouterProvider({
       }
       if (target.origin !== window.location.origin) return;
       const path = target.pathname + target.search + target.hash;
-      const current = () =>
+      // The worker sends the organization form of the chat path, but a mounted
+      // console shows the mounted form, so compare what `navigate` would push.
+      const showsPath = () =>
+        mountedPath(path, mount) ===
         window.location.pathname +
-        window.location.search +
-        window.location.hash;
+          window.location.search +
+          window.location.hash;
       if (port === undefined) return;
       // A tab that completes the sign-in callback holds a pending destination
       // in its recovery flow. Navigating it away would drop that destination,
@@ -248,7 +251,7 @@ export function RouterProvider({
         if (commit?.commit !== true) return;
         if (commit.protocol !== OPEN_CHAT_PROTOCOL) {
           port.onmessage = null;
-          if (path !== current()) navigate(path);
+          if (!showsPath()) navigate(path);
           port.postMessage({ committed: true });
           port.close();
           return;
@@ -256,7 +259,7 @@ export function RouterProvider({
         port.onmessage = (goEvent) => {
           if ((goEvent.data as { go?: unknown } | null)?.go !== true) return;
           port.onmessage = null;
-          if (path !== current()) navigate(path);
+          if (!showsPath()) navigate(path);
           // Confirm the navigation. The worker has already stopped looking for
           // another destination; the confirmation only lets it release the
           // channel.
