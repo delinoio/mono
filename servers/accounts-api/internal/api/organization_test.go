@@ -101,6 +101,17 @@ func TestOrganizationGrantLifecycle(t *testing.T) {
 	assertCode(t, err, connect.CodeNotFound)
 	const product = v1.Product_PRODUCT_OWNSAND
 	service := env.ProductAccess(testenv.UsageClientID)
+	state := connect.NewRequest(&v1.GetMembershipStateRequest{OrganizationId: id, Product: product, UserId: "bob"})
+	assertState := func(want v1.MembershipState, memberID string) {
+		t.Helper()
+		result, err := service.GetMembershipState(ctx, state)
+		if err != nil || result.Msg.State != want || result.Msg.MembershipId != memberID {
+			t.Fatalf("membership state: %v %v", result, err)
+		}
+	}
+	_, err = env.ProductAccess("sandrun-test").GetMembershipState(ctx, state)
+	assertCode(t, err, connect.CodePermissionDenied)
+	assertState(v1.MembershipState_MEMBERSHIP_STATE_CURRENT, membership)
 	_, err = service.CheckProductAccess(ctx, connect.NewRequest(&v1.CheckProductAccessRequest{OrganizationId: id, Product: v1.Product_PRODUCT_SANDRUN, UserId: "alice"}))
 	assertCode(t, err, connect.CodePermissionDenied)
 	access := connect.NewRequest(&v1.CheckProductAccessRequest{OrganizationId: id, Product: product, UserId: "bob"})
@@ -175,16 +186,19 @@ func TestOrganizationGrantLifecycle(t *testing.T) {
 	}
 	_, err = service.RecordProductActivation(ctx, activation)
 	assertCode(t, err, connect.CodeNotFound)
+	assertState(v1.MembershipState_MEMBERSHIP_STATE_CURRENT, membership)
 	if _, err = owner.SetProductAccess(ctx, request); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = owner.RemoveOrganizationMember(ctx, connect.NewRequest(&v1.RemoveOrganizationMemberRequest{OrganizationId: id, MembershipId: membership})); err != nil {
 		t.Fatal(err)
 	}
+	assertState(v1.MembershipState_MEMBERSHIP_STATE_ABSENT, "")
 	newMember, err := join(invite())
 	if err != nil || newMember == membership {
 		t.Fatalf("rejoined: %s %v", newMember, err)
 	}
+	assertState(v1.MembershipState_MEMBERSHIP_STATE_CURRENT, newMember)
 	_, err = service.CheckProductAccess(ctx, access)
 	assertCode(t, err, connect.CodeNotFound)
 	_, err = owner.SetProductAccess(ctx, request)
@@ -199,6 +213,7 @@ func TestOrganizationGrantLifecycle(t *testing.T) {
 	if _, err = member.DeleteOrganization(ctx, connect.NewRequest(&v1.DeleteOrganizationRequest{OrganizationId: id})); err != nil {
 		t.Fatal(err)
 	}
+	assertState(v1.MembershipState_MEMBERSHIP_STATE_ORGANIZATION_DELETED, "")
 	_, err = service.CheckProductAccess(ctx, access)
 	assertCode(t, err, connect.CodeNotFound)
 }

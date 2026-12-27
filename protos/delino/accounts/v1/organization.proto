@@ -82,6 +82,7 @@ service OrganizationService {
 }
 
 service ProductAccessService {
+  rpc GetMembershipState(GetMembershipStateRequest) returns (GetMembershipStateResponse);
   rpc ListProductOrganizations(ListProductOrganizationsRequest) returns (ListProductOrganizationsResponse);
   rpc CheckProductAccess(CheckProductAccessRequest) returns (CheckProductAccessResponse);
   rpc RecordProductActivation(RecordProductActivationRequest) returns (RecordProductActivationResponse);
@@ -197,6 +198,21 @@ message ProductOrganization {
 message ListProductOrganizationsResponse {
   repeated ProductOrganization organizations = 1;
   string next_page_token = 2;
+}
+message GetMembershipStateRequest {
+  string organization_id = 1;
+  string user_id = 2;
+  Product product = 3;
+}
+enum MembershipState {
+  MEMBERSHIP_STATE_UNSPECIFIED = 0;
+  MEMBERSHIP_STATE_CURRENT = 1;
+  MEMBERSHIP_STATE_ABSENT = 2;
+  MEMBERSHIP_STATE_ORGANIZATION_DELETED = 3;
+}
+message GetMembershipStateResponse {
+  MembershipState state = 1;
+  string membership_id = 2;
 }
 message CheckProductAccessRequest {
   string organization_id = 1;

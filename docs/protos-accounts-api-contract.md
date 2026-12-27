@@ -68,6 +68,8 @@ Owners have administrative access to every product. Other roles, including organ
 
 `ListProductOrganizations` returns only the user's direct grants for the calling product, including implicit owner access. It returns the organization ID, name, creation time, membership ID, effective role and owner flag. It omits other grants, members and activation history. Bind pagination to the verified user and product. A list call neither provisions a resource nor activates a product.
 
+`GetMembershipState` is a product-server reconciliation read, not an authorization check. For a known organization and subject it reports the current membership ID even without a product grant, an absent membership, or an explicitly deleted organization. Unknown organizations return `not_found`. A product must not delete data because a grant was revoked, the organization is unknown, or a request failed. A replacement membership must not inherit the previous membership's private data.
+
 On a delegated operation only, the receiving server may pass the machine client ID it verified in `CheckProductAccess.delegating_client_id`. Accept SandFlow to SandCrew or SandRun, and SandCrew to SandRun. Check the originating product grant. Return at most member access with no owner flag. This does not grant direct access, allow organization discovery or activate the receiving product. A client ID from a browser, command argument or request body cannot establish delegation.
 
 ### Services and scopes

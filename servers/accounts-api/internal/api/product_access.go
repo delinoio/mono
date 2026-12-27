@@ -118,6 +118,36 @@ func (handler *OrganizationHandler) ListProductOrganizations(ctx context.Context
 	return connect.NewResponse(out), nil
 }
 
+func (handler *OrganizationHandler) GetMembershipState(ctx context.Context, req *connect.Request[v1.GetMembershipStateRequest]) (*connect.Response[v1.GetMembershipStateResponse], error) {
+	id, err := handler.productOrganization(ctx, req.Msg.OrganizationId, req.Msg.Product)
+	if err != nil {
+		return nil, err
+	}
+	user, err := userIDField(req.Msg.UserId)
+	if err != nil {
+		return nil, err
+	}
+	var deleted bool
+	var member string
+	err = handler.db.Pool.QueryRow(ctx, `SELECT o.delete_time IS NOT NULL, COALESCE(m.membership_id::text,'')
+ FROM organizations o LEFT JOIN organization_members m ON m.organization_id=o.organization_id AND m.user_id=$2
+ WHERE o.organization_id=$1`, id, user).Scan(&deleted, &member)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, notFound("organization not found")
+	}
+	if err != nil {
+		return nil, handler.internal(ctx, "get_membership_state", err)
+	}
+	out := &v1.GetMembershipStateResponse{State: v1.MembershipState_MEMBERSHIP_STATE_ABSENT}
+	if deleted {
+		out.State = v1.MembershipState_MEMBERSHIP_STATE_ORGANIZATION_DELETED
+	} else if member != "" {
+		out.State = v1.MembershipState_MEMBERSHIP_STATE_CURRENT
+		out.MembershipId = member
+	}
+	return connect.NewResponse(out), nil
+}
+
 func delegationAllowed(source, target v1.Product) bool {
 	switch target {
 	case v1.Product_PRODUCT_SANDRUN:

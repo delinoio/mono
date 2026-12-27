@@ -82,6 +82,9 @@ const (
 	// OrganizationServiceRevokeProductAccessProcedure is the fully-qualified name of the
 	// OrganizationService's RevokeProductAccess RPC.
 	OrganizationServiceRevokeProductAccessProcedure = "/delino.accounts.v1.OrganizationService/RevokeProductAccess"
+	// ProductAccessServiceGetMembershipStateProcedure is the fully-qualified name of the
+	// ProductAccessService's GetMembershipState RPC.
+	ProductAccessServiceGetMembershipStateProcedure = "/delino.accounts.v1.ProductAccessService/GetMembershipState"
 	// ProductAccessServiceListProductOrganizationsProcedure is the fully-qualified name of the
 	// ProductAccessService's ListProductOrganizations RPC.
 	ProductAccessServiceListProductOrganizationsProcedure = "/delino.accounts.v1.ProductAccessService/ListProductOrganizations"
@@ -534,6 +537,7 @@ func (UnimplementedOrganizationServiceHandler) RevokeProductAccess(context.Conte
 
 // ProductAccessServiceClient is a client for the delino.accounts.v1.ProductAccessService service.
 type ProductAccessServiceClient interface {
+	GetMembershipState(context.Context, *connect.Request[v1.GetMembershipStateRequest]) (*connect.Response[v1.GetMembershipStateResponse], error)
 	ListProductOrganizations(context.Context, *connect.Request[v1.ListProductOrganizationsRequest]) (*connect.Response[v1.ListProductOrganizationsResponse], error)
 	CheckProductAccess(context.Context, *connect.Request[v1.CheckProductAccessRequest]) (*connect.Response[v1.CheckProductAccessResponse], error)
 	RecordProductActivation(context.Context, *connect.Request[v1.RecordProductActivationRequest]) (*connect.Response[v1.RecordProductActivationResponse], error)
@@ -550,6 +554,12 @@ func NewProductAccessServiceClient(httpClient connect.HTTPClient, baseURL string
 	baseURL = strings.TrimRight(baseURL, "/")
 	productAccessServiceMethods := v1.File_delino_accounts_v1_organization_proto.Services().ByName("ProductAccessService").Methods()
 	return &productAccessServiceClient{
+		getMembershipState: connect.NewClient[v1.GetMembershipStateRequest, v1.GetMembershipStateResponse](
+			httpClient,
+			baseURL+ProductAccessServiceGetMembershipStateProcedure,
+			connect.WithSchema(productAccessServiceMethods.ByName("GetMembershipState")),
+			connect.WithClientOptions(opts...),
+		),
 		listProductOrganizations: connect.NewClient[v1.ListProductOrganizationsRequest, v1.ListProductOrganizationsResponse](
 			httpClient,
 			baseURL+ProductAccessServiceListProductOrganizationsProcedure,
@@ -573,9 +583,15 @@ func NewProductAccessServiceClient(httpClient connect.HTTPClient, baseURL string
 
 // productAccessServiceClient implements ProductAccessServiceClient.
 type productAccessServiceClient struct {
+	getMembershipState       *connect.Client[v1.GetMembershipStateRequest, v1.GetMembershipStateResponse]
 	listProductOrganizations *connect.Client[v1.ListProductOrganizationsRequest, v1.ListProductOrganizationsResponse]
 	checkProductAccess       *connect.Client[v1.CheckProductAccessRequest, v1.CheckProductAccessResponse]
 	recordProductActivation  *connect.Client[v1.RecordProductActivationRequest, v1.RecordProductActivationResponse]
+}
+
+// GetMembershipState calls delino.accounts.v1.ProductAccessService.GetMembershipState.
+func (c *productAccessServiceClient) GetMembershipState(ctx context.Context, req *connect.Request[v1.GetMembershipStateRequest]) (*connect.Response[v1.GetMembershipStateResponse], error) {
+	return c.getMembershipState.CallUnary(ctx, req)
 }
 
 // ListProductOrganizations calls delino.accounts.v1.ProductAccessService.ListProductOrganizations.
@@ -596,6 +612,7 @@ func (c *productAccessServiceClient) RecordProductActivation(ctx context.Context
 // ProductAccessServiceHandler is an implementation of the delino.accounts.v1.ProductAccessService
 // service.
 type ProductAccessServiceHandler interface {
+	GetMembershipState(context.Context, *connect.Request[v1.GetMembershipStateRequest]) (*connect.Response[v1.GetMembershipStateResponse], error)
 	ListProductOrganizations(context.Context, *connect.Request[v1.ListProductOrganizationsRequest]) (*connect.Response[v1.ListProductOrganizationsResponse], error)
 	CheckProductAccess(context.Context, *connect.Request[v1.CheckProductAccessRequest]) (*connect.Response[v1.CheckProductAccessResponse], error)
 	RecordProductActivation(context.Context, *connect.Request[v1.RecordProductActivationRequest]) (*connect.Response[v1.RecordProductActivationResponse], error)
@@ -608,6 +625,12 @@ type ProductAccessServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewProductAccessServiceHandler(svc ProductAccessServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	productAccessServiceMethods := v1.File_delino_accounts_v1_organization_proto.Services().ByName("ProductAccessService").Methods()
+	productAccessServiceGetMembershipStateHandler := connect.NewUnaryHandler(
+		ProductAccessServiceGetMembershipStateProcedure,
+		svc.GetMembershipState,
+		connect.WithSchema(productAccessServiceMethods.ByName("GetMembershipState")),
+		connect.WithHandlerOptions(opts...),
+	)
 	productAccessServiceListProductOrganizationsHandler := connect.NewUnaryHandler(
 		ProductAccessServiceListProductOrganizationsProcedure,
 		svc.ListProductOrganizations,
@@ -628,6 +651,8 @@ func NewProductAccessServiceHandler(svc ProductAccessServiceHandler, opts ...con
 	)
 	return "/delino.accounts.v1.ProductAccessService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case ProductAccessServiceGetMembershipStateProcedure:
+			productAccessServiceGetMembershipStateHandler.ServeHTTP(w, r)
 		case ProductAccessServiceListProductOrganizationsProcedure:
 			productAccessServiceListProductOrganizationsHandler.ServeHTTP(w, r)
 		case ProductAccessServiceCheckProductAccessProcedure:
@@ -642,6 +667,10 @@ func NewProductAccessServiceHandler(svc ProductAccessServiceHandler, opts ...con
 
 // UnimplementedProductAccessServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedProductAccessServiceHandler struct{}
+
+func (UnimplementedProductAccessServiceHandler) GetMembershipState(context.Context, *connect.Request[v1.GetMembershipStateRequest]) (*connect.Response[v1.GetMembershipStateResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.accounts.v1.ProductAccessService.GetMembershipState is not implemented"))
+}
 
 func (UnimplementedProductAccessServiceHandler) ListProductOrganizations(context.Context, *connect.Request[v1.ListProductOrganizationsRequest]) (*connect.Response[v1.ListProductOrganizationsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.accounts.v1.ProductAccessService.ListProductOrganizations is not implemented"))
