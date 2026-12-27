@@ -289,7 +289,7 @@
   "orgSettings.loading": "조직 설정 불러오는 중",
   "orgSettings.saved": "설정이 저장되었습니다.",
   "orgSettings.profiles": "허용된 러너 프로필",
-  "orgSettings.profilesHelp": "멤버는 새 세션을 시작할 때 이 SandRun 개발 세션 프로필 중 하나를 선택합니다. SandCrew에는 최대 실행 시간 제한이 없고 아웃바운드 네트워크 연결만 허용하는 프로필이 필요합니다.",
+  "orgSettings.profilesHelp": "멤버는 새 세션을 시작할 때 이 SandRun 개발 세션 프로필 중 하나를 선택합니다. SandCrew에는 최대 수명이 없고 아웃바운드 네트워크 연결만 허용하는 프로필이 필요합니다.",
   "orgSettings.manageProfiles": "SandRun에서 러너 프로필 관리",
   "orgSettings.pause": "일시 중지 및 보존",
   "orgSettings.pauseDelay": "일시 중지까지 대기 시간(분)",
