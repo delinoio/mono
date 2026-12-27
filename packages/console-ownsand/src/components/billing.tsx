@@ -16,6 +16,9 @@ import { showsFullError } from "./ui.tsx";
 /** The host name of the billing site, which link texts show. */
 export const ACCOUNTS_HOST = new URL(ACCOUNTS_URL).host;
 
+/** The heading of the billing section of Settings, which billing links name. */
+export const BILLING_SECTION_TITLE_ID = "billing-title";
+
 /** Why the organization is blocked, in plain words. */
 function reasonText(billing: OrganizationBilling, text: Text): string {
   // The threshold balance of an unpaid billing account.
@@ -97,6 +100,7 @@ export function BillingBanner({
         {billing.linked ? null : role === Role.OWNER ? (
           <Link
             to={`${routePath({ id: RouteId.Settings, organizationId })}?tab=billing`}
+            revealId={BILLING_SECTION_TITLE_ID}
           >
             {t("billingBanner.linkAccount")}
           </Link>
