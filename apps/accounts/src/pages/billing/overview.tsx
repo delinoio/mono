@@ -399,6 +399,7 @@ function SubscriptionCard() {
         error={subscription.isRefetchError ? subscription.error : undefined}
         onRetry={() => void subscription.refetch()}
       />
+      {actionFailure.notice}
       <div className="section-header">
         <h2 id="subscription-title">{t("subscription.title")}</h2>
         {sub !== undefined ? <SubscriptionBadge subscription={sub} /> : null}
@@ -426,7 +427,6 @@ function SubscriptionCard() {
         </p>
       ) : null}
       {startError !== undefined ? <ErrorNotice error={startError} /> : null}
-      {actionFailure.notice}
       {canPay ? (
         <div className="actions">
           {startable ? (
