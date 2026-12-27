@@ -3,6 +3,8 @@
   "new": "新規",
   "newWorkflow": "新しいワークフロー",
   "name": "ワークフロー名",
+  "nameRequired": "ワークフロー名を入力してください。",
+  "nameTooLong": "名前が UTF-8 で200バイトを超えています。短くしてもう一度保存してください。",
   "mode": "作成方法",
   "goal": "目標",
   "constraints": "制約",

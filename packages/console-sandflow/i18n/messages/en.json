@@ -3,6 +3,8 @@
   "new": "New",
   "newWorkflow": "New workflow",
   "name": "Workflow name",
+  "nameRequired": "Enter a workflow name.",
+  "nameTooLong": "The name is longer than 200 UTF-8 bytes. Shorten it and save again.",
   "mode": "Authoring mode",
   "goal": "Goal",
   "constraints": "Constraints",

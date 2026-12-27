@@ -187,6 +187,141 @@ test("authors a scheduled goal with a chosen Linux profile, preserving drafts wh
   });
 });
 
+test.each([true, false])(
+  "keeps a goal delegation choice of %s across mode switches and never saves it for TypeScript",
+  async (allowDelegation) => {
+    const saved: boolean[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      saveWorkflow: ({ workflow }) => {
+        saved.push(Boolean(workflow?.allowDelegation));
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByText("Linux dev");
+    const delegate = () =>
+      screen.getByRole("checkbox", {
+        name: messages.delegate,
+      }) as HTMLInputElement;
+    if (allowDelegation) fireEvent.click(delegate());
+    enter(messages.mode, String(Mode.TYPESCRIPT));
+    enter(messages.mode, String(Mode.GOAL));
+    expect(delegate().checked).toBe(allowDelegation);
+
+    enter(messages.mode, String(Mode.TYPESCRIPT));
+    enter(messages.name, "Release check");
+    enter(messages.profile, "linux");
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await screen.findByText(/not saved/);
+    expect(saved).toEqual([false]);
+    enter(messages.mode, String(Mode.GOAL));
+    expect(delegate().checked).toBe(allowDelegation);
+  },
+);
+
+test.each([
+  ["한", 66, true],
+  ["한", 67, false],
+  ["a", 200, true],
+  ["a", 201, false],
+])(
+  "limits a workflow name of %j repeated %i times by UTF-8 bytes",
+  async (character, count, fits) => {
+    const names: string[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      saveWorkflow: ({ workflow }) => {
+        names.push(workflow?.name ?? "");
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByText("Linux dev");
+    const name = character.repeat(count);
+    enter(messages.name, name);
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    const input = screen.getByLabelText(messages.name);
+    if (fits) {
+      await screen.findByText(/not saved/);
+      expect(names).toEqual([name]);
+      expect(screen.queryByText(messages.nameTooLong)).toBeNull();
+      expect(input.getAttribute("aria-invalid")).toBeNull();
+    } else {
+      const error = screen.getByText(messages.nameTooLong);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(input.getAttribute("aria-describedby")).toBe(error.id);
+      expect((input as HTMLInputElement).value).toBe(name);
+      await act(async () => {});
+      expect(names).toEqual([]);
+    }
+  },
+);
+
+test("brings a blank name or a failed save into view", async () => {
+  const revealed: Element[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    revealed.push(this);
+  };
+  let saves = 0;
+  try {
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      saveWorkflow: () => {
+        saves += 1;
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByText("Linux dev");
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    const input = screen.getByLabelText(messages.name) as HTMLInputElement;
+    const submit = () =>
+      fireEvent.click(screen.getByRole("button", { name: messages.save }));
+
+    enter(messages.name, "    ");
+    expect(screen.queryByText(messages.nameRequired)).toBeNull();
+    submit();
+    const error = await screen.findByText(messages.nameRequired);
+    expect(input.getAttribute("aria-describedby")).toBe(error.id);
+    expect(document.activeElement).toBe(input);
+    expect(revealed).toHaveLength(1);
+    expect(revealed[0].contains(input)).toBe(true);
+    expect(revealed[0].contains(error)).toBe(true);
+    expect(saves).toBe(0);
+
+    // A second attempt shows the field again after the user leaves it.
+    input.blur();
+    submit();
+    await waitFor(() => expect(revealed).toHaveLength(2));
+    expect(document.activeElement).toBe(input);
+
+    enter(messages.name, "Release check");
+    expect(screen.queryByText(messages.nameRequired)).toBeNull();
+    for (const attempt of [1, 2]) {
+      submit();
+      await waitFor(() => expect(revealed).toHaveLength(2 + attempt));
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toContain("not saved");
+      expect(revealed.at(-1)?.contains(alert)).toBe(true);
+      expect(document.activeElement).toBe(revealed.at(-1));
+    }
+    expect(saves).toBe(2);
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
 test("reuses a delivery ID when retrying a lost start response", async () => {
   const ids: string[] = [];
   mount(<Workflows />, {

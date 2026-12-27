@@ -3,6 +3,8 @@
   "new": "新建",
   "newWorkflow": "新建工作流",
   "name": "工作流名称",
+  "nameRequired": "请输入工作流名称。",
+  "nameTooLong": "名称超过 200 个 UTF-8 字节。请缩短后重新保存。",
   "mode": "编写方式",
   "goal": "目标",
   "constraints": "限制条件",
