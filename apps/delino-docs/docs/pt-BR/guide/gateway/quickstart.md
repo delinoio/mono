@@ -28,7 +28,7 @@ Os comandos desta página são para Bash.
 
    Mantenha este terminal aberto. Se você iniciar o gateway novamente com outra chave, ele não conseguirá ler o banco de dados.
 
-2. Crie a conta do proprietário. Use uma senha de pelo menos 12 caracteres.
+2. Crie a conta do proprietário. A senha deve ter de 12 a 1024 bytes.
 
    ```bash
    read -rs -p 'Owner password: ' password

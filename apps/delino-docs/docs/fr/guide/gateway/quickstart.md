@@ -28,7 +28,7 @@ Les commandes de cette page s’utilisent avec Bash.
 
    Gardez ce terminal ouvert. Si vous redémarrez la passerelle avec une autre clé, elle ne pourra pas lire la base de données.
 
-2. Créez le compte propriétaire. Utilisez un mot de passe d’au moins 12 caractères.
+2. Créez le compte propriétaire. Le mot de passe doit comporter entre 12 et 1024 octets.
 
    ```bash
    read -rs -p 'Owner password: ' password

@@ -51,7 +51,7 @@ To work in another workspace, select it in the **Workspace** list in the console
    ```
 
 2. The result contains an invitation token that starts with `dgi_`. The gateway sends no email. Give the token to the person over a private channel.
-3. Within 24 hours, the person opens the console, selects **Accept an invitation token**, and enters the token and a password of at least 12 characters.
+3. Within 24 hours, the person opens the console, selects **Accept an invitation token**, and enters the token and a password of 12 to 1024 bytes.
 
 An invitation works only for an email address that has no account. For a person who already has one, assign a role instead.
 

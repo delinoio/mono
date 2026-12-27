@@ -28,7 +28,7 @@ Die Befehle auf dieser Seite sind für Bash geschrieben.
 
    Lassen Sie dieses Terminal geöffnet. Wenn Sie das Gateway mit einem anderen Schlüssel neu starten, kann es die Datenbank nicht mehr lesen.
 
-2. Erstellen Sie das Inhaberkonto. Verwenden Sie ein Passwort mit mindestens 12 Zeichen.
+2. Erstellen Sie das Inhaberkonto. Das Passwort muss 12 bis 1024 Byte lang sein.
 
    ```bash
    read -rs -p 'Owner password: ' password
