@@ -226,7 +226,9 @@ export function ProfileSection() {
                       ref={fileInputRef}
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
-                      className="visually-hidden"
+                      // The Upload photo button opens the picker. `hidden`
+                      // keeps the input out of the tab order.
+                      hidden
                       onChange={onPhotoSelected}
                     />
                     <Button

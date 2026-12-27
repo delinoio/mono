@@ -147,6 +147,22 @@ describe("account management pages", () => {
     ).toBeNull();
   });
 
+  test("Profile: the Upload photo button opens the picker and the file input is not a tab stop", async () => {
+    renderApp("/account");
+
+    const upload = await screen.findByRole("button", { name: "Upload photo" });
+    const fileInput = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    expect(fileInput.hidden).toBe(true);
+    let opened = 0;
+    fileInput.addEventListener("click", () => {
+      opened += 1;
+    });
+    fireEvent.click(upload);
+    expect(opened).toBe(1);
+  });
+
   test("Security: renders passkeys as recommended, renames and removes a passkey, and guards last sign-in method", async () => {
     const logtoAccount = createFakeLogtoAccountClient();
     renderApp("/account/security", { logtoAccount });
