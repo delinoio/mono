@@ -66,3 +66,4 @@ Update this contract when routes, module boundaries or shared session behavior c
 
 - [Organization API](protos-accounts-api-contract.md#shared-organizations)
 - [Browser sign-in](repository-auth-contract.md#browser-sign-in-sessions)
+- [Local Console Bug Bash](repository-qa-contract.md)

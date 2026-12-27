@@ -1,0 +1,38 @@
+# Local Console Bug Bash
+
+This contract owns `scripts/dev/qa/` and `apps/console/e2e/`. Run these commands from a trusted checkout on a local Linux or macOS development machine with Docker Compose, Go, OpenSSL, curl and the [workspace tools](repository-workflow-contract.md#installation). Use Docker with Linux containers matching the host architecture.
+
+## Run
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter @apps/console exec e2e-web install chromium
+codex login status
+pnpm qa:bash
+```
+
+Use `codex login` to sign in with ChatGPT if needed. Exploration consumes that account's Codex usage. The launcher checks the login, clears API key overrides for the adapter and refuses CI. No Infisical login or cloud service credentials are needed. Browser observations go to Codex. Use synthetic data only.
+
+- `pnpm qa:bash` starts a fresh environment if one is not running, checks it, explores it and removes the environment it created. A stack already running in this checkout is reused and kept, including any changes from the exploration.
+- `pnpm qa:bash --product sandflow` selects one area. The choices are `console`, `accounts`, `ownsand`, `sandrun`, `sandcrew`, `sandflow` and `gateway`.
+- `pnpm qa:up` creates a stack, builds the current checkout and runs deterministic browser checks without invoking Codex. `pnpm qa:status` lists its containers and checks the HTTPS endpoints.
+- `pnpm qa:reset` discards the active stack and its data, rebuilds and seeds again. Use this after source changes or to repeat the initial state.
+- `pnpm qa:down` removes this checkout's active Compose project, volumes, credentials and browser profiles. Reports survive teardown. Use it after a forced stop.
+
+## Environment and fixtures
+
+The launcher generates a private Compose file with pinned images and a unique project name. It cross-compiles Linux binaries for the six APIs and builds the two web apps from their Rsbuild configs using explicit public settings. Caddy serves the apps and proxies Logto and the APIs through one dynamic IPv4 loopback port. The isolated browser resolves QA hosts and trusts the generated certificate by its public key for this run. It redirects suite navigation to local origins, blocks other requests and disables service workers. The host's DNS and certificate store stay unchanged.
+
+Postgres, Logto and the APIs use an internal Docker network. Logto and each API have separate databases. The local Logto tenant has two SPA registrations, six API resources, synthetic users, and service clients with scoped grants. The five product APIs use the Accounts directory. The browser signs in as Alice, creates Acme Robotics, switches to the personal organization and back, invites Bob, accepts in a separate browser, grants Bob OwnSand membership and checks his product menu. It verifies a successful RPC in each product under Acme and follows the billing link to Accounts. No product resource is required to make the catalog visible.
+
+The seed creates a Linux dev session profile named `qa-linux-dev` in SandRun with no maximum lifetime. It enables that profile in SandCrew organization settings and verifies it appears in both the new session form and the SandFlow workflow editor. This exercises delegated access across APIs without starting a job. It also creates a Gateway team and checks that the default workspace opens the provider setup page.
+
+The stack tests the control plane. GitHub, email, payment, object storage and model providers are offline. The APIs use fixture settings where required. There are no attached runtimes, VM workers, workflow workers or external execution jobs. Treat results that require those dependencies as unverified.
+
+## Results
+
+The runner starts up to two independent browser profiles at once. Each area gets five exploration steps and a five-minute budget. The explorations share the seeded tenant.
+
+Output lives under `apps/console/.e2e/qa/`, or `.t3-tmp/qa/` in a T3 worktree. Keep `active/` private. Each `reports/<timestamp>/` contains `summary.md`, `summary.json` and per-area runner reports with steps and available evidence. Check the actual steps, reproduce observations and compare them with the product contract before filing. Reports are local and may include test data.
+
+Exit status 0 means all selected explorations finished without an issue. Warnings remain in the report. Status 1 signals an issue or a launcher failure. Status 2 indicates missing or incomplete exploration results, including exhausted budgets. Findings are retained even if the exploration was incomplete.

@@ -7,7 +7,7 @@ This contract owns browser end-to-end (e2e) tests for web apps under `apps/` and
 ## Framework
 
 - Use the [`e2e`](https://www.npmjs.com/package/e2e) npm package (SDK, runner and CLI) with the `@e2e-dev/web` engine. The engine drives Chromium through a pinned `playwright-core`; do not add `playwright` or `@playwright/test`.
-- Use the `ai` package (Vercel AI SDK) for the model behind `agent.*` steps.
+- Use the `ai` package (Vercel AI SDK) for the model behind `agent.*` steps in the app suites. [Local Console exploration](#local-console-exploration) uses the Codex ACP executor.
 - Pin `e2e`, `@e2e-dev/web` and `ai` to exact versions in each app's `devDependencies`. Keep every app on the same versions. The root `package.json` also pins `e2e`, at the same version, for the [MCP server](#mcp-server). `e2e` is pre-1.0, so review its changelog for config and API changes before an upgrade.
 - The runtime is Node.js from root `.nvmrc`. `e2e` requires Node.js 24.8 or newer.
 
@@ -89,6 +89,10 @@ Coding agents use [`e2e mcp`](https://e2e.com/docs/reference/mcp) to open a live
 - Agents use Vercel AI Gateway through `gateway()` from `ai`. The default agent model is `openai/gpt-6-luna-fast`.
 - `gateway()` reads `AI_GATEWAY_API_KEY`, or a Vercel OIDC token (`VERCEL_OIDC_TOKEN`) when the key is not set. Locally, export the key in the shell that runs the suite. Never commit it.
 - Tests without agent steps make no model calls and need no key.
+
+## Local Console exploration
+
+The [local Console Bug Bash](repository-qa-contract.md) runs the integrated shell, Accounts and all five product APIs. It is an opt-in exception to the per-app dev server and suite layout. The Compose launcher owns startup and teardown. The scripts in `apps/console/e2e/` use the web engine's exact `playwright-core` version to prepare a disposable authenticated Chromium context. The `e2e/runner` exploration uses the same context via CDP and the Codex ACP executor. No Turbo test task or CI job invokes the Bug Bash.
 
 ## Replay cache
 
