@@ -34,7 +34,7 @@ Lorsqu’une personne quitte l’organisation ou en est supprimée, SandRun effe
 - Il révoque les clés API personnelles et les invitations en attente de cette personne dans l’organisation.
 - Il met fin aux sessions de développement de cette personne et supprime leurs bacs à sable.
 
-Les autres travaux, les profils de runner et les intégrations sont conservés.
+Les autres travaux, les profils d’exécuteur et les intégrations sont conservés.
 
 Le propriétaire ne peut pas quitter l’organisation ni en être supprimé. Transférez d’abord la propriété.
 
