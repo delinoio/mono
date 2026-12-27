@@ -107,6 +107,7 @@ type Denial struct {
 const (
 	reasonKeyBlocked = "key_unavailable"
 	reasonQuota      = "quota_exhausted"
+	reasonUnhealthy  = "provider_unhealthy"
 )
 
 type Plan struct {
@@ -319,8 +320,8 @@ func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []str
 			reasons = append(reasons, "unsupported:"+f)
 		}
 	}
-	if s.Health(c).Unhealthy {
-		reasons = append(reasons, "provider_unhealthy")
+	if s.Health(c).excluded(now) {
+		reasons = append(reasons, reasonUnhealthy)
 	}
 	if now.Before(s.KeyBlockedUntil[c.keyID()]) {
 		reasons = append(reasons, reasonKeyBlocked)

@@ -46,6 +46,53 @@ type Health struct {
 	Latency                                          time.Duration
 	Unhealthy                                        bool
 	LastObserved, LastProbe, IncidentAt, RecoveredAt time.Time
+	// Strikes counts the consecutive episodes of an unhealthy model: the first
+	// failure threshold and each failed trial. It sets the length of the wait.
+	Strikes int `json:",omitempty"`
+	// BlockedAt is when the current wait started. Only an attempt that started
+	// later is evidence about the model after the exclusion.
+	BlockedAt time.Time `json:",omitzero"`
+	// NextTrial is the earliest time at which one request may test an unhealthy
+	// model. It is zero for a state that an older version stored, which allows
+	// a trial at once.
+	NextTrial time.Time `json:",omitzero"`
+	// TrialAt is when a request took the trial. Other requests stay away until
+	// the trial reports or trialWindow passes.
+	TrialAt time.Time `json:",omitzero"`
+}
+
+// waitUntil reports when an unhealthy model admits a request again, or zero.
+func (h Health) waitUntil() time.Time {
+	if !h.Unhealthy {
+		return time.Time{}
+	}
+	at := h.NextTrial
+	if !h.TrialAt.IsZero() {
+		if until := h.TrialAt.Add(trialWindow); until.After(at) {
+			at = until
+		}
+	}
+	return at
+}
+
+// excluded reports whether the model is out of selection for now. A model
+// that was unhealthy does not stay so forever: after the wait, one request may
+// try it again.
+func (h Health) excluded(now time.Time) bool {
+	return now.Before(h.waitUntil())
+}
+
+// wait lengthens the wait after the first threshold and after each failed
+// trial. It doubles from KeyCooldown to at most one hour, as for a throttled
+// credential.
+func (h *Health) wait(now time.Time, cfg HealthConfig) {
+	h.Strikes++
+	base := cfg.KeyCooldown
+	if base <= 0 {
+		base = defaultCooldown
+	}
+	h.BlockedAt, h.TrialAt = now, time.Time{}
+	h.NextTrial = now.Add(backoff(base, max(base, maxThrottleBackoff), h.Strikes))
 }
 
 func (h Health) SuccessRate() float64 {
@@ -112,18 +159,26 @@ func (s *State) observe(c Candidate, result Outcome, header http.Header, probe b
 	switch result {
 	case Unauthorized:
 		s.refuse(c, BlockUnauthorized, header, started, now, cfg)
+		s.EndTrial(c)
 		return
 	case Throttled:
 		s.refuse(c, BlockThrottled, header, started, now, cfg)
+		s.EndTrial(c)
 		return
 	case Exhausted:
 		s.refuse(c, BlockExhausted, header, started, now, cfg)
+		s.EndTrial(c)
 		return
 	case Success, Failure, Timeout:
 	default:
 		return
 	}
 	h := s.Health(c)
+	// An attempt that started after the exclusion is the answer to a trial.
+	trial := h.Unhealthy && !probe && started.After(h.BlockedAt)
+	if trial {
+		h.TrialAt = time.Time{}
+	}
 	h.LastObserved = now
 	h.Attempts++
 	// Incremental mean avoids overflowing a running duration total.
@@ -136,6 +191,11 @@ func (s *State) observe(c Candidate, result Outcome, header http.Header, probe b
 		if h.Unhealthy && h.ConsecutiveSuccesses >= max(1, cfg.Recoveries) {
 			h.Unhealthy = false
 			h.RecoveredAt = now
+			h.Strikes, h.BlockedAt, h.NextTrial, h.TrialAt = 0, time.Time{}, time.Time{}, time.Time{}
+		} else if h.Unhealthy {
+			// The route needs more successes: the next trial does not wait for a
+			// new cooldown.
+			h.NextTrial = now
 		}
 	} else {
 		if result == Timeout {
@@ -147,10 +207,17 @@ func (s *State) observe(c Candidate, result Outcome, header http.Header, probe b
 		if threshold <= 0 {
 			threshold = 3
 		}
-		if !h.Unhealthy && h.ConsecutiveFailures >= threshold {
+		switch {
+		case !h.Unhealthy && h.ConsecutiveFailures >= threshold:
 			h.Unhealthy = true
 			h.IncidentAt = now
 			h.RecoveredAt = time.Time{}
+			h.Strikes = 0
+			h.wait(now, cfg)
+		case trial:
+			// A failed trial extends the wait. A probe never does, and an
+			// attempt from before the exclusion belongs to the same episode.
+			h.wait(now, cfg)
 		}
 	}
 	s.setHealth(c, h)

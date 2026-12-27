@@ -9,7 +9,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -280,5 +282,132 @@ func TestContentRulesRefuseAudioOutput(t *testing.T) {
 	}
 	if w := completion(t.Context(), g, token); w.Code != http.StatusOK {
 		t.Fatalf("text output: %d %s", w.Code, w.Body)
+	}
+}
+
+// flakyFixture serves an alias from one Mock provider with the given steps. It
+// returns the sender of chat completions, the count of provider calls and the
+// function that ends the cooldown of an unhealthy model.
+func flakyFixture(t *testing.T, steps string) (send func() *httptest.ResponseRecorder, calls func() int, rewind func()) {
+	t.Helper()
+	g, person, token, _ := admissionFixture(t)
+	if err := g.db.Update(t.Context(), func(s *state) error {
+		for _, input := range []struct{ action, raw string }{
+			{"provider.set", `{"Name":"flaky","Mock":true,"Steps":` + steps + `}`},
+			{"alias.set", `{"Name":"flaky","Routes":[{"Provider":"flaky","Model":"flaky-model","Context":2048}]}`},
+		} {
+			if _, err := g.configure(s, person.Actor, person.Workspace, input.action, []byte(input.raw), time.Now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	send = func() *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"flaky","messages":[{"role":"user","content":"hi"}]}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		g.handler(http.NotFoundHandler()).ServeHTTP(w, r)
+		return w
+	}
+	calls = func() int {
+		n := 0
+		_ = g.db.View(t.Context(), func(s *state) error { n = s.space(person.Workspace).Cursors["flaky"]; return nil })
+		return n
+	}
+	rewind = func() {
+		if err := g.db.Update(t.Context(), func(s *state) error {
+			for key, h := range s.Routing.Providers {
+				h.NextTrial, h.TrialAt = time.Now().Add(-time.Second), time.Time{}
+				s.Routing.Providers[key] = h
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return send, calls, rewind
+}
+
+// A provider model that failed three times in a row recovers without a probe.
+// Nothing reaches it during the cooldown and one request tries it afterward.
+func TestUnhealthyModelRecoversWithoutProbe(t *testing.T) {
+	t.Parallel()
+	send, calls, rewind := flakyFixture(t, `[{"Status":500},{"Status":500},{"Status":500},{"Status":200,"Body":"{\"id\":\"ok\",\"choices\":[]}","Delay":500000000}]`)
+	for i := range 3 {
+		if w := send(); w.Code < 500 {
+			t.Fatalf("failure %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	if calls() != 3 {
+		t.Fatalf("%d provider calls", calls())
+	}
+	// During the cooldown the request waits and no call reaches the provider.
+	w := send()
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("X-Delino-Gateway-Code") != "rate_limit" || w.Header().Get("Retry-After") == "" || calls() != 3 {
+		t.Fatalf("cooldown: %d %s %s calls=%d", w.Code, w.Header().Get("X-Delino-Gateway-Code"), w.Header().Get("Retry-After"), calls())
+	}
+	// End the cooldown. Concurrent requests find exactly one trial.
+	rewind()
+	var wg sync.WaitGroup
+	codes := make([]int, 8)
+	for i := range codes {
+		wg.Go(func() { codes[i] = send().Code })
+	}
+	wg.Wait()
+	ok, waiting := 0, 0
+	for _, code := range codes {
+		switch code {
+		case http.StatusOK:
+			ok++
+		case http.StatusTooManyRequests:
+			waiting++
+		}
+	}
+	if ok != 1 || waiting != len(codes)-1 || calls() != 4 {
+		t.Fatalf("codes %v, calls %d", codes, calls())
+	}
+	// The success restored the model.
+	if w := send(); w.Code != http.StatusOK {
+		t.Fatalf("after recovery: %d %s", w.Code, w.Body)
+	}
+}
+
+// A trial that ends without evidence about the model, here a client error of
+// the provider, releases the claim, so the next request can take a new trial.
+func TestUnhealthyModelTrialWithoutEvidenceReleasesClaim(t *testing.T) {
+	t.Parallel()
+	send, calls, rewind := flakyFixture(t, `[{"Status":500},{"Status":500},{"Status":500},{"Status":400},{"Status":200,"Body":"{\"id\":\"ok\",\"choices\":[]}"}]`)
+	for range 3 {
+		send()
+	}
+	rewind()
+	if w := send(); w.Code != http.StatusBadRequest || calls() != 4 {
+		t.Fatalf("trial: %d %s calls=%d", w.Code, w.Body, calls())
+	}
+	if w := send(); w.Code != http.StatusOK || calls() != 5 {
+		t.Fatalf("second trial: %d %s calls=%d", w.Code, w.Body, calls())
+	}
+}
+
+// A failed trial lengthens the wait before the next one.
+func TestUnhealthyModelFailedTrialDoublesTheWait(t *testing.T) {
+	t.Parallel()
+	send, calls, rewind := flakyFixture(t, `[{"Status":500}]`)
+	for range 3 {
+		send()
+	}
+	rewind()
+	if w := send(); w.Code < 500 || calls() != 4 {
+		t.Fatalf("trial: %d calls=%d", w.Code, calls())
+	}
+	w := send()
+	if w.Code != http.StatusTooManyRequests || calls() != 4 {
+		t.Fatalf("after the failed trial: %d calls=%d", w.Code, calls())
+	}
+	if wait, err := strconv.Atoi(w.Header().Get("Retry-After")); err != nil || wait <= 60 || wait > 120 {
+		t.Fatalf("Retry-After %q, want a doubled wait", w.Header().Get("Retry-After"))
 	}
 }
