@@ -743,10 +743,13 @@ func reset(cfg config.Config, yes bool, stdout, stderr io.Writer) int {
 	// confirmation names the physical directory that was locked and wiped. A
 	// lexical clean can name another directory when a symlinked parent is
 	// followed by "..". An absent or unresolvable root falls back to the
-	// cleaned configured path.
+	// cleaned configured path. ResolveStateDir also succeeds for a missing
+	// root and returns its would-be path, so check that the root exists.
 	reportedDir := filepath.Clean(cfg.StateDir)
 	if resolved, err := store.ResolveStateDir(cfg.StateDir); err == nil {
-		reportedDir = resolved
+		if _, err := os.Lstat(resolved); err == nil {
+			reportedDir = resolved
+		}
 	}
 	stateErr := resetState(cfg)
 	// The host clean-up runs after the local reset, and not when the reset
