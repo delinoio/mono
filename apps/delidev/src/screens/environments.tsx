@@ -21,7 +21,7 @@ import {
 } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
@@ -41,7 +41,7 @@ import { StatCard, StatGrid, StatTone } from "delino-ui/stat-card";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "delino-ui/tabs";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatTimestamp, pages, useRequestIds } from "../api.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { Failure } from "../ui/failure.tsx";
@@ -105,6 +105,9 @@ export function EnvironmentsWorkspace({
 }) {
   const { t, lang } = useI18n();
   const transport = useTransport();
+  const queryClient = useQueryClient();
+  const currentOrgRef = useRef(organizationId);
+  currentOrgRef.current = organizationId;
   const validTab = Object.values(EnvTab).includes(initialTab as EnvTab)
     ? (initialTab as EnvTab)
     : EnvTab.Sandboxes;
@@ -114,9 +117,25 @@ export function EnvironmentsWorkspace({
   const [editingLimits, setEditingLimits] = useState<Device>();
   const [templateTarget, setTemplateTarget] = useState<string>();
   const [templateName, setTemplateName] = useState("");
-  const [newTokenSecret, setNewTokenSecret] = useState("");
+  const [createdToken, setCreatedToken] = useState<{
+    organizationId: string;
+    value: string;
+  }>();
   const [newKeyName, setNewKeyName] = useState("");
-  const [newKeySecret, setNewKeySecret] = useState("");
+  const [createdKey, setCreatedKey] = useState<{
+    organizationId: string;
+    value: string;
+  }>();
+  const newTokenSecret =
+    createdToken?.organizationId === organizationId ? createdToken.value : "";
+  const newKeySecret =
+    createdKey?.organizationId === organizationId ? createdKey.value : "";
+
+  useEffect(() => {
+    setCreatedToken(undefined);
+    setCreatedKey(undefined);
+    setNewKeyName("");
+  }, [organizationId]);
 
   const deviceService = useMemo(
     () => createClient(DeviceService, transport),
@@ -268,15 +287,27 @@ export function EnvironmentsWorkspace({
   });
 
   const createToken = useMutation({
-    mutationFn: () =>
-      deviceService.createEnrollmentToken({
-        organizationId,
+    mutationFn: async () => {
+      const targetOrgId = organizationId;
+      const res = await deviceService.createEnrollmentToken({
+        organizationId: targetOrgId,
         ttl: durationFromMs(24 * 3600_000),
-      }),
+      });
+      return {
+        organizationId: targetOrgId,
+        enrollmentToken: res.enrollmentToken,
+      };
+    },
     onSuccess: (res) => {
-      setNewTokenSecret(res.enrollmentToken);
+      void queryClient.invalidateQueries({
+        queryKey: ["enrollment-tokens", res.organizationId],
+      });
+      if (currentOrgRef.current !== res.organizationId) return;
+      setCreatedToken({
+        organizationId: res.organizationId,
+        value: res.enrollmentToken,
+      });
       setTab(EnvTab.Tokens);
-      void tokens.refetch();
     },
   });
 
@@ -342,12 +373,27 @@ export function EnvironmentsWorkspace({
   });
 
   const createApiKey = useMutation({
-    mutationFn: () =>
-      apiKeyService.createApiKey({ organizationId, name: newKeyName.trim() }),
+    mutationFn: async () => {
+      const targetOrgId = organizationId;
+      const res = await apiKeyService.createApiKey({
+        organizationId: targetOrgId,
+        name: newKeyName.trim(),
+      });
+      return {
+        organizationId: targetOrgId,
+        apiKeySecret: res.apiKeySecret,
+      };
+    },
     onSuccess: (res) => {
+      void queryClient.invalidateQueries({
+        queryKey: ["ownsand-api-keys", res.organizationId],
+      });
+      if (currentOrgRef.current !== res.organizationId) return;
       setNewKeyName("");
-      setNewKeySecret(res.apiKeySecret);
-      void apiKeys.refetch();
+      setCreatedKey({
+        organizationId: res.organizationId,
+        value: res.apiKeySecret,
+      });
     },
   });
 

@@ -368,6 +368,140 @@ test("displays an enrollment command that passes the token over stdin", async ()
   expect(cmd.textContent).not.toContain("--token");
 });
 
+test("clears OwnSand secrets when switching organizations and ignores late responses", async () => {
+  let resolveLateKey:
+    ((value: { status: number; body: string }) => void) | undefined;
+  let keyCalls = 0;
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org-1",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_PERSONAL",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org-1",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_PERSONAL",
+              },
+              {
+                organizationId: "org-2",
+                name: "Platform",
+                slug: "platform",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListDevices") {
+        return { status: 200, body: JSON.stringify({ devices: [] }) };
+      }
+      if (name === "ListSandboxes") {
+        return { status: 200, body: JSON.stringify({ sandboxes: [] }) };
+      }
+      if (name === "ListSnapshots") {
+        return { status: 200, body: JSON.stringify({ snapshots: [] }) };
+      }
+      if (name === "ListEnrollmentTokens") {
+        return { status: 200, body: JSON.stringify({ tokens: [] }) };
+      }
+      if (name === "CreateEnrollmentToken") {
+        return {
+          status: 200,
+          body: JSON.stringify({ enrollmentToken: "ose_org1_token_secret" }),
+        };
+      }
+      if (name === "ListApiKeys") {
+        const orgId = (body as Record<string, unknown>).organizationId;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            apiKeys:
+              orgId === "org-2"
+                ? [
+                    {
+                      apiKeyId: "ok-2",
+                      name: "Platform OwnSand key",
+                      keyPrefix: "osk_plat",
+                      state: "API_KEY_STATE_ACTIVE",
+                    },
+                  ]
+                : [],
+          }),
+        };
+      }
+      if (name === "CreateApiKey") {
+        keyCalls++;
+        if (keyCalls === 1) {
+          return {
+            status: 200,
+            body: JSON.stringify({ apiKeySecret: "osk_org1_key_secret" }),
+          };
+        }
+        return new Promise((resolve) => {
+          resolveLateKey = resolve;
+        });
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/environments");
+  fireEvent.click(
+    (
+      await screen.findAllByRole("button", { name: /Create Enrollment Token/ })
+    )[0]!,
+  );
+  expect(await screen.findByText(/ose_org1_token_secret/)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: "API Keys" }));
+  const keyInput = await screen.findByLabelText("Key name");
+  fireEvent.input(keyInput, { target: { value: "Eng key" } });
+  fireEvent.click(screen.getByRole("button", { name: "+ Create" }));
+  expect(await screen.findByText("osk_org1_key_secret")).toBeTruthy();
+
+  // Start a second key creation in org-1, then switch to org-2 before it resolves.
+  fireEvent.input(keyInput, { target: { value: "Late key" } });
+  fireEvent.click(screen.getByRole("button", { name: "+ Create" }));
+  await waitFor(() => expect(resolveLateKey).toBeDefined());
+
+  const switcher = screen.getByRole("combobox", { name: "Organization" });
+  fireEvent.click(switcher);
+  fireEvent.click(await screen.findByRole("option", { name: "Platform" }));
+  expect(await screen.findByText("Platform OwnSand key")).toBeTruthy();
+  expect(screen.queryByText("osk_org1_key_secret")).toBeNull();
+
+  // Late response from org-1 must not appear in org-2.
+  resolveLateKey?.({
+    status: 200,
+    body: JSON.stringify({ apiKeySecret: "osk_org1_late_secret" }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryByText("osk_org1_late_secret")).toBeNull();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Enrollment Tokens" }));
+  expect(screen.queryByText(/ose_org1_token_secret/)).toBeNull();
+});
+
 test("creates a SandRun runner profile from the Compute workspace", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
