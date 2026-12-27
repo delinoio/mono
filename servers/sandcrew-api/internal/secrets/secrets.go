@@ -8,6 +8,7 @@ import (
 	"crypto/cipher"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -41,46 +42,65 @@ type Keyring struct {
 	keys    map[string]cipher.AEAD
 }
 
+const keySize = 32
+
 var keyID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,32}$")
 var errKeys = errors.New("invalid SANDCREW_SECRET_KEYS")
 
+// ParseKeys parses SANDCREW_SECRET_KEYS. An error names an invalid entry only
+// by its position, counted from 1 over every comma-separated field. It contains
+// no part of the entry, not even the key ID, because any field of an invalid
+// entry can hold key material.
 func ParseKeys(value string) (*Keyring, error) {
 	r := &Keyring{keys: make(map[string]cipher.AEAD)}
+	positions := make(map[string]int)
 	trim := func(s string) string { return strings.Trim(s, " \t\n\v\f\r") }
-	for _, entry := range strings.Split(value, ",") {
+	for i, entry := range strings.Split(value, ",") {
 		if trim(entry) == "" {
 			continue
 		}
+		position := i + 1
 		id, encoded, ok := strings.Cut(entry, ":")
+		if !ok {
+			return nil, fmt.Errorf("%w: entry %d must have the form <key ID>:<base64 key>", errKeys, position)
+		}
 		id, encoded = trim(id), trim(encoded)
-		if !ok || !keyID.MatchString(id) || r.keys[id] != nil || strings.ContainsAny(encoded, "\r\n") {
-			return nil, errKeys
+		if !keyID.MatchString(id) {
+			return nil, fmt.Errorf("%w: entry %d: the key ID must be 1 to 32 characters of letters, digits, '-' and '_'", errKeys, position)
+		}
+		if first, ok := positions[id]; ok {
+			return nil, fmt.Errorf("%w: entry %d repeats the key ID of entry %d", errKeys, position, first)
 		}
 		var key []byte
-		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
-			if raw, err := enc.DecodeString(encoded); err == nil {
-				key = raw
-				break
+		// The decoders skip line breaks, so a key that contains one is refused
+		// here.
+		if !strings.ContainsAny(encoded, "\r\n") {
+			for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+				if raw, err := enc.DecodeString(encoded); err == nil {
+					key = raw
+					break
+				}
 			}
 		}
-		if len(key) != 32 {
-			return nil, errKeys
+		if len(key) != keySize {
+			return nil, fmt.Errorf("%w: entry %d: the key must be %d bytes in base64", errKeys, position, keySize)
 		}
 		block, err := aes.NewCipher(key)
 		clear(key)
 		if err != nil {
-			return nil, errKeys
+			return nil, fmt.Errorf("%w: entry %d: the key is not usable", errKeys, position)
 		}
 		r.keys[id], err = cipher.NewGCMWithRandomNonce(block)
 		if err != nil {
-			return nil, errKeys
+			return nil, fmt.Errorf("%w: entry %d: the key is not usable", errKeys, position)
 		}
+		positions[id] = position
 		if r.primary == "" {
 			r.primary = id
 		}
 	}
 	if r.primary == "" {
-		return nil, errKeys
+		return nil, fmt.Errorf("%w: it has no entry", errKeys)
 	}
 	return r, nil
 }
