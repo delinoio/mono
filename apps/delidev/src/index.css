@@ -1620,6 +1620,11 @@ code {
   text-align: center;
 }
 
+.more-sheet-org-box {
+  margin-top: 12px;
+  padding-inline: 0;
+}
+
 .more-sheet-list {
   margin-top: 12px;
 }

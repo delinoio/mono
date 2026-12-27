@@ -241,9 +241,19 @@ export function ShellFrame({
     ? hrefOf("sessions", activeOrg.organizationId, "new")
     : hrefOf("sessions");
 
-  const orgSwitcher =
+  const renderOrgSwitcher = (options?: {
+    className?: string;
+    onSelected?: () => void;
+    onCreateOrg?: () => void;
+  }) =>
     workspace.session && workspace.organizations.length > 0 && activeOrg ? (
-      <div className="sidebar-org-box">
+      <div
+        className={
+          options?.className
+            ? `sidebar-org-box ${options.className}`
+            : "sidebar-org-box"
+        }
+      >
         <div className="sidebar-org-select-wrap">
           <Select
             label={t("shell.organization")}
@@ -251,6 +261,7 @@ export function ShellFrame({
             onValueChange={(value) => {
               if (!value || value === activeOrg.organizationId) return;
               workspace.selectOrg(value);
+              options?.onSelected?.();
             }}
           >
             {workspace.organizations.map((org) => (
@@ -273,13 +284,21 @@ export function ShellFrame({
           <button
             type="button"
             className="text-action-btn"
-            onClick={() => setCreateOrgOpen(true)}
+            onClick={() => {
+              if (options?.onCreateOrg) {
+                options.onCreateOrg();
+              } else {
+                setCreateOrgOpen(true);
+              }
+            }}
           >
             + {t("org.new")}
           </button>
         </div>
       </div>
     ) : undefined;
+
+  const orgSwitcher = renderOrgSwitcher();
 
   return (
     <>
@@ -517,6 +536,14 @@ export function ShellFrame({
         <DrawerContent>
           <DrawerTitle>{t("nav.more")}</DrawerTitle>
           <DrawerDescription>{t("nav.moreDescription")}</DrawerDescription>
+          {renderOrgSwitcher({
+            className: "more-sheet-org-box",
+            onSelected: () => setMoreOpen(false),
+            onCreateOrg: () => {
+              setMoreOpen(false);
+              setCreateOrgOpen(true);
+            },
+          })}
           <ul className="list more-sheet-list">
             {MOBILE_MORE_ITEMS.map((item) => (
               <li key={item.id} className="list-row list-row-link">

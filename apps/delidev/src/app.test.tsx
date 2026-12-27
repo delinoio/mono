@@ -909,3 +909,79 @@ test("surfaces failed resume and approval actions in Inbox", async () => {
       .length,
   ).toBeGreaterThan(0);
 });
+
+test("switches organizations from the mobile More drawer", async () => {
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org-1",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_PERSONAL",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org-1",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_PERSONAL",
+              },
+              {
+                organizationId: "org-2",
+                name: "Platform",
+                slug: "platform",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListSessions") {
+        const orgId = (body as Record<string, unknown>).organizationId;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            sessions: [
+              {
+                sessionId: `s-${orgId}`,
+                label: orgId === "org-2" ? "Platform deploy" : "Eng task",
+                state: "SESSION_STATE_RUNNING",
+              },
+            ],
+          }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/sessions");
+  expect(await screen.findByText("Eng task")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  const drawer = await screen.findByRole("dialog", { name: "More" });
+  const switcher = within(drawer).getByRole("combobox", {
+    name: "Organization",
+  });
+  fireEvent.click(switcher);
+  fireEvent.click(await screen.findByRole("option", { name: "Platform" }));
+  expect(await screen.findByText("Platform deploy")).toBeTruthy();
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "More" })).toBeNull(),
+  );
+});
