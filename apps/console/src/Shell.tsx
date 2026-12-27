@@ -79,12 +79,16 @@ export function userInitials(userId: string): string {
 }
 
 function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63);
+  return (
+    value
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+/, "")
+      .slice(0, 63)
+      // Strip after truncating, which can expose a separator at the end.
+      .replace(/-+$/, "")
+  );
 }
 
 export function ChevronDownIcon() {
