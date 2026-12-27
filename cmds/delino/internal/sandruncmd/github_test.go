@@ -19,7 +19,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
-const wantGitHubInstallBrowserSignIn = "Before you open the URL, sign in to the SandRun console in the browser you will use. Use the same SandRun account you used to generate the URL."
+const wantGitHubInstallBrowserSignIn = "Before you open the URL, sign in to Delino Console at https://console.delino.io in the same browser. Use the Delino account and organization that generated the URL."
 
 func TestGitHubInstallURLHelp(t *testing.T) {
 	f := newFixture(t)
@@ -60,7 +60,7 @@ func TestGitHubInstallURLOutput(t *testing.T) {
 	if text.stdout != url+"\n" {
 		t.Errorf("text stdout = %q, want the URL and a newline", text.stdout)
 	}
-	wantStderr := wantGitHubInstallBrowserSignIn + "\nOpen the URL before " + expiry + ". The SandRun console completes the link.\n"
+	wantStderr := wantGitHubInstallBrowserSignIn + "\nOpen the URL before " + expiry + ". Delino Console completes the link.\n"
 	if text.stderr != wantStderr {
 		t.Errorf("text stderr = %q, want %q", text.stderr, wantStderr)
 	}

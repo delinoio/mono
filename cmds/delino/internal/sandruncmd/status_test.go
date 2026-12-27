@@ -31,8 +31,8 @@ func TestStatus(t *testing.T) {
 		hasDevice bool
 		wantText  string
 	}{
-		{name: "absent", wantText: "Devices\n  An admin must link an OwnSand organization to see devices."},
-		{name: "invalid", state: invalid, wantText: "Devices\n  An admin must replace the OwnSand API key to see devices."},
+		{name: "absent", wantText: "Devices\n  Check OwnSand setup in the same organization in Delino Console."},
+		{name: "invalid", state: invalid, wantText: "Devices\n  Ask an admin to check OwnSand access in Delino Console."},
 		{name: "active with device", state: active, hasDevice: true, wantText: "mac-mini"},
 		{name: "active without devices", state: active, wantText: "Devices (0)"},
 	} {
