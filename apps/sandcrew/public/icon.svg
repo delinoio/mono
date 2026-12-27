@@ -1,1 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#3182f6"/><path d="M8 10.5c0-1.4 1.1-2.5 2.5-2.5h11c1.4 0 2.5 1.1 2.5 2.5v7c0 1.4-1.1 2.5-2.5 2.5H15l-4.5 4v-4h0c-1.4 0-2.5-1.1-2.5-2.5z" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/><path d="M12.5 14h7" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="sc-cool" x1="80" y1="335" x2="365" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3E28E6"/>
+      <stop offset="52%" stop-color="#8C2CE0"/>
+      <stop offset="100%" stop-color="#E42EA6"/>
+    </linearGradient>
+    <linearGradient id="sc-cool-inner" x1="145" y1="295" x2="335" y2="160" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2E1EC8"/>
+      <stop offset="58%" stop-color="#6A22CC"/>
+      <stop offset="100%" stop-color="#A824B8"/>
+    </linearGradient>
+    <!-- Note: sc-warm is used inside rotate(180 256 256), so flip gradient coords so rose=bottom-left, amber=top-right! -->
+    <linearGradient id="sc-warm" x1="365" y1="110" x2="80" y2="335" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F2397A"/>
+      <stop offset="52%" stop-color="#FA7A68"/>
+      <stop offset="100%" stop-color="#F9C260"/>
+    </linearGradient>
+    <linearGradient id="sc-warm-inner" x1="335" y1="160" x2="145" y2="295" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D93268"/>
+      <stop offset="55%" stop-color="#EC5A68"/>
+      <stop offset="100%" stop-color="#F57A66"/>
+    </linearGradient>
+    <!-- Continuous concentric U-hooked ribbon unit (outer R=192..140, channel 140..124, inner R=124..72) -->
+    <clipPath id="sc-unit-clip">
+      <path d="M119.5 391.2C84.2 355.5 64 307.6 64 256C64 150 150 64 256 64C308 64 354 84.5 375.5 118.5C390.5 142 383.5 176 358 192C338.5 204.2 313.5 204.5 294 192.5C282.8 185.6 269.8 181.5 256 181.5C214.9 181.5 181.5 214.9 181.5 256C181.5 269.8 185.2 282.6 191.6 293.6C174.5 301.5 158 311 145.5 322.5C135.8 303.2 130.5 281.2 130.5 258C130.5 188.6 186.6 132.5 256 132.5C283 132.5 308 140.8 328.8 155C335.5 159.5 344.2 157.4 347.8 150.2C351.2 143.4 348.6 135 341.8 130.8C316.8 115.4 287.4 106.5 256 106.5C173.4 106.5 106.5 173.4 106.5 256C106.5 289.2 117.2 319.8 135.2 344.8C125.6 359.4 119.8 375.2 119.5 391.2Z"/>
+    </clipPath>
+  </defs>
+  <!-- Top-left cool interlocking ribbon (indigo -> violet -> magenta) -->
+  <g clip-path="url(#sc-unit-clip)">
+    <rect x="60" y="60" width="340" height="340" fill="url(#sc-cool)"/>
+    <!-- Inner concentric band slightly deeper violet-indigo -->
+    <circle cx="256" cy="256" r="127" fill="url(#sc-cool-inner)"/>
+    <!-- Smooth curved 2.5D fold shadow where outer hook dives into inner band -->
+    <path d="M168 232C182 178 244 150 302 174C324 184 344 186 364 176C346 202 310 206 282 190C252 174 212 184 192 212C176 234 174 260 184 286L158 304C150 280 158 256 168 232Z" fill="#2A149E" opacity="0.34"/>
+  </g>
+  <!-- Bottom-right warm interlocking ribbon (rose -> coral -> amber, exact 180° symmetry!) -->
+  <g transform="rotate(180 256 256)" clip-path="url(#sc-unit-clip)">
+    <rect x="60" y="60" width="340" height="340" fill="url(#sc-warm)"/>
+    <circle cx="256" cy="256" r="127" fill="url(#sc-warm-inner)"/>
+    <path d="M168 232C182 178 244 150 302 174C324 184 344 186 364 176C346 202 310 206 282 190C252 174 212 184 192 212C176 234 174 260 184 286L158 304C150 280 158 256 168 232Z" fill="#B81E54" opacity="0.30"/>
+  </g>
+</svg>

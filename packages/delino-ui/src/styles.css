@@ -2241,11 +2241,21 @@
     min-width: 240px;
   }
 
+  .dui-app-switcher-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding-block: 4px;
+  }
+
+  .dui-app-switcher-icon {
+    margin-top: 2px;
+  }
+
   .dui-app-switcher-item {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding-block: 4px;
   }
 
   .dui-app-switcher-name {

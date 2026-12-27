@@ -204,7 +204,7 @@ function SignIn({ configured }: { configured: boolean }) {
       <SignedOutTopBar />
       <main className="sign-in">
         <div className="sign-in-brand">
-          <DelinoLogoMark className="sign-in-logo" />
+          <DelinoLogoMark product="SandCrew" className="sign-in-logo" />
           <h1>SandCrew</h1>
         </div>
         <p className="muted">{t("auth.intro")}</p>

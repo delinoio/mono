@@ -1,12 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="ink" x2=".45" y2="1">
-      <stop stop-color="#458efd"/>
-      <stop offset="1" stop-color="#1258d6"/>
+    <linearGradient id="ln-l" x1="150" y1="68" x2="290" y2="444" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F9CA63"/>
+      <stop offset="38%" stop-color="#FA8B68"/>
+      <stop offset="72%" stop-color="#F55078"/>
+      <stop offset="100%" stop-color="#EF397E"/>
     </linearGradient>
+    <linearGradient id="ln-l-fold" x1="194" y1="292" x2="262" y2="442" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B91D5A"/>
+      <stop offset="100%" stop-color="#DF316E"/>
+    </linearGradient>
+    <linearGradient id="ln-o-main" x1="264" y1="140" x2="400" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00EEB8"/>
+      <stop offset="48%" stop-color="#0A98EE"/>
+      <stop offset="100%" stop-color="#1444E6"/>
+    </linearGradient>
+    <linearGradient id="ln-o-fold1" x1="332" y1="125" x2="395" y2="225" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00AE9D"/>
+      <stop offset="100%" stop-color="#0E5CD6"/>
+    </linearGradient>
+    <linearGradient id="ln-o-fold2" x1="280" y1="200" x2="355" y2="282" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0948C8"/>
+      <stop offset="100%" stop-color="#1136C8"/>
+    </linearGradient>
+    <clipPath id="ln-l-clip">
+      <path d="M149.5 68C176.3 68 198 89.7 198 116.5V296C198 323 220 345 247 345H362.5C389.3 345 411 366.7 411 393.5C411 420.3 389.3 442 362.5 442H244C165 442 101 378 101 299V116.5C101 89.7 122.7 68 149.5 68Z"/>
+    </clipPath>
+    <mask id="ln-o-mask">
+      <rect width="512" height="512" fill="black"/>
+      <circle cx="332" cy="204" r="79" fill="white"/>
+      <circle cx="332" cy="204" r="37" fill="black"/>
+    </mask>
   </defs>
-  <rect x="3" y="3" width="122" height="122" rx="37" fill="url(#ink)"/>
-  <path fill="white" d="M30 61a34 34 0 1 1 20 31l-21 6 5-21a34 34 0 0 1-4-16Z"/>
-  <path d="M50 62q3-9 9 0m10 0q5-9 9 0" stroke="#2166db" stroke-width="6" stroke-linecap="round" fill="none"/>
-  <path d="M94 13q1 14 14 15-13 2-14 15-2-13-15-15 13-1 15-15Z" fill="#ffdf85"/>
+  <path d="M149.5 68C176.3 68 198 89.7 198 116.5V296C198 323 220 345 247 345H362.5C389.3 345 411 366.7 411 393.5C411 420.3 389.3 442 362.5 442H244C165 442 101 378 101 299V116.5C101 89.7 122.7 68 149.5 68Z" fill="url(#ln-l)"/>
+  <path clip-path="url(#ln-l-clip)" d="M198 280C196 338 228 408 286 442H238C194 434 172 372 186 312L198 280Z" fill="url(#ln-l-fold)" opacity="0.52"/>
+  <path clip-path="url(#ln-l-clip)" d="M198 296C198 323 220 345 247 345H270C234 356 218 394 242 442H220C196 406 188 342 198 296Z" fill="#B51C58" opacity="0.28"/>
+  <g mask="url(#ln-o-mask)">
+    <circle cx="332" cy="204" r="79" fill="url(#ln-o-main)"/>
+    <path d="M332 125C368 125 395 162 372 204C364 176 346 154 316 144C321 131 326 125 332 125Z" fill="url(#ln-o-fold1)" opacity="0.45"/>
+    <path d="M332 283C294 283 268 244 294 202C300 232 320 256 352 264C346 277 339 283 332 283Z" fill="url(#ln-o-fold2)" opacity="0.48"/>
+  </g>
 </svg>

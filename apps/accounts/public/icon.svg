@@ -1,1 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Delino"><rect width="64" height="64" rx="14" fill="#3b5bfd"/><path d="M20 16h12c10 0 17 6.5 17 16s-7 16-17 16H20zm8 7v18h4c5.5 0 9-3.5 9-9s-3.5-9-9-9z" fill="#fff"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="ac-outer-top" x1="256" y1="88" x2="256" y2="205" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00EEB6"/>
+      <stop offset="52%" stop-color="#08B8EE"/>
+      <stop offset="100%" stop-color="#1668F2"/>
+    </linearGradient>
+    <linearGradient id="ac-outer-body" x1="256" y1="145" x2="256" y2="424" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#145AF2"/>
+      <stop offset="60%" stop-color="#1134E4"/>
+      <stop offset="100%" stop-color="#0B20CC"/>
+    </linearGradient>
+    <linearGradient id="ac-inner" x1="256" y1="160" x2="256" y2="346" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8C660"/>
+      <stop offset="50%" stop-color="#FA8667"/>
+      <stop offset="100%" stop-color="#F45276"/>
+    </linearGradient>
+    <clipPath id="ac-outer-clip">
+      <path fill-rule="evenodd" d="M245 100C245 91.5 236.5 86 229 89.5L136 130C121.5 136.5 113 151 113 167V244C113 330 176 393 246 421C252.5 423.6 259.5 423.6 266 421C336 393 399 330 399 244V167C399 151 390.5 136.5 376 130L283 89.5C275.5 86 267 91.5 267 100V114C267 128 276 140 289 144.5L349 167V244C349 304 306 350 256 373C206 350 163 304 163 244V167L223 144.5C236 140 245 128 245 114V100Z"/>
+    </clipPath>
+    <clipPath id="ac-inner-clip">
+      <path fill-rule="evenodd" d="M256 160C276 160 326 172 328 198V248C328 295 295 330 256 346C217 330 184 295 184 248V198C186 172 236 160 256 160ZM256 212C242.7 212 232 222.7 232 236V261C232 275 244.5 288 256 294C267.5 288 280 275 280 261V236C280 222.7 269.3 212 256 212Z"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#ac-outer-clip)">
+    <rect x="110" y="138" width="292" height="292" fill="url(#ac-outer-body)"/>
+    <path d="M113 214C113 168 158 148 214 146V176L163 196V250C163 308 198 352 246 378L192 400C138 362 113 298 113 214Z" fill="#07169E" opacity="0.52"/>
+    <path d="M399 214C399 168 354 148 298 146V176L349 196V250C349 308 314 352 266 378L320 400C374 362 399 298 399 214Z" fill="#081CB4" opacity="0.34"/>
+    <path d="M168 322C212 378 278 394 342 364L256 426L180 388L168 322Z" fill="#0715A6" opacity="0.42"/>
+    <path d="M113 198C113 166 138 146 190 132L245 112V86L113 132V198Z" fill="url(#ac-outer-top)"/>
+    <path d="M399 198C399 166 374 146 322 132L267 112V86L399 132V198Z" fill="url(#ac-outer-top)"/>
+  </g>
+  <g clip-path="url(#ac-inner-clip)">
+    <rect x="182" y="158" width="148" height="190" fill="url(#ac-inner)"/>
+    <path d="M256 160C284 178 292 214 278 250C298 232 308 196 296 172L256 160Z" fill="#E68848" opacity="0.32"/>
+    <path d="M184 246C194 216 220 202 250 212C222 218 206 240 212 272L184 246Z" fill="#DF4268" opacity="0.32"/>
+    <path d="M244 288C240 314 248 334 260 346L230 332C228 312 232 296 244 288Z" fill="#D83566" opacity="0.34"/>
+    <path d="M256 294C282 298 308 286 328 266L314 298C294 306 274 304 256 294Z" fill="#DF4868" opacity="0.28"/>
+  </g>
+</svg>

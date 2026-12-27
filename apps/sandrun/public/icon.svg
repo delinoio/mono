@@ -1,1 +1,41 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#3182f6"/><path d="M6 19c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2M6 13c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="sr-outer-top" x1="120" y1="90" x2="395" y2="262" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00EEB2"/>
+      <stop offset="48%" stop-color="#0AAEEB"/>
+      <stop offset="100%" stop-color="#1240E8"/>
+    </linearGradient>
+    <linearGradient id="sr-outer-bot" x1="120" y1="422" x2="395" y2="254" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00EEB2"/>
+      <stop offset="50%" stop-color="#0A98EC"/>
+      <stop offset="100%" stop-color="#0E2AE0"/>
+    </linearGradient>
+    <linearGradient id="sr-inner-full" x1="175" y1="125" x2="175" y2="395" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8C65E"/>
+      <stop offset="48%" stop-color="#FA8465"/>
+      <stop offset="100%" stop-color="#EE486D"/>
+    </linearGradient>
+    <mask id="sr-outer-mask">
+      <rect width="512" height="512" fill="black"/>
+      <path d="M144 106L376 256L144 406" stroke="white" stroke-width="68" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+    <clipPath id="sr-inner-clip">
+      <path d="M100 112C104 134 118 150 140 163L268 237C292 251 292 261 268 275L140 349C118 362 104 378 100 400V344C100 326 110 310 126 301L180 270C191 263.6 191 248.4 180 242L126 211C110 202 100 186 100 168V112Z"/>
+    </clipPath>
+  </defs>
+  <!-- Outer cool forward chevron (perfect tangent pill caps & apex!) -->
+  <g mask="url(#sr-outer-mask)">
+    <rect x="60" y="60" width="400" height="400" fill="url(#sr-outer-bot)"/>
+    <path d="M90 60H440V276L330 330C362 292 350 248 308 224L90 120V60Z" fill="url(#sr-outer-top)"/>
+    <!-- Curved inner apex fold shadow -->
+    <path d="M294 218C344 244 360 290 322 336L374 302C390 272 378 234 336 212L294 218Z" fill="#0718A8" opacity="0.46"/>
+  </g>
+  <!-- Inner warm speed chevron -->
+  <g clip-path="url(#sr-inner-clip)">
+    <rect x="96" y="108" width="200" height="296" fill="url(#sr-inner-full)"/>
+    <!-- Curved fold shadow on lower-inner apex -->
+    <path d="M174 236C216 258 228 296 200 328L244 300C254 274 242 244 206 226L174 236Z" fill="#B81E52" opacity="0.38"/>
+    <!-- Subtle brighter top wing highlight -->
+    <path d="M98 110L276 226C296 240 296 268 272 282L214 316C236 286 226 254 190 234L98 182V110Z" fill="#F9C462" opacity="0.16"/>
+  </g>
+</svg>

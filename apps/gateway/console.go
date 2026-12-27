@@ -16,7 +16,7 @@ func Handler() http.Handler {
 		http.ServeFileFS(w, r, files, "dist/index.html")
 	})
 	if files != nil {
-		for _, name := range []string{"console.css", "console.js", "notices.txt"} {
+		for _, name := range []string{"console.css", "console.js", "icon.svg", "notices.txt"} {
 			mux.HandleFunc("GET /console/"+name, func(w http.ResponseWriter, r *http.Request) {
 				http.ServeFileFS(w, r, files, "dist/console/"+name)
 			})
