@@ -192,11 +192,14 @@ function isValidUtf8(name) {
 // entry in `invalidNames` and never lists its files or links by decoded name;
 // it still descends into a directory with such a name to report nested
 // entries. A name that is valid UTF-8 and contains U+FFFD is a valid name.
+// `skipNotice` is for a top-level `NOTICE` that is not a regular file, which the
+// caller reports itself: the walk does not list that entry, and it descends into
+// a `NOTICE` directory only for the links and invalid names below it.
 function listEntries(directory, { skipNotice = false } = {}) {
   const files = [];
   const symlinks = [];
   const invalidNames = [];
-  const walk = (current, relativeParts, invalidParent) => {
+  const walk = (current, relativeParts, invalidParent, listFiles) => {
     for (const entry of readdirSync(current, {
       encoding: "buffer",
       withFileTypes: true,
@@ -215,6 +218,9 @@ function listEntries(directory, { skipNotice = false } = {}) {
           ? relativeBytes.toString("utf8")
           : escapeInvalidUtf8(relativeBytes);
       if (!invalidParent && valid && skipNotice && relativePath === "NOTICE") {
+        if (entry.isDirectory()) {
+          walk(path, parts, false, false);
+        }
         continue;
       }
       if (!valid) {
@@ -225,13 +231,13 @@ function listEntries(directory, { skipNotice = false } = {}) {
           symlinks.push(relativePath);
         }
       } else if (entry.isDirectory()) {
-        walk(path, parts, invalidParent || !valid);
-      } else if (entry.isFile() && valid && !invalidParent) {
+        walk(path, parts, invalidParent || !valid, listFiles);
+      } else if (entry.isFile() && valid && !invalidParent && listFiles) {
         files.push(relativePath);
       }
     }
   };
-  walk(Buffer.from(directory), [], false);
+  walk(Buffer.from(directory), [], false, true);
   return {
     files: files.sort(),
     symlinks: symlinks.sort(),

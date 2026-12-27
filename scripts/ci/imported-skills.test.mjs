@@ -947,6 +947,76 @@ for (const [targetKind, target] of [
   );
 }
 
+// A skill whose NOTICE is a directory that holds a regular file, next to a
+// LICENSE, so the NOTICE problem is the only license-related one.
+function noticeDirectoryFixture(t) {
+  const f = fixture(t);
+  f.write(`${SkillsDirectory}/demo/LICENSE`, "MIT License\n");
+  f.write(ManifestFile, `${JSON.stringify(buildManifest(f.root), null, 2)}\n`);
+  f.remove(demoNoticePath);
+  f.write(`${demoNoticePath}/readme.txt`, "readme\n");
+  return f;
+}
+
+test("regular files in a NOTICE directory add no manifest problems", (t) => {
+  const f = noticeDirectoryFixture(t);
+  f.write(`${demoNoticePath}/nested/more.txt`, "more\n");
+
+  assert.deepEqual(kinds(f.root), [ProblemKind.NoticeInvalid]);
+});
+
+symlinkTest("every link below a NOTICE directory is reported", (t) => {
+  const f = noticeDirectoryFixture(t);
+  mkdirSync(join(f.root, demoNoticePath, "nested"));
+  const links = [
+    ["absolute-link", join(f.root, LockFile)],
+    ["dangling-link", "missing-target"],
+    ["nested/leak", join(f.root, LockFile)],
+    ["relative-link", "../SKILL.md"],
+  ];
+  for (const [name, target] of links) {
+    symlinkSync(target, join(f.root, demoNoticePath, name));
+  }
+
+  const problems = verifyImportedSkills(f.root);
+  assert.deepEqual(
+    problems.map(({ kind, skill, path }) => [kind, skill, path]),
+    [
+      [ProblemKind.NoticeInvalid, "demo", "NOTICE"],
+      ...links.map(([name]) => [
+        ProblemKind.SymlinkUnsupported,
+        "demo",
+        `NOTICE/${name}`,
+      ]),
+    ],
+  );
+
+  const result = runCli(f.root);
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(result.stderr.split("\n"), [
+    ...problems.map(
+      ({ kind, message }) => `imported_skills_problem kind=${kind} ${message}`,
+    ),
+    `imported_skills_failed problems=${links.length + 1}`,
+    "",
+  ]);
+
+  const manifest = readFileSync(join(f.root, ManifestFile));
+  const written = spawnSync(
+    process.execPath,
+    [script, "--root", f.root, "--write-manifest"],
+    { encoding: "utf8" },
+  );
+  assert.equal(written.status, 2, written.stderr);
+  for (const [name] of links) {
+    assert.ok(
+      written.stderr.includes(`${demoNoticePath}/${name} is a symbolic link`),
+      written.stderr,
+    );
+  }
+  assert.deepEqual(readFileSync(join(f.root, ManifestFile)), manifest);
+});
+
 for (const targetExists of [true, false]) {
   symlinkTest(
     `a ${targetExists ? "directory" : "dangling"} link at a skill root is rejected`,
@@ -1232,6 +1302,20 @@ test("an invalid directory name is reported once and its files are not listed", 
   assert.deepEqual(
     verifyImportedSkills(f.root).map(({ kind, path }) => [kind, path]),
     [[ProblemKind.InvalidFilename, "bad-\\xff"]],
+  );
+});
+
+test("an invalid name below a NOTICE directory is reported", (t) => {
+  const f = fixture(t);
+  f.remove(demoNoticePath);
+  if (!writeRawName(t, f, demoNoticePath, invalidName)) {
+    return;
+  }
+  assert.deepEqual(
+    verifyImportedSkills(f.root)
+      .filter(({ kind }) => kind === ProblemKind.InvalidFilename)
+      .map(({ path }) => path),
+    ["NOTICE/bad-\\xff"],
   );
 });
 
