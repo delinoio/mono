@@ -3,7 +3,11 @@ import { create } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
 import type { DataPathSelector } from "../datapath.ts";
 import { execBinding, requestDigest } from "../digest.ts";
-import { DataPathError, OwnSandError } from "../errors.ts";
+import {
+  DataPathError,
+  OwnSandError,
+  OwnSandHandleClosedError,
+} from "../errors.ts";
 import {
   DataPathTransport,
   RelayOperationKind,
@@ -696,7 +700,16 @@ export class ExecHandle implements AsyncIterable<ExecStreamEvent> {
         // Readers wait for the same first read. Only the first reader takes it.
         if (this.#primed === primed) {
           this.#primed = undefined;
-          if ("error" in settled) throw settled.error;
+          if ("error" in settled) {
+            // The background read can settle with the closure before the
+            // caller aborts. The consumer's read is the one that observes the
+            // closure, so the caller's abort reason still takes precedence.
+            // Other failures, such as a transport error, stay as they are.
+            if (settled.error instanceof OwnSandHandleClosedError) {
+              this.#callerSignal?.throwIfAborted();
+            }
+            throw settled.error;
+          }
           next = settled.next;
           fromPrime = true;
         } else {

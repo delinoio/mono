@@ -5168,6 +5168,54 @@ describe("peer-to-peer data path", () => {
         expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
       });
 
+      describe("a closure that a never-read exec cached before the caller aborts", () => {
+        /** Accepts the request and sends nothing, so the first read stays pending. */
+        const silent: FakeAgent = () => {};
+        const reason = new Error("caller gave up");
+
+        for (const read of ["next", "wait"] as const) {
+          test(`${read} rejects with the abort reason of the caller`, async () => {
+            const { h } = p2pSetup(silent);
+            const sandbox = h.client.sandbox(SANDBOX);
+            const caller = new AbortController();
+            const handle = sandbox.exec({ command, signal: caller.signal });
+            await h.clock.advance(1_000);
+
+            sandbox.close();
+            await h.clock.settle();
+            caller.abort(reason);
+
+            const pending: Promise<unknown> =
+              read === "next"
+                ? handle[Symbol.asyncIterator]().next()
+                : handle.wait();
+            await expect(h.clock.run(pending)).rejects.toBe(reason);
+            // The failure is terminal: a later wait reports the same reason.
+            await expect(h.clock.run(handle.wait())).rejects.toBe(reason);
+            expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+          });
+
+          test(`${read} still rejects with the closure when the caller stays silent`, async () => {
+            const { h } = p2pSetup(silent);
+            const sandbox = h.client.sandbox(SANDBOX);
+            const caller = new AbortController();
+            const handle = sandbox.exec({ command, signal: caller.signal });
+            await h.clock.advance(1_000);
+
+            sandbox.close();
+            await h.clock.settle();
+
+            const pending: Promise<unknown> =
+              read === "next"
+                ? handle[Symbol.asyncIterator]().next()
+                : handle.wait();
+            await expect(h.clock.run(pending)).rejects.toBeInstanceOf(
+              OwnSandHandleClosedError,
+            );
+          });
+        }
+      });
+
       test("a channel failure on an open handle drains output before recovering", async () => {
         const { h, rtc } = p2pSetup((frame, peer) => {
           if (frame.kind === DataFrameKind.EXEC_REQUEST) {
