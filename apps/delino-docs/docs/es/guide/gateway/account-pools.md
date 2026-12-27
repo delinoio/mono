@@ -2,7 +2,7 @@
 
 Un grupo reúne bajo un solo alias varias cuentas de proveedor que le pertenecen, por ejemplo, dos suscripciones. Si una cuenta alcanza un límite, la puerta de enlace continúa con otra cuenta del grupo.
 
-Las funciones de esta página requieren una versión posterior a la 0.4.0. Funcionan en su propia instalación y en [Gateway Cloud](/es/guide/gateway/cloud). Para Gateway Cloud, añada `--cloud` a los comandos `account` y use `cloud rpc` en lugar de `rpc`.
+Los comandos `account` y la página **Cuentas** requieren la versión 0.6.0 o posterior. Las acciones para cuentas y grupos requieren la versión 0.5.0 o posterior. Todas estas funciones funcionan en su propia instalación y en [Gateway Cloud](/es/guide/gateway/cloud). Para Gateway Cloud, añada `--cloud` a los comandos `account` y use `cloud rpc` en lugar de `rpc`.
 
 ## Reglas para una cuenta {#rules}
 
@@ -33,9 +33,9 @@ Un grupo también puede contener una cuenta con pago por token, por ejemplo, `op
 
 ## Conectar una cuenta {#connect}
 
-Para conectar una cuenta, usted solo necesita el permiso `manage_keys`. La búsqueda del paso 1, la comprobación gratuita, el estado y los demás comandos `account` también necesitan `view`. El alias necesita `manage`, y la clave virtual necesita `manage` y `use`. Antes, [guarde un inicio de sesión](/es/guide/gateway/cli#saved-login).
+`account connect` por sí solo únicamente necesita el permiso `manage_keys`. La búsqueda del paso 1, la comprobación gratuita, el estado y los demás comandos `account` también necesitan `view`. El alias necesita `manage`, y la clave virtual necesita `manage` y `use`. Antes, [guarde un inicio de sesión](/es/guide/gateway/cli#saved-login).
 
-1. Busque el servicio y lea la página que aparece en `Policy`:
+1. Busque el servicio y lea la política del proveedor en la dirección que aparece en `Policy`:
 
    ```bash
    printf '%s\n' '{"Query":"opencode"}' |

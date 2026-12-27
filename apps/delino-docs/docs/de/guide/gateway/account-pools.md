@@ -2,7 +2,7 @@
 
 Ein Pool fasst mehrere Anbieterkonten zusammen, die Ihnen gehören, zum Beispiel zwei Abonnements. Ein einziger Alias nutzt sie alle. Erreicht ein Konto ein Limit, arbeitet das Gateway mit einem anderen Konto des Pools weiter.
 
-Die Funktionen auf dieser Seite erfordern eine neuere Version als 0.4.0. Sie funktionieren in Ihrer eigenen Installation und in [Gateway Cloud](/de/guide/gateway/cloud). Fügen Sie für Gateway Cloud den `account`-Befehlen `--cloud` hinzu und verwenden Sie `cloud rpc` statt `rpc`.
+Die `account`-Befehle und die Seite **Konten** erfordern Version 0.6.0 oder höher. Die Aktionen für Konten und Pools erfordern Version 0.5.0 oder höher. Alle diese Funktionen stehen in Ihrer eigenen Installation und in [Gateway Cloud](/de/guide/gateway/cloud). Fügen Sie für Gateway Cloud den `account`-Befehlen `--cloud` hinzu und verwenden Sie `cloud rpc` statt `rpc`.
 
 ## Regeln für ein Konto {#rules}
 
@@ -33,9 +33,9 @@ Ein Pool kann auch ein Konto enthalten, das pro Token abgerechnet wird, zum Beis
 
 ## Konto verbinden {#connect}
 
-Um ein Konto zu verbinden, benötigen Sie nur die Berechtigung `manage_keys`. Die Suche in Schritt 1, die kostenlose Prüfung, der Status und die anderen `account`-Befehle benötigen zusätzlich `view`. Der Alias benötigt `manage`, der virtuelle Schlüssel `manage` und `use`. [Speichern Sie zuerst eine Anmeldung](/de/guide/gateway/cli#saved-login).
+`account connect` selbst benötigt nur die Berechtigung `manage_keys`. Die Suche in Schritt 1, die kostenlose Prüfung, der Status und die anderen `account`-Befehle benötigen zusätzlich `view`. Der Alias benötigt `manage`, der virtuelle Schlüssel `manage` und `use`. [Speichern Sie zuerst eine Anmeldung](/de/guide/gateway/cli#saved-login).
 
-1. Suchen Sie den Dienst und lesen Sie die unter `Policy` angegebene Seite:
+1. Suchen Sie den Dienst und lesen Sie die Richtlinie des Anbieters unter der Adresse in `Policy`:
 
    ```bash
    printf '%s\n' '{"Query":"opencode"}' |

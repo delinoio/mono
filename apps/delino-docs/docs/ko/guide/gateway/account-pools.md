@@ -2,7 +2,7 @@
 
 풀은 구독 두 개처럼 본인이 소유한 여러 제공업체 계정을 하나로 묶습니다. 별칭 하나로 풀의 모든 계정을 사용할 수 있습니다. 한 계정이 한도에 도달하면 게이트웨이는 풀의 다른 계정으로 계속 처리합니다.
 
-이 페이지의 기능을 사용하려면 0.4.0보다 높은 버전이 필요합니다. 자체 설치 환경과 [Gateway Cloud](/ko/guide/gateway/cloud)에서 모두 작동합니다. Gateway Cloud에서는 `account` 명령어에 `--cloud`를 추가하고, `rpc` 대신 `cloud rpc`를 사용하세요.
+`account` 명령어와 **계정** 페이지를 사용하려면 0.6.0 이상 버전이 필요합니다. 계정 및 풀 작업에는 0.5.0 이상 버전이 필요합니다. 이 기능은 모두 자체 설치 환경과 [Gateway Cloud](/ko/guide/gateway/cloud)에서 모두 작동합니다. Gateway Cloud에서는 `account` 명령어에 `--cloud`를 추가하고, `rpc` 대신 `cloud rpc`를 사용하세요.
 
 ## 계정에 관한 규칙 {#rules}
 
@@ -33,9 +33,9 @@ Z.AI의 GLM Coding Plan과 Alibaba Cloud의 Coding Plan 및 Token Plan에는 프
 
 ## 계정 연결 {#connect}
 
-계정을 연결하는 데는 `manage_keys` 권한만 있으면 됩니다. 1단계의 검색, 무료 확인, 상태 표시와 다른 `account` 명령어에는 `view` 권한도 필요합니다. 별칭에는 `manage` 권한이, 가상 키에는 `manage`와 `use` 권한이 필요합니다. 먼저 [로그인 정보를 저장](/ko/guide/gateway/cli#saved-login)하세요.
+`account connect` 자체에는 `manage_keys` 권한만 있으면 됩니다. 1단계의 검색, 무료 확인, 상태 표시와 다른 `account` 명령어에는 `view` 권한도 필요합니다. 별칭에는 `manage` 권한이, 가상 키에는 `manage`와 `use` 권한이 필요합니다. 먼저 [로그인 정보를 저장](/ko/guide/gateway/cli#saved-login)하세요.
 
-1. 서비스를 찾고 `Policy`에 있는 페이지를 읽습니다.
+1. 서비스를 찾고 `Policy`에 있는 주소에서 제공업체의 정책을 읽습니다.
 
    ```bash
    printf '%s\n' '{"Query":"opencode"}' |
@@ -234,6 +234,6 @@ delino-gateway account remove go-1
 
 ## 다음 단계
 
-- [코딩 에이전트 연결](/ko/guide/gateway/applications#coding-agents)에서는 Claude Code, Codex 또는 OpenCode에서 별칭을 사용합니다.
-- [AI 에이전트로 운영](/ko/guide/gateway/ai-agents)에서는 에이전트가 키를 보지 않고 계정을 연결하게 합니다.
+- [코딩 에이전트 연결](/ko/guide/gateway/applications#coding-agents)에서는 Claude Code, Codex 또는 OpenCode에서 별칭을 사용하는 방법을 설명합니다.
+- [AI 에이전트로 운영](/ko/guide/gateway/ai-agents)에서는 에이전트가 키를 보지 않고 계정을 연결하게 하는 방법을 설명합니다.
 - [문제 해결](/ko/guide/gateway/troubleshooting#denied)에서는 계정이나 풀이 요청에 응답하지 않은 이유를 설명합니다.

@@ -4,7 +4,7 @@ Claude Code、Codex、OpenCode などの AI エージェントに、ゲートウ
 
 このページでは、ゲートウェイを管理するエージェントについて説明します。エージェントのモデルリクエストをゲートウェイ経由で送信するには、[コーディングエージェントを接続](/ja/guide/gateway/applications#coding-agents)してください。エージェントの 1 回の実行を制限するには、[エージェントの実行](/ja/guide/gateway/agent-runs)を使用します。
 
-このページの機能には 0.4.0 より新しいバージョンが必要です。自分のインストール環境と [Gateway Cloud](/ja/guide/gateway/cloud) の両方で使用できます。
+このページの機能には バージョン 0.6.0 以降が必要です。自分のインストール環境と [Gateway Cloud](/ja/guide/gateway/cloud) の両方で使用できます。
 
 ## MCP サーバーを接続する {#mcp}
 
