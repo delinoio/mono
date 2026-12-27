@@ -433,27 +433,68 @@ function decodeYamlDoubleQuoted(written) {
   }
 }
 
-// Whether a flow entry starts at `index`: after `[`, `{`, `,` or `?`, with only
-// whitespace and comments between them. A line start is not enough, because a
-// plain scalar of a flow collection can continue on the next line. `comments`
-// maps the end of each comment before `index` to its start.
-function startsFlowEntry(yamlText, index, comments) {
-  let cursor = index - 1;
+// The offset of the last character before `from` that is not whitespace or
+// part of a comment. `comments` maps the end of each comment before `from` to
+// its start.
+function skipBackOverSpace(yamlText, from, comments) {
+  let cursor = from;
   while (cursor >= 0) {
     if (comments.has(cursor)) cursor = comments.get(cursor) - 1;
     else if (/\s/u.test(yamlText[cursor])) cursor--;
     else break;
   }
+  return cursor;
+}
+
+// The start of the node property (an anchor `&a`, or a tag `!t`, `!!str`,
+// `!e!t` or `!<uri>`) that ends at `end`, or -1 when none does. A property
+// ends at whitespace or a flow indicator, and only whitespace separates it from
+// its node.
+function nodePropertyStart(yamlText, end) {
+  let start = end;
+  while (start >= 0 && !/[\s[\]{}]/u.test(yamlText[start])) start--;
+  const token = yamlText.slice(start + 1, end + 1);
+  const verbatim = /![<][^\s>]*>$/u.exec(token);
+  if (verbatim) return end + 1 - verbatim[0].length;
+  // A comma ends the previous entry, so it never belongs to a property.
+  const piece = token.slice(token.lastIndexOf(",") + 1);
+  return /^(?:&[^\s,]+|![^\s,]*)$/u.test(piece) ? end + 1 - piece.length : -1;
+}
+
+// The offset of the last character before the node that starts at `index`,
+// without whitespace, comments and the anchors and tags of that node. A
+// property needs whitespace between it and its node, so `x"a"` has none. In a
+// flow collection this is the character that tells where an entry or a
+// value starts (`[`, `{`, `,`, `?` or `:`).
+function skipBackOverProperties(yamlText, index, comments) {
+  let cursor = skipBackOverSpace(yamlText, index - 1, comments);
+  while (cursor < index - 1) {
+    const start = nodePropertyStart(yamlText, cursor);
+    if (start === -1) break;
+    cursor = skipBackOverSpace(yamlText, start - 1, comments);
+  }
+  return cursor;
+}
+
+// Whether a flow entry starts at `index`: after `[`, `{`, `,` or `?`, with only
+// whitespace, comments and the anchors and tags of the entry between them. A
+// line start is not enough, because a plain scalar of a flow collection can
+// continue on the next line. `comments` maps the end of each comment before
+// `index` to its start.
+function startsFlowEntry(yamlText, index, comments) {
+  const cursor = skipBackOverProperties(yamlText, index, comments);
   return /[[{,?]/u.test(yamlText[cursor] ?? "");
 }
 
 // The text before a block-context scalar on its line: indentation, any
-// sequence or explicit-key markers (`- `, `? `), an optional mapping key (plain
-// or quoted) with its colon, and any anchors or tags. A quote that follows
-// exactly this prefix opens a quoted scalar; a quote anywhere else on the line
-// is literal text of a plain scalar (`description: it is a ' mark`).
+// sequence or explicit-key markers (`- `, `? `), the marker of an explicit
+// value (`: `), an optional mapping key (plain or quoted) with its colon, and
+// any anchors or tags. A quote that follows exactly this prefix opens a quoted
+// scalar; a quote anywhere else on the line is literal text of a plain scalar
+// (`description: it is a ' mark`). A mapping can start on the line of an
+// explicit value (`: actions: [a]`).
 const YAML_BLOCK_SCALAR_PREFIX =
-  /^[ \t]*(?:[-?][ \t]+)*(?:(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*'|(?:[^\s:#'"[\]{},&*!|>%@`-]|[-?:](?=\S))(?:[^:\n#]|:(?=\S)|(?<=\S)#)*?)[ \t]*:[ \t]+)?(?:[!&]\S*[ \t]+)*$/u;
+  /^[ \t]*(?:[-?:][ \t]+)*(?:(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*'|(?:[^\s:#'"[\]{},&*!|>%@`-]|[-?:](?=\S))(?:[^:\n#]|:(?=\S)|(?<=\S)#)*?)[ \t]*:[ \t]+)?(?:[!&]\S*[ \t]+)*$/u;
 
 // Whether the quote at `index` opens a quoted YAML scalar. A quote opens one
 // only where a scalar value or key starts: at the start of a line, after a
@@ -461,13 +502,13 @@ const YAML_BLOCK_SCALAR_PREFIX =
 // mapping colon. Elsewhere it is literal text inside a plain scalar, and the
 // scanner must not skip to a matching quote that may be far away, because that
 // would hide every later `link` field from localization and route checks.
-function yamlQuoteStartsScalar(yamlText, index, inFlow) {
+function yamlQuoteStartsScalar(yamlText, index, inFlow, comments) {
   const lineStart = yamlText.lastIndexOf("\n", index - 1) + 1;
   const prefix = yamlText.slice(lineStart, index);
   if (YAML_BLOCK_SCALAR_PREFIX.test(prefix)) return true;
   if (!inFlow) return false;
-  let cursor = index - 1;
-  while (cursor >= 0 && /\s/u.test(yamlText[cursor])) cursor--;
+  // A tag or an anchor can come between the delimiter and the quote.
+  const cursor = skipBackOverProperties(yamlText, index, comments);
   return cursor < 0 || /[[{,:]/u.test(yamlText[cursor]);
 }
 
@@ -626,7 +667,7 @@ function* frontmatterLinkValues(yamlText) {
     }
     if (
       (char === '"' || char === "'") &&
-      yamlQuoteStartsScalar(yamlText, index, flowDepth > 0)
+      yamlQuoteStartsScalar(yamlText, index, flowDepth > 0, comments)
     ) {
       let end = index + 1;
       while (end < yamlText.length) {
