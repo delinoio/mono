@@ -1,6 +1,6 @@
 # Gérer les appareils
 
-Les propriétaires et les administrateurs de l’organisation peuvent définir les limites d’un appareil, contrôler ses mises à jour et le retirer. Tous les membres peuvent voir les appareils.
+Le propriétaire et les [administrateurs](/fr/guide/ownsand/organizations#roles) OwnSand peuvent définir les limites d’un appareil, contrôler ses mises à jour et le retirer. Toute personne ayant accès à OwnSand peut voir les appareils.
 
 ## États des appareils
 
@@ -43,7 +43,7 @@ OwnSand ne propose pas d’option pour désactiver un appareil. Pour empêcher l
 
 1. Notez les limites actuelles.
 2. Définissez les limites de vCPU, de mémoire et de disque à `0`, puis enregistrez-les. Les nouveaux bacs à sable sont attribués à d’autres appareils.
-3. Attendez que les bacs à sable se terminent ou supprimez-les. Filtrez la liste des bacs à sable par appareil pour les afficher.
+3. Attendez que les bacs à sable se terminent ou supprimez-les. Filtrez la liste des bacs à sable par appareil pour les afficher. La liste n’affiche pas les bacs à sable créés par SandRun. Attendez qu’ils se terminent ou annulez leur travail dans SandRun.
 4. Effectuez les opérations de maintenance.
 5. Rétablissez les valeurs précédentes des limites.
 

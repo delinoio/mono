@@ -48,7 +48,7 @@ La CLI y el SDK utilizan dos conexiones:
 
 Para transmitir los datos, primero intentan establecer una conexión directa con el dispositivo. Se trata de un canal de datos WebRTC cifrado sobre UDP entre su equipo y el dispositivo. Ambos extremos utilizan el servicio STUN de OwnSand para averiguar sus direcciones públicas. En la mayoría de las redes no es necesario abrir ningún puerto de entrada.
 
-Si falla la conexión directa, utilizan el servicio de retransmisión. Este servicio reenvía los datos a través de los servidores de Delino mediante HTTPS. Delino puede procesar los datos que se transmiten por esta vía, pero no los almacena ni los guarda en registros. El servicio de retransmisión se cobra con un [precio por GiB](/es/guide/accounts-billing/prices). Para no usarlo nunca, establezca `OWNSAND_TRANSPORT=peer-to-peer`.
+Si falla la conexión directa, utilizan el servicio de retransmisión. Este servicio reenvía los datos a través de los servidores de Delino mediante HTTPS. Delino puede procesar los datos que se transmiten por esta vía, pero no los almacena ni los guarda en registros. El servicio de retransmisión se cobra con un [precio por GiB](/es/guide/accounts-billing/prices). Para no usarlo nunca, establezca `OWNSAND_TRANSPORT=peer-to-peer` para la CLI o `ownsand.TransportPeerToPeer` en el SDK de Go.
 
 ## Reglas del cortafuegos {#firewall}
 

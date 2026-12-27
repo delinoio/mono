@@ -4,6 +4,8 @@ Uma organização reúne dispositivos, sandboxes, snapshots, membros e chaves de
 
 ## Funções {#roles}
 
+O proprietário administra todos os produtos. As demais pessoas, inclusive os administradores da organização, só podem usar o OwnSand se o proprietário conceder acesso em **Configurações** → **Permissões** no Delino Console. O proprietário escolhe **Administrador** ou **Membro**. A tabela abaixo se refere a essas funções.
+
 | Ação                                                             | Proprietário | Administrador | Membro | Chave de API |
 | ---------------------------------------------------------------- | ------------ | ------------- | ------ | ------------ |
 | Criar, usar, pausar e excluir sandboxes                          | Sim          | Sim           | Sim    | Sim          |
@@ -13,18 +15,17 @@ Uma organização reúne dispositivos, sandboxes, snapshots, membros e chaves de
 | Ver a organização e seus membros                                 | Sim          | Sim           | Sim    | Não          |
 | Criar tokens de registro, definir limites e remover dispositivos | Sim          | Sim           | Não    | Não          |
 | Alterar a política de versões do agente                          | Sim          | Sim           | Não    | Não          |
-| Criar e revogar chaves de API                                    | Sim          | Sim           | Não    | Não          |
+| Criar e revogar chaves de API da organização                     | Sim          | Sim           | Não    | Não          |
+| Criar e revogar suas próprias chaves de API pessoais             | Sim          | Sim           | Sim    | Não          |
 | Ver o saldo e o uso                                              | Sim          | Sim           | Não    | Não          |
 | Vincular e desvincular uma conta de faturamento                  | Sim          | Não           | Não    | Não          |
 | Transferir a propriedade, excluir a organização                  | Sim          | Não           | Não    | Não          |
 
-O proprietário administra todos os produtos. Em **Configurações** → **Permissões**, ele concede acesso por produto aos demais membros, inclusive aos administradores da organização.
-
-Os sandboxes, snapshots e modelos pertencem à organização, não à pessoa que os criou. Qualquer membro pode usá-los e excluí-los. Se os membros não puderem ver os sandboxes uns dos outros, use organizações separadas.
+Os sandboxes, snapshots e modelos pertencem à organização, não à pessoa que os criou. Qualquer pessoa com acesso ao OwnSand, assim como qualquer chave de API, pode usá-los e excluí-los. A exceção são os sandboxes que o [SandRun](/pt-BR/guide/sandrun) cria para seus executores e sessões de desenvolvimento, aos quais só o SandRun tem acesso. Se os membros não puderem ver os sandboxes uns dos outros, use organizações separadas.
 
 ## Convidar um membro {#invite}
 
-Em **Configurações** → **Membros**, o proprietário ou um administrador da equipe informa o e-mail do membro e compartilha o link de convite. O destinatário deve entrar com esse e-mail principal verificado e aceitar em até 7 dias.
+Em **Configurações** → **Membros**, o proprietário ou um administrador da equipe informa o e-mail da pessoa e compartilha o link de convite. O destinatário deve entrar com esse e-mail principal verificado e aceitar em até 7 dias.
 
 ## Alterar a função de um membro ou removê-lo {#members}
 
@@ -32,19 +33,26 @@ Gerencie os membros da equipe no [Delino Console](https://console.delino.io) em 
 
 Quando você remove um membro:
 
-- a pessoa perde imediatamente o acesso à organização. As conexões abertas com os sandboxes são encerradas,
+- a pessoa perde imediatamente o acesso à organização, e as conexões abertas dela com os sandboxes são encerradas logo depois,
 - os convites pendentes enviados por essa pessoa são revogados,
 - os sandboxes da pessoa continuam em execução,
-- as chaves de API e os tokens de registro que a pessoa criou continuam funcionando. Revogue as chaves que a pessoa conhece.
+- as chaves de API pessoais e os tokens de registro não usados da pessoa param de funcionar,
+- as chaves de API da organização que a pessoa criou continuam funcionando. Revogue as chaves que a pessoa conhece.
 
 ## Chaves de API {#api-keys}
 
-Programas, tarefas de CI e a CLI usam uma chave de API. A chave pertence à organização, não a uma pessoa. Ela permite usar dispositivos, sandboxes, snapshots e modelos, mas não gerenciar membros, dispositivos nem outras chaves.
+Programas, tarefas de CI e a CLI usam uma chave de API. Há dois tipos:
 
-1. No console, abra **Chaves de API** e selecione **Criar chave de API**.
-2. Insira um nome que identifique o programa que usa a chave e selecione **Criar chave**.
-3. Copie a chave. Ela começa com `osk_`. O console a exibe apenas uma vez.
-4. Armazene-a no repositório de segredos do programa e forneça-a como `OWNSAND_API_KEY`.
+- Uma **chave da organização** pertence à organização. Proprietários e administradores gerenciam essas chaves. Ela continua funcionando depois que a pessoa que a criou sai da organização.
+- Uma **chave pessoal** pertence a você. Qualquer pessoa com acesso ao OwnSand pode criar e revogar as próprias chaves. Ela só funciona enquanto você tiver esse acesso, e o OwnSand a revoga quando você sai da organização.
+
+Os dois tipos permitem usar sandboxes, snapshots e modelos, além de consultar dispositivos. Não permitem gerenciar membros, dispositivos nem outras chaves.
+
+1. No console, abra **Chaves de API**. Proprietários e administradores veem primeiro as chaves da organização e podem selecionar **Chaves de API pessoais** para gerenciar as próprias. Membros veem apenas as suas chaves pessoais.
+2. Selecione **Criar chave de API**.
+3. Insira um nome que identifique o programa que usa a chave e selecione **Criar chave**.
+4. Copie a chave. Ela começa com `osk_`. O console a exibe apenas uma vez.
+5. Armazene-a no repositório de segredos do programa e forneça-a como `OWNSAND_API_KEY`.
 
 A chave não expira, e não é possível restringir suas permissões. Use uma chave separada para cada programa, para poder substituir uma sem afetar os outros.
 
@@ -75,7 +83,7 @@ Só o proprietário pode excluir a equipe em **Configurações** → **Membros**
 
 ## Eventos de auditoria {#audit}
 
-O OwnSand registra alterações em membros, convites, dispositivos, tokens de registro, chaves de API e políticas, além do início e do encerramento dos sandboxes. Esses registros são mantidos por 90 dias. Eles não contêm comandos, saídas, arquivos nem rótulos. Esta versão não oferece página, comando nem API para consultá-los.
+O OwnSand registra alterações em dispositivos, tokens de registro, chaves de API e políticas, além do início e do encerramento dos sandboxes. Esses registros são mantidos por 90 dias. Eles não contêm comandos, saídas, arquivos nem rótulos. Esta versão não oferece página, comando nem API para consultá-los.
 
 ## Próximas etapas
 

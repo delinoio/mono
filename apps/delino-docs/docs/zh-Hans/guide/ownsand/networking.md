@@ -48,7 +48,7 @@ CLI 和 SDK 使用两种连接：
 
 传输数据时，CLI 和 SDK 会先尝试直接连接到设备。直连使用基于 UDP 的 WebRTC 数据通道，数据在您的计算机与设备之间加密传输。双方都使用 OwnSand 的 STUN 服务来确定各自的公网地址。在大多数网络中，无需开放入站端口。
 
-如果直连失败，CLI 和 SDK 会使用中继。中继通过 HTTPS 经由 Delino 服务器转发数据。在此传输路径上，Delino 可以处理数据，但不会存储数据或将其写入日志。中继[按 GiB 计费](/zh-Hans/guide/accounts-billing/prices)。如果不想使用中继，请设置 `OWNSAND_TRANSPORT=peer-to-peer`。
+如果直连失败，CLI 和 SDK 会使用中继。中继通过 HTTPS 经由 Delino 服务器转发数据。在此传输路径上，Delino 可以处理数据，但不会存储数据或将其写入日志。中继[按 GiB 计费](/zh-Hans/guide/accounts-billing/prices)。如果不想使用中继，请在 CLI 中设置 `OWNSAND_TRANSPORT=peer-to-peer`，在 Go SDK 中设置 `ownsand.TransportPeerToPeer`。
 
 ## 防火墙规则 {#firewall}
 

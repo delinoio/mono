@@ -303,6 +303,15 @@ func TestRootHelpPrintsUsage(t *testing.T) {
 	}
 }
 
+// TestRootHelpNamesNoKeyKind checks that the authentication note does not
+// limit OWNSAND_API_KEY to organization keys: personal keys work too.
+func TestRootHelpNamesNoKeyKind(t *testing.T) {
+	res := newRunner(t).run("help")
+	if want := "the CLI uses the API key in OWNSAND_API_KEY"; res.code != ExitOK || !strings.Contains(res.stdout, want) {
+		t.Errorf("help = (%d, %q), want %q", res.code, res.stdout, want)
+	}
+}
+
 func TestHelpRejectsInvalidFlags(t *testing.T) {
 	r := newRunner(t)
 	for _, tc := range []struct {

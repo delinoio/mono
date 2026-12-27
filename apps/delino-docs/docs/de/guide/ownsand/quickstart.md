@@ -21,8 +21,9 @@ Führen Sie die Prüfung als Root aus. Wenn keine Ausgabe erscheint, aktivieren 
 ## 1. Organisation auswählen {#create-an-organization}
 
 1. Melden Sie sich bei [Delino Console](https://console.delino.io) an. Ihre persönliche Organisation wird automatisch erstellt.
-2. Wählen Sie für ein Team **Organisation erstellen** und geben Sie einen Namen und eine URL ein. Sie werden Inhaber. Organisation auswählen → **OwnSand**.
-3. Öffnen Sie **Einstellungen** und kopieren Sie die **Organisations-ID**. Sie benötigen sie später.
+2. Wenn Sie in einem Team arbeiten, wählen Sie **Organisation erstellen** und geben Sie einen Namen und eine URL ein. Sie werden Inhaber.
+3. Öffnen Sie in Ihrer Organisation **OwnSand**.
+4. Öffnen Sie **Einstellungen** und kopieren Sie die **Organisations-ID**. Sie benötigen sie später.
 
 ## 2. Abrechnungskonto verknüpfen {#link-billing}
 

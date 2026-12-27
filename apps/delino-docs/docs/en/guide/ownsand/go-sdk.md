@@ -27,7 +27,7 @@ Without options, the client reads the API key from `OWNSAND_API_KEY` and the org
 
 | Option           | Default                         | Meaning                                                                  |
 | ---------------- | ------------------------------- | ------------------------------------------------------------------------ |
-| `APIKey`         | `OWNSAND_API_KEY`               | API key of the organization                                              |
+| `APIKey`         | `OWNSAND_API_KEY`               | Organization or personal API key                                         |
 | `OrganizationID` | `OWNSAND_ORG`                   | Organization for all calls                                               |
 | `Transport`      | `ownsand.TransportAuto`         | `TransportAuto`, `TransportPeerToPeer` or `TransportRelay`               |
 | `Logger`         | no log                          | `*slog.Logger`. It never receives credentials, commands or file contents |

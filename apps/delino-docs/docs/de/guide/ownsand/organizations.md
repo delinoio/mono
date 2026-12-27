@@ -4,6 +4,8 @@ Eine Organisation umfasst Geräte, Sandboxes, Snapshots, Mitglieder und API-Schl
 
 ## Rollen {#roles}
 
+Der Inhaber hat Administratorzugriff auf alle Produkte. Alle anderen, auch Administratoren der Organisation, können OwnSand nur verwenden, wenn der Inhaber ihnen in Delino Console unter **Einstellungen** → **Berechtigungen** Zugriff gewährt. Dabei wählt er **Administrator** oder **Mitglied**. Diese Rollen sind in der folgenden Tabelle gemeint.
+
 | Aktion                                                                  | Inhaber | Administrator | Mitglied | API-Schlüssel |
 | ----------------------------------------------------------------------- | ------- | ------------- | -------- | ------------- |
 | Sandboxes erstellen, verwenden, pausieren und löschen                   | Ja      | Ja            | Ja       | Ja            |
@@ -13,18 +15,17 @@ Eine Organisation umfasst Geräte, Sandboxes, Snapshots, Mitglieder und API-Schl
 | Organisation und ihre Mitglieder einsehen                               | Ja      | Ja            | Ja       | Nein          |
 | Registrierungstoken erstellen, Gerätelimits festlegen, Geräte entfernen | Ja      | Ja            | Nein     | Nein          |
 | Versionsrichtlinie für den Agenten ändern                               | Ja      | Ja            | Nein     | Nein          |
-| API-Schlüssel erstellen und widerrufen                                  | Ja      | Ja            | Nein     | Nein          |
+| API-Schlüssel der Organisation erstellen und widerrufen                 | Ja      | Ja            | Nein     | Nein          |
+| Eigene persönliche API-Schlüssel erstellen und widerrufen               | Ja      | Ja            | Ja       | Nein          |
 | Kontostand und Nutzung einsehen                                         | Ja      | Ja            | Nein     | Nein          |
 | Abrechnungskonto verknüpfen und Verknüpfung aufheben                    | Ja      | Nein          | Nein     | Nein          |
 | Inhaberschaft übertragen, Organisation löschen                          | Ja      | Nein          | Nein     | Nein          |
 
-Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
-
-Sandboxes, Snapshots und Vorlagen gehören der Organisation, nicht der Person, die sie erstellt hat. Jedes Mitglied kann sie verwenden und löschen. Wenn Personen die Sandboxes der anderen nicht sehen dürfen, verwenden Sie separate Organisationen.
+Sandboxes, Snapshots und Vorlagen gehören der Organisation, nicht der Person, die sie erstellt hat. Alle mit Zugriff auf OwnSand und alle API-Schlüssel können sie verwenden und löschen. Eine Ausnahme sind die Sandboxes, die [SandRun](/de/guide/sandrun) für seine Runner und Entwicklungssitzungen erstellt: Auf sie kann nur SandRun zugreifen. Wenn Personen die Sandboxes der anderen nicht sehen dürfen, verwenden Sie separate Organisationen.
 
 ## Ein Mitglied einladen {#invite}
 
-Unter **Einstellungen** → **Mitglieder** gibt der Inhaber oder ein Administrator des Teams die E-Mail-Adresse des Mitglieds ein und teilt den Einladungslink. Der Empfänger muss sich mit dieser bestätigten primären E-Mail-Adresse anmelden und die Einladung innerhalb von 7 Tagen annehmen.
+Unter **Einstellungen** → **Mitglieder** gibt der Inhaber oder ein Administrator des Teams die E-Mail-Adresse der einzuladenden Person ein und teilt den Einladungslink. Der Empfänger muss sich mit dieser bestätigten primären E-Mail-Adresse anmelden und die Einladung innerhalb von 7 Tagen annehmen.
 
 ## Rolle eines Mitglieds ändern oder Mitglied entfernen {#members}
 
@@ -32,19 +33,26 @@ Verwalten Sie Teammitglieder in [Delino Console](https://console.delino.io) unte
 
 Wenn Sie ein Mitglied entfernen:
 
-- Die Person verliert sofort den Zugriff auf die Organisation. Offene Verbindungen zu Sandboxes werden beendet.
+- Die Person verliert sofort den Zugriff auf die Organisation. Ihre offenen Verbindungen zu Sandboxes werden kurz darauf beendet.
 - Ausstehende Einladungen dieser Person werden widerrufen.
 - Die Sandboxes der Person laufen weiter.
-- API-Schlüssel und Registrierungstoken, die diese Person erstellt hat, funktionieren weiterhin. Widerrufen Sie die Schlüssel, die der Person bekannt sind.
+- Die persönlichen API-Schlüssel und die ungenutzten Registrierungstoken der Person funktionieren nicht mehr.
+- API-Schlüssel der Organisation, die diese Person erstellt hat, funktionieren weiterhin. Widerrufen Sie die Schlüssel, die der Person bekannt sind.
 
 ## API-Schlüssel {#api-keys}
 
-Programme, CI-Jobs und die CLI verwenden einen API-Schlüssel. Ein Schlüssel gehört der Organisation, nicht einer Person. Er kann Geräte, Sandboxes, Snapshots und Vorlagen verwenden, aber keine Mitglieder, Geräte oder anderen Schlüssel verwalten.
+Programme, CI-Jobs und die CLI verwenden einen API-Schlüssel. Es gibt zwei Arten:
 
-1. Öffnen Sie in der Konsole **API-Schlüssel** und wählen Sie **API-Schlüssel erstellen**.
-2. Geben Sie einen Namen ein, der erkennen lässt, welches Programm den Schlüssel verwendet, und wählen Sie **Schlüssel erstellen**.
-3. Kopieren Sie den Schlüssel. Er beginnt mit `osk_`. Die Konsole zeigt ihn nur einmal an.
-4. Speichern Sie ihn im Secret-Store des Programms und stellen Sie ihn als `OWNSAND_API_KEY` bereit.
+- Ein **Schlüssel der Organisation** gehört der Organisation. Inhaber und Administratoren verwalten diese Schlüssel. Er funktioniert auch dann weiter, wenn die Person, die ihn erstellt hat, die Organisation verlässt.
+- Ein **persönlicher Schlüssel** gehört Ihnen. Alle mit Zugriff auf OwnSand können eigene Schlüssel erstellen und widerrufen. Er funktioniert nur, solange Sie diesen Zugriff haben, und OwnSand widerruft ihn, wenn Sie die Organisation verlassen.
+
+Beide Arten können Sandboxes, Snapshots und Vorlagen verwenden und Geräteinformationen lesen. Mitglieder, Geräte oder andere Schlüssel können sie nicht verwalten.
+
+1. Öffnen Sie in der Konsole **API-Schlüssel**. Inhaber und Administratoren sehen zuerst die Schlüssel der Organisation und können **Persönliche API-Schlüssel** wählen, um ihre eigenen zu verwalten. Mitglieder sehen nur ihre persönlichen Schlüssel.
+2. Wählen Sie **API-Schlüssel erstellen**.
+3. Geben Sie einen Namen ein, der erkennen lässt, welches Programm den Schlüssel verwendet, und wählen Sie **Schlüssel erstellen**.
+4. Kopieren Sie den Schlüssel. Er beginnt mit `osk_`. Die Konsole zeigt ihn nur einmal an.
+5. Speichern Sie ihn im Secret-Store des Programms und stellen Sie ihn als `OWNSAND_API_KEY` bereit.
 
 Ein Schlüssel läuft nicht ab, und seine Berechtigungen lassen sich nicht einschränken. Verwenden Sie für jedes Programm einen eigenen Schlüssel, damit Sie einen ersetzen können, ohne die anderen zu beeinträchtigen.
 
@@ -75,7 +83,7 @@ Nur der Inhaber kann ein Team unter **Einstellungen** → **Mitglieder** lösche
 
 ## Audit-Ereignisse {#audit}
 
-OwnSand protokolliert Änderungen an Mitgliedern, Einladungen, Geräten, Registrierungstoken, API-Schlüsseln und Richtlinien sowie den Start und das Ende von Sandboxes. Diese Aufzeichnungen werden 90 Tage lang aufbewahrt. Sie enthalten keine Befehle, Ausgaben, Dateien oder Labels. In dieser Version gibt es weder eine Seite noch einen Befehl oder eine API zum Abrufen dieser Aufzeichnungen.
+OwnSand protokolliert Änderungen an Geräten, Registrierungstoken, API-Schlüsseln und Richtlinien sowie den Start und das Ende von Sandboxes. Diese Aufzeichnungen werden 90 Tage lang aufbewahrt. Sie enthalten keine Befehle, Ausgaben, Dateien oder Labels. In dieser Version gibt es weder eine Seite noch einen Befehl oder eine API zum Abrufen dieser Aufzeichnungen.
 
 ## Nächste Schritte
 

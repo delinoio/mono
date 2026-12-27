@@ -77,7 +77,7 @@ import {
 export interface OwnSandClientOptions {
   /** API origin. Default: https://ownsand.api.delino.io. */
   origin?: string;
-  /** An organization API key. */
+  /** An organization or personal API key. */
   apiKey?: string;
   /** A function that returns a current Logto access token. */
   accessToken?: () => string | Promise<string>;

@@ -61,7 +61,9 @@ Estes motivos têm o código `failed_precondition`. Altere a solicitação ou o 
 | `no enrolled device`                                                                                                                                                | Adicione um dispositivo                                                                                                              |
 | `the request has more vCPUs than the device vCPU limit`, `the request needs more memory than the device limit`, `the request needs more disk than the device limit` | Solicite menos recursos ou aumente os [limites](/pt-BR/guide/ownsand/manage-devices#limits). Os limites de um dispositivo novo são 0 |
 | `the device has not built the base image`                                                                                                                           | Instale a imagem base no dispositivo                                                                                                 |
-| `the device does not support the guest OS`                                                                                                                          | Use um dispositivo da [lista de dispositivos compatíveis](/pt-BR/guide/ownsand) ou corrija uma verificação que falhou                |
+| `the device does not support the guest OS`, `the device does not support macOS guests`                                                                              | Use um dispositivo da [lista de dispositivos compatíveis](/pt-BR/guide/ownsand) ou corrija uma verificação que falhou                |
+| `the request needs more disk than a Hyper-V Linux guest supports`, `the request needs more disk than a Hyper-V Windows guest supports`                              | Solicite um disco menor. Em um dispositivo Windows, o disco de um sandbox Linux pode ter no máximo 2040 GiB                          |
+| `the device agent does not support sandboxes without max_ttl; update the agent`                                                                                     | [Atualize o agente](/pt-BR/guide/ownsand/manage-devices#updates) ou defina um TTL máximo                                             |
 | `the device cannot provide outbound networking`                                                                                                                     | Corrija a verificação `outbound-network` ou use `--network none`                                                                     |
 | `Windows guests require NONE networking`                                                                                                                            | Use `--network none`                                                                                                                 |
 | `macOS guests need an Apple silicon Mac`                                                                                                                            | Use um dispositivo Mac                                                                                                               |
@@ -144,15 +146,15 @@ Causas comuns:
 
 ## Acesso {#access}
 
-| Mensagem                                                   | Causa e solução                                                                              |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | Defina [`OWNSAND_API_KEY`](/pt-BR/guide/ownsand/cli#sign-in)                                 |
-| `this command needs an organization`                       | Defina `OWNSAND_ORG` ou use `--org`                                                          |
-| `invalid organization_id: must be a canonical UUID v7`     | Copie o ID da organização em **Configurações**. O nome da organização não funciona           |
-| `unauthenticated: invalid API key`                         | A chave está incorreta ou foi revogada                                                       |
-| `not_found: organization not found`                        | A chave pertence a uma organização diferente da especificada em `OWNSAND_ORG`                |
-| `permission_denied: API keys cannot perform this action`   | O comando exige um usuário conectado. Use o console                                          |
-| `rate limit exceeded`                                      | Há muitas solicitações inválidas ou enviadas em rápida sucessão. Aguarde e verifique a chave |
+| Mensagem                                                   | Causa e solução                                                                                                                                 |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | Defina [`OWNSAND_API_KEY`](/pt-BR/guide/ownsand/cli#sign-in)                                                                                    |
+| `this command needs an organization`                       | Defina `OWNSAND_ORG` ou use `--org`                                                                                                             |
+| `invalid organization_id: must be a canonical UUID v7`     | Copie o ID da organização em **Configurações**. O nome da organização não funciona                                                              |
+| `unauthenticated: invalid API key`                         | A chave está incorreta ou foi revogada. O OwnSand revoga uma chave pessoal quando o titular sai da organização                                  |
+| `not_found: organization not found`                        | A chave pertence a uma organização diferente da especificada em `OWNSAND_ORG`, ou o titular de uma chave pessoal não tem mais acesso ao OwnSand |
+| `permission_denied: API keys cannot perform this action`   | O comando exige um usuário conectado. Use o console                                                                                             |
+| `rate limit exceeded`                                      | Há muitas solicitações inválidas ou enviadas em rápida sucessão. Aguarde e verifique a chave                                                    |
 
 ## Faturamento {#billing}
 

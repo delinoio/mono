@@ -14,7 +14,7 @@ These limits apply:
 
 - The agent runs with administrator rights, because it starts virtual machines and sets network rules. If you run untrusted code, use devices that do nothing else and hold no important data.
 - A sandbox with outbound access can send any data that it has to the internet. Give it only the data that it needs, or use the network mode `none`.
-- Each member and each API key can run commands in every sandbox of the organization. Use separate organizations for teams that must not see each other's work.
+- Everyone with access to OwnSand, and every API key, can run commands in every sandbox of the organization, except the sandboxes that SandRun creates. Use separate organizations for teams that must not see each other's work.
 
 ## Where data is stored {#data}
 
@@ -34,9 +34,9 @@ OwnSand does not encrypt the disks, snapshots and images on the device. Turn on 
 
 ## What leaves your devices {#transfer}
 
-- **Control data:** The agent sends the state of the device and its sandboxes to the control plane: the host name, the operating system, the capacity, the results of the checks and the states of the sandboxes. It does not send commands, output or files.
+- **Control data:** The agent sends the state of the device and its sandboxes to the control plane: the host name, the operating system, the capacity, the current CPU load and available memory, the results of the checks and the states of the sandboxes. It does not send commands, output or files.
 - **Commands, output and files:** They go to the computer that uses the sandbox. On a direct connection, they are encrypted between this computer and the device, and Delino does not receive them.
-- **Relay:** If a direct connection is not possible, the relay forwards the data. The connections to the relay use TLS, but the relay can read the data that it forwards. It does not store the data or write it to logs. To never use the relay, set `OWNSAND_TRANSPORT=peer-to-peer`.
+- **Relay:** If a direct connection is not possible, the relay forwards the data. The connections to the relay use TLS, but the relay can read the data that it forwards. It does not store the data or write it to logs. To never use the relay, set `OWNSAND_TRANSPORT=peer-to-peer` for the CLI, or `ownsand.TransportPeerToPeer` in the Go SDK.
 - **Exported snapshots:** The device uploads the complete snapshot. OwnSand never exports a snapshot unless someone requests it.
 - **Network addresses:** For a direct connection, your computer and the device exchange their IP addresses through the control plane.
 
@@ -44,13 +44,13 @@ The logs of the agent and the CLI do not contain commands, output, file contents
 
 ## Credentials {#credentials}
 
-| Credential       | Form               | Lifetime                             | Permission                                           |
-| ---------------- | ------------------ | ------------------------------------ | ---------------------------------------------------- |
-| API key          | Starts with `osk_` | Until you revoke it                  | Use sandboxes, snapshots and templates; read devices |
-| Enrollment token | Starts with `ose_` | One use, at most 24 hours            | Add one device                                       |
-| Device key       | File on the device | Until the device is removed or reset | Connect as this device                               |
+| Credential       | Form               | Lifetime                                                               | Permission                                           |
+| ---------------- | ------------------ | ---------------------------------------------------------------------- | ---------------------------------------------------- |
+| API key          | Starts with `osk_` | Until revoked. A personal key also needs its owner's access to OwnSand | Use sandboxes, snapshots and templates; read devices |
+| Enrollment token | Starts with `ose_` | One use, at most 24 hours                                              | Add one device                                       |
+| Device key       | File on the device | Until the device is removed or reset                                   | Connect as this device                               |
 
-In **Settings** → **Members**, a team owner or admin enters the member’s email address and shares the invitation link. The recipient must sign in with that verified primary email address and accept within 7 days.
+To invite a person to a team, a team owner or admin enters their email address in **Settings** → **Members** and shares the invitation link. The recipient must sign in with that verified primary email address and accept within 7 days.
 
 Copy each new API key or enrollment token when it appears. You can only see it once.
 
@@ -62,10 +62,10 @@ Copy each new API key or enrollment token when it appears. You can only see it o
 
 ### If a credential is stolen
 
-1. Revoke the API key, or remove the device, in the console. OwnSand ends its open connections.
+1. Revoke the API key, or remove the device, in the console. OwnSand ends its open connections. Only its owner can revoke a personal key. To stop another person's personal key, remove their access to OwnSand or remove them from the organization.
 2. In the sandbox list, turn on **Show ended sandboxes**, look for sandboxes that you do not recognize, and delete them.
 3. Replace all secrets that were in the sandboxes and snapshots. Anyone with the key could read them.
-4. If a member left, revoke the API keys that this person knew.
+4. If a member left, revoke the organization API keys that this person knew.
 
 ## Secrets in sandboxes {#secrets}
 

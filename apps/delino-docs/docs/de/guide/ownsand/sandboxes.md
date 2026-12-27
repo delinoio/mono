@@ -1,6 +1,6 @@
 # Sandboxes
 
-Eine Sandbox ist eine virtuelle Maschine auf einem Ihrer Geräte. Jedes Mitglied und jeder API-Schlüssel einer Organisation kann Sandboxes erstellen und alle Sandboxes der Organisation verwenden und löschen.
+Eine Sandbox ist eine virtuelle Maschine auf einem Ihrer Geräte. Alle mit [Zugriff auf OwnSand](/de/guide/ownsand/organizations#roles) und alle API-Schlüssel der Organisation können Sandboxes erstellen und die Sandboxes der Organisation verwenden und löschen. Die Sandboxes, die [SandRun](/de/guide/sandrun) erstellt, sehen sie nicht, aber diese belegen Kapazität auf denselben Geräten.
 
 ## Sandbox erstellen {#create}
 

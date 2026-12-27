@@ -21,8 +21,9 @@ Ejecute la comprobación como root. Si no aparece ningún mensaje, habilite la v
 ## 1. Seleccione su organización {#create-an-organization}
 
 1. Inicie sesión en [Delino Console](https://console.delino.io). Su organización personal se crea automáticamente.
-2. Para un equipo, seleccione **Crear organización** e indique un nombre y una URL. Usted será el propietario. Seleccione su organización → **OwnSand**.
-3. Abra **Configuración** y copie el **ID de la organización**. Lo necesitará más adelante.
+2. Para trabajar en equipo, seleccione **Crear organización** e indique un nombre y una URL. Usted será el propietario.
+3. En su organización, abra **OwnSand**.
+4. Abra **Configuración** y copie el **ID de la organización**. Lo necesitará más adelante.
 
 ## 2. Vincular una cuenta de facturación {#link-billing}
 

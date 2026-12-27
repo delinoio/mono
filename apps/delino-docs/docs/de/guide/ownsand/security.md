@@ -14,7 +14,7 @@ Es gelten folgende Einschränkungen:
 
 - Der Agent läuft mit Administratorrechten, da er virtuelle Maschinen startet und Netzwerkregeln festlegt. Wenn Sie nicht vertrauenswürdigen Code ausführen, verwenden Sie Geräte, die keine andere Aufgabe haben und keine wichtigen Daten enthalten.
 - Eine Sandbox mit ausgehendem Netzwerkzugriff kann alle ihre Daten ins Internet senden. Stellen Sie ihr nur die Daten bereit, die sie benötigt, oder verwenden Sie den Netzwerkmodus `none`.
-- Jedes Mitglied und jeder API-Schlüssel kann Befehle in jeder Sandbox der Organisation ausführen. Verwenden Sie separate Organisationen für Teams, die die Arbeit der anderen nicht sehen dürfen.
+- Alle mit Zugriff auf OwnSand und alle API-Schlüssel können Befehle in jeder Sandbox der Organisation ausführen, außer in den Sandboxes, die SandRun erstellt. Verwenden Sie separate Organisationen für Teams, die die Arbeit der anderen nicht sehen dürfen.
 
 ## Speicherorte der Daten {#data}
 
@@ -34,9 +34,9 @@ OwnSand verschlüsselt die Festplatten, Snapshots und Images auf dem Gerät nich
 
 ## Welche Daten Ihre Geräte verlassen {#transfer}
 
-- **Steuerungsdaten:** Der Agent sendet Informationen zum Zustand des Geräts und seiner Sandboxes an die Steuerungsebene: den Hostnamen, das Betriebssystem, die Kapazität, die Ergebnisse der Prüfungen und den Status der Sandboxes. Er sendet keine Befehle, Ausgaben oder Dateien.
+- **Steuerungsdaten:** Der Agent sendet Informationen zum Zustand des Geräts und seiner Sandboxes an die Steuerungsebene: den Hostnamen, das Betriebssystem, die Kapazität, die aktuelle CPU-Auslastung und den verfügbaren Arbeitsspeicher, die Ergebnisse der Prüfungen und den Status der Sandboxes. Er sendet keine Befehle, Ausgaben oder Dateien.
 - **Befehle, Ausgaben und Dateien:** Sie werden an den Computer übertragen, der die Sandbox verwendet. Bei einer Direktverbindung werden sie zwischen diesem Computer und dem Gerät verschlüsselt. Delino erhält diese Daten nicht.
-- **Relay:** Wenn keine Direktverbindung möglich ist, leitet das Relay die Daten weiter. Die Verbindungen zum Relay verwenden TLS, aber das Relay kann die weitergeleiteten Daten lesen. Es speichert die Daten nicht und schreibt sie nicht in Protokolle. Um das Relay nie zu verwenden, setzen Sie `OWNSAND_TRANSPORT=peer-to-peer`.
+- **Relay:** Wenn keine Direktverbindung möglich ist, leitet das Relay die Daten weiter. Die Verbindungen zum Relay verwenden TLS, aber das Relay kann die weitergeleiteten Daten lesen. Es speichert die Daten nicht und schreibt sie nicht in Protokolle. Um das Relay nie zu verwenden, setzen Sie für die CLI `OWNSAND_TRANSPORT=peer-to-peer` oder im Go SDK `ownsand.TransportPeerToPeer`.
 - **Exportierte Snapshots:** Das Gerät lädt den vollständigen Snapshot hoch. OwnSand exportiert einen Snapshot nie, ohne dass jemand es anfordert.
 - **Netzwerkadressen:** Für eine Direktverbindung tauschen Ihr Computer und das Gerät ihre IP-Adressen über die Steuerungsebene aus.
 
@@ -44,13 +44,13 @@ Die Protokolle des Agenten und der CLI enthalten keine Befehle, Ausgaben, Dateii
 
 ## Zugangsdaten {#credentials}
 
-| Zugangsdaten        | Form                | Gültigkeitsdauer                               | Berechtigung                                                           |
-| ------------------- | ------------------- | ---------------------------------------------- | ---------------------------------------------------------------------- |
-| API-Schlüssel       | Beginnt mit `osk_`  | Bis zum Widerruf                               | Sandboxes, Snapshots und Vorlagen verwenden; Geräteinformationen lesen |
-| Registrierungstoken | Beginnt mit `ose_`  | Einmal verwendbar, höchstens 24 Stunden        | Ein Gerät hinzufügen                                                   |
-| Geräteschlüssel     | Datei auf dem Gerät | Bis das Gerät entfernt oder zurückgesetzt wird | Eine Verbindung als dieses Gerät herstellen                            |
+| Zugangsdaten        | Form                | Gültigkeitsdauer                                                                                            | Berechtigung                                                           |
+| ------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| API-Schlüssel       | Beginnt mit `osk_`  | Bis zum Widerruf. Ein persönlicher Schlüssel setzt außerdem den Zugriff seines Besitzers auf OwnSand voraus | Sandboxes, Snapshots und Vorlagen verwenden; Geräteinformationen lesen |
+| Registrierungstoken | Beginnt mit `ose_`  | Einmal verwendbar, höchstens 24 Stunden                                                                     | Ein Gerät hinzufügen                                                   |
+| Geräteschlüssel     | Datei auf dem Gerät | Bis das Gerät entfernt oder zurückgesetzt wird                                                              | Eine Verbindung als dieses Gerät herstellen                            |
 
-Unter **Einstellungen** → **Mitglieder** gibt der Inhaber oder ein Administrator des Teams die E-Mail-Adresse des Mitglieds ein und teilt den Einladungslink. Der Empfänger muss sich mit dieser bestätigten primären E-Mail-Adresse anmelden und die Einladung innerhalb von 7 Tagen annehmen.
+Um eine Person in ein Team einzuladen, gibt der Inhaber oder ein Administrator des Teams unter **Einstellungen** → **Mitglieder** ihre E-Mail-Adresse ein und teilt den Einladungslink. Der Empfänger muss sich mit dieser bestätigten primären E-Mail-Adresse anmelden und die Einladung innerhalb von 7 Tagen annehmen.
 
 Kopieren Sie neue API-Schlüssel oder Registrierungstoken sofort. Sie werden nur einmal angezeigt.
 
@@ -62,10 +62,10 @@ Kopieren Sie neue API-Schlüssel oder Registrierungstoken sofort. Sie werden nur
 
 ### Bei Diebstahl von Zugangsdaten
 
-1. Widerrufen Sie in der Konsole den API-Schlüssel oder entfernen Sie das Gerät. OwnSand beendet die zugehörigen offenen Verbindungen.
+1. Widerrufen Sie in der Konsole den API-Schlüssel oder entfernen Sie das Gerät. OwnSand beendet die zugehörigen offenen Verbindungen. Einen persönlichen Schlüssel kann nur sein Besitzer widerrufen. Um den persönlichen Schlüssel einer anderen Person zu sperren, entziehen Sie ihr den Zugriff auf OwnSand oder entfernen Sie sie aus der Organisation.
 2. Aktivieren Sie in der Liste der Sandboxes **Beendete Sandboxes anzeigen**, suchen Sie nach unbekannten Sandboxes und löschen Sie diese.
 3. Ersetzen Sie alle Secrets, die in den Sandboxes und Snapshots enthalten waren. Jede Person mit dem Schlüssel konnte sie lesen.
-4. Wenn ein Mitglied die Organisation verlassen hat, widerrufen Sie die API-Schlüssel, die dieser Person bekannt waren.
+4. Wenn ein Mitglied die Organisation verlassen hat, widerrufen Sie die API-Schlüssel der Organisation, die dieser Person bekannt waren.
 
 ## Secrets in Sandboxes {#secrets}
 

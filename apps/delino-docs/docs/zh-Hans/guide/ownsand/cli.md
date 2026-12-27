@@ -26,7 +26,7 @@
 
 ## 登录 {#sign-in}
 
-CLI 使用组织的 [API 密钥](/zh-Hans/guide/ownsand/organizations#api-keys)：
+CLI 使用组织或个人的 [API 密钥](/zh-Hans/guide/ownsand/organizations#api-keys)：
 
 ```bash
 read -rs -p 'API key: ' OWNSAND_API_KEY
@@ -98,7 +98,7 @@ delino ownsand device list
 
 请在 [Delino Console](https://console.delino.io) 的**设置** → **成员**中管理团队成员。只有所有者可以指定管理员或转让所有权。管理员可以移除普通成员。 所有者拥有所有产品的管理权限。对于包括组织管理员在内的其他成员，所有者需在**设置** → **权限**中逐个授予产品访问权限。
 
-在 Delino 托管环境中，请使用 Console 创建、转让、删除团队或邀请成员。这些操作的 CLI 命令适用于独立部署。
+在 Delino 托管环境中，请在 Delino Console 中管理团队和成员。`member` 命令以及 `org create`、`org transfer`、`org delete` 仅适用于独立部署。
 
 | 命令                                                      | 访问方式 | 选项                                             |
 | --------------------------------------------------------- | -------- | ------------------------------------------------ |

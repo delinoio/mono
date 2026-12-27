@@ -212,7 +212,7 @@ func (s *DeviceService) UpdateLimits(ctx context.Context, req *ownsandv1.UpdateD
 	return unary(ctx, s.c, s.c.devices.UpdateDeviceLimits, req)
 }
 
-// Remove revokes the device credentials and requests local clean-up.
+// Remove revokes the device credentials and requests local cleanup.
 func (s *DeviceService) Remove(ctx context.Context, req *ownsandv1.RemoveDeviceRequest) (*ownsandv1.RemoveDeviceResponse, error) {
 	return unary(ctx, s.c, s.c.devices.RemoveDevice, req)
 }

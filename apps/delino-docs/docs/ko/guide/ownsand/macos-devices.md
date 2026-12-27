@@ -16,7 +16,7 @@ Firecracker나 다른 하이퍼바이저는 필요하지 않습니다.
 
 ## 에이전트 설치
 
-1. 조직 선택 → [OwnSand](/ko/guide/ownsand/quickstart#create-an-organization) → [결제](/ko/guide/ownsand/quickstart#link-billing)
+1. 빠른 시작의 [1단계](/ko/guide/ownsand/quickstart#create-an-organization)와 [2단계](/ko/guide/ownsand/quickstart#link-billing)를 따라 조직을 선택하고 결제 계정을 연결합니다.
 2. 최신 [기기 에이전트 릴리스](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)에서 `ownsand-agent-darwin-arm64`와 `SHA256SUMS`를 다운로드합니다.
 3. 파일을 검증하고 설치합니다.
 

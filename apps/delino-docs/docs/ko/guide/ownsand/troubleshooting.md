@@ -61,7 +61,9 @@
 | `no enrolled device`                                                                                                                                                | 기기를 추가하세요                                                                                      |
 | `the request has more vCPUs than the device vCPU limit`, `the request needs more memory than the device limit`, `the request needs more disk than the device limit` | 요청량을 줄이거나 [한도](/ko/guide/ownsand/manage-devices#limits)를 늘리세요. 새 기기의 한도는 0입니다 |
 | `the device has not built the base image`                                                                                                                           | 기기에 기본 이미지를 설치하세요                                                                        |
-| `the device does not support the guest OS`                                                                                                                          | [지원 기기 목록](/ko/guide/ownsand)에 있는 기기를 사용하거나 실패한 검사를 해결하세요                  |
+| `the device does not support the guest OS`, `the device does not support macOS guests`                                                                              | [지원 기기 목록](/ko/guide/ownsand)에 있는 기기를 사용하거나 실패한 검사를 해결하세요                  |
+| `the request needs more disk than a Hyper-V Linux guest supports`, `the request needs more disk than a Hyper-V Windows guest supports`                              | 더 작은 디스크를 요청하세요. Windows 기기에서 Linux 샌드박스의 디스크는 최대 2040GiB입니다             |
+| `the device agent does not support sandboxes without max_ttl; update the agent`                                                                                     | [에이전트를 업데이트](/ko/guide/ownsand/manage-devices#updates)하거나 최대 TTL을 설정하세요            |
 | `the device cannot provide outbound networking`                                                                                                                     | `outbound-network` 검사를 해결하거나 `--network none`을 사용하세요                                     |
 | `Windows guests require NONE networking`                                                                                                                            | `--network none`을 사용하세요                                                                          |
 | `macOS guests need an Apple silicon Mac`                                                                                                                            | Mac 기기를 사용하세요                                                                                  |
@@ -144,15 +146,15 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## 접근 권한 {#access}
 
-| 메시지                                                     | 원인 및 해결 방법                                                             |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | [`OWNSAND_API_KEY`](/ko/guide/ownsand/cli#sign-in)를 설정하세요               |
-| `this command needs an organization`                       | `OWNSAND_ORG`를 설정하거나 `--org`를 사용하세요                               |
-| `invalid organization_id: must be a canonical UUID v7`     | **설정**에서 조직 ID를 복사하세요. 조직 이름은 사용할 수 없습니다             |
-| `unauthenticated: invalid API key`                         | 키가 잘못되었거나 폐기되었습니다                                              |
-| `not_found: organization not found`                        | 키가 `OWNSAND_ORG`에 지정된 조직과 다른 조직에 속해 있습니다                  |
-| `permission_denied: API keys cannot perform this action`   | 로그인한 사용자만 실행할 수 있는 명령입니다. 콘솔을 사용하세요                |
-| `rate limit exceeded`                                      | 잘못된 요청이 너무 많거나 요청이 너무 빠릅니다. 잠시 기다리고 키를 확인하세요 |
+| 메시지                                                     | 원인 및 해결 방법                                                                                                     |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | [`OWNSAND_API_KEY`](/ko/guide/ownsand/cli#sign-in)를 설정하세요                                                       |
+| `this command needs an organization`                       | `OWNSAND_ORG`를 설정하거나 `--org`를 사용하세요                                                                       |
+| `invalid organization_id: must be a canonical UUID v7`     | **설정**에서 조직 ID를 복사하세요. 조직 이름은 사용할 수 없습니다                                                     |
+| `unauthenticated: invalid API key`                         | 키가 잘못되었거나 폐기되었습니다. 개인 키는 소유자가 조직에서 나가면 OwnSand가 폐기합니다                             |
+| `not_found: organization not found`                        | 키가 `OWNSAND_ORG`에 지정된 조직과 다른 조직에 속해 있거나, 개인 키의 소유자에게 더 이상 OwnSand 접근 권한이 없습니다 |
+| `permission_denied: API keys cannot perform this action`   | 로그인한 사용자만 실행할 수 있는 명령입니다. 콘솔을 사용하세요                                                        |
+| `rate limit exceeded`                                      | 잘못된 요청이 너무 많거나 요청이 너무 빠릅니다. 잠시 기다리고 키를 확인하세요                                         |
 
 ## 결제 {#billing}
 

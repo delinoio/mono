@@ -42,7 +42,7 @@ const (
 	EnvOrganization = "OWNSAND_ORG"
 )
 
-// APIKeyPrefix is the fixed prefix of organization API keys.
+// APIKeyPrefix is the fixed prefix of API keys.
 const APIKeyPrefix = "osk_"
 
 // RelayGrantHeader carries the relay grant ID on every RelayService request.
@@ -101,7 +101,7 @@ type Options struct {
 	// slash. The origin must not have a query marker ("?"), fragment marker
 	// ("#") or user info. Empty means DefaultBaseURL.
 	BaseURL string
-	// APIKey is an organization API key (osk_...). Set at most one of
+	// APIKey is an organization or personal API key (osk_...). Set at most one of
 	// APIKey and TokenSource. When both are empty, the client reads
 	// OWNSAND_API_KEY.
 	APIKey string

@@ -4,6 +4,8 @@ Una organización contiene dispositivos, sandboxes, instantáneas, miembros y cl
 
 ## Roles {#roles}
 
+El propietario administra todos los productos. Los demás, incluidos los administradores de la organización, solo pueden usar OwnSand si el propietario les concede acceso en **Configuración** → **Permisos** de Delino Console. El propietario elige **Administrador** o **Miembro**. La tabla siguiente se refiere a estos roles.
+
 | Acción                                                                               | Propietario | Administrador | Miembro | Clave de API |
 | ------------------------------------------------------------------------------------ | ----------- | ------------- | ------- | ------------ |
 | Crear, usar, pausar y eliminar sandboxes                                             | Sí          | Sí            | Sí      | Sí           |
@@ -13,18 +15,17 @@ Una organización contiene dispositivos, sandboxes, instantáneas, miembros y cl
 | Ver la organización y sus miembros                                                   | Sí          | Sí            | Sí      | No           |
 | Crear tokens de registro, establecer límites de dispositivos y eliminar dispositivos | Sí          | Sí            | No      | No           |
 | Cambiar la política de versiones del agente                                          | Sí          | Sí            | No      | No           |
-| Crear y revocar claves de API                                                        | Sí          | Sí            | No      | No           |
+| Crear y revocar claves de API de la organización                                     | Sí          | Sí            | No      | No           |
+| Crear y revocar sus propias claves de API personales                                 | Sí          | Sí            | Sí      | No           |
 | Ver el saldo y el uso                                                                | Sí          | Sí            | No      | No           |
 | Vincular y desvincular una cuenta de facturación                                     | Sí          | No            | No      | No           |
 | Transferir la propiedad y eliminar la organización                                   | Sí          | No            | No      | No           |
 
-El propietario administra todos los productos. En **Configuración** → **Permisos**, el propietario concede acceso a cada producto a los demás miembros, incluidos los administradores de la organización.
-
-Los sandboxes, las instantáneas y las plantillas pertenecen a la organización, no a la persona que los creó. Cualquier miembro puede usarlos y eliminarlos. Si los miembros no deben ver los sandboxes de los demás, utilice organizaciones separadas.
+Los sandboxes, las instantáneas y las plantillas pertenecen a la organización, no a la persona que los creó. Todas las personas con acceso a OwnSand, y todas las claves de API, pueden usarlos y eliminarlos. La excepción son los sandboxes que [SandRun](/es/guide/sandrun) crea para sus ejecutores y sesiones de desarrollo, a los que solo puede acceder SandRun. Si los miembros no deben ver los sandboxes de los demás, utilice organizaciones separadas.
 
 ## Invitar a un miembro {#invite}
 
-En **Configuración** → **Miembros**, el propietario o un administrador del equipo introduce el correo del miembro y comparte el enlace de invitación. El destinatario debe iniciar sesión con ese correo principal verificado y aceptar en 7 días.
+En **Configuración** → **Miembros**, el propietario o un administrador del equipo introduce el correo de la persona y comparte el enlace de invitación. El destinatario debe iniciar sesión con ese correo principal verificado y aceptar en 7 días.
 
 ## Cambiar el rol de un miembro o eliminarlo {#members}
 
@@ -32,19 +33,26 @@ Gestione los miembros del equipo en [Delino Console](https://console.delino.io),
 
 Cuando usted elimina a un miembro:
 
-- La persona pierde inmediatamente el acceso a la organización. Se cierran las conexiones abiertas a los sandboxes.
+- La persona pierde inmediatamente el acceso a la organización. Sus conexiones abiertas a los sandboxes se cierran poco después.
 - Se revocan las invitaciones pendientes que haya creado esa persona.
 - Los sandboxes de esa persona siguen en ejecución.
-- Las claves de API y los tokens de registro que haya creado esa persona siguen funcionando. Revoque las claves que conozca esa persona.
+- Las claves de API personales y los tokens de registro sin usar de esa persona dejan de funcionar.
+- Las claves de API de la organización que haya creado esa persona siguen funcionando. Revoque las claves que conozca esa persona.
 
 ## Claves de API {#api-keys}
 
-Los programas, los trabajos de CI y la CLI usan una clave de API. La clave pertenece a la organización, no a una persona. Permite usar dispositivos, sandboxes, instantáneas y plantillas, pero no administrar miembros, dispositivos ni otras claves.
+Los programas, los trabajos de CI y la CLI usan una clave de API. Hay dos tipos:
 
-1. En la consola, abra **Claves de API** y seleccione **Crear clave de API**.
-2. Introduzca un nombre que indique qué programa usa la clave y seleccione **Crear clave**.
-3. Copie la clave. Empieza por `osk_`. La consola solo la muestra una vez.
-4. Guárdela en el almacén de secretos del programa y proporciónela como `OWNSAND_API_KEY`.
+- Una **clave de la organización** pertenece a la organización. Los propietarios y administradores gestionan estas claves. Sigue funcionando cuando la persona que la creó deja la organización.
+- Una **clave personal** es suya. Todas las personas con acceso a OwnSand pueden crear y revocar las propias. Solo funciona mientras usted tenga ese acceso, y OwnSand la revoca cuando usted deja la organización.
+
+Ambos tipos permiten usar sandboxes, instantáneas y plantillas, y consultar dispositivos. No permiten administrar miembros, dispositivos ni otras claves.
+
+1. En la consola, abra **Claves de API**. Los propietarios y administradores ven primero las claves de la organización y pueden seleccionar **Claves de API personales** para gestionar las suyas. Los miembros solo ven sus claves personales.
+2. Seleccione **Crear clave de API**.
+3. Introduzca un nombre que indique qué programa usa la clave y seleccione **Crear clave**.
+4. Copie la clave. Empieza por `osk_`. La consola solo la muestra una vez.
+5. Guárdela en el almacén de secretos del programa y proporciónela como `OWNSAND_API_KEY`.
 
 Las claves no caducan y no es posible restringir sus permisos. Use una clave distinta para cada programa, de modo que pueda sustituir una sin afectar a los demás.
 
@@ -75,7 +83,7 @@ Solo el propietario puede eliminar el equipo en **Configuración** → **Miembro
 
 ## Eventos de auditoría {#audit}
 
-OwnSand registra los cambios en los miembros, las invitaciones, los dispositivos, los tokens de registro, las claves de API y las políticas, así como el inicio y la finalización de los sandboxes. Conserva estos registros durante 90 días. No contienen comandos, resultados, archivos ni etiquetas. En esta versión no hay ninguna página, comando ni API para consultarlos.
+OwnSand registra los cambios en los dispositivos, los tokens de registro, las claves de API y las políticas, así como el inicio y la finalización de los sandboxes. Conserva estos registros durante 90 días. No contienen comandos, resultados, archivos ni etiquetas. En esta versión no hay ninguna página, comando ni API para consultarlos.
 
 ## Próximos pasos
 

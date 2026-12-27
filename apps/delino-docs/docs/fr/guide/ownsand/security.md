@@ -14,7 +14,7 @@ Les limites suivantes s’appliquent :
 
 - L’agent s’exécute avec les droits d’administrateur, car il démarre des machines virtuelles et définit des règles réseau. Si vous exécutez du code non fiable, utilisez des appareils qui ne servent à rien d’autre et ne contiennent aucune donnée importante.
 - Un bac à sable disposant d’un accès réseau sortant peut envoyer toutes les données qu’il contient sur Internet. Ne lui fournissez que les données dont il a besoin ou utilisez le mode réseau `none`.
-- Chaque membre et chaque clé API permettent d’exécuter des commandes dans tous les bacs à sable de l’organisation. Utilisez des organisations distinctes pour les équipes qui ne doivent pas avoir accès au travail des autres.
+- Toute personne ayant accès à OwnSand, ainsi que toute clé API, peut exécuter des commandes dans tous les bacs à sable de l’organisation, à l’exception de ceux que SandRun crée. Utilisez des organisations distinctes pour les équipes qui ne doivent pas avoir accès au travail des autres.
 
 ## Où sont stockées les données {#data}
 
@@ -34,9 +34,9 @@ OwnSand ne chiffre pas les disques, les instantanés et les images sur l’appar
 
 ## Ce qui quitte vos appareils {#transfer}
 
-- **Données de contrôle :** L’agent envoie au plan de contrôle l’état de l’appareil et de ses bacs à sable : le nom d’hôte, le système d’exploitation, la capacité, les résultats des vérifications et l’état des bacs à sable. Il n’envoie ni commandes, ni sorties, ni fichiers.
+- **Données de contrôle :** L’agent envoie au plan de contrôle l’état de l’appareil et de ses bacs à sable : le nom d’hôte, le système d’exploitation, la capacité, la charge actuelle du processeur et la mémoire disponible, les résultats des vérifications et l’état des bacs à sable. Il n’envoie ni commandes, ni sorties, ni fichiers.
 - **Commandes, sorties et fichiers :** Ils sont transmis à l’ordinateur qui utilise le bac à sable. En cas de connexion directe, ils sont chiffrés entre cet ordinateur et l’appareil, et Delino ne les reçoit pas.
-- **Relais :** Si une connexion directe est impossible, le relais transmet les données. Les connexions au relais utilisent TLS, mais le relais peut lire les données qu’il transmet. Il ne les stocke pas et ne les consigne pas dans les journaux. Pour ne jamais utiliser le relais, définissez `OWNSAND_TRANSPORT=peer-to-peer`.
+- **Relais :** Si une connexion directe est impossible, le relais transmet les données. Les connexions au relais utilisent TLS, mais le relais peut lire les données qu’il transmet. Il ne les stocke pas et ne les consigne pas dans les journaux. Pour ne jamais utiliser le relais, définissez `OWNSAND_TRANSPORT=peer-to-peer` pour la CLI, ou `ownsand.TransportPeerToPeer` dans le SDK Go.
 - **Instantanés exportés :** L’appareil téléverse l’intégralité de l’instantané. OwnSand n’exporte jamais d’instantané si personne ne le demande.
 - **Adresses réseau :** Pour établir une connexion directe, votre ordinateur et l’appareil échangent leurs adresses IP via le plan de contrôle.
 
@@ -44,13 +44,13 @@ Les journaux de l’agent et de la CLI ne contiennent ni commandes, ni sorties, 
 
 ## Identifiants {#credentials}
 
-| Identifiant         | Format                 | Durée de validité                                       | Autorisation                                                                        |
-| ------------------- | ---------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Clé API             | Commence par `osk_`    | Jusqu’à sa révocation                                   | Utiliser les bacs à sable, les instantanés et les modèles ; consulter les appareils |
-| Jeton d’inscription | Commence par `ose_`    | Usage unique, 24 heures maximum                         | Ajouter un appareil                                                                 |
-| Clé de l’appareil   | Fichier sur l’appareil | Jusqu’au retrait ou à la réinitialisation de l’appareil | Se connecter en tant que cet appareil                                               |
+| Identifiant         | Format                 | Durée de validité                                                                               | Autorisation                                                                        |
+| ------------------- | ---------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Clé API             | Commence par `osk_`    | Jusqu’à sa révocation. Une clé personnelle exige en outre que son titulaire ait accès à OwnSand | Utiliser les bacs à sable, les instantanés et les modèles ; consulter les appareils |
+| Jeton d’inscription | Commence par `ose_`    | Usage unique, 24 heures maximum                                                                 | Ajouter un appareil                                                                 |
+| Clé de l’appareil   | Fichier sur l’appareil | Jusqu’au retrait ou à la réinitialisation de l’appareil                                         | Se connecter en tant que cet appareil                                               |
 
-Dans **Paramètres** → **Membres**, le propriétaire ou un administrateur de l’équipe saisit l’adresse e-mail du membre et partage le lien d’invitation. Le destinataire doit se connecter avec cette adresse principale vérifiée et accepter sous 7 jours.
+Pour inviter une personne dans une équipe, le propriétaire ou un administrateur de l’équipe saisit son adresse e-mail dans **Paramètres** → **Membres** et partage le lien d’invitation. Le destinataire doit se connecter avec cette adresse principale vérifiée et accepter sous 7 jours.
 
 Copiez la clé API ou le jeton d’enregistrement dès son affichage. Il ne s’affiche qu’une fois.
 
@@ -62,10 +62,10 @@ Copiez la clé API ou le jeton d’enregistrement dès son affichage. Il ne s’
 
 ### En cas de vol d’un identifiant
 
-1. Révoquez la clé API ou retirez l’appareil dans la console. OwnSand met fin aux connexions ouvertes associées.
+1. Révoquez la clé API ou retirez l’appareil dans la console. OwnSand met fin aux connexions ouvertes associées. Seul son titulaire peut révoquer une clé personnelle. Pour bloquer la clé personnelle d’une autre personne, retirez-lui l’accès à OwnSand ou retirez-la de l’organisation.
 2. Dans la liste des bacs à sable, activez **Afficher les bacs à sable arrêtés**, repérez les bacs à sable que vous ne reconnaissez pas et supprimez-les.
 3. Remplacez tous les secrets qui se trouvaient dans les bacs à sable et les instantanés. Toute personne disposant de la clé pouvait les lire.
-4. Si un membre a quitté l’organisation, révoquez les clés API dont il avait connaissance.
+4. Si un membre a quitté l’organisation, révoquez les clés API de l’organisation dont il avait connaissance.
 
 ## Secrets dans les bacs à sable {#secrets}
 

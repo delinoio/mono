@@ -21,8 +21,9 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 ## 1. 选择组织 {#create-an-organization}
 
 1. 请登录 [Delino Console](https://console.delino.io)。系统会自动创建您的个人组织。
-2. 如需团队组织，请选择**创建组织**，输入名称和网址。您将成为所有者。 选择组织 → **OwnSand**.
-3. 打开**设置**，复制**组织 ID**。稍后会用到它。
+2. 如需团队组织，请选择**创建组织**，输入名称和网址。您将成为所有者。
+3. 在您的组织中打开 **OwnSand**。
+4. 打开**设置**，复制**组织 ID**。稍后会用到它。
 
 ## 2. 关联结算账户 {#link-billing}
 

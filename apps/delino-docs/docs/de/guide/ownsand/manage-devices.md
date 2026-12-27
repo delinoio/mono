@@ -1,6 +1,6 @@
 # Geräte verwalten
 
-Inhaber und Administratoren der Organisation können die Limits eines Geräts festlegen, seine Updates steuern und es entfernen. Alle Mitglieder können die Geräte sehen.
+Der Inhaber und die OwnSand-[Administratoren](/de/guide/ownsand/organizations#roles) können die Limits eines Geräts festlegen, seine Updates steuern und es entfernen. Alle mit Zugriff auf OwnSand können die Geräte sehen.
 
 ## Gerätestatus
 
@@ -43,7 +43,7 @@ OwnSand hat keinen Schalter zum Deaktivieren eines Geräts. Um die Zuweisung neu
 
 1. Notieren Sie die aktuellen Limits.
 2. Setzen Sie die Limits für vCPUs, Arbeitsspeicher und Festplattenspeicher auf `0` und speichern Sie sie. Neue Sandboxes werden anderen Geräten zugewiesen.
-3. Warten Sie, bis die Sandboxes beendet sind, oder löschen Sie sie. Filtern Sie die Sandbox-Liste nach Gerät, um sie anzuzeigen.
+3. Warten Sie, bis die Sandboxes beendet sind, oder löschen Sie sie. Filtern Sie die Sandbox-Liste nach Gerät, um sie anzuzeigen. Die Liste zeigt die Sandboxes, die SandRun erstellt, nicht an. Warten Sie, bis diese beendet sind, oder brechen Sie die zugehörige Arbeit in SandRun ab.
 4. Führen Sie die Wartungsarbeiten durch.
 5. Setzen Sie die Limits auf die vorherigen Werte zurück.
 
