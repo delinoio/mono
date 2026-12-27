@@ -2,7 +2,7 @@
 
 # Delino
 
-Delino is the monorepo for Delino services. It contains web apps, a desktop and mobile app, Go servers, SDKs, command-line tools, Connect RPC schemas and shared tooling.
+Delino is the monorepo for Delino services. It contains web apps, desktop and mobile apps, Go servers, SDKs, command-line tools, Connect RPC schemas and shared tooling.
 
 [Delino Gateway](oss-servers/gateway/README.md) is a self-hosted AI gateway. Its Apache-2.0 executable includes the operator command and web console. See the [operator guide](oss-servers/gateway/OPERATIONS.md) for installation settings and compatibility.
 
@@ -15,12 +15,14 @@ All products share one GitHub Releases list, and each release is tagged `<name>@
 | Delino Gateway       | [`delino-gateway`](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | [Changelog](cmds/delino-gateway/CHANGELOG.md) |
 | Delino CLI           | [`delino-cli`](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)         | [Changelog](cmds/delino/CHANGELOG.md)         |
 | OwnSand device agent | [`ownsand-agent`](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | [Changelog](cmds/ownsand-agent/CHANGELOG.md)  |
+| DeliDev              | [`delidev`](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)               | [Changelog](apps/delidev/CHANGELOG.md)        |
+| BYOA                 | [`byoa`](https://github.com/delinoio/mono/releases?q=byoa&expanded=true)                     | [Changelog](cmds/byoa/CHANGELOG.md)           |
 
 ## Repository contents
 
 | Path                               | Contents                                                      |
 | ---------------------------------- | ------------------------------------------------------------- |
-| [`apps/`](apps/)                   | Web apps and the DeliDev desktop and mobile app               |
+| [`apps/`](apps/)                   | Web apps and the DeliDev and Lino desktop and mobile apps     |
 | [`cmds/`](cmds/)                   | Command-line tools, agents and helpers                        |
 | [`crates/`](crates/)               | Rust plugin for BYOA in Tauri apps                            |
 | [`go/`](go/)                       | Public Go packages and SDKs                                   |
