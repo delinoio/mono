@@ -1,17 +1,17 @@
 # Imágenes de los ejecutores
 
-Un ejecutor se inicia a partir de una imagen de OwnSand. La imagen debe contener las herramientas necesarias para el trabajo, ya que cada ejecutor se inicia como un entorno aislado nuevo y SandRun lo elimina al finalizar el trabajo.
+Un ejecutor se inicia a partir de una imagen de OwnSand. La imagen debe contener las herramientas necesarias para el trabajo, ya que cada ejecutor se inicia como un sandbox nuevo y SandRun lo elimina al finalizar el trabajo.
 
 Un perfil de ejecutor puede usar uno de estos dos orígenes:
 
 - **Imagen base de OwnSand para el sistema operativo invitado:** la imagen que usted instaló en los dispositivos.
-- **Plantilla de OwnSand:** el disco guardado de un entorno aislado en el que usted instaló las herramientas.
+- **Plantilla de OwnSand:** el disco guardado de un sandbox en el que usted instaló las herramientas.
 
 La imagen base de Linux que usted crea para OwnSand solo contiene BusyBox. Es suficiente para probar las sesiones de desarrollo, pero no para los trabajos de GitHub Actions ni las compilaciones habituales. Primero, [proporcione una imagen de Linux más completa](/es/guide/ownsand/larger-linux-image), por ejemplo, una de Debian o Ubuntu. Luego, añada sus herramientas mediante una plantilla.
 
 ## Requisitos para cada tipo de trabajo
 
-Todos los ejecutores necesitan acceso a Internet. SandRun crea cada entorno aislado con acceso de red saliente.
+Todos los ejecutores necesitan acceso a Internet. SandRun crea cada sandbox con acceso de red saliente.
 
 | Trabajo                    | La imagen debe contener                                                                                                                                                 | SandRun instala si falta                            |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
@@ -33,7 +33,7 @@ Todos los ejecutores necesitan acceso a Internet. SandRun crea cada entorno aisl
 
 Necesita la [CLI de Delino](/es/guide/ownsand/cli) o la consola de OwnSand, además de una clave de API de OwnSand. Los comandos usan una imagen base de Debian o Ubuntu.
 
-1. Cree un entorno aislado. Use el disco más pequeño que cubra sus necesidades, ya que un perfil de ejecutor no puede usar un disco más pequeño que el de la plantilla.
+1. Cree un sandbox. Use el disco más pequeño que cubra sus necesidades, ya que un perfil de ejecutor no puede usar un disco más pequeño que el de la plantilla.
 
    ```sh
    delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
@@ -66,7 +66,7 @@ Necesita la [CLI de Delino](/es/guide/ownsand/cli) o la consola de OwnSand, adem
    delino ownsand template create --name linux-ci --snapshot <snapshot-id>
    ```
 
-6. Elimine el entorno aislado:
+6. Elimine el sandbox:
 
    ```sh
    delino ownsand sandbox delete <sandbox-id>
@@ -81,15 +81,15 @@ Cuando el vínculo está activo, SandRun comprueba la plantilla al guardar el pe
 ## Plantillas de macOS
 
 - Primero, cree la imagen base de macOS en el Mac. La [guía de OwnSand](/es/guide/ownsand) explica cómo hacerlo.
-- Un Mac ejecuta como máximo dos entornos aislados de macOS al mismo tiempo. Es un límite que impone Apple e incluye los entornos aislados que no creó SandRun.
-- OwnSand ejecuta como máximo un entorno aislado del mismo origen de macOS a la vez. Todos los entornos aislados y las plantillas que usted haya creado a partir del mismo entorno aislado de macOS tienen el mismo origen. Por tanto, un perfil con una plantilla de macOS solo puede tener un ejecutor en marcha a la vez, aunque usted tenga más de un Mac.
-- Elimine el entorno aislado de origen después de crear la plantilla. Mientras exista, no podrá iniciarse ningún ejecutor a partir de la plantilla.
+- Un Mac ejecuta como máximo dos sandboxes de macOS al mismo tiempo. Es un límite que impone Apple e incluye los sandboxes que no creó SandRun.
+- OwnSand ejecuta como máximo un sandbox del mismo origen de macOS a la vez. Todos los sandboxes y las plantillas que usted haya creado a partir del mismo sandbox de macOS tienen el mismo origen. Por tanto, un perfil con una plantilla de macOS solo puede tener un ejecutor en marcha a la vez, aunque usted tenga más de un Mac.
+- Elimine el sandbox de origen después de crear la plantilla. Mientras exista, no podrá iniciarse ningún ejecutor a partir de la plantilla.
 
-Para tener dos ejecutores de macOS en marcha al mismo tiempo, use la imagen base como origen o cree una segunda plantilla a partir de otro entorno aislado y úsela en un segundo perfil.
+Para tener dos ejecutores de macOS en marcha al mismo tiempo, use la imagen base como origen o cree una segunda plantilla a partir de otro sandbox y úsela en un segundo perfil.
 
 ## Actualizar una imagen
 
-1. Cree un entorno aislado a partir de la plantilla actual con `delino ownsand sandbox create --template <template-id>`.
+1. Cree un sandbox a partir de la plantilla actual con `delino ownsand sandbox create --template <template-id>`.
 2. Actualice las herramientas, guarde una nueva instantánea y cree una nueva plantilla.
 3. Cambie el **ID de la plantilla** en el perfil de ejecutor.
 
@@ -97,7 +97,7 @@ Los ejecutores que ya se hayan iniciado conservarán la imagen anterior. Los nue
 
 ## Probar una imagen
 
-SandRun elimina los ejecutores que no consiguen iniciarse, por lo que usted no puede examinarlos. En su lugar, pruebe la imagen en OwnSand. Cree un entorno aislado a partir de la plantilla con los mismos recursos que el perfil y ejecute los comandos necesarios para su trabajo:
+SandRun elimina los ejecutores que no consiguen iniciarse, por lo que usted no puede examinarlos. En su lugar, pruebe la imagen en OwnSand. Cree un sandbox a partir de la plantilla con los mismos recursos que el perfil y ejecute los comandos necesarios para su trabajo:
 
 ```sh
 delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'

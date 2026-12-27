@@ -14,7 +14,7 @@ Delino desarrolla software de IA e infraestructura de ejecución que funcionan e
 Las herramientas de IA modernas suelen obligarle a elegir entre comodidad y control. Delino desarrolla una base común y práctica para que no tenga que elegir:
 
 - **Para particulares:** [Lino](/es/lino) convierte esa base en un asistente personal discreto que recuerda lo que usted comparte, supervisa lo que le pide que vigile y explica cada hallazgo con pruebas claras.
-- **Para desarrolladores y equipos:** [Delino Gateway, OwnSand, SandRun y BYOA by Delino](/es/developers) le ofrecen componentes modulares para enrutar solicitudes a modelos, ejecutar entornos aislados de máquinas virtuales en sus propios equipos, poner en cola sesiones de integración continua y desarrollo e integrar agentes de programación locales en aplicaciones de escritorio.
+- **Para desarrolladores y equipos:** [Delino Gateway, OwnSand, SandRun y BYOA by Delino](/es/developers) le ofrecen componentes modulares para enrutar solicitudes a modelos, ejecutar sandboxes de máquinas virtuales en sus propios equipos, poner en cola sesiones de integración continua y desarrollo e integrar agentes de programación locales en aplicaciones de escritorio.
 
 ## Código abierto y código fuente disponible
 

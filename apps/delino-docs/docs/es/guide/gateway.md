@@ -8,7 +8,7 @@ Delino Gateway es una puerta de enlace de IA autoalojada. Sus aplicaciones enví
 
 - **Los desarrolladores de aplicaciones** llaman a un único endpoint con el SDK de OpenAI, Anthropic o Gemini. No tienen que gestionar las credenciales de los proveedores.
 - **Los equipos de plataforma** cambian el modelo, el proveedor o la credencial asociados a un nombre sin modificar las aplicaciones.
-- **Los responsables de presupuestos** establecen límites para un espacio de trabajo, un cliente, una clave o una ejecución de agente y consultan el coste de cada solicitud.
+- **Los propietarios de presupuestos** establecen límites para un espacio de trabajo, un cliente, una clave o una ejecución de agente y consultan el coste de cada solicitud.
 - **Las personas con suscripciones** usan varias de sus propias suscripciones de IA con un solo nombre de modelo y ven cuánto queda en cada una.
 
 ## Cómo funciona

@@ -1,6 +1,6 @@
 # Perfiles de ejecutor
 
-Un perfil de ejecutor describe un tipo de ejecutor. SandRun lo usa para crear entornos aislados para trabajos y sesiones. Usted necesita un perfil para cada combinación de tipo de trabajo, imagen y tamaño.
+Un perfil de ejecutor describe un tipo de ejecutor. SandRun lo usa para crear sandboxes para trabajos y sesiones. Usted necesita un perfil para cada combinación de tipo de trabajo, imagen y tamaño.
 
 Los propietarios y administradores pueden crear, modificar y eliminar perfiles. Todos los miembros pueden verlos.
 
@@ -33,8 +33,8 @@ Los recursos también deben ajustarse a los límites de al menos un dispositivo.
 
 ## Límites de tiempo
 
-- El **TTL máximo** es la duración máxima de un entorno aislado. Se cuenta desde la creación del entorno e incluye la preparación y el tiempo de espera de un ejecutor precalentado. Cuando vence, OwnSand elimina el entorno aislado y el trabajo que se ejecuta en él se detiene. Use un valor superior a la duración de su trabajo o sesión más largos. Solo un perfil de sesión de desarrollo puede no tener TTL máximo. Sus sesiones continúan hasta que alguien las elimina, se agota su TTL de inactividad o fallan.
-- El **TTL de inactividad** determina cuándo se elimina un entorno aislado en el que no se ejecuta nada. Un trabajo o comando en ejecución mantiene activo el entorno. En las sesiones de desarrollo, cada comando y cada transferencia de archivos reinicia el contador. El contador no avanza mientras una sesión de desarrollo está en pausa.
+- El **TTL máximo** es la duración máxima de un sandbox. Se cuenta desde la creación del sandbox e incluye la preparación y el tiempo de espera de un ejecutor precalentado. Cuando vence, OwnSand elimina el sandbox y el trabajo que se ejecuta en él se detiene. Use un valor superior a la duración de su trabajo o sesión más largos. Solo un perfil de sesión de desarrollo puede no tener TTL máximo. Sus sesiones continúan hasta que alguien las elimina, se agota su TTL de inactividad o fallan.
+- El **TTL de inactividad** determina cuándo se elimina un sandbox en el que no se ejecuta nada. Un trabajo o comando en ejecución mantiene activo el sandbox. En las sesiones de desarrollo, cada comando y cada transferencia de archivos reinicia el contador. El contador no avanza mientras una sesión de desarrollo está en pausa.
 - El **Tiempo máximo de espera en cola** es el tiempo máximo que una solicitud espera a que haya un ejecutor disponible. Transcurrido ese tiempo, la solicitud finaliza con el estado **Caducada**.
 
 ## Prioridad
@@ -43,7 +43,7 @@ SandRun inicia primero las solicitudes en espera con mayor prioridad. Las solici
 
 ## Ejecutores precalentados
 
-Un ejecutor precalentado es un entorno aislado que está listo antes de que llegue el trabajo. Así, la primera solicitud no tiene que esperar a que se cree el entorno aislado y se instalen los programas.
+Un ejecutor precalentado es un sandbox que está listo antes de que llegue el trabajo. Así, la primera solicitud no tiene que esperar a que se cree el sandbox y se instalen los programas.
 
 - SandRun solo inicia ejecutores precalentados cuando no hay solicitudes a la espera de recursos disponibles.
 - Cuando otra solicitud necesita esos recursos, SandRun elimina un ejecutor precalentado del perfil con la prioridad más baja.
@@ -51,7 +51,7 @@ Un ejecutor precalentado es un entorno aislado que está listo antes de que lleg
 - En los perfiles de trabajos de GitHub, SandRun mantiene la cantidad de entornos en espera para cada organización de GitHub conectada. Con dos organizaciones y una cantidad de 2, habrá hasta 4 ejecutores precalentados.
 - Cuando un ejecutor precalentado alcanza un límite de tiempo, OwnSand lo elimina y SandRun crea uno nuevo. Si un ejecutor precalentado acepta un trabajo poco antes de que venza su TTL máximo, el trabajo no recibe tiempo adicional. Use un TTL máximo largo para los perfiles con ejecutores precalentados.
 
-Si un ejecutor precalentado no puede iniciarse, SandRun espera y vuelve a intentarlo. Si OwnSand rechaza el entorno aislado tres veces seguidas, por ejemplo, porque la plantilla no existe, SandRun deja de intentarlo. Corrija el perfil y vuelva a guardarlo.
+Si un ejecutor precalentado no puede iniciarse, SandRun espera y vuelve a intentarlo. Si OwnSand rechaza el sandbox tres veces seguidas, por ejemplo, porque la plantilla no existe, SandRun deja de intentarlo. Corrija el perfil y vuelva a guardarlo.
 
 ## Ejemplos
 
