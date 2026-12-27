@@ -49,7 +49,7 @@ On Models, **Price changes to review** lists the open proposals of `model.review
 
 On the Models Catalog, the header checkbox selects or clears only the rows that the provider and text filters show, and it is checked only when at least one row is shown and all shown rows are selected. Selections on hidden rows stay in the selected count and in the comparison. **Clear** removes every selection.
 
-On **Upcoming retirements**, the rows, the loading state and the error belong to the selected retirement window and to the provider filter of the Catalog tab. Read the list again on each visit to the tab, and name the provider while the filter limits the list. Keep the loading state until the request for the selection settles, and ignore a reply or failure for an earlier selection.
+On **Upcoming retirements**, the rows, the loading state and the error belong to the selected retirement window and to the provider filter of the Catalog tab. Read the list again on each visit to the tab, and name the provider while the filter limits the list. A retirement is upcoming only while its time is later than now. The list, its tab badge and the catalog warning leave out past retirements, which `model.list` and `model.retirements` also return. Keep the loading state until the request for the selection settles, and ignore a reply or failure for an earlier selection.
 
 On **Sync status**, request `model.status` for each catalog provider without a status, including a provider that a workspace refresh adds while the tab is open. A row shows the loading caption only while a request for its provider is pending.
 
