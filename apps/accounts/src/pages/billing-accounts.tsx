@@ -29,18 +29,19 @@ import { DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS, formatUsd } from "../money.ts";
 import { useAllPages } from "../paging.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 
+/**
+ * What the message under the account name field is about. The dialog keeps
+ * this, not the text, so it translates the message with the current catalog.
+ */
 enum NameFeedbackKind {
   Invalid,
   Unconfirmed,
 }
 
-/**
- * The message under the account name field. It keeps what the message is
- * about, not its text, so the dialog translates it with the current catalog.
- */
-type NameFeedback =
-  | { kind: NameFeedbackKind.Invalid; submitted: string }
-  | { kind: NameFeedbackKind.Unconfirmed };
+/** The form of a name that two canonically equivalent spellings share. */
+function searchKey(text: string): string {
+  return text.toLowerCase().normalize("NFC");
+}
 
 /** Route `billing`: the caller's billing accounts and account creation. */
 export function BillingAccountsPage() {
@@ -56,12 +57,12 @@ export function BillingAccountsPage() {
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState("");
   const { lang, t } = useI18n();
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = searchKey(query.trim());
   const filtered =
     normalizedQuery === ""
       ? accounts.items
       : accounts.items.filter((account) =>
-          account.name.toLowerCase().includes(normalizedQuery),
+          searchKey(account.name).includes(normalizedQuery),
         );
 
   return (
@@ -170,7 +171,7 @@ export function CreateBillingAccountDialog({
   const queryClient = useQueryClient();
   const create = useMutation(BillingAccountService.method.createBillingAccount);
   const [name, setName] = useState("");
-  const [feedback, setFeedback] = useState<NameFeedback>();
+  const [feedback, setFeedback] = useState<NameFeedbackKind>();
   const reset = (next: boolean) => {
     if (!next) {
       setName("");
@@ -179,10 +180,11 @@ export function CreateBillingAccountDialog({
     onOpenChange(next);
   };
   let error: string | undefined;
-  if (feedback?.kind === NameFeedbackKind.Unconfirmed) {
+  if (feedback === NameFeedbackKind.Unconfirmed) {
     error = t("createAccount.unconfirmed");
-  } else if (feedback !== undefined) {
-    const checked = checkAccountName(feedback.submitted, i18n);
+  } else if (feedback === NameFeedbackKind.Invalid) {
+    // Checks the current name, so a corrected name clears the message.
+    const checked = checkAccountName(name, i18n);
     error = checked.ok ? undefined : checked.error;
   }
   return (
@@ -197,7 +199,7 @@ export function CreateBillingAccountDialog({
       onSubmit={async () => {
         const checked = checkAccountName(name);
         if (!checked.ok) {
-          setFeedback({ kind: NameFeedbackKind.Invalid, submitted: name });
+          setFeedback(NameFeedbackKind.Invalid);
           return formInvalid();
         }
         setFeedback(undefined);
@@ -215,9 +217,7 @@ export function CreateBillingAccountDialog({
         // second create request automatically.
         const createdId = res.billingAccount?.billingAccountId.trim();
         if (!createdId) {
-          return formSubmitted(() =>
-            setFeedback({ kind: NameFeedbackKind.Unconfirmed }),
-          );
+          return formSubmitted(() => setFeedback(NameFeedbackKind.Unconfirmed));
         }
         // Close and navigate only when this opening is still current.
         return formSubmitted(() => {

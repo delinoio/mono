@@ -31,6 +31,8 @@ import {
 } from "../../components/ui.tsx";
 import { useCurrentUtcMonth } from "../../current-utc-month.ts";
 import {
+  type AutoTopUpErrors,
+  type AutoTopUpField,
   type AutoTopUpInput,
   type AutoTopUpValues,
   AMOUNT_INPUT_EXAMPLE_USD_MICROS,
@@ -351,11 +353,18 @@ function AutoTopUpForm({
     }));
   };
 
-  const validation =
-    !editable || invalidSubmission === undefined
-      ? undefined
-      : checkAutoTopUp(invalidSubmission, i18n);
-  const errors = validation?.ok === false ? validation.errors : {};
+  const errors: AutoTopUpErrors = {};
+  if (editable && invalidSubmission !== undefined) {
+    // Only a field that the last Save rejected can show an error. Its message
+    // follows the current draft, so a corrected value clears it.
+    const submitted = checkAutoTopUp(invalidSubmission);
+    const current = checkAutoTopUp(draft, i18n);
+    if (!submitted.ok && !current.ok) {
+      for (const key of Object.keys(submitted.errors) as AutoTopUpField[]) {
+        errors[key] = current.errors[key];
+      }
+    }
+  }
   return (
     <SettingsForm
       title={t("autoTopUp.title")}

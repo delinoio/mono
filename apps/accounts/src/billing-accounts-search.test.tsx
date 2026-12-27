@@ -71,4 +71,32 @@ describe("billing accounts search", () => {
       screen.queryByRole("searchbox", { name: "Search billing accounts" }),
     ).toBeNull();
   });
+
+  test("finds the same accounts for composed and decomposed spellings", async () => {
+    const composed = "Billing QA Caf\u00e9";
+    const decomposed = "Billing QA Cafe\u0301";
+    const api = createFakeApi();
+    addBillingAccounts(api, 2);
+    const [first, second] = [...api.accounts.entries()]
+      .filter(([id]) => id !== ACCOUNT_ID)
+      .map(([, account]) => account);
+    first!.name = `${composed} one`;
+    second!.name = `${decomposed} two`;
+
+    renderApp("/billing", { api });
+    await screen.findByRole("link", { name: /Acme Robotics/ });
+    const search = screen.getByRole("searchbox", {
+      name: "Search billing accounts",
+    });
+    const shownAccounts = () =>
+      screen
+        .getAllByRole("link", { name: /Billing QA|Acme/ })
+        .map((link) => link.getAttribute("href"));
+
+    for (const query of [composed, decomposed, decomposed.toUpperCase()]) {
+      await type(search, query);
+      expect(shownAccounts()).toHaveLength(2);
+      expect(screen.queryByRole("link", { name: /Acme Robotics/ })).toBeNull();
+    }
+  });
 });
