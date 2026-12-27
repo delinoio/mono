@@ -5,6 +5,7 @@ package secrets
 import (
 	"bytes"
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
@@ -47,6 +48,53 @@ func TestKeyring(t *testing.T) {
 		if _, err := ParseKeys(bad); err == nil {
 			t.Error("accepted invalid keys")
 		}
+	}
+}
+func TestParseKeysNamesInvalidEntry(t *testing.T) {
+	// Placeholders that no error text contains by chance.
+	const idA, idB = "zqid-alpha", "zqid-bravo"
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	first := idA + ":" + key
+	for name, tc := range map[string]struct {
+		value, want string
+	}{
+		"no colon":            {"bad", "entry 1 must have the form <key ID>:<base64 key>"},
+		"no colon after":      {first + ",zqid-bravo", "entry 2 must have the form <key ID>:<base64 key>"},
+		"duplicate":           {first + "," + first, "entry 2 repeats the key ID of entry 1"},
+		"blank fields count":  {" ," + first + ",, " + first, "entry 4 repeats the key ID of entry 2"},
+		"short key":           {first + "," + idB + ":AAAA", "entry 2: the key must be 32 bytes in base64"},
+		"not base64":          {first + "," + idB + ":!!!!", "entry 2: the key must be 32 bytes in base64"},
+		"line break in key":   {first + "," + idB + ":" + key[:8] + "\n" + key[8:], "entry 2: the key must be 32 bytes in base64"},
+		"bad key ID":          {first + "," + idB + "!:" + key, "entry 2: the key ID must be"},
+		"non-ASCII space":     {first + "," + idB + ":" + key + "\u00a0", "entry 2: the key must be 32 bytes in base64"},
+		"non-ASCII space, ID": {"\u00a0" + first, "entry 1: the key ID must be"},
+		"empty":               {"", "it has no entry"},
+		"only commas":         {" , ,", "it has no entry"},
+	} {
+		_, err := ParseKeys(tc.value)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		text := err.Error()
+		if !strings.HasPrefix(text, "invalid SANDCREW_SECRET_KEYS: ") || !strings.Contains(text, tc.want) {
+			t.Errorf("%s: %q", name, text)
+		}
+		for _, part := range []string{idA, idB, key, key[:8], "AAAA", "!!!!", "bad"} {
+			if strings.Contains(text, part) {
+				t.Errorf("%s: the error contains %q", name, part)
+			}
+		}
+	}
+}
+func TestParseKeysAcceptsSurroundingSpace(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	r, err := ParseKeys(" \ta:" + key + "\t , ,\t b : " + key + " ,")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.primary != "a" || len(r.keys) != 2 {
+		t.Fatal("wrong keys", r.primary, len(r.keys))
 	}
 }
 func TestRotation(t *testing.T) {
