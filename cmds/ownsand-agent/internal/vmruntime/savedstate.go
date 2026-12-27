@@ -184,11 +184,18 @@ func ReadSavedState(dir string) (SavedState, int64, error) {
 // InvalidateSavedState removes the record of dir, so that whatever is left is a
 // partial state. A runtime calls it directly before the restored guest can run:
 // the guest then changes the disk, and the saved memory no longer matches it.
+// The removal is flushed before it returns, so a host crash cannot bring the
+// record back. A directory that does not exist has nothing to flush.
 func InvalidateSavedState(dir string) error {
 	for _, name := range []string{savedStateRecordFile, savedStatePendingFile} {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("vmruntime: invalidate the saved state: %w", err)
 		}
+	}
+	// The flush also runs when no record was left to remove: an earlier call can
+	// have removed it and then failed to flush.
+	if err := store.SyncDirectory(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("vmruntime: flush the invalidated saved state: %w", err)
 	}
 	return nil
 }
