@@ -668,12 +668,31 @@ func TestDisplayWidth(t *testing.T) {
 		{"vowel jamo after ASCII", "a\u1161", 2},
 		{"combining mark keeps Hangul open", "\u1100\u0301\u1161", 2},
 		{"jamo after emoji is not continuation", "\U0001f44d\u1161", 3},
+		{"lone vowel then trailing jamo", "\u1161\u11a8", 2},
+		{"two lone trailing jamo", "\u11a8\u11a8", 2},
+		{"two lone vowel jamo", "\u1161\u1161", 2},
+		{"two lone extended jamo", "\ud7b0\ud7b1", 2},
+		{"lone jamo run after ASCII", "a\u1161\u11a8", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := displayWidth(tc.in); got != tc.want {
 				t.Errorf("displayWidth(%q) = %d, want %d", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestPrintTableAlignsLoneHangulJamo checks that a cell of lone jamo pads like
+// a cell of the same number of letters.
+func TestPrintTableAlignsLoneHangulJamo(t *testing.T) {
+	var out bytes.Buffer
+	a := &app{}
+	if err := a.printTable(&out, []string{"name", "value"}, [][]string{{"ab", "x"}, {"\u1161\u11a8", "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	want := "name  value\nab    x\n\u1161\u11a8    x\n"
+	if got := out.String(); got != want {
+		t.Fatalf("table %q, want %q", got, want)
 	}
 }
 
