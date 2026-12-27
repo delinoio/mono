@@ -4,11 +4,11 @@ Choose **hosted inference** to send requests through Delino with your own provid
 
 ## Web console
 
-Open [gateway.delino.io](https://gateway.delino.io) and sign in with your Delino account. Your private workspace is ready on the first visit. Add a provider, a provider key and an alias, then issue a virtual key. **Overview** shows the SDK base URL. Use **Accounts** to pool your own subscriptions and see what is left in each one. Use **Installations** to manage Hybrid. The sections below describe the same tasks with the command.
+Open [Gateway Cloud](https://console.delino.io/products/gateway) and sign in with your Delino account. The link opens your personal organization. To work with a team, select its organization in [Delino Console](https://console.delino.io) first, then open the product there. A Gateway admin creates the first team and workspace under **Access**. Add a provider, a provider key and an alias, then issue a virtual key. **Overview** shows the SDK base URL. Use **Accounts** to pool your own subscriptions and see what is left in each one. Use **Installations** to manage Hybrid. The sections below describe the same tasks with the command.
 
 ## Sign in with the command
 
-Set `DELINO_GATEWAY_LOGTO_ENDPOINT` to the shared Logto tenant origin and `DELINO_GATEWAY_LOGTO_APP_ID` to the Gateway native application ID supplied by your administrator. The application needs device authorization, offline access and the `gateway:manage` permission for `https://gateway.api.delino.io`.
+Set `DELINO_GATEWAY_LOGTO_ENDPOINT` to the shared Logto tenant origin, `DELINO_GATEWAY_LOGTO_APP_ID` to the Gateway native application ID supplied by your administrator and `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` to the UUID of your organization. The application needs device authorization, offline access and the `gateway:manage` permission for `https://gateway.api.delino.io`.
 
 To stay signed in, save the login. Later `cloud` commands use it and refresh the access token automatically.
 
@@ -52,7 +52,7 @@ The CLI checks the token with Cloud and saves its workspace as the default for `
 
 ## Hosted inference
 
-The first directory request creates your private workspace. Use the workspace ID on subsequent calls. This example sets up a free Mock route and sends one native request.
+Use the ID of the workspace that you created in Gateway Cloud on subsequent calls. This example sets up a free Mock route and sends one native request.
 
 ```bash
 workspace="$(delino-gateway cloud rpc identity.list --json | jq -er '.Workspaces[0].ID')"
