@@ -278,3 +278,38 @@ for (const [incoming, canonical] of [
     await waitFor(() => expect(replace).toHaveBeenCalledWith(canonical));
   });
 }
+
+test("asks to confirm member changes in full sentences", async () => {
+  const prompts: string[] = [];
+  const confirm = window.confirm;
+  window.confirm = (message) => {
+    prompts.push(String(message));
+    return false;
+  };
+  try {
+    mount("/studio/settings/members", {
+      listOrganizationMembers: () => ({
+        members: [
+          {
+            userId: "user",
+            membershipId: "new-member",
+            role: OrganizationRole.MEMBER,
+          },
+        ],
+      }),
+    });
+    await screen.findByRole("button", { name: "Invite" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Transfer ownership" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(prompts).toEqual([
+      "Transfer ownership to user?",
+      "Remove user?",
+      "Delete Studio (studio)?",
+    ]);
+  } finally {
+    window.confirm = confirm;
+  }
+});
