@@ -7,7 +7,7 @@ SandRun 在您的设备上运行 GitHub Actions 工作流中的作业。当 GitH
 您需要具备以下条件：
 
 - 在 github.com 上拥有一个 GitHub 组织，以及一个对该组织具有管理员访问权限（例如组织所有者）的 GitHub 账号。SandRun 仅为此类账号连接该组织。不支持个人账号和 GitHub Enterprise Server。
-- 您需要Delino 组织的 SandRun 管理员权限。 [使用 OwnSand 设备](/zh-Hans/guide/sandrun/ownsand-link).
+- Delino 组织的 SandRun 管理员权限，以及该组织中的 OwnSand 设备。请参阅[使用 OwnSand 设备](/zh-Hans/guide/sandrun/ownsand-link)。
 - 一个满足 [GitHub Actions 作业要求](/zh-Hans/guide/sandrun/images)的镜像。BusyBox 基础镜像不满足这些要求。
 
 ## 连接 GitHub 组织

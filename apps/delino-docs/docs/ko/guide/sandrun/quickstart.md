@@ -7,7 +7,7 @@
 다음 항목이 필요합니다.
 
 - 온라인 상태인 Linux 기기가 있는 OwnSand 조직. 기기에 Linux 기본 이미지가 있어야 하고, 기기의 한도가 vCPU 2개, 메모리 2048MiB, 디스크 10GiB를 허용해야 합니다. [OwnSand 빠른 시작](/ko/guide/ownsand/quickstart)에서 기기를 추가하고 결제 계정을 연결하는 방법을 설명합니다.
-- 해당 조직에서 SandRun 관리자 권한이 필요합니다.
+- 해당 조직의 SandRun 관리자 권한.
 - 컴퓨터에 설치된 `git`.
 
 ## 1. 조직 선택
@@ -20,7 +20,7 @@
 
 SandRun은 같은 조직의 OwnSand 기기를 사용합니다. SandRun에 OwnSand API 키를 전달할 필요가 없습니다.
 
-**SandRun** → **개요**. SandRun 기기 풀에서 Linux 기기가 온라인인지 확인하세요.
+**SandRun** → **개요**를 열고 **기기 풀**에서 Linux 기기가 온라인인지 확인하세요.
 
 ## 3. 러너 프로필 생성
 
@@ -65,7 +65,7 @@ Windows에서는 `delino-windows-<architecture>.exe`의 이름을 `delino.exe`�
 
 ## 6. CLI에 키 전달
 
-설정에서 조직 ID를 복사하세요. URL의 조직 이름은 ID가 아닌 슬러그입니다.
+**OwnSand** → **설정**에서 조직 ID를 복사하세요. SandRun도 같은 ID를 사용합니다. URL의 조직 이름은 ID가 아닌 슬러그입니다.
 
 Bash에서는 다음과 같이 실행합니다.
 

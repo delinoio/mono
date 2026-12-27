@@ -40,19 +40,19 @@ error: logto: the tenant endpoint and the application ID are required (DELINO_LO
 
 次の操作には[コンソール](https://console.delino.io/products/sandrun)を使用してください。
 
-| コマンド                               | コンソールのページ                     |
-| -------------------------------------- | -------------------------------------- |
-| `org create`, `org list`, `org delete` | **組織**と**設定**                     |
-| `org-settings`                         | **設定**                               |
-| `member`                               | **メンバー**                           |
-| `github`                               | **連携**                               |
-| `profile`                              | **ランナープロファイル**               |
-| `request`, `runner`, `status`          | **リクエスト**、**ランナー**、**概要** |
-| `api-key`                              | **API キー**                           |
+| コマンド                               | コンソールのページ                              |
+| -------------------------------------- | ----------------------------------------------- |
+| `org create`, `org list`, `org delete` | 組織の切り替えメニューと**設定** → **メンバー** |
+| `org-settings`                         | **SandRun** → **設定**                          |
+| `member`                               | **設定** → **メンバー**                         |
+| `github`                               | **連携**                                        |
+| `profile`                              | **ランナープロファイル**                        |
+| `request`, `runner`, `status`          | **リクエスト**、**ランナー**、**概要**          |
+| `api-key`                              | **API キー**                                    |
 
 ## 組織の選択
 
-設定から組織 ID をコピーしてください。URL の組織名はスラッグで、ID ではありません。
+**OwnSand** → **設定**で組織 ID をコピーしてください。SandRun でも同じ ID を使用します。URL の組織名はスラッグで、ID ではありません。
 
 CLI は、次のうち最初に見つかった値を使用します。
 

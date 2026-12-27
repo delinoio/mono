@@ -6,7 +6,6 @@ Recherchez l’état ou le message qui s’affiche. Les pages **Demandes** et **
 
 | Message ou problème                                                                                       | Cause et solution                                                                                                                                                                                              |
 | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Les exécuteurs ne démarrent pas**                                                                       | Sélectionnez l’organisation propriétaire des appareils. [Vérification du parc d’appareils](/fr/guide/sandrun/ownsand-link).                                                                                    |
 | **Aucun appareil** dans **Parc d’appareils**                                                              | L’organisation OwnSand ne possède aucun appareil. [Ajoutez un appareil](/fr/guide/ownsand/quickstart).                                                                                                         |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...`           | Le lien d’installation GitHub date de plus de 10 minutes ou a déjà été utilisé. Sélectionnez de nouveau **Connecter GitHub**.                                                                                  |
 | **Vous n’avez pas l’autorisation d’effectuer cette action.** après votre retour de GitHub vers la console | Votre compte GitHub ne dispose pas d’un accès administrateur à l’organisation GitHub. Une personne disposant de cet accès doit désinstaller l’application dans GitHub, puis sélectionner **Connecter GitHub**. |
@@ -16,7 +15,7 @@ Recherchez l’état ou le message qui s’affiche. Les pages **Demandes** et **
 
 ## Une demande reste en file d’attente
 
-1. Sélectionnez l’organisation propriétaire des appareils.
+1. Vérifiez que les appareils appartiennent à l’organisation sélectionnée.
 2. Sur la page **Vue d’ensemble**, consultez le **Parc d’appareils**. Un appareil doit être **En ligne** et disposer de suffisamment de vCPU, de mémoire et d’espace disque libres pour le profil. Les bacs à sable que SandRun n’a pas créés consomment également des ressources.
 3. Pour macOS, comptez les bacs à sable macOS sur le Mac. La limite est de deux. Avec un modèle macOS, un seul bac à sable de cette origine peut fonctionner à la fois, et le bac à sable à partir duquel vous avez créé le modèle compte également. Consultez la page [Images d’exécuteur](/fr/guide/sandrun/images).
 4. Si un exécuteur reste à l’état **Création en cours**, vérifiez l’état de la facturation dans OwnSand. Sans crédit ni abonnement actif, OwnSand refuse de créer de nouveaux bacs à sable. Le traitement de la demande reprend une fois le problème de [facturation](/fr/guide/accounts-billing/non-payment) résolu.

@@ -36,19 +36,20 @@ Os comandos, as saídas e os arquivos das sessões de desenvolvimento passam pel
 
 Uma sessão de desenvolvimento não recebe nenhuma credencial do SandRun. Ela contém apenas o que você copia ou envia para ela.
 
+O SandRun usa os dispositivos do OwnSand da mesma organização, por isso você não precisa fornecer a ele uma chave de API do OwnSand.
+
 ## Quem pode ver o quê
 
 - Todos os membros da organização do SandRun podem ver as solicitações, os nomes dos repositórios e dos jobs, os rótulos das sessões de desenvolvimento e os eventos de auditoria.
 - Somente o proprietário de uma sessão de desenvolvimento pode executar comandos e ler arquivos nela. Essa regra também se aplica aos administradores.
-- Os membros e as chaves de API da organização do **OwnSand** podem executar comandos em todos os sandboxes. Uma pessoa com acesso de administrador a um dispositivo pode ler os sandboxes nele. Conceda esse acesso apenas a pessoas a quem você confiaria todo o seu trabalho.
+- Os membros e as chaves de API da organização não podem executar comandos nos sandboxes dos executores por meio do OwnSand. Uma pessoa com acesso de administrador a um dispositivo pode ler os sandboxes nele. Conceda esse acesso apenas a pessoas a quem você confiaria todo o seu trabalho.
 
 ## Recomendações
 
-1. O SandRun usa os dispositivos do OwnSand da mesma organização. Você não precisa fornecer uma chave de API do OwnSand ao SandRun.
-2. Não salve credenciais em modelos. Qualquer trabalho que use o modelo pode lê-las.
-3. Defina prazos de validade curtos para as chaves de API pessoais e use uma chave para cada programa.
-4. Não execute jobs de repositórios públicos, a menos que você aceite que um fork possa executar código nos seus dispositivos. Consulte [GitHub Actions](/pt-BR/guide/sandrun/github-actions).
-5. Consulte os [eventos de auditoria](/pt-BR/guide/sandrun/organization) regularmente.
+1. Não salve credenciais em modelos. Qualquer trabalho que use o modelo pode lê-las.
+2. Defina prazos de validade curtos para as chaves de API pessoais e use uma chave para cada programa.
+3. Não execute jobs de repositórios públicos, a menos que você aceite que um fork possa executar código nos seus dispositivos. Consulte [GitHub Actions](/pt-BR/guide/sandrun/github-actions).
+4. Consulte os [eventos de auditoria](/pt-BR/guide/sandrun/organization) regularmente.
 
 ## Substituir uma credencial
 
@@ -57,7 +58,7 @@ Uma sessão de desenvolvimento não recebe nenhuma credencial do SandRun. Ela co
 | Chave de API pessoal | Crie uma nova chave, faça seus programas usarem a nova e depois revogue a chave antiga. Consulte [Organização](/pt-BR/guide/sandrun/organization). |
 | GitHub App           | Nenhuma ação necessária. O SandRun cria um novo registro para cada executor.                                                                       |
 
-Se uma credencial tiver vazado, revogue-a primeiro. O trabalho então fica interrompido até você inserir a nova credencial.
+Se uma chave de API pessoal tiver vazado, revogue-a primeiro. Os programas que a usam param de funcionar até você fornecer uma nova chave a eles.
 
 ## Acesso à rede
 

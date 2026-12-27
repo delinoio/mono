@@ -36,19 +36,20 @@ Los comandos, la salida y los archivos de las sesiones de desarrollo pasan por e
 
 Las sesiones de desarrollo no reciben ninguna credencial de SandRun. Solo contienen lo que usted copie en ellas o les pase.
 
+SandRun utiliza los dispositivos de OwnSand de la misma organización, por lo que no necesita compartir con él una clave de API de OwnSand.
+
 ## Quién puede ver qué
 
 - Todos los miembros de la organización de SandRun pueden ver las solicitudes, los nombres de los repositorios y los trabajos, las etiquetas de las sesiones de desarrollo y los eventos de auditoría.
 - Solo el propietario de una sesión de desarrollo puede ejecutar comandos y leer archivos en ella. Esta regla también se aplica a los administradores.
-- Los miembros y las claves de API de la organización de **OwnSand** pueden ejecutar comandos en todos los sandboxes. Una persona con acceso de administrador a un dispositivo puede leer el contenido de los sandboxes de ese dispositivo. Conceda este acceso solo a personas a las que usted confiaría todo el trabajo.
+- Los miembros y las claves de API de la organización no pueden ejecutar comandos en los sandboxes de los ejecutores a través de OwnSand. Una persona con acceso de administrador a un dispositivo puede leer el contenido de los sandboxes de ese dispositivo. Conceda este acceso solo a personas a las que usted confiaría todo el trabajo.
 
 ## Recomendaciones
 
-1. SandRun utiliza los dispositivos de OwnSand de la misma organización. No necesita compartir una clave de API de OwnSand con SandRun.
-2. No guarde credenciales en las plantillas. Cualquier trabajo que use la plantilla podrá leerlas.
-3. Establezca plazos de caducidad cortos para las claves de API personales y use una clave por programa.
-4. No ejecute trabajos de repositorios públicos a menos que acepte que una bifurcación pueda ejecutar código en sus dispositivos. Consulte [GitHub Actions](/es/guide/sandrun/github-actions).
-5. Revise periódicamente los [eventos de auditoría](/es/guide/sandrun/organization).
+1. No guarde credenciales en las plantillas. Cualquier trabajo que use la plantilla podrá leerlas.
+2. Establezca plazos de caducidad cortos para las claves de API personales y use una clave por programa.
+3. No ejecute trabajos de repositorios públicos a menos que acepte que una bifurcación pueda ejecutar código en sus dispositivos. Consulte [GitHub Actions](/es/guide/sandrun/github-actions).
+4. Revise periódicamente los [eventos de auditoría](/es/guide/sandrun/organization).
 
 ## Sustituir una credencial
 
@@ -57,7 +58,7 @@ Las sesiones de desarrollo no reciben ninguna credencial de SandRun. Solo contie
 | Clave de API personal | Cree una clave, haga que sus programas la usen y luego revoque la clave anterior. Consulte [Organización](/es/guide/sandrun/organization). |
 | GitHub App            | No tiene que hacer nada. SandRun crea un registro nuevo para cada ejecutor.                                                                |
 
-Si se ha filtrado una credencial, revóquela primero. Después, el trabajo se detendrá hasta que usted introduzca la nueva.
+Si se ha filtrado una clave de API personal, revóquela primero. Los programas que la usan dejan de funcionar hasta que les proporcione una clave nueva.
 
 ## Acceso a la red
 

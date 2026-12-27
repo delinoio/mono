@@ -74,7 +74,7 @@ Necesita la [CLI de Delino](/es/guide/ownsand/cli) o la consola de OwnSand, adem
 
 7. En la consola de SandRun, cree o edite un perfil de ejecutor. Seleccione **Plantilla de OwnSand** en **Origen** e introduzca el **ID de la plantilla**.
 
-Cuando el vínculo está activo, SandRun comprueba la plantilla al guardar el perfil. Rechaza las plantillas que no existen o que tienen un sistema operativo invitado distinto.
+SandRun comprueba la plantilla al guardar el perfil. Rechaza las plantillas que no existen o que tienen un sistema operativo invitado distinto.
 
 **Advertencia:** Todo el contenido de la plantilla está disponible para cada trabajo o sesión que la use. No guarde credenciales de larga duración en ella. Si una herramienta necesita una credencial, use una con el menor acceso posible.
 

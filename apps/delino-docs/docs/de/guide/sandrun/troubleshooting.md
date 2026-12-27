@@ -6,7 +6,6 @@ Suchen Sie nach dem Status oder der Meldung, die Sie sehen. Auf den Seiten **Anf
 
 | Meldung oder Problem                                                                            | Ursache und Lösung                                                                                                                                                                          |
 | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Runner werden nicht gestartet**                                                               | Wählen Sie die Organisation aus, der die Geräte gehören. [Gerätepool prüfen](/de/guide/sandrun/ownsand-link).                                                                               |
 | **Keine Geräte** im **Gerätepool**                                                              | Die OwnSand-Organisation hat keine Geräte. [Fügen Sie ein Gerät hinzu](/de/guide/ownsand/quickstart).                                                                                       |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | Der GitHub-Installationslink ist älter als 10 Minuten oder wurde bereits verwendet. Wählen Sie erneut **GitHub verbinden**.                                                                 |
 | **Sie haben dafür keine Berechtigung.** nach der Rückkehr von GitHub zur Konsole                | Ihr GitHub-Konto hat keinen Administratorzugriff auf die GitHub-Organisation. Eine Person mit diesem Zugriff muss die App in GitHub deinstallieren und dann **GitHub verbinden** auswählen. |
@@ -16,7 +15,7 @@ Suchen Sie nach dem Status oder der Meldung, die Sie sehen. Auf den Seiten **Anf
 
 ## Eine Anfrage bleibt in der Warteschlange
 
-1. Wählen Sie die Organisation aus, der die Geräte gehören.
+1. Prüfen Sie, ob die Geräte zur ausgewählten Organisation gehören.
 2. Prüfen Sie auf der Seite **Übersicht** den **Gerätepool**. Ein Gerät muss **Online** sein und über genügend freie vCPUs, Arbeitsspeicher und Speicherplatz für das Profil verfügen. Auch Sandboxes, die nicht von SandRun erstellt wurden, beanspruchen Kapazität.
 3. Zählen Sie bei macOS die macOS-Sandboxes auf dem Mac. Das Limit liegt bei zwei. Bei einer macOS-Vorlage kann nur eine Sandbox mit diesem Ursprung ausgeführt werden. Die Sandbox, aus der Sie die Vorlage erstellt haben, zählt dabei ebenfalls. Siehe [Runner-Images](/de/guide/sandrun/images).
 4. Wenn ein Runner im Status **Wird erstellt** bleibt, prüfen Sie den Abrechnungsstatus in OwnSand. Ohne Guthaben oder aktives Abonnement lehnt OwnSand neue Sandboxes ab. Die Anfrage wird fortgesetzt, sobald Sie das [Abrechnungsproblem](/de/guide/accounts-billing/non-payment) behoben haben.
