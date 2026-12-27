@@ -202,20 +202,24 @@ interface RawSession {
   payload?: {
     uid?: string;
     accountId?: string;
+    loginTs?: number;
+    iat?: number;
   };
   sessionUid?: string;
   id?: string;
   lastSubmission?: {
     interactionEvent?: string;
-  };
-  clientId?: string;
-  accountId?: string;
-  createdAt?: string;
-  updatedAt?: string;
-  expiresAt?: string;
-  userAgent?: string;
-  ip?: string;
-  location?: string;
+    userId?: string;
+    signInContext?: {
+      ip?: string;
+      userAgent?: string;
+      city?: string;
+      country?: string;
+    };
+  } | null;
+  clientId?: string | null;
+  accountId?: string | null;
+  expiresAt?: number;
   isCurrent?: boolean;
 }
 
@@ -292,6 +296,25 @@ function classifySessionDevice(
     device: deviceName || (os ? `${browser} on ${os}` : browser),
     kind: SessionDeviceKind.Browser,
   };
+}
+
+function formatEpochTimestamp(value: number | undefined): string | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  const ms = value < 1_000_000_000_000 ? value * 1000 : value;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+function formatSignInLocation(
+  city?: string,
+  country?: string,
+): string | undefined {
+  const parts = [city?.trim(), country?.trim()].filter((part): part is string =>
+    Boolean(part),
+  );
+  return parts.length > 0 ? parts.join(", ") : undefined;
 }
 
 /** Creates a live Logto Account API + Account Center client. */
@@ -434,14 +457,22 @@ export function createLogtoAccountClient(
           : (sessionsRes.data.sessions ?? [])
         : [];
       const sessions: LogtoSession[] = rawSessions.map((item, index) => {
-        const { device, kind } = classifySessionDevice(item.userAgent);
+        const signInContext = item.lastSubmission?.signInContext;
+        const { device, kind } = classifySessionDevice(
+          signInContext?.userAgent,
+        );
         return {
-          id: item.sessionUid || item.payload?.uid || item.id || `s-${index}`,
+          id: item.payload?.uid || item.sessionUid || item.id || `s-${index}`,
           device,
           kind,
-          location: item.location,
-          ip: item.ip,
-          lastActiveAt: item.updatedAt || item.createdAt,
+          location: formatSignInLocation(
+            signInContext?.city,
+            signInContext?.country,
+          ),
+          ip: signInContext?.ip?.trim() || undefined,
+          lastActiveAt: formatEpochTimestamp(
+            item.payload?.loginTs ?? item.payload?.iat,
+          ),
           current: Boolean(item.isCurrent),
         };
       });

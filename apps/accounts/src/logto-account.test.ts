@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
-import { createLogtoAccountClient } from "./logto-account.tsx";
+import {
+  createLogtoAccountClient,
+  SessionDeviceKind,
+} from "./logto-account.tsx";
 
 describe("createLogtoAccountClient", () => {
   afterEach(() => {
@@ -66,6 +69,111 @@ describe("createLogtoAccountClient", () => {
     expect(deletes).toEqual([
       "https://auth.delino.test/api/my-account/sessions/sess-other-1?revokeGrantsTarget=all",
       "https://auth.delino.test/api/my-account/sessions/sess-other-2?revokeGrantsTarget=all",
+    ]);
+  });
+
+  test("getSessions decodes nested signInContext metadata and payload.loginTs", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/my-account/sessions")) {
+        return new Response(
+          JSON.stringify({
+            sessions: [
+              {
+                payload: {
+                  uid: "uid-mac",
+                  accountId: "user-1",
+                  loginTs: 1_735_200_000,
+                },
+                lastSubmission: {
+                  interactionEvent: "SignIn",
+                  userId: "user-1",
+                  signInContext: {
+                    userAgent:
+                      "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    ip: "203.0.113.42",
+                    city: "Seoul",
+                    country: "KR",
+                  },
+                },
+                isCurrent: true,
+              },
+              {
+                payload: {
+                  uid: "uid-iphone",
+                  accountId: "user-1",
+                  loginTs: 1_735_100_000_000,
+                },
+                lastSubmission: {
+                  interactionEvent: "SignIn",
+                  userId: "user-1",
+                  signInContext: {
+                    userAgent:
+                      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+                    ip: "198.51.100.18",
+                    country: "JP",
+                  },
+                },
+                isCurrent: false,
+              },
+              {
+                payload: {
+                  uid: "uid-fallback",
+                  accountId: "user-1",
+                  iat: 1_735_000_000,
+                },
+                lastSubmission: null,
+                isCurrent: false,
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/my-account/grants")) {
+        return new Response(JSON.stringify({ grants: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const client = createLogtoAccountClient(
+      "https://auth.delino.test",
+      async () => "account-token",
+    );
+    const result = await client.getSessions();
+
+    expect(result.apiAvailable).toBe(true);
+    expect(result.sessions).toEqual([
+      {
+        id: "uid-mac",
+        device: "Chrome on macOS",
+        kind: SessionDeviceKind.Browser,
+        location: "Seoul, KR",
+        ip: "203.0.113.42",
+        lastActiveAt: new Date(1_735_200_000 * 1000).toISOString(),
+        current: true,
+      },
+      {
+        id: "uid-iphone",
+        device: "Safari on iPhone",
+        kind: SessionDeviceKind.Mobile,
+        location: "JP",
+        ip: "198.51.100.18",
+        lastActiveAt: new Date(1_735_100_000_000).toISOString(),
+        current: false,
+      },
+      {
+        id: "uid-fallback",
+        device: "Web browser",
+        kind: SessionDeviceKind.Browser,
+        location: undefined,
+        ip: undefined,
+        lastActiveAt: new Date(1_735_000_000 * 1000).toISOString(),
+        current: false,
+      },
     ]);
   });
 });
