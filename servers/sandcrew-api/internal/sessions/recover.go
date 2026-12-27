@@ -56,6 +56,9 @@ func (s *Service) resolve(ctx context.Context, id string) (*Session, error) {
 	if !i.Settled {
 		return nil, errCreating
 	}
+	if i.Retired {
+		return nil, s.cleanupRetired(ctx, i)
+	}
 	if s.Directory != nil {
 		if _, err := s.Directory.Require(ctx, i.UserID, i.OrganizationID, i.Request.OriginClientID, i.Request.MembershipID, membership.Member); err != nil {
 			return nil, err
@@ -76,6 +79,32 @@ func (s *Service) resolve(ctx context.Context, id string) (*Session, error) {
 		s.resolved(ctx, i, metrics.Adopted, dev.DevSessionId)
 	}
 	return session, err
+}
+
+// cleanupRetired settles an intent of an ended membership. An ended membership
+// does not show that SandRun deleted the dev session that a lost reply may
+// have created, so the intent stays until the exact dev session is found and
+// deleted or SandRun shows that none exists. It checks no membership and never
+// adopts the dev session. A failure keeps the row, and the recovery job retries.
+func (s *Service) cleanupRetired(ctx context.Context, i *intent) error {
+	dev, err := s.findDev(ctx, i)
+	if err != nil {
+		if sandrun.Code(err) == connect.CodeNotFound {
+			// SandRun no longer knows the user or the organization, and ended the dev
+			// sessions of the user with the membership.
+			return s.dropIntent(ctx, i, metrics.MemberLeft)
+		}
+		s.Log.WarnContext(ctx, "retired_session_creation_unresolved", "session_id", i.SessionID, "organization_id", i.OrganizationID, "user_id", i.UserID)
+		return errCreating
+	}
+	if dev == nil {
+		return s.dropIntent(ctx, i, metrics.NotCreated)
+	}
+	if err := s.deleteDev(ctx, i.UserID, i.OrganizationID, dev.DevSessionId); err != nil {
+		s.Log.WarnContext(ctx, "retired_session_creation_unresolved", "session_id", i.SessionID, "organization_id", i.OrganizationID, "user_id", i.UserID, "dev_session_id", dev.DevSessionId)
+		return errCreating
+	}
+	return s.dropIntent(ctx, i, metrics.CleanedUp)
 }
 
 func (s *Service) dropIntent(ctx context.Context, i *intent, result metrics.CreationResult) error {

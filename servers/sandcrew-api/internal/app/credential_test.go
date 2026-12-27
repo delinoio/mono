@@ -210,8 +210,13 @@ func TestReconcile(t *testing.T) {
 	e.fake.Before("GetOrganization", nil)
 	e.eventually("the deletion", func() bool {
 		return scalar[int](e, `SELECT (SELECT count(*) FROM sessions WHERE owner_user_id='carol')+(SELECT count(*) FROM session_secrets WHERE owner_user_id='carol')
- +(SELECT count(*) FROM vendor_credentials WHERE owner_user_id='carol')+(SELECT count(*) FROM session_creation_intents)`) == 0
+ +(SELECT count(*) FROM vendor_credentials WHERE owner_user_id='carol')`) == 0
 	})
+	// The attempted creation stays as retired cleanup work: the departure does
+	// not show that SandRun deleted its dev session. The recovery settles it.
+	if scalar[int](e, `SELECT count(*) FROM session_creation_intents WHERE retired AND owner_user_id='carol'`) != 1 {
+		t.Fatal("the attempted creation was not retired")
+	}
 	e.quiet("more deletions", func() bool {
 		return e.count("sessions") != 1 || e.count("session_secrets") != 1 || e.count("vendor_credentials") != 1 || e.count("organization_settings") != 1
 	})
