@@ -199,7 +199,8 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 // setGuestClockAfterResume sets the guest clock from the host clock after the
 // runtime resumed the VM of a sandbox. The guest clock stands still while the
 // VM is paused, so every successful resume must follow with this call: the
-// explicit resume and both recoveries that resume a VM after a failed pause.
+// explicit resume, both recoveries that resume a VM after a failed pause and
+// the resume inside the runtime capture of a RUNNING sandbox.
 // It samples the host time after the resume, bounds the call with its own
 // timeout under parent and never holds m.mu. The update is best effort: a
 // failure only logs a warning, because the VM is already running.

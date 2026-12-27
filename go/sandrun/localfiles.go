@@ -313,10 +313,15 @@ func (n *nestedWorktrees) topRoot(dir string) string {
 	return top
 }
 
-// isRoot reports whether dir holds a Git directory or gitfile. It does not
-// follow a symbolic link at the final component and treats a lookup failure as
-// "not a nested worktree": the file read that follows reports real errors.
+// isRoot reports whether dir is a directory that holds a Git directory or
+// gitfile. A symbolic link at dir or at one of its parents is never a root, even
+// when it resolves to a nested worktree: sync syncs the link itself and treats
+// the paths below it as missing. isRoot treats a lookup failure as "not a
+// nested worktree": the file read that follows reports real errors.
 func (n *nestedWorktrees) isRoot(dir string) bool {
+	if info, err := lookupLocalFile(n.root, dir); err != nil || info == nil || !info.IsDir() {
+		return false
+	}
 	name := filepath.FromSlash(dir + "/.git")
 	info, err := n.root.Lstat(name)
 	if err != nil {

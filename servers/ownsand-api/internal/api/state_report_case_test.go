@@ -110,7 +110,7 @@ func TestStateReportMatchesSnapshotIDsByValue(t *testing.T) {
 	f := newStateReportLockFixture(t)
 	ctx := context.Background()
 	c := f.org.OwnerClient
-	exported := plainSnapshot(t, f.org, f.sandboxID)
+	exported := caseSnapshot(t, f.org, f.sandboxID)
 	if _, err := c.Snapshot.ExportSnapshot(ctx, connect.NewRequest(&ownsandv1.ExportSnapshotRequest{OrganizationId: f.org.ID, SnapshotId: exported})); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestStateReportMatchesSnapshotIDsByValue(t *testing.T) {
 		s, err := c.Snapshot.GetSnapshot(ctx, connect.NewRequest(&ownsandv1.GetSnapshotRequest{OrganizationId: f.org.ID, SnapshotId: exported}))
 		return err == nil && s.Msg.GetSnapshot().GetExportState() == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED
 	})
-	plain := plainSnapshot(t, f.org, f.sandboxID)
+	plain := caseSnapshot(t, f.org, f.sandboxID)
 	omitted := plainSnapshot(t, f.org, f.sandboxID)
 
 	dev2, _ := setupAgent(t, f.env, f.org, nil)

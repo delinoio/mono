@@ -33,9 +33,13 @@ import {
   Problem,
   useCompactViewport,
   useRefresh,
+  useResume,
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
+// The API limits JSON inputs and manual values to 64 KiB of UTF-8, not
+// characters.
+const jsonByteLimit = 64 * 1024;
 const statuses: Record<Status, MessageKey> = {
   [Status.UNSPECIFIED]: "unknown",
   [Status.PAUSED]: "paused",
@@ -54,6 +58,10 @@ const kinds: Record<Kind, MessageKey> = {
   [Kind.SLEEP]: "timer",
   [Kind.SCRIPT]: "script",
 };
+
+function exceedsJsonLimit(text: string) {
+  return new TextEncoder().encode(text).length > jsonByteLimit;
+}
 
 function State({ value }: { value: Status }) {
   const { t } = useI18n();
@@ -86,7 +94,13 @@ function formatRunOption(
   return parts.join(" · ");
 }
 
-export function Runs({ workflow }: { workflow: Workflow }) {
+export function Runs({
+  workflow,
+  visible = true,
+}: {
+  workflow: Workflow;
+  visible?: boolean;
+}) {
   const { t, lang } = useI18n();
   const compact = useCompactViewport();
   const { workflowId, eventName } = workflow;
@@ -94,8 +108,9 @@ export function Runs({ workflow }: { workflow: Workflow }) {
   const list = useInfiniteQuery(
     methods.listRuns,
     { workflowId, pageToken: "" },
-    { ...pagination, refetchInterval: 8000 },
+    { ...pagination, refetchInterval: visible ? 8000 : false },
   );
+  useResume(visible, list.refetch);
   const items = list.data?.pages.flatMap((page) => page.runs) ?? [];
   const runId = selected ?? items[0]?.runId;
   // A scheduled start must not replace a run while the owner reviews it.
@@ -155,6 +170,7 @@ export function Runs({ workflow }: { workflow: Workflow }) {
             key={runId}
             runId={runId}
             organizationId={workflow.organizationId}
+            visible={visible}
           />
         ) : (
           <p role="status">{t(list.isPending ? "loading" : "noRuns")}</p>
@@ -178,7 +194,8 @@ function Start({
   const start = useMutation(methods.startRun, { onSuccess: refresh });
   const [event, setEvent] = useState(false);
   const [input, setInput] = useState("{}");
-  const valid = isJson(input);
+  const tooLarge = exceedsJsonLimit(input);
+  const valid = !tooLarge && isJson(input);
   // A response lost after commit must resolve to the original run. Rotate
   // only after acknowledgement or a change to the submitted parameters.
   const last = useRef<{ input: string; eventName: string; id: string } | null>(
@@ -221,7 +238,9 @@ function Start({
               onChange={(e) => setEvent(e.target.value === "event")}
             >
               <option value="manual">{t("manual")}</option>
-              <option value="event">{eventName}</option>
+              <option value="event">
+                {t("eventOption", { name: eventName })}
+              </option>
             </select>
           </label>
         )}
@@ -241,7 +260,7 @@ function Start({
       </div>
       {!valid && (
         <small className="field-error" role="status">
-          {t("invalidJson")}
+          {t(tooLarge ? "inputTooLarge" : "invalidJson")}
         </small>
       )}
       <Problem error={start.error} />
@@ -266,9 +285,11 @@ interface Controls {
 export function Timeline({
   runId,
   organizationId,
+  visible = true,
 }: {
   runId: string;
   organizationId: string;
+  visible?: boolean;
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
@@ -278,9 +299,10 @@ export function Timeline({
     { runId },
     {
       refetchInterval: (query) =>
-        terminal(query.state.data?.run?.status) ? false : 2500,
+        !visible || terminal(query.state.data?.run?.status) ? false : 2500,
     },
   );
+  useResume(visible, query.refetch);
   const action = useMutation(methods.intervene, { onSuccess: refresh });
   const run = query.data?.run;
   if (!run)
@@ -646,8 +668,7 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
     ),
   );
   function valid() {
-    if (new TextEncoder().encode(value).length > 64 * 1024 || !isJson(value))
-      return false;
+    if (exceedsJsonLimit(value) || !isJson(value)) return false;
     const result = JSON.parse(value);
     return agent
       ? result?.sessionId === "" &&
@@ -665,7 +686,7 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
       <div className="stack compact">
         <small>{t("resolveHint")}</small>
         <label>
-          {t("result")} (JSON, ≤ 64 KiB)
+          {t("resolveResult")}
           <textarea
             className="code"
             rows={5}

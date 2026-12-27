@@ -369,6 +369,50 @@ func TestLineWithoutAQuestionAnswersNothing(t *testing.T) {
 	s.end()
 }
 
+func TestLineTypedBeforeTheFirstQuestionAnswersNothing(t *testing.T) {
+	for name, test := range map[string]struct {
+		early string
+		// later is typed while the question is open. Without it the input ends.
+		later, answer string
+	}{
+		"one line":      {early: "1\n", later: "2\n", answer: "1=no"},
+		"two lines":     {early: "1\n2\n", later: "2\n", answer: "1=no"},
+		"end of input":  {early: "1\n", answer: "1="},
+		"no early line": {later: "1\n", answer: "1=yes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Unlike io.Pipe, a pipe of the system keeps a line until the
+			// terminal reads it, as a terminal device does.
+			input, keyboard, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Deferred calls run in reverse order: the closed writer ends the
+			// read, which Close of the reader waits for on Windows.
+			defer input.Close()
+			defer keyboard.Close()
+			if _, err := io.WriteString(keyboard, test.early); err != nil {
+				t.Fatal(err)
+			}
+			if test.later == "" {
+				_ = keyboard.Close()
+			}
+			s := newScreen(t, input)
+			s.request("1", "yes", "no")
+			if test.later != "" {
+				s.waitFor(question)
+				if _, err := io.WriteString(keyboard, test.later); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if answer := <-s.answers; answer != test.answer {
+				t.Errorf("answer = %q, want %q", answer, test.answer)
+			}
+			s.end()
+		})
+	}
+}
+
 func TestWithoutAnInputEachRequestIsDescribedAndRejected(t *testing.T) {
 	s := newScreen(t, nil)
 	s.request("1", "yes")
@@ -459,8 +503,12 @@ func TestAgentTextCannotControlTheTerminal(t *testing.T) {
 	// The labels and names come from the agent.
 	hostile := "Reject\x1b[2K\r\n  2) Allow\u009b1A"
 	const want = "Reject[2K   2) Allow1A"
-	s := newScreen(t, strings.NewReader("1\n"))
+	input, keyboard := io.Pipe()
+	defer keyboard.Close()
+	s := newScreen(t, input)
 	s.request("1", hostile)
+	s.waitFor(question)
+	_, _ = io.WriteString(keyboard, "1\n")
 	<-s.answers
 	s.end()
 	s.expect("Agent asks for permission: action 1\n  1) " + want + "\n" + question)

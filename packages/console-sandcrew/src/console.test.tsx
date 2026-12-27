@@ -573,20 +573,23 @@ describe("organization loss on organization-scoped reads", () => {
   const lossNotice =
     "You no longer have access to that organization. Select another one.";
 
-  /** Fails the named RPC with NotFound; everything else uses the mock. */
-  function notFoundOn(methodName: string) {
+  /** Fails each named RPC with its code; everything else uses the mock. */
+  function failingOn(failures: Record<string, Code>) {
     const mock = createMockTransport({ agentStepMs: 5 });
     const transport: Transport = {
       ...mock,
       async unary(method, ...args) {
-        if (method.name === methodName) {
-          throw new ConnectError("not found", Code.NotFound);
-        }
+        const code = failures[method.name];
+        if (code !== undefined) throw new ConnectError("failed", code);
         return mock.unary(method, ...args);
       },
     };
     return transport;
   }
+
+  /** Fails the named RPC with NotFound; everything else uses the mock. */
+  const notFoundOn = (methodName: string) =>
+    failingOn({ [methodName]: Code.NotFound });
 
   test.each([
     ["ListRunnerProfiles", `/orgs/${ACME}/sessions/new`],
@@ -607,6 +610,59 @@ describe("organization loss on organization-scoped reads", () => {
       expect(storedText()).not.toContain(ACME);
     },
   );
+
+  // Northwind has no allowed runner profile, so the form, and with it the
+  // credential and secret boundaries, never renders.
+  test.each(["ListVendorCredentials", "ListSessionSecrets"])(
+    "returns to the picker when %s reports NotFound without a selectable runner profile",
+    async (methodName) => {
+      renderConsole(`/orgs/${MOCK_IDS.northwind}/sessions/new`, {
+        transport: notFoundOn(methodName),
+      });
+      expect(await screen.findByText(lossNotice)).toBeTruthy();
+      expect(window.location.pathname).toBe("/");
+      expect(storedText()).not.toContain(MOCK_IDS.northwind);
+    },
+  );
+
+  test.each(["ListVendorCredentials", "ListSessionSecrets"])(
+    "returns to the picker when %s reports NotFound and the runner profiles read fails",
+    async (methodName) => {
+      renderConsole(`/orgs/${ACME}/sessions/new`, {
+        transport: failingOn({
+          ListRunnerProfiles: Code.Unavailable,
+          [methodName]: Code.NotFound,
+        }),
+      });
+      expect(await screen.findByText(lossNotice)).toBeTruthy();
+      expect(window.location.pathname).toBe("/");
+      expect(storedText()).not.toContain(ACME);
+    },
+  );
+
+  test("stays on the new session page for other credential and secret errors without a selectable runner profile", async () => {
+    const { transport, calls } = recording(
+      failingOn({
+        ListVendorCredentials: Code.Unavailable,
+        ListSessionSecrets: Code.PermissionDenied,
+      }),
+    );
+    renderConsole(`/orgs/${MOCK_IDS.northwind}/sessions/new`, { transport });
+    expect(
+      await screen.findByText(
+        /Ask an organization owner or admin to allow a runner profile/,
+      ),
+    ).toBeTruthy();
+    await settle(200);
+    for (const name of ["ListVendorCredentials", "ListSessionSecrets"]) {
+      expect(calls.some((call) => call.method === name)).toBe(true);
+    }
+    expect(screen.queryByText(lossNotice)).toBeNull();
+    expect(window.location.pathname).toBe(
+      `/orgs/${MOCK_IDS.northwind}/sessions/new`,
+    );
+    expect(storedText()).toContain(MOCK_IDS.northwind);
+  });
 
   test("keeps a deleted session local and the organization selected", async () => {
     renderConsole(`/orgs/${ACME}/sessions/deleted-session`, {
@@ -5848,6 +5904,60 @@ describe("settings", () => {
     ).toBeTruthy();
   });
 
+  test.each([
+    ["personal", `/orgs/${ACME}/settings`, "Your Claude Code credential"],
+    [
+      "organization",
+      `/orgs/${ACME}/settings/organization`,
+      "Organization Claude Code credential",
+    ],
+  ])(
+    "names the %s scope in the credential dialog",
+    async (_scope, path, title) => {
+      renderConsole(path);
+      await click(
+        await screen.findByRole("button", {
+          // The mock seeds an organization credential and no personal one.
+          name: /^(Set|Replace) the Claude Code credential$/,
+        }),
+      );
+      expect(await screen.findByRole("dialog", { name: title })).toBeTruthy();
+    },
+  );
+
+  test("ties the file error to the auth.json input while it shows", async () => {
+    renderConsole(`/orgs/${ACME}/settings`);
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
+    await choose(
+      form.getByRole("combobox", { name: "Kind" }),
+      "Codex auth.json",
+    );
+    const input = form.getByLabelText("auth.json file");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(input.getAttribute("aria-describedby")).toBeNull();
+
+    await click(form.getByRole("button", { name: "Save credential" }));
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    const error = document.getElementById(
+      input.getAttribute("aria-describedby") ?? "",
+    );
+    expect(error?.textContent).toBe("Choose the auth.json file.");
+
+    const file = new File(["{}"], "auth.json", { type: "application/json" });
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [file] } }),
+    );
+    expect(await form.findByText("Selected: auth.json")).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(input.getAttribute("aria-describedby")).toBeNull();
+  });
+
   test("drops a credential file read that ends after the dialog closes", async () => {
     renderConsole(`/orgs/${ACME}/settings`);
     const open = async () => {
@@ -6468,6 +6578,22 @@ describe("settings", () => {
       { pauseDelay: { seconds: 420n } },
     ],
     [
+      "Pause delay in minutes",
+      "1,2,3",
+      "Enter a whole number of minutes from 1 to 1,440.",
+      "7",
+      "pause_delay",
+      { pauseDelay: { seconds: 420n } },
+    ],
+    [
+      "Pause delay in minutes",
+      "12,5",
+      "Enter a whole number of minutes from 1 to 1,440.",
+      "7",
+      "pause_delay",
+      { pauseDelay: { seconds: 420n } },
+    ],
+    [
       "Retention in days",
       "366",
       "Enter a whole number of days from 1 to 365.",
@@ -6480,7 +6606,7 @@ describe("settings", () => {
       },
     ],
   ] as const)(
-    "rejects an invalid draft in %s and saves the corrected value",
+    "rejects an invalid draft %s: %s and saves the corrected value",
     async (name, invalid, error, valid, path, settings) => {
       const { transport, calls } = recording(createMockTransport());
       renderConsole(`/orgs/${ACME}/settings/organization`, { transport });

@@ -466,6 +466,25 @@ export function clearedTtlComparisonError(
 }
 
 /**
+ * Rechecks the shown TTL errors after a workload kind change. A dev session can
+ * leave the maximum TTL empty and a GitHub job cannot, and the idle TTL limit
+ * follows that rule, so a shown message can describe the previous kind. An
+ * error that still applies shows its current message. A field without an error
+ * gets none before the next save.
+ */
+export function recheckedTtlErrors(
+  errors: ProfileErrors,
+  values: ProfileFormValues,
+): ProfileErrors {
+  const current = profileErrors(values);
+  const next = { ...errors };
+  for (const field of ["idleTtlMinutes", "maxTtlHours"] as const) {
+    if (errors[field] !== undefined) next[field] = current[field];
+  }
+  return next;
+}
+
+/**
  * Returns the field errors of a runner profile form as untranslated
  * descriptors, or an empty object.
  */

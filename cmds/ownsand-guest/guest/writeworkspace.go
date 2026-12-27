@@ -23,7 +23,10 @@ var errWriteWorkspaceRejected = fmt.Errorf("write workspace rejected: %w", fs.Er
 var lstatWriteWorkspace = os.Lstat
 
 // openWriteWorkspace pins the directory used for acquisition and verifies
-// that only the helper's account can add or replace entries in it.
+// that only the helper's account can add or replace entries in it. It restores
+// the owner access of an existing private workspace first, for acquisition and
+// for cleanup alike: a write to another volume cleans up its first attempt in
+// both workspaces before it acquires the one in the destination directory.
 func openWriteWorkspace(path string, create bool) (*os.Root, fileIdentity, error) {
 	info, err := lstatWriteWorkspace(path)
 	if create && errors.Is(err, fs.ErrNotExist) {
@@ -37,6 +40,9 @@ func openWriteWorkspace(path string, create bool) (*os.Root, fileIdentity, error
 	}
 	if !info.IsDir() {
 		return nil, fileIdentity{}, errWriteWorkspaceRejected
+	}
+	if err := restoreWriteWorkspaceAccess(path, info); err != nil {
+		return nil, fileIdentity{}, err
 	}
 	root, err := os.OpenRoot(path)
 	if err != nil {

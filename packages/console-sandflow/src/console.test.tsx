@@ -39,6 +39,7 @@ import { MemoryPanel } from "./Memory.tsx";
 import { Timeline } from "./Runs.tsx";
 import { I18nProvider } from "./i18n.ts";
 import messages from "../i18n/messages/en.json";
+import registry from "../i18n/locales.json";
 
 const originalMatchMedia = window.matchMedia;
 const originalConfirm = window.confirm;
@@ -279,7 +280,7 @@ test("brings a blank name or a failed save into view", async () => {
       }),
       saveWorkflow: () => {
         saves += 1;
-        throw new ConnectError("not saved", Code.Unavailable);
+        throw new ConnectError("not saved", Code.InvalidArgument);
       },
     });
     await screen.findByText("Linux dev");
@@ -320,6 +321,492 @@ test("brings a blank name or a failed save into view", async () => {
   } finally {
     Element.prototype.scrollIntoView = original;
   }
+});
+
+test("reopens the editor on the current revision after a save conflict", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "Check",
+    source: "Check the branch",
+    mode: Mode.GOAL,
+    runnerProfileId: "linux",
+  });
+  const revisions: number[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      revisions.push(workflow.revision);
+      if (workflow.revision !== head.revision)
+        throw new ConnectError("workflow changed", Code.Aborted);
+      head = create(WorkflowSchema, {
+        ...workflow,
+        revision: workflow.revision + 1,
+      });
+      return { workflow: head };
+    },
+  });
+  const tab = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  await screen.findByRole("heading", { name: "Check" });
+  tab(messages.edit);
+  head = create(WorkflowSchema, { ...head, revision: 2, name: "Renamed" });
+  enter(messages.goal, "Stale change");
+  tab(messages.save);
+  await screen.findByText(/\[aborted\] workflow changed/);
+  // The rejected draft stays for copying, and the editor names its loss.
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
+  ).toBe("Stale change");
+  tab(messages.runs);
+  tab(messages.edit);
+  expect((screen.getByLabelText(messages.name) as HTMLInputElement).value).toBe(
+    "Renamed",
+  );
+  enter(messages.goal, "Fresh change");
+  tab(messages.save);
+  await waitFor(() => expect(revisions).toEqual([1, 2]));
+  await waitFor(() => expect(head.source).toBe("Fresh change"));
+});
+
+test.each([Code.Unknown, Code.Unavailable, Code.Internal])(
+  "warns before a second create after a save that failed with code %s",
+  async (code) => {
+    const stored: Workflow[] = [];
+    let sent = 0;
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [...stored] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: ({ workflow }) => {
+        if (!workflow) throw new Error("missing workflow");
+        sent += 1;
+        const created = create(WorkflowSchema, {
+          ...workflow,
+          workflowId: "workflow-" + sent,
+          revision: 1,
+        });
+        stored.unshift(created);
+        // The server stored the first workflow, but its response was lost.
+        if (sent === 1) throw new ConnectError("response lost", code);
+        return { workflow: created };
+      },
+    });
+    await screen.findByText("Linux dev");
+    enter(messages.name, "Release check");
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    const save = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: messages.save }));
+      });
+    await save();
+    await screen.findByText(messages.saveUncertain);
+    // The stored workflow appears, and the editor keeps the warning.
+    await screen.findByRole("button", { name: /Release check/ });
+    expect(
+      (screen.getByLabelText(messages.name) as HTMLInputElement).value,
+    ).toBe("Release check");
+
+    await save();
+    const dialog = screen.getByRole("alertdialog", { name: messages.saveCopy });
+    expect(dialog.textContent).toContain(messages.saveCopyConfirm);
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: messages.close }),
+      );
+    });
+    expect(sent).toBe(1);
+
+    await save();
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", {
+          name: messages.saveAnyway,
+        }),
+      );
+    });
+    await screen.findByText(messages.noRuns);
+    expect(sent).toBe(2);
+  },
+);
+
+test("sends a rejected create again without a confirmation", async () => {
+  let sent = 0;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    saveWorkflow: () => {
+      sent += 1;
+      throw new ConnectError("invalid workflow text", Code.InvalidArgument);
+    },
+  });
+  await screen.findByText("Linux dev");
+  enter(messages.name, "Release check");
+  enter(messages.goal, "Check the branch");
+  enter(messages.profile, "linux");
+  for (const attempt of [1, 2]) {
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await waitFor(() => expect(sent).toBe(attempt));
+    await screen.findByText(/invalid workflow text/);
+  }
+  expect(screen.queryByText(messages.saveUncertain)).toBeNull();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+const tab = (name: string) =>
+  fireEvent.click(screen.getByRole("button", { name }));
+const field = (name: string) =>
+  (screen.getByLabelText(name) as HTMLInputElement).value;
+const savedWorkflow = (workflowId: string, name: string) =>
+  create(WorkflowSchema, {
+    workflowId,
+    name,
+    revision: 1,
+    source: name + " goal",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+    eventName: "release",
+  });
+
+test("keeps the drafts of one workflow across views and never gives them to another", async () => {
+  let memory = { revision: 1, markdown: "Notes" };
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({
+      workflows: [
+        savedWorkflow("one", "First"),
+        savedWorkflow("two", "Second"),
+      ],
+    }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: () => ({ memories: [memory] }),
+  });
+  await screen.findByRole("heading", { name: "First" });
+  enter(messages.triggers, "event");
+  enter(messages.input, '{"draft":true}');
+  tab(messages.edit);
+  enter(messages.goal, "Unsaved goal");
+  tab(messages.memory);
+  await screen.findByDisplayValue("Notes");
+  enter("Markdown", "Unsaved notes");
+  tab(messages.runs);
+  expect(field(messages.triggers)).toBe("event");
+  expect(field(messages.input)).toBe('{"draft":true}');
+  tab(messages.edit);
+  expect(field(messages.goal)).toBe("Unsaved goal");
+  tab(messages.memory);
+  expect(field("Markdown")).toBe("Unsaved notes");
+
+  fireEvent.click(screen.getByRole("button", { name: /^Second/ }));
+  await screen.findByRole("heading", { name: "Second" });
+  expect(field(messages.triggers)).toBe("manual");
+  expect(field(messages.input)).toBe("{}");
+  tab(messages.edit);
+  expect(field(messages.goal)).toBe("Second goal");
+  memory = { revision: 2, markdown: "Other notes" };
+  tab(messages.memory);
+  await screen.findByDisplayValue("Other notes");
+});
+
+test("reads the memory again when the owner returns to an unchanged view", async () => {
+  let memory = { revision: 1, markdown: "Before the run" };
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: () => ({ memories: [memory] }),
+  });
+  await screen.findByRole("heading", { name: "First" });
+  tab(messages.memory);
+  await screen.findByDisplayValue("Before the run");
+  tab(messages.runs);
+  memory = { revision: 2, markdown: "After the run" };
+  tab(messages.memory);
+  await screen.findByDisplayValue("After the run");
+});
+
+test("refreshes an active memory search when the owner returns", async () => {
+  const revisions = [{ revision: 1, markdown: "alpha before" }];
+  const queries: string[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: ({ query }) => {
+      queries.push(query);
+      return {
+        memories: revisions.filter((item) => item.markdown.includes(query)),
+      };
+    },
+  });
+  const search = (value: string) => {
+    enter(messages.search, value);
+    tab(messages.search);
+  };
+  await screen.findByRole("heading", { name: "First" });
+  tab(messages.memory);
+  await screen.findByDisplayValue("alpha before");
+  search("alpha");
+  await waitFor(() => expect(queries).toContain("alpha"));
+  await screen.findByText("alpha before", { selector: "pre" });
+  tab(messages.runs);
+  revisions.unshift({ revision: 2, markdown: "alpha after" });
+  tab(messages.memory);
+  await screen.findByText("alpha after", { selector: "pre" });
+
+  // A return never sends a query that the console refused to send.
+  const tooLong = "a".repeat(513);
+  search(tooLong);
+  await screen.findByText(messages.searchTooLong);
+  tab(messages.runs);
+  revisions.unshift({ revision: 3, markdown: "alpha last" });
+  tab(messages.memory);
+  await screen.findByDisplayValue("alpha last");
+  expect(queries).not.toContain(tooLong);
+});
+
+test("shows a save conflict that arrived while Edit was hidden before dropping the draft", async () => {
+  const revealed: Element[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    revealed.push(this);
+  };
+  let head = savedWorkflow("one", "First");
+  let release: (() => void) | undefined;
+  try {
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [head] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: async () => {
+        await new Promise<void>((resolve) => (release = resolve));
+        throw new ConnectError("workflow changed", Code.Aborted);
+      },
+    });
+    await screen.findByRole("heading", { name: "First" });
+    tab(messages.edit);
+    await screen.findByText("Linux dev");
+    head = create(WorkflowSchema, { ...head, revision: 2, name: "Renamed" });
+    enter(messages.goal, "Stale change");
+    tab(messages.save);
+    await waitFor(() => expect(release).toBeDefined());
+    tab(messages.runs);
+    await act(async () => release?.());
+    const message = await screen.findByText(messages.saveConflict);
+    // A hidden editor cannot bring its message into view.
+    expect(revealed).toHaveLength(0);
+
+    // The owner has not seen the message yet, so the draft is still there.
+    tab(messages.edit);
+    expect(field(messages.goal)).toBe("Stale change");
+    expect(revealed).toHaveLength(1);
+    expect(revealed[0].contains(message)).toBe(true);
+    expect(document.activeElement).toBe(revealed[0]);
+
+    tab(messages.runs);
+    tab(messages.edit);
+    expect(field(messages.name)).toBe("Renamed");
+    expect(screen.queryByText(messages.saveConflict)).toBeNull();
+    expect(revealed).toHaveLength(1);
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
+test("saves twice in a row and keeps the view that the owner chose during a save", async () => {
+  let head = savedWorkflow("one", "First");
+  const revisions: number[] = [];
+  let release = () => {};
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: () => ({ memories: [] }),
+    saveWorkflow: async ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      revisions.push(workflow.revision);
+      if (revisions.length === 2)
+        await new Promise<void>((resolve) => (release = resolve));
+      head = create(WorkflowSchema, {
+        ...workflow,
+        revision: workflow.revision + 1,
+      });
+      return { workflow: head };
+    },
+  });
+  await screen.findByRole("heading", { name: "First" });
+  const change = async (goal: string) => {
+    tab(messages.edit);
+    await screen.findByText("Linux dev");
+    enter(messages.goal, goal);
+    tab(messages.save);
+  };
+  const pressed = (name: string) =>
+    screen.getByRole("button", { name }).getAttribute("aria-pressed");
+  await change("One");
+  await waitFor(() => expect(pressed(messages.runs)).toBe("true"));
+  await change("Two");
+  await waitFor(() => expect(revisions).toEqual([1, 2]));
+  tab(messages.memory);
+  await act(async () => release());
+  await waitFor(() => expect(head.revision).toBe(3));
+  expect(pressed(messages.memory)).toBe("true");
+  await change("Three");
+  await waitFor(() => expect(revisions).toEqual([1, 2, 3]));
+  await waitFor(() => expect(pressed(messages.runs)).toBe("true"));
+});
+
+test("tells an event delivery apart from a manual start when the event has the manual label", async () => {
+  mount(<Workflows />, {
+    listWorkflows: () => ({
+      workflows: [
+        { workflowId: "one", name: "Check", eventName: messages.manual },
+      ],
+    }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByText(messages.noRuns);
+  const select = screen.getByLabelText(messages.triggers) as HTMLSelectElement;
+  expect([...select.options].map((option) => option.textContent)).toEqual([
+    messages.manual,
+    messages.eventOption.replace("{name}", messages.manual),
+  ]);
+});
+
+test("says that a runner profile is required until the draft has one", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+  });
+  await screen.findByText("Linux dev");
+  enter(messages.name, "Release check");
+  enter(messages.goal, "Check the branch");
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  const hint = screen.getByText(messages.profileRequired);
+  expect(save.disabled).toBe(true);
+  expect(save.getAttribute("aria-describedby")).toBe(hint.id);
+
+  enter(messages.profile, "linux");
+  expect(screen.queryByText(messages.profileRequired)).toBeNull();
+  expect(save.disabled).toBe(false);
+  expect(save.getAttribute("aria-describedby")).toBeNull();
+});
+
+test("labels each workflow in the list with every configured trigger", async () => {
+  mount(<Workflows />, {
+    listWorkflows: () => ({
+      workflows: [
+        {
+          workflowId: "both",
+          name: "Both",
+          mode: Mode.GOAL,
+          intervalSeconds: 3600,
+          eventName: "release",
+        },
+        {
+          workflowId: "schedule",
+          name: "Schedule only",
+          mode: Mode.GOAL,
+          intervalSeconds: 3600,
+        },
+        {
+          workflowId: "event",
+          name: "Event only",
+          mode: Mode.TYPESCRIPT,
+          eventName: "release",
+        },
+        { workflowId: "manual", name: "Neither", mode: Mode.GOAL },
+      ],
+    }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByText(messages.noRuns);
+  const label = (name: string) =>
+    screen.getByText(name, { selector: "strong" }).nextElementSibling
+      ?.textContent;
+  const { goal, schedule, event, manual } = messages;
+  expect(label("Both")).toBe(`${goal} · ${schedule} · ${event}`);
+  expect(label("Schedule only")).toBe(`${goal} · ${schedule}`);
+  expect(label("Event only")).toBe(`TypeScript · ${event}`);
+  expect(label("Neither")).toBe(`${goal} · ${manual}`);
+});
+
+test.each(registry.locales.map((locale) => locale.lang))(
+  "keeps the manual and event trigger labels distinct in %s",
+  (lang) => {
+    const catalog = JSON.parse(
+      readFileSync(
+        new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+        "utf8",
+      ),
+    ) as typeof messages;
+    expect(catalog.eventOption).toContain("{name}");
+    expect(catalog.eventOption.replace("{name}", catalog.manual)).not.toBe(
+      catalog.manual,
+    );
+  },
+);
+
+test("labels the manual result field with catalog text alone", async () => {
+  const korean = JSON.parse(
+    readFileSync(new URL("../i18n/messages/ko.json", import.meta.url), "utf8"),
+  ) as typeof messages;
+  const transport = createRouterTransport((router) =>
+    router.service(WorkflowService, {
+      getRun: () => ({
+        run: {
+          runId: "run",
+          status: Status.PAUSED,
+          steps: [
+            {
+              stepId: "agent",
+              name: "Agent",
+              kind: Kind.AGENT,
+              status: Status.PAUSED,
+            },
+          ],
+        },
+      }),
+    }),
+  );
+  const client = new QueryClient();
+  clients.add(client);
+  render(
+    <I18nProvider initial={{ lang: "ko", messages: korean }}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={client}>
+          <Timeline runId="run" organizationId="org" />
+        </QueryClientProvider>
+      </TransportProvider>
+    </I18nProvider>,
+  );
+  const summary = await screen.findByText(korean.resolve, {
+    selector: "summary",
+  });
+  // The first node of the label is its text. The textarea follows it.
+  expect(
+    summary.parentElement?.querySelector("label")?.firstChild?.textContent,
+  ).toBe(korean.resolveResult);
 });
 
 test("reuses a delivery ID when retrying a lost start response", async () => {
@@ -617,6 +1104,14 @@ test("scopes all SandFlow CSS under .sandflow-root and scrolls code horizontally
   );
   expect(css).toMatch(
     /\.sandflow-root \.code\s*\{[^}]*white-space:\s*pre;[^}]*overflow-x:\s*auto;[^}]*overflow-wrap:\s*normal;/s,
+  );
+
+  // Long names stay inside their own buttons in a height-capped list.
+  expect(css).toMatch(
+    /\.sandflow-root \.choices > \*\s*\{[^}]*flex-shrink:\s*0;/s,
+  );
+  expect(css).toMatch(
+    /\.sandflow-root \.choices button\s*\{[^}]*overflow-wrap:\s*anywhere;/s,
   );
 
   mount(<App config={readConfig({})} />);
@@ -972,4 +1467,95 @@ test("reports an over-limit or failed memory search without an empty result", as
   await screen.findByText("Notes", { selector: "pre" });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(queries).toEqual(["", "absent", "broken", "한".repeat(170)]);
+});
+
+test("does not start a run with input over 64 KiB of UTF-8", async () => {
+  let starts = 0;
+  mount(<Workflows />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
+    listRuns: () => ({ runs: [] }),
+    startRun: () => {
+      starts += 1;
+      return {};
+    },
+  });
+  await screen.findByText(messages.noRuns);
+  const input = screen.getByLabelText(messages.input);
+  const start = screen.getByRole("button", {
+    name: messages.start,
+  }) as HTMLButtonElement;
+  // The quotes of a JSON string take two of the bytes.
+  const atLimit = `"${"a".repeat(65534)}"`;
+  for (const value of [atLimit, `"${"é".repeat(32767)}"`]) {
+    enter(messages.input, value);
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(start.disabled).toBe(false);
+    expect(screen.queryByText(messages.inputTooLarge)).toBeNull();
+  }
+  for (const value of [`"${"a".repeat(65535)}"`, `"${"é".repeat(32768)}"`]) {
+    enter(messages.input, value);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(start.disabled).toBe(true);
+    screen.getByText(messages.inputTooLarge);
+    fireEvent.submit(start.form as HTMLFormElement);
+  }
+  await act(async () => {});
+  expect(starts).toBe(0);
+});
+
+test.each([
+  ["wide", false],
+  ["compact", true],
+])("shows the row of a new workflow on a %s screen", async (_, compact) => {
+  stubMatchMedia((query) => compact && query === "(max-width: 900px)");
+  const revealed: Element[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    revealed.push(this);
+  };
+  const stored = [savedWorkflow("old", "Old check")];
+  try {
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [...stored] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: ({ workflow }) => {
+        if (!workflow) throw new Error("missing workflow");
+        const saved = create(WorkflowSchema, {
+          ...workflow,
+          workflowId: "new",
+          revision: 1,
+        });
+        stored.unshift(saved);
+        return { workflow: saved };
+      },
+    });
+    await screen.findByRole("heading", { name: "Old check" });
+    const library = screen
+      .getByRole("button", { name: /Old check/ })
+      .closest(".choices") as HTMLElement;
+    fireEvent.click(
+      screen.getAllByRole("button", { name: `+ ${messages.new}` })[0],
+    );
+    await screen.findByText("Linux dev");
+    enter(messages.name, "Release check");
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    library.scrollTop = 200;
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await screen.findByRole("heading", { name: "Release check" });
+
+    const row = within(library).getByRole("button", { name: /Release check/ });
+    expect(row.getAttribute("aria-current")).toBe("true");
+    if (compact) {
+      expect(library.scrollTop).toBe(0);
+      expect(revealed).toEqual([]);
+    } else {
+      expect(revealed).toEqual([row]);
+    }
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
 });

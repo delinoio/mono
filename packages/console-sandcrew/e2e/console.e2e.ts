@@ -3021,16 +3021,18 @@ describe("settings", () => {
     ).toEqual({ page: false, storage: false });
   });
 
-  for (const { scope, path, listLabel } of [
+  for (const { scope, path, listLabel, dialogTitle } of [
     {
       scope: "personal",
       path: "settings",
       listLabel: "Your vendor credentials",
+      dialogTitle: "Your OpenAI Codex credential",
     },
     {
       scope: "organization",
       path: "settings/organization",
       listLabel: "Organization vendor credentials",
+      dialogTitle: "Organization OpenAI Codex credential",
     },
   ]) {
     test(`recovers from Codex file errors in ${scope} settings`, async ({
@@ -3040,6 +3042,7 @@ describe("settings", () => {
     }) => {
       await signInAndOpen({ app, screen }, `/orgs/${ACME}/${path}`);
       await screen.getByRole("button", "Set the OpenAI Codex credential").tap();
+      await expect(screen.getByRole("dialog", dialogTitle)).toBeVisible();
       await screen.getByRole("combobox", "Kind").tap();
       await screen.getByRole("option", "Codex auth.json").tap();
 

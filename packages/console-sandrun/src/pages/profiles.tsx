@@ -21,7 +21,11 @@ import {
   RunnerProfileService,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { useMemo, useRef, useState } from "react";
-import { invalidateOrganizationDevSessions, resetWorkLists } from "../api.ts";
+import {
+  invalidateOrganizationDevSessions,
+  refreshAuditEventsAfterWrite,
+  resetWorkLists,
+} from "../api.ts";
 import { SetupEmpty, SetupStep } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -52,6 +56,7 @@ import {
   profileFromForm,
   profileUpdateMask,
   readDurationText,
+  recheckedTtlErrors,
   SourceKind,
 } from "../forms.ts";
 import { enumLabel, formatDuration, guestOsName, labels } from "../format.ts";
@@ -62,6 +67,7 @@ import {
   runnerProfilesQueryKey,
   useRunnerProfiles,
 } from "../runner-profiles.ts";
+import { FilterParam, useListFilters } from "../use-list-filters.ts";
 import { useOpenerFocus } from "../use-opener-focus.ts";
 
 const ALL_WORKLOADS = "all";
@@ -122,12 +128,21 @@ export function ProfilesPage() {
       await Promise.all([
         refreshRunnerProfiles(queryClient, issuingTransport, organizationId),
         resetWorkLists(queryClient, issuingTransport, organizationId),
+        refreshAuditEventsAfterWrite(
+          queryClient,
+          issuingTransport,
+          organizationId,
+        ),
       ]);
     },
   });
   const [editing, setEditing] = useState<RunnerProfile | "new">();
-  const [deleting, setDeleting] = useState<RunnerProfile>();
-  const [workloadFilter, setWorkloadFilter] = useState<string>(ALL_WORKLOADS);
+  // Only the ID is kept: the confirmation names the profile as the current list
+  // has it, not as it was when the dialog opened.
+  const [deletingId, setDeletingId] = useState<string>();
+  const filters = useListFilters();
+  const workloadFilter =
+    filters.readChoice(FilterParam.Kind, KINDS) ?? ALL_WORKLOADS;
   const availableProfiles = usableQueryData(list);
   const canManageProfile = (
     profile: RunnerProfile,
@@ -141,13 +156,15 @@ export function ProfilesPage() {
     admin &&
     editing !== undefined &&
     (editing === "new" || canManageProfile(editing, availableProfiles));
-  const deleteOpen =
-    deleting !== undefined && canManageProfile(deleting, availableProfiles);
+  const deleteTarget = availableProfiles?.find(
+    (p) => p.runnerProfileId === deletingId,
+  );
+  const deleteOpen = admin && deleteTarget !== undefined;
   if (editing !== undefined && !editOpen) {
     setEditing(undefined);
   }
-  if (deleting !== undefined && !deleteOpen) {
-    setDeleting(undefined);
+  if (deletingId !== undefined && !deleteOpen) {
+    setDeletingId(undefined);
   }
   const setFormOpener = useOpenerFocus(editOpen);
   const openForm = (target: RunnerProfile | "new", opener: HTMLElement) => {
@@ -207,7 +224,11 @@ export function ProfilesPage() {
                   aria-label={t("profiles.filter.workloadLabel")}
                   value={workloadFilter}
                   onValueChange={(value) => {
-                    if (value) setWorkloadFilter(value);
+                    if (!value) return;
+                    filters.write({
+                      [FilterParam.Kind]:
+                        value === ALL_WORKLOADS ? undefined : value,
+                    });
                   }}
                 >
                   <SegmentedControlItem value={ALL_WORKLOADS}>
@@ -335,7 +356,7 @@ export function ProfilesPage() {
                             <Button
                               variant={ButtonVariant.Danger}
                               size={ButtonSize.Small}
-                              onClick={() => setDeleting(p)}
+                              onClick={() => setDeletingId(p.runnerProfileId)}
                             >
                               {t("common.delete")}
                             </Button>
@@ -359,19 +380,20 @@ export function ProfilesPage() {
       ) : null}
       <ConfirmDialog
         open={deleteOpen}
-        onOpenChange={(open) => !open && setDeleting(undefined)}
+        onOpenChange={(open) => !open && setDeletingId(undefined)}
         title={
-          deleting === undefined
+          deleteTarget === undefined
             ? t("profiles.deleteDialog.titleUnnamed")
-            : t("profiles.deleteDialog.title", { name: deleting.name })
+            : t("profiles.deleteDialog.title", { name: deleteTarget.name })
         }
         description={t("profiles.deleteDialog.description")}
         confirmLabel={t("profiles.deleteDialog.confirm")}
         onConfirm={async () => {
-          if (deleting === undefined || !canSubmitProfile(deleting)) return;
+          if (deleteTarget === undefined || !canSubmitProfile(deleteTarget))
+            return;
           await remove.mutateAsync({
             organizationId,
-            runnerProfileId: deleting.runnerProfileId,
+            runnerProfileId: deleteTarget.runnerProfileId,
           });
         }}
       />
@@ -408,14 +430,17 @@ function ProfileDialog({
       transport,
       // Keep the issuing transport so a late response refreshes its own cache.
       onMutate: () => transport,
-      onSuccess: (_, { organizationId }, issuingTransport) =>
-        organizationId === undefined
-          ? undefined
-          : refreshRunnerProfiles(
-              queryClient,
-              issuingTransport,
-              organizationId,
-            ),
+      onSuccess: async (_, { organizationId }, issuingTransport) => {
+        if (organizationId === undefined) return;
+        await Promise.all([
+          refreshRunnerProfiles(queryClient, issuingTransport, organizationId),
+          refreshAuditEventsAfterWrite(
+            queryClient,
+            issuingTransport,
+            organizationId,
+          ),
+        ]);
+      },
     },
   );
   const updateProfile = useMutation(
@@ -425,22 +450,20 @@ function ProfileDialog({
       // Keep the issuing transport so a late response invalidates its own cache.
       onMutate: () => transport,
       onSuccess: async (_, { organizationId }, issuingTransport) => {
+        if (organizationId === undefined) return;
         await Promise.all([
-          organizationId === undefined
-            ? undefined
-            : refreshRunnerProfiles(
-                queryClient,
-                issuingTransport,
-                organizationId,
-              ),
+          refreshRunnerProfiles(queryClient, issuingTransport, organizationId),
           // A rename changes the profile name that Dev Sessions rows show.
-          organizationId === undefined
-            ? undefined
-            : invalidateOrganizationDevSessions(
-                queryClient,
-                organizationId,
-                issuingTransport,
-              ),
+          invalidateOrganizationDevSessions(
+            queryClient,
+            organizationId,
+            issuingTransport,
+          ),
+          refreshAuditEventsAfterWrite(
+            queryClient,
+            issuingTransport,
+            organizationId,
+          ),
         ]);
       },
     },
@@ -462,6 +485,14 @@ function ProfileDialog({
     set("guestOs", guestOs);
     setErrors((e) => ({ ...e, workspacePath: undefined }));
   };
+  const setWorkloadKind = (workloadKind: WorkloadKind) => {
+    set("workloadKind", workloadKind);
+    setErrors((e) => recheckedTtlErrors(e, { ...values, workloadKind }));
+  };
+  const submittedValues = (): ProfileFormValues =>
+    warmCountDraft.current?.isInvalid()
+      ? { ...values, warmCount: null }
+      : values;
   const creating = profile === undefined;
   // Translate at render so the errors follow the selected language.
   const errorText = localizeProfileErrors(errors, i18n);
@@ -471,6 +502,8 @@ function ProfileDialog({
       open
       wide
       onOpenChange={(open) => !open && onClose()}
+      // The API rejects a duplicate profile name with `AlreadyExists`.
+      conflictValue={values.name}
       title={
         creating
           ? t("profiles.dialog.createTitle")
@@ -484,17 +517,16 @@ function ProfileDialog({
       submitLabel={
         creating ? t("profiles.dialog.createSubmit") : t("common.saveChanges")
       }
+      validate={() => {
+        const found = profileErrors(submittedValues());
+        if (Object.keys(found).length === 0) return true;
+        setErrors(found);
+        return false;
+      }}
       onSubmit={async (opening) => {
         if (!can(role, Permission.ManageRunnerProfiles)) return;
         if (profile !== undefined && !canSubmitProfile(profile)) return;
-        const submitted = warmCountDraft.current?.isInvalid()
-          ? { ...values, warmCount: null }
-          : values;
-        const found = profileErrors(submitted);
-        if (Object.keys(found).length > 0) {
-          setErrors(found);
-          return;
-        }
+        const submitted = submittedValues();
         if (creating) {
           await createProfile.mutateAsync({
             organizationId,
@@ -530,9 +562,7 @@ function ProfileDialog({
         <Select
           label={t("profiles.dialog.workloadKind")}
           value={String(values.workloadKind)}
-          onValueChange={(v) =>
-            v && set("workloadKind", Number(v) as WorkloadKind)
-          }
+          onValueChange={(v) => v && setWorkloadKind(Number(v) as WorkloadKind)}
           disabled={!creating}
         >
           {KINDS.map((k) => (

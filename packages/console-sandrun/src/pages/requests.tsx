@@ -65,6 +65,7 @@ import {
 import { useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
 import { useMobileTableLayout } from "../use-media-query.ts";
+import { FilterParam, useListFilters } from "../use-list-filters.ts";
 import { useQueueWaitClock } from "../use-queue-wait-clock.ts";
 
 const ALL = "all";
@@ -137,10 +138,11 @@ export function RequestsPage() {
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
   const transport = useTransport();
-  const [kind, setKind] = useState<string>(ALL);
-  const [state, setState] = useState<string>(ALL);
-  const [profileId, setProfileId] = useState("");
-  const [includeEnded, setIncludeEnded] = useState(false);
+  const filters = useListFilters();
+  const kind = filters.readChoice(FilterParam.Kind, KINDS) ?? ALL;
+  const state = filters.readChoice(FilterParam.State, STATES) ?? ALL;
+  const profileId = filters.read(FilterParam.Profile) ?? "";
+  const includeEnded = filters.read(FilterParam.Ended) === "1";
   const [canceling, setCanceling] =
     useState<Pick<Request, "requestId" | "startAttempts">>();
   const [showCancellationRejection, setShowCancellationRejection] =
@@ -299,7 +301,11 @@ export function RequestsPage() {
         <Select
           label={t("common.column.kind")}
           value={kind}
-          onValueChange={(v) => setKind(v ?? ALL)}
+          onValueChange={(v) =>
+            filters.write({
+              [FilterParam.Kind]: v === ALL ? undefined : (v ?? undefined),
+            })
+          }
         >
           <SelectOption value={ALL}>
             {t("requests.filter.allKinds")}
@@ -313,7 +319,11 @@ export function RequestsPage() {
         <Select
           label={t("common.column.state")}
           value={state}
-          onValueChange={(v) => setState(v ?? ALL)}
+          onValueChange={(v) =>
+            filters.write({
+              [FilterParam.State]: v === ALL ? undefined : (v ?? undefined),
+            })
+          }
         >
           <SelectOption value={ALL}>
             {t("common.filter.allStates")}
@@ -327,24 +337,30 @@ export function RequestsPage() {
         <RunnerProfileFilter
           profileNames={profileNames}
           value={effectiveProfileId}
-          onValueChange={setProfileId}
+          onValueChange={(v) => filters.write({ [FilterParam.Profile]: v })}
         />
         <Checkbox
           label={t("requests.filter.showEnded")}
           checked={effectiveIncludeEnded}
           disabled={hasStateFilter}
-          onCheckedChange={(checked) => setIncludeEnded(checked === true)}
+          onCheckedChange={(checked) =>
+            filters.write({
+              [FilterParam.Ended]: checked === true ? "1" : undefined,
+            })
+          }
         />
         {hasActiveFilters ? (
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
-            onClick={() => {
-              setKind(ALL);
-              setState(ALL);
-              setProfileId("");
-              setIncludeEnded(false);
-            }}
+            onClick={() =>
+              filters.write({
+                [FilterParam.Kind]: undefined,
+                [FilterParam.State]: undefined,
+                [FilterParam.Profile]: undefined,
+                [FilterParam.Ended]: undefined,
+              })
+            }
           >
             {t("common.clearFilters")}
           </Button>

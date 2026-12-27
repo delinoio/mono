@@ -4,6 +4,7 @@ import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   CreditService,
   SubscriptionStatus,
+  TopUpReplayRejectionSchema,
 } from "@delino/accounts-protos/v1/credit_pb";
 import {
   ACCOUNT_ID,
@@ -89,6 +90,24 @@ describe("fake CreateTopUp subscription check", () => {
       SubscriptionStatus.ACTIVE;
 
     await expect(topUp(KEY_ONE)).resolves.toBeDefined();
+  });
+
+  test("rejects a replay-only request without a recorded key and records nothing", async () => {
+    const { api, topUp } = setup(OWNER, SubscriptionStatus.ACTIVE);
+    const replay = () =>
+      createClient(CreditService, api.transport).createTopUp({
+        billingAccountId: ACCOUNT_ID,
+        amountUsdMicros: AMOUNT_USD_MICROS,
+        idempotencyKey: KEY_ONE,
+        replayOnly: true,
+      });
+
+    const error = await rejection(replay());
+    expect(error.code).toBe(Code.NotFound);
+    expect(error.findDetails(TopUpReplayRejectionSchema)).toHaveLength(1);
+
+    await topUp(KEY_ONE);
+    await expect(replay()).resolves.toBeDefined();
   });
 
   test("keeps the role check first: a viewer is denied whatever the subscription status", async () => {

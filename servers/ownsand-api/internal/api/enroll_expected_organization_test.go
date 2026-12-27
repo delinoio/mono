@@ -5,7 +5,6 @@ package api_test
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,7 +18,11 @@ import (
 
 func TestEnrollRequiresSelectedOrganizationEvenOnRetry(t *testing.T) {
 	t.Parallel()
-	f := newEnrollOrgLockFixture(t, testenv.New(t))
+	env := testenv.New(t)
+	// The retry below spells the organization ID in uppercase.
+	f := retryCaseID(t, func(int) *enrollOrgLockFixture {
+		return newEnrollOrgLockFixture(t, env)
+	}, func(f *enrollOrgLockFixture) string { return f.org.ID })
 	other, err := uuidv7.NewString()
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +41,7 @@ func TestEnrollRequiresSelectedOrganizationEvenOnRetry(t *testing.T) {
 		if total, active := f.deviceCounts(t); total != i || active != i {
 			t.Fatalf("unexpected device counts %d/%d", total, active)
 		}
-		if _, err := enroll(strings.ToUpper(f.org.ID)); err != nil {
+		if _, err := enroll(mustUpper(t, f.org.ID)); err != nil {
 			t.Fatal(err)
 		}
 	}

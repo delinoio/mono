@@ -49,6 +49,7 @@ import {
   profileFromForm,
   profileUpdateMask,
   readDurationText,
+  recheckedTtlErrors,
   SourceKind,
   workspacePathIssue,
 } from "./forms.ts";
@@ -2126,5 +2127,43 @@ describe("dev session profiles without a maximum TTL", () => {
     expect(profileUpdateMask(form, limited).paths).toEqual(["max_ttl"]);
     expect(profileUpdateMask(form, form).paths).toEqual([]);
     expect(formFromProfile(profileFromForm(form)).maxTtlHours).toBeNull();
+  });
+});
+
+describe("TTL errors after a workload kind change", () => {
+  const form = { ...emptyProfileForm(), name: "linux-build" };
+  const devSession = {
+    workloadKind: WorkloadKind.DEV_SESSION,
+    workspacePath: "/work",
+  };
+  const blankMaximum = { ...form, maxTtlHours: null };
+
+  test("removes the GitHub-only maximum TTL error for a dev session", () => {
+    const errors = profileErrorDescriptors(blankMaximum);
+    expect(errors.maxTtlHours).toEqual(["profiles.form.maxTtlRequired"]);
+    expect(
+      recheckedTtlErrors(errors, { ...blankMaximum, ...devSession })
+        .maxTtlHours,
+    ).toBeUndefined();
+  });
+
+  test("removes the dev session idle TTL limit error for a GitHub job", () => {
+    const longIdle = { ...blankMaximum, idleTtlMinutes: 20_000 };
+    const errors = profileErrorDescriptors({ ...longIdle, ...devSession });
+    expect(errors.idleTtlMinutes).toEqual([
+      "profiles.form.idleTtlTooLongWithoutMaxTtl",
+    ]);
+    expect(recheckedTtlErrors(errors, longIdle)).toEqual({
+      idleTtlMinutes: undefined,
+    });
+  });
+
+  test("keeps errors that apply to both kinds and adds none", () => {
+    const tooLong = { ...form, maxTtlHours: 200 };
+    const errors = profileErrorDescriptors(tooLong);
+    expect(
+      recheckedTtlErrors(errors, { ...tooLong, ...devSession }).maxTtlHours,
+    ).toEqual(["profiles.form.maxTtlTooLong"]);
+    expect(recheckedTtlErrors({}, blankMaximum)).toEqual({});
   });
 });

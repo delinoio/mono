@@ -3,11 +3,9 @@
 package api_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 
-	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -20,16 +18,9 @@ import (
 func TestStateAcksCarryLowercaseSandboxIDs(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	_, agent := setupAgent(t, env, org, nil)
-	c := org.OwnerClient
-	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := created.Msg.GetSandbox().GetSandboxId()
-	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	id := createCaseSandbox(t, org, func() *ownsandv1.CreateSandboxRequest { return createReq(org.ID) }).GetSandboxId()
 
 	for i, tc := range []struct {
 		name string

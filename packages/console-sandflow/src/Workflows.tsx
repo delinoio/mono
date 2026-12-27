@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
+import { Code } from "@connectrpc/connect";
 import { useInfiniteQuery, useMutation } from "@connectrpc/connect-query";
 import {
   Mode,
@@ -8,9 +9,17 @@ import {
   WorkflowService,
   type Workflow,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
+import {
+  AlertDialog,
+  AlertDialogActions,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "delino-ui/alert-dialog";
 import { AppShell, AppSidebar } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { suiteLink } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { MemoryPanel } from "./Memory.tsx";
@@ -27,6 +36,18 @@ import {
 const methods = WorkflowService.method;
 // SaveWorkflow limits a name to 200 UTF-8 bytes, not characters.
 const nameByteLimit = 200;
+// SaveWorkflow stores nothing when it fails with one of these codes. Any other
+// failure, such as a lost response, can follow a stored workflow.
+const storedNothing: ReadonlySet<Code> = new Set([
+  Code.Aborted,
+  Code.AlreadyExists,
+  Code.FailedPrecondition,
+  Code.InvalidArgument,
+  Code.NotFound,
+  Code.PermissionDenied,
+  Code.ResourceExhausted,
+  Code.Unauthenticated,
+]);
 enum View {
   Runs = "runs",
   Edit = "edit",
@@ -46,10 +67,32 @@ export function Workflows({
   const [selected, select] = useState<Workflow>();
   const [creating, setCreating] = useState(false);
   const [view, setView] = useState(View.Runs);
+  // A new workflow whose row the library has not shown yet.
+  const [unrevealed, setUnrevealed] = useState<string>();
   function open(workflow?: Workflow) {
+    setUnrevealed(undefined);
     select(workflow);
     setCreating(!workflow);
     setView(workflow ? View.Runs : View.Edit);
+  }
+  function created(workflow: Workflow) {
+    open(workflow);
+    setUnrevealed(workflow.workflowId);
+  }
+  // The library keeps its scroll position when a workflow is added to it.
+  function revealRow(row: HTMLButtonElement | null) {
+    if (!row) return;
+    // A small screen stacks the library above the open workflow. Scroll only the
+    // library there, so that the page does not leave the workflow. The library
+    // lists the newest workflow first.
+    if (compact && row.parentElement) row.parentElement.scrollTop = 0;
+    else row.scrollIntoView({ block: "nearest" });
+    setUnrevealed(undefined);
+  }
+  // A save can finish after the owner opened another view. Stay in that view.
+  function stored(workflow: Workflow) {
+    select(workflow);
+    setView((current) => (current === View.Edit ? View.Runs : current));
   }
   const items = list.data?.pages.flatMap((p) => p.workflows) ?? [];
   const first = items[0];
@@ -97,25 +140,34 @@ export function Workflows({
                   </button>
                 )}
                 <div className="choices">
-                  {items.map((w) => (
-                    <button
-                      key={w.workflowId}
-                      type="button"
-                      aria-current={active?.workflowId === w.workflowId}
-                      onClick={() => open(w)}
-                    >
-                      <strong>{w.name}</strong>
-                      <small>
-                        {w.mode === Mode.TYPESCRIPT ? "TypeScript" : t("goal")}{" "}
-                        ·{" "}
-                        {w.intervalSeconds
-                          ? t("schedule")
-                          : w.eventName
-                            ? t("event")
-                            : t("manual")}
-                      </small>
-                    </button>
-                  ))}
+                  {items.map((w) => {
+                    // A workflow can have a schedule and an event trigger.
+                    const triggers = [
+                      w.intervalSeconds ? t("schedule") : "",
+                      w.eventName ? t("event") : "",
+                    ].filter(Boolean);
+                    return (
+                      <button
+                        key={w.workflowId}
+                        ref={
+                          unrevealed === w.workflowId ? revealRow : undefined
+                        }
+                        type="button"
+                        aria-current={active?.workflowId === w.workflowId}
+                        onClick={() => open(w)}
+                      >
+                        <strong>{w.name}</strong>
+                        <small>
+                          {[
+                            w.mode === Mode.TYPESCRIPT
+                              ? "TypeScript"
+                              : t("goal"),
+                            ...(triggers.length ? triggers : [t("manual")]),
+                          ].join(" · ")}
+                        </small>
+                      </button>
+                    );
+                  })}
                   <More list={list} />
                 </div>
               </div>
@@ -150,22 +202,36 @@ export function Workflows({
                   </button>
                 ))}
               </div>
-              {view === View.Edit && (
-                <Editor
-                  initial={active}
-                  saved={open}
-                  organizationId={organizationId}
-                />
-              )}
-              {view === View.Memory && (
-                <MemoryPanel workflowId={active.workflowId} />
-              )}
-              {view === View.Runs && <Runs workflow={active} />}
+              <Views view={view}>
+                {(item, visible) =>
+                  item === View.Edit ? (
+                    <Editor
+                      initial={active}
+                      saved={stored}
+                      visible={visible}
+                      organizationId={organizationId}
+                    />
+                  ) : item === View.Memory ? (
+                    <MemoryPanel
+                      workflowId={active.workflowId}
+                      visible={visible}
+                    />
+                  ) : (
+                    <Runs workflow={active} visible={visible} />
+                  )
+                }
+              </Views>
             </>
           ) : creating || list.isSuccess ? (
             <>
               <h1>{t("newWorkflow")}</h1>
-              <Editor saved={open} organizationId={organizationId} />
+              <Editor
+                saved={created}
+                // Keep this editor and its messages if a later read finds the
+                // workflow that it sent.
+                sending={() => setCreating(true)}
+                organizationId={organizationId}
+              />
             </>
           ) : list.isPending ? (
             <p role="status">{t("loading")}</p>
@@ -174,6 +240,25 @@ export function Workflows({
       </AppShell>
     </div>
   );
+}
+
+// Keeps each opened view mounted, so that a view change keeps its drafts. The
+// keyed parent discards them when the owner opens another workflow.
+function Views({
+  view,
+  children,
+}: {
+  view: View;
+  children(item: View, visible: boolean): ReactNode;
+}) {
+  const [opened, setOpened] = useState([view]);
+  if (!opened.includes(view)) setOpened([...opened, view]);
+  return opened.map((item) => (
+    // No class here: a layout class would override the hidden attribute.
+    <div key={item} hidden={item !== view}>
+      {children(item, item === view)}
+    </div>
+  ));
 }
 
 const sample = `export default async function workflow(input: unknown) {
@@ -186,29 +271,37 @@ const sample = `export default async function workflow(input: unknown) {
 function Editor({
   initial,
   saved,
+  sending,
   organizationId,
+  visible = true,
 }: {
   initial?: Workflow;
   organizationId?: string;
+  visible?: boolean;
   saved(workflow: Workflow): void;
+  sending?(): void;
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
   const [autoFocus] = useState(shouldAutoFocus);
-  const [draft, setDraft] = useState(
-    () =>
-      initial ??
-      create(WorkflowSchema, {
-        mode: Mode.GOAL,
-        vendor: Vendor.OPENAI_CODEX,
-        organizationId,
-      }),
+  const [blank] = useState(() =>
+    create(WorkflowSchema, {
+      mode: Mode.GOAL,
+      vendor: Vendor.OPENAI_CODEX,
+      organizationId,
+    }),
   );
-  const [alternative, setAlternative] = useState(
-    draft.mode === Mode.GOAL ? sample : "",
-  );
-  const update = (change: Partial<Workflow>) =>
-    setDraft({ ...draft, ...change });
+  // Unsaved changes keep their base revision. Without changes, the form shows
+  // the stored workflow and follows its newer revisions.
+  const [edits, edit] = useState<Workflow>();
+  const draft = edits ?? initial ?? blank;
+  // The source of the other authoring mode, after the owner switched modes.
+  const [alternative, setAlternative] = useState<string>();
+  const update = (change: Partial<Workflow>) => edit({ ...draft, ...change });
+  function revert() {
+    edit(undefined);
+    setAlternative(undefined);
+  }
   const goal = draft.mode === Mode.GOAL;
   const nameTooLong =
     new TextEncoder().encode(draft.name).length > nameByteLimit;
@@ -222,18 +315,68 @@ function Editor({
       ? t("nameRequired")
       : undefined;
   const nameErrorId = useId();
+  const profileRequiredId = useId();
+  // Save stays disabled without a profile, so the form says why.
+  const profileMissing = !draft.runnerProfileId;
   const nameField = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const saveError = useRef<HTMLDivElement>(null);
-  const save = useMutation(methods.saveWorkflow, { onSuccess: refresh });
+  // A create without a definite answer can have stored the workflow, so another
+  // create can make a copy. Only the owner can decide that.
+  const [uncertain, setUncertain] = useState(false);
+  const [confirmCopy, setConfirmCopy] = useState(false);
+  const save = useMutation(methods.saveWorkflow, {
+    onSuccess: refresh,
+    onError: (error, request) => {
+      // A conflict means that the cached revision is stale. Read the newer one,
+      // so that the next editor starts from it.
+      if (error.code === Code.Aborted) return refresh();
+      if (request.workflow?.workflowId || storedNothing.has(error.code)) return;
+      setUncertain(true);
+      // Show the workflow if it was stored. Do not delay the warning for this.
+      void refresh();
+    },
+  });
+  function send() {
+    sending?.();
+    save.mutate(
+      {
+        workflow: {
+          ...draft,
+          constraints: goal ? draft.constraints : "",
+          allowDelegation: goal && draft.allowDelegation,
+        },
+      },
+      {
+        onSuccess: ({ workflow }) => {
+          if (!workflow) return;
+          revert();
+          saved(workflow);
+        },
+      },
+    );
+  }
+  const conflicted = save.error?.code === Code.Aborted;
+  // The conflict message names this loss. Leaving a conflicted editor drops its
+  // draft, so that the next visit starts from the stored workflow.
+  useEffect(() => {
+    if (visible || !conflicted) return;
+    revert();
+    save.reset();
+  }, [visible]);
   // A small screen does not show the whole form. These effects run after the
   // message renders, so that it is in view together with its target.
   useEffect(() => {
     if (nameRejections) reveal(nameInput.current, nameField.current);
   }, [nameRejections]);
+  // A hidden editor cannot show its message. A save error that arrives there
+  // comes into view when the owner returns, and each error does so once.
+  const revealedError = useRef<Error>(null);
   useEffect(() => {
-    if (save.error) reveal(saveError.current, saveError.current);
-  }, [save.error]);
+    if (!visible || !save.error || revealedError.current === save.error) return;
+    revealedError.current = save.error;
+    reveal(saveError.current, saveError.current);
+  }, [visible, save.error]);
   return (
     <form
       className="stack"
@@ -246,20 +389,8 @@ function Editor({
           rejectName((count) => count + 1);
           return;
         }
-        save.mutate(
-          {
-            workflow: {
-              ...draft,
-              constraints: goal ? draft.constraints : "",
-              allowDelegation: goal && draft.allowDelegation,
-            },
-          },
-          {
-            onSuccess: ({ workflow }) => {
-              if (workflow) saved(workflow);
-            },
-          },
-        );
+        if (uncertain) setConfirmCopy(true);
+        else send();
       }}
     >
       <fieldset className="stack" disabled={save.isPending}>
@@ -291,7 +422,7 @@ function Editor({
                 setAlternative(draft.source);
                 update({
                   mode: Number(e.target.value),
-                  source: alternative,
+                  source: alternative ?? (goal ? sample : ""),
                 });
               }}
             >
@@ -408,19 +539,55 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         </div>
         <small>{t("triggerHint")}</small>
       </fieldset>
-      {save.error && (
-        <div ref={saveError} tabIndex={-1}>
+      {(save.error || uncertain) && (
+        <div ref={saveError} className="stack compact" tabIndex={-1}>
           <Problem error={save.error} />
+          {conflicted && <p role="alert">{t("saveConflict")}</p>}
+          {uncertain && <p role="alert">{t("saveUncertain")}</p>}
         </div>
       )}
-      <div>
-        <Button
-          type="submit"
-          disabled={save.isPending || !draft.runnerProfileId}
-        >
-          {t("save")}
-        </Button>
+      <div className="stack compact">
+        {profileMissing && (
+          <small id={profileRequiredId}>{t("profileRequired")}</small>
+        )}
+        <div>
+          <Button
+            type="submit"
+            disabled={save.isPending || profileMissing}
+            aria-describedby={profileMissing ? profileRequiredId : undefined}
+          >
+            {t("save")}
+          </Button>
+        </div>
       </div>
+      <AlertDialog
+        open={confirmCopy}
+        onOpenChange={(next) => {
+          if (!next) setConfirmCopy(false);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>{t("saveCopy")}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {t("saveCopyConfirm")}
+          </AlertDialogDescription>
+          <AlertDialogActions>
+            <AlertDialogClose variant={ButtonVariant.Secondary}>
+              {t("close")}
+            </AlertDialogClose>
+            <AlertDialogClose
+              value="confirm"
+              variant={ButtonVariant.Danger}
+              action={() => {
+                send();
+                setConfirmCopy(false);
+              }}
+            >
+              {t("saveAnyway")}
+            </AlertDialogClose>
+          </AlertDialogActions>
+        </AlertDialogContent>
+      </AlertDialog>
     </form>
   );
 }
