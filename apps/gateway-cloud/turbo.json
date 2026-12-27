@@ -18,6 +18,12 @@
         "PUBLIC_LOGTO_APP_ID"
       ],
       "inputs": ["$TURBO_DEFAULT$", ".env", ".env.*"]
+    },
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/oss-servers/gateway/managed.go"
+      ]
     }
   }
 }
