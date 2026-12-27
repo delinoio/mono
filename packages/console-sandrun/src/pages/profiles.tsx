@@ -52,6 +52,7 @@ import {
   profileFromForm,
   profileUpdateMask,
   readDurationText,
+  recheckedTtlErrors,
   SourceKind,
 } from "../forms.ts";
 import { enumLabel, formatDuration, guestOsName, labels } from "../format.ts";
@@ -462,6 +463,14 @@ function ProfileDialog({
     set("guestOs", guestOs);
     setErrors((e) => ({ ...e, workspacePath: undefined }));
   };
+  const setWorkloadKind = (workloadKind: WorkloadKind) => {
+    set("workloadKind", workloadKind);
+    setErrors((e) => recheckedTtlErrors(e, { ...values, workloadKind }));
+  };
+  const submittedValues = (): ProfileFormValues =>
+    warmCountDraft.current?.isInvalid()
+      ? { ...values, warmCount: null }
+      : values;
   const creating = profile === undefined;
   // Translate at render so the errors follow the selected language.
   const errorText = localizeProfileErrors(errors, i18n);
@@ -484,17 +493,16 @@ function ProfileDialog({
       submitLabel={
         creating ? t("profiles.dialog.createSubmit") : t("common.saveChanges")
       }
+      validate={() => {
+        const found = profileErrors(submittedValues());
+        if (Object.keys(found).length === 0) return true;
+        setErrors(found);
+        return false;
+      }}
       onSubmit={async (opening) => {
         if (!can(role, Permission.ManageRunnerProfiles)) return;
         if (profile !== undefined && !canSubmitProfile(profile)) return;
-        const submitted = warmCountDraft.current?.isInvalid()
-          ? { ...values, warmCount: null }
-          : values;
-        const found = profileErrors(submitted);
-        if (Object.keys(found).length > 0) {
-          setErrors(found);
-          return;
-        }
+        const submitted = submittedValues();
         if (creating) {
           await createProfile.mutateAsync({
             organizationId,
@@ -530,9 +538,7 @@ function ProfileDialog({
         <Select
           label={t("profiles.dialog.workloadKind")}
           value={String(values.workloadKind)}
-          onValueChange={(v) =>
-            v && set("workloadKind", Number(v) as WorkloadKind)
-          }
+          onValueChange={(v) => v && setWorkloadKind(Number(v) as WorkloadKind)}
           disabled={!creating}
         >
           {KINDS.map((k) => (
