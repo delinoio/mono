@@ -6,7 +6,7 @@
 //! `byoa-sidecar.mjs` builds the command and adds it to the bundles.
 
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -14,10 +14,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, Runtime, State, plugin::TauriPlugin, utils::platform::current_exe};
 use tauri_plugin_byoa::Policy;
+use uuid::Uuid;
 
 use crate::{
     error::{CommandError, ErrorCode, Field},
-    files::{lock_private_file, write_private_file},
+    files::{create_private_directory, lock_private_file, write_private_file},
 };
 
 type Result<T> = std::result::Result<T, CommandError>;
@@ -119,9 +120,25 @@ fn write_stored(data_dir: &Path, directories: &[String]) -> Result<()> {
         directories: directories.to_vec(),
     })
     .map_err(|_| CommandError::from(ErrorCode::Internal))?;
-    write_private_file(&data_dir.join(DIRS_FILE), &bytes)
-        .map_err(|_| CommandError::from(ErrorCode::StorageFailed))?;
+    if let Err(error) = write_stored_atomic(data_dir, &bytes) {
+        tracing::warn!(kind = ?error.kind(), "byoa_dirs_not_stored");
+        return Err(CommandError::from(ErrorCode::StorageFailed));
+    }
     Ok(())
+}
+
+fn write_stored_atomic(data_dir: &Path, bytes: &[u8]) -> io::Result<()> {
+    create_private_directory(data_dir)?;
+    let temporary = data_dir.join(format!(".{DIRS_FILE}.{}.tmp", Uuid::now_v7()));
+    let written = write_private_file(&temporary, bytes).and_then(|file| {
+        // Windows does not rename an open file.
+        drop(file);
+        fs::rename(&temporary, data_dir.join(DIRS_FILE))
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
 }
 
 /// Returns the plugin that starts the sidecar. Each new connection reads the
@@ -268,6 +285,40 @@ mod tests {
 
         assert!(reloaded.remove(&canonical).unwrap().is_empty());
         assert!(reloaded.list().is_empty());
+    }
+
+    #[test]
+    fn write_stored_replaces_atomically_and_cleans_up_temp_files() {
+        let prefix = Prefix::new("atomic");
+        let data_dir = prefix.0.join("data");
+        let first = vec!["/first".to_owned()];
+        let second = vec!["/first".to_owned(), "/second".to_owned()];
+
+        write_stored(&data_dir, &first).unwrap();
+        assert_eq!(read_stored(&data_dir), first);
+
+        write_stored(&data_dir, &second).unwrap();
+        assert_eq!(read_stored(&data_dir), second);
+
+        let leftover_temps = |dir: &Path| {
+            fs::read_dir(dir)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+                .count()
+        };
+        assert_eq!(leftover_temps(&data_dir), 0);
+
+        // Replacing the target with a directory forces `fs::rename` to fail;
+        // the temporary file must be removed and `StorageFailed` returned.
+        let target = data_dir.join(DIRS_FILE);
+        fs::remove_file(&target).unwrap();
+        fs::create_dir(&target).unwrap();
+        assert_eq!(
+            write_stored(&data_dir, &first).unwrap_err().code,
+            ErrorCode::StorageFailed
+        );
+        assert_eq!(leftover_temps(&data_dir), 0);
     }
 
     #[cfg(target_os = "linux")]
