@@ -1809,7 +1809,6 @@ export function HealthPage({
   const [budgetAlerts, setBudgetAlerts] = useState<Values[] | null>(null);
   const [auditLogs, setAuditLogs] = useState<Values[] | null>(null);
   const [auditFilter, setAuditFilter] = useState("");
-  const [subBusy, setSubBusy] = useState(false);
   // Each sub-tab keeps the error of its own load, because a load can fail
   // after the operator has left the sub-tab that started it.
   const [budgetError, setBudgetError] = useState("");
@@ -1865,20 +1864,16 @@ export function HealthPage({
 
   useEffect(() => {
     if (tab === "budgets" && budgetAlerts === null) {
-      setSubBusy(true);
       setBudgetError("");
       execute(session, "budget.alerts", {})
         .then((res) => setBudgetAlerts(asArray<Values>(res.data)))
-        .catch((err) => setBudgetError(friendly(err)))
-        .finally(() => setSubBusy(false));
+        .catch((err) => setBudgetError(friendly(err)));
     }
     if (tab === "audit" && auditLogs === null && canAudit) {
-      setSubBusy(true);
       setAuditError("");
       execute(session, "audit.list", {})
         .then((res) => setAuditLogs(asArray<Values>(res.data)))
-        .catch((err) => setAuditError(friendly(err)))
-        .finally(() => setSubBusy(false));
+        .catch((err) => setAuditError(friendly(err)));
     }
   }, [tab]);
 
@@ -2304,7 +2299,7 @@ export function HealthPage({
       {tab === "budgets" && (
         <article className="surface-card">
           <h2>{t("monitoring.budgetAlerts")}</h2>
-          {subBusy ? (
+          {budgetAlerts === null && !budgetError ? (
             <p className="caption mt-sm" role="status">
               {t("monitoring.loadingBudgetAlerts")}
             </p>
@@ -2337,7 +2332,7 @@ export function HealthPage({
             />
             <Badge>{plural("monitoring.events", filteredAudit.length)}</Badge>
           </div>
-          {subBusy ? (
+          {auditLogs === null && !auditError ? (
             <div className="surface-pad">
               <p className="caption" role="status">
                 {t("monitoring.loadingAuditLog")}
