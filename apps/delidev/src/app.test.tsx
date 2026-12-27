@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { RunStatus } from "@delino/byoa-react";
 import { expect, test } from "@rstest/core";
 import {
   fireEvent,
@@ -11,6 +12,7 @@ import source from "../i18n/messages/en.json";
 import { App } from "./App.tsx";
 import { formatCredits, formatUsd } from "./api.ts";
 import { I18nProvider } from "./i18n.ts";
+import { isLocalRunBusy } from "./screens/local-agents.tsx";
 import { FakeBackend } from "./testing/fake-backend.ts";
 import { renderApp } from "./testing/render.tsx";
 
@@ -568,4 +570,12 @@ test("applies the saved theme preference on startup without opening Settings", a
     window.localStorage.removeItem("delino.theme");
     document.documentElement.removeAttribute("data-theme");
   }
+});
+
+test("treats Starting, Running, and WaitingForPermission local runs as busy", () => {
+  expect(isLocalRunBusy(RunStatus.Starting)).toBe(true);
+  expect(isLocalRunBusy(RunStatus.Running)).toBe(true);
+  expect(isLocalRunBusy(RunStatus.WaitingForPermission)).toBe(true);
+  expect(isLocalRunBusy(RunStatus.Idle)).toBe(false);
+  expect(isLocalRunBusy(RunStatus.Completed)).toBe(false);
 });

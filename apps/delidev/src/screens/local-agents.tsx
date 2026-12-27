@@ -168,6 +168,14 @@ export function LocalAgentsWorkspace() {
   );
 }
 
+export function isLocalRunBusy(status: RunStatus): boolean {
+  return (
+    status === RunStatus.Starting ||
+    status === RunStatus.Running ||
+    status === RunStatus.WaitingForPermission
+  );
+}
+
 function LocalAgentRunner({ directories }: { directories: string[] }) {
   const { t } = useI18n();
   const [agent, setAgent] = useState<AgentId>();
@@ -176,8 +184,7 @@ function LocalAgentRunner({ directories }: { directories: string[] }) {
   const run = useRun();
 
   const activeDir = directory || directories[0] || "";
-  const busy =
-    run.status === RunStatus.Starting || run.status === RunStatus.Running;
+  const busy = isLocalRunBusy(run.status);
 
   return (
     <div className="two-col-grid">
