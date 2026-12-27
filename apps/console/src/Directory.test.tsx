@@ -26,6 +26,7 @@ import { App } from "./App.tsx";
 import { callbackTarget, productTarget } from "./catalog.ts";
 import { Directory } from "./Directory.tsx";
 import { I18nProvider } from "./i18n.ts";
+import { CreateOrganizationDialog } from "./Shell.tsx";
 
 const owner = {
   membershipId: "owner",
@@ -573,3 +574,90 @@ test("renders stacked member permission cards instead of a matrix table at <= 76
     grant: { product: Product.OWNSAND, role: ProductRole.ADMIN },
   });
 });
+
+test.each([
+  ["Acme Labs", "acme-labs"],
+  ["  --Acme Labs--  ", "acme-labs"],
+  // The separator sits at the 63rd character, so truncation must not keep it.
+  ["a".repeat(62) + " b", "a".repeat(62)],
+  ["a".repeat(61) + " bc", "a".repeat(61) + "-b"],
+])("fills a submittable team slug from the name %j", (name, expected) => {
+  const onSubmit = rs.fn();
+  render(
+    <I18nProvider initial={{ lang: "en", messages }}>
+      <CreateOrganizationDialog
+        open
+        onOpenChange={() => {}}
+        pending={false}
+        error={false}
+        onSubmit={onSubmit}
+      />
+    </I18nProvider>,
+  );
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(messages.name), {
+    target: { value: name },
+  });
+  const slug = within(dialog).getByLabelText(messages.slug) as HTMLInputElement;
+  expect(slug.value).toBe(expected);
+  expect(slug.value).toMatch(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/);
+  expect(slug.form?.checkValidity()).toBe(true);
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+  expect(onSubmit).toHaveBeenCalledWith({ name: name.trim(), slug: expected });
+});
+
+test("keeps a manually edited team slug and rejects a trailing hyphen", () => {
+  render(
+    <I18nProvider initial={{ lang: "en", messages }}>
+      <CreateOrganizationDialog
+        open
+        onOpenChange={() => {}}
+        pending={false}
+        error={false}
+        onSubmit={() => {}}
+      />
+    </I18nProvider>,
+  );
+  const dialog = screen.getByRole("dialog");
+  const name = within(dialog).getByLabelText(messages.name);
+  const slug = within(dialog).getByLabelText(messages.slug) as HTMLInputElement;
+  fireEvent.change(name, { target: { value: "Acme Labs" } });
+  fireEvent.change(slug, { target: { value: "my-team" } });
+  fireEvent.change(name, { target: { value: "Other Team" } });
+  expect(slug.value).toBe("my-team");
+  fireEvent.change(slug, { target: { value: "aaa-" } });
+  expect(slug.form?.checkValidity()).toBe(false);
+});
+
+test.each([
+  ["sandcrew", "SandCrew"],
+  ["sandrun", "SandRun"],
+  ["ownsand", "OwnSand"],
+] as const)(
+  "reselecting %s returns to its root from a missing page only",
+  async (path, label) => {
+    using assign = rs
+      .spyOn(window.location, "assign")
+      .mockImplementation(() => {});
+    mount(`/studio/${path}/invalid`, {}, { [path]: () => <p>Missing page</p> });
+    await screen.findByText("Missing page");
+    const reselect = async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: `Switch product: ${label}` }),
+      );
+      fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    };
+
+    await reselect();
+    expect(assign).toHaveBeenCalledWith(`/studio/${path}`);
+
+    assign.mockClear();
+    for (const root of [`/studio/${path}`, `/studio/${path}/`]) {
+      window.history.replaceState(null, "", root);
+      await reselect();
+    }
+    expect(assign).not.toHaveBeenCalled();
+  },
+);
