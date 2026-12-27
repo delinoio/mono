@@ -110,7 +110,9 @@ Los propietarios y administradores reciben estos correos electrónicos. Están e
 | `A linked organization was blocked for non-payment`         | Una organización está bloqueada. El correo electrónico indica cuándo se producirá la suspensión.       |
 | `A linked organization was suspended for non-payment`       | Una organización ha estado bloqueada durante 3 días.                                                   |
 
-Para cambiar el importe de la alerta de saldo bajo, abra **Configuración** e introduzca el **Umbral de alerta (créditos)**. El valor predeterminado es de 10.000 créditos y el mínimo es de 0 créditos. Usted recibe un correo electrónico cada vez que el saldo cae por debajo del umbral. Introduzca un múltiplo de 10 créditos.
+Para cambiar el importe de la alerta de saldo bajo, abra **Configuración** e introduzca el **Umbral de alerta (créditos)**. Introduzca un múltiplo de 10 créditos. El valor predeterminado es de 10.000 créditos y el mínimo es de 0 créditos. Usted recibe un correo electrónico cada vez que el saldo cae por debajo del umbral.
+
+Cada propietario y administrador puede dejar de recibir estos correos: desactive **Avisos de facturación y de la cuenta** en la página **Preferencias** de Delino Accounts. Los correos de invitación se envían siempre.
 
 ## Próximos pasos
 

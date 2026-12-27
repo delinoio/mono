@@ -110,7 +110,9 @@ Inhaber und Administratoren erhalten die folgenden E-Mails. Sie sind auf Englisc
 | `A linked organization was blocked for non-payment`         | Eine Organisation ist gesperrt. Die E-Mail nennt den Zeitpunkt der Aussetzung.                   |
 | `A linked organization was suspended for non-payment`       | Eine Organisation war 3 Tage lang gesperrt.                                                      |
 
-Um den Betrag für die Warnung bei niedrigem Kontostand zu ändern, öffnen Sie die **Einstellungen** und geben Sie unter **Warnschwelle (Credits)** den gewünschten Betrag ein. Der Standardwert beträgt 10.000 Credits, der Mindestwert 0 Credits. Sie erhalten jedes Mal eine E-Mail, wenn der Kontostand unter die Schwelle fällt. Geben Sie ein Vielfaches von 10 Credits ein.
+Um den Betrag für die Warnung bei niedrigem Kontostand zu ändern, öffnen Sie die **Einstellungen** und geben Sie unter **Warnschwelle (Credits)** den gewünschten Betrag ein. Er muss ein Vielfaches von 10 Credits sein. Der Standardwert beträgt 10.000 Credits, der Mindestwert 0 Credits. Sie erhalten jedes Mal eine E-Mail, wenn der Kontostand unter die Schwelle fällt.
+
+Jeder Inhaber und Administrator kann diese E-Mails für das eigene Konto abstellen: Deaktivieren Sie auf der Seite **Präferenzen** von Delino Accounts **Abrechnungs- und Kontomitteilungen**. Einladungs-E-Mails werden immer versendet.
 
 ## Nächste Schritte
 
