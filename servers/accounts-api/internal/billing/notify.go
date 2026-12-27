@@ -314,7 +314,7 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 			var amount int64
 			amount, recipientErr = s.saveCreditExpiryAmount(ctx, n.ID, userID, grantRemaining)
 			if recipientErr == nil {
-				recipientLines = creditExpiryLines(n.Details[notifyDetailExpireTime], FormatUSD(amount))
+				recipientLines = creditExpiryLines(n.Details[notifyDetailExpireTime], formatCredits(amount))
 			}
 		}
 		if recipientErr != nil {
@@ -813,14 +813,17 @@ func (s *Service) finish(ctx context.Context, n notification, failed error, fail
 }
 
 // noticeLines renders the body sentences of a notification from its
-// details. Amounts are rounded to cents for display only.
+// details.
 func noticeLines(n notification) []string {
 	amount := func(key string) string {
 		v, err := strconv.ParseInt(n.Details[key], 10, 64)
 		if err != nil {
 			return "an unknown amount"
 		}
-		return FormatUSD(v)
+		if n.Kind == NotifyPaymentFailed {
+			return FormatUSD(v)
+		}
+		return formatCredits(v)
 	}
 	switch n.Kind {
 	case NotifyPaymentFailed:
@@ -871,7 +874,7 @@ func organizationLines(n notification) []string {
 	org += fmt.Sprintf(" (%s)", n.Details[notifyDetailOrganizationID])
 	cause := "the billing account had no active subscription"
 	if n.Details[notifyDetailReason] == string(ReasonNonPositiveBalance) {
-		cause = "the billing account's credit balance was $0.00 or less"
+		cause = "the billing account's credit balance was 0 credits or less"
 	}
 	if n.Kind == NotifyOrganizationSuspended {
 		return []string{
@@ -944,7 +947,7 @@ func creditExpiryLines(expires, amount string) []string {
 		expires = t.UTC().Format("January 2, 2006 15:04 UTC")
 	}
 	return []string{
-		fmt.Sprintf("%s of credit expires on %s.", amount, expires),
+		fmt.Sprintf("Expiring balance: %s on %s.", amount, expires),
 		"Unused credit is removed from your balance when it expires.",
 	}
 }

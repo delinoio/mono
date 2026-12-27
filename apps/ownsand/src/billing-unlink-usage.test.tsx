@@ -303,15 +303,15 @@ describe("the unlink action without usage", () => {
       const previousTable = { name: "Usage in December 2026 (UTC)" };
       const currentTable = { name: "Usage in January 2027 (UTC)" };
       await content.findByText("Acme Robotics billing", undefined, WAIT);
-      expect(content.getByText("$42.52")).toBeTruthy();
-      expect(content.getByText("$1.17")).toBeTruthy();
+      expect(content.getByText("42,517.3 credits")).toBeTruthy();
+      expect(content.getByText("1,166.794 credits")).toBeTruthy();
       expect(content.getByRole("table", previousTable)).toBeTruthy();
 
       // The dialog's captured name is outside the usage section.
       const expectPreviousUsageHidden = () => {
         expect(content.queryByText("Acme Robotics billing")).toBeNull();
-        expect(content.queryByText("$42.52")).toBeNull();
-        expect(content.queryByText("$1.17")).toBeNull();
+        expect(content.queryByText("42,517.3 credits")).toBeNull();
+        expect(content.queryByText("1,166.794 credits")).toBeNull();
         expect(content.queryByRole("table", previousTable)).toBeNull();
       };
       const unlink = () =>
@@ -395,8 +395,10 @@ describe("the unlink action without usage", () => {
       rs.setSystemTime(JANUARY_MS + 5_000);
       await click(await content.findByRole("button", retry));
       await content.findByText("Research lab credits", undefined, WAIT);
-      expect(content.getByText("-$1.23 (debt)")).toBeTruthy();
-      expect(content.getByText("$2.50", { selector: "dd" })).toBeTruthy();
+      expect(content.getByText("-1,234.567 credits (debt)")).toBeTruthy();
+      expect(
+        content.getByText("2,500 credits", { selector: "dd" }),
+      ).toBeTruthy();
       expect(
         within(content.getByRole("table", currentTable)).getByText(
           "9,999 calls",

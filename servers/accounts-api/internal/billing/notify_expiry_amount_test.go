@@ -34,8 +34,8 @@ func TestCreditExpiryNotificationReadsCommittedRemainder(t *testing.T) {
 		spent int64
 		want  string
 	}{
-		{"unused", 0, "$10.00"},
-		{"partly spent", 4 * usd, "$6.00"},
+		{"unused", 0, "10,000 credits"},
+		{"partly spent", 4 * usd, "6,000 credits"},
 		{"fully spent", 10 * usd, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -59,7 +59,7 @@ func TestCreditExpiryNotificationReadsCommittedRemainder(t *testing.T) {
 					t.Fatalf("usable grant: state %+v, got %d sends", st, len(msgs))
 				}
 				for _, msg := range msgs {
-					if !strings.Contains(msg.Text, tc.want+" of credit expires") || strings.HasPrefix(msg.To, "viewer-") {
+					if !strings.Contains(msg.Text, "Expiring balance: "+tc.want) || strings.HasPrefix(msg.To, "viewer-") {
 						t.Fatalf("unexpected expiry email to %q: %s", msg.To, msg.Text)
 					}
 				}
@@ -171,8 +171,8 @@ func TestCreditExpiryNotificationKeepsAttemptedAmount(t *testing.T) {
 			}
 			provider.mu.Lock()
 			defer provider.mu.Unlock()
-			if !strings.Contains(string(provider.accepted[firstKey].payload), "$10.00 of credit expires") ||
-				!strings.Contains(string(provider.accepted[secondKey].payload), "$6.00 of credit expires") {
+			if !strings.Contains(string(provider.accepted[firstKey].payload), "10,000 credits") ||
+				!strings.Contains(string(provider.accepted[secondKey].payload), "6,000 credits") {
 				t.Fatal("accepted amounts did not match the balance at the first attempt for each key")
 			}
 		})
@@ -240,8 +240,8 @@ func TestCreditExpiryNotificationSavesAmountAtFirstEligibleSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, msg := range msgs {
-		want := map[string]string{firstUser.PrimaryEmail: "$10.00", secondUser.PrimaryEmail: "$6.00"}[msg.To]
-		if want == "" || !strings.Contains(msg.Text, want+" of credit expires") {
+		want := map[string]string{firstUser.PrimaryEmail: "10,000 credits", secondUser.PrimaryEmail: "6,000 credits"}[msg.To]
+		if want == "" || !strings.Contains(msg.Text, "Expiring balance: "+want) {
 			t.Fatalf("email to %q should show %q: %s", msg.To, want, msg.Text)
 		}
 	}
@@ -271,7 +271,7 @@ func TestCreditExpiryNotificationLegacyAmount(t *testing.T) {
 				t.Fatalf("usable legacy grant: state %+v, got %d sends", st, len(msgs))
 			}
 			for _, msg := range msgs {
-				if !strings.Contains(msg.Text, "$10.00 of credit expires") {
+				if !strings.Contains(msg.Text, "10,000 credits") {
 					t.Fatalf("legacy email changed its queued amount: %s", msg.Text)
 				}
 			}

@@ -5,6 +5,22 @@ import { expect } from "e2e";
 const sidebar = ".rp-doc-layout__sidebar";
 
 describe("guide sections", () => {
+  for (const [prefix, conversion, rate] of [
+    ["", "1 USD buys 1,000 credits", "90 credits per GiB"],
+    ["/ko", "1 USD당 1,000크레딧", "GiB당 90크레딧"],
+  ] as const) {
+    test(`shows prepaid credit rates on ${prefix || "/"}`, async ({
+      app,
+      screen,
+    }) => {
+      await app.open(`${prefix}/guide/accounts-billing/prices`);
+      await expect(
+        screen.getByText(conversion, { exact: false }),
+      ).toBeVisible();
+      await expect(screen.getByText(rate, { exact: true })).toBeVisible();
+    });
+  }
+
   for (const { prefix, overview, prices } of [
     { prefix: "", overview: "Overview", prices: "Prices and usage" },
     { prefix: "/ko", overview: "개요", prices: "요금 및 사용량" },

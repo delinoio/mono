@@ -252,7 +252,7 @@ for (const entry of lists) {
       expect(entry.readRowIdentities()).toEqual(firstPageRows);
       const usageTotal = () => screen.getByLabelText("Usage total").textContent;
       if (isUsageSummary) {
-        expect(usageTotal()).toBe("$201.00");
+        expect(usageTotal()).toBe("201,000 credits");
         accountOf(api).usage.at(-1)!.amountUsdMicros = 3_000_000n;
       }
 
@@ -261,7 +261,7 @@ for (const entry of lists) {
         '[role="alert"]',
       ) as HTMLElement;
       expect(entry.readRowIdentities()).toEqual(firstPageRows);
-      if (isUsageSummary) expect(usageTotal()).toBe("$201.00");
+      if (isUsageSummary) expect(usageTotal()).toBe("201,000 credits");
       const requestsBeforeRetry = pageTokens(api, entry.method);
       expect(requestsBeforeRetry).toEqual(["", expect.stringMatching(/./)]);
       const failedToken = requestsBeforeRetry[1];
@@ -273,8 +273,8 @@ for (const entry of lists) {
         expect(rowCount(entry.list)).toBe(expectedRows.length),
       );
       if (isUsageSummary) {
-        expect(usageTotal()).toBe("$203.00");
-        expect(usageRows().at(-1)?.cells[4]?.textContent).toBe("$3.00");
+        expect(usageTotal()).toBe("203,000 credits");
+        expect(usageRows().at(-1)?.cells[4]?.textContent).toBe("3,000 credits");
       }
       // The retry sent the failed cursor, not a refetch of the first page.
       expect(pageTokens(api, entry.method)).toEqual([

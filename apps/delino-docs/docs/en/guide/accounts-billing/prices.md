@@ -4,12 +4,14 @@ OwnSand charges for four types of usage. This page lists the prices, explains ho
 
 ## Prices {#prices}
 
-| Usage             | Price                    | What counts                                                                      |
-| ----------------- | ------------------------ | -------------------------------------------------------------------------------- |
-| Relay egress      | $0.09 per GiB            | Data that the Delino relay sends to your computer or to a device                 |
-| Snapshot storage  | $0.03 per GiB each month | Exported snapshots, for as long as they are stored                               |
-| Class A API calls | $4.50 per million calls  | Calls that start a command, read or write a file, or create or change a resource |
-| Class B API calls | $0.36 per million calls  | Calls that only get or list resources, such as devices and sandboxes             |
+Usage draws from your prepaid balance. 1 USD buys 1,000 credits before tax.
+
+| Usage             | Price                           | What counts                                                                      |
+| ----------------- | ------------------------------- | -------------------------------------------------------------------------------- |
+| Relay egress      | 90 credits per GiB              | Data that the Delino relay sends to your computer or to a device                 |
+| Snapshot storage  | 30 credits per GiB each month   | Exported snapshots, for as long as they are stored                               |
+| Class A API calls | 4,500 credits per million calls | Calls that start a command, read or write a file, or create or change a resource |
+| Class B API calls | 360 credits per million calls   | Calls that only get or list resources, such as devices and sandboxes             |
 
 One GiB is 1,073,741,824 bytes. One month of storage is 730 hours. Prices do not include tax.
 
@@ -22,7 +24,7 @@ These items are free of charge:
 
 There is no free tier or trial. SandRun does not charge you in this version, but its OwnSand API calls count as usage of the linked OwnSand organization. Delino does not charge for a Delino Gateway that you host.
 
-The billing account also needs the [subscription](/guide/accounts-billing/credit), which costs $10 per month and adds up to $10 of credit with each payment.
+The billing account also needs the [subscription](/guide/accounts-billing/credit), which costs $10 per month and adds up to 10,000 credits with each payment.
 
 ## How usage is counted
 
@@ -61,36 +63,36 @@ The OwnSand console, the command-line tool, the SDKs and SandRun all make OwnSan
 
 ### Rounding
 
-OwnSand counts bytes and calls exactly in 5-minute periods. For each period, it calculates the cost of each type of usage and rounds it up once to a whole $0.000001. Over a month, this rounding adds less than $0.01 for each type of usage in an organization.
+OwnSand counts bytes and calls exactly in 5-minute periods. For each period, it calculates the cost of each type of usage and rounds it up once to the next multiple of 0.001 credit. Over a month, this rounding adds less than 10 credits for each type of usage in an organization.
 
 ## Examples
 
 ### A small team with one exported snapshot
 
-In a 30-day month, an organization uses the relay for 25 GiB, stores a 100 GiB snapshot for the full month, and makes 200,000 Class A calls and 1,000,000 Class B calls.
+The example costs are rounded to whole credits. In a 30-day month, an organization uses the relay for 25 GiB, stores a 100 GiB snapshot for the full month, and makes 200,000 Class A calls and 1,000,000 Class B calls.
 
-| Usage             | Calculation               | Cost      |
-| ----------------- | ------------------------- | --------- |
-| Relay egress      | 25 × $0.09                | $2.25     |
-| Snapshot storage  | 100 × (720 ÷ 730) × $0.03 | $2.96     |
-| Class A API calls | 0.2 × $4.50               | $0.90     |
-| Class B API calls | 1 × $0.36                 | $0.36     |
-| **Total**         |                           | **$6.47** |
+| Usage             | Calculation (credits)  | Cost (credits) |
+| ----------------- | ---------------------- | -------------- |
+| Relay egress      | 25 × 90                | 2,250          |
+| Snapshot storage  | 100 × (720 ÷ 730) × 30 | 2,959          |
+| Class A API calls | 0.2 × 4,500            | 900            |
+| Class B API calls | 1 × 360                | 360            |
+| **Total**         |                        | **6,469**      |
 
-The $10 of credit from the subscription payment covers this usage.
+The 10,000 credits from the subscription payment cover this usage.
 
 ### A large file through the relay
 
 You write a 10 GiB file to a sandbox, and no direct connection is possible.
 
-- Relay egress: 10 × $0.09 = $0.90
-- Class A calls: about 10,241 calls, which cost about $0.05
+- Relay egress: 10 × 90 = 900 credits
+- Class A calls: about 10,241 calls, which cost about 46 credits
 
-If a direct connection is possible, the cost is less than $0.00001, because only the calls that open the connection count.
+If a direct connection is possible, the cost is less than 0.01 credit, because only the calls that open the connection count.
 
 ### A snapshot that you keep for 10 days
 
-You export a 100 GiB snapshot and delete it after 10 days: 100 × (240 ÷ 730) × $0.03 = $0.99.
+You export a 100 GiB snapshot and delete it after 10 days: 100 × (240 ÷ 730) × 30 ≈ 986 credits.
 
 ## Check the monthly usage {#monthly-usage}
 
@@ -108,7 +110,7 @@ Owners and admins of an OwnSand organization can also see its usage for the curr
 - In the [OwnSand console](https://ownsand.delino.io), open **Settings**, then **Billing & Usage**. This page shows GiB and GiB-months.
 - The command `delino ownsand billing status` shows whether the organization is allowed, blocked or suspended. With an API key, it does not show the balance or the usage.
 
-Usage from about the last 10 minutes is not included yet. Amounts show 2 decimal places, and usage costs below $0.01 show up to 6. The balance itself always uses the exact amount.
+Usage from about the last 10 minutes is not included yet. Balances and costs show the exact number of credits with up to three decimal places.
 
 The same types of usage have different names in the tools:
 

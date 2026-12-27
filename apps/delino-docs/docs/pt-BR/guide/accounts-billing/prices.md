@@ -1,15 +1,15 @@
 # Preços e uso
 
-O OwnSand cobra por quatro tipos de uso. Esta página lista os preços, explica como o uso é contabilizado, traz exemplos e mostra onde consultar o uso mensal.
+O OwnSand cobra por quatro tipos de uso. Esta página lista os preços, explica como o uso é contabilizado, traz exemplos e mostra onde consultar o uso mensal. 1 USD antes dos impostos equivale a 1.000 créditos.
 
 ## Preços {#prices}
 
-| Uso                         | Preço                           | O que é contabilizado                                                                     |
-| --------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------- |
-| Tráfego de saída do relay   | US$ 0,09 por GiB                | Dados que o relay da Delino envia ao seu computador ou a um dispositivo                   |
-| Armazenamento de snapshots  | US$ 0,03 por GiB por mês        | Snapshots exportados, pelo tempo em que ficam armazenados                                 |
-| Chamadas de API de classe A | US$ 4,50 por milhão de chamadas | Chamadas que iniciam um comando, leem ou gravam um arquivo ou criam ou alteram um recurso |
-| Chamadas de API de classe B | US$ 0,36 por milhão de chamadas | Chamadas que apenas consultam ou listam recursos, como dispositivos e sandboxes           |
+| Uso                         | Preço                                 | O que é contabilizado                                                                     |
+| --------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Tráfego de saída do relay   | 90 créditos por GiB                   | Dados que o relay da Delino envia ao seu computador ou a um dispositivo                   |
+| Armazenamento de snapshots  | 30 créditos por GiB por mês           | Snapshots exportados, pelo tempo em que ficam armazenados                                 |
+| Chamadas de API de classe A | 4.500 créditos por milhão de chamadas | Chamadas que iniciam um comando, leem ou gravam um arquivo ou criam ou alteram um recurso |
+| Chamadas de API de classe B | 360 créditos por milhão de chamadas   | Chamadas que apenas consultam ou listam recursos, como dispositivos e sandboxes           |
 
 Um GiB equivale a 1.073.741.824 bytes. Um mês de armazenamento equivale a 730 horas. Os preços não incluem impostos.
 
@@ -22,7 +22,7 @@ Não há cobrança pelos seguintes itens:
 
 Não há plano gratuito nem período de avaliação. O SandRun não cobra nada nesta versão, mas as chamadas que ele faz à API do OwnSand são contabilizadas como uso da organização do OwnSand vinculada. A Delino não cobra pelo Delino Gateway que você hospeda.
 
-A conta de faturamento também precisa da [assinatura de US$ 10 por mês](/pt-BR/guide/accounts-billing/credit), que adiciona até US$ 10 em créditos a cada pagamento.
+A conta de faturamento também precisa da [assinatura de US$ 10 por mês](/pt-BR/guide/accounts-billing/credit), que adiciona até 10.000 créditos a cada pagamento.
 
 ## Como o uso é contabilizado
 
@@ -61,36 +61,36 @@ O console do OwnSand, a ferramenta de linha de comando, os SDKs e o SandRun faze
 
 ### Arredondamento
 
-O OwnSand contabiliza os bytes e as chamadas com exatidão em períodos de 5 minutos. Para cada período, calcula o custo de cada tipo de uso e o arredonda para cima uma única vez, para o próximo múltiplo de US$ 0,000001. Em um mês, esse arredondamento acrescenta menos de US$ 0,01 por tipo de uso de cada organização.
+O OwnSand contabiliza os bytes e as chamadas com exatidão em períodos de 5 minutos. Para cada período, calcula o custo de cada tipo de uso e o arredonda para cima uma única vez, para o próximo múltiplo de 0,001 créditos. Em um mês, esse arredondamento acrescenta menos de 10 créditos por tipo de uso de cada organização.
 
 ## Exemplos
 
 ### Uma equipe pequena com um snapshot exportado
 
-Em um mês de 30 dias, uma organização transfere 25 GiB pelo relay, armazena um snapshot de 100 GiB durante todo o mês e faz 200.000 chamadas de classe A e 1.000.000 de chamadas de classe B.
+Os custos do exemplo são arredondados para o crédito mais próximo. Em um mês de 30 dias, uma organização transfere 25 GiB pelo relay, armazena um snapshot de 100 GiB durante todo o mês e faz 200.000 chamadas de classe A e 1.000.000 de chamadas de classe B.
 
-| Uso                         | Cálculo                      | Custo        |
-| --------------------------- | ---------------------------- | ------------ |
-| Tráfego de saída do relay   | 25 × US$ 0,09                | US$ 2,25     |
-| Armazenamento de snapshots  | 100 × (720 ÷ 730) × US$ 0,03 | US$ 2,96     |
-| Chamadas de API de classe A | 0,2 × US$ 4,50               | US$ 0,90     |
-| Chamadas de API de classe B | 1 × US$ 0,36                 | US$ 0,36     |
-| **Total**                   |                              | **US$ 6,47** |
+| Uso                         | Cálculo                         | Custo              |
+| --------------------------- | ------------------------------- | ------------------ |
+| Tráfego de saída do relay   | 25 × 90 créditos                | 2.250 créditos     |
+| Armazenamento de snapshots  | 100 × (720 ÷ 730) × 30 créditos | 2.959 créditos     |
+| Chamadas de API de classe A | 0,2 × 4.500 créditos            | 900 créditos       |
+| Chamadas de API de classe B | 1 × 360 créditos                | 360 créditos       |
+| **Total**                   |                                 | **6.469 créditos** |
 
-Os US$ 10 em créditos do pagamento da assinatura cobrem esse uso.
+Os 10.000 créditos do pagamento da assinatura cobrem esse uso.
 
 ### Um arquivo grande transferido pelo relay
 
 Você grava um arquivo de 10 GiB em um sandbox e não é possível estabelecer uma conexão direta.
 
-- Tráfego de saída do relay: 10 × US$ 0,09 = US$ 0,90
-- Chamadas de classe A: cerca de 10.241 chamadas, que custam aproximadamente US$ 0,05
+- Tráfego de saída do relay: 10 × 90 créditos = 900 créditos
+- Chamadas de classe A: cerca de 10.241 chamadas, que custam aproximadamente 46 créditos
 
-Se for possível estabelecer uma conexão direta, o custo será inferior a US$ 0,00001, pois apenas as chamadas para abrir a conexão serão contabilizadas.
+Se for possível estabelecer uma conexão direta, o custo será inferior a 0,01 créditos, pois apenas as chamadas para abrir a conexão serão contabilizadas.
 
 ### Um snapshot mantido por 10 dias
 
-Você exporta um snapshot de 100 GiB e o exclui após 10 dias: 100 × (240 ÷ 730) × US$ 0,03 = US$ 0,99.
+Você exporta um snapshot de 100 GiB e o exclui após 10 dias: 100 × (240 ÷ 730) × 30 créditos ≈ 986 créditos.
 
 ## Consultar o uso de um mês {#monthly-usage}
 
@@ -108,7 +108,7 @@ Os proprietários e administradores de uma organização do OwnSand também pode
 - No [console do OwnSand](https://ownsand.delino.io), abra **Configurações** e, em seguida, **Faturamento e uso**. Essa página mostra os valores em GiB e GiB-mês.
 - O comando `delino ownsand billing status` mostra se a organização está autorizada, bloqueada ou suspensa. Quando executado com uma chave de API, ele não mostra o saldo nem o uso.
 
-O uso dos últimos 10 minutos, aproximadamente, ainda não está incluído. Os valores são exibidos com 2 casas decimais, e os custos de uso inferiores a US$ 0,01, com até 6. O saldo em si sempre considera o valor exato.
+O uso dos últimos 10 minutos, aproximadamente, ainda não está incluído. O saldo e os custos são exibidos em créditos exatos com até três casas decimais.
 
 Os mesmos tipos de uso têm nomes diferentes nas ferramentas:
 

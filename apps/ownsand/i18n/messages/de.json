@@ -593,5 +593,7 @@
   "devices.kpi.memory": "Verwendeter Arbeitsspeicher",
   "browser.open": "Im Browser öffnen",
   "browser.continue": "Hier fortfahren",
-  "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“."
+  "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“.",
+  "billing.credits.one": "{count} Credit",
+  "billing.credits.other": "{count} Credits"
 }

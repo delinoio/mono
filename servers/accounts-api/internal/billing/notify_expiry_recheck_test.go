@@ -338,7 +338,7 @@ func TestCreditExpiryNoticeResumesAfterReversalRestoresCredit(t *testing.T) {
 		t.Fatalf("after delivery: state %+v, %d sends; want a sent notice for the owner and the admin", st, len(msgs))
 	}
 	for _, msg := range msgs {
-		if !strings.Contains(msg.Text, "$4.00 of credit expires") || strings.HasPrefix(msg.To, "viewer-") {
+		if !strings.Contains(msg.Text, "4,000 credits") || strings.HasPrefix(msg.To, "viewer-") {
 			t.Fatalf("unexpected expiry email to %q: %s", msg.To, msg.Text)
 		}
 		wantKey := creditExpiryNotificationPrefix + grant + "/"

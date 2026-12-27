@@ -59,7 +59,7 @@ async function renderSettings(api: FakeApi) {
   await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
   await click(await screen.findByRole("link", { name: "Settings" }));
   const amount = (await screen.findByRole("textbox", {
-    name: "Top-up amount (USD)",
+    name: "Top-up amount (credits)",
   })) as HTMLInputElement;
   const save = within(amount.closest("form")!).getByRole("button", {
     name: "Save",
@@ -70,7 +70,7 @@ async function renderSettings(api: FakeApi) {
 function amountValue(): string {
   return (
     screen.getByRole("textbox", {
-      name: "Top-up amount (USD)",
+      name: "Top-up amount (credits)",
     }) as HTMLInputElement
   ).value;
 }
@@ -102,9 +102,9 @@ describe("automatic top-up save", () => {
   test("a successful save replaces an equivalent amount text with the saved value", async () => {
     const api = savedApi();
     const { amount, save } = await renderSettings(api);
-    expect(amountValue()).toBe("50.00");
-    await type(amount, "50");
-    expect(amountValue()).toBe("50");
+    expect(amountValue()).toBe("50000");
+    await type(amount, "50,000");
+    expect(amountValue()).toBe("50,000");
     await click(save);
     await settle(60);
     expect(updates(api)).toEqual([
@@ -115,7 +115,7 @@ describe("automatic top-up save", () => {
     expect(successToasts.mock.calls.map((call) => String(call[0]))).toEqual([
       "Automatic top-up settings saved.",
     ]);
-    expect(amountValue()).toBe("50.00");
+    expect(amountValue()).toBe("50000");
   });
 
   test("keeps edits made during the save and its confirming read", async () => {
@@ -123,10 +123,10 @@ describe("automatic top-up save", () => {
     const { amount, save } = await renderSettings(api);
     const toggle = screen.getByRole("switch", { name: "Automatic top-up" });
     const threshold = screen.getByRole("textbox", {
-      name: "Threshold (USD)",
+      name: "Threshold (credits)",
     }) as HTMLInputElement;
     const cap = screen.getByRole("textbox", {
-      name: "Monthly cap (USD)",
+      name: "Monthly cap (credits)",
     }) as HTMLInputElement;
     const mutation = deferrals.deferNextCall(api, "UpdateAutoTopUpSettings");
     const confirmation = deferrals.deferNextCall(api, "GetAutoTopUpSettings");
@@ -134,7 +134,7 @@ describe("automatic top-up save", () => {
       (call) => call.method === "GetAutoTopUpSettings",
     ).length;
 
-    await type(amount, "60");
+    await type(amount, "60,000");
     await click(save);
     expect(updates(api)).toEqual([
       expect.objectContaining({
@@ -147,9 +147,9 @@ describe("automatic top-up save", () => {
       }),
     ]);
     expect(save.disabled).toBe(true);
-    await type(threshold, "15");
-    await type(amount, "75");
-    await type(cap, "250");
+    await type(threshold, "15,000");
+    await type(amount, "75,000");
+    await type(cap, "250,000");
     await click(toggle);
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     await click(toggle);
@@ -162,13 +162,13 @@ describe("automatic top-up save", () => {
       ).toHaveLength(readsBeforeSave + 1),
     );
     expect([threshold.value, amount.value, cap.value]).toEqual([
-      "15",
-      "75",
-      "250",
+      "15,000",
+      "75,000",
+      "250,000",
     ]);
     expect(save.disabled).toBe(true);
     expect(successToasts).not.toHaveBeenCalled();
-    await type(amount, "80");
+    await type(amount, "80,000");
     // Leave the switch different from the saved value that the read confirms.
     await click(toggle);
     expect(toggle.getAttribute("aria-checked")).toBe("false");
@@ -177,9 +177,9 @@ describe("automatic top-up save", () => {
     await waitFor(() => expect(save.disabled).toBe(false));
     expect(amount.isConnected).toBe(true);
     expect([threshold.value, amount.value, cap.value]).toEqual([
-      "15",
-      "80",
-      "250",
+      "15,000",
+      "80,000",
+      "250,000",
     ]);
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(updates(api)).toHaveLength(1);
@@ -195,7 +195,7 @@ describe("automatic top-up save", () => {
         }),
       }),
     );
-    await waitFor(() => expect(amountValue()).toBe("80.00"));
+    await waitFor(() => expect(amountValue()).toBe("80000"));
   });
 
   test("an equivalent save preserves a newer switch edit and draft text", async () => {
@@ -203,7 +203,7 @@ describe("automatic top-up save", () => {
     const { amount, save } = await renderSettings(api);
     const toggle = screen.getByRole("switch", { name: "Automatic top-up" });
     const mutation = deferrals.deferNextCall(api, "UpdateAutoTopUpSettings");
-    await type(amount, "50");
+    await type(amount, "50,000");
     await click(save);
     await click(toggle);
     expect(toggle.getAttribute("aria-checked")).toBe("false");
@@ -211,7 +211,7 @@ describe("automatic top-up save", () => {
     await act(async () => mutation.release());
     await waitFor(() => expect(save.disabled).toBe(false));
     expect(toggle.getAttribute("aria-checked")).toBe("false");
-    expect(amountValue()).toBe("50");
+    expect(amountValue()).toBe("50,000");
     await click(save);
     expect(updates(api)).toHaveLength(2);
     expect(updates(api)[1]).toEqual(
@@ -225,9 +225,9 @@ describe("automatic top-up save", () => {
     const api = savedApi();
     const { amount, save } = await renderSettings(api);
     const mutation = deferrals.deferNextCall(api, "UpdateAutoTopUpSettings");
-    await type(amount, "60");
+    await type(amount, "60,000");
     await click(save);
-    await type(amount, "75");
+    await type(amount, "75,000");
     await act(async () =>
       mutation.fail(new ConnectError("down", Code.Unavailable)),
     );
@@ -239,7 +239,7 @@ describe("automatic top-up save", () => {
     expect(
       await screen.findByText(/Delino Accounts is not available/),
     ).toBeTruthy();
-    expect(amountValue()).toBe("75");
+    expect(amountValue()).toBe("75,000");
     expect(successToasts).not.toHaveBeenCalled();
     await click(save);
     expect(updates(api)).toHaveLength(2);

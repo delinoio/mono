@@ -7,8 +7,8 @@ import en from "../i18n/messages/en.json";
 // same text, so a hint is matched together with that guidance.
 const syntax = (example: string) =>
   en["amount.inputSyntax"].replace("{example}", example);
-const exampleAmount = "$1,000.00";
-const capExample = "$10,000.00";
+const exampleAmount = "25,000";
+const capExample = "10,000,000";
 
 describe("automatic top-up settings", () => {
   test("shows the limits that apply to the current switch state", async ({
@@ -19,22 +19,22 @@ describe("automatic top-up settings", () => {
     await app.open("/auto-top-up.html");
     await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
-    const amount = form.getByRole("textbox", "Top-up amount (USD)");
-    const threshold = form.getByRole("textbox", "Threshold (USD)");
-    const cap = form.getByRole("textbox", "Monthly cap (USD)");
+    const amount = form.getByRole("textbox", "Top-up amount (credits)");
+    const threshold = form.getByRole("textbox", "Threshold (credits)");
+    const cap = form.getByRole("textbox", "Monthly cap (credits)");
     const toggle = form.getByRole("switch", "Automatic top-up");
     const save = form.getByRole("button", "Save");
     const saves = () => browser.evaluate(() => window.autoTopUpFixture.saves());
     const disabledGuidance = form.getByText(
-      "Enter amounts of $0.00 or more in whole cents. Blank fields save as $0.00. Saved values are available when you turn automatic top-up on.",
+      "Enter 0 credits or more in multiples of 10. Blank fields save as 0 credits. Saved values are available when you turn automatic top-up on.",
     );
     const enabledGuidance = [
-      form.getByText(`At least $10.00. ${syntax(exampleAmount)}`, {
+      form.getByText(`At least 10,000 credits. ${syntax(exampleAmount)}`, {
         exact: true,
       }),
       form.getByText(
-        `$25.00 to $10,000.00. Tax is added on top. ${syntax(exampleAmount)}`,
-        { exact: true },
+        `25,000 credits to 10,000,000 credits. 1,000 credits cost 1 USD before tax. ${syntax(exampleAmount)}`,
+        { exact: false },
       ),
       form.getByText(
         `Required. At least the top-up amount. ${syntax(capExample)}`,
@@ -45,24 +45,27 @@ describe("automatic top-up settings", () => {
     await toggle.click();
     await expect(disabledGuidance).toBeVisible();
     await expect(
-      form.getByText(`Tax is added on top. ${syntax(exampleAmount)}`, {
-        exact: true,
-      }),
+      form.getByText(
+        `1,000 credits cost 1 USD before tax. ${syntax(exampleAmount)}`,
+        {
+          exact: false,
+        },
+      ),
     ).toBeVisible();
     for (const guidance of enabledGuidance) {
       await expect(guidance).toBeHidden();
     }
 
     await threshold.fill("");
-    await amount.fill("5");
+    await amount.fill("5,000");
     await cap.fill("");
     await save.click();
-    await expect(amount).toHaveValue("5.00");
+    await expect(amount).toHaveValue("5000");
     await expect(save).toBeEnabled();
 
-    await amount.fill("15000");
+    await amount.fill("15,000,000");
     await save.click();
-    await expect(amount).toHaveValue("15000.00");
+    await expect(amount).toHaveValue("15000000");
     await expect(save).toBeEnabled();
     expect(await saves()).toEqual([
       { enabled: false, threshold: "0", amount: "5000000", cap: "0" },
@@ -75,25 +78,25 @@ describe("automatic top-up settings", () => {
       await expect(guidance).toBeVisible();
     }
     await save.click();
-    await expect(form.getByText("Enter at most $10,000.00.")).toBeVisible();
+    await expect(form.getByText("Enter at most 10,000,000.")).toBeVisible();
     expect(await saves()).toHaveLength(2);
 
-    await threshold.fill("10");
-    await amount.fill("25");
+    await threshold.fill("10,000");
+    await amount.fill("25,000");
     await save.click();
     await expect(form.getByText("Enter an amount.")).toBeVisible();
     expect(await saves()).toHaveLength(2);
 
-    await cap.fill("24.99");
+    await cap.fill("24990");
     await save.click();
     await expect(
-      form.getByText("Enter at least the top-up amount ($25.00)."),
+      form.getByText("Enter at least the top-up amount (25,000)."),
     ).toBeVisible();
     expect(await saves()).toHaveLength(2);
 
-    await cap.fill("25");
+    await cap.fill("25,000");
     await save.click();
-    await expect(amount).toHaveValue("25.00");
+    await expect(amount).toHaveValue("25000");
     expect(await saves()).toHaveLength(3);
     expect((await saves())[2]).toEqual({
       enabled: true,
@@ -111,20 +114,20 @@ describe("automatic top-up settings", () => {
     await app.open("/auto-top-up.html");
     await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
-    const amount = form.getByRole("textbox", "Top-up amount (USD)");
+    const amount = form.getByRole("textbox", "Top-up amount (credits)");
     const save = form.getByRole("button", "Save");
 
-    await amount.fill("60");
+    await amount.fill("60,000");
     await browser.evaluate(() => window.autoTopUpFixture.holdSaveResponse());
     await save.click();
     await expect
       .poll(() => browser.evaluate(() => window.autoTopUpFixture.savedAmount()))
       .toBe("60000000");
-    await amount.fill("75");
+    await amount.fill("75,000");
 
     await browser.evaluate(() => window.autoTopUpFixture.refreshCounters());
-    await expect(form.getByText("$30.00")).toBeVisible();
-    await expect(amount).toHaveValue("75");
+    await expect(form.getByText("30,000 credits")).toBeVisible();
+    await expect(amount).toHaveValue("75,000");
     await expect(save).toBeDisabled();
 
     const readsBeforeResponse = await browser.evaluate(() =>
@@ -134,14 +137,14 @@ describe("automatic top-up settings", () => {
     await expect
       .poll(() => browser.evaluate(() => window.autoTopUpFixture.readCount()))
       .toBe(readsBeforeResponse + 1);
-    await expect(amount).toHaveValue("75");
+    await expect(amount).toHaveValue("75,000");
     await expect(save).toBeDisabled();
     await browser.evaluate(() => window.autoTopUpFixture.releaseConfirmation());
     await expect(save).toBeEnabled();
-    await expect(amount).toHaveValue("75");
+    await expect(amount).toHaveValue("75,000");
 
     await save.click();
-    await expect(amount).toHaveValue("75.00");
+    await expect(amount).toHaveValue("75000");
     const saves = await browser.evaluate(() => window.autoTopUpFixture.saves());
     expect(saves.map((request) => request?.amount)).toEqual([
       "60000000",
@@ -154,13 +157,13 @@ describe("automatic top-up settings", () => {
       title:
         "shows the confirmed save after an independent read resets the draft",
       laterEdit: null,
-      finalAmount: "60.00",
+      finalAmount: "60000",
       screenshot: "automatic-top-up-confirmed-after-reset",
     },
     {
       title: "keeps an edit made after an independent read resets the draft",
-      laterEdit: "75",
-      finalAmount: "75",
+      laterEdit: "75,000",
+      finalAmount: "75,000",
       screenshot: "automatic-top-up-edit-after-reset",
     },
   ]) {
@@ -169,10 +172,10 @@ describe("automatic top-up settings", () => {
       await app.open("/auto-top-up.html");
       await screen.getByRole("link", "Settings").click();
       const form = screen.getByRole("form", "Automatic top-up");
-      const amount = form.getByRole("textbox", "Top-up amount (USD)");
+      const amount = form.getByRole("textbox", "Top-up amount (credits)");
       const save = form.getByRole("button", "Save");
 
-      await amount.fill("60");
+      await amount.fill("60,000");
       await browser.evaluate(() => window.autoTopUpFixture.holdSave());
       await save.click();
       await expect(save).toBeDisabled();
@@ -180,7 +183,7 @@ describe("automatic top-up settings", () => {
       await browser.evaluate(() =>
         window.autoTopUpFixture.refreshAmount(70_000_000),
       );
-      await expect(amount).toHaveValue("70.00");
+      await expect(amount).toHaveValue("70000");
       if (scenario.laterEdit !== null) await amount.fill(scenario.laterEdit);
 
       const readsBeforeConfirmation = await browser.evaluate(() =>
@@ -221,21 +224,21 @@ describe("automatic top-up settings", () => {
     await app.open("/auto-top-up.html");
     await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
-    const amount = form.getByRole("textbox", "Top-up amount (USD)");
+    const amount = form.getByRole("textbox", "Top-up amount (credits)");
     const save = form.getByRole("button", "Save");
 
-    await amount.fill("60");
+    await amount.fill("60,000");
     await browser.evaluate(() => window.autoTopUpFixture.holdSaveResponse());
     await save.click();
     await expect
       .poll(() => browser.evaluate(() => window.autoTopUpFixture.savedAmount()))
       .toBe("60000000");
-    await amount.fill("75");
+    await amount.fill("75,000");
 
     await browser.evaluate(() =>
       window.autoTopUpFixture.refreshAmount(70_000_000),
     );
-    await expect(amount).toHaveValue("70.00");
+    await expect(amount).toHaveValue("70000");
     const readsBeforeResponse = await browser.evaluate(() =>
       window.autoTopUpFixture.holdConfirmation(),
     );
@@ -247,7 +250,7 @@ describe("automatic top-up settings", () => {
 
     await browser.evaluate(() => window.autoTopUpFixture.releaseConfirmation());
     await expect(save).toBeEnabled();
-    await expect(amount).toHaveValue("70.00");
+    await expect(amount).toHaveValue("70000");
     const saves = await browser.evaluate(() => window.autoTopUpFixture.saves());
     expect(saves.map((request) => request?.amount)).toEqual(["60000000"]);
     await app.screenshot("automatic-top-up-later-saved-amount");
@@ -261,20 +264,20 @@ describe("automatic top-up settings", () => {
     await app.open("/auto-top-up.html");
     await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Automatic top-up");
-    const amount = form.getByRole("textbox", "Top-up amount (USD)");
+    const amount = form.getByRole("textbox", "Top-up amount (credits)");
     const save = form.getByRole("button", "Save");
 
-    await amount.fill("60");
+    await amount.fill("60,000");
     await browser.evaluate(() => window.autoTopUpFixture.holdSave());
     await save.click();
-    await amount.fill("75");
+    await amount.fill("75,000");
     await browser.evaluate(() => window.autoTopUpFixture.rejectSave());
     await expect(save).toBeEnabled();
-    await expect(amount).toHaveValue("75");
+    await expect(amount).toHaveValue("75,000");
 
     await browser.evaluate(() =>
       window.autoTopUpFixture.refreshAmount(60_000_000),
     );
-    await expect(amount).toHaveValue("60.00");
+    await expect(amount).toHaveValue("60000");
   });
 });

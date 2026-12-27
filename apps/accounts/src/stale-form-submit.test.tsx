@@ -80,10 +80,10 @@ const FORMS: FormUnderTest[] = [
     name: "top-up",
     method: "CreateTopUp",
     refreshMethod: "GetBalance",
-    firstDraft: "30.00",
-    secondDraft: "40.00",
-    invalidDraft: "24.99",
-    invalidMessage: "Enter at least $25.00.",
+    firstDraft: "30,000",
+    secondDraft: "40,000",
+    invalidDraft: "24990",
+    invalidMessage: "Enter at least 25,000.",
     async render(api) {
       renderApp(`/billing/${ACCOUNT_ID}`, { api });
       await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
@@ -91,7 +91,9 @@ const FORMS: FormUnderTest[] = [
     },
     openButton: () => screen.getByRole("button", { name: "Top up" }),
     field: () =>
-      screen.getByRole("textbox", { name: "Amount (USD)" }) as HTMLInputElement,
+      screen.getByRole("textbox", {
+        name: "Amount (credits)",
+      }) as HTMLInputElement,
     submitButton: () =>
       within(screen.getByRole("dialog")).getByRole("button", {
         name: /^(Top up|Retry top-up)$/,
@@ -100,13 +102,14 @@ const FORMS: FormUnderTest[] = [
       await click(screen.getByRole("button", { name: "Make another top-up" }));
     },
     expectSubmittedDraft(draft) {
-      expect(screen.getByText(`Submitted top-up: $${draft}.`)).toBeTruthy();
       expect(
-        screen.queryByRole("textbox", { name: "Amount (USD)" }),
+        screen.getByText(`Submitted top-up: ${draft} credits.`),
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole("textbox", { name: "Amount (credits)" }),
       ).toBeNull();
     },
-    toast: (draft) =>
-      new RegExp(`Polar accepted the \\$${draft.replace(".", "\\.")} top-up`),
+    toast: (draft) => new RegExp(`Polar accepted the ${draft} credits top-up`),
     async expectCurrentSuccess(draft) {
       expect(shownToasts()).toEqual([expect.stringMatching(this.toast(draft))]);
     },

@@ -32,7 +32,7 @@ import {
   LedgerEntryKind,
 } from "@delino/accounts-protos/v1/credit_pb";
 import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
-import { formatUsageCost, formatUsd } from "../../money.ts";
+import { formatCredits } from "../../money.ts";
 import {
   getNextUnusedPageParam,
   isListExhausted,
@@ -153,7 +153,7 @@ function UsageSummary() {
             {rich("usage.total", {
               amount: (
                 <strong aria-label={t("usage.totalLabel")}>
-                  {formatUsageCost(total ?? 0n, lang)}
+                  {formatCredits(total ?? 0n, i18n)}
                 </strong>
               ),
             })}
@@ -215,7 +215,7 @@ function UsageSummary() {
                           {formatQuantity(row.quantity, row.meter, i18n)}
                         </td>
                         <td className="numeric">
-                          {formatUsageCost(row.amountUsdMicros, lang)}
+                          {formatCredits(row.amountUsdMicros, i18n)}
                         </td>
                       </tr>
                     );
@@ -265,11 +265,8 @@ function ledgerDetails(entry: LedgerEntry, text: Text): string {
     .join(" · ");
 }
 
-function ledgerAmount(entry: LedgerEntry, lang: string): string {
-  const text =
-    entry.kind === LedgerEntryKind.USAGE
-      ? formatUsageCost(entry.amountUsdMicros, lang)
-      : formatUsd(entry.amountUsdMicros, lang);
+function ledgerAmount(entry: LedgerEntry, i18n: Text): string {
+  const text = formatCredits(entry.amountUsdMicros, i18n);
   return entry.amountUsdMicros > 0n ? `+${text}` : text;
 }
 
@@ -326,11 +323,14 @@ function Ledger() {
                             : "amount"
                         }
                       >
-                        {ledgerAmount(entry, lang)}
+                        {ledgerAmount(entry, i18n)}
                       </span>
                       <span className="muted">
                         {t("ledger.balance", {
-                          amount: formatUsd(entry.balanceAfterUsdMicros, lang),
+                          amount: formatCredits(
+                            entry.balanceAfterUsdMicros,
+                            i18n,
+                          ),
                         })}
                       </span>
                     </div>

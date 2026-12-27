@@ -666,7 +666,11 @@ describe("billing usage refresh", () => {
       const table = billing.getByRole("table", USAGE_TABLE_NAME);
       const unlink = billing.getByRole("button", "Unlink billing account");
       const retry = billing.getByRole("button", "Try again");
-      const oldDetails = ["Acme Robotics billing", "$42.52", "$1.17"];
+      const oldDetails = [
+        "Acme Robotics billing",
+        "42,517.3 credits",
+        "1,166.794 credits",
+      ];
       const expectPreviousUsageHidden = async () => {
         for (const detail of oldDetails) {
           await expect(billing.getByText(detail, { exact: true })).toBeHidden();
@@ -758,8 +762,12 @@ describe("billing usage refresh", () => {
       }
 
       await expect(billing.getByText("Research lab credits")).toBeVisible();
-      await expect(billing.getByText("-$1.23 (debt)")).toBeVisible();
-      await expect(billing.getByText("$3.66", { exact: true })).toBeVisible();
+      await expect(
+        billing.getByText("-1,234.567 credits (debt)"),
+      ).toBeVisible();
+      await expect(
+        billing.getByText("3,661.214 credits", { exact: true }),
+      ).toBeVisible();
       await expect(table.getByText("9,999 calls")).toBeVisible();
       await expect(retry).toBeHidden();
       await app.screenshot(`billing-relink-${outcome}-usage-loaded`);

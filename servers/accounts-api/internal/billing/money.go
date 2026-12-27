@@ -6,14 +6,16 @@ import (
 	"errors"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 )
 
 // Money units. Every amount is an int64 count of micro-USD
 // (docs/repository-billing-contract.md, Precision).
 const (
-	MicrosPerUSD  int64 = 1_000_000
-	MicrosPerCent int64 = 10_000
+	MicrosPerUSD    int64 = 1_000_000
+	MicrosPerCent   int64 = 10_000
+	microsPerCredit int64 = 1_000
 )
 
 // Amount rules of docs/servers-accounts-api-foundation.md (Payments and
@@ -95,6 +97,23 @@ func FormatUSD(micros int64) string {
 	}
 	cents := micros / MicrosPerCent
 	return sign + "$" + formatThousands(cents/100) + "." + twoDigits(cents%100)
+}
+
+func formatCredits(micros int64) string {
+	whole, fraction := micros/microsPerCredit, micros%microsPerCredit
+	sign := ""
+	if micros < 0 {
+		sign, whole, fraction = "-", -whole, -fraction
+	}
+	amount := sign + formatThousands(whole)
+	if fraction != 0 {
+		digits := strconv.FormatInt(microsPerCredit+fraction, 10)[1:]
+		amount += "." + strings.TrimRight(digits, "0")
+	}
+	if whole == 1 && fraction == 0 {
+		return amount + " credit"
+	}
+	return amount + " credits"
 }
 
 func twoDigits(v int64) string {

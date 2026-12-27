@@ -45,8 +45,7 @@ import {
   formatByteCount,
   formatCount,
   formatGibMonths,
-  formatUsageCostUsdMicros,
-  formatUsdMicros,
+  formatCredits,
   labels,
 } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
@@ -133,7 +132,7 @@ function hasUsableBillingStatus(
 export function BillingSection() {
   const { organizationId, role } = useOrg();
   const i18n = useI18n();
-  const { t, lang, rich } = i18n;
+  const { t, rich } = i18n;
   const queryClient = useQueryClient();
   const transport = useTransport();
   const statusOptions = createQueryOptions(
@@ -281,12 +280,12 @@ export function BillingSection() {
             <Detail term={t("billing.balance")}>
               {data.balanceUsdMicros < 0n
                 ? t("billing.balanceDebt", {
-                    amount: formatUsdMicros(data.balanceUsdMicros, lang),
+                    amount: formatCredits(data.balanceUsdMicros, i18n),
                   })
-                : formatUsdMicros(data.balanceUsdMicros, lang)}
+                : formatCredits(data.balanceUsdMicros, i18n)}
             </Detail>
             <Detail term={monthCostLabel(data.monthStart, i18n)}>
-              {formatUsdMicros(total, lang)}
+              {formatCredits(total, i18n)}
             </Detail>
           </dl>
           <div className="table-wrap">
@@ -311,7 +310,7 @@ export function BillingSection() {
                     <td>{enumText(i18n, labels.billingMeter, u.meter)}</td>
                     <td className="numeric">{meterQuantity(u, i18n)}</td>
                     <td className="numeric">
-                      {formatUsageCostUsdMicros(u.amountUsdMicros, lang)}
+                      {formatCredits(u.amountUsdMicros, i18n)}
                     </td>
                   </tr>
                 ))}

@@ -32,8 +32,7 @@ import {
   formatDuration,
   formatGibMonths,
   formatMib,
-  formatUsageCostUsdMicros,
-  formatUsdMicros,
+  formatCredits,
   OVERCOMMIT_PERCENTAGES,
 } from "./format.ts";
 import {
@@ -927,53 +926,19 @@ describe("deviceLimitsInput", () => {
 });
 
 describe("billing amounts", () => {
-  test("formats balances in USD with 2 decimals, half away from zero", () => {
-    expect(formatUsdMicros(0n)).toBe("$0.00");
-    expect(formatUsdMicros(1n)).toBe("$0.00");
-    expect(formatUsdMicros(4_999n)).toBe("$0.00");
-    expect(formatUsdMicros(5_000n)).toBe("$0.01");
-    expect(formatUsdMicros(9_999n)).toBe("$0.01");
-    expect(formatUsdMicros(10_000n)).toBe("$0.01");
-    expect(formatUsdMicros(14_999n)).toBe("$0.01");
-    expect(formatUsdMicros(15_000n)).toBe("$0.02");
-    expect(formatUsdMicros(1_234_567_890n)).toBe("$1,234.57");
-  });
-
-  test("formats debt with a minus sign and never shows a negative zero", () => {
-    expect(formatUsdMicros(-1_234_567n)).toBe("-$1.23");
-    expect(formatUsdMicros(-5_000n)).toBe("-$0.01");
-    expect(formatUsdMicros(-4_999n)).toBe("$0.00");
-    expect(formatUsdMicros(-1n)).toBe("$0.00");
-  });
-
-  test("keeps amounts beyond 2^53 exact", () => {
-    // 2^53 + 1 micro-USD is not representable as a number.
-    expect(formatUsdMicros(9_007_199_254_740_993n)).toBe("$9,007,199,254.74");
-    expect(formatUsdMicros(9_223_372_036_854_775_807n)).toBe(
-      "$9,223,372,036,854.78",
-    );
-    expect(formatUsdMicros(-9_223_372_036_854_775_808n)).toBe(
-      "-$9,223,372,036,854.78",
-    );
-    expect(formatUsdMicros(9_007_199_254_745_000n)).toBe("$9,007,199,254.75");
-    expect(formatUsdMicros(9_007_199_254_744_999n)).toBe("$9,007,199,254.74");
-  });
-
-  test("shows usage costs below $0.01 with up to 6 decimals", () => {
-    expect(formatUsageCostUsdMicros(0n)).toBe("$0.00");
-    expect(formatUsageCostUsdMicros(1n)).toBe("$0.000001");
-    expect(formatUsageCostUsdMicros(120n)).toBe("$0.00012");
-    expect(formatUsageCostUsdMicros(5_000n)).toBe("$0.005");
-    expect(formatUsageCostUsdMicros(9_999n)).toBe("$0.009999");
-    expect(formatUsageCostUsdMicros(-5_000n)).toBe("-$0.005");
-  });
-
-  test("shows usage costs of $0.01 and more with 2 decimals", () => {
-    expect(formatUsageCostUsdMicros(10_000n)).toBe("$0.01");
-    expect(formatUsageCostUsdMicros(15_000n)).toBe("$0.02");
-    expect(formatUsageCostUsdMicros(9_007_199_254_740_993n)).toBe(
-      "$9,007,199,254.74",
-    );
+  test.each([
+    [0n, "0 credits"],
+    [1n, "0.001 credits"],
+    [-1n, "-0.001 credits"],
+    [1_000n, "1 credit"],
+    [-1_000n, "-1 credit"],
+    [1_001n, "1.001 credits"],
+    [1_000_000n, "1,000 credits"],
+    [1_234_500n, "1,234.5 credits"],
+    [9_223_372_036_854_775_807n, "9,223,372,036,854,775.807 credits"],
+    [-9_223_372_036_854_775_808n, "-9,223,372,036,854,775.808 credits"],
+  ])("formats %s micro-USD as %s", (micros, expected) => {
+    expect(formatCredits(micros)).toBe(expected);
   });
 
   test("shows R2 storage in GiB-months of 730 hours", () => {

@@ -52,7 +52,8 @@ import {
 import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import {
-  formatUsd,
+  formatCredits,
+  paymentHint,
   toAmountInput,
   withAmountInputGuidance,
 } from "../../money.ts";
@@ -415,7 +416,7 @@ function AutoTopUpForm({
         description={
           draft.enabled
             ? undefined
-            : t("autoTopUp.disabledHint", { zero: formatUsd(0n, lang) })
+            : t("autoTopUp.disabledHint", { zero: formatCredits(0n, i18n) })
         }
         checked={draft.enabled}
         onCheckedChange={(enabled) => editDraft({ enabled })}
@@ -427,7 +428,10 @@ function AutoTopUpForm({
           description={withAmountInputGuidance(
             draft.enabled
               ? t("autoTopUp.thresholdHint", {
-                  amount: formatUsd(AUTO_TOP_UP_MIN_THRESHOLD_USD_MICROS, lang),
+                  amount: formatCredits(
+                    AUTO_TOP_UP_MIN_THRESHOLD_USD_MICROS,
+                    i18n,
+                  ),
                 })
               : undefined,
             AMOUNT_INPUT_EXAMPLE_USD_MICROS,
@@ -437,7 +441,7 @@ function AutoTopUpForm({
           onChange={(event) => editDraft({ threshold: event.target.value })}
           error={errors.threshold}
           disabled={!editable}
-          inputMode="decimal"
+          inputMode="numeric"
           autoComplete="off"
         />
         <TextField
@@ -445,18 +449,19 @@ function AutoTopUpForm({
           description={withAmountInputGuidance(
             draft.enabled
               ? t("autoTopUp.amountHint", {
-                  min: formatUsd(AUTO_TOP_UP_MIN_AMOUNT_USD_MICROS, lang),
-                  max: formatUsd(TOP_UP_MAX_USD_MICROS, lang),
+                  min: formatCredits(AUTO_TOP_UP_MIN_AMOUNT_USD_MICROS, i18n),
+                  max: formatCredits(TOP_UP_MAX_USD_MICROS, i18n),
                 })
               : t("autoTopUp.taxHint"),
             AMOUNT_INPUT_EXAMPLE_USD_MICROS,
             i18n,
+            paymentHint(draft.amount, i18n),
           )}
           value={draft.amount}
           onChange={(event) => editDraft({ amount: event.target.value })}
           error={errors.amount}
           disabled={!editable}
-          inputMode="decimal"
+          inputMode="numeric"
           autoComplete="off"
         />
         <TextField
@@ -470,13 +475,13 @@ function AutoTopUpForm({
           onChange={(event) => editDraft({ monthlyCap: event.target.value })}
           error={errors.monthlyCap}
           disabled={!editable}
-          inputMode="decimal"
+          inputMode="numeric"
           autoComplete="off"
         />
       </div>
       <dl className="details">
         <Detail term={t("autoTopUp.monthlyCapUsage")}>
-          {formatUsd(settings?.monthToDateUsdMicros ?? 0n, lang)}
+          {formatCredits(settings?.monthToDateUsdMicros ?? 0n, i18n)}
         </Detail>
         <Detail term={t("autoTopUp.failures")}>
           {formatCount(BigInt(settings?.consecutiveFailures ?? 0), lang)}
@@ -547,7 +552,7 @@ function AlertForm({
   const update = useMutation(CreditService.method.updateAlertSettings);
   const i18n = useI18n();
   const currentI18n = useCurrentI18n(i18n);
-  const { lang, t } = i18n;
+  const { t } = i18n;
   const editable = can(role, Permission.ManagePayments);
   const [draft, setDraft] = useState<{ value: string }>();
   const [savedThreshold, setSavedThreshold] = useState<{
@@ -604,8 +609,8 @@ function AlertForm({
         label={t("alert.threshold")}
         description={withAmountInputGuidance(
           t("alert.thresholdHint", {
-            min: formatUsd(0n, lang),
-            default: formatUsd(DEFAULT_ALERT_THRESHOLD_USD_MICROS, lang),
+            min: formatCredits(0n, i18n),
+            default: formatCredits(DEFAULT_ALERT_THRESHOLD_USD_MICROS, i18n),
           }),
           AMOUNT_INPUT_EXAMPLE_USD_MICROS,
           i18n,
@@ -614,7 +619,7 @@ function AlertForm({
         onChange={(event) => setDraft({ value: event.target.value })}
         error={validation?.ok === false ? validation.error : undefined}
         disabled={!editable}
-        inputMode="decimal"
+        inputMode="numeric"
         autoComplete="off"
       />
     </SettingsForm>
@@ -628,14 +633,14 @@ function DeleteSection() {
   const remove = useMutation(BillingAccountService.method.deleteBillingAccount);
   const [confirming, setConfirming] = useState(false);
   const i18n = useI18n();
-  const { lang, t } = i18n;
+  const { t } = i18n;
   return (
     <section className="section danger-zone" aria-labelledby="delete-title">
       <div className="danger-zone-row">
         <div className="danger-zone-copy">
           <h2 id="delete-title">{t("deleteAccount.title")}</h2>
           <p className="muted">
-            {t("deleteAccount.description", { zero: formatUsd(0n, lang) })}
+            {t("deleteAccount.description", { zero: formatCredits(0n, i18n) })}
           </p>
         </div>
         <Button

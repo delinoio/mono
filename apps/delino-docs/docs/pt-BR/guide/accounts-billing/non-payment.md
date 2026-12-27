@@ -1,6 +1,6 @@
 # Quando o crédito acaba
 
-Uma organização do OwnSand precisa de uma conta de faturamento vinculada com uma assinatura ativa e um saldo acima de US$ 0. Se algum desses requisitos não for atendido, o OwnSand restringe a organização em duas fases e remove as restrições quando o problema de faturamento é resolvido.
+Uma organização do OwnSand precisa de uma conta de faturamento vinculada com uma assinatura ativa e um saldo acima de 0 créditos. Se algum desses requisitos não for atendido, o OwnSand restringe a organização em duas fases e remove as restrições quando o problema de faturamento é resolvido.
 
 ## Fases
 
@@ -53,12 +53,12 @@ Ele também exibe o início do bloqueio e o horário da suspensão. Se nenhuma c
 1. Identifique o motivo no banner do console do OwnSand.
 2. Resolva o problema:
 
-   | Motivo                                     | Solução                                                                                                                                                                                                 |
-   | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | Nenhuma conta de faturamento vinculada     | O proprietário da organização [vincula uma conta de faturamento](/pt-BR/guide/accounts-billing#set-up-billing).                                                                                         |
-   | Sem assinatura ou assinatura **Cancelada** | Um proprietário ou administrador da conta de faturamento [inicia a assinatura](/pt-BR/guide/accounts-billing/credit#start).                                                                             |
-   | **Assinatura inativa**                     | Houve uma falha no pagamento da renovação. [Corrija a forma de pagamento](/pt-BR/guide/accounts-billing/credit#payment-method) e aguarde até que a Polar efetue a cobrança.                             |
-   | O saldo é igual ou inferior a US$ 0        | [Adicione crédito](/pt-BR/guide/accounts-billing/credit#top-up) até que o saldo fique acima de US$ 0. O crédito é usado primeiro para quitar a dívida, portanto, compre um valor superior ao da dívida. |
+   | Motivo                                     | Solução                                                                                                                                                                                                      |
+   | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+   | Nenhuma conta de faturamento vinculada     | O proprietário da organização [vincula uma conta de faturamento](/pt-BR/guide/accounts-billing#set-up-billing).                                                                                              |
+   | Sem assinatura ou assinatura **Cancelada** | Um proprietário ou administrador da conta de faturamento [inicia a assinatura](/pt-BR/guide/accounts-billing/credit#start).                                                                                  |
+   | **Assinatura inativa**                     | Houve uma falha no pagamento da renovação. [Corrija a forma de pagamento](/pt-BR/guide/accounts-billing/credit#payment-method) e aguarde até que a Polar efetue a cobrança.                                  |
+   | O saldo é igual ou inferior a 0 créditos   | [Adicione crédito](/pt-BR/guide/accounts-billing/credit#top-up) até que o saldo fique acima de 0 créditos. O crédito é usado primeiro para quitar a dívida, portanto, compre um valor superior ao da dívida. |
 
 3. Aguarde alguns minutos. O OwnSand verifica o status do faturamento a cada minuto.
 

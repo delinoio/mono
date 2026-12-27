@@ -1,15 +1,15 @@
 # Precios y uso
 
-OwnSand cobra por cuatro tipos de uso. En esta página encontrará los precios, cómo se contabiliza el uso, algunos ejemplos y dónde consultar el uso mensual.
+OwnSand cobra por cuatro tipos de uso. En esta página encontrará los precios, cómo se contabiliza el uso, algunos ejemplos y dónde consultar el uso mensual. 1 USD antes de impuestos equivale a 1.000 créditos.
 
 ## Precios {#prices}
 
-| Uso                            | Precio                       | Qué se contabiliza                                                                          |
-| ------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------- |
-| Tráfico saliente del relé      | $0,09 por GiB                | Datos que el relé de Delino envía a su ordenador o a un dispositivo                         |
-| Almacenamiento de instantáneas | $0,03 por GiB al mes         | Instantáneas exportadas, durante el tiempo que permanecen almacenadas                       |
-| Llamadas a la API de clase A   | $4,50 por millón de llamadas | Llamadas que inician un comando, leen o escriben un archivo, o crean o modifican un recurso |
-| Llamadas a la API de clase B   | $0,36 por millón de llamadas | Llamadas que solo obtienen o enumeran recursos, como dispositivos y sandboxes               |
+| Uso                            | Precio                               | Qué se contabiliza                                                                          |
+| ------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------- |
+| Tráfico saliente del relé      | 90 créditos por GiB                  | Datos que el relé de Delino envía a su ordenador o a un dispositivo                         |
+| Almacenamiento de instantáneas | 30 créditos por GiB al mes           | Instantáneas exportadas, durante el tiempo que permanecen almacenadas                       |
+| Llamadas a la API de clase A   | 4500 créditos por millón de llamadas | Llamadas que inician un comando, leen o escriben un archivo, o crean o modifican un recurso |
+| Llamadas a la API de clase B   | 360 créditos por millón de llamadas  | Llamadas que solo obtienen o enumeran recursos, como dispositivos y sandboxes               |
 
 Un GiB equivale a 1.073.741.824 bytes. Un mes de almacenamiento equivale a 730 horas. Los precios no incluyen impuestos.
 
@@ -22,7 +22,7 @@ Los siguientes conceptos no tienen coste:
 
 No hay ningún plan gratuito ni periodo de prueba. SandRun no tiene coste en esta versión, pero sus llamadas a la API de OwnSand se contabilizan como uso de la organización de OwnSand vinculada. Delino no cobra por un Delino Gateway que usted aloje.
 
-La cuenta de facturación también necesita la [suscripción de $10 al mes](/es/guide/accounts-billing/credit), que añade hasta $10 de crédito con cada pago.
+La cuenta de facturación también necesita la [suscripción de $10 al mes](/es/guide/accounts-billing/credit), que añade hasta 10.000 créditos con cada pago.
 
 ## Cómo se contabiliza el uso
 
@@ -61,36 +61,36 @@ La consola de OwnSand, la herramienta de línea de comandos, los SDK y SandRun r
 
 ### Redondeo
 
-OwnSand contabiliza los bytes y las llamadas de forma exacta en periodos de 5 minutos. Para cada periodo, calcula el coste de cada tipo de uso y lo redondea al alza una sola vez al siguiente múltiplo de $0,000001. En un mes, este redondeo añade menos de $0,01 por cada tipo de uso de una organización.
+OwnSand contabiliza los bytes y las llamadas de forma exacta en periodos de 5 minutos. Para cada periodo, calcula el coste de cada tipo de uso y lo redondea al alza una sola vez al siguiente múltiplo de 0,001 créditos. En un mes, este redondeo añade menos de 10 créditos por cada tipo de uso de una organización.
 
 ## Ejemplos
 
 ### Un equipo pequeño con una instantánea exportada
 
-En un mes de 30 días, una organización transfiere 25 GiB a través del relé, almacena una instantánea de 100 GiB durante todo el mes y realiza 200.000 llamadas de clase A y 1.000.000 de llamadas de clase B.
+Los costes del ejemplo se redondean al crédito más cercano. En un mes de 30 días, una organización transfiere 25 GiB a través del relé, almacena una instantánea de 100 GiB durante todo el mes y realiza 200.000 llamadas de clase A y 1.000.000 de llamadas de clase B.
 
-| Uso                            | Cálculo                   | Coste     |
-| ------------------------------ | ------------------------- | --------- |
-| Tráfico saliente del relé      | 25 × $0,09                | $2,25     |
-| Almacenamiento de instantáneas | 100 × (720 ÷ 730) × $0,03 | $2,96     |
-| Llamadas a la API de clase A   | 0,2 × $4,50               | $0,90     |
-| Llamadas a la API de clase B   | 1 × $0,36                 | $0,36     |
-| **Total**                      |                           | **$6,47** |
+| Uso                            | Cálculo                         | Coste             |
+| ------------------------------ | ------------------------------- | ----------------- |
+| Tráfico saliente del relé      | 25 × 90 créditos                | 2250 créditos     |
+| Almacenamiento de instantáneas | 100 × (720 ÷ 730) × 30 créditos | 2959 créditos     |
+| Llamadas a la API de clase A   | 0,2 × 4500 créditos             | 900 créditos      |
+| Llamadas a la API de clase B   | 1 × 360 créditos                | 360 créditos      |
+| **Total**                      |                                 | **6469 créditos** |
 
-Los $10 de crédito del pago de la suscripción cubren este uso.
+Los 10.000 créditos del pago de la suscripción cubren este uso.
 
 ### Un archivo grande a través del relé
 
 Usted escribe un archivo de 10 GiB en un sandbox y no es posible establecer una conexión directa.
 
-- Tráfico saliente del relé: 10 × $0,09 = $0,90
-- Llamadas de clase A: unas 10.241 llamadas, que cuestan aproximadamente $0,05
+- Tráfico saliente del relé: 10 × 90 créditos = 900 créditos
+- Llamadas de clase A: unas 10.241 llamadas, que cuestan aproximadamente 46 créditos
 
-Si es posible establecer una conexión directa, el coste es inferior a $0,00001, porque solo se contabilizan las llamadas para abrir la conexión.
+Si es posible establecer una conexión directa, el coste es inferior a 0,01 créditos, porque solo se contabilizan las llamadas para abrir la conexión.
 
 ### Una instantánea que usted conserva durante 10 días
 
-Usted exporta una instantánea de 100 GiB y la elimina al cabo de 10 días: 100 × (240 ÷ 730) × $0,03 = $0,99.
+Usted exporta una instantánea de 100 GiB y la elimina al cabo de 10 días: 100 × (240 ÷ 730) × 30 créditos ≈ 986 créditos.
 
 ## Consultar el uso de un mes {#monthly-usage}
 
@@ -108,7 +108,7 @@ Los propietarios y administradores de una organización de OwnSand también pued
 - En la [consola de OwnSand](https://ownsand.delino.io), abra **Configuración** y, a continuación, **Facturación y uso**. Esta página muestra los datos en GiB y GiB-mes.
 - El comando `delino ownsand billing status` muestra si la organización está autorizada, bloqueada o suspendida. Si usted utiliza una clave de API, no muestra el saldo ni el uso.
 
-Todavía no se incluye el uso de los últimos 10 minutos aproximadamente. Los importes se muestran con 2 decimales y los costes de uso inferiores a $0,01 se muestran con hasta 6 decimales. El saldo siempre se calcula con el importe exacto.
+Todavía no se incluye el uso de los últimos 10 minutos aproximadamente. El saldo y los costes se muestran en créditos exactos con hasta tres decimales.
 
 Los mismos tipos de uso reciben nombres distintos en las herramientas:
 

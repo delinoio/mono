@@ -82,11 +82,12 @@ async function interceptOverview(
 
 describe("billing account balance", () => {
   for (const [width, micros, text, wraps] of [
-    [320, 9223372036854775807n, "$9,223,372,036,854.78", true],
-    [320, -9223372036854775808n, "-$9,223,372,036,854.78", true],
-    [320, 25000000n, "$25.00", false],
-    [1024, 9223372036854775807n, "$9,223,372,036,854.78", false],
-    [1024, -9223372036854775808n, "-$9,223,372,036,854.78", false],
+    [320, 9223372036854775807n, "9,223,372,036,854,775.807 credits", true],
+    [320, -9223372036854775808n, "-9,223,372,036,854,775.808 credits", true],
+    [320, 25000000n, "25,000 credits", false],
+    [1024, 9223372036854775807n, "9,223,372,036,854,775.807 credits", true],
+    [1024, -9223372036854775808n, "-9,223,372,036,854,775.808 credits", true],
+    [1024, 25000000n, "25,000 credits", false],
   ] as const) {
     test(`fits ${text} inside the Balance card at ${width} CSS px`, async ({
       app,

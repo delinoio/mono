@@ -39,7 +39,7 @@ Each console has a **Language** menu at the top of the page, before and after yo
 - The Polar checkout opens in the language that you use in Delino Accounts. Polar has no Simplified Chinese version, so with that language the checkout is in English.
 - Emails about invitations and billing are always in English. Some error messages from the server are also in English.
 
-Amounts and dates follow the selected language. In amount fields, always use a period as the decimal separator, for example `1,000.00`.
+Amounts and dates follow the selected language. Enter credit amounts in multiples of 10, for example `25000` or `25,000`.
 
 ## Profile and account deletion
 

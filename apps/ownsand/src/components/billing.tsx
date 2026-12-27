@@ -7,7 +7,7 @@ import {
 } from "@delino/ownsand-protos/v1/billing_pb";
 import { BillingReason, Role } from "@delino/ownsand-protos/v1/common_pb";
 import { ACCOUNTS_URL } from "../config.ts";
-import { formatTime, formatUsdMicros } from "../format.ts";
+import { formatTime, formatCredits } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
 import type { Text } from "../text.ts";
@@ -19,7 +19,7 @@ export const ACCOUNTS_HOST = new URL(ACCOUNTS_URL).host;
 /** Why the organization is blocked, in plain words. */
 function reasonText(billing: OrganizationBilling, text: Text): string {
   // The threshold balance of an unpaid billing account.
-  const amount = formatUsdMicros(0n, text.lang);
+  const amount = formatCredits(0n, text);
   switch (billing.reason) {
     case BillingReason.ACCOUNT_REQUIRED:
       return text.t("billingBanner.reason.accountRequired");

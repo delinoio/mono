@@ -6,7 +6,8 @@ import fr from "../i18n/messages/fr.json";
 import ja from "../i18n/messages/ja.json";
 import ko from "../i18n/messages/ko.json";
 import zhHans from "../i18n/messages/zh-Hans.json";
-import { formatUsd } from "../src/money.ts";
+import { Translator } from "delino-i18n";
+import { formatCredits } from "../src/money.ts";
 import type {} from "./billing-credit-grants.fixture.tsx";
 import { GRANT_CREATE_TIME, GRANT_EXPIRE_TIME } from "./credit-grant-times.ts";
 
@@ -21,7 +22,7 @@ describe("credit grant amounts", () => {
     ["ko", 320],
     ["zh-Hans", 320],
   ] as const) {
-    test(`keeps a $10,000 grant inside its row at ${width} px in ${lang}`, async ({
+    test(`keeps a 10,000,000 credit grant inside its row at ${width} px in ${lang}`, async ({
       app,
       browser,
       screen,
@@ -39,7 +40,10 @@ describe("credit grant amounts", () => {
       await expect(browser.locator("html")).toHaveAttribute("lang", lang);
       const list = screen.getByRole("list", catalogs[lang]["credit.list"]);
       await expect(list.getByRole("listitem")).toBeVisible();
-      const amount = formatUsd(10_000_000_000n, lang);
+      const amount = formatCredits(
+        10_000_000_000n,
+        new Translator(lang, catalogs[lang], en),
+      );
       await expect(list).toContainText(amount);
       // The first date is the date the credit was added, in every language.
       await expect(list).toContainText(

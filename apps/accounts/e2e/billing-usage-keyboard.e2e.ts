@@ -123,8 +123,8 @@ describe("billing usage table keyboard scrolling", () => {
     await expect(table.getByRole("columnheader", "Quantity")).toBeVisible();
     await expect(table.getByRole("columnheader", "Cost")).toBeVisible();
     await expect(table.getByRole("cell", "1,048,576 bytes")).toBeVisible();
-    await expect(table.getByRole("cell", "$0.004567")).toBeVisible();
-    await expect(screen.getByLabel("Usage total")).toHaveText("$0.004567");
+    await expect(table.getByRole("cell", "4.567 credits")).toBeVisible();
+    await expect(screen.getByLabel("Usage total")).toHaveText("4.567 credits");
 
     await screen.getByRole("button", "Previous month").click();
     await expect(screen.getByText("No usage in this month")).toBeVisible();

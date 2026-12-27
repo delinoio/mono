@@ -2,13 +2,13 @@
 
 Un compte de facturation règle les frais d’utilisation avec du crédit prépayé. L’abonnement mensuel ajoute du crédit, et vous pouvez en ajouter davantage avec des recharges. Vous gérez les deux dans [Delino Accounts](https://accounts.delino.io), en tant que propriétaire ou administrateur du compte de facturation.
 
-| Achat                | Montant                                                | Crédit                    |
-| -------------------- | ------------------------------------------------------ | ------------------------- |
-| Abonnement           | 10 $ par mois                                          | Jusqu’à 10 $ par paiement |
-| Recharge             | De 25 $ à 10 000 $, au centime près                    | La totalité du montant    |
-| Recharge automatique | De 25 $ à 10 000 $, au centime près, à chaque recharge | La totalité du montant    |
+| Achat                | Montant                                                | Crédit                              |
+| -------------------- | ------------------------------------------------------ | ----------------------------------- |
+| Abonnement           | 10 $ par mois                                          | Jusqu’à 10 000 crédits par paiement |
+| Recharge             | De 25 $ à 10 000 $, au centime près                    | 25 000 – 10 000 000 crédits         |
+| Recharge automatique | De 25 $ à 10 000 $, au centime près, à chaque recharge | 25 000 – 10 000 000 crédits         |
 
-Les taxes s’ajoutent à ces montants et ne donnent pas droit à du crédit. Tous les prix et les soldes sont en dollars américains.
+Les taxes s’ajoutent au montant et ne donnent pas droit à des crédits. 1 USD hors taxes correspond à 1 000 crédits. Le solde et les frais sont indiqués en crédits exacts avec trois décimales au maximum.
 
 ## Souscrire un abonnement {#start}
 
@@ -18,15 +18,15 @@ Les taxes s’ajoutent à ces montants et ne donnent pas droit à du crédit. To
 
 Le statut reste **En attente de paiement** jusqu’à ce que Polar confirme le paiement, puis passe à **Actif**. Le crédit peut apparaître peu après le changement de statut. Si vous avez fermé la page de paiement avant de payer, sélectionnez **Reprendre le paiement**.
 
-Le crédit accordé pour un paiement d’abonnement correspond au montant que vous avez payé, hors taxes et après déduction des remises, dans la limite de 10 $. Un paiement bénéficiant d’une remise de 100 % n’ajoute aucun crédit.
+Le crédit accordé pour un paiement d’abonnement correspond au montant que vous avez payé, hors taxes et après déduction des remises, dans la limite de 10 000 crédits. Un paiement bénéficiant d’une remise de 100 % n’ajoute aucun crédit.
 
-| Statut                     | Signification                                                             | Organisations associées                      |
-| -------------------------- | ------------------------------------------------------------------------- | -------------------------------------------- |
-| **Aucun abonnement**       | Vous n’avez pas souscrit d’abonnement.                                    | Bloquées                                     |
-| **En attente de paiement** | Le premier paiement n’est pas encore confirmé.                            | Bloquées                                     |
-| **Actif**                  | L’abonnement est payé.                                                    | Fonctionnent si le solde est supérieur à 0 $ |
-| **Abonnement inactif**     | L’abonnement est suspendu ou un paiement de renouvellement est en retard. | Bloquées                                     |
-| **Résilié**                | L’abonnement a pris fin. Vous pouvez en souscrire un nouveau.             | Bloquées                                     |
+| Statut                     | Signification                                                             | Organisations associées                            |
+| -------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------- |
+| **Aucun abonnement**       | Vous n’avez pas souscrit d’abonnement.                                    | Bloquées                                           |
+| **En attente de paiement** | Le premier paiement n’est pas encore confirmé.                            | Bloquées                                           |
+| **Actif**                  | L’abonnement est payé.                                                    | Fonctionnent si le solde est supérieur à 0 crédits |
+| **Abonnement inactif**     | L’abonnement est suspendu ou un paiement de renouvellement est en retard. | Bloquées                                           |
+| **Résilié**                | L’abonnement a pris fin. Vous pouvez en souscrire un nouveau.             | Bloquées                                           |
 
 ## Résilier ou reprendre l’abonnement {#cancel}
 
@@ -39,7 +39,7 @@ Après la date de fin, les organisations associées sont bloquées, même s’il
 Les recharges nécessitent un abonnement actif. Le montant de la recharge est débité du moyen de paiement de l’abonnement.
 
 1. Dans **Vue d’ensemble**, sélectionnez **Recharger**.
-2. Saisissez un montant compris entre 25 $ et 10 000 $, au centime près.
+2. 25 000 – 10 000 000 crédits. Saisissez un multiple de 10 crédits. Vérifiez le montant hors taxes.
 3. Sélectionnez **Recharger** pour payer.
 
 La page confirme que Polar a accepté la recharge. Le crédit apparaît dans **Solde** lorsque Polar confirme le paiement.
@@ -53,17 +53,17 @@ Si le résultat du paiement est inconnu, ouvrez de nouveau **Recharger** et sél
 La recharge automatique achète du crédit lorsque l’utilisation fait trop baisser le solde. Elle est désactivée par défaut.
 
 1. Ouvrez les **Paramètres** du compte de facturation.
-2. Activez la **Recharge automatique** et saisissez les valeurs suivantes :
+2. Activez la **Recharge automatique** et saisissez les valeurs suivantes : Saisissez un multiple de 10 crédits.
 
-   | Paramètre                        | Limite                             | Effet                                                                                           |
-   | -------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
-   | **Seuil (USD)**                  | Au moins 10 $                      | Une recharge se déclenche lorsque des frais d’utilisation font passer le solde sous ce montant. |
-   | **Montant de la recharge (USD)** | De 25 $ à 10 000 $                 | Le crédit acheté à chaque recharge. Les taxes s’ajoutent à ce montant.                          |
-   | **Plafond mensuel (USD)**        | Au moins le montant de la recharge | Le montant maximal de toutes les recharges automatiques d’un mois civil (UTC), hors taxes.      |
+   | Paramètre                            | Limite                             | Effet                                                                                           |
+   | ------------------------------------ | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+   | **Seuil (crédits)**                  | Au moins 10 000 crédits            | Une recharge se déclenche lorsque des frais d’utilisation font passer le solde sous ce montant. |
+   | **Montant de la recharge (crédits)** | 25 000 – 10 000 000 crédits        | Le crédit acheté à chaque recharge. Les taxes s’ajoutent à ce montant.                          |
+   | **Plafond mensuel (crédits)**        | Au moins le montant de la recharge | Le montant maximal de toutes les recharges automatiques d’un mois civil (UTC), hors taxes.      |
 
 3. Sélectionnez **Enregistrer**.
 
-**Exemple :** Le seuil est de 20 $, le montant de la recharge de 50 $ et le plafond de 150 $. Lorsque des frais d’utilisation font passer le solde de 20,10 $ à 19,90 $, Delino achète 50 $ de crédit et le solde passe à 69,90 $. Cela peut se produire trois fois par mois. Une quatrième recharge dépasserait le plafond : elle ne se déclenche donc pas, et le solde peut descendre à 0 $, voire en dessous.
+**Exemple :** Le seuil est de 20 000 crédits, le montant de la recharge de 50 000 crédits et le plafond de 150 000 crédits. Lorsque des frais d’utilisation font passer le solde de 20 100 crédits à 19 900 crédits, Delino achète 50 000 crédits et le solde passe à 69 900 crédits. Cela peut se produire trois fois par mois. Une quatrième recharge dépasserait le plafond : elle ne se déclenche donc pas, et le solde peut descendre à 0 crédits, voire en dessous.
 
 - L’abonnement et les recharges manuelles ne comptent pas dans le plafond. **Utilisation du plafond mensuel** indique le montant du mois en cours.
 - Une seule recharge automatique peut être en cours à la fois.
@@ -77,9 +77,9 @@ Le crédit expire 12 mois après son paiement. La section **Crédit** de la **Vu
 - Lorsque du crédit expire, la part inutilisée est déduite du solde. Elle apparaît dans le registre sous le libellé **Crédit expiré**.
 - Les propriétaires et les administrateurs reçoivent un e-mail dans les 7 jours précédant l’expiration du crédit.
 
-**Exemple :** Vous recevez 10 $ de crédit le 10 janvier et en achetez 25 $ le 20 janvier. Vos frais d’utilisation jusqu’en mars s’élèvent à 18 $. Ils sont d’abord déduits des 10 $ du 10 janvier, puis à hauteur de 8 $ du crédit du 20 janvier. Les 17 $ restants expirent le 20 janvier de l’année suivante.
+**Exemple :** Vous recevez 10 000 crédits le 10 janvier et en achetez 25 000 crédits le 20 janvier. Vos frais d’utilisation jusqu’en mars s’élèvent à 18 000 crédits. Ils sont d’abord déduits des 10 000 crédits du 10 janvier, puis à hauteur de 8 000 crédits du crédit du 20 janvier. Les 17 000 crédits restants expirent le 20 janvier de l’année suivante.
 
-Le solde peut aussi devenir négatif, car OwnSand signale l’utilisation avec quelques minutes de décalage. Un solde négatif est une dette. Tout nouveau crédit rembourse d’abord la dette. Par exemple, avec un solde de -4 $ et une recharge de 25 $, le nouveau solde est de 21 $.
+Le solde peut aussi devenir négatif, car OwnSand signale l’utilisation avec quelques minutes de décalage. Un solde négatif est une dette. Tout nouveau crédit rembourse d’abord la dette. Par exemple, avec un solde de -4 000 crédits et une recharge de 25 000 crédits, le nouveau solde est de 21 000 crédits.
 
 ## Moyen de paiement {#payment-method}
 
@@ -110,7 +110,7 @@ Les propriétaires et les administrateurs reçoivent les e-mails suivants. Ils s
 | `A linked organization was blocked for non-payment`         | Une organisation est bloquée. L’e-mail indique l’heure de la suspension.                                    |
 | `A linked organization was suspended for non-payment`       | Une organisation est restée bloquée pendant 3 jours.                                                        |
 
-Pour modifier le seuil d’alerte de solde faible, ouvrez **Paramètres** et saisissez un montant dans **Seuil d’alerte (USD)**. La valeur par défaut est de 10 $ et le minimum est de 0 $. Vous recevez un e-mail chaque fois que le solde passe sous ce seuil.
+Pour modifier le seuil d’alerte de solde faible, ouvrez **Paramètres** et saisissez un montant dans **Seuil d’alerte (crédits)**. La valeur par défaut est de 10 000 crédits et le minimum est de 0 crédits. Vous recevez un e-mail chaque fois que le solde passe sous ce seuil. Saisissez un multiple de 10 crédits.
 
 ## Étapes suivantes
 

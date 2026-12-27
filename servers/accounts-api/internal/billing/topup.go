@@ -91,7 +91,7 @@ func (t topUp) open() bool {
 // whole cents.
 func ValidateTopUpAmount(amount int64) error {
 	if amount < MinTopUpUSDMicros || amount > MaxTopUpUSDMicros || !WholeCents(amount) {
-		return invalidArgument("amount_usd_micros must be 25 to 10,000 USD in whole cents")
+		return invalidArgument("amount_usd_micros must be 25,000 to 10,000,000 credits in multiples of 10")
 	}
 	return nil
 }

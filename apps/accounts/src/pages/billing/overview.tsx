@@ -35,6 +35,7 @@ import {
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import {
   DEFAULT_SUBSCRIPTION_PRICE_USD_MICROS,
+  formatCredits,
   formatUsd,
   usd,
 } from "../../money.ts";
@@ -136,7 +137,8 @@ function BalanceCard() {
   const subscription = useQuery(CreditService.method.getSubscription, {
     billingAccountId,
   });
-  const { lang, t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const active =
     subscription.data?.subscription?.status === SubscriptionStatus.ACTIVE;
   const canPay = can(role, Permission.ManagePayments);
@@ -163,7 +165,7 @@ function BalanceCard() {
                 : "balance"
             }
           >
-            {formatUsd(balance.data.balanceUsdMicros, lang)}
+            {formatCredits(balance.data.balanceUsdMicros, i18n)}
           </p>
           {balance.data.balanceUsdMicros < 0n ? (
             <p className="muted">{t("balance.negative")}</p>
@@ -404,7 +406,7 @@ function SubscriptionCard() {
       <p className="muted">
         {t("subscription.price", {
           price: formatUsd(price, lang),
-          creditCap: formatUsd(SUBSCRIPTION_CREDIT_CAP_USD_MICROS, lang),
+          creditCap: formatCredits(SUBSCRIPTION_CREDIT_CAP_USD_MICROS, i18n),
         })}
       </p>
       {status === SubscriptionStatus.PENDING ? (
@@ -503,7 +505,8 @@ function CreditGrants() {
   const balance = useQuery(CreditService.method.getBalance, {
     billingAccountId,
   });
-  const { lang, t, rich } = useI18n();
+  const i18n = useI18n();
+  const { lang, t, rich } = i18n;
   return (
     <section className="section" aria-labelledby="grants-title">
       <h2 id="grants-title">{t("credit.title")}</h2>
@@ -545,10 +548,13 @@ function CreditGrants() {
                   <div className="list-actions">
                     <span className="amount amount-message">
                       {rich("credit.remainingOf", {
-                        remaining: formatUsd(grant.remainingUsdMicros, lang),
+                        remaining: formatCredits(
+                          grant.remainingUsdMicros,
+                          i18n,
+                        ),
                         original: (
                           <span className="muted">
-                            {formatUsd(grant.originalUsdMicros, lang)}
+                            {formatCredits(grant.originalUsdMicros, i18n)}
                           </span>
                         ),
                       })}

@@ -34,9 +34,9 @@ import {
   meterLabel,
 } from "./format.ts";
 import {
-  formatUsd,
-  formatUsdInputSyntax,
-  parseUsdCents,
+  formatCredits,
+  formatCreditInputSyntax,
+  parseCredits,
   usd,
   withAmountInputGuidance,
 } from "./money.ts";
@@ -319,23 +319,23 @@ describe("forms", () => {
   });
 
   test("checks the manual top-up limits with bigint micro-USD", () => {
-    expect(checkTopUpAmount("25")).toEqual({ ok: true, value: 25_000_000n });
-    expect(checkTopUpAmount("10,000.00")).toEqual({
+    expect(checkTopUpAmount("25000")).toEqual({ ok: true, value: 25_000_000n });
+    expect(checkTopUpAmount("10,000,000")).toEqual({
       ok: true,
       value: 10_000_000_000n,
     });
-    expect(checkTopUpAmount("24.99").ok).toBe(false);
-    expect(checkTopUpAmount("10000.01").ok).toBe(false);
-    expect(checkTopUpAmount("30.005").ok).toBe(false);
+    expect(checkTopUpAmount("24990").ok).toBe(false);
+    expect(checkTopUpAmount("10000010").ok).toBe(false);
+    expect(checkTopUpAmount("30005").ok).toBe(false);
   });
 
   test("checks automatic top-up settings when enabled", () => {
     expect(
       checkAutoTopUp({
         enabled: true,
-        threshold: "10",
-        amount: "25",
-        monthlyCap: "25",
+        threshold: "10000",
+        amount: "25000",
+        monthlyCap: "25000",
       }),
     ).toEqual({
       ok: true,
@@ -348,8 +348,8 @@ describe("forms", () => {
     });
     const result = checkAutoTopUp({
       enabled: true,
-      threshold: "9.99",
-      amount: "24.99",
+      threshold: "9990",
+      amount: "24990",
       monthlyCap: "",
     });
     expect(result.ok).toBe(false);
@@ -362,15 +362,15 @@ describe("forms", () => {
     }
   });
 
-  test("limits an enabled automatic top-up amount to $10,000", () => {
+  test("limits an enabled automatic top-up to 10,000,000 credits", () => {
     const withAmount = (amount: string, enabled = true) =>
       checkAutoTopUp({
         enabled,
-        threshold: "10",
+        threshold: "10000",
         amount,
-        monthlyCap: "20000",
+        monthlyCap: "20000000",
       });
-    expect(withAmount("10000")).toEqual({
+    expect(withAmount("10000000")).toEqual({
       ok: true,
       value: {
         enabled: true,
@@ -379,12 +379,12 @@ describe("forms", () => {
         monthlyCapUsdMicros: 20_000_000_000n,
       },
     });
-    expect(withAmount("10000.01")).toEqual({
+    expect(withAmount("10000010")).toEqual({
       ok: false,
-      errors: { amount: "Enter at most $10,000.00." },
+      errors: { amount: "Enter at most 10,000,000." },
     });
     // A disabled setting keeps any whole-cent amount for a later enable.
-    expect(withAmount("15000", false)).toEqual({
+    expect(withAmount("15000000", false)).toEqual({
       ok: true,
       value: {
         enabled: false,
@@ -400,7 +400,7 @@ describe("forms", () => {
       checkAutoTopUp({
         enabled: false,
         threshold: "",
-        amount: "5",
+        amount: "5000",
         monthlyCap: "",
       }),
     ).toEqual({
@@ -415,7 +415,7 @@ describe("forms", () => {
     expect(
       checkAutoTopUp({
         enabled: false,
-        threshold: "1.001",
+        threshold: "1001",
         amount: "",
         monthlyCap: "",
       }).ok,
@@ -423,45 +423,48 @@ describe("forms", () => {
   });
 
   test("limits every amount to the largest whole-cent int64 value", () => {
-    const atMost = "Enter at most $9,223,372,036,854.77.";
-    expect(checkAmount("9223372036854.77")).toEqual({
+    const atMost = "Enter at most 9,223,372,036,854,770.";
+    expect(checkAmount("9223372036854770")).toEqual({
       ok: true,
       value: 9_223_372_036_854_770_000n,
     });
-    expect(checkAmount("9223372036854.78")).toEqual({
+    expect(checkAmount("9223372036854780")).toEqual({
       ok: false,
       error: atMost,
     });
-    expect(checkAmount("99999999999999")).toEqual({ ok: false, error: atMost });
-    expect(checkAlertThreshold("9223372036854.77").ok).toBe(true);
-    expect(checkAlertThreshold("9223372036854.78")).toEqual({
+    expect(checkAmount("99999999999999000")).toEqual({
       ok: false,
       error: atMost,
     });
-    // A smaller limit wins: the top-up amount keeps its $10,000 maximum.
-    expect(checkAmount("10001", { max: usd(10_000n) })).toEqual({
+    expect(checkAlertThreshold("9223372036854770").ok).toBe(true);
+    expect(checkAlertThreshold("9223372036854780")).toEqual({
       ok: false,
-      error: "Enter at most $10,000.00.",
+      error: atMost,
     });
-    expect(checkTopUpAmount("10001")).toEqual({
+    // A smaller limit wins: the top-up amount keeps its 10,000,000-credit maximum.
+    expect(checkAmount("10001000", { max: usd(10_000n) })).toEqual({
       ok: false,
-      error: "Enter at most $10,000.00.",
+      error: "Enter at most 10,000,000.",
+    });
+    expect(checkTopUpAmount("10001000")).toEqual({
+      ok: false,
+      error: "Enter at most 10,000,000.",
     });
     // A limit above the int64 bound does not raise it.
-    expect(checkAmount("9223372036854.78", { max: 10n ** 19n })).toEqual({
+    expect(checkAmount("9223372036854780", { max: 10n ** 19n })).toEqual({
       ok: false,
       error: atMost,
     });
   });
 
   test("limits every automatic top-up amount to the int64 bound", () => {
-    const atMost = "Enter at most $9,223,372,036,854.77.";
-    const big = "9223372036854.78";
+    const atMost = "Enter at most 9,223,372,036,854,770.";
+    const big = "9223372036854780";
     expect(
       checkAutoTopUp({
         enabled: true,
         threshold: big,
-        amount: "25",
+        amount: "25000",
         monthlyCap: big,
       }),
     ).toEqual({
@@ -471,13 +474,13 @@ describe("forms", () => {
     expect(
       checkAutoTopUp({
         enabled: true,
-        threshold: "10",
-        amount: "10001",
-        monthlyCap: "99999999999999",
+        threshold: "10000",
+        amount: "10001000",
+        monthlyCap: "99999999999999000",
       }),
     ).toEqual({
       ok: false,
-      errors: { amount: "Enter at most $10,000.00.", monthlyCap: atMost },
+      errors: { amount: "Enter at most 10,000,000.", monthlyCap: atMost },
     });
     // The bound also applies to the kept values of a disabled setting.
     expect(
@@ -491,9 +494,9 @@ describe("forms", () => {
     expect(
       checkAutoTopUp({
         enabled: false,
-        threshold: "9223372036854.77",
+        threshold: "9223372036854770",
         amount: "",
-        monthlyCap: "9223372036854.77",
+        monthlyCap: "9223372036854770",
       }),
     ).toEqual({
       ok: true,
@@ -506,22 +509,22 @@ describe("forms", () => {
     });
   });
 
-  test("accepts an alert threshold of $0 and whole cents only", () => {
+  test("accepts alert thresholds of zero or multiples of 10 credits", () => {
     expect(checkAlertThreshold("0")).toEqual({ ok: true, value: 0n });
-    expect(checkAlertThreshold("10.5")).toEqual({
+    expect(checkAlertThreshold("10500")).toEqual({
       ok: true,
       value: 10_500_000n,
     });
     expect(checkAlertThreshold("-1").ok).toBe(false);
-    expect(checkAlertThreshold("0.001").ok).toBe(false);
+    expect(checkAlertThreshold("1").ok).toBe(false);
   });
 });
 
-describe("whole-cent guidance for amounts with excess decimals", () => {
+describe("credit increment guidance", () => {
   const wholeCents = source["validation.amountNotWholeCents"];
 
-  test("explains whole cents in every cent-only form on the first submission", () => {
-    for (const typed of ["25.0000001", "25.001", "25.000001"]) {
+  test("explains the credit increment in every form on the first submission", () => {
+    for (const typed of ["25001", "25005", "25,009"]) {
       expect(checkTopUpAmount(typed)).toEqual({ ok: false, error: wholeCents });
       expect(checkAlertThreshold(typed)).toEqual({
         ok: false,
@@ -545,8 +548,8 @@ describe("whole-cent guidance for amounts with excess decimals", () => {
     }
   });
 
-  test("keeps accepting 25.00 and 25.000000", () => {
-    for (const typed of ["25.00", "25.000000"]) {
+  test("accepts grouped and plain credits", () => {
+    for (const typed of ["25000", "25,000"]) {
       expect(checkTopUpAmount(typed)).toEqual({ ok: true, value: 25_000_000n });
       expect(checkAlertThreshold(typed)).toEqual({
         ok: true,
@@ -580,8 +583,8 @@ describe("whole-cent guidance for amounts with excess decimals", () => {
       ok: false,
       error: source["validation.amountInvalid"],
     });
-    expect(checkTopUpAmount("24.99").ok).toBe(false);
-    expect(checkTopUpAmount("10000.01").ok).toBe(false);
+    expect(checkTopUpAmount("24990").ok).toBe(false);
+    expect(checkTopUpAmount("10000010").ok).toBe(false);
   });
 });
 
@@ -817,25 +820,25 @@ describe("amount input guidance in every language", () => {
     test("shows an example that the matching validator accepts", () => {
       const example = AMOUNT_INPUT_EXAMPLE_USD_MICROS;
       const guidance = withAmountInputGuidance(undefined, example, text);
-      expect(guidance).toContain("$1,000.00");
+      expect(guidance).toContain("25,000");
       expect(guidance).not.toContain("{");
-      const typed = "1,000.00";
+      const typed = "25,000";
       expect(checkTopUpAmount(typed, text)).toEqual({
         ok: true,
-        value: 1_000_000_000n,
+        value: 25_000_000n,
       });
       expect(checkAlertThreshold(typed, text)).toEqual({
         ok: true,
-        value: 1_000_000_000n,
+        value: 25_000_000n,
       });
       const cap = MONTHLY_CAP_INPUT_EXAMPLE_USD_MICROS;
-      // Every field example, with or without the `$`, is a valid entry.
+      // Every field example, with or without grouping, is a valid entry.
       for (const micros of [example, cap]) {
         for (const entry of [
-          formatUsdInputSyntax(micros),
-          formatUsdInputSyntax(micros).slice(1),
+          formatCreditInputSyntax(micros),
+          formatCreditInputSyntax(micros).replaceAll(",", ""),
         ]) {
-          expect(parseUsdCents(entry)).toEqual({ ok: true, micros });
+          expect(parseCredits(entry)).toEqual({ ok: true, micros });
         }
       }
       // The automatic top-up example values pass together, and the cap
@@ -844,9 +847,9 @@ describe("amount input guidance in every language", () => {
         checkAutoTopUp(
           {
             enabled: true,
-            threshold: "1,000.00",
-            amount: "1,000.00",
-            monthlyCap: formatUsdInputSyntax(cap),
+            threshold: "25,000",
+            amount: "25,000",
+            monthlyCap: formatCreditInputSyntax(cap),
           },
           text,
         ),
@@ -854,8 +857,8 @@ describe("amount input guidance in every language", () => {
         ok: true,
         value: {
           enabled: true,
-          thresholdUsdMicros: 1_000_000_000n,
-          amountUsdMicros: 1_000_000_000n,
+          thresholdUsdMicros: 25_000_000n,
+          amountUsdMicros: 25_000_000n,
           monthlyCapUsdMicros: cap,
         },
       });
@@ -864,14 +867,24 @@ describe("amount input guidance in every language", () => {
 
     test("shows limits in the error as amounts the parser accepts", () => {
       const errors = {
-        topUpMin: checkTopUpAmount("24.99", text),
-        topUpMax: checkTopUpAmount("10,000.01", text),
+        topUpMin: checkTopUpAmount("24990", text),
+        topUpMax: checkTopUpAmount("10,000,010", text),
         threshold: checkAutoTopUp(
-          { enabled: true, threshold: "9.99", amount: "25", monthlyCap: "25" },
+          {
+            enabled: true,
+            threshold: "9990",
+            amount: "25000",
+            monthlyCap: "25000",
+          },
           text,
         ),
         cap: checkAutoTopUp(
-          { enabled: true, threshold: "10", amount: "50", monthlyCap: "40" },
+          {
+            enabled: true,
+            threshold: "10000",
+            amount: "50000",
+            monthlyCap: "40000",
+          },
           text,
         ),
       };
@@ -888,21 +901,16 @@ describe("amount input guidance in every language", () => {
         [AUTO_TOP_UP_MIN_THRESHOLD_USD_MICROS, shown(errors.threshold)],
         [usd(50n), shown(errors.cap)],
       ] as const) {
-        const typed = formatUsdInputSyntax(micros);
+        const typed = formatCreditInputSyntax(micros);
         expect(message).toContain(typed);
-        expect(parseUsdCents(typed)).toEqual({ ok: true, micros });
+        expect(parseCredits(typed)).toEqual({ ok: true, micros });
       }
       expect(AUTO_TOP_UP_MIN_AMOUNT_USD_MICROS).toBe(TOP_UP_MIN_USD_MICROS);
     });
 
     test("keeps the displayed limits localized", () => {
-      expect(formatUsd(TOP_UP_MAX_USD_MICROS, lang)).toBe(
-        new Intl.NumberFormat(lang, {
-          style: "currency",
-          currency: "USD",
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        }).format(10_000),
+      expect(formatCredits(TOP_UP_MAX_USD_MICROS, text)).toContain(
+        new Intl.NumberFormat(lang).format(10_000_000n),
       );
     });
   });

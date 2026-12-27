@@ -39,7 +39,7 @@
 | 已开启自动充值，但该功能处于关闭状态                                                        | 自动充值连续两次失败。                                         | 修正付款方式，然后重新开启自动充值。                                                                                                       |
 | 余额较低，但未自动充值                                                                      | 已达到每月上限、订阅未生效，或开启自动充值后尚未产生用量费用。 | 将**每月上限使用情况**与上限进行比较。现在请先手动充值以增加额度。                                                                         |
 | `the transaction has no invoice yet`                                                        | Polar 尚未生成 PDF 文件。                                      | 请稍后重试。                                                                                                                               |
-| `Enter an amount in USD, for example 25.00.`                                                | 金额使用了逗号作为小数分隔符，或包含文本。                     | 使用英文句点作为小数分隔符，例如 `1,000.00`。                                                                                              |
+| `Enter a credit amount, for example 25,000.`                                                | 金额包含文字或无效的分隔符。                                   | 请输入 10 的倍数。 `25,000`.                                                                                                               |
 
 ## 成员和删除
 
@@ -47,7 +47,7 @@
 | --------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------- |
 | `the caller's role in the billing account does not allow this action` | 您的角色已变更，或当前角色不允许此操作。   | 请联系所有者或管理员。参阅[角色](/zh-Hans/guide/accounts-billing/members#roles)。 |
 | `This item was not found, or you no longer have access to it.`        | 结算账户已删除，或您已不再是该账户的成员。 | 请所有者或管理员向您发送邀请。                                                    |
-| `a billing account with a negative balance cannot be deleted`         | 结算账户有欠款。                           | 充值，直至余额达到或超过 $0。                                                     |
+| `a billing account with a negative balance cannot be deleted`         | 结算账户有欠款。                           | 充值，直至余额达到或超过 0 点额度。                                               |
 | `a billing account with linked organizations cannot be deleted`       | 仍有关联的组织。                           | 在 OwnSand 控制台中逐一解除各组织的关联。                                         |
 | `a top-up payment is still awaiting confirmation`                     | Polar 尚未确认一笔充值付款。               | 等待付款确认后重试。                                                              |
 
@@ -55,11 +55,11 @@
 
 如果结算状态不允许执行某项操作，OwnSand 会拒绝该操作并显示以下消息之一。命令行工具和 SDK 显示的消息以第二列中的文本开头，以 Delino Accounts 的网址结尾。在解决结算问题之前，请勿重复发送同一请求。
 
-| 控制台消息的开头                                                       | CLI 和 SDK 消息的开头      | 原因                              | 解决方法                                                                                                          |
-| ---------------------------------------------------------------------- | -------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `No billing account is linked to this organization.`                   | `billing account required` | 未关联结算账户。                  | 由组织所有者[关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)。                                      |
-| `The linked billing account has no active subscription or no balance.` | `billing blocked`          | 订阅未生效，或余额小于或等于 $0。 | [恢复结算账户](/zh-Hans/guide/accounts-billing/non-payment#recover)。                                             |
-| `This organization is suspended`                                       | `billing suspended`        | 组织已被封锁 3 天。               | [恢复结算账户](/zh-Hans/guide/accounts-billing/non-payment#recover)。随后，OwnSand 会恢复运行之前由其暂停的沙箱。 |
+| 控制台消息的开头                                                       | CLI 和 SDK 消息的开头      | 原因                                    | 解决方法                                                                                                          |
+| ---------------------------------------------------------------------- | -------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `No billing account is linked to this organization.`                   | `billing account required` | 未关联结算账户。                        | 由组织所有者[关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)。                                      |
+| `The linked billing account has no active subscription or no balance.` | `billing blocked`          | 订阅未生效，或余额小于或等于 0 点额度。 | [恢复结算账户](/zh-Hans/guide/accounts-billing/non-payment#recover)。                                             |
+| `This organization is suspended`                                       | `billing suspended`        | 组织已被封锁 3 天。                     | [恢复结算账户](/zh-Hans/guide/accounts-billing/non-payment#recover)。随后，OwnSand 会恢复运行之前由其暂停的沙箱。 |
 
 在控制台中关联结算账户时，可能会出现以下消息：
 

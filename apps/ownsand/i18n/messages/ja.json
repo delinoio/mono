@@ -593,5 +593,7 @@
   "devices.kpi.memory": "使用中のメモリ",
   "browser.open": "ブラウザで開く",
   "browser.continue": "ここで続ける",
-  "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。"
+  "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。",
+  "billing.credits.one": "{count} クレジット",
+  "billing.credits.other": "{count} クレジット"
 }

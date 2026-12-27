@@ -15,6 +15,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { Translator } from "delino-i18n";
+import en from "../i18n/messages/en.json";
+import de from "../i18n/messages/de.json";
+import fr from "../i18n/messages/fr.json";
 import { createI18n } from "delino-i18n/react";
 import { toast } from "delino-ui/toast";
 import registry from "../i18n/locales.json";
@@ -25,12 +29,7 @@ import {
   LanguageSelectionProvider,
 } from "./components/language-select.tsx";
 import { API_RESOURCE, AuthMode } from "./config.ts";
-import {
-  formatByteCount,
-  formatTime,
-  formatUsageCostUsdMicros,
-  formatUsdMicros,
-} from "./format.ts";
+import { formatByteCount, formatTime, formatCredits } from "./format.ts";
 import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
 import { renderConsole } from "./test-support.tsx";
 
@@ -222,19 +221,12 @@ describe("language menu in the app shell", () => {
 });
 
 describe("formatting for the selected language", () => {
-  test("formats USD amounts, byte counts and times with Intl", () => {
-    const usd = (lang: string, digits: number) =>
-      new Intl.NumberFormat(lang, {
-        style: "currency",
-        currency: "USD",
-        minimumFractionDigits: 2,
-        maximumFractionDigits: digits,
-      });
-    expect(formatUsdMicros(1_234_567_890n, "de")).toBe(
-      usd("de", 2).format(1234.57),
+  test("formats credits, byte counts and times with Intl", () => {
+    expect(formatCredits(1_234_567_890n, new Translator("de", de, en))).toBe(
+      "1.234.567,89 Credits",
     );
-    expect(formatUsageCostUsdMicros(5_000n, "fr")).toBe(
-      usd("fr", 6).format(0.005),
+    expect(formatCredits(5_000n, new Translator("fr", fr, en))).toBe(
+      "5 crédits",
     );
     expect(formatByteCount(1_536n, "de")).toBe("1,50 KiB");
     const time = { seconds: 0n, nanos: 0 } as Parameters<typeof formatTime>[0];
