@@ -92,7 +92,7 @@
     "docs/about.md": "cf3e7099b0adb3ba9568afd4cec089851e91d83f5fd0c7dad5040e7218c5eefc",
     "docs/developers.md": "780984081fb33fe32a6c649ff7e8d4e17f1402eae0534d87e4ba797631119916",
     "docs/lino.md": "470b183ad7ee78f546a7a6e9d31a42cc01020872c4b5442768555716ae6d32ea",
-    "docs/privacy.md": "85948e704dfe2331a59e8a27078677d785603e5d1e20f230dcd6474f9baf5597"
+    "docs/privacy.md": "ed487fdcc2a1c783a4fc6413dfaf5c67dc302fc59aae5a94f6d16b20fe9468e0"
   },
   "ja": {
     "messages/nav.docs": "7af023c43013b9a53fbff7dd4b5821588bba3319308878229740489152c43f6d",
@@ -187,7 +187,7 @@
     "docs/about.md": "cf3e7099b0adb3ba9568afd4cec089851e91d83f5fd0c7dad5040e7218c5eefc",
     "docs/developers.md": "780984081fb33fe32a6c649ff7e8d4e17f1402eae0534d87e4ba797631119916",
     "docs/lino.md": "470b183ad7ee78f546a7a6e9d31a42cc01020872c4b5442768555716ae6d32ea",
-    "docs/privacy.md": "85948e704dfe2331a59e8a27078677d785603e5d1e20f230dcd6474f9baf5597"
+    "docs/privacy.md": "ed487fdcc2a1c783a4fc6413dfaf5c67dc302fc59aae5a94f6d16b20fe9468e0"
   },
   "zh-Hans": {
     "messages/nav.docs": "7af023c43013b9a53fbff7dd4b5821588bba3319308878229740489152c43f6d",
@@ -282,7 +282,7 @@
     "docs/about.md": "cf3e7099b0adb3ba9568afd4cec089851e91d83f5fd0c7dad5040e7218c5eefc",
     "docs/developers.md": "780984081fb33fe32a6c649ff7e8d4e17f1402eae0534d87e4ba797631119916",
     "docs/lino.md": "470b183ad7ee78f546a7a6e9d31a42cc01020872c4b5442768555716ae6d32ea",
-    "docs/privacy.md": "85948e704dfe2331a59e8a27078677d785603e5d1e20f230dcd6474f9baf5597"
+    "docs/privacy.md": "ed487fdcc2a1c783a4fc6413dfaf5c67dc302fc59aae5a94f6d16b20fe9468e0"
   },
   "es": {
     "messages/nav.docs": "7af023c43013b9a53fbff7dd4b5821588bba3319308878229740489152c43f6d",
@@ -377,7 +377,7 @@
     "docs/about.md": "cf3e7099b0adb3ba9568afd4cec089851e91d83f5fd0c7dad5040e7218c5eefc",
     "docs/developers.md": "780984081fb33fe32a6c649ff7e8d4e17f1402eae0534d87e4ba797631119916",
     "docs/lino.md": "470b183ad7ee78f546a7a6e9d31a42cc01020872c4b5442768555716ae6d32ea",
-    "docs/privacy.md": "85948e704dfe2331a59e8a27078677d785603e5d1e20f230dcd6474f9baf5597"
+    "docs/privacy.md": "ed487fdcc2a1c783a4fc6413dfaf5c67dc302fc59aae5a94f6d16b20fe9468e0"
   },
   "fr": {
     "messages/nav.docs": "7af023c43013b9a53fbff7dd4b5821588bba3319308878229740489152c43f6d",
@@ -472,7 +472,7 @@
     "docs/about.md": "cf3e7099b0adb3ba9568afd4cec089851e91d83f5fd0c7dad5040e7218c5eefc",
     "docs/developers.md": "780984081fb33fe32a6c649ff7e8d4e17f1402eae0534d87e4ba797631119916",
     "docs/lino.md": "470b183ad7ee78f546a7a6e9d31a42cc01020872c4b5442768555716ae6d32ea",
-    "docs/privacy.md": "85948e704dfe2331a59e8a27078677d785603e5d1e20f230dcd6474f9baf5597"
+    "docs/privacy.md": "ed487fdcc2a1c783a4fc6413dfaf5c67dc302fc59aae5a94f6d16b20fe9468e0"
   },
   "de": {
     "messages/nav.docs": "7af023c43013b9a53fbff7dd4b5821588bba3319308878229740489152c43f6d",
@@ -567,7 +567,7 @@
     "docs/about.md": "cf3e7099b0adb3ba9568afd4cec089851e91d83f5fd0c7dad5040e7218c5eefc",
     "docs/developers.md": "780984081fb33fe32a6c649ff7e8d4e17f1402eae0534d87e4ba797631119916",
     "docs/lino.md": "470b183ad7ee78f546a7a6e9d31a42cc01020872c4b5442768555716ae6d32ea",
-    "docs/privacy.md": "85948e704dfe2331a59e8a27078677d785603e5d1e20f230dcd6474f9baf5597"
+    "docs/privacy.md": "ed487fdcc2a1c783a4fc6413dfaf5c67dc302fc59aae5a94f6d16b20fe9468e0"
   },
   "pt-BR": {
     "messages/nav.docs": "7af023c43013b9a53fbff7dd4b5821588bba3319308878229740489152c43f6d",
@@ -662,7 +662,7 @@
     "docs/about.md": "cf3e7099b0adb3ba9568afd4cec089851e91d83f5fd0c7dad5040e7218c5eefc",
     "docs/developers.md": "780984081fb33fe32a6c649ff7e8d4e17f1402eae0534d87e4ba797631119916",
     "docs/lino.md": "470b183ad7ee78f546a7a6e9d31a42cc01020872c4b5442768555716ae6d32ea",
-    "docs/privacy.md": "85948e704dfe2331a59e8a27078677d785603e5d1e20f230dcd6474f9baf5597"
+    "docs/privacy.md": "ed487fdcc2a1c783a4fc6413dfaf5c67dc302fc59aae5a94f6d16b20fe9468e0"
   },
   "en": {
     "messages/home.featuresHeading": "5697d03daef4de9cf8db7cb11755f71358a32b4acca94909a9d449f71040d2dd"
