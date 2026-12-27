@@ -257,10 +257,23 @@ export function Console() {
   const [notice, setNotice] = useState("");
   const [hidden, setHidden] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  // The session that the page shows now, and the ID of a local password session
+  // that pagehide set aside. Tab storage can be unavailable, and then the ID
+  // exists only in memory. The page keeps its JavaScript state when history
+  // restores it, so the ID outlives pagehide in this ref and never leaves memory.
+  const shown = useRef(session);
+  const kept = useRef<Session | null>(null);
+  useEffect(() => {
+    shown.current = session;
+  });
 
   useEffect(() => {
     // Clear sensitive DOM and unmount pending requests before history freezes the page.
     function hide() {
+      // A bearer token stays out of every copy. A sign-out or an authentication
+      // failure has already set the session to null, so nothing is kept for it.
+      const live = shown.current;
+      kept.current = live?.ID && !live.Token ? { ID: live.ID } : null;
       flushSync(() => {
         setHidden(true);
         setSession(null);
@@ -269,7 +282,8 @@ export function Console() {
     }
     function show(event: PageTransitionEvent) {
       if (!event.persisted) return;
-      setSession(restoreSession(window));
+      setSession(restoreSession(window) ?? kept.current);
+      kept.current = null;
       setHidden(false);
     }
     window.addEventListener("pagehide", hide);
