@@ -31,6 +31,7 @@
   "memoryHint": "El gestor lee este documento al inicio de cada ejecución. No incluya secretos.",
   "history": "Historial de cambios",
   "search": "Buscar revisiones",
+  "searchTooLong": "La búsqueda supera los 512 bytes. Acórtela y vuelva a buscar.",
   "empty": "No se encontraron revisiones.",
   "changed": "Hay una versión más reciente. Copie sus cambios antes de descartar el borrador.",
   "savedNotRefreshed": "Su cambio se guardó, pero no se pudo actualizar el historial de cambios.",

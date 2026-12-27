@@ -31,6 +31,7 @@
   "memoryHint": "The manager reads this document at the start of each run. Keep secrets out of it.",
   "history": "Revision history",
   "search": "Search revisions",
+  "searchTooLong": "The search is longer than 512 bytes. Shorten it and search again.",
   "empty": "No revisions found.",
   "changed": "A newer revision is available. Copy your changes before discarding this draft.",
   "savedNotRefreshed": "Your change was saved, but the revision history could not be refreshed.",

@@ -804,3 +804,37 @@ test.each(["processed update", ""])(
     expect(screen.queryByRole("alert")).toBeNull();
   },
 );
+
+test("reports an over-limit or failed memory search without an empty result", async () => {
+  const queries: string[] = [];
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: ({ query }) => {
+      queries.push(query);
+      if (query === "broken")
+        throw new ConnectError("search failed", Code.Unavailable);
+      return {
+        memories:
+          query === "absent" ? [] : [{ revision: 1, markdown: "Notes" }],
+      };
+    },
+  });
+  await screen.findByDisplayValue("Notes");
+  const submit = (value: string) => {
+    enter(messages.search, value);
+    fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  };
+  submit("absent");
+  await screen.findByText(messages.empty);
+  // 171 three-byte characters are 513 UTF-8 bytes but 171 UTF-16 units.
+  submit("한".repeat(171));
+  await screen.findByText(messages.searchTooLong);
+  expect(screen.queryByText(messages.empty)).toBeNull();
+  submit("broken");
+  await screen.findByText(/search failed/);
+  expect(screen.queryByText(messages.searchTooLong)).toBeNull();
+  expect(screen.queryByText(messages.empty)).toBeNull();
+  submit("한".repeat(170));
+  await screen.findByText("Notes", { selector: "pre" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(queries).toEqual(["", "absent", "broken", "한".repeat(170)]);
+});

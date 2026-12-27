@@ -31,6 +31,7 @@
   "memoryHint": "Der Manager liest dieses Dokument bei jedem Start. Geben Sie keine Secrets ein.",
   "history": "Versionsverlauf",
   "search": "Versionen suchen",
+  "searchTooLong": "Die Suche ist länger als 512 Byte. Kürzen Sie sie und suchen Sie erneut.",
   "empty": "Keine Versionen gefunden.",
   "changed": "Eine neuere Version ist verfügbar. Kopieren Sie Ihre Änderungen vor dem Verwerfen.",
   "savedNotRefreshed": "Ihre Änderung wurde gespeichert, aber der Versionsverlauf konnte nicht aktualisiert werden.",

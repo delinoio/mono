@@ -33,6 +33,8 @@ import {
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
+// ListMemory limits a query to 512 UTF-8 bytes, not characters.
+const queryByteLimit = 512;
 
 // Adds a revision that the server confirmed to the cached history.
 function withRevision(
@@ -61,6 +63,7 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
+  const tooLong = new TextEncoder().encode(search).length > queryByteLimit;
   const current = useInfiniteQuery(
     methods.listMemory,
     { workflowId, pageToken: "" },
@@ -69,7 +72,7 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
   const matches = useInfiniteQuery(
     methods.listMemory,
     { workflowId, query: search, pageToken: "" },
-    { ...pagination, enabled: !!search },
+    { ...pagination, enabled: !!search && !tooLong },
   );
   const revisions = search ? matches : current;
   const [draft, edit] = useState<Pick<Memory, "markdown" | "revision">>();
@@ -217,8 +220,8 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
           className="grow"
           type="search"
           value={query}
-          maxLength={512}
           aria-label={t("search")}
+          aria-invalid={tooLong || undefined}
           onChange={(e) => {
             setQuery(e.target.value);
             if (!e.target.value) setSearch("");
@@ -228,23 +231,30 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
           {t("search")}
         </Button>
       </form>
-      {search && <Problem error={matches.error} />}
-      {revisions.isPending ? (
-        <p role="status">{t("loading")}</p>
-      ) : history.length ? (
-        history.map((m) => (
-          <details key={m.revision}>
-            <summary>
-              #{m.revision.toLocaleString(lang)} ·{" "}
-              <DateTime value={m.createdAt} />
-            </summary>
-            <pre>{m.markdown}</pre>
-          </details>
-        ))
+      {tooLong ? (
+        <p role="alert">{t("searchTooLong")}</p>
       ) : (
-        <small>{t("empty")}</small>
+        <>
+          {search && <Problem error={matches.error} />}
+          {revisions.isPending ? (
+            <p role="status">{t("loading")}</p>
+          ) : history.length ? (
+            history.map((m) => (
+              <details key={m.revision}>
+                <summary>
+                  #{m.revision.toLocaleString(lang)} ·{" "}
+                  <DateTime value={m.createdAt} />
+                </summary>
+                <pre>{m.markdown}</pre>
+              </details>
+            ))
+          ) : (
+            // A failed read has no result, so it is not an empty result.
+            revisions.isSuccess && <small>{t("empty")}</small>
+          )}
+          <More list={revisions} />
+        </>
       )}
-      <More list={revisions} />
     </div>
   );
 }
