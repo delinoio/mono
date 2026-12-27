@@ -37,6 +37,9 @@ import {
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
+// The API limits JSON inputs and manual values to 64 KiB of UTF-8, not
+// characters.
+const jsonByteLimit = 64 * 1024;
 const statuses: Record<Status, MessageKey> = {
   [Status.UNSPECIFIED]: "unknown",
   [Status.PAUSED]: "paused",
@@ -55,6 +58,10 @@ const kinds: Record<Kind, MessageKey> = {
   [Kind.SLEEP]: "timer",
   [Kind.SCRIPT]: "script",
 };
+
+function exceedsJsonLimit(text: string) {
+  return new TextEncoder().encode(text).length > jsonByteLimit;
+}
 
 function State({ value }: { value: Status }) {
   const { t } = useI18n();
@@ -187,7 +194,8 @@ function Start({
   const start = useMutation(methods.startRun, { onSuccess: refresh });
   const [event, setEvent] = useState(false);
   const [input, setInput] = useState("{}");
-  const valid = isJson(input);
+  const tooLarge = exceedsJsonLimit(input);
+  const valid = !tooLarge && isJson(input);
   // A response lost after commit must resolve to the original run. Rotate
   // only after acknowledgement or a change to the submitted parameters.
   const last = useRef<{ input: string; eventName: string; id: string } | null>(
@@ -252,7 +260,7 @@ function Start({
       </div>
       {!valid && (
         <small className="field-error" role="status">
-          {t("invalidJson")}
+          {t(tooLarge ? "inputTooLarge" : "invalidJson")}
         </small>
       )}
       <Problem error={start.error} />
@@ -660,8 +668,7 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
     ),
   );
   function valid() {
-    if (new TextEncoder().encode(value).length > 64 * 1024 || !isJson(value))
-      return false;
+    if (exceedsJsonLimit(value) || !isJson(value)) return false;
     const result = JSON.parse(value);
     return agent
       ? result?.sessionId === "" &&

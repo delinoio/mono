@@ -48,6 +48,7 @@
   "deleteConfirm": "删除此文档及其所有修订版本？现有运行记录将保留。",
   "input": "输入 (JSON)",
   "invalidJson": "请输入有效的 JSON。",
+  "inputTooLarge": "输入超过 65,536 个 UTF-8 字节。请缩短后再开始运行。",
   "start": "开始运行",
   "noRuns": "尚无运行记录。",
   "timeline": "运行时间线",

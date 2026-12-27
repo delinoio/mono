@@ -1379,3 +1379,37 @@ test("reports an over-limit or failed memory search without an empty result", as
   expect(screen.queryByRole("alert")).toBeNull();
   expect(queries).toEqual(["", "absent", "broken", "한".repeat(170)]);
 });
+
+test("does not start a run with input over 64 KiB of UTF-8", async () => {
+  let starts = 0;
+  mount(<Workflows />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
+    listRuns: () => ({ runs: [] }),
+    startRun: () => {
+      starts += 1;
+      return {};
+    },
+  });
+  await screen.findByText(messages.noRuns);
+  const input = screen.getByLabelText(messages.input);
+  const start = screen.getByRole("button", {
+    name: messages.start,
+  }) as HTMLButtonElement;
+  // The quotes of a JSON string take two of the bytes.
+  const atLimit = `"${"a".repeat(65534)}"`;
+  for (const value of [atLimit, `"${"é".repeat(32767)}"`]) {
+    enter(messages.input, value);
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(start.disabled).toBe(false);
+    expect(screen.queryByText(messages.inputTooLarge)).toBeNull();
+  }
+  for (const value of [`"${"a".repeat(65535)}"`, `"${"é".repeat(32768)}"`]) {
+    enter(messages.input, value);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(start.disabled).toBe(true);
+    screen.getByText(messages.inputTooLarge);
+    fireEvent.submit(start.form as HTMLFormElement);
+  }
+  await act(async () => {});
+  expect(starts).toBe(0);
+});
