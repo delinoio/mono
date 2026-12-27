@@ -457,6 +457,8 @@ test("files that package tasks read outside their package select workspace tasks
     "scripts/ci/workspace-packages.mjs",
     "scripts/ci/nested-license-files.sh",
     "scripts/ci/server-notices.sh",
+    "scripts/dev/e2e-api/config.ts",
+    "scripts/dev/e2e-api/session.ts",
     "LICENSE-APACHE",
     "NOTICE",
   ]) {

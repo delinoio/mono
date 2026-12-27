@@ -65,6 +65,7 @@ Append `accounts`, `ownsand`, `sandrun` or `sandcrew` to run one suite. Argument
 
 - Put the config in `apps/<app>/e2e-api.config.ts` and the tests in `apps/<app>/e2e-api/`. The output goes to `.e2e/api/`. `pnpm test:e2e`, the `e2e` MCP sessions of the app config and the `flaky-test` job do not run these tests.
 - The TypeScript runner in `scripts/dev/e2e-api/` builds the required Go programs, starts the database and external service fixtures, starts the API and waits for it to become healthy. It runs `e2e run` with the app config and stops the processes on exit. The database fixture creates a unique database per suite and drops it when the runner closes its input. Go tests do not start browser tests.
+- The suites import modules of the runner, so the `typecheck` and `lint` tasks of each console read them. The console `turbo.json` declares `scripts/dev/e2e-api/*` as an input of these tasks, and a change there selects the `workspace` output. Without them, CI does not check the console types again, or Turbo restores a cached pass.
 - The runner reserves a loopback port for the console and gives the origin to the server as its allowed CORS origin. The config fails without the variables of the runner.
 - Fakes replace only services outside the API server under test, for example Logto, Delino Accounts and object storage. The suite needs no secret, so it can also run for pull requests from forks.
 - The harness signs access tokens with a test key that the server trusts. The tests store them as a Logto SDK session. The suite does not cover the sign-in redirect.
