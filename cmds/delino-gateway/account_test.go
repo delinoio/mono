@@ -583,3 +583,48 @@ func TestAccountOnCloudWithLocalForm(t *testing.T) {
 		t.Fatal("disclosed the key")
 	}
 }
+
+// Next steps and the Error line quote names, model IDs and failure messages.
+// Each control or format character must appear as an escape, and none may be
+// removed, or a command names another stored value.
+func TestAccountTextEscapesNextStepsAndErrors(t *testing.T) {
+	const hidden = "a\tb\x1bc\u007fd\u009be\u00adf\u200bg\u202eh\ufeffi\U000e0001j"
+	const shown = `a\u0009b\u001bc\u007fd\u009be\u00adf\u200bg\u202eh\ufeffi\udb40\udc01j`
+	const plain = `printf '%s\n' '{"Name":"a b"}' | it'\''s é` + "\u00a0" + `\`
+	steps := []connect.Step{
+		{Code: connect.StepRoute, Text: "text " + hidden, Command: "command " + hidden},
+		{Code: connect.StepVerify, Text: plain, Command: plain},
+	}
+	wantSteps := "Next steps:\n  route_alias: text " + shown + "\n    command " + shown + "\n  verify: " + plain + "\n    " + plain + "\n"
+	failure := &connect.Problem{Code: "invalid_argument", Message: "bad " + hidden, Hint: "use " + hidden}
+	result := connect.Result{Name: "n", Status: connect.Failed, CheckedBy: connect.Unchecked, Error: failure, NextSteps: steps}
+	for name, tc := range map[string]struct {
+		want  string
+		print func(io.Writer) error
+	}{
+		"status": {"Account: n\n" + wantSteps, func(w io.Writer) error {
+			return printAccount(w, connect.Report{Overview: connect.Overview{Name: "n"}, NextSteps: steps})
+		}},
+		"result": {"Account: n\nResult: failed\nError: bad " + shown + " use " + shown + "\n" + wantSteps, func(w io.Writer) error {
+			return printResult(w, result)
+		}},
+	} {
+		var out bytes.Buffer
+		if err := tc.print(&out); err != nil || out.String() != tc.want {
+			t.Errorf("%s: got %q, want %q, %v", name, out.String(), tc.want, err)
+		}
+	}
+	// A command with a JSON input keeps the stored model ID.
+	var model string
+	if err := json.Unmarshal([]byte(`"`+escapedText("gpt\u009b\U000e0001")+`"`), &model); err != nil || model != "gpt\u009b\U000e0001" {
+		t.Errorf("model %q, %v", model, err)
+	}
+	// JSON output keeps the data of the result.
+	var out bytes.Buffer
+	if err := (options{json: true}).printResults(&out, []connect.Result{result}, false); err == nil {
+		t.Error("a failed result must fail the command")
+	}
+	if got := decodeResult(t, out.String()); got.Error.Message != failure.Message || !slices.Equal(got.NextSteps, steps) {
+		t.Errorf("%+v", got)
+	}
+}

@@ -39,7 +39,7 @@ import {
   isTerminalError,
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
-import { useI18n } from "../i18n.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
 import {
   FOLLOW_ALL_PAGES_OPTIONS,
   boundaryOf,
@@ -53,6 +53,9 @@ import { enumText } from "../text.ts";
 
 /** Token lifetimes that the console offers; the maximum is 24 hours. */
 const TTL_HOURS = [1, 6, 12, 24] as const;
+
+/** The lifetime that each opening of the create dialog starts with. */
+const DEFAULT_TTL_HOURS = String(TTL_HOURS[0]);
 
 /** CLI command for enrolling a host with a one-time enrollment token. */
 const ENROLL_COMMAND = "ownsand-agent enroll";
@@ -108,6 +111,8 @@ export function EnrollmentTokensPage() {
   const [filter, setFilter] = useState<TokenFilter>(TokenFilter.All);
   const i18n = useI18n();
   const { t, lang } = i18n;
+  // The revoke toast follows an await, so it uses the language active then.
+  const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
   const refresh = () => invalidateServices(queryClient, DeviceService);
@@ -154,7 +159,7 @@ export function EnrollmentTokensPage() {
     onSuccess: refresh,
   });
   const [creating, setCreating] = useState(false);
-  const [ttl, setTtl] = useState("1");
+  const [ttl, setTtl] = useState(DEFAULT_TTL_HOURS);
   const [token, setToken] = useState<string>();
   const [revoking, setRevoking] = useState<EnrollmentToken>();
   const revokingId =
@@ -189,7 +194,13 @@ export function EnrollmentTokensPage() {
         title={t("enrollmentTokens.title")}
         description={t("enrollmentTokens.description")}
         action={
-          <Button onClick={() => setCreating(true)}>
+          <Button
+            onClick={() => {
+              // A new opening does not take over the lifetime of an earlier one.
+              setTtl(DEFAULT_TTL_HOURS);
+              setCreating(true);
+            }}
+          >
             {t("enrollmentTokens.create")}
           </Button>
         }
@@ -334,7 +345,7 @@ export function EnrollmentTokensPage() {
             organizationId,
             enrollmentTokenId: revoking.enrollmentTokenId,
           });
-          toast.success(t("enrollmentTokens.revoked"));
+          toast.success(latestT("enrollmentTokens.revoked"));
         }}
       />
       <FormDialog

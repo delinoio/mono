@@ -794,9 +794,16 @@ func TestCrashDuringFlush(t *testing.T) {
 			if e.count("transcript_uploads") != 1 || e.tail(s.SessionId) != 2 || len(e.store.keys(s.SessionId)) != before+1 {
 				t.Fatal("crash state")
 			}
+			// The exit left the outcome of the upload unknown, so its key stays
+			// queued after each deletion.
 			due := func() {
 				e.exec("UPDATE pending_object_deletions SET not_before=now()")
-				e.eventually("the object deletion", func() bool { return e.count("pending_object_deletions") == 0 })
+				e.eventually("the object deletion", func() bool {
+					return scalar[int](e, "SELECT count(*) FROM pending_object_deletions WHERE not_before<=now() OR settled") == 0
+				})
+				if e.count("pending_object_deletions") == 0 {
+					t.Fatal("unknown upload retired")
+				}
 			}
 			if then == "flush" {
 				e.start()
