@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: Delino
   text: IA que trabaja para usted, en su propio hardware
-  tagline: Conozca a Lino, un asistente personal que recuerda lo que usted comparte y está atento a los cambios, desarrollado junto con puertas de enlace de IA y sandboxes privados para equipos.
+  tagline: Conozca a Lino, un asistente personal que recuerda lo que usted comparte y está atento a los cambios. Para los equipos, Delino desarrolla además puertas de enlace de IA y sandboxes privados.
   actions:
     - theme: brand
       text: Conozca a Lino

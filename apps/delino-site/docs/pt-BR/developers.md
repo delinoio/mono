@@ -21,7 +21,7 @@ Ofereça aos seus aplicativos um único endpoint para acessar seus provedores de
 
 ### OwnSand
 
-Transforme suas máquinas Linux, macOS e Windows em uma nuvem privada de sandboxes. Cada sandbox é executado como uma máquina virtual isolada cujo disco permanece no seu dispositivo. Gerencie dispositivos e sandboxes pelo console web, pela CLI da Delino ou pelos SDKs para TypeScript e Go.
+Transforme suas máquinas Linux, macOS e Windows em uma nuvem privada de sandboxes. Cada sandbox é executado como uma máquina virtual isolada cujo disco permanece no seu dispositivo. Gerencie dispositivos e sandboxes pelo console web, pela CLI da Delino ou pelo SDK para Go.
 
 [Leia o guia do OwnSand](https://docs.delino.io/guide/ownsand)
 
@@ -44,7 +44,7 @@ Integre agentes de programação — incluindo OpenAI Codex, Claude Code, Grok B
 - **SandRun** usa o OwnSand como base para que os jobs de CI e as sessões de desenvolvimento compartilhem uma única fila e as mesmas máquinas.
 - **BYOA by Delino** funciona de forma independente e não exige uma conta Delino.
 
-## Licenciamento transparente
+## Licenciamento
 
 Todo o código-fonte está disponível em [delinoio/mono](https://github.com/delinoio/mono).
 

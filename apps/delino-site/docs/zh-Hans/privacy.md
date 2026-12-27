@@ -30,7 +30,7 @@ Delino 软件的设计遵循一条简单的原则：让任务在您掌控的设�
 
 ## 安全与透明度
 
-- 所有托管和自托管开发者服务的公开文档均可在 [Delino Docs](https://docs.delino.io) 上查阅。
+- [Delino Docs](https://docs.delino.io) 提供 Delino Gateway、OwnSand、SandRun 和 BYOA by Delino 的公开指南。
 - 源代码和发布版本校验和（`SHA256SUMS`）均发布在 [GitHub](https://github.com/delinoio/mono) 上。
 
 进一步了解[关于 Delino 的信息](/zh-Hans/about)、探索 [Lino](/zh-Hans/lino)，或查看[开发者工具](/zh-Hans/developers)。

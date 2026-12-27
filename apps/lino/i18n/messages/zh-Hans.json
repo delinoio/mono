@@ -25,7 +25,7 @@
   "auth.signIn": "使用 Delino 登录",
   "auth.code": "请在浏览器中核对此代码以完成登录。",
   "auth.signOut": "退出登录",
-  "auth.disabled": "此版本不支持登录。请安装已配置的 Lino Desktop 版本。",
+  "auth.disabled": "此版本不支持登录。请安装已配置的 Lino 版本。",
   "auth.failed": "登录失败。请重试。",
   "auth.expired": "您的会话已过期。请重新登录。",
   "auth.account": "管理 Delino 账户",

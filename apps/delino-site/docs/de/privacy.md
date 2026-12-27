@@ -30,7 +30,7 @@ Die Software von Delino folgt einem einfachen Grundsatz: Die Ausführung von Auf
 
 ## Sicherheit und Transparenz
 
-- Die öffentliche Dokumentation zu allen gehosteten und selbst gehosteten Entwicklerdiensten finden Sie auf [Delino Docs](https://docs.delino.io).
+- Auf [Delino Docs](https://docs.delino.io) finden Sie öffentliche Leitfäden zu Delino Gateway, OwnSand, SandRun und BYOA by Delino.
 - Der Quellcode und die Prüfsummen der veröffentlichten Versionen (`SHA256SUMS`) werden auf [GitHub](https://github.com/delinoio/mono) veröffentlicht.
 
 Erfahren Sie mehr [über Delino](/de/about), entdecken Sie [Lino](/de/lino) oder sehen Sie sich die [Entwicklertools](/de/developers) an.

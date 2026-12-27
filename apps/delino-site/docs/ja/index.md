@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: Delino
   text: あなたのハードウェアで、あなたのために働く AI
-  tagline: Lino は、あなたが共有したことを覚え、変化を見守るパーソナルアシスタントです。チーム向けのプライベート AI ゲートウェイやサンドボックスとともに開発されました。
+  tagline: Lino は、あなたが共有したことを覚え、変化を見守るパーソナルアシスタントです。Delino はチーム向けに、プライベート AI ゲートウェイやサンドボックスも開発しています。
   actions:
     - theme: brand
       text: Lino を知る

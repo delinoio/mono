@@ -21,7 +21,7 @@ Give your applications one endpoint for your model providers. Manage model alias
 
 ### OwnSand
 
-Turn your Linux, macOS, and Windows machines into a private sandbox cloud. Each sandbox runs as an isolated virtual machine whose disk stays on your device. Manage devices and sandboxes from the web console, the Delino CLI, or the TypeScript and Go SDKs.
+Turn your Linux, macOS, and Windows machines into a private sandbox cloud. Each sandbox runs as an isolated virtual machine whose disk stays on your device. Manage devices and sandboxes from the web console, the Delino CLI, or the Go SDK.
 
 [Read the OwnSand guide](https://docs.delino.io/guide/ownsand)
 
@@ -44,7 +44,7 @@ Embed coding agents — including OpenAI Codex, Claude Code, Grok Build, Google 
 - **SandRun** builds on OwnSand so CI jobs and dev sessions share one queue and the same machines.
 - **BYOA by Delino** works on its own and requires no Delino account.
 
-## Transparent licensing
+## Licensing
 
 All source code lives in [delinoio/mono](https://github.com/delinoio/mono).
 

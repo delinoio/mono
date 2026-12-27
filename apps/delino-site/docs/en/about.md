@@ -7,14 +7,14 @@ outline: false
 
 # About Delino
 
-Delino builds AI software and execution infrastructure that run on hardware you own and control — for everyday people and for engineering teams.
+Delino builds AI software and execution infrastructure for individuals and engineering teams. Both run on hardware you own and control.
 
-## One foundation for everyday AI and developer infrastructure
+## Products for individuals and teams
 
-Modern AI tools often force a trade-off between convenience and control. Delino builds one practical foundation so you do not have to choose:
+Delino wants AI tools to be convenient without taking control away from you.
 
-- **For individuals:** [Lino](/lino) turns that foundation into a calm personal assistant that remembers what you share, monitors what you ask it to watch, and explains every finding with clear evidence.
-- **For developers and teams:** [Delino Gateway, OwnSand, SandRun, and BYOA by Delino](/developers) give you modular building blocks to route models, run isolated VM sandboxes on your own computers, queue CI and dev sessions, and embed local coding agents into desktop apps.
+- **For individuals:** [Lino](/lino) is a personal assistant that remembers what you share, watches what you ask it to watch, and shows the evidence for each finding.
+- **For developers and teams:** [Delino Gateway, OwnSand, SandRun, and BYOA by Delino](/developers) let you route model requests, run isolated VM sandboxes on your own computers, queue CI jobs and dev sessions, and add local coding agents to desktop apps.
 
 ## Open source and source-available code
 
