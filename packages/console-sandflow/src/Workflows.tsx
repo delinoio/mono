@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
+import { Code } from "@connectrpc/connect";
 import { useInfiniteQuery, useMutation } from "@connectrpc/connect-query";
 import {
   Mode,
@@ -225,7 +226,12 @@ function Editor({
   const nameField = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const saveError = useRef<HTMLDivElement>(null);
-  const save = useMutation(methods.saveWorkflow, { onSuccess: refresh });
+  const save = useMutation(methods.saveWorkflow, {
+    onSuccess: refresh,
+    // A conflict means that the cached revision is stale. Read the newer one,
+    // so that the next editor starts from it.
+    onError: (error) => (error.code === Code.Aborted ? refresh() : undefined),
+  });
   // A small screen does not show the whole form. These effects run after the
   // message renders, so that it is in view together with its target.
   useEffect(() => {

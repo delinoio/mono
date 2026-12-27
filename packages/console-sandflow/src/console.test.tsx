@@ -322,6 +322,53 @@ test("brings a blank name or a failed save into view", async () => {
   }
 });
 
+test("reopens the editor on the current revision after a save conflict", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "Check",
+    source: "Check the branch",
+    mode: Mode.GOAL,
+    runnerProfileId: "linux",
+  });
+  const revisions: number[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      revisions.push(workflow.revision);
+      if (workflow.revision !== head.revision)
+        throw new ConnectError("workflow changed", Code.Aborted);
+      head = create(WorkflowSchema, {
+        ...workflow,
+        revision: workflow.revision + 1,
+      });
+      return { workflow: head };
+    },
+  });
+  const tab = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  await screen.findByRole("heading", { name: "Check" });
+  tab(messages.edit);
+  head = create(WorkflowSchema, { ...head, revision: 2, name: "Renamed" });
+  enter(messages.goal, "Stale change");
+  tab(messages.save);
+  await screen.findByText(/workflow changed/);
+  tab(messages.runs);
+  tab(messages.edit);
+  expect((screen.getByLabelText(messages.name) as HTMLInputElement).value).toBe(
+    "Renamed",
+  );
+  enter(messages.goal, "Fresh change");
+  tab(messages.save);
+  await waitFor(() => expect(revisions).toEqual([1, 2]));
+  await waitFor(() => expect(head.source).toBe("Fresh change"));
+});
+
 test("reuses a delivery ID when retrying a lost start response", async () => {
   const ids: string[] = [];
   mount(<Workflows />, {
