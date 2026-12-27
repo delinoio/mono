@@ -470,7 +470,7 @@ The unsigned build has no signing secrets. A fresh macOS runner in `releases` do
 
 The jobs need the credentials and the update public key. To turn off the releases of the app, add `@apps/delidev` to the `ignore` list of Changesets. The plan then never selects it, and every job below is skipped. The [app contract](apps-delidev-foundation.md#setup-before-the-first-release) lists the setup steps. `deploy-plan.mjs --check` rejects a change that removes the app from the `ignore` list while the public key is empty.
 
-These jobs run before the version commit. `deploy-servers` and `release` wait for them, so a failure stops the run before the first deployment, and no package gets a version commit or a tag:
+The following jobs can run alongside `deploy-servers` and `deploy-static-sites`. The `release` job waits for the selected deployments and all selected DeliDev jobs below. If a build, signature or store check fails, deployments can still finish and stay live, but the run creates no version commit or tags and skips publication.
 
 1. `build-delidev` calls `ci-delidev.yml`, the workflow that also checks pull requests. The jobs write the planned version with `native-version.mjs set`, build the unsigned app for every target and upload the output. They have no deployment environment, no secrets and no build cache.
 2. `sign-delidev-macos` signs the code in both apps from the inside out with the Developer ID and the hardened runtime, notarizes and staples each app, creates the update archive, and then creates, signs, notarizes and staples the disk image. Only the CEF helper processes have an entitlement, `com.apple.security.cs.allow-jit`. Without it, the app starts but shows no page.

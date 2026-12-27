@@ -2,8 +2,8 @@ name: Deploy
 # Pending changesets on `main` select the jobs to run. Builds run in parallel
 # and signing starts as each job's inputs become available. Deploy servers
 # (Fly.io and the shared VPS), then static sites (Cloudflare Pages). Both
-# deployments can overlap the Lino iOS build. Wait for all selected builds
-# and deployments before committing versions and pushing tags.
+# deployments can overlap DeliDev builds and signing and the Lino iOS build.
+# Wait for all selected builds, signatures and deployments before tagging.
 # After tagging, publish binaries, npm packages and DeliDev, and upload Lino
 # to TestFlight. The Gateway image on GHCR waits for binary publication.
 # The PlanetScale Postgres database has no migration job yet; see
@@ -763,7 +763,7 @@ jobs:
 
   deploy-servers:
     name: Deploy servers
-    # Only release needs the Lino iOS archive before it can tag the deployment.
+    # DeliDev and Lino iOS jobs can run alongside both deployments.
     # `!failure()` allows skipped jobs when the plan selects only some targets.
     needs:
       [
@@ -776,11 +776,6 @@ jobs:
         sign-ownsand-macos,
         sign-ownsand-windows,
         build-npm-packages,
-        build-delidev,
-        sign-delidev-macos,
-        sign-delidev-ios,
-        sign-delidev-android,
-        sign-delidev-updates,
       ]
     if: ${{ !cancelled() && !failure() && needs.plan.outputs.has_servers == 'true' }}
     runs-on: ubuntu-latest
@@ -1051,7 +1046,7 @@ jobs:
         sign-delidev-android,
         sign-delidev-updates,
       ]
-    # Wait for both deployments and the independent Lino iOS build.
+    # Wait for both deployments, the DeliDev builds and signatures, and Lino iOS.
     # Jobs skipped by the plan do not block the release.
     if: ${{ !cancelled() && !failure() && needs.plan.outputs.has_changesets == 'true' }}
     runs-on: ubuntu-latest
