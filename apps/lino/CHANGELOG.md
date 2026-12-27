@@ -1,5 +1,11 @@
 # @apps/lino
 
+## 0.1.5
+
+### Patch Changes
+
+- fd9fdef: Fix automatic TestFlight uploads that stopped before signing the iOS build.
+
 ## 0.1.4
 
 ### Patch Changes
