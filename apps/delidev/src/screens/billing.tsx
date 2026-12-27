@@ -1,0 +1,1006 @@
+// SPDX-License-Identifier: Apache-2.0
+import { createClient } from "@connectrpc/connect";
+import { useTransport } from "@connectrpc/connect-query";
+import {
+  AccountAppearance,
+  AccountService,
+} from "@delino/accounts-protos/v1/account_pb";
+import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
+import {
+  CreditService,
+  LedgerEntryKind,
+  SubscriptionStatus,
+} from "@delino/accounts-protos/v1/credit_pb";
+import {
+  BillingStatus,
+  BillingUsageService,
+  ServiceId,
+} from "@delino/accounts-protos/v1/usage_pb";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import {
+  AlertDialog,
+  AlertDialogActions,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "delino-ui/alert-dialog";
+import { Badge, BadgeVariant } from "delino-ui/badge";
+import { Banner, BannerVariant } from "delino-ui/banner";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import {
+  Dialog,
+  DialogActions,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "delino-ui/dialog";
+import { EmptyState } from "delino-ui/empty-state";
+import { NumberInput } from "delino-ui/number-input";
+import { PageHeader } from "delino-ui/page-header";
+import { Select, SelectOption } from "delino-ui/select";
+import { StatCard, StatGrid, StatTone } from "delino-ui/stat-card";
+import { Switch } from "delino-ui/switch";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "delino-ui/tabs";
+import { TextField } from "delino-ui/text-field";
+import { toast } from "delino-ui/toast";
+import { useEffect, useMemo, useState } from "react";
+import {
+  formatCredits,
+  formatTimestamp,
+  formatUsd,
+  openExternalUrl,
+  pages,
+  useRequestIds,
+} from "../api.ts";
+import { useI18n } from "../i18n.ts";
+import { Failure } from "../ui/failure.tsx";
+import { LoadingList, SectionCard } from "../ui/screen.tsx";
+import { useWorkspace } from "../workspace-context.tsx";
+
+enum BillingTab {
+  Billing = "billing",
+  Account = "account",
+}
+
+const USD_MICROS = 1_000_000n;
+
+function usdToMicros(usd: number): bigint {
+  return BigInt(Math.round(usd * 100)) * 10_000n;
+}
+
+function microsToUsdNumber(micros: bigint | undefined): number {
+  if (!micros) return 0;
+  return Number(micros) / Number(USD_MICROS);
+}
+
+export function BillingWorkspace() {
+  const { t, lang } = useI18n();
+  const transport = useTransport();
+  const workspace = useWorkspace();
+  const topUpIds = useRequestIds();
+
+  const [tab, setTab] = useState<BillingTab>(BillingTab.Billing);
+  const [selectedAccountId, setSelectedAccountId] = useState("");
+  const [createAccountOpen, setCreateAccountOpen] = useState(false);
+  const [topUpOpen, setTopUpOpen] = useState(false);
+  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
+
+  const billingAccountsApi = useMemo(
+    () => createClient(BillingAccountService, transport),
+    [transport],
+  );
+  const creditApi = useMemo(
+    () => createClient(CreditService, transport),
+    [transport],
+  );
+  const usageApi = useMemo(
+    () => createClient(BillingUsageService, transport),
+    [transport],
+  );
+  const accountApi = useMemo(
+    () => createClient(AccountService, transport),
+    [transport],
+  );
+
+  const accounts = useQuery({
+    queryKey: ["billing-accounts"],
+    queryFn: ({ signal }) =>
+      pages(signal, async (pageToken) => {
+        const res = await billingAccountsApi.listBillingAccounts(
+          { pageSize: 200, pageToken },
+          { signal },
+        );
+        return {
+          items: res.billingAccounts,
+          nextPageToken: res.nextPageToken,
+        };
+      }),
+  });
+
+  const activeAccount =
+    accounts.data?.find((a) => a.billingAccountId === selectedAccountId) ??
+    accounts.data?.[0];
+  const accountId = activeAccount?.billingAccountId ?? "";
+
+  const balance = useQuery({
+    queryKey: ["billing-balance", accountId],
+    enabled: Boolean(accountId),
+    queryFn: ({ signal }) =>
+      creditApi.getBalance({ billingAccountId: accountId }, { signal }),
+  });
+
+  const subscription = useQuery({
+    queryKey: ["billing-subscription", accountId],
+    enabled: Boolean(accountId),
+    queryFn: async ({ signal }) => {
+      const res = await creditApi.getSubscription(
+        { billingAccountId: accountId },
+        { signal },
+      );
+      return res.subscription ?? null;
+    },
+  });
+
+  const autoTopUp = useQuery({
+    queryKey: ["billing-auto-top-up", accountId],
+    enabled: Boolean(accountId),
+    queryFn: async ({ signal }) => {
+      const res = await creditApi.getAutoTopUpSettings(
+        { billingAccountId: accountId },
+        { signal },
+      );
+      return res.settings ?? null;
+    },
+  });
+
+  const alerts = useQuery({
+    queryKey: ["billing-alerts", accountId],
+    enabled: Boolean(accountId),
+    queryFn: async ({ signal }) => {
+      const res = await creditApi.getAlertSettings(
+        { billingAccountId: accountId },
+        { signal },
+      );
+      return res.settings ?? null;
+    },
+  });
+
+  const ledger = useQuery({
+    queryKey: ["billing-ledger", accountId],
+    enabled: Boolean(accountId),
+    queryFn: ({ signal }) =>
+      pages(signal, async (pageToken) => {
+        const res = await creditApi.listLedgerEntries(
+          { billingAccountId: accountId, pageSize: 50, pageToken },
+          { signal },
+        );
+        return {
+          items: res.ledgerEntries,
+          nextPageToken: res.nextPageToken,
+        };
+      }),
+  });
+
+  const invoices = useQuery({
+    queryKey: ["billing-invoices", accountId],
+    enabled: Boolean(accountId),
+    queryFn: ({ signal }) =>
+      pages(signal, async (pageToken) => {
+        const res = await creditApi.listInvoices(
+          { billingAccountId: accountId, pageSize: 50, pageToken },
+          { signal },
+        );
+        return { items: res.invoices, nextPageToken: res.nextPageToken };
+      }),
+  });
+
+  const linkedOrgs = useQuery({
+    queryKey: ["billing-linked-orgs", accountId],
+    enabled: Boolean(accountId),
+    queryFn: ({ signal }) =>
+      pages(signal, async (pageToken) => {
+        const res = await usageApi.listLinkedOrganizations(
+          { billingAccountId: accountId, pageSize: 100, pageToken },
+          { signal },
+        );
+        return {
+          items: res.linkedOrganizations,
+          nextPageToken: res.nextPageToken,
+        };
+      }),
+  });
+
+  // Account & Security queries
+  const profile = useQuery({
+    queryKey: ["account-profile"],
+    enabled: tab === BillingTab.Account,
+    queryFn: async ({ signal }) => {
+      const res = await accountApi.getProfile({}, { signal });
+      return res.profile ?? null;
+    },
+  });
+
+  const preferences = useQuery({
+    queryKey: ["account-preferences"],
+    enabled: tab === BillingTab.Account,
+    queryFn: async ({ signal }) => {
+      const res = await accountApi.getPreferences({}, { signal });
+      return res.preferences ?? null;
+    },
+  });
+
+  const deletionStatus = useQuery({
+    queryKey: ["account-deletion-status"],
+    enabled: tab === BillingTab.Account,
+    queryFn: ({ signal }) =>
+      accountApi.getAccountDeletionStatus({}, { signal }),
+  });
+
+  // Billing mutations
+  const startSub = useMutation({
+    mutationFn: () =>
+      creditApi.startSubscription({ billingAccountId: accountId }),
+    onSuccess: async (res) => {
+      if (res.checkoutUrl) {
+        await openExternalUrl(res.checkoutUrl);
+      }
+      void subscription.refetch();
+    },
+    onError: () => toast.error(t("error.internal")),
+  });
+
+  const cancelSub = useMutation({
+    mutationFn: () =>
+      creditApi.cancelSubscription({ billingAccountId: accountId }),
+    onSuccess: () => {
+      toast.success(t("billing.subCanceled"));
+      void subscription.refetch();
+    },
+    onError: () => toast.error(t("error.internal")),
+  });
+
+  const resumeSub = useMutation({
+    mutationFn: () =>
+      creditApi.resumeSubscription({ billingAccountId: accountId }),
+    onSuccess: () => {
+      toast.success(t("billing.subResumed"));
+      void subscription.refetch();
+    },
+    onError: () => toast.error(t("error.internal")),
+  });
+
+  const openInvoice = useMutation({
+    mutationFn: (paddleTransactionId: string) =>
+      creditApi.getInvoiceUrl({
+        billingAccountId: accountId,
+        paddleTransactionId,
+      }),
+    onSuccess: async (res) => {
+      if (res.invoiceUrl) {
+        await openExternalUrl(res.invoiceUrl);
+      }
+    },
+    onError: () => toast.error(t("error.internal")),
+  });
+
+  // Auto top-up & alert local form state
+  const [autoEnabled, setAutoEnabled] = useState(false);
+  const [thresholdUsd, setThresholdUsd] = useState<number | null>(10);
+  const [topUpAmountUsd, setTopUpAmountUsd] = useState<number | null>(25);
+  const [monthlyCapUsd, setMonthlyCapUsd] = useState<number | null>(250);
+  const [alertThresholdUsd, setAlertThresholdUsd] = useState<number | null>(10);
+
+  useEffect(() => {
+    const s = autoTopUp.data;
+    if (!s) return;
+    setAutoEnabled(s.enabled);
+    setThresholdUsd(microsToUsdNumber(s.thresholdUsdMicros) || 10);
+    setTopUpAmountUsd(microsToUsdNumber(s.amountUsdMicros) || 25);
+    setMonthlyCapUsd(microsToUsdNumber(s.monthlyCapUsdMicros) || 250);
+  }, [autoTopUp.data]);
+
+  useEffect(() => {
+    const a = alerts.data;
+    if (!a) return;
+    setAlertThresholdUsd(microsToUsdNumber(a.lowBalanceThresholdUsdMicros));
+  }, [alerts.data]);
+
+  const saveAutoTopUp = useMutation({
+    mutationFn: async () => {
+      await creditApi.updateAutoTopUpSettings({
+        billingAccountId: accountId,
+        settings: {
+          enabled: autoEnabled,
+          thresholdUsdMicros: usdToMicros(thresholdUsd ?? 10),
+          amountUsdMicros: usdToMicros(topUpAmountUsd ?? 25),
+          monthlyCapUsdMicros: usdToMicros(monthlyCapUsd ?? 250),
+        },
+      });
+      await creditApi.updateAlertSettings({
+        billingAccountId: accountId,
+        settings: {
+          lowBalanceThresholdUsdMicros: usdToMicros(alertThresholdUsd ?? 10),
+        },
+      });
+    },
+    onSuccess: () => {
+      toast.success(t("billing.settingsSaved"));
+      void autoTopUp.refetch();
+      void alerts.refetch();
+    },
+    onError: () => toast.error(t("error.internal")),
+  });
+
+  // Profile & preferences state
+  const [displayName, setDisplayName] = useState("");
+  const [username, setUsername] = useState("");
+  const [billingNotices, setBillingNotices] = useState(true);
+  const [productUpdates, setProductUpdates] = useState(false);
+
+  useEffect(() => {
+    if (profile.data) {
+      setDisplayName(profile.data.displayName);
+      setUsername(profile.data.username);
+    }
+  }, [profile.data]);
+
+  useEffect(() => {
+    if (preferences.data) {
+      setBillingNotices(preferences.data.billingAndAccountNoticesEnabled);
+      setProductUpdates(preferences.data.productUpdatesEnabled);
+    }
+  }, [preferences.data]);
+
+  const saveProfile = useMutation({
+    mutationFn: () =>
+      accountApi.updateProfile({
+        displayName: displayName.trim(),
+        username: username.trim(),
+        avatarUrl: profile.data?.avatarUrl ?? "",
+      }),
+    onSuccess: () => {
+      toast.success(t("billing.profileSaved"));
+      void profile.refetch();
+    },
+    onError: () => toast.error(t("error.internal")),
+  });
+
+  const savePreferences = useMutation({
+    mutationFn: () =>
+      accountApi.updatePreferences({
+        language: preferences.data?.language ?? "",
+        timeZone: preferences.data?.timeZone ?? "",
+        appearance: preferences.data?.appearance || AccountAppearance.SYSTEM,
+        billingAndAccountNoticesEnabled: billingNotices,
+        productUpdatesEnabled: productUpdates,
+      }),
+    onSuccess: () => {
+      toast.success(t("billing.preferencesSaved"));
+      void preferences.refetch();
+    },
+    onError: () => toast.error(t("error.internal")),
+  });
+
+  const requestExport = useMutation({
+    mutationFn: () => accountApi.requestDataExport({}),
+    onSuccess: () => {
+      toast.success(t("billing.exportRequested"));
+      void deletionStatus.refetch();
+    },
+    onError: () => toast.error(t("error.internal")),
+  });
+
+  const deleteAccount = useMutation({
+    mutationFn: () => accountApi.deleteAccount({}),
+    onSuccess: async () => {
+      setDeleteAccountOpen(false);
+      await workspace.signOut();
+    },
+    onError: () => toast.error(t("error.internal")),
+  });
+
+  const sub = subscription.data;
+  const subActive = sub?.status === SubscriptionStatus.ACTIVE;
+
+  return (
+    <div className="section-stack">
+      <PageHeader
+        breadcrumb={
+          <div className="breadcrumb">
+            <span>Accounts</span>
+            <span aria-hidden="true">/</span>
+            <span>{t("nav.billing")}</span>
+          </div>
+        }
+        title={t("nav.billing")}
+        description={t("billing.intro")}
+        meta={<Badge variant={BadgeVariant.Neutral}>Accounts</Badge>}
+        action={
+          <div className="header-action-row">
+            {(accounts.data ?? []).length > 1 ? (
+              <Select
+                label={t("billing.account")}
+                value={accountId}
+                onValueChange={(value) => {
+                  if (value) setSelectedAccountId(value);
+                }}
+              >
+                {accounts.data!.map((acct) => (
+                  <SelectOption
+                    key={acct.billingAccountId}
+                    value={acct.billingAccountId}
+                  >
+                    {acct.name}
+                  </SelectOption>
+                ))}
+              </Select>
+            ) : null}
+            <Button
+              variant={ButtonVariant.Secondary}
+              onClick={() => setCreateAccountOpen(true)}
+            >
+              + {t("billing.newAccount")}
+            </Button>
+            {accountId ? (
+              <Button onClick={() => setTopUpOpen(true)} disabled={!subActive}>
+                + {t("billing.topUp")}
+              </Button>
+            ) : null}
+          </div>
+        }
+      />
+
+      <Tabs
+        value={tab}
+        onValueChange={(value) => {
+          if (value) setTab(value as BillingTab);
+        }}
+      >
+        <TabsList aria-label={t("nav.billing")}>
+          <TabsTab value={BillingTab.Billing}>
+            {t("billing.tab.billing")}
+          </TabsTab>
+          <TabsTab value={BillingTab.Account}>
+            {t("billing.tab.account")}
+          </TabsTab>
+        </TabsList>
+
+        <TabsPanel value={BillingTab.Billing}>
+          {accounts.isError ? (
+            <Failure error={accounts.error} retry={accounts.refetch} />
+          ) : !accounts.data ? (
+            <LoadingList rows={3} />
+          ) : !activeAccount ? (
+            <EmptyState
+              title={t("billing.empty")}
+              action={
+                <Button onClick={() => setCreateAccountOpen(true)}>
+                  + {t("billing.newAccount")}
+                </Button>
+              }
+            />
+          ) : (
+            <div className="section-stack">
+              <StatGrid className="kpi-grid">
+                <StatCard
+                  label={t("billing.balance")}
+                  value={
+                    balance.data
+                      ? `${formatCredits(balance.data.balanceUsdMicros, lang)} ${t("billing.creditsUnit")}`
+                      : "—"
+                  }
+                  tone={
+                    balance.data && balance.data.balanceUsdMicros > 0n
+                      ? StatTone.Success
+                      : StatTone.Warning
+                  }
+                />
+                <StatCard
+                  label={t("billing.subscription")}
+                  value={
+                    sub
+                      ? SubscriptionStatus[sub.status]
+                      : SubscriptionStatus[SubscriptionStatus.NONE]
+                  }
+                  tone={subActive ? StatTone.Success : StatTone.Default}
+                />
+                <StatCard
+                  label={t("billing.monthlyPrice")}
+                  value={
+                    sub?.priceUsdMicros
+                      ? `${formatUsd(sub.priceUsdMicros, lang)}/mo`
+                      : "$10.00/mo"
+                  }
+                />
+                <StatCard
+                  label={t("billing.linkedOrgs")}
+                  value={String((linkedOrgs.data ?? []).length)}
+                />
+              </StatGrid>
+
+              <div className="two-col-grid">
+                <SectionCard
+                  title={t("billing.subscription")}
+                  action={
+                    !sub ||
+                    sub.status === SubscriptionStatus.NONE ||
+                    sub.status === SubscriptionStatus.CANCELED ||
+                    sub.status === SubscriptionStatus.PENDING ? (
+                      <Button
+                        size={ButtonSize.Small}
+                        disabled={startSub.isPending}
+                        onClick={() => startSub.mutate()}
+                      >
+                        {t("billing.startSub")}
+                      </Button>
+                    ) : sub.cancelAtPeriodEnd ? (
+                      <Button
+                        size={ButtonSize.Small}
+                        disabled={resumeSub.isPending}
+                        onClick={() => resumeSub.mutate()}
+                      >
+                        {t("billing.resumeSub")}
+                      </Button>
+                    ) : (
+                      <Button
+                        size={ButtonSize.Small}
+                        variant={ButtonVariant.Danger}
+                        disabled={cancelSub.isPending}
+                        onClick={() => cancelSub.mutate()}
+                      >
+                        {t("billing.cancelSub")}
+                      </Button>
+                    )
+                  }
+                >
+                  <p className="muted section-lead">
+                    {t("billing.subscriptionHelp")}
+                  </p>
+                  {sub?.currentPeriodEnd ? (
+                    <div className="inspector-kv">
+                      <span>{t("billing.periodEnd")}</span>
+                      <span>{formatTimestamp(sub.currentPeriodEnd, lang)}</span>
+                    </div>
+                  ) : null}
+                </SectionCard>
+
+                <SectionCard title={t("billing.autoTopUp")}>
+                  <div className="form">
+                    <Switch
+                      checked={autoEnabled}
+                      onCheckedChange={setAutoEnabled}
+                      label={t("billing.enableAutoTopUp")}
+                    />
+                    <div className="field-row">
+                      <NumberInput
+                        label={t("billing.thresholdUsd")}
+                        value={thresholdUsd}
+                        onValueChange={setThresholdUsd}
+                        min={10}
+                      />
+                      <NumberInput
+                        label={t("billing.topUpAmountUsd")}
+                        value={topUpAmountUsd}
+                        onValueChange={setTopUpAmountUsd}
+                        min={25}
+                        max={10000}
+                      />
+                    </div>
+                    <div className="field-row">
+                      <NumberInput
+                        label={t("billing.monthlyCapUsd")}
+                        value={monthlyCapUsd}
+                        onValueChange={setMonthlyCapUsd}
+                        min={25}
+                      />
+                      <NumberInput
+                        label={t("billing.alertThresholdUsd")}
+                        value={alertThresholdUsd}
+                        onValueChange={setAlertThresholdUsd}
+                        min={0}
+                      />
+                    </div>
+                    <div className="form-actions">
+                      <Button
+                        size={ButtonSize.Small}
+                        disabled={saveAutoTopUp.isPending}
+                        onClick={() => saveAutoTopUp.mutate()}
+                      >
+                        {t("common.save")}
+                      </Button>
+                    </div>
+                  </div>
+                </SectionCard>
+              </div>
+
+              <div className="two-col-grid">
+                <SectionCard
+                  title={t("billing.ledger")}
+                  count={ledger.data?.length}
+                >
+                  {!ledger.data ? (
+                    <LoadingList rows={3} />
+                  ) : ledger.data.length === 0 ? (
+                    <EmptyState title={t("billing.noLedger")} />
+                  ) : (
+                    <ul className="list">
+                      {ledger.data.slice(0, 20).map((entry) => (
+                        <li key={entry.ledgerEntryId} className="list-row">
+                          <div className="list-main">
+                            <span className="list-title">
+                              {LedgerEntryKind[entry.kind]}
+                              {entry.meter ? ` · ${entry.meter}` : ""}
+                            </span>
+                            <span className="list-sub">
+                              {formatTimestamp(entry.createTime, lang)}
+                            </span>
+                          </div>
+                          <Badge
+                            variant={
+                              entry.amountUsdMicros >= 0n
+                                ? BadgeVariant.Success
+                                : BadgeVariant.Neutral
+                            }
+                          >
+                            {entry.amountUsdMicros >= 0n ? "+" : ""}
+                            {formatCredits(entry.amountUsdMicros, lang)}{" "}
+                            {t("billing.creditsUnit")}
+                          </Badge>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </SectionCard>
+
+                <SectionCard
+                  title={t("billing.invoices")}
+                  count={invoices.data?.length}
+                >
+                  {!invoices.data ? (
+                    <LoadingList rows={2} />
+                  ) : invoices.data.length === 0 ? (
+                    <EmptyState title={t("billing.noInvoices")} />
+                  ) : (
+                    <ul className="list">
+                      {invoices.data.map((inv) => (
+                        <li key={inv.paddleTransactionId} className="list-row">
+                          <div className="list-main">
+                            <span className="list-title">
+                              {formatUsd(inv.amountUsdMicros, lang)} ·{" "}
+                              {LedgerEntryKind[inv.kind]}
+                            </span>
+                            <span className="list-sub">
+                              {formatTimestamp(inv.createTime, lang)}
+                            </span>
+                          </div>
+                          <Button
+                            size={ButtonSize.Small}
+                            variant={ButtonVariant.Secondary}
+                            onClick={() =>
+                              openInvoice.mutate(inv.paddleTransactionId)
+                            }
+                          >
+                            PDF
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </SectionCard>
+              </div>
+
+              {(linkedOrgs.data ?? []).length > 0 ? (
+                <SectionCard
+                  title={t("billing.linkedOrgs")}
+                  count={linkedOrgs.data?.length}
+                >
+                  <ul className="list">
+                    {linkedOrgs.data!.map((org) => (
+                      <li
+                        key={`${org.service}-${org.organizationId}`}
+                        className="list-row"
+                      >
+                        <div className="list-main">
+                          <span className="list-title">
+                            {org.organizationName || org.organizationId}
+                          </span>
+                          <span className="list-sub">
+                            {ServiceId[org.service]}
+                          </span>
+                        </div>
+                        <Badge
+                          variant={
+                            org.status?.status === BillingStatus.ALLOWED
+                              ? BadgeVariant.Success
+                              : BadgeVariant.Warning
+                          }
+                        >
+                          {
+                            BillingStatus[
+                              org.status?.status ?? BillingStatus.UNSPECIFIED
+                            ]
+                          }
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                </SectionCard>
+              ) : null}
+            </div>
+          )}
+        </TabsPanel>
+
+        <TabsPanel value={BillingTab.Account}>
+          <div className="two-col-grid">
+            <SectionCard title={t("billing.profile")}>
+              {profile.isError ? (
+                <Failure error={profile.error} retry={profile.refetch} />
+              ) : (
+                <div className="form">
+                  <TextField
+                    label={t("billing.displayName")}
+                    value={displayName}
+                    onValueChange={setDisplayName}
+                  />
+                  <TextField
+                    label={t("billing.username")}
+                    value={username}
+                    onValueChange={setUsername}
+                  />
+                  {profile.data?.primaryEmail ? (
+                    <div className="inspector-kv">
+                      <span>{t("admin.email")}</span>
+                      <span>{profile.data.primaryEmail}</span>
+                    </div>
+                  ) : null}
+                  <div className="form-actions">
+                    <Button
+                      disabled={!displayName.trim() || saveProfile.isPending}
+                      onClick={() => saveProfile.mutate()}
+                    >
+                      {t("common.save")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </SectionCard>
+
+            <div className="section-stack">
+              <SectionCard title={t("billing.notifications")}>
+                <div className="form">
+                  <Switch
+                    checked={billingNotices}
+                    onCheckedChange={setBillingNotices}
+                    label={t("billing.billingNotices")}
+                  />
+                  <Switch
+                    checked={productUpdates}
+                    onCheckedChange={setProductUpdates}
+                    label={t("billing.productUpdates")}
+                  />
+                  <div className="form-actions">
+                    <Button
+                      size={ButtonSize.Small}
+                      disabled={savePreferences.isPending}
+                      onClick={() => savePreferences.mutate()}
+                    >
+                      {t("common.save")}
+                    </Button>
+                  </div>
+                </div>
+              </SectionCard>
+
+              <SectionCard title={t("billing.dataAndDeletion")}>
+                <div className="form">
+                  <div className="header-action-row">
+                    <Button
+                      variant={ButtonVariant.Secondary}
+                      disabled={requestExport.isPending}
+                      onClick={() => requestExport.mutate()}
+                    >
+                      {t("billing.requestExport")}
+                    </Button>
+                    <Button
+                      variant={ButtonVariant.Danger}
+                      disabled={!deletionStatus.data?.canDelete}
+                      onClick={() => setDeleteAccountOpen(true)}
+                    >
+                      {t("billing.deleteAccount")}
+                    </Button>
+                  </div>
+                  {deletionStatus.data &&
+                  deletionStatus.data.blockingBillingAccounts.length > 0 ? (
+                    <Banner variant={BannerVariant.Warning}>
+                      {t("billing.deletionBlocked")}
+                    </Banner>
+                  ) : null}
+                </div>
+              </SectionCard>
+            </div>
+          </div>
+        </TabsPanel>
+      </Tabs>
+
+      <CreateBillingAccountDialog
+        open={createAccountOpen}
+        onOpenChange={setCreateAccountOpen}
+        api={billingAccountsApi}
+        onCreated={(id) => {
+          setSelectedAccountId(id);
+          void accounts.refetch();
+        }}
+      />
+
+      {accountId ? (
+        <TopUpDialog
+          open={topUpOpen}
+          onOpenChange={setTopUpOpen}
+          creditApi={creditApi}
+          billingAccountId={accountId}
+          topUpIds={topUpIds}
+          onCompleted={() => {
+            void balance.refetch();
+            void ledger.refetch();
+          }}
+        />
+      ) : null}
+
+      <AlertDialog open={deleteAccountOpen} onOpenChange={setDeleteAccountOpen}>
+        <AlertDialogContent>
+          <AlertDialogTitle>{t("billing.deleteAccountTitle")}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {t("billing.deleteAccountDescription")}
+          </AlertDialogDescription>
+          <AlertDialogActions>
+            <AlertDialogClose variant={ButtonVariant.Secondary}>
+              {t("common.cancel")}
+            </AlertDialogClose>
+            <Button
+              variant={ButtonVariant.Danger}
+              disabled={deleteAccount.isPending}
+              onClick={() => deleteAccount.mutate()}
+            >
+              {t("billing.deleteAccount")}
+            </Button>
+          </AlertDialogActions>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+function CreateBillingAccountDialog({
+  open,
+  onOpenChange,
+  api,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  api: ReturnType<typeof createClient<typeof BillingAccountService>>;
+  onCreated: (id: string) => void;
+}) {
+  const { t } = useI18n();
+  const [name, setName] = useState("");
+
+  const create = useMutation({
+    mutationFn: () => api.createBillingAccount({ name: name.trim() }),
+    onSuccess: (res) => {
+      setName("");
+      onOpenChange(false);
+      toast.success(t("billing.accountCreated"));
+      if (res.billingAccount?.billingAccountId) {
+        onCreated(res.billingAccount.billingAccountId);
+      }
+    },
+    onError: () => toast.error(t("error.internal")),
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogTitle>{t("billing.newAccount")}</DialogTitle>
+        <DialogDescription>{t("billing.newAccountHelp")}</DialogDescription>
+        <TextField
+          label={t("billing.accountName")}
+          value={name}
+          onValueChange={setName}
+          placeholder="Core Engineering"
+        />
+        <DialogActions>
+          <DialogClose variant={ButtonVariant.Secondary}>
+            {t("common.cancel")}
+          </DialogClose>
+          <Button
+            disabled={!name.trim() || create.isPending}
+            onClick={() => create.mutate()}
+          >
+            {t("common.create")}
+          </Button>
+        </DialogActions>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function TopUpDialog({
+  open,
+  onOpenChange,
+  creditApi,
+  billingAccountId,
+  topUpIds,
+  onCompleted,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  creditApi: ReturnType<typeof createClient<typeof CreditService>>;
+  billingAccountId: string;
+  topUpIds: ReturnType<typeof useRequestIds>;
+  onCompleted: () => void;
+}) {
+  const { t, lang } = useI18n();
+  const [amountUsd, setAmountUsd] = useState<number | null>(50);
+  const micros = usdToMicros(amountUsd ?? 25);
+
+  const charge = useMutation({
+    mutationFn: async () => {
+      const key = `${billingAccountId}:${micros.toString()}`;
+      const res = await creditApi.createTopUp({
+        billingAccountId,
+        idempotencyKey: topUpIds.forInput(key),
+        amountUsdMicros: micros,
+      });
+      topUpIds.done(key);
+      return res;
+    },
+    onSuccess: async (res) => {
+      onOpenChange(false);
+      if (res.paymentUrl) {
+        await openExternalUrl(res.paymentUrl);
+      } else {
+        toast.success(t("billing.topUpStarted"));
+      }
+      onCompleted();
+    },
+    onError: () => toast.error(t("error.internal")),
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogTitle>{t("billing.topUp")}</DialogTitle>
+        <DialogDescription>{t("billing.topUpHelp")}</DialogDescription>
+        <div className="form">
+          <NumberInput
+            label={t("billing.topUpAmountUsd")}
+            value={amountUsd}
+            onValueChange={setAmountUsd}
+            min={25}
+            max={10000}
+          />
+          <div className="callout">
+            <span className="callout-label">
+              {t("billing.creditsReceived")}
+            </span>
+            <span>
+              {formatCredits(micros, lang)} {t("billing.creditsUnit")}
+            </span>
+          </div>
+        </div>
+        <DialogActions>
+          <DialogClose variant={ButtonVariant.Secondary}>
+            {t("common.cancel")}
+          </DialogClose>
+          <Button
+            disabled={!amountUsd || amountUsd < 25 || charge.isPending}
+            onClick={() => charge.mutate()}
+          >
+            {t("billing.topUp")} ({formatUsd(micros, lang)})
+          </Button>
+        </DialogActions>
+      </DialogContent>
+    </Dialog>
+  );
+}

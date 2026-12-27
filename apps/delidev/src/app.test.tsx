@@ -2017,3 +2017,164 @@ test("counts changed lines accurately in the session Changed files inspector", a
   expect(within(inspector).getByText("+1")).toBeTruthy();
   expect(within(inspector).getByText("−1")).toBeTruthy();
 });
+
+test("manages AI Gateway virtual keys and hybrid installations natively", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    RegisterInstallation: () => ({
+      credentials: {
+        installationId: "inst-1",
+        token: "gw_tok_once",
+        signingKey: "AQID",
+      },
+    }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "usage.get") {
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify({
+            TotalMicroUSD: 12_500_000,
+            TotalRequests: 42,
+            Groups: [{ Key: "2026-12-27", MicroUSD: 12_500_000 }],
+          }),
+        };
+      }
+      if (action === "key.issue") {
+        return {
+          requestId: "r3",
+          resultJson: JSON.stringify({ Token: "vk_secret_once" }),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  expect(await screen.findByText("$12.50")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Issue virtual key/ }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.input(within(dialog).getByLabelText("Key name"), {
+    target: { value: "ci-runner" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  expect(await screen.findByText("vk_secret_once")).toBeTruthy();
+});
+
+test("invites organization members and creates session secrets in Workspace Admin", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListOrganizationMembers: () => ({
+      members: [
+        {
+          membershipId: "m-1",
+          userId: "user-alice",
+          role: "ORGANIZATION_ROLE_MEMBER",
+          grants: [],
+        },
+      ],
+    }),
+    InviteOrganizationMember: () => ({ invitationId: "inv-123" }),
+    ListVendorCredentials: () => ({ credentials: [] }),
+    SetSessionSecret: () => ({
+      secret: { sessionSecretId: "sec-1", name: "API_TOKEN" },
+    }),
+  });
+
+  renderApp(backend, "#/admin");
+  expect(await screen.findByText("user-alice")).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: /Invite member/ })[0]!);
+  const inviteDialog = await screen.findByRole("dialog");
+  fireEvent.input(within(inviteDialog).getByLabelText("Email address"), {
+    target: { value: "bob@delino.io" },
+  });
+  fireEvent.click(
+    within(inviteDialog).getByRole("button", { name: "Send invitation" }),
+  );
+  expect(await screen.findByText("inv-123")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Credentials & Secrets" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Add session secret/ }),
+  );
+  const secretDialog = await screen.findByRole("dialog");
+  fireEvent.input(
+    within(secretDialog).getByLabelText("Environment variable name"),
+    { target: { value: "API_TOKEN" } },
+  );
+  fireEvent.input(within(secretDialog).getByLabelText("Secret value"), {
+    target: { value: "super-secret" },
+  });
+  fireEvent.click(within(secretDialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual(
+      expect.objectContaining({
+        path: "/delino.sandcrew.v1.CredentialService/SetSessionSecret",
+        body: expect.objectContaining({
+          organizationId: "org",
+          name: "API_TOKEN",
+          value: "super-secret",
+        }),
+      }),
+    ),
+  );
+});
+
+test("displays prepaid credits in Account & Billing and opens Polar checkout on top-up", async () => {
+  const openedUrls: string[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListBillingAccounts: () => ({
+      billingAccounts: [{ billingAccountId: "ba-1", name: "Primary Billing" }],
+    }),
+    GetBalance: () => ({
+      balanceUsdMicros: "50000000",
+      creditGrants: [],
+    }),
+    GetSubscription: () => ({
+      subscription: {
+        status: "SUBSCRIPTION_STATUS_ACTIVE",
+        priceUsdMicros: "10000000",
+      },
+    }),
+    GetAutoTopUpSettings: () => ({
+      settings: {
+        enabled: false,
+        thresholdUsdMicros: "10000000",
+        amountUsdMicros: "25000000",
+        monthlyCapUsdMicros: "250000000",
+      },
+    }),
+    GetAlertSettings: () => ({
+      settings: { lowBalanceThresholdUsdMicros: "10000000" },
+    }),
+    ListLedgerEntries: () => ({ ledgerEntries: [] }),
+    ListInvoices: () => ({ invoices: [] }),
+    ListLinkedOrganizations: () => ({ linkedOrganizations: [] }),
+    CreateTopUp: () => ({
+      paymentUrl: "https://polar.sh/checkout/topup-1",
+    }),
+  }).on("sand_open_external", ({ url }) => {
+    openedUrls.push(String(url));
+  });
+
+  renderApp(backend, "#/billing");
+  expect(await screen.findByText("50,000 credits")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Top up credits/ }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: /Top up credits/ }),
+  );
+  await waitFor(() =>
+    expect(openedUrls).toContain("https://polar.sh/checkout/topup-1"),
+  );
+});

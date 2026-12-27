@@ -12,9 +12,12 @@ import {
   useHash,
   useScreenFocus,
 } from "./router.tsx";
+import { AdminWorkspace } from "./screens/admin.tsx";
+import { BillingWorkspace } from "./screens/billing.tsx";
 import { ComputeWorkspace } from "./screens/compute.tsx";
 import { ConsentScreen } from "./screens/consent.tsx";
 import { EnvironmentsWorkspace } from "./screens/environments.tsx";
+import { GatewayWorkspace } from "./screens/gateway.tsx";
 import { Inbox } from "./screens/inbox.tsx";
 import { LocalAgentsWorkspace } from "./screens/local-agents.tsx";
 import { NewSession, Sessions } from "./screens/sessions.tsx";
@@ -358,12 +361,30 @@ function Shell({ route }: { route: string[] }) {
     );
   }
 
-  // Gateway, Admin, and Billing workspaces land in Layer 4.
+  if (section === NavSection.Gateway) {
+    return (
+      <ShellFrame active={NavSection.Gateway}>
+        <ErrorBoundary route={routeKey}>
+          <GatewayWorkspace organizationId={orgId} organizationName={orgName} />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
+  }
+
+  if (section === NavSection.Admin) {
+    return (
+      <ShellFrame active={NavSection.Admin}>
+        <ErrorBoundary route={routeKey}>
+          <AdminWorkspace organizationId={orgId} organizationName={orgName} />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
+  }
+
   return (
-    <ShellFrame active={meta.nav} narrow>
+    <ShellFrame active={NavSection.Billing}>
       <ErrorBoundary route={routeKey}>
-        <PageHeader title={t(meta.title)} description={t(meta.intro)} />
-        <EmptyState title={t("common.loading")} />
+        <BillingWorkspace />
       </ErrorBoundary>
     </ShellFrame>
   );
