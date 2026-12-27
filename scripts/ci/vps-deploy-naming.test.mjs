@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Fixtures for the container name and network alias that `vps-deploy.sh`
-// gives to every replacement. Unlike the stub in `deploy-scripts.test.mjs`,
+// gives to every replacement. Unlike the stub in `vps-host-scripts.test.mjs`,
 // the `docker` stub here keeps the containers between invocations and rejects
 // a duplicate container name like Docker does, so a test can run deployments
 // one after another within the same clock second.
