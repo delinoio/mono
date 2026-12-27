@@ -122,6 +122,33 @@ describe("account management pages", () => {
     ).toBeTruthy();
   });
 
+  test("Security: shows Account Center fallback without empty credential state when API is unavailable", async () => {
+    const logtoAccount = createFakeLogtoAccountClient({
+      security: {
+        apiAvailable: false,
+        hasPassword: false,
+        passkeys: [],
+        totp: undefined,
+        backupCodes: undefined,
+        connectedProviderCount: 0,
+      },
+    });
+    renderApp("/account/security", { logtoAccount });
+
+    expect(
+      await screen.findByText(
+        "Manage passkeys, password, and two-factor verification in your Delino sign-in settings.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("No passkeys registered yet")).toBeNull();
+    expect(screen.queryByText("Not enabled")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open sign-in settings" }),
+    );
+    expect(logtoAccount.openedUrls[0]).toContain("/account/security?");
+  });
+
   test("Sessions: shows current session as non-revocable and signs out other sessions and apps", async () => {
     const logtoAccount = createFakeLogtoAccountClient();
     renderApp("/account/sessions", { logtoAccount });

@@ -383,7 +383,7 @@ export function createLogtoAccountClient(
         request<RawMyAccount>("/api/my-account"),
         request<RawMfaVerification[]>("/api/my-account/mfa-verifications"),
       ]);
-      if (!accountRes.ok && !mfaRes.ok) {
+      if (!accountRes.ok || !mfaRes.ok || !Array.isArray(mfaRes.data)) {
         return {
           apiAvailable: false,
           hasPassword: false,
@@ -391,7 +391,7 @@ export function createLogtoAccountClient(
           connectedProviderCount: 0,
         };
       }
-      const mfas = mfaRes.ok && Array.isArray(mfaRes.data) ? mfaRes.data : [];
+      const mfas = mfaRes.data;
       const passkeys: LogtoPasskey[] = mfas
         .filter((item) => item.type === "WebAuthn")
         .map((item) => ({
@@ -403,14 +403,10 @@ export function createLogtoAccountClient(
         }));
       const totpItem = mfas.find((item) => item.type === "Totp");
       const backupItem = mfas.find((item) => item.type === "BackupCode");
-      const identities = accountRes.ok
-        ? (accountRes.data.identities ?? {})
-        : {};
+      const identities = accountRes.data.identities ?? {};
       return {
         apiAvailable: true,
-        hasPassword: accountRes.ok
-          ? Boolean(accountRes.data.hasPassword)
-          : false,
+        hasPassword: Boolean(accountRes.data.hasPassword),
         passkeys,
         totp: totpItem
           ? { id: totpItem.id, createdAt: totpItem.createdAt }

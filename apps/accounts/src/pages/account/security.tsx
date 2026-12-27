@@ -130,21 +130,19 @@ export function SecuritySection() {
         <Loading label={t("account.security.loading")} />
       ) : query.error && data === undefined ? (
         <ErrorNotice error={query.error} onRetry={() => query.refetch()} />
+      ) : data && !data.apiAvailable ? (
+        <div className="notice" role="status">
+          <p>{t("account.security.fallbackNotice")}</p>
+          <Button
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
+            onClick={() => openCenter(AccountCenterPath.Security)}
+          >
+            {t("account.security.openSignInSettings")}
+          </Button>
+        </div>
       ) : (
         <div className="stack">
-          {data && !data.apiAvailable ? (
-            <div className="notice" role="status">
-              <p>{t("account.security.fallbackNotice")}</p>
-              <Button
-                variant={ButtonVariant.Secondary}
-                size={ButtonSize.Small}
-                onClick={() => openCenter(AccountCenterPath.Security)}
-              >
-                {t("account.security.openSignInSettings")}
-              </Button>
-            </div>
-          ) : null}
-
           <section
             className="section"
             aria-labelledby="security-passkeys-title"

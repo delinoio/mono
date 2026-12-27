@@ -230,4 +230,39 @@ describe("createLogtoAccountClient", () => {
       },
     ]);
   });
+
+  test.each([401, 403])(
+    "getSecurity marks apiAvailable false when only mfa-verifications returns %i",
+    async (mfaStatus) => {
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/api/my-account")) {
+          return new Response(
+            JSON.stringify({ hasPassword: true, identities: { github: {} } }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/api/my-account/mfa-verifications")) {
+          return new Response(JSON.stringify({ message: "denied" }), {
+            status: mfaStatus,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+      const result = await client.getSecurity();
+
+      expect(result).toEqual({
+        apiAvailable: false,
+        hasPassword: false,
+        passkeys: [],
+        connectedProviderCount: 0,
+      });
+    },
+  );
 });
