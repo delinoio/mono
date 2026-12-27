@@ -1089,3 +1089,114 @@ test("the list separator is added only where the next block would join the list"
     assert.equal(await projectionOf(t, source), projection, name);
   }
 });
+
+test("a list item that ends with a code block still ends before a removed section", async (t) => {
+  const fence = "   ```\n   code\n   ```";
+  const two = [
+    { start: 1, items: 1 },
+    { start: 3, items: 1 },
+  ];
+  const separated = (before) => `${before}\n\n<!-- -->\n\n3. Three\n`;
+  const cases = [
+    {
+      name: "a fenced block in an ordered item",
+      source: `1. One\n\n${fence}\n\n${SECTION}\n\n3. Three\n`,
+      page: separated(`1. One\n\n${fence}`),
+      lists: two,
+    },
+    {
+      name: "an indented code block in an ordered item",
+      source: `1. One\n\n       code\n\n${SECTION}\n\n3. Three\n`,
+      page: separated("1. One\n\n       code"),
+      lists: two,
+    },
+    {
+      name: "a tab-indented code block in an ordered item",
+      source: `1. One\n\n\t\tcode\n\n${SECTION}\n\n3. Three\n`,
+      page: separated("1. One\n\n\t\tcode"),
+      lists: two,
+    },
+    {
+      name: "a fenced block in a bullet item",
+      source: `- One\n\n  \`\`\`\n  x\n  \`\`\`\n\n${SECTION}\n\n- Two\n`,
+      page: "- One\n\n  ```\n  x\n  ```\n\n<!-- -->\n\n- Two\n",
+      lists: [
+        { start: null, items: 1 },
+        { start: null, items: 1 },
+      ],
+    },
+    {
+      name: "text after the code block, still item content",
+      source: `1. One\n\n${fence}\n\n   After code\n\n${SECTION}\n\n3. Three\n`,
+      page: separated(`1. One\n\n${fence}\n\n   After code`),
+      lists: two,
+    },
+    {
+      name: "a code block after two items",
+      source: `1. One\n2. Two\n\n   \`\`\`\n   code\n   \`\`\`\n\n${SECTION}\n\n3. Three\n`,
+      page: "1. One\n2. Two\n\n   ```\n   code\n   ```\n\n<!-- -->\n\n3. Three\n",
+      lists: [
+        { start: 1, items: 2 },
+        { start: 3, items: 1 },
+      ],
+    },
+    {
+      name: "a code span in the item (control)",
+      source: `1. One\n\n   \`code\`\n\n${SECTION}\n\n3. Three\n`,
+      page: separated("1. One\n\n   `code`"),
+      lists: two,
+    },
+    {
+      name: "a paragraph in the item (control)",
+      source: `1. One\n\n   Para\n\n${SECTION}\n\n3. Three\n`,
+      page: separated("1. One\n\n   Para"),
+      lists: two,
+    },
+    {
+      name: "an HTML block in the item (control)",
+      source: `1. One\n\n   <div>\n   x\n   </div>\n\n${SECTION}\n\n3. Three\n`,
+      page: separated("1. One\n\n   <div>\n   x\n   </div>"),
+      lists: two,
+    },
+    {
+      name: "CRLF line endings",
+      source: `1. One\r\n\r\n   \`\`\`\r\n   code\r\n   \`\`\`\r\n\r\n${SECTION.replaceAll("\n", "\r\n")}\r\n\r\n3. Three\r\n`,
+      page: "1. One\r\n\r\n   ```\r\n   code\r\n   ```\r\n\r\n<!-- -->\r\n\r\n3. Three\r\n",
+      lists: two,
+    },
+  ];
+  for (const { name, source, page, lists } of cases) {
+    const generated = await generatedPage(t, source);
+    assert.equal(generated, page, name);
+    assert.deepEqual(topLevelLists(generated), lists, name);
+    assert.equal(generated.includes("Secret"), false, name);
+  }
+});
+
+test("a code block at the left margin or a block that does not join the list adds no separator", async (t) => {
+  const fence = "   ```\n   code\n   ```";
+  const cases = [
+    [
+      "a shared paragraph at the left margin after the code block",
+      `1. One\n\n${fence}\n\n${SECTION}\n\nParagraph after\n`,
+      `1. One\n\n${fence}\n\nParagraph after\n`,
+    ],
+    [
+      "a fenced block at the left margin, which ends the list",
+      `1. One\n\n\`\`\`\ncode\n\`\`\`\n\n${SECTION}\n\n3. Three\n`,
+      "1. One\n\n```\ncode\n```\n\n3. Three\n",
+    ],
+    [
+      "a section at the end of the page after a code block",
+      `1. One\n\n${fence}\n\n${SECTION}\n`,
+      `1. One\n\n${fence}\n\n`,
+    ],
+    [
+      "a section at the start of the page",
+      `${SECTION}\n\n1. One\n\n${fence}\n`,
+      `1. One\n\n${fence}\n`,
+    ],
+  ];
+  for (const [name, source, projection] of cases)
+    assert.equal(await projectionOf(t, source), projection, name);
+});
