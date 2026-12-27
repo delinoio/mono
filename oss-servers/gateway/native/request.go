@@ -450,7 +450,7 @@ func (q *Request) inspect() error {
 	q.Structured = fields["response_format"] != nil && !strings.HasPrefix(q.Path, "/v1/audio/") && !strings.HasPrefix(q.Path, "/v1/images/")
 	q.Reasoning = fields["reasoning"] != nil || fields["reasoning_effort"] != nil || fields["thinking"] != nil
 	q.Images = strings.HasPrefix(q.Path, "/v1/images/")
-	for _, name := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens"} {
+	for _, name := range outputLimitFields {
 		if raw, ok := fields[name]; ok {
 			if q.MaxTokens != 0 || json.Unmarshal(raw, &q.MaxTokens) != nil || q.MaxTokens <= 0 {
 				return ErrInvalid
