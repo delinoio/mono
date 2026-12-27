@@ -6,7 +6,7 @@ O documento não contém segredos. As chaves de provedor e as chaves virtuais n�
 
 ## Alterar a configuração pelo console
 
-1. Abra **Configuração**. O cartão **YAML declarativo do workspace** mostra o documento atual. Selecione **Copiar YAML** e edite o texto no seu editor.
+1. Abra **Configuração**. O cartão **YAML declarativo do espaço de trabalho** mostra o documento atual. Selecione **Copiar YAML** e edite o texto no seu editor.
 2. Selecione **Pré-visualizar YAML**, cole o texto e selecione **Pré-visualizar YAML** novamente. O gateway verifica o documento e lista os caminhos alterados.
 3. Revise todos os caminhos e, em seguida, selecione **Aplicar revisão**.
 

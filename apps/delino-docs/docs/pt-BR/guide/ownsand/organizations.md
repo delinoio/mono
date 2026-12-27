@@ -28,7 +28,7 @@ Os sandboxes, snapshots e modelos pertencem à organização, não à pessoa que
 1. No console, abra **Membros**.
 2. Em **Convites**, selecione **Convidar alguém**, escolha a função e selecione **Criar link**.
 3. Copie o link e envie-o à pessoa. O console o exibe apenas uma vez.
-4. A pessoa abre o link, faz login e seleciona **Aceitar convite**.
+4. A pessoa abre o link, entra e seleciona **Aceitar convite**.
 
 O link só pode ser usado uma vez e é válido por 7 dias. O OwnSand não envia e-mail nem verifica quem usa o link, portanto, envie-o por um canal privado. Para cancelá-lo, selecione **Revogar** na lista de convites pendentes.
 

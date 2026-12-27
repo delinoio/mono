@@ -77,7 +77,7 @@ Estas linhas iniciam uma execução e permitem um comando. `>` indica uma linha 
 | `minimumVersion` | A versão mais antiga compatível com o `byoa`.                                                                    |
 | `loginState`     | `LOGIN_STATE_LOGGED_OUT`, `LOGIN_STATE_LOGGED_IN`, `LOGIN_STATE_UNKNOWN`                                         |
 | `account`        | `kind` (`ACCOUNT_KIND_SUBSCRIPTION`, `ACCOUNT_KIND_API_KEY` ou `ACCOUNT_KIND_OTHER`), `displayName` e `planName` |
-| `loginMethods`   | `LOGIN_METHOD_BROWSER`, `LOGIN_METHOD_DEVICE_CODE`. Omitido quando o usuário faz login pelo próprio agente.      |
+| `loginMethods`   | `LOGIN_METHOD_BROWSER`, `LOGIN_METHOD_DEVICE_CODE`. Omitido quando o usuário entra pelo próprio agente.          |
 | `capabilities`   | `AGENT_CAPABILITY_PERMISSION_REQUESTS`, `AGENT_CAPABILITY_RESUME_SESSION`, `AGENT_CAPABILITY_LOGOUT`             |
 
 Um agente está pronto quando está instalado e o login foi feito. O `byoa` não envia nenhuma mensagem quando um estado muda. Consulte novamente após uma ação do usuário.

@@ -26,7 +26,7 @@ No console, abra **Acesso** para ver os membros, os escopos, as contas de servi�
 
 ## Criar uma equipe ou um espaço de trabalho
 
-Em **Acesso**, abra a aba **Organização e workspaces** e selecione **+ Criar organização**, **+ Criar equipe** ou **+ Criar workspace**. Com a CLI:
+Em **Acesso**, abra a aba **Organização e espaços de trabalho** e selecione **+ Criar organização**, **+ Criar equipe** ou **+ Criar espaço de trabalho**. Com a CLI:
 
 ```bash
 printf '%s\n' '{"Name":"Research","Organization":"<organization-id>"}' |
@@ -37,7 +37,7 @@ printf '%s\n' '{"Name":"Staging","Team":"<team-id>"}' |
 
 Uma nova equipe contém um espaço de trabalho chamado `Default`. Nesta versão, não é possível renomear nem excluir uma organização, uma equipe ou um espaço de trabalho.
 
-Para trabalhar em outro espaço de trabalho, selecione-o na lista **Workspace** do console ou defina `DELINO_GATEWAY_WORKSPACE` ou `--workspace`.
+Para trabalhar em outro espaço de trabalho, selecione-o na lista **Espaço de trabalho** do console ou defina `DELINO_GATEWAY_WORKSPACE` ou `--workspace`.
 
 ## Convidar uma pessoa
 

@@ -13,4 +13,4 @@
 "@apps/sandrun": patch
 ---
 
-Use one term for each concept in the Spanish translations.
+Use one term for each concept in the Spanish and Brazilian Portuguese translations.

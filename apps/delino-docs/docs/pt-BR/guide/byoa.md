@@ -7,18 +7,18 @@ O BYOA não é um agente. Ele não faz chamadas a modelos, não tem ferramentas 
 ## A quem se destina
 
 - **Desenvolvedores de aplicativos:** adicione um agente de programação a um aplicativo de desktop Tauri sem precisar de um agente, uma conta de acesso a modelos ou uma chave de API próprios.
-- **Pessoas que trabalham no terminal:** use um único comando `byoa` para listar os agentes da sua máquina, fazer login neles e executá-los.
+- **Pessoas que trabalham no terminal:** use um único comando `byoa` para listar os agentes da sua máquina, entrar neles e executá-los.
 - **Desenvolvedores Go e TypeScript:** controle os agentes pelo seu próprio programa usando o protocolo ou os pacotes Go.
 
 ## Componentes
 
-| Componente              | O que faz                                                                                             | Onde obter                                         |
-| ----------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `byoa`                  | O comando que localiza os agentes, faz login neles e os executa. `byoa serve` atende a um aplicativo. | GitHub Releases                                    |
-| `tauri-plugin-byoa`     | O plugin Rust que inicia o `byoa` para um aplicativo Tauri e define o que o conteúdo web pode fazer.  | Uma dependência Git do repositório `delinoio/mono` |
-| `@delino/byoa-tauri`    | A conexão entre o conteúdo web e o plugin Rust.                                                       | npm                                                |
-| `@delino/byoa-react`    | Hooks e componentes React para configuração, login, execução e solicitações de permissão.             | npm                                                |
-| `@delino/byoa-protocol` | Os tipos de mensagem e a interface `Transport` para seu próprio cliente ou sua própria conexão.       | npm                                                |
+| Componente              | O que faz                                                                                            | Onde obter                                         |
+| ----------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `byoa`                  | O comando que localiza os agentes, entra neles e os executa. `byoa serve` atende a um aplicativo.    | GitHub Releases                                    |
+| `tauri-plugin-byoa`     | O plugin Rust que inicia o `byoa` para um aplicativo Tauri e define o que o conteúdo web pode fazer. | Uma dependência Git do repositório `delinoio/mono` |
+| `@delino/byoa-tauri`    | A conexão entre o conteúdo web e o plugin Rust.                                                      | npm                                                |
+| `@delino/byoa-react`    | Hooks e componentes React para configuração, login, execução e solicitações de permissão.            | npm                                                |
+| `@delino/byoa-protocol` | Os tipos de mensagem e a interface `Transport` para seu próprio cliente ou sua própria conexão.      | npm                                                |
 
 Em um aplicativo Tauri, os componentes trabalham juntos nesta ordem:
 
@@ -47,7 +47,7 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 - Aplicativos móveis não podem usar o plugin porque não conseguem iniciar o `byoa`.
 - O BYOA não instala nem atualiza agentes. Os componentes React mostram ao usuário o comando de instalação.
 - O BYOA não tem um campo para chave de API. Um agente que já usa uma chave de API funciona normalmente, e o BYOA indica esse uso.
-- O BYOA não pode iniciar o login no Claude Code nem no OpenCode. O usuário faz login pelo programa do agente.
+- O BYOA não pode iniciar o login no Claude Code nem no OpenCode. O usuário entra pelo programa do agente.
 - O prompt contém apenas texto. Não é possível anexar imagens nem arquivos.
 - O BYOA encaminha ao usuário apenas solicitações de permissão, não outras perguntas do agente.
 - O BYOA não mantém uma lista de conversas. Seu aplicativo armazena os IDs de sessão de que precisa.

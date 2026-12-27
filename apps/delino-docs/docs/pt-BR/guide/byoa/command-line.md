@@ -1,6 +1,6 @@
 # Linha de comando
 
-O comando `byoa` mostra os agentes de programação disponíveis na sua máquina, permite fazer login neles e os executa. Esta página explica como usá-lo em um terminal. Para usar o `byoa` em um aplicativo, consulte [Integração com o Tauri](/pt-BR/guide/byoa/tauri).
+O comando `byoa` mostra os agentes de programação disponíveis na sua máquina, permite entrar neles e os executa. Esta página explica como usá-lo em um terminal. Para usar o `byoa` em um aplicativo, consulte [Integração com o Tauri](/pt-BR/guide/byoa/tauri).
 
 ## Instalação
 
@@ -77,7 +77,7 @@ opencode     1.19.6   ready
 | Estado                              | Significado e próxima etapa                                                                                            |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `ready`                             | Você pode executar o agente. A conta, o plano ou `API key` aparece em seguida quando o agente fornece essa informação. |
-| `logged out`                        | Faça login com `byoa login` ou com o comando indicado na linha.                                                        |
+| `logged out`                        | Entre com `byoa login` ou com o comando indicado na linha.                                                             |
 | `not installed`                     | O `byoa` não encontrou o programa. [Instale o agente](/pt-BR/guide/byoa/agents#install).                               |
 | `too old, needs <version> or later` | Atualize o agente.                                                                                                     |
 | `login state unknown`               | O agente não respondeu. Inicie o próprio agente para descobrir o motivo.                                               |
@@ -86,7 +86,7 @@ O OpenCode está sempre no estado `ready`, pois oferece modelos que não exigem 
 
 Para usar em um script, execute `byoa status --json`. O comando exibe um único objeto JSON com os [campos do protocolo](/pt-BR/guide/byoa/protocol#agent-status).
 
-## Faça login
+## Entrar
 
 O `byoa` inicia o processo de login do agente. O agente armazena a credencial, e o `byoa` nunca a lê.
 

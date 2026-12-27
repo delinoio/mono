@@ -30,16 +30,16 @@ O vínculo aparece como **Ativo**, e a página **Visão geral** lista seus dispo
 1. Abra **Perfis de executores** e selecione **Criar perfil de executor**.
 2. Insira os valores a seguir e mantenha os demais valores padrão:
 
-   | Campo                           | Valor                                                           |
-   | ------------------------------- | --------------------------------------------------------------- |
-   | **Nome**                        | `linux-dev`                                                     |
-   | **Tipo de carga de trabalho**   | **Sessão de desenvolvimento**                                   |
-   | **SO convidado**                | **Linux**                                                       |
-   | **Caminho da área de trabalho** | `/root/work`                                                    |
-   | **Origem**                      | **Imagem base do OwnSand para o sistema operacional convidado** |
-   | **vCPUs**                       | `2`                                                             |
-   | **Memória (MiB)**               | `2048`                                                          |
-   | **Disco (GiB)**                 | `10`                                                            |
+   | Campo                             | Valor                                                           |
+   | --------------------------------- | --------------------------------------------------------------- |
+   | **Nome**                          | `linux-dev`                                                     |
+   | **Tipo de carga de trabalho**     | **Sessão de desenvolvimento**                                   |
+   | **SO convidado**                  | **Linux**                                                       |
+   | **Caminho do espaço de trabalho** | `/root/work`                                                    |
+   | **Origem**                        | **Imagem base do OwnSand para o sistema operacional convidado** |
+   | **vCPUs**                         | `2`                                                             |
+   | **Memória (MiB)**                 | `2048`                                                          |
+   | **Disco (GiB)**                   | `10`                                                            |
 
 3. Selecione **Criar perfil**.
 
@@ -119,7 +119,7 @@ O comando `delino sandrun org use` salva o ID da organização como padrão. A v
 
    A última linha da saída mostra o número de arquivos, por exemplo, `Uploaded 12, deleted 0 and skipped 0 files; sent 40960 bytes.`
 
-4. Execute um comando. Ele é iniciado na área de trabalho, portanto lista seus arquivos.
+4. Execute um comando. Ele é iniciado no espaço de trabalho, portanto lista seus arquivos.
 
    ```sh
    delino sandrun session exec <session-id> -- ls -l

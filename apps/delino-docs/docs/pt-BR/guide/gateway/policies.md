@@ -18,7 +18,7 @@ As listas de acesso são combinadas por interseção, portanto um provedor deve 
 
 ## Consultar a política efetiva
 
-No console, abra **Políticas**. Selecione **Padrão do workspace** ou **Efetiva da chave virtual**. A página mostra os limites, as regras de acesso, as regras de conteúdo e de ferramentas e as camadas herdadas.
+No console, abra **Políticas**. Selecione **Padrão do espaço de trabalho** ou **Efetiva da chave virtual**. A página mostra os limites, as regras de acesso, as regras de conteúdo e de ferramentas e as camadas herdadas.
 
 Com a CLI:
 

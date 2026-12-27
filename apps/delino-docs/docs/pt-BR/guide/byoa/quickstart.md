@@ -1,11 +1,11 @@
 # Início rápido
 
-Crie um pequeno aplicativo Tauri que lista os agentes de programação na sua máquina, faz login neles e executa um prompt. Você não precisa de uma conta Delino.
+Crie um pequeno aplicativo Tauri que lista os agentes de programação na sua máquina, entra neles e executa um prompt. Você não precisa de uma conta Delino.
 
 ## Antes de começar
 
 - Instale o [Rust](https://rustup.rs) 1.95 ou posterior, o Node.js 24 ou posterior e os [pacotes do sistema exigidos pelo Tauri](https://v2.tauri.app/start/prerequisites/).
-- Instale um dos [agentes compatíveis](/pt-BR/guide/byoa/agents), por exemplo, o Codex ou o Claude Code, e faça login nele.
+- Instale um dos [agentes compatíveis](/pt-BR/guide/byoa/agents), por exemplo, o Codex ou o Claude Code, e entre nele.
 
 Os comandos de shell desta página são para macOS e Linux. No Windows, os pacotes, as versões e o conteúdo dos arquivos são os mesmos.
 

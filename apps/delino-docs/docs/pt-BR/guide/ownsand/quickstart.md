@@ -8,7 +8,7 @@ Você precisa de:
 
 - Uma máquina Linux com processador `amd64` ou `arm64`, `systemd`, acesso root e virtualização de hardware. Uma máquina virtual na nuvem só funciona se for compatível com a virtualização aninhada.
 - Git, Docker e Go 1.26 ou posterior para compilar a imagem base. Você pode compilar a imagem em outro computador e copiá-la.
-- Uma conta Delino. Você pode criá-la ao fazer login.
+- Uma conta Delino. Você pode criá-la ao entrar.
 
 Verifique se a máquina tem acesso ao KVM:
 
@@ -20,7 +20,7 @@ Execute a verificação como root. Se o comando não exibir nada, habilite a vir
 
 ## 1. Crie uma organização {#create-an-organization}
 
-1. Faça login no [console do OwnSand](https://ownsand.delino.io).
+1. Entre no [console do OwnSand](https://ownsand.delino.io).
 2. Selecione **Criar organização**, insira um nome e selecione **Criar**. Você se torna o proprietário da organização.
 3. Abra **Configurações** e copie o **ID da organização**. Você vai precisar dele mais adiante.
 

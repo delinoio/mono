@@ -32,7 +32,7 @@ A CLI não se atualiza automaticamente. Para atualizá-la, instale o arquivo de 
 
 A CLI precisa de uma [chave de API pessoal](/pt-BR/guide/sandrun/organization) na variável de ambiente `SANDRUN_API_KEY`. Não há uma opção para informar a chave, pois outros usuários do computador podem ler as linhas de comando.
 
-Uma chave de API pessoal funciona apenas com `delino sandrun session` e `delino sandrun mcp`. Todos os outros comandos que leem ou alteram dados exigem que você faça login com `delino login`. Esse login exige um ID de aplicativo que a Delino não divulga nesta versão. Por isso, `delino login` é interrompido com o seguinte erro:
+Uma chave de API pessoal funciona apenas com `delino sandrun session` e `delino sandrun mcp`. Todos os outros comandos que leem ou alteram dados exigem que você entre com `delino login`. Esse login exige um ID de aplicativo que a Delino não divulga nesta versão. Por isso, `delino login` é interrompido com o seguinte erro:
 
 ```text
 error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
@@ -74,34 +74,34 @@ Você pode especificar as opções globais antes ou depois do comando. Em comand
 
 ## Comandos de sessão
 
-| Comando                                                                     | Função                                                                                     |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `delino sandrun session profiles`                                           | Lista os perfis de executor para sessões de desenvolvimento.                               |
-| `delino sandrun session create [flags] <profile-name>`                      | Cria uma sessão e exibe seus dados.                                                        |
-| `delino sandrun session wait [flags] <session-id>`                          | Aguarda até que a sessão entre em execução ou termine.                                     |
-| `delino sandrun session list [flags]`                                       | Lista suas sessões que ainda não terminaram.                                               |
-| `delino sandrun session get <session-id>`                                   | Exibe os dados de uma sessão.                                                              |
-| `delino sandrun session sync [flags] <session-id> [<local-dir>]`            | Copia uma árvore de trabalho do Git para a área de trabalho. O padrão é o diretório atual. |
-| `delino sandrun session exec [flags] <session-id> -- <command> [arguments]` | Executa um comando.                                                                        |
-| `delino sandrun session attach [flags] <session-id> <exec-id>`              | Exibe a saída e o resultado de um comando iniciado por `exec`.                             |
-| `delino sandrun session download <session-id> <guest-path> <local-path>`    | Copia um arquivo ou diretório para o seu computador.                                       |
-| `delino sandrun session pause <session-id>`                                 | Pausa uma sessão.                                                                          |
-| `delino sandrun session resume <session-id>`                                | Coloca uma sessão em pausa na fila para continuá-la.                                       |
-| `delino sandrun session delete <session-id>`                                | Exclui uma sessão ou a cancela enquanto ela está em espera.                                |
+| Comando                                                                     | Função                                                                                       |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `delino sandrun session profiles`                                           | Lista os perfis de executor para sessões de desenvolvimento.                                 |
+| `delino sandrun session create [flags] <profile-name>`                      | Cria uma sessão e exibe seus dados.                                                          |
+| `delino sandrun session wait [flags] <session-id>`                          | Aguarda até que a sessão entre em execução ou termine.                                       |
+| `delino sandrun session list [flags]`                                       | Lista suas sessões que ainda não terminaram.                                                 |
+| `delino sandrun session get <session-id>`                                   | Exibe os dados de uma sessão.                                                                |
+| `delino sandrun session sync [flags] <session-id> [<local-dir>]`            | Copia uma árvore de trabalho do Git para o espaço de trabalho. O padrão é o diretório atual. |
+| `delino sandrun session exec [flags] <session-id> -- <command> [arguments]` | Executa um comando.                                                                          |
+| `delino sandrun session attach [flags] <session-id> <exec-id>`              | Exibe a saída e o resultado de um comando iniciado por `exec`.                               |
+| `delino sandrun session download <session-id> <guest-path> <local-path>`    | Copia um arquivo ou diretório para o seu computador.                                         |
+| `delino sandrun session pause <session-id>`                                 | Pausa uma sessão.                                                                            |
+| `delino sandrun session resume <session-id>`                                | Coloca uma sessão em pausa na fila para continuá-la.                                         |
+| `delino sandrun session delete <session-id>`                                | Exclui uma sessão ou a cancela enquanto ela está em espera.                                  |
 
-| Comando  | Opção                     | Padrão           | Efeito                                                |
-| -------- | ------------------------- | ---------------- | ----------------------------------------------------- |
-| `create` | `--label <text>`          | —                | Um nome de exibição de até 100 caracteres             |
-| `create` | `--wait <duration>`       | sem espera       | Aguarda até que a sessão entre em execução ou termine |
-| `wait`   | `--timeout <duration>`    | sem limite       | Para de aguardar após esse período                    |
-| `list`   | `--all`                   | desativada       | Inclui as sessões de outros membros                   |
-| `list`   | `--include-ended`         | desativada       | Inclui as sessões encerradas                          |
-| `sync`   | `--force`                 | desativada       | Remove o bloqueio de um `sync` interrompido           |
-| `exec`   | `--cwd <directory>`       | área de trabalho | O diretório de execução do comando                    |
-| `exec`   | `--env KEY=VALUE`         | —                | Uma variável de ambiente. Você pode repetir a opção.  |
-| `exec`   | `--timeout <duration>`    | sem limite       | Interrompe o comando após esse período                |
-| `attach` | `--stdout-offset <bytes>` | `0`              | O primeiro byte da saída padrão a ser exibido         |
-| `attach` | `--stderr-offset <bytes>` | `0`              | O primeiro byte da saída de erro padrão a ser exibido |
+| Comando  | Opção                     | Padrão             | Efeito                                                |
+| -------- | ------------------------- | ------------------ | ----------------------------------------------------- |
+| `create` | `--label <text>`          | —                  | Um nome de exibição de até 100 caracteres             |
+| `create` | `--wait <duration>`       | sem espera         | Aguarda até que a sessão entre em execução ou termine |
+| `wait`   | `--timeout <duration>`    | sem limite         | Para de aguardar após esse período                    |
+| `list`   | `--all`                   | desativada         | Inclui as sessões de outros membros                   |
+| `list`   | `--include-ended`         | desativada         | Inclui as sessões encerradas                          |
+| `sync`   | `--force`                 | desativada         | Remove o bloqueio de um `sync` interrompido           |
+| `exec`   | `--cwd <directory>`       | espaço de trabalho | O diretório de execução do comando                    |
+| `exec`   | `--env KEY=VALUE`         | —                  | Uma variável de ambiente. Você pode repetir a opção.  |
+| `exec`   | `--timeout <duration>`    | sem limite         | Interrompe o comando após esse período                |
+| `attach` | `--stdout-offset <bytes>` | `0`                | O primeiro byte da saída padrão a ser exibido         |
+| `attach` | `--stderr-offset <bytes>` | `0`                | O primeiro byte da saída de erro padrão a ser exibido |
 
 Uma duração é um número com uma unidade, como `30s`, `10m`, `2h` ou `1h30m`. Para dias, use um número inteiro, como `2d`.
 

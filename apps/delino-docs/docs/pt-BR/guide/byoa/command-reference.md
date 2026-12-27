@@ -37,9 +37,9 @@ byoa login [--device-code] <agent>
 
 Inicia o login do agente, exibe a página ou o código em stderr e aguarda a conclusão do login.
 
-| Opção           | Padrão                                   | Finalidade                                                           |
-| --------------- | ---------------------------------------- | -------------------------------------------------------------------- |
-| `--device-code` | Desativada. O Grok sempre usa um código. | Faz login com um código de uso único. Funciona com `codex` e `grok`. |
+| Opção           | Padrão                                   | Finalidade                                                       |
+| --------------- | ---------------------------------------- | ---------------------------------------------------------------- |
+| `--device-code` | Desativada. O Grok sempre usa um código. | Entra com um código de uso único. Funciona com `codex` e `grok`. |
 
 Para `claude-code` e `opencode`, o comando falha e exibe o comando de login do agente.
 

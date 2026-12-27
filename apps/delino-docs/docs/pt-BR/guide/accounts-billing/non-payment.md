@@ -28,7 +28,7 @@ Esta tabela mostra o que você pode fazer em cada fase:
 - O OwnSand não exclui snapshots exportados por falta de pagamento. O armazenamento deles continua gerando custos e aumenta a dívida. Exclua os snapshots de que você não precisa.
 - Um dispositivo offline pausa seus sandboxes quando se reconecta.
 
-O SandRun não pode iniciar runners nessas fases. As novas solicitações permanecem na fila e são iniciadas depois que você resolve o problema de faturamento, a menos que o tempo máximo de espera na fila se esgote antes.
+O SandRun não pode iniciar executores nessas fases. As novas solicitações permanecem na fila e são iniciadas depois que você resolve o problema de faturamento, a menos que o tempo máximo de espera na fila se esgote antes.
 
 ## Verificar o status
 

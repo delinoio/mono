@@ -110,7 +110,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 ## Status e login
 
 - `driver.Status(ctx)` retorna o [status do agente](/pt-BR/guide/byoa/protocol#agent-status).
-- `driver.Login(ctx, method, progress)` inicia o login do agente e aguarda sua conclusão. A função `progress` recebe a página ou o código que você deve mostrar ao usuário. Os drivers do Claude Code e do OpenCode retornam um erro porque o usuário faz login pelo próprio agente.
+- `driver.Login(ctx, method, progress)` inicia o login do agente e aguarda sua conclusão. A função `progress` recebe a página ou o código que você deve mostrar ao usuário. Os drivers do Claude Code e do OpenCode retornam um erro porque o usuário entra pelo próprio agente.
 - `driver.Logout(ctx)` encerra a sessão do agente em todos os programas.
 
 ## Erros

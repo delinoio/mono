@@ -34,7 +34,7 @@ Instale a página de compartilhamento móvel do Lino no seu celular para enviar 
 O Lino Desktop funciona no macOS e no Windows. Ao entrar com sua conta Delino, você escolhe como cada computador pode ajudar: apenas no chat, apenas na execução de tarefas em segundo plano ou em ambas as atividades.
 
 - **Sandbox somente leitura:** as tarefas em segundo plano são executadas em um sandbox isolado no seu computador, usando apenas os arquivos e o contexto que você compartilha. O Lino não pode controlar sua área de trabalho, clicar nos seus aplicativos, enviar mensagens, fazer pagamentos nem realizar alterações externas em seu nome.
-- **Horários de silêncio e limites diários:** defina horários de silêncio no seu fuso horário local, controle quantas tarefas são executadas simultaneamente e estabeleça limites diários de turnos. Defina qualquer limite diário como zero para pausar imediatamente o tipo de atividade correspondente.
+- **Horários de silêncio e limites diários:** defina horários de silêncio no seu fuso horário local, controle quantas tarefas são executadas simultaneamente e estabeleça orçamentos diários de turnos. Defina qualquer limite diário como zero para pausar imediatamente o tipo de atividade correspondente.
 - **Os originais são seus:** edite suas anotações, vincule ou desvincule memórias relacionadas, baixe arquivos originais de até 16 MiB ou exclua permanentemente uma memória e seu arquivo original a qualquer momento.
 
 ## Primeiros passos com o Lino

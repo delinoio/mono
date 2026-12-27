@@ -10,7 +10,7 @@ Encontre o estado ou a mensagem que você vê. As páginas **Solicitações** e 
 | `invalid ownsand_api_key: OwnSand rejected the key`                                             | A chave está incorreta ou foi revogada. Crie uma nova chave.                                                                                                                                      |
 | `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | O ID da organização e a chave pertencem a organizações diferentes.                                                                                                                                |
 | `this OwnSand organization is already linked to another SandRun organization`                   | Uma organização do OwnSand só pode ser vinculada a uma organização do SandRun. Remova o outro vínculo primeiro.                                                                                   |
-| **A distribuição de solicitações foi interrompida**                                             | O OwnSand rejeitou a chave de API salva. [Substitua a chave](/pt-BR/guide/sandrun/ownsand-link).                                                                                                  |
+| **Os executores não estão sendo iniciados**                                                     | O OwnSand rejeitou a chave de API salva. [Substitua a chave](/pt-BR/guide/sandrun/ownsand-link).                                                                                                  |
 | **Nenhum dispositivo** em **Pool de dispositivos**                                              | A organização do OwnSand não tem dispositivos. [Adicione um dispositivo](/pt-BR/guide/ownsand/quickstart).                                                                                        |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | O link de instalação do GitHub foi criado há mais de 10 minutos ou já foi usado. Selecione **Conectar GitHub** novamente.                                                                         |
 | **Você não tem permissão para fazer isso.** depois que o GitHub retorna você ao console         | Sua conta do GitHub não tem acesso de administrador à organização do GitHub. Uma pessoa com esse acesso precisa desinstalar o aplicativo no GitHub e, em seguida, selecionar **Conectar GitHub**. |
@@ -20,7 +20,7 @@ Encontre o estado ou a mensagem que você vê. As páginas **Solicitações** e 
 
 ## Uma solicitação permanece na fila
 
-1. Se o console mostrar **A distribuição de solicitações foi interrompida**, substitua a chave de API do OwnSand.
+1. Se o console mostrar **Os executores não estão sendo iniciados**, substitua a chave de API do OwnSand.
 2. Na página **Visão geral**, verifique o **Pool de dispositivos**. É preciso que um dispositivo esteja **Online** e tenha vCPUs, memória e espaço em disco livres suficientes para o perfil. Os sandboxes que não foram criados pelo SandRun também consomem recursos.
 3. No caso do macOS, conte os sandboxes do macOS no Mac. O limite é de dois. Ao usar um modelo do macOS, apenas um sandbox dessa origem pode ser executado por vez, e o sandbox usado para criar o modelo também entra na contagem. Consulte [Imagens de executor](/pt-BR/guide/sandrun/images).
 4. Se um executor permanecer no estado **Criando**, verifique a situação do faturamento no OwnSand. Sem créditos ou uma assinatura ativa, o OwnSand rejeita novos sandboxes. A solicitação prossegue depois que você resolve o [problema de faturamento](/pt-BR/guide/accounts-billing/non-payment).
@@ -43,7 +43,7 @@ O SandRun fez três tentativas. O console não mostra a causa detalhada. Crie um
 1. A imagem contém todas as [ferramentas para esse tipo de tarefa](/pt-BR/guide/sandrun/images).
 2. O sandbox consegue se conectar à internet e fazer downloads de `github.com`.
 3. O disco do perfil é pelo menos tão grande quanto o disco do modelo e tem espaço para o programa do executor.
-4. No caso de sessões de desenvolvimento, o caminho da área de trabalho não corresponde ao caminho de um arquivo existente.
+4. No caso de sessões de desenvolvimento, o caminho do espaço de trabalho não corresponde ao caminho de um arquivo existente.
 5. No caso de um modelo do OwnSand, o modelo ainda existe.
 
 ## GitHub Actions
@@ -64,7 +64,7 @@ O SandRun fez três tentativas. O console não mostra a causa detalhada. Crie um
 | `not signed in: run 'delino login' or set SANDRUN_API_KEY`                         | A variável `SANDRUN_API_KEY` não está definida neste terminal.                                                                                                                                                            |
 | `logto: the tenant endpoint and the application ID are required ...`               | `delino login` não está disponível nesta versão. Use uma chave de API. Consulte a [Referência da CLI](/pt-BR/guide/sandrun/cli).                                                                                          |
 | `unauthenticated: invalid personal API key`                                        | A chave está incorreta, expirou ou foi revogada. Crie uma nova chave.                                                                                                                                                     |
-| `permission_denied: a personal API key is accepted only on DevSessionService RPCs` | O comando exige que você faça login. Use o console.                                                                                                                                                                       |
+| `permission_denied: a personal API key is accepted only on DevSessionService RPCs` | O comando exige que você entre. Use o console.                                                                                                                                                                            |
 | `not_found: organization not found`                                                | A chave pertence a outra organização ou você não é mais membro da organização. Verifique `--org` e `SANDRUN_ORG`.                                                                                                         |
 | `this command needs an organization: ...`                                          | Execute `delino sandrun org use <organization-id>`.                                                                                                                                                                       |
 | `no dev session profile is named "..."`                                            | Use um nome listado por `delino sandrun session profiles`. Os perfis de outros tipos de tarefa não aparecem nessa lista.                                                                                                  |
@@ -76,15 +76,15 @@ O SandRun fez três tentativas. O console não mostra a causa detalhada. Crie um
 
 ## Sincronização e download
 
-| Mensagem                                                                  | Causa e solução                                                                                                                         |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `the local directory is not in a Git working tree`                        | `sync` só funciona em um repositório Git. Para um diretório novo, execute `git init`. Não é necessário fazer commit dos arquivos.       |
-| `sandrun: sync needs git on the local machine`                            | Instale o Git e verifique se ele está no `PATH`.                                                                                        |
-| `another sync is running in this dev session (the sync lock exists); ...` | Aguarde a conclusão do outro `sync`. Se não houver nenhum em execução, adicione `--force`.                                              |
-| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...`  | Adicione o arquivo ao `.gitignore` ou use um comando para baixá-lo na sessão.                                                           |
-| `paths differ only in case, and the guest file system ignores case: ...`  | Renomeie um dos arquivos. O macOS não consegue salvar os dois.                                                                          |
-| Falta um arquivo na área de trabalho                                      | O Git ignora o arquivo ou ele está em um submódulo. `git status --ignored` mostra os arquivos ignorados.                                |
-| `the guest path ... does not exist`                                       | Os caminhos relativos começam no caminho da área de trabalho. Verifique o arquivo com `delino sandrun session exec <session-id> -- ls`. |
+| Mensagem                                                                  | Causa e solução                                                                                                                           |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `the local directory is not in a Git working tree`                        | `sync` só funciona em um repositório Git. Para um diretório novo, execute `git init`. Não é necessário fazer commit dos arquivos.         |
+| `sandrun: sync needs git on the local machine`                            | Instale o Git e verifique se ele está no `PATH`.                                                                                          |
+| `another sync is running in this dev session (the sync lock exists); ...` | Aguarde a conclusão do outro `sync`. Se não houver nenhum em execução, adicione `--force`.                                                |
+| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...`  | Adicione o arquivo ao `.gitignore` ou use um comando para baixá-lo na sessão.                                                             |
+| `paths differ only in case, and the guest file system ignores case: ...`  | Renomeie um dos arquivos. O macOS não consegue salvar os dois.                                                                            |
+| Falta um arquivo no espaço de trabalho                                    | O Git ignora o arquivo ou ele está em um submódulo. `git status --ignored` mostra os arquivos ignorados.                                  |
+| `the guest path ... does not exist`                                       | Os caminhos relativos começam no caminho do espaço de trabalho. Verifique o arquivo com `delino sandrun session exec <session-id> -- ls`. |
 
 ## Servidor MCP
 
