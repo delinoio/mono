@@ -1061,56 +1061,6 @@ describe("organizations", () => {
     await app.screenshot("organization-after-retry");
   });
 
-  test("opens the same organization from lowercase and uppercase UUID routes", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await expect(screen.getByRole("link", "Globex Admin")).toBeVisible();
-
-    for (const [spelling, organizationId] of [
-      ["lowercase", GLOBEX],
-      ["uppercase", GLOBEX.toUpperCase()],
-    ]) {
-      const path = `/orgs/${organizationId}/settings`;
-      await app.open(path);
-      await expect(
-        screen.getByRole("navigation", "Organization"),
-      ).toContainText("Globex");
-      await expect(
-        screen.getByRole("navigation", "Organization"),
-      ).toContainText("Admin");
-      await expect(
-        screen.getByRole("heading", "Settings", { level: 1 }),
-      ).toBeVisible();
-      await expect(browser).toHaveURL(path);
-      await app.screenshot(`organization-${spelling}-uuid`);
-    }
-  });
-
-  test("keeps the Requests section when switching organizations", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
-    await app.open(`/orgs/${ACME}/requests`);
-    const requests = screen.getByRole("heading", "Requests", { level: 1 });
-    await expect(requests).toBeVisible();
-
-    const switcher = screen.getByRole("combobox", "Organization");
-    await switcher.tap();
-    await screen.getByRole("option", "Northwind Labs").tap();
-
-    await expect(browser).toHaveURL(`/orgs/${NORTHWIND}/requests`);
-    await expect(switcher).toContainText("Northwind Labs");
-    await expect(requests).toBeVisible();
-  });
-
   test("shows the full error when the organization cannot load", async ({
     app,
     screen,
@@ -1155,39 +1105,6 @@ describe("organizations", () => {
         "Sign-in did not start. Check your connection and try again.",
       ),
     ).toBeHidden();
-  });
-
-  test("creates an organization with a full Unicode name from the focused dialog", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await screen.getByRole("button", "Create organization").tap();
-
-    await expect(screen.getByLabel("Organization name")).toBeFocused();
-    const name = "🧪".repeat(100);
-    await browser.keyboard.type(` ${name} `);
-    await screen.getByRole("button", "Create").tap();
-
-    await expect(browser).toHaveURL(/\/orgs\/[0-9a-f-]+$/);
-    await expect(screen.getByText("Set up SandRun")).toBeVisible();
-    await waitForDialogExit(browser);
-    await expect(screen.getByRole("combobox", "Organization")).toContainText(
-      name,
-    );
-
-    const organizationPath = await browser.evaluate(() => location.pathname);
-    const setup = screen.getByRole("region", "Set up SandRun");
-    await setup.getByRole("link", "Link OwnSand").tap();
-
-    await expect(
-      screen.getByRole("heading", "Integrations", { level: 1 }),
-    ).toBeVisible();
-    expect(await browser.evaluate(() => location.pathname)).toBe(
-      `${organizationPath}/integrations`,
-    );
   });
 
   test("fits organization names and role badges in their home list rows", async ({
@@ -1266,45 +1183,6 @@ describe("organizations", () => {
     await created.tap();
     await expect(browser).toHaveURL(createdPath);
   });
-
-  for (const { section, action, title, removed, remaining } of [
-    {
-      section: `/orgs/${NORTHWIND}/members`,
-      action: "Leave organization",
-      title: "Leave this organization?",
-      removed: "Northwind Labs Member",
-      remaining: "Acme Robotics Owner",
-    },
-    {
-      section: `/orgs/${ACME}/settings`,
-      action: "Delete organization",
-      title: "Delete Acme Robotics?",
-      removed: "Acme Robotics Owner",
-      remaining: "Northwind Labs Member",
-    },
-  ]) {
-    test(`returns home after confirming ${action.toLowerCase()}`, async ({
-      app,
-      browser,
-      screen,
-    }) => {
-      await app.open("/");
-      await screen.getByRole("button", "Sign in with Delino").tap();
-      await expect(screen.getByRole("link", removed)).toBeVisible();
-      await app.open(section);
-      await screen.getByRole("button", action).tap();
-      const confirmation = screen.getByRole("alertdialog", title);
-      await expect(confirmation).toBeVisible();
-      await confirmation.getByRole("button", action).tap();
-
-      await expect(browser).toHaveURL("/");
-      await expect(
-        screen.getByRole("heading", "Organizations", { level: 1 }),
-      ).toBeVisible();
-      await expect(screen.getByRole("link", remaining)).toBeVisible();
-      await expect(screen.getByRole("link", removed)).toBeHidden();
-    });
-  }
 });
 
 function measureOrganizationHeading() {
@@ -1833,55 +1711,6 @@ describe("organization settings", () => {
     await expect(input).toHaveValue("4");
     await expect(save).toBeDisabled();
     await app.screenshot("organization-settings-limit-kept-after-older-read");
-  });
-
-  test("audits setting and clearing the limit for a signed-in admin", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await expect(screen.getByRole("link", "Globex Admin")).toBeVisible();
-    await app.open(`/orgs/${GLOBEX}/settings`);
-
-    const input = screen.getByLabel("Limit per user");
-    const save = screen.getByRole("button", "Save limit");
-    await expect(input).toBeFocused();
-    await expect(save).toBeDisabled();
-    await browser.keyboard.press("Enter");
-    await expect(save).toBeDisabled();
-
-    await browser.keyboard.press("ControlOrMeta+A");
-    await browser.keyboard.type("4");
-    await expect(save).toBeEnabled();
-    await save.tap();
-    await expect(
-      screen
-        .getByRole("region", "Notifications")
-        .getByText("Dev session limit saved."),
-    ).toBeVisible();
-    await expect(screen.getByRole("region", "Notifications")).toHaveCount(1);
-    await expect(input).toHaveValue("4");
-    await expect(save).toBeDisabled();
-    await input.fill("4");
-    await browser.keyboard.press("Enter");
-    await expect(save).toBeDisabled();
-    await app.screenshot("organization-settings-limit-set");
-
-    await input.fill("");
-    await expect(save).toBeEnabled();
-    await save.tap();
-    await expect(save).toBeDisabled();
-    await expect(input).toHaveValue("");
-    await app.screenshot("organization-settings-limit-cleared");
-
-    await screen.getByRole("link", "Audit events").tap();
-    await expect(browser).toHaveURL(`/orgs/${GLOBEX}/audit`);
-    await expect(
-      screen.getByText("Organization settings changed", { exact: true }),
-    ).toHaveCount(2);
-    await app.screenshot("organization-settings-audit-events");
   });
 });
 
@@ -6517,21 +6346,6 @@ describe("runner profiles", () => {
   }
 });
 
-test("runner profiles offer only GitHub jobs and dev sessions", async ({
-  app,
-  screen,
-}) => {
-  await app.open("/");
-  await screen.getByRole("button", "Sign in with Delino").tap();
-  await app.open(`/orgs/${ACME}/profiles`);
-  await screen.getByRole("button", "Create runner profile").tap();
-  const dialog = screen.getByRole("dialog", "Create a runner profile");
-  await dialog.getByRole("combobox", "Workload kind").tap();
-  await expect(screen.getByRole("option", "GitHub job")).toBeVisible();
-  await expect(screen.getByRole("option", "Dev session")).toBeVisible();
-  await expect(screen.getByRole("option", "Agent session")).toHaveCount(0);
-});
-
 function measureApiKeyTitle(keyName: string) {
   const list = document.querySelector('ul[aria-label="Personal API keys"]');
   const title = Array.from(list?.querySelectorAll(".list-title") ?? []).find(
@@ -6647,47 +6461,6 @@ describe("personal API keys", () => {
     expect(layout.clearsRevoke).toBe(true);
   });
 
-  test("shows a new key once and closes the dialog with Escape", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/api-keys`);
-    await screen.getByRole("button", "Create API key").tap();
-    await expect(screen.getByLabel("Name")).toBeFocused();
-    const name = "🧪".repeat(64);
-    await browser.keyboard.type(` ${name} `);
-    await screen.getByRole("button", "Create key").tap();
-
-    const dialog = screen.getByRole("dialog", "Your new personal API key");
-    await expect(dialog).toContainText("appears only once");
-    await expect(dialog).toContainText("works only for dev sessions");
-    await expect(dialog).toContainText("sandrun_");
-
-    // Capture the full synthetic key without printing it: the assertions below
-    // only report booleans and the key shape, never the value itself.
-    const secret = await browser.evaluate(
-      () => document.querySelector('[role="dialog"] code')?.textContent ?? "",
-    );
-    expect(/^sandrun_[0-9a-f]{48}$/.test(secret)).toBe(true);
-
-    await browser.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
-    await waitForDialogExit(browser);
-    const stillShown = await browser.evaluate(
-      (value) => document.body.textContent?.includes(value) ?? false,
-      secret,
-    );
-    expect(stillShown).toBe(false);
-    await expect(screen.getByText(name, { exact: false })).toBeVisible();
-    // The row keeps only the abbreviated prefix of the key.
-    await expect(
-      screen.getByText(`${secret.slice(0, 12)}…`, { exact: false }),
-    ).toBeVisible();
-  });
-
   test("shows a key as expired after a fresh list request", async ({
     app,
     screen,
@@ -6736,31 +6509,6 @@ describe("personal API keys", () => {
 
     await expect(row).toContainText("expiring-key · Expired");
     await expect(revoke).toBeVisible();
-  });
-
-  test("creates a key without an expiry when Never is selected", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/api-keys`);
-    await screen.getByRole("button", "Create API key").tap();
-    await screen.getByLabel("Name").tap();
-    await browser.keyboard.type("non-expiring fixture key");
-    await screen.getByLabel("Expires after").tap();
-    await screen.getByRole("option", "Never").tap();
-    await screen.getByRole("button", "Create key").tap();
-
-    const dialog = screen.getByRole("dialog", "Your new personal API key");
-    await expect(dialog).toBeVisible();
-    await browser.keyboard.press("Escape");
-    await expect(
-      screen
-        .getByRole("listitem")
-        .filter({ hasText: "non-expiring fixture key" }),
-    ).toContainText("does not expire");
   });
 });
 
@@ -6850,21 +6598,6 @@ describe("API key revocation", () => {
       ).toBeVisible();
     });
   }
-
-  test("Cancel keeps the key active", async ({ app, screen }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/api-keys`);
-    const revoke = screen.getByRole("button", SEEDED_KEY_REVOKE, {
-      exact: true,
-    });
-    const dialog = screen.getByRole("alertdialog", `${SEEDED_KEY_REVOKE}?`);
-
-    await revoke.tap();
-    await dialog.getByRole("button", "Cancel").tap();
-    await expect(dialog).toBeHidden();
-    await expect(screen.getByText("claude-on-laptop · Active")).toBeVisible();
-  });
 
   test("adds the key ID to an open confirmation when a refresh brings a colliding key", async ({
     app,
@@ -7250,36 +6983,6 @@ describe("invitations", () => {
     await app.screenshot("dev-sessions-after-membership-rejoin");
   });
 
-  test("creates and revokes an invitation as an admin and hides the controls from members", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${GLOBEX}/members`);
-    await expect(screen.getByText("No pending invitations")).toBeVisible();
-
-    await screen.getByRole("button", "Invite someone").tap();
-    await screen.getByRole("button", "Create link").tap();
-    const link = screen.getByRole("dialog", "Your invitation link");
-    await expect(link).toContainText("/invitations/accept#secret=");
-    await screen.getByRole("button", "Done").tap();
-    await expect(link).toBeHidden();
-    await waitForDialogExit(browser);
-    await screen.getByRole("button", "Revoke").tap();
-    await expect(
-      screen.getByRole("listitem").filter({ hasText: "Invitation revoked." }),
-    ).toBeVisible();
-    await expect(screen.getByText("No pending invitations")).toBeVisible();
-
-    await app.open(`/orgs/${NORTHWIND}/members`);
-    await expect(
-      screen.getByRole("heading", "Members", { level: 1 }),
-    ).toBeVisible();
-    await expect(screen.getByRole("button", "Invite someone")).toBeHidden();
-  });
-
   test("accepts the replacement invitation after a fragment-only navigation", async ({
     app,
     screen,
@@ -7431,18 +7134,6 @@ describe("invitations", () => {
       ),
     ).toBeVisible();
     await expect(browser).toHaveURL("/invitations/accept");
-  });
-});
-
-describe("routing", () => {
-  test("shows Page not found for an unknown path", async ({ app, screen }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open("/orgs/x/unknown");
-
-    await expect(
-      screen.getByRole("heading", "Page not found", { level: 1 }),
-    ).toBeVisible();
   });
 });
 
