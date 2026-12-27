@@ -79,7 +79,7 @@ The API server is the system of record for account and billing information: bill
 
 | Service ID              | Status      | Responsibility                                                                                                 |
 | ----------------------- | ----------- | -------------------------------------------------------------------------------------------------------------- |
-| `AccountService`        | planned     | Read and update the profile and preferences of the signed-in Logto user.                                       |
+| `AccountService`        | implemented | Read and update shared account profile and preferences, export personal data, and delete accounts safely.      |
 | `BillingAccountService` | implemented | Billing accounts, members, roles, email invitations and ownership transfer.                                    |
 | `CreditService`         | implemented | Balance, credit grants, ledger, the Polar subscription, manual and automatic top-ups, alerts and invoices.     |
 | `BillingUsageService`   | implemented | Linked organizations and the monthly usage of a billing account by service, organization and meter, for users. |
@@ -90,10 +90,10 @@ The API server is the system of record for account and billing information: bill
 - Status: implemented. `auth.DefaultPolicy` maps every service of the protos contract to its scope and token kind; a procedure of a service without an entry is denied with `permission_denied`. A service is reachable only after the server mounts its handler.
 - The server is the Logto API resource `https://accounts.api.delino.io`. It validates every access token according to the [authentication contract](repository-auth-contract.md#token-validation): signature, issuer, expiry, the audience `https://accounts.api.delino.io` and the scope of the RPC. ID tokens are rejected.
 
-| Scope                   | Token kind                      | Services                                                           |
-| ----------------------- | ------------------------------- | ------------------------------------------------------------------ |
-| `accounts:billing`      | End-user access token           | `BillingAccountService`, `CreditService` and `BillingUsageService` |
-| `accounts:report-usage` | Machine-to-machine access token | `UsageService`                                                     |
+| Scope                   | Token kind                      | Services                                                                             |
+| ----------------------- | ------------------------------- | ------------------------------------------------------------------------------------ |
+| `accounts:billing`      | End-user access token           | `AccountService`, `BillingAccountService`, `CreditService` and `BillingUsageService` |
+| `accounts:report-usage` | Machine-to-machine access token | `UsageService`                                                                       |
 
 - A missing, expired or otherwise invalid token, and an ID token, fail with `unauthenticated`. A valid token without the scope of the service fails with `permission_denied`.
 - Validation follows the [authentication contract](repository-auth-contract.md#token-validation): the JWS signature with a key of the issuer's key set (`<LOGTO_ISSUER>/jwks`), the RFC 9068 token type `at+jwt` (an ID token has another type and the client ID as audience), `iss` equal to `LOGTO_ISSUER`, `aud` containing `LOGTO_AUDIENCE`, `exp` and `nbf` with 30 seconds of clock leeway, and a non-empty `sub`.

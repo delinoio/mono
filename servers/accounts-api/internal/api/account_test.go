@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api_test
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
+	"github.com/delinoio/mono/servers/accounts-api/internal/email"
+	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
+)
+
+func assertCode(t *testing.T, err error, want connect.Code) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("got nil error, want %v", want)
+	}
+	if got := connect.CodeOf(err); got != want {
+		t.Fatalf("got code %v (%v), want %v", got, err, want)
+	}
+}
+
+func TestAccountProfileLifecycle(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := context.Background()
+
+	createdAt := time.Date(2025, 3, 12, 9, 0, 0, 0, time.UTC)
+	env.Directory.Set("usr_alex", directory.User{
+		PrimaryEmail:  "alex@delino.io",
+		EmailVerified: true,
+		Name:          "Alex From Logto",
+		Username:      "alexlogto",
+		Avatar:        "https://cdn.example.test/alex.png",
+		CreatedAt:     createdAt,
+	})
+	env.Directory.Set("usr_bob", directory.User{
+		PrimaryEmail:  "bob@delino.io",
+		EmailVerified: true,
+		Name:          "Bob",
+	})
+
+	alex := env.AccountClient(env.Issuer.UserToken(t, "usr_alex"))
+	bob := env.AccountClient(env.Issuer.UserToken(t, "usr_bob"))
+
+	// First read hydrates defaults from Logto directory.
+	got, err := alex.GetProfile(ctx, connect.NewRequest(&accountsv1.GetProfileRequest{}))
+	if err != nil {
+		t.Fatalf("GetProfile: %v", err)
+	}
+	if got.Msg.Profile.UserId != "usr_alex" ||
+		got.Msg.Profile.DisplayName != "Alex From Logto" ||
+		got.Msg.Profile.Username != "alexlogto" ||
+		got.Msg.Profile.PrimaryEmail != "alex@delino.io" ||
+		!got.Msg.Profile.EmailVerified {
+		t.Fatalf("unexpected initial profile: %+v", got.Msg.Profile)
+	}
+
+	// Update profile with a valid PNG data URI avatar.
+	pngURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("fakepng"))
+	updated, err := alex.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+		DisplayName: "  Alex Kim  ",
+		Username:    "alexkim",
+		AvatarUrl:   pngURI,
+	}))
+	if err != nil {
+		t.Fatalf("UpdateProfile: %v", err)
+	}
+	if updated.Msg.Profile.DisplayName != "Alex Kim" ||
+		updated.Msg.Profile.Username != "alexkim" ||
+		updated.Msg.Profile.AvatarUrl != pngURI {
+		t.Fatalf("unexpected updated profile: %+v", updated.Msg.Profile)
+	}
+
+	// Duplicate username is rejected with already_exists.
+	_, err = bob.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+		DisplayName: "Bob",
+		Username:    "alexkim",
+	}))
+	assertCode(t, err, connect.CodeAlreadyExists)
+
+	// Invalid profile fields fail with invalid_argument.
+	for _, tc := range []struct {
+		name string
+		req  *accountsv1.UpdateProfileRequest
+	}{
+		{"blank display name", &accountsv1.UpdateProfileRequest{DisplayName: "   "}},
+		{"short username", &accountsv1.UpdateProfileRequest{DisplayName: "Alex", Username: "ab"}},
+		{"uppercase username", &accountsv1.UpdateProfileRequest{DisplayName: "Alex", Username: "AlexKim"}},
+		{"http avatar url", &accountsv1.UpdateProfileRequest{DisplayName: "Alex", AvatarUrl: "http://example.test/a.png"}},
+		{"svg data uri", &accountsv1.UpdateProfileRequest{DisplayName: "Alex", AvatarUrl: "data:image/svg+xml;base64,PHN2Zz4="}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := alex.UpdateProfile(ctx, connect.NewRequest(tc.req))
+			assertCode(t, err, connect.CodeInvalidArgument)
+		})
+	}
+}
+
+func TestAccountPreferencesLifecycle(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := context.Background()
+
+	alex := env.AccountClient(env.Issuer.UserToken(t, "usr_alex"))
+
+	// Defaults when never saved.
+	got, err := alex.GetPreferences(ctx, connect.NewRequest(&accountsv1.GetPreferencesRequest{}))
+	if err != nil {
+		t.Fatalf("GetPreferences: %v", err)
+	}
+	if got.Msg.Preferences.Appearance != accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_SYSTEM ||
+		!got.Msg.Preferences.BillingAndAccountNoticesEnabled ||
+		got.Msg.Preferences.ProductUpdatesEnabled {
+		t.Fatalf("unexpected default preferences: %+v", got.Msg.Preferences)
+	}
+
+	// Save custom preferences.
+	saved, err := alex.UpdatePreferences(ctx, connect.NewRequest(&accountsv1.UpdatePreferencesRequest{
+		Language:                        "ko",
+		TimeZone:                        "Asia/Seoul",
+		Appearance:                      accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_DARK,
+		BillingAndAccountNoticesEnabled: false,
+		ProductUpdatesEnabled:           true,
+	}))
+	if err != nil {
+		t.Fatalf("UpdatePreferences: %v", err)
+	}
+	if saved.Msg.Preferences.Language != "ko" ||
+		saved.Msg.Preferences.TimeZone != "Asia/Seoul" ||
+		saved.Msg.Preferences.Appearance != accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_DARK ||
+		saved.Msg.Preferences.BillingAndAccountNoticesEnabled ||
+		!saved.Msg.Preferences.ProductUpdatesEnabled {
+		t.Fatalf("unexpected saved preferences: %+v", saved.Msg.Preferences)
+	}
+
+	// Validation errors.
+	for _, tc := range []struct {
+		name string
+		req  *accountsv1.UpdatePreferencesRequest
+	}{
+		{"unsupported language", &accountsv1.UpdatePreferencesRequest{Language: "xx", Appearance: accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_SYSTEM}},
+		{"invalid time zone", &accountsv1.UpdatePreferencesRequest{TimeZone: "Mars/Olympus", Appearance: accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_SYSTEM}},
+		{"local time zone", &accountsv1.UpdatePreferencesRequest{TimeZone: "Local", Appearance: accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_SYSTEM}},
+		{"unspecified appearance", &accountsv1.UpdatePreferencesRequest{Appearance: accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_UNSPECIFIED}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := alex.UpdatePreferences(ctx, connect.NewRequest(tc.req))
+			assertCode(t, err, connect.CodeInvalidArgument)
+		})
+	}
+}
+
+func TestAccountDataExportAndRateLimit(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := context.Background()
+
+	billingClient := env.User("usr_alex", "alex@delino.io", "Alex Kim")
+	accountClient := env.AccountClient(env.Issuer.UserToken(t, "usr_alex"))
+
+	created, err := billingClient.CreateBillingAccount(ctx, connect.NewRequest(&accountsv1.CreateBillingAccountRequest{
+		Name: "Acme Robotics",
+	}))
+	if err != nil {
+		t.Fatalf("CreateBillingAccount: %v", err)
+	}
+
+	resp, err := accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+	if err != nil {
+		t.Fatalf("RequestDataExport: %v", err)
+	}
+	if resp.Msg.Export.ExportId == "" || resp.Msg.Export.Status != accountsv1.AccountDataExportStatus_ACCOUNT_DATA_EXPORT_STATUS_COMPLETED {
+		t.Fatalf("unexpected export response: %+v", resp.Msg.Export)
+	}
+
+	msgs := env.Email.Messages()
+	if len(msgs) != 1 || msgs[0].Kind != email.KindAccountDataExport || msgs[0].To != "alex@delino.io" {
+		t.Fatalf("unexpected export emails: %+v", msgs)
+	}
+	if !strings.Contains(msgs[0].Text, created.Msg.BillingAccount.BillingAccountId) || !strings.Contains(msgs[0].Text, "Acme Robotics") {
+		t.Fatalf("export email text missing billing account: %s", msgs[0].Text)
+	}
+
+	// Verify the JSON block in the email body parses cleanly.
+	idx := strings.Index(msgs[0].Text, "{")
+	end := strings.LastIndex(msgs[0].Text, "}")
+	if idx < 0 || end <= idx {
+		t.Fatalf("missing json in export email")
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(msgs[0].Text[idx:end+1]), &parsed); err != nil {
+		t.Fatalf("invalid export json: %v", err)
+	}
+
+	// Exceeding 3 requests in 24h fails with resource_exhausted.
+	for i := 0; i < 2; i++ {
+		if _, err := accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{})); err != nil {
+			t.Fatalf("RequestDataExport #%d: %v", i+2, err)
+		}
+	}
+	_, err = accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+	assertCode(t, err, connect.CodeResourceExhausted)
+}
+
+func TestAccountDeletionPreconditionsAndCleanup(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := context.Background()
+
+	alexBilling := env.User("usr_alex", "alex@delino.io", "Alex Kim")
+	bobBilling := env.User("usr_bob", "bob@delino.io", "Bob Lee")
+	alexAccount := env.AccountClient(env.Issuer.UserToken(t, "usr_alex"))
+
+	// Save profile & preferences for Alex.
+	if _, err := alexAccount.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+		DisplayName: "Alex Kim",
+		Username:    "alexkim",
+	})); err != nil {
+		t.Fatalf("UpdateProfile: %v", err)
+	}
+
+	// Alex creates a billing account and becomes its owner.
+	owned, err := alexBilling.CreateBillingAccount(ctx, connect.NewRequest(&accountsv1.CreateBillingAccountRequest{
+		Name: "Acme Robotics",
+	}))
+	if err != nil {
+		t.Fatalf("CreateBillingAccount: %v", err)
+	}
+	billingID := owned.Msg.BillingAccount.BillingAccountId
+
+	// Deletion status reports 1 blocker; DeleteAccount fails with failed_precondition.
+	status, err := alexAccount.GetAccountDeletionStatus(ctx, connect.NewRequest(&accountsv1.GetAccountDeletionStatusRequest{}))
+	if err != nil {
+		t.Fatalf("GetAccountDeletionStatus: %v", err)
+	}
+	if status.Msg.CanDelete || len(status.Msg.BlockingBillingAccounts) != 1 || status.Msg.BlockingBillingAccounts[0].BillingAccountId != billingID {
+		t.Fatalf("expected 1 blocker, got: %+v", status.Msg)
+	}
+	_, err = alexAccount.DeleteAccount(ctx, connect.NewRequest(&accountsv1.DeleteAccountRequest{}))
+	assertCode(t, err, connect.CodeFailedPrecondition)
+
+	// Invite Bob and transfer ownership so Alex becomes an admin.
+	if _, err := alexBilling.CreateInvitation(ctx, connect.NewRequest(&accountsv1.CreateInvitationRequest{
+		BillingAccountId: billingID,
+		Email:            "bob@delino.io",
+		Role:             accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_ADMIN,
+	})); err != nil {
+		t.Fatalf("CreateInvitation: %v", err)
+	}
+	token := env.InvitationToken("bob@delino.io")
+	if _, err := bobBilling.AcceptInvitation(ctx, connect.NewRequest(&accountsv1.AcceptInvitationRequest{
+		InvitationToken: token,
+	})); err != nil {
+		t.Fatalf("AcceptInvitation: %v", err)
+	}
+	if _, err := alexBilling.TransferOwnership(ctx, connect.NewRequest(&accountsv1.TransferOwnershipRequest{
+		BillingAccountId: billingID,
+		UserId:           "usr_bob",
+	})); err != nil {
+		t.Fatalf("TransferOwnership: %v", err)
+	}
+
+	// Now deletion status reports can_delete = true.
+	status, err = alexAccount.GetAccountDeletionStatus(ctx, connect.NewRequest(&accountsv1.GetAccountDeletionStatusRequest{}))
+	if err != nil {
+		t.Fatalf("GetAccountDeletionStatus after transfer: %v", err)
+	}
+	if !status.Msg.CanDelete || len(status.Msg.BlockingBillingAccounts) != 0 {
+		t.Fatalf("expected can_delete=true, got: %+v", status.Msg)
+	}
+
+	// Transient Logto delete failure rolls back cleanly without deleting local state.
+	env.Directory.DeleteErr = errors.New("logto unavailable")
+	_, err = alexAccount.DeleteAccount(ctx, connect.NewRequest(&accountsv1.DeleteAccountRequest{}))
+	assertCode(t, err, connect.CodeUnavailable)
+	env.Directory.DeleteErr = nil
+
+	// Retry succeeds, removes Alex's non-owner membership, clears profile, and deletes Logto user.
+	if _, err := alexAccount.DeleteAccount(ctx, connect.NewRequest(&accountsv1.DeleteAccountRequest{})); err != nil {
+		t.Fatalf("DeleteAccount: %v", err)
+	}
+	if !env.Directory.Deleted("usr_alex") {
+		t.Fatalf("expected usr_alex to be deleted from directory")
+	}
+
+	members, err := bobBilling.ListMembers(ctx, connect.NewRequest(&accountsv1.ListMembersRequest{
+		BillingAccountId: billingID,
+	}))
+	if err != nil {
+		t.Fatalf("ListMembers: %v", err)
+	}
+	if len(members.Msg.Members) != 1 || members.Msg.Members[0].UserId != "usr_bob" {
+		t.Fatalf("expected only usr_bob to remain, got: %+v", members.Msg.Members)
+	}
+}

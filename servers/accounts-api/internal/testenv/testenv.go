@@ -314,6 +314,11 @@ func (e *Env) BillingUsageClient(token string) accountsv1connect.BillingUsageSer
 	return accountsv1connect.NewBillingUsageServiceClient(http.DefaultClient, e.URL, connect.WithInterceptors(bearer(token)))
 }
 
+// AccountClient returns an AccountService client that sends token.
+func (e *Env) AccountClient(token string) accountsv1connect.AccountServiceClient {
+	return accountsv1connect.NewAccountServiceClient(http.DefaultClient, e.URL, connect.WithInterceptors(bearer(token)))
+}
+
 var eventSeq struct {
 	sync.Mutex
 	n int
