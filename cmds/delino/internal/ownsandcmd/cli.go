@@ -813,6 +813,13 @@ func (a *app) sdk() (*ownsand.Client, error) {
 	} else {
 		src, err := a.tokenSource()
 		if err != nil {
+			// A rejected API origin is a usage error with or without a
+			// sign-in, so report it before the missing credential.
+			if errors.Is(err, signin.ErrNotSignedIn) {
+				if oerr := checkOrigin(opts); oerr != nil {
+					return nil, oerr
+				}
+			}
 			return nil, err
 		}
 		opts.TokenSource = markTokenSourceCancellation(src)
@@ -820,14 +827,33 @@ func (a *app) sdk() (*ownsand.Client, error) {
 	}
 	c, err := ownsand.New(opts)
 	if err != nil {
-		// An API origin that the user supplied with --api-url or
-		// OWNSAND_API_URL and that the SDK rejects is a usage error. Other
-		// construction errors keep the operational exit status.
-		if errors.Is(err, ownsand.ErrInvalidBaseURL) {
-			return nil, usageErr("%v", err)
-		}
-		return nil, err
+		return nil, originError(err)
 	}
 	a.client = c
 	return c, nil
+}
+
+// originError classifies a client construction error. An API origin that the
+// user supplied with --api-url or OWNSAND_API_URL and that the SDK rejects is
+// a usage error. Other construction errors keep the operational exit status.
+func originError(err error) error {
+	if errors.Is(err, ownsand.ErrInvalidBaseURL) {
+		return usageErr("%v", err)
+	}
+	return err
+}
+
+// checkOrigin returns the usage error of an API origin that the SDK rejects,
+// and nil otherwise. It sends no request.
+//
+// Workaround: the SDK validates the origin only when it builds a client, which
+// needs a credential. A caller without one therefore builds a client with a
+// placeholder key and discards it. Remove this when the SDK can validate an
+// origin without a credential.
+func checkOrigin(opts ownsand.Options) error {
+	opts.APIKey = "origin-check"
+	if _, err := ownsand.New(opts); errors.Is(err, ownsand.ErrInvalidBaseURL) {
+		return originError(err)
+	}
+	return nil
 }
