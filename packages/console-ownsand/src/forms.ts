@@ -25,13 +25,30 @@ export interface TtlInput {
   noMaxTtl?: boolean;
 }
 
-/** Returns field errors of the TTL inputs, or an empty object. */
+/**
+ * Whether a typed TTL is a fraction of its unit. `NaN` stands for a fraction
+ * that the field keeps as text but that does not parse to one.
+ */
+function isFractionalTtl(value: number | null): boolean {
+  return (
+    value !== null &&
+    (Number.isNaN(value) ||
+      (Number.isFinite(value) && !Number.isInteger(value)))
+  );
+}
+
+/**
+ * Returns field errors of the TTL inputs, or an empty object. The form takes
+ * whole minutes and hours, so it reports a fraction instead of rounding it.
+ */
 export function ttlErrors(
   input: TtlInput,
   text: Pick<Text, "t"> = sourceText,
 ): { idle?: string; max?: string } {
   const errors: { idle?: string; max?: string } = {};
-  if (input.idleMinutes === null || !(input.idleMinutes > 0)) {
+  if (isFractionalTtl(input.idleMinutes)) {
+    errors.idle = text.t("forms.ttl.idleWholeMinutes");
+  } else if (input.idleMinutes === null || !(input.idleMinutes > 0)) {
     errors.idle = text.t("forms.ttl.idleRequired");
   } else if (input.noMaxTtl) {
     if (input.idleMinutes * 60 > MAX_TTL_SECONDS) {
@@ -43,7 +60,9 @@ export function ttlErrors(
     errors.idle = text.t("forms.ttl.idleLongerThanMax");
   }
   if (input.noMaxTtl) return errors;
-  if (input.maxHours === null || !(input.maxHours > 0)) {
+  if (isFractionalTtl(input.maxHours)) {
+    errors.max = text.t("forms.ttl.maxWholeHours");
+  } else if (input.maxHours === null || !(input.maxHours > 0)) {
     errors.max = text.t("forms.ttl.maxRequired");
   } else if (input.maxHours * 3600 > MAX_TTL_SECONDS) {
     errors.max = text.t("forms.ttl.maxTooLong");

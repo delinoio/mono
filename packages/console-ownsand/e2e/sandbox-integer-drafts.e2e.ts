@@ -163,6 +163,68 @@ describe("sandbox create TTL integer drafts", () => {
   }
 });
 
+describe("sandbox create fractional TTLs", () => {
+  for (const [idleDraft, maxDraft] of [
+    ["1.5", "2.5"],
+    ["0.03", "0.03"],
+  ] as const) {
+    for (const action of ["Enter", "Tab then Create"]) {
+      testCreateForm(
+        `keeps idle ${idleDraft} and maximum ${maxDraft} on ${action}`,
+        async ({ app, browser, screen, creates, attempts }) => {
+          const dialog = screen.getByRole("dialog", "Create a sandbox");
+          const idle = dialog.getByLabel("Idle TTL (minutes)");
+          const max = dialog.getByLabel("Maximum TTL (hours)");
+          const submit = async () => {
+            if (action === "Enter") {
+              await browser.keyboard.press("Enter");
+            } else {
+              await browser.keyboard.press("Tab");
+              await dialog.getByRole("button", "Create").tap();
+            }
+          };
+
+          await idle.fill(idleDraft);
+          await browser.keyboard.press("Tab");
+          await expect(idle).toHaveValue(idleDraft);
+          await max.fill(maxDraft);
+          await submit();
+          await expect(
+            dialog.getByText(
+              "Enter the idle TTL as a whole number of minutes.",
+            ),
+          ).toBeVisible();
+          await expect(
+            dialog.getByText(
+              "Enter the maximum TTL as a whole number of hours.",
+            ),
+          ).toBeVisible();
+          await expect(idle).toHaveAttribute("aria-invalid", "true");
+          await expect(max).toHaveAttribute("aria-invalid", "true");
+          await expect(idle).toHaveValue(idleDraft);
+          await expect(max).toHaveValue(maxDraft);
+          expect(await attempts(), "CreateSandbox attempts").toBe(0);
+          expect(await creates()).toEqual([]);
+          await app.screenshot(`sandbox-create-fractional-ttls-${idleDraft}`);
+
+          await idle.fill("30");
+          await max.fill("2");
+          await submit();
+          await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+          const recorded = await creates();
+          expect(recorded).toHaveLength(1);
+          const request = fromJsonString(
+            CreateSandboxRequestSchema,
+            recorded[0]!.request,
+          );
+          expect(Number(request.idleTtl?.seconds)).toBe(1800);
+          expect(Number(request.maxTtl?.seconds)).toBe(7200);
+        },
+      );
+    }
+  }
+});
+
 describe("sandbox create corrected values", () => {
   testCreateForm(
     "clears the message and the invalid state after a correction and blur",
@@ -183,4 +245,29 @@ describe("sandbox create corrected values", () => {
       expect(await attempts(), "CreateSandbox attempts").toBe(0);
     },
   );
+});
+
+describe("sandbox create invalid submit focus", () => {
+  for (const height of [568, 1000]) {
+    testCreateForm(
+      `focuses the first invalid field at 320x${height}`,
+      async ({ browser, screen, attempts }) => {
+        await browser.setViewport({ width: 320, height });
+        const dialog = screen.getByRole("dialog", "Create a sandbox");
+        const vcpus = dialog.getByLabel("vCPUs");
+        const create = dialog.getByRole("button", "Create");
+
+        await vcpus.fill("0");
+        await create.scrollIntoView();
+        await create.tap();
+        await expect(vcpus).toBeFocused();
+        // The label above the field and the message below it are visible too.
+        await expect(dialog.getByText("vCPUs")).toBeInViewport();
+        await expect(
+          dialog.getByText("Enter at least 1 vCPU."),
+        ).toBeInViewport();
+        expect(await attempts(), "CreateSandbox attempts").toBe(0);
+      },
+    );
+  }
 });

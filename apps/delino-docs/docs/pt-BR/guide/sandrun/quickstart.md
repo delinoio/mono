@@ -16,7 +16,7 @@ Entre no [Delino Console](https://console.delino.io). Sua organização pessoal 
 
 O proprietário administra todos os produtos. Em **Configurações** → **Permissões**, ele concede acesso por produto aos demais membros, inclusive aos administradores da organização.
 
-## 2. Verifique o grupo de dispositivos
+## 2. Verifique o pool de dispositivos
 
 O SandRun usa os dispositivos do OwnSand da mesma organização. Você não precisa fornecer uma chave de API do OwnSand ao SandRun.
 

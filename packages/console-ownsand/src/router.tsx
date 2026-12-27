@@ -10,7 +10,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { focusPageHeadingAfterNavigation } from "./components/focus.ts";
+import {
+  focusPageHeadingAfterNavigation,
+  revealSection,
+} from "./components/focus.ts";
 
 /** Stable route IDs of the console contract. */
 export enum RouteId {
@@ -302,12 +305,15 @@ export function Link({
   className,
   "aria-current": ariaCurrent,
   "aria-label": ariaLabel,
+  revealId,
 }: {
   to: string;
   children: ReactNode;
   className?: string;
   "aria-current"?: "page" | undefined;
   "aria-label"?: string;
+  /** The heading of the section that the link opens, to bring into view. */
+  revealId?: string;
 }) {
   const { navigate, mount } = useRouter();
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -322,6 +328,7 @@ export function Link({
     }
     event.preventDefault();
     navigate(to);
+    if (revealId !== undefined) revealSection(revealId);
   };
   return (
     <a

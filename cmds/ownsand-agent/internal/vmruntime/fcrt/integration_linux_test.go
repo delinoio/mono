@@ -108,7 +108,9 @@ func fieldOr(fields []string, i int) string {
 // collectExec joins the output of an exec stream and returns its ExecExited
 // event. A stream that has no exited event (it ended on a failure, on the end
 // of the sandbox, on a pause or without any terminal event) and a stream with
-// an error frame are errors: a nil *ExecExited would read as exit code 0.
+// an error frame are errors: a nil *ExecExited would read as exit code 0. A
+// second exited event and output after the exited event are errors too: they
+// would replace the exit status or supply output that a check expects.
 func collectExec(frames []*ownsandv1.DataFrame) (string, *ownsandv1.ExecExited, error) {
 	var out strings.Builder
 	var exited *ownsandv1.ExecExited
@@ -117,6 +119,14 @@ func collectExec(frames []*ownsandv1.DataFrame) (string, *ownsandv1.ExecExited, 
 			return out.String(), nil, fmt.Errorf("exec error frame: %v", f.GetError())
 		}
 		ev := f.GetExecEvent()
+		if exited != nil {
+			if ev.GetExited() != nil {
+				return out.String(), nil, fmt.Errorf("second exited event in the exec stream: %v after %v", ev.GetExited(), exited)
+			}
+			if ev.GetStdout() != nil || ev.GetStderr() != nil {
+				return out.String(), nil, fmt.Errorf("exec output after the exited event: %v", ev)
+			}
+		}
 		out.Write(ev.GetStdout().GetData())
 		out.Write(ev.GetStderr().GetData())
 		if failed := ev.GetFailed(); failed != nil {
@@ -327,6 +337,12 @@ func (e *env) checkBaseDiskSizing(rt vmruntime.Runtime, rootfs, vmsDir string) {
 		entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED ||
 		entry.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
 		e.t.Fatalf("undersized create: entry %v, error %v", entry, err)
+	}
+	// The generic create failure has the same code and record, so only the
+	// message shows that the agent reports both disk sizes.
+	const wantMessage = "the sandbox disk needs at least 2 GiB, not the requested 1 GiB"
+	if commandErr.Message != wantMessage {
+		e.t.Fatalf("undersized create: message %q, want %q", commandErr.Message, wantMessage)
 	}
 	if ids, err := rt.Running(ctx); err != nil || len(ids) != 0 {
 		e.t.Fatalf("running VMs after undersized create: %v, error %v", ids, err)

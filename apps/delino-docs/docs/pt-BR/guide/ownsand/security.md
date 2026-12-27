@@ -76,7 +76,7 @@ Copie a nova chave de API ou o token de registro assim que aparecer. A exibiçã
 
 ## Atualizações do agente e licenças {#updates}
 
-O agente instala apenas versões com assinatura válida e hash correto. A chave pública está incorporada ao agente. Os executáveis para macOS são assinados e autenticados pela Apple. Cada versão inclui um arquivo `SHA256SUMS`.
+O agente instala apenas versões com assinatura válida e hash correto. A chave pública está incorporada ao agente. Os executáveis para macOS são assinados e notarizados pela Apple. Cada versão inclui um arquivo `SHA256SUMS`.
 
 A CLI e o SDK usam a licença Apache 2.0. O agente do dispositivo e o utilitário auxiliar do sistema convidado incluído nas imagens usam a Functional Source License (`FSL-1.1-ALv2`). Sua organização é responsável pelas licenças dos sistemas operacionais e programas contidos nas imagens.
 

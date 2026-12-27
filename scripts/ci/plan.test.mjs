@@ -33,6 +33,7 @@ import {
 } from "./workspace-packages.mjs";
 import {
   isDelidevBuildInput,
+  isLinoBuildInput,
   MAIN_PUSH_EVENT,
   MAIN_REF,
   OutputReason,
@@ -192,6 +193,7 @@ test("planner skips empty comparisons and non-validation paths", (t) => {
     workspace: false,
     workflows: false,
     delidev: false,
+    lino: false,
     licenses: false,
   });
   f.write("assets/image.svg");
@@ -208,6 +210,7 @@ test("planner skips empty comparisons and non-validation paths", (t) => {
     workspace: false,
     workflows: false,
     delidev: false,
+    lino: false,
     licenses: false,
   });
 });
@@ -234,6 +237,7 @@ test("documentation changes select formatting without fixtures", (t) => {
     workspace: false,
     workflows: false,
     delidev: false,
+    lino: false,
     licenses: false,
   });
 });
@@ -260,6 +264,7 @@ test("documentation and source paths select formatting in any extension case", (
       workspace: false,
       workflows: false,
       delidev: false,
+      lino: false,
       licenses: false,
     });
   }
@@ -362,10 +367,13 @@ test("files that tooling tests read select those tests", async (t) => {
   const delidevRelease = "scripts/ci/delidev-release.test.mjs";
   const workspaceNode = "scripts/ci/workspace-node.test.mjs";
   for (const [path, expected] of [
-    [".github/workflows/lino-macos.yml", ["scripts/ci/lino-release.test.mjs"]],
     [
-      ".github/workflows/lino-ios-build.yml",
+      ".github/workflows/lino-desktop.yml",
       ["scripts/ci/lino-release.test.mjs"],
+    ],
+    [
+      ".github/workflows/ci-lino.yml",
+      [workflows, "scripts/ci/lino-release.test.mjs"],
     ],
     [".github/workflows/lino-ios.yml", ["scripts/ci/lino-release.test.mjs"]],
     [".github/workflows/nightly-tests.yml", [workflows]],
@@ -413,6 +421,7 @@ test("files that tooling tests read select those tests", async (t) => {
       "apps/accounts/e2e-api/billing.e2e.ts",
       "packages/console-ownsand/e2e-api.config.ts",
       "servers/accounts-api/internal/config/config.go",
+      "servers/ownsand-api/internal/config/config.go",
     ].map((path) => [path, ["scripts/ci/turbo-env.test.mjs"]]),
     [
       "apps/accounts/turbo.json",
@@ -627,6 +636,7 @@ test("VPS validation selects fixtures for provisioning inputs", async (t) => {
         workspace: false,
         workflows: false,
         delidev: false,
+        lino: false,
         licenses: false,
       });
     });
@@ -2231,6 +2241,7 @@ test("CI workflow changes select only their own suites and wiring tests", (t) =>
         workspace: false,
         workflows: true,
         delidev: false,
+        lino: false,
         licenses: false,
       };
       if (suite) expected[suite] = true;
@@ -2310,6 +2321,7 @@ test("the actionlint config selects fixtures and workflow lint", async (t) => {
         workspace: false,
         workflows: selected,
         delidev: false,
+        lino: false,
         licenses: false,
       });
     });
@@ -2339,6 +2351,7 @@ test("the workflow contract selects fixtures but not the workflow lint", async (
         workspace: false,
         workflows: false,
         delidev: false,
+        lino: false,
         licenses: false,
       });
     });
@@ -2389,6 +2402,7 @@ test("deleted inputs and renamed paths still select affected fixtures", (t) => {
     workspace: false,
     workflows: false,
     delidev: false,
+    lino: false,
     licenses: false,
   });
 });
@@ -2411,6 +2425,7 @@ test("deleted documentation has no remaining formatting input", (t) => {
     workspace: false,
     workflows: false,
     delidev: false,
+    lino: false,
     licenses: false,
   });
 });
@@ -2439,7 +2454,7 @@ test("planner publishes booleans and records exact comparison and checkout", (t)
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
   const record = JSON.parse(
     readFileSync(summary, "utf8").slice("CI plan: ".length),
@@ -2490,6 +2505,7 @@ test("planner accepts more than 1 MiB of changed paths", (t) => {
     workspace: false,
     workflows: false,
     delidev: false,
+    lino: false,
     licenses: false,
   });
 });
@@ -2526,7 +2542,7 @@ test("planner CLI runs through physical and symlinked script paths", (t) => {
     assert.match(result.stdout, /"event":"ci_plan"/, script);
     assert.equal(
       readFileSync(output, "utf8"),
-      "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+      "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
       script,
     );
   }
@@ -2614,7 +2630,7 @@ for (const row of eventMatrix) {
     const scheduled = row.schedule === true;
     assert.equal(
       readFileSync(output, "utf8"),
-      `format=true\nfixtures=${mainPush}\nfixtureTests=\nchangesets=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\ne2eApi=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ndelidev=${scheduled}\nlicenses=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\nflakyTest=false\nflakyRunners=\n`,
+      `format=true\nfixtures=${mainPush}\nfixtureTests=\nchangesets=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\ne2eApi=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ndelidev=${scheduled}\nlino=${scheduled}\nlicenses=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\nflakyTest=false\nflakyRunners=\n`,
     );
     const record = JSON.parse(logged.join(""));
     assert.equal(record.go, mainPush);
@@ -2668,6 +2684,7 @@ test("a later documentation-only main push still selects the fixtures and e2e of
     workspace: false,
     workflows: false,
     delidev: false,
+    lino: false,
     licenses: false,
   });
   const run = (event, ref) => {
@@ -2690,11 +2707,11 @@ test("a later documentation-only main push still selects the fixtures and e2e of
   };
   assert.equal(
     run(MAIN_PUSH_EVENT, MAIN_REF),
-    "format=true\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=true\ndelidev=false\nlicenses=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=true\ndelidev=false\nlino=false\nlicenses=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
   assert.equal(
     run("pull_request", "refs/pull/1/merge"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -2942,7 +2959,7 @@ test("main push selects every whole-suite check for an empty comparison", (t) =>
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=true\ndelidev=false\nlicenses=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=true\ndelidev=false\nlino=false\nlicenses=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -2964,7 +2981,7 @@ test("scheduled main run selects only the platform jobs for an empty comparison"
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=false\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=true\nlicenses=false\ngoPlatforms=true\nrustPlatforms=true\nflakyTest=false\nflakyRunners=\n",
+    "format=false\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=true\nlino=true\nlicenses=false\ngoPlatforms=true\nrustPlatforms=true\nflakyTest=false\nflakyRunners=\n",
   );
   const record = JSON.parse(logged.at(-1));
   assert.equal(record.goPlatformsReason, OutputReason.Schedule);
@@ -3027,7 +3044,7 @@ test("planner CLI forces whole-suite checks for a main push and keeps pull reque
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       readFileSync(output, "utf8"),
-      `format=true\nfixtures=${forced}\nfixtureTests=\nchangesets=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\ne2eApi=${forced}\nworkspace=${forced}\nworkflows=${forced}\ndelidev=false\nlicenses=${forced}\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n`,
+      `format=true\nfixtures=${forced}\nfixtureTests=\nchangesets=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\ne2eApi=${forced}\nworkspace=${forced}\nworkflows=${forced}\ndelidev=false\nlino=false\nlicenses=${forced}\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n`,
       event,
     );
   }
@@ -3076,7 +3093,7 @@ test("planner CLI ignores GIT_* variables set after the suite loaded", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -3143,7 +3160,7 @@ test("planner CLI fixtures ignore inherited mixed-case runner variables", (t) =>
   assert.equal(documentation.result.status, 0, documentation.result.stderr);
   assert.equal(
     readFileSync(documentation.output, "utf8"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 
   const missingBase = run({});
@@ -3552,6 +3569,7 @@ test("planner selects formatting for non-UTF-8 names whether or not Rstack exclu
       workspace: false,
       workflows: false,
       delidev: false,
+      lino: false,
       licenses: false,
     });
   }
@@ -3820,7 +3838,7 @@ test("planner CLI still exits 0 with one ci_plan record and no error record on s
   assert.match(result.stdout, /"event":"ci_plan"/u);
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ndelidev=false\nlino=false\nlicenses=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -4031,7 +4049,7 @@ for (const relative of [true, false]) {
     const fromRoot = run(f.cwd, "root");
     assert.equal(
       fromRoot.output,
-      "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=false\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=false\ndelidev=true\nlicenses=true\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+      "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=false\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=false\ndelidev=true\nlino=true\nlicenses=true\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
     );
     for (const directory of startDirectories) {
       assert.deepEqual(
@@ -4064,4 +4082,26 @@ test("planner main() publishes the same outputs from a subdirectory with diff.re
     publish(join(f.cwd, "servers"), "subdirectory"),
     publish(f.cwd, "root"),
   );
+});
+
+test("Lino builds follow the app, shared packaging and native session inputs", () => {
+  for (const path of [
+    "apps/lino/src/App.tsx",
+    "apps/lino/src-tauri/gen/android/app/build.gradle.kts",
+    "apps/lino/src-tauri/gen/apple/project.yml",
+    "apps/delidev/cef-notices.mjs",
+    "apps/delidev/license-texts/Apache-2.0.txt",
+    "apps/delidev/appimage-licenses.mjs",
+    "crates/native-session/src/lib.rs",
+    "Cargo.lock",
+    ".github/workflows/ci-lino.yml",
+  ])
+    assert.equal(isLinoBuildInput(path), true, path);
+  for (const path of [
+    "apps/delidev/src/App.tsx",
+    "apps/lino/src/App.test.tsx",
+    "apps/lino/README.md",
+    "servers/lino-api/main.go",
+  ])
+    assert.equal(isLinoBuildInput(path), false, path);
 });

@@ -275,11 +275,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		return res
 	}
 	if err != nil {
-		// A dial error establishes that no connection was made. Other
-		// transport failures can follow a partial write even without a trace.
-		var op *net.OpError
-		var dns *net.DNSError
-		if ctx.Err() == nil && !sent.Load() && (errors.As(err, &op) && op.Op == "dial" || errors.As(err, &dns)) {
+		if ctx.Err() == nil && !sent.Load() && neverConnected(err) {
 			return failure(http.StatusBadGateway, "upstream_failure", true)
 		}
 		return interrupted()
@@ -357,7 +353,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 			return interrupted()
 		}
 		payload := eventData(frame)
-		complete = complete || streamComplete(q.Path, payload)
+		complete = complete || streamComplete(q.Operation, payload)
 		if streamFailure(payload) {
 			// Native stream errors can contain echoed prompts, keys or links.
 			// Return a safe envelope before commitment, or terminate afterwards.
@@ -404,6 +400,14 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		return interrupted()
 	}
 	return res
+}
+
+// A dial or DNS error establishes that no connection was made. Other transport
+// failures can follow a partial write even without a trace.
+func neverConnected(err error) bool {
+	var op *net.OpError
+	var dns *net.DNSError
+	return errors.As(err, &op) && op.Op == "dial" || errors.As(err, &dns)
 }
 
 // Preserve event bytes, including comments and CRLF delimiters. A partial
@@ -510,25 +514,26 @@ func streamFailure(data []byte) bool {
 
 // An event boundary alone cannot distinguish normal completion from a
 // disconnected upstream. Check the native signal before releasing held data.
-func streamComplete(path string, payload []byte) bool {
-	switch path {
+// The operation names a resource path without its ID.
+func streamComplete(operation string, payload []byte) bool {
+	switch operation {
 	case "/v1/chat/completions":
 		return bytes.Equal(payload, []byte("[DONE]"))
 	case "/v1/images/generations", "/v1/images/edits", "/v1/audio/speech", "/v1/audio/transcriptions":
-		return mediaStreamComplete(path, payload)
-	case "/v1/messages", "/v1/responses":
+		return mediaStreamComplete(operation, payload)
+	case "/v1/messages", "/v1/responses", "/v1/responses/{id}":
 		var event struct {
 			Type string `json:"type"`
 		}
 		if json.Unmarshal(payload, &event) != nil {
 			return false
 		}
-		if path == "/v1/messages" {
+		if operation == "/v1/messages" {
 			return event.Type == "message_stop"
 		}
 		return event.Type == "response.completed" || event.Type == "response.incomplete"
 	}
-	if strings.HasSuffix(path, ":streamGenerateContent") {
+	if strings.HasSuffix(operation, ":streamGenerateContent") {
 		var event struct {
 			Candidates []struct {
 				FinishReason string `json:"finishReason"`

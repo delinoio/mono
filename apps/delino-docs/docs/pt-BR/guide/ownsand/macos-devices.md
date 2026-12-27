@@ -26,7 +26,7 @@ Você não precisa do Firecracker nem de outro hipervisor.
    sudo install -m 0755 ownsand-agent-darwin-arm64 /usr/local/bin/ownsand-agent
    ```
 
-   O primeiro comando exibe `ownsand-agent-darwin-arm64: OK`. O arquivo tem uma assinatura Developer ID e foi autenticado pela Apple. Não o assine novamente, pois a assinatura contém a permissão para iniciar máquinas virtuais.
+   O primeiro comando exibe `ownsand-agent-darwin-arm64: OK`. O arquivo tem uma assinatura Developer ID e foi notarizado pela Apple. Não o assine novamente, pois a assinatura contém a permissão para iniciar máquinas virtuais.
 
 4. No console, abra **Tokens de registro** e selecione **Criar token**. Em seguida, execute o comando para registrar o Mac, cole o token e pressione Enter:
 

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   cleanup,
@@ -14,7 +21,7 @@ import {
   createFakeApi,
 } from "./testing/fake-api.ts";
 import { HEAVY_LIST_WAIT_MS } from "./testing/list-rows.ts";
-import { renderApp } from "./testing/render.tsx";
+import { renderApp, settle } from "./testing/render.tsx";
 
 const ACCOUNT_PATH = `/billing/${ACCOUNT_ID}`;
 
@@ -25,6 +32,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  rs.useRealTimers();
 });
 
 async function click(element: Element) {
@@ -68,6 +76,49 @@ describe("billing account switcher", () => {
     expect(
       await screen.findByRole("heading", { name: laterAccount.name, level: 1 }),
     ).toBeTruthy();
+  });
+
+  test("tells same-named accounts apart and marks the current one", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 2);
+    const [twinId, twin] = [...api.accounts.entries()].at(-2)!;
+    const [uniqueId] = [...api.accounts.entries()].at(-1)!;
+    // The same visible name in another Unicode spelling and spacing.
+    api.accounts.get(ACCOUNT_ID)!.name = "Caf\u00e9 Labs";
+    twin.name = "Cafe\u0301  Labs ";
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { level: 1 });
+    const trigger = screen.getByRole("button", {
+      name: "Switch billing account",
+    });
+    const item = async (id: string) =>
+      (
+        await screen.findByText(`Account ID: ${id}`, {
+          selector: '[role="menuitem"] *',
+        })
+      ).closest('[role="menuitem"]')!;
+
+    await click(trigger);
+    expect((await item(ACCOUNT_ID)).getAttribute("aria-current")).toBe("true");
+    expect((await item(twinId)).getAttribute("aria-current")).toBeNull();
+    // A name that no other account has needs no ID.
+    expect(screen.queryByText(`Account ID: ${uniqueId}`)).toBeNull();
+
+    await click(await item(twinId));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(`/billing/${twinId}`),
+    );
+    await click(
+      await screen.findByRole("button", { name: "Switch billing account" }),
+    );
+    expect((await item(twinId)).getAttribute("aria-current")).toBe("true");
+    expect((await item(ACCOUNT_ID)).getAttribute("aria-current")).toBeNull();
+
+    await click(await item(ACCOUNT_ID));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(`/billing/${ACCOUNT_ID}`),
+    );
   });
 
   test("retries a failed account list read when reopened", async () => {
@@ -162,6 +213,54 @@ describe("billing account switcher", () => {
         { selector: '[role="menuitem"]' },
         { timeout: HEAVY_LIST_WAIT_MS },
       ),
+    ).toBeTruthy();
+  });
+
+  test("reads the list again when reopened after 30 seconds", async () => {
+    rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const api = createFakeApi();
+    const reads = () =>
+      api.calls.filter((call) => call.method === "ListBillingAccounts");
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
+
+    const trigger = screen.getByRole("button", {
+      name: "Switch billing account",
+    });
+    await click(trigger);
+    const item = () =>
+      screen.queryByText("Acme Robotics", { selector: '[role="menuitem"]' });
+    await waitFor(() => expect(item()).toBeTruthy());
+    expect(reads()).toHaveLength(1);
+    api.accounts.get(ACCOUNT_ID)!.name = "Renamed QA Café";
+
+    // A reopen within the freshness interval sends no request.
+    await click(trigger);
+    rs.setSystemTime(Date.now() + 29_000);
+    await click(trigger);
+    await settle();
+    expect(reads()).toHaveLength(1);
+    expect(item()).toBeTruthy();
+
+    // A later reopen keeps the rows while it reads the current names.
+    await click(trigger);
+    rs.setSystemTime(Date.now() + 2_000);
+    let release!: () => void;
+    api.gates.set(
+      "ListBillingAccounts",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await click(trigger);
+    await waitFor(() => expect(reads()).toHaveLength(2));
+    expect(item()).toBeTruthy();
+    await act(async () => release());
+    expect(
+      await screen.findByText("Renamed QA Café", {
+        selector: '[role="menuitem"]',
+      }),
     ).toBeTruthy();
   });
 

@@ -29,6 +29,7 @@ import {
   type RevokeInvitationRequest,
 } from "@delino/ownsand-protos/v1/member_pb";
 import {
+  DeviceLimitsSchema,
   Role,
   SandboxState,
   SnapshotExportState,
@@ -614,6 +615,21 @@ export function createMockTransport(): Transport {
   // Seed enough rows to split the selected list across two pages.
   const mock = browserSandboxTransitionMock(
     createBaseMock({
+      // The boundary tests of the create form send values far above the
+      // seeded limits, which the mock enforces like the control plane.
+      devicePlacement:
+        sessionStorage.getItem("ownsand-e2e-unbounded-devices") === "true"
+          ? {
+              [MOCK_IDS.buildBox]: {
+                limits: create(DeviceLimitsSchema, {
+                  vcpuCount: 2147483647,
+                  memoryMib: 9223372036854775807n,
+                  diskGib: 9223372036854775807n,
+                  vcpuOvercommitPercent: 100,
+                }),
+              },
+            }
+          : undefined,
       billing:
         billingSeed === null
           ? undefined

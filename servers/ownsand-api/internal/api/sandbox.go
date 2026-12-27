@@ -334,12 +334,26 @@ func placementSnapshot(src *resolvedSource) *scheduler.Snapshot {
 	}
 }
 
+// schedulerCode converts a placement error to the Connect error of
+// CreateSandbox. An UNAVAILABLE refusal also carries NO_DEVICE_AVAILABLE, so
+// a caller can tell it from a lost reply: the refusal rolls back the
+// reservation transaction. Use it only for errors before the reservation.
 func schedulerCode(err error) error {
 	var se *scheduler.Error
 	if !errors.As(err, &se) {
 		return err
 	}
-	return connect.NewError(connect.Code(se.Code), errors.New(se.Reason))
+	e := connect.NewError(connect.Code(se.Code), errors.New(se.Reason))
+	if se.Code == ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		if d, err := connect.NewErrorDetail(&ownsandv1.ErrorDetail{
+			Code:                   se.Code,
+			Message:                se.Reason,
+			PlacementFailureReason: ownsandv1.PlacementFailureReason_PLACEMENT_FAILURE_REASON_NO_DEVICE_AVAILABLE,
+		}); err == nil {
+			e.AddDetail(d)
+		}
+	}
+	return e
 }
 
 // lockSandboxCreateKey serializes reservations and commit recovery for one

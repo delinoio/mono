@@ -92,6 +92,15 @@ func TestInvalid(t *testing.T) {
 		}
 	}
 }
+func TestInvalidSecretKeyEntry(t *testing.T) {
+	m := valid()
+	m["SANDCREW_SECRET_KEYS"] = m["SANDCREW_SECRET_KEYS"] + ",zqid-bravo:AAAA"
+	_, err := load(m)
+	want := "invalid SANDCREW_SECRET_KEYS: entry 2: the key must be 32 bytes in base64"
+	if err == nil || err.Error() != want {
+		t.Fatal(err)
+	}
+}
 func TestVAPID(t *testing.T) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	pub, _ := key.PublicKey.Bytes()

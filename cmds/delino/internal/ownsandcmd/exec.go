@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/delinoio/mono/cmds/delino/internal/protoview"
+	"github.com/delinoio/mono/cmds/delino/internal/term"
 	ownsand "github.com/delinoio/mono/go/ownsand"
 	"github.com/delinoio/mono/go/ownsand/validate"
 )
@@ -174,7 +175,14 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 		}
 		return nil
 	}
-	res, err := s.Exec(ctx, ownsand.ExecParams{Command: rest[1:], Env: env.m, WorkingDirectory: *cwd, Timeout: d, OnEvent: onEvent})
+	// Without this line, a wait for a paused sandbox looks like a hang. It is
+	// a diagnostic in every output format. Its write error does not change
+	// the wait or the exit status.
+	onPaused := func() {
+		id := term.SafeText(s.ID())
+		fmt.Fprintf(stderr, "Sandbox %s is paused; waiting until it resumes. Run \"delino ownsand sandbox resume %s\" to resume it, or press Ctrl-C to stop.\n", id, id)
+	}
+	res, err := s.Exec(ctx, ownsand.ExecParams{Command: rest[1:], Env: env.m, WorkingDirectory: *cwd, Timeout: d, OnEvent: onEvent, OnPaused: onPaused})
 	if err != nil {
 		if validate.IsValidationError(err) {
 			return usageErr("%v", err)

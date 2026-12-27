@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   OrganizationKind,
   OrganizationRole,
@@ -1042,7 +1043,8 @@ export interface CreateOrganizationDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   pending: boolean;
-  error: boolean;
+  /** The failure of the last creation request. */
+  error: Error | null;
   onSubmit: (values: { name: string; slug: string }) => void;
 }
 
@@ -1057,6 +1059,12 @@ export function CreateOrganizationDialog({
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
+  const [submittedSlug, setSubmittedSlug] = useState("");
+  const slugTaken =
+    error !== null && ConnectError.from(error).code === Code.AlreadyExists;
+  // The Accounts API keeps this prefix for personal organizations. A team name
+  // such as "Personal Team" fills the URL with it.
+  const slugReserved = slug.trim().startsWith("personal-");
 
   function handleOpenChange(next: boolean) {
     if (!next) {
@@ -1072,7 +1080,7 @@ export function CreateOrganizationDialog({
       <DialogContent>
         <DialogTitle>{t("create")}</DialogTitle>
         <DialogDescription>{t("createDescription")}</DialogDescription>
-        {error ? (
+        {error && !slugTaken ? (
           <Banner
             variant={BannerVariant.Danger}
             role="alert"
@@ -1085,6 +1093,12 @@ export function CreateOrganizationDialog({
           className="console-dialog-form"
           onSubmit={(event) => {
             event.preventDefault();
+            if (slugReserved) {
+              const field = event.currentTarget.elements.namedItem("slug");
+              (field as HTMLInputElement).focus();
+              return;
+            }
+            setSubmittedSlug(slug.trim());
             onSubmit({ name: name.trim(), slug: slug.trim() });
           }}
         >
@@ -1108,11 +1122,20 @@ export function CreateOrganizationDialog({
             required
             minLength={3}
             maxLength={63}
-            pattern="[a-z0-9][a-z0-9\-]*[a-z0-9]"
+            pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]"
             placeholder={t("slugPlaceholder")}
             description={t("slugDescription", {
               slug: slug || t("slugPlaceholder"),
             })}
+            error={
+              slugReserved ? (
+                t("slugReserved")
+              ) : slugTaken && slug.trim() === submittedSlug ? (
+                <span role="alert">
+                  {t("slugTaken", { slug: submittedSlug })}
+                </span>
+              ) : undefined
+            }
             value={slug}
             disabled={pending}
             onChange={(event) => {

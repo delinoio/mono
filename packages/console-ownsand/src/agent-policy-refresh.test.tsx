@@ -142,6 +142,15 @@ async function save() {
   });
 }
 
+async function openSection(name: string) {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("radio", { name }));
+  });
+}
+
+const openBilling = () => openSection("Billing & Usage");
+const openGeneral = () => openSection("General & Policy");
+
 describe("agent version policy during a refresh", () => {
   test(
     "keeps both edited values, sends them on save and clears the saved draft",
@@ -401,5 +410,90 @@ describe("agent version policy during a refresh", () => {
       }
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+});
+
+describe("agent version policy across settings sections", () => {
+  test(
+    "keeps the unsaved mode and version while another section is open",
+    async () => {
+      const { render, state } = controlPlane();
+      render();
+      await screen.findByRole("radio", { name: DEFAULT }, WAIT);
+      await selectMode(PIN);
+      await editVersion("1.2.3");
+
+      await openBilling();
+      await screen.findByRole("heading", { name: "Billing" }, WAIT);
+      expect(screen.queryByLabelText("Pinned version")).toBeNull();
+      await openGeneral();
+
+      expect(selected(PIN)).toBe("true");
+      expect(input().value).toBe("1.2.3");
+      expect(state.saves).toHaveLength(0);
+    },
+    2 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "keeps one pending save while another section is open",
+    async () => {
+      const { render, state } = controlPlane();
+      render();
+      await screen.findByRole("radio", { name: DEFAULT }, WAIT);
+      await selectMode(PIN);
+      await editVersion("1.2.3");
+
+      let release: () => void = () => {};
+      state.holdSaves = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await save();
+      await waitFor(() => expect(state.saves).toHaveLength(1), WAIT);
+
+      await openBilling();
+      await openGeneral();
+      expect(input().value).toBe("1.2.3");
+      expect(input().disabled).toBe(true);
+      await waitFor(() => expect(saveButton().disabled).toBe(true), WAIT);
+      await save();
+      expect(state.saves).toHaveLength(1);
+
+      // The save finishes while the form is not shown.
+      await openBilling();
+      await act(async () => {
+        release();
+      });
+      await screen.findByText("Agent version policy saved.", {}, WAIT);
+      await openGeneral();
+      await waitFor(() => expect(saveButton().disabled).toBe(false), WAIT);
+      expect(input().value).toBe("1.2.3");
+      expect(state.saves).toHaveLength(1);
+    },
+    4 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "drops the unsaved values when the user leaves Settings",
+    async () => {
+      const { render } = controlPlane();
+      render();
+      await screen.findByRole("radio", { name: DEFAULT }, WAIT);
+      await selectMode(PIN);
+      await editVersion("1.2.3");
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("link", { name: "Members" }));
+      });
+      await screen.findByRole("heading", { name: "Members" }, WAIT);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+      });
+
+      await screen.findByRole("radio", { name: DEFAULT }, WAIT);
+      expect(selected(DEFAULT)).toBe("true");
+      expect(screen.queryByLabelText("Pinned version")).toBeNull();
+    },
+    3 * WAIT.timeout + TEST_SETUP_MS,
   );
 });

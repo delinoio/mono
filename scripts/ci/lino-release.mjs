@@ -6,6 +6,7 @@ import {
   appendFileSync,
   copyFileSync,
   mkdirSync,
+  lstatSync,
   readdirSync,
   readFileSync,
   symlinkSync,
@@ -13,6 +14,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  checkPlay,
+  signAndroid,
+  uploadPlay,
   notarize,
   requireSecrets,
   requireVersion,
@@ -26,11 +30,21 @@ import { isWorkspaceCli } from "./workspace-node.mjs";
 
 const packageName = "@apps/lino";
 const tagName = (version) => `${packageName}@${version}`;
-const diskImage = (version) => `Lino_${version}_macos-arm64.dmg`;
+const macTargets = [
+  { rust: "aarch64", cpu: "arm64", asset: "arm64" },
+  { rust: "x86_64", cpu: "x86_64", asset: "x64" },
+];
+const diskImage = (version, arch) => `Lino_${version}_macos-${arch}.dmg`;
+const otherInstallers = (version) => [
+  `Lino_${version}_windows-x64-setup.exe`,
+  ...["AppImage", "deb", "rpm"].map(
+    (ext) => `Lino_${version}_linux-x64.${ext}`,
+  ),
+];
 const licenses = ["LICENSE-APACHE", "NOTICE"];
+export const lino = { product: "Lino", identifier: "io.delino.lino" };
 const ios = {
-  product: "Lino",
-  identifier: "io.delino.lino",
+  ...lino,
   extension: {
     product: "LinoShare",
     identifier: "io.delino.lino.share",
@@ -82,7 +96,7 @@ export function plan(root = process.cwd(), branch = "HEAD") {
   return { version, revision, tag_id };
 }
 
-export function checkApp(app, version, runner = run) {
+export function checkApp(app, version, runner = run, cpu = "arm64") {
   const contents = join(app, "Contents");
   const plist = (field) =>
     runner("plutil", [
@@ -98,7 +112,7 @@ export function checkApp(app, version, runner = run) {
     plist("CFBundleExecutable") !== "lino" ||
     plist("CFBundleShortVersionString") !== version ||
     plist("CFBundleVersion") !== version ||
-    runner("lipo", ["-archs", join(contents, "MacOS/lino")]) !== "arm64"
+    runner("lipo", ["-archs", join(contents, "MacOS/lino")]) !== cpu
   )
     throw new Error("Unexpected Lino application, version or architecture");
   return checkNotices(join(contents, "Resources/licenses"));
@@ -189,67 +203,76 @@ async function sign(env) {
   );
   const out = join(env.RUNNER_TEMP, "signed");
   mkdirSync(out);
-  await withWorkDirectory(env, async (work) => {
-    const stage = join(work, "stage");
-    mkdirSync(stage);
-    run("tar", [
-      "-xf",
-      join(env.RUNNER_TEMP, "unsigned/Lino.tar"),
-      "-C",
-      stage,
-    ]);
-    const app = join(stage, "Lino.app");
-    if (
-      readdirSync(stage).length !== 1 ||
-      readdirSync(stage, { recursive: true, withFileTypes: true }).some(
-        (e) => !e.isFile() && !e.isDirectory(),
+  for (const name of otherInstallers(version)) {
+    const file = join(env.RUNNER_TEMP, "unsigned", name);
+    const stat = lstatSync(file);
+    if (!stat.isFile() || !stat.size)
+      throw new Error(`Invalid installer: ${name}`);
+    copyFileSync(file, join(out, name));
+  }
+  for (const { rust, cpu, asset } of macTargets) {
+    await withWorkDirectory(env, async (work) => {
+      const stage = join(work, "stage");
+      mkdirSync(stage);
+      run("tar", [
+        "-xf",
+        join(env.RUNNER_TEMP, "unsigned", `Lino-${rust}.tar`),
+        "-C",
+        stage,
+      ]);
+      const app = join(stage, "Lino.app");
+      if (
+        readdirSync(stage).length !== 1 ||
+        readdirSync(stage, { recursive: true, withFileTypes: true }).some(
+          (e) => !e.isFile() && !e.isDirectory(),
+        )
       )
-    )
-      throw new Error("Unexpected entry in the unsigned app archive");
-    const licenseDir = checkApp(app, version);
-    for (const name of licenses)
-      copyFileSync(join(licenseDir, name), join(out, name));
-    await withIdentity(
-      { certificate, password, kind: "Developer ID Application", work },
-      ({ identity, keychain }) => {
-        const keyFile = join(work, "notary-key.p8");
-        writeFileSync(keyFile, key + "\n", { mode: 0o600 });
-        const options = [
-          "--sign",
-          identity,
-          "--keychain",
-          keychain,
-          "--timestamp",
-        ];
-        run("codesign", ["--force", "--options", "runtime", ...options, app]);
-        run("codesign", ["--verify", "--deep", "--strict", app]);
-        const zip = join(work, "Lino.zip");
-        run("ditto", ["-c", "-k", "--keepParent", app, zip]);
-        notarize(zip, { keyFile, keyId, issuer });
-        run("xcrun", ["stapler", "staple", app]);
-        run("spctl", ["--assess", "--type", "execute", app]);
-        symlinkSync("/Applications", join(stage, "Applications"));
-        const image = join(out, diskImage(version));
-        run("hdiutil", [
-          "create",
-          "-volname",
-          "Lino",
-          "-srcfolder",
-          stage,
-          "-fs",
-          "HFS+",
-          "-format",
-          "UDZO",
-          image,
-        ]);
-        run("codesign", [...options, image]);
-        notarize(image, { keyFile, keyId, issuer });
-        run("xcrun", ["stapler", "staple", image]);
-        run("xcrun", ["stapler", "validate", image]);
-        run("codesign", ["--verify", "--strict", image]);
-      },
-    );
-  });
+        throw new Error("Unexpected entry in the unsigned app archive");
+      const licenseDir = checkApp(app, version, run, cpu);
+      for (const name of licenses)
+        copyFileSync(join(licenseDir, name), join(out, name));
+      await withIdentity(
+        { certificate, password, kind: "Developer ID Application", work },
+        ({ identity, keychain }) => {
+          const keyFile = join(work, "notary-key.p8");
+          writeFileSync(keyFile, key + "\n", { mode: 0o600 });
+          const options = [
+            "--sign",
+            identity,
+            "--keychain",
+            keychain,
+            "--timestamp",
+          ];
+          run("codesign", ["--force", "--options", "runtime", ...options, app]);
+          run("codesign", ["--verify", "--deep", "--strict", app]);
+          const zip = join(work, "Lino.zip");
+          run("ditto", ["-c", "-k", "--keepParent", app, zip]);
+          notarize(zip, { keyFile, keyId, issuer });
+          run("xcrun", ["stapler", "staple", app]);
+          run("spctl", ["--assess", "--type", "execute", app]);
+          symlinkSync("/Applications", join(stage, "Applications"));
+          const image = join(out, diskImage(version, asset));
+          run("hdiutil", [
+            "create",
+            "-volname",
+            "Lino",
+            "-srcfolder",
+            stage,
+            "-fs",
+            "HFS+",
+            "-format",
+            "UDZO",
+            image,
+          ]);
+          run("codesign", [...options, image]);
+          notarize(image, { keyFile, keyId, issuer });
+          run("xcrun", ["stapler", "staple", image]);
+          run("xcrun", ["stapler", "validate", image]);
+          run("codesign", ["--verify", "--strict", image]);
+        },
+      );
+    });
+  }
 }
 
 function verifyTag(env, runner) {
@@ -276,7 +299,11 @@ export function draft(env, runner = run) {
   if (pages.flat().some((r) => r.tag_name === tag))
     throw new Error("A Lino release or draft already exists for this version");
   const dir = join(env.RUNNER_TEMP, "signed");
-  const files = [diskImage(version), ...licenses];
+  const files = [
+    ...macTargets.map(({ asset }) => diskImage(version, asset)),
+    ...otherInstallers(version),
+    ...licenses,
+  ];
   const checksums = files.map((name) => {
     const digest = createHash("sha256")
       .update(readFileSync(join(dir, name)))
@@ -297,7 +324,7 @@ export function draft(env, runner = run) {
     "--title",
     `Lino ${version}`,
     "--notes",
-    "Lino for Apple silicon requires macOS 13 or later. Open the disk image and drag Lino to Applications.",
+    "Choose the arm64 or x64 disk image for macOS 13 or later, the x64 installer for Windows, or the x64 AppImage, Debian or RPM package for Linux. The Windows installer is unsigned.",
     ...assets,
   );
   console.log(url);
@@ -317,6 +344,18 @@ if (isWorkspaceCli(import.meta)) {
     case "draft":
       draft(process.env);
       break;
+    case "sign-android":
+      await signAndroid(process.argv[3], process.argv[4], {
+        ...lino,
+        env: process.env,
+      });
+      break;
+    case "check-play":
+      await checkPlay({ ...lino, env: process.env });
+      break;
+    case "upload-play":
+      await uploadPlay(process.argv[3], { ...lino, env: process.env });
+      break;
     case "sign-ios":
       await signIos(
         join(process.env.RUNNER_TEMP, "unsigned"),
@@ -333,7 +372,7 @@ if (isWorkspaceCli(import.meta)) {
       break;
     default:
       throw new Error(
-        "Expected plan, sign, draft, sign-ios or upload-testflight",
+        "Expected plan, sign, draft, sign-ios, upload-testflight, sign-android, check-play or upload-play",
       );
   }
 }

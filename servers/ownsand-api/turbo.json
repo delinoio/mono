@@ -35,6 +35,7 @@
         "ACCOUNTS_M2M_CLIENT_SECRET",
         "BILLING_WRITE_OWNER_UNLINKS",
         "METRICS_ADDR",
+        "SANDRUN_CLIENT_ID",
         "OTEL_*",
         "SENTRY_*",
         "PYROSCOPE_*"

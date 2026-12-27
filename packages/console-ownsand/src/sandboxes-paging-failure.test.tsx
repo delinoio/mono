@@ -45,6 +45,27 @@ afterEach(() => {
 const notices = () => document.querySelectorAll(".notice-error");
 const FAILED_TEXT = "Something went wrong. Try again.";
 
+const PARTIAL =
+  "The search is partial. It covers only the sandboxes loaded so far.";
+
+async function search(value: string) {
+  await act(async () => {
+    fireEvent.input(
+      screen.getByRole("searchbox", { name: "Search sandboxes" }),
+      { target: { value } },
+    );
+  });
+}
+
+/** Searches for a value that no sandbox of the mock matches. */
+const searchWithoutMatch = () => search("no-such-sandbox");
+
+function expectPartialSearch() {
+  expect(screen.getByText(PARTIAL)).toBeTruthy();
+  expect(screen.getByText("No match in the loaded sandboxes")).toBeTruthy();
+  expect(screen.queryByText("No sandboxes match")).toBeNull();
+}
+
 /** The sandbox rows, read from the DOM (a role query over 50 rows is slow). */
 const rows = () => document.querySelectorAll("tbody tr");
 
@@ -184,6 +205,11 @@ describe("sandboxes page when a Show more request fails", () => {
       // A full-list refresh failure would also contain the failure text.
       expect(notices()[0]?.textContent).not.toContain("refresh");
       expect(rows()).toHaveLength(50);
+
+      // A search over the rows of a failed continuation is partial.
+      await searchWithoutMatch();
+      expectPartialSearch();
+      await search("");
 
       // The visible retry still targets the failed continuation token.
       state.failLater = false;
@@ -372,6 +398,9 @@ describe("sandboxes page when the server rejects the Show more token", () => {
         expect(rows()).toHaveLength(50);
         // Show more would send the rejected token again.
         expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+        await searchWithoutMatch();
+        expectPartialSearch();
+        await search("");
 
         let release = () => {};
         state.failFirst = restartFails;
@@ -548,6 +577,11 @@ describe("sandboxes page when a successful page repeats a used token", () => {
           cycle.shows,
         );
         expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+        // Paging ended without a valid last page, so a search stays partial.
+        await searchWithoutMatch();
+        expectPartialSearch();
+        await search("");
 
         // Neither a refetch trigger nor time replays the cycle.
         await act(async () => {

@@ -28,7 +28,7 @@ Les limites suivantes s’appliquent :
 | Organisation, membres, rôles et noms des appareils et des clés                  | Delino Accounts, OwnSand                                                             |
 | État, ressources, étiquettes et horodatages des bacs à sable et des instantanés | Plan de contrôle d’OwnSand. Les bacs à sable terminés y restent pendant 30 jours     |
 | Événements d’audit                                                              | Plan de contrôle d’OwnSand, pendant 90 jours                                         |
-| Clés API et jetons d’enregistrement                                             | Plan de contrôle d’OwnSand, uniquement sous forme de hachages et de préfixes courts  |
+| Clés API et jetons d’inscription                                                | Plan de contrôle d’OwnSand, uniquement sous forme de hachages et de préfixes courts  |
 
 OwnSand ne chiffre pas les disques, les instantanés et les images sur l’appareil. Activez le chiffrement de disque du système d’exploitation, par exemple LUKS, FileVault ou BitLocker.
 
@@ -52,7 +52,7 @@ Les journaux de l’agent et de la CLI ne contiennent ni commandes, ni sorties, 
 
 Pour inviter une personne dans une équipe, le propriétaire ou un administrateur de l’équipe saisit son adresse e-mail dans **Paramètres** → **Membres** et partage le lien d’invitation. Le destinataire doit se connecter avec cette adresse principale vérifiée et accepter sous 7 jours.
 
-Copiez la clé API ou le jeton d’enregistrement dès son affichage. Il ne s’affiche qu’une fois.
+Copiez la clé API ou le jeton d’inscription dès son affichage. Il ne s’affiche qu’une fois.
 
 ### Remplacer un identifiant {#rotate}
 

@@ -38,6 +38,7 @@ import {
 import {
   clearedTtlComparisonError,
   emptyProfileForm,
+  formatDurationText,
   formFromProfile,
   HOUR_MS,
   MAX_WARM_COUNT,
@@ -50,6 +51,8 @@ import {
   type ProfileFormValues,
   profileFromForm,
   profileUpdateMask,
+  readDurationText,
+  recheckedTtlErrors,
   SourceKind,
 } from "../forms.ts";
 import { enumLabel, formatDuration, guestOsName, labels } from "../format.ts";
@@ -388,7 +391,7 @@ function ProfileDialog({
   onClose: () => void;
 }) {
   const i18n = useI18n();
-  const { t } = i18n;
+  const { lang, t } = i18n;
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
   const initial = useMemo(
@@ -460,6 +463,14 @@ function ProfileDialog({
     set("guestOs", guestOs);
     setErrors((e) => ({ ...e, workspacePath: undefined }));
   };
+  const setWorkloadKind = (workloadKind: WorkloadKind) => {
+    set("workloadKind", workloadKind);
+    setErrors((e) => recheckedTtlErrors(e, { ...values, workloadKind }));
+  };
+  const submittedValues = (): ProfileFormValues =>
+    warmCountDraft.current?.isInvalid()
+      ? { ...values, warmCount: null }
+      : values;
   const creating = profile === undefined;
   // Translate at render so the errors follow the selected language.
   const errorText = localizeProfileErrors(errors, i18n);
@@ -482,17 +493,16 @@ function ProfileDialog({
       submitLabel={
         creating ? t("profiles.dialog.createSubmit") : t("common.saveChanges")
       }
+      validate={() => {
+        const found = profileErrors(submittedValues());
+        if (Object.keys(found).length === 0) return true;
+        setErrors(found);
+        return false;
+      }}
       onSubmit={async (opening) => {
         if (!can(role, Permission.ManageRunnerProfiles)) return;
         if (profile !== undefined && !canSubmitProfile(profile)) return;
-        const submitted = warmCountDraft.current?.isInvalid()
-          ? { ...values, warmCount: null }
-          : values;
-        const found = profileErrors(submitted);
-        if (Object.keys(found).length > 0) {
-          setErrors(found);
-          return;
-        }
+        const submitted = submittedValues();
         if (creating) {
           await createProfile.mutateAsync({
             organizationId,
@@ -528,9 +538,7 @@ function ProfileDialog({
         <Select
           label={t("profiles.dialog.workloadKind")}
           value={String(values.workloadKind)}
-          onValueChange={(v) =>
-            v && set("workloadKind", Number(v) as WorkloadKind)
-          }
+          onValueChange={(v) => v && setWorkloadKind(Number(v) as WorkloadKind)}
           disabled={!creating}
         >
           {KINDS.map((k) => (
@@ -615,20 +623,20 @@ function ProfileDialog({
           <TextField
             key={field}
             label={t(label)}
-            type="number"
+            // A text field: a number input follows the browser locale, not the
+            // console language, and hides text that is no number.
             inputMode="decimal"
-            step="any"
-            defaultValue={String(initial[field] ?? "")}
+            autoComplete="off"
+            defaultValue={formatDurationText(initial[field], lang)}
             onChange={(event) => {
-              // The browser reports text that is no number as an empty value.
-              // Keep it apart from a cleared field, which has a meaning for the
-              // maximum TTL of a dev session profile.
-              const { validity, value } = event.currentTarget;
+              // Text that is no number is not an empty field, which has a
+              // meaning for the maximum TTL of a dev session profile.
+              const draft = readDurationText(event.currentTarget.value, lang);
               const next =
-                value === "" && validity.badInput
+                draft === undefined
                   ? Number.NaN
                   : parseProfileDurationFieldDraft(
-                      value,
+                      draft,
                       unitMs,
                       initial[field],
                     );

@@ -70,8 +70,9 @@ jobs:
   build:
     needs: plan
     if: inputs.revision == ''
-    uses: ./.github/workflows/lino-ios-build.yml # zizmor: ignore[self-repository]
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
     with:
+      platform: ios
       revision: ${{ needs.plan.outputs.revision }}
       version: ${{ needs.plan.outputs.version }}
 

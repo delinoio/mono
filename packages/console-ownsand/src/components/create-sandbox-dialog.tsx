@@ -34,6 +34,7 @@ import {
   dispatchDeadlineKey,
   dispatchDeadlineRemainingMs,
   invalidateServices,
+  isNoDeviceAvailable,
 } from "../api.ts";
 import { useOrg } from "./shell.tsx";
 import {
@@ -260,8 +261,12 @@ export function CreateSandboxDialog({
   const vcpuDraft = useRef<NumberInputDraft>(null);
   const memoryDraft = useRef<NumberInputDraft>(null);
   const diskDraft = useRef<NumberInputDraft>(null);
-  const idleTtlDraft = useRef<NumberInputIntegerBoundsDraft>(null);
-  const maxTtlDraft = useRef<NumberInputIntegerBoundsDraft>(null);
+  // Each TTL field keeps two kinds of typed text for the submit to report:
+  // fractions and integers outside the bounds.
+  const idleTtlDraft = useRef<NumberInputDraft>(null);
+  const maxTtlDraft = useRef<NumberInputDraft>(null);
+  const idleTtlBoundsDraft = useRef<NumberInputIntegerBoundsDraft>(null);
+  const maxTtlBoundsDraft = useRef<NumberInputIntegerBoundsDraft>(null);
   const [vcpu, setVcpu] = useState<number | null>(2);
   const [memory, setMemory] = useState<number | null>(4096);
   const [disk, setDisk] = useState<number | null>(20);
@@ -282,8 +287,12 @@ export function CreateSandboxDialog({
   // to the state. It reads the inputs, so only handlers and effects call it.
   const readCheckedValues = (): CheckedValues => ({
     ttl: {
-      idleMinutes: idleTtlDraft.current?.valueOutsideBounds() ?? idleMinutes,
-      maxHours: maxTtlDraft.current?.valueOutsideBounds() ?? maxHours,
+      idleMinutes: idleTtlDraft.current?.hasFraction()
+        ? Number.NaN
+        : (idleTtlBoundsDraft.current?.valueOutsideBounds() ?? idleMinutes),
+      maxHours: maxTtlDraft.current?.hasFraction()
+        ? Number.NaN
+        : (maxTtlBoundsDraft.current?.valueOutsideBounds() ?? maxHours),
       noMaxTtl,
     },
     resources: {
@@ -308,6 +317,23 @@ export function CreateSandboxDialog({
       setValidation({ ...validation, values });
     }
   });
+  // A submit with errors moves the focus to the first invalid field in the form
+  // and scrolls the dialog to it. Otherwise the focus stays on Create, and on a
+  // short screen every message can be outside the visible part.
+  const resourceRow = useRef<HTMLDivElement>(null);
+  const focusInvalidField = useRef(false);
+  useEffect(() => {
+    // Only the submit moves the focus, not the later checks of the fields.
+    if (!focusInvalidField.current) return;
+    focusInvalidField.current = false;
+    const field = resourceRow.current
+      ?.closest("form")
+      ?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    // Center the field, so its label and its message are visible too. The
+    // scroll of `focus()` can stop with the field at the edge of the dialog.
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: "center" });
+  }, [validation]);
   // A typed draft can change without a state change, for example `2` typed
   // over a kept `0` while the value is still 2. So the number fields also
   // render on the events that can change their text.
@@ -384,6 +410,7 @@ export function CreateSandboxDialog({
   const expired = attempt?.status === CreateStatus.Expired;
   const recovering = retryAttempt !== undefined || expired;
   const replayAuthError = retryAttempt?.replayAuthError;
+  const replayRefusal = attempt?.replayRefusal;
   const fieldsLocked = attempt !== undefined;
   // Requests of earlier openings that the draft offers to recover.
   const earlier = fieldsLocked
@@ -497,6 +524,7 @@ export function CreateSandboxDialog({
             fieldErrors(values, i18n),
           ) as CheckedField[];
           const parsed = parseLabels(labelText, i18n);
+          focusInvalidField.current = reported.length > 0;
           setValidation(
             reported.length > 0
               ? { reported: new Set(reported), values }
@@ -573,13 +601,16 @@ export function CreateSandboxDialog({
         const attemptOrg = submission.request.organizationId;
         let res;
         let authError: ConnectError | undefined;
+        let refusal: string | undefined;
         let rejected = false;
         try {
           res = await create.mutateAsync(submission.request);
         } catch (error) {
+          // Unavailable is uncertain, except when the control plane says that
+          // no device can run the sandbox: it refused before any reservation.
           if (
             submission.status === CreateStatus.Pending &&
-            isCreateRejection(error)
+            (isCreateRejection(error) || isNoDeviceAvailable(error))
           ) {
             store.remove(attemptOrg, submission.key);
             if (!opening.isCurrent()) return;
@@ -588,8 +619,11 @@ export function CreateSandboxDialog({
           }
           rejected = isCreateRejection(error);
           // An error on a replay cannot rule out a reservation from the
-          // first request. Unavailable is also ambiguous on the first
-          // request, even when the cached device state is offline.
+          // first request. A placement refusal covers only this delivery, so
+          // the dialog shows its reason and keeps the request. Without that
+          // reason, Unavailable is ambiguous on the first request too, even
+          // when the cached device state is offline.
+          refusal = isNoDeviceAvailable(error) ? error.rawMessage : undefined;
           authError =
             submission.status === CreateStatus.Unconfirmed &&
             error instanceof ConnectError &&
@@ -624,6 +658,7 @@ export function CreateSandboxDialog({
             ...current,
             replaying: false,
             replayAuthError: authError,
+            replayRefusal: refusal,
             status:
               deadlineReached || current.status === CreateStatus.Expired
                 ? CreateStatus.Expired
@@ -731,7 +766,7 @@ export function CreateSandboxDialog({
           )}
         </QueryBoundary>
       )}
-      <div className="field-row" {...draftEvents}>
+      <div ref={resourceRow} className="field-row" {...draftEvents}>
         <NumberInput
           label={t("sandboxes.createDialog.vcpus")}
           decrementLabel={t("common.decrease")}
@@ -786,7 +821,8 @@ export function CreateSandboxDialog({
           value={shown.idleMinutes}
           disabled={fieldsLocked}
           onValueChange={setIdleMinutes}
-          integerBoundsDraftRef={idleTtlDraft}
+          draftRef={idleTtlDraft}
+          integerBoundsDraftRef={idleTtlBoundsDraft}
           min={1}
           error={errors.idle}
         />
@@ -798,7 +834,8 @@ export function CreateSandboxDialog({
           value={shown.maxHours}
           disabled={fieldsLocked || shown.noMaxTtl}
           onValueChange={setMaxHours}
-          integerBoundsDraftRef={maxTtlDraft}
+          draftRef={maxTtlDraft}
+          integerBoundsDraftRef={maxTtlBoundsDraft}
           min={1}
           max={168}
           error={errors.max}
@@ -882,6 +919,13 @@ export function CreateSandboxDialog({
                   ? t("sandboxes.createDialog.unconfirmedExpired")
                   : t("sandboxes.createDialog.unconfirmedRetry")}
               </p>
+              {replayRefusal === undefined ? null : (
+                <p>
+                  {t("sandboxes.createDialog.retryNoDevice", {
+                    message: replayRefusal,
+                  })}
+                </p>
+              )}
             </div>
           )}
         </div>

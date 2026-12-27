@@ -59,6 +59,65 @@ function recordingTransport() {
   return { transport, requests };
 }
 
+const searchBox = () =>
+  screen.getByRole("searchbox", {
+    name: "Search sandboxes",
+  }) as HTMLInputElement;
+
+const rowTexts = () =>
+  [...document.querySelectorAll("tbody tr")].map((row) => row.textContent);
+
+describe("returning to the sandbox list", () => {
+  for (const mount of [
+    undefined,
+    { slug: "acme", organizationId: MOCK_IDS.acme },
+  ]) {
+    test(
+      `restores the search, the filters and the rows${mount ? " in the mounted console" : ""}`,
+      async () => {
+        const list = mount
+          ? `/${mount.slug}/ownsand`
+          : `/orgs/${MOCK_IDS.acme}/sandboxes`;
+        renderConsole(list, { mount });
+        await screen.findByText("Paused", {}, WAIT);
+        await act(async () => {
+          fireEvent.click(checkbox());
+        });
+        await chooseState("Running");
+        await screen.findByText("Running", { selector: "td *, td" }, WAIT);
+        await act(async () => {
+          fireEvent.input(searchBox(), { target: { value: "-" } });
+        });
+        await waitFor(() => expect(rowTexts()).not.toHaveLength(0), WAIT);
+        const rows = rowTexts();
+
+        await act(async () => {
+          fireEvent.click(screen.getByRole("link", { name: "Devices" }));
+        });
+        await screen.findByRole("heading", { name: "Devices" }, WAIT);
+        await act(async () => {
+          window.history.back();
+        });
+        await screen.findByRole("heading", { name: "Sandboxes" }, WAIT);
+
+        expect(window.location.pathname).toBe(list);
+        expect(window.location.search).toBe("");
+        expect(searchBox().value).toBe("-");
+        expect(
+          screen.getByRole("combobox", { name: "State" }).textContent,
+        ).toContain("Running");
+        await waitFor(() => expect(rowTexts()).toEqual(rows), WAIT);
+
+        // The saved preference returns with the filters.
+        await chooseState("All states");
+        await waitFor(() => expect(isDisabled()).toBe(false), WAIT);
+        expect(isChecked()).toBe(true);
+      },
+      12 * WAIT.timeout + TEST_SETUP_MS,
+    );
+  }
+});
+
 describe("Show ended sandboxes with a state filter", () => {
   // The case has eleven serial WAIT lookups, so the default test timeout can
   // expire before they finish. Remove this budget if the waits fit the default.

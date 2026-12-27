@@ -10,7 +10,7 @@ import {
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import { AppShell, AppSidebar } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { suiteLink } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { MemoryPanel } from "./Memory.tsx";
@@ -25,6 +25,8 @@ import {
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
+// SaveWorkflow limits a name to 200 UTF-8 bytes, not characters.
+const nameByteLimit = 200;
 enum View {
   Runs = "runs",
   Edit = "edit",
@@ -208,41 +210,79 @@ function Editor({
   const update = (change: Partial<Workflow>) =>
     setDraft({ ...draft, ...change });
   const goal = draft.mode === Mode.GOAL;
+  const nameTooLong =
+    new TextEncoder().encode(draft.name).length > nameByteLimit;
+  // The required attribute accepts a blank name, but SaveWorkflow does not.
+  const nameBlank = !draft.name.trim();
+  // Counts the submissions that the name stopped.
+  const [nameRejections, rejectName] = useState(0);
+  const nameError = nameTooLong
+    ? t("nameTooLong")
+    : nameRejections && nameBlank
+      ? t("nameRequired")
+      : undefined;
+  const nameErrorId = useId();
+  const nameField = useRef<HTMLDivElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const saveError = useRef<HTMLDivElement>(null);
   const save = useMutation(methods.saveWorkflow, { onSuccess: refresh });
+  // A small screen does not show the whole form. These effects run after the
+  // message renders, so that it is in view together with its target.
+  useEffect(() => {
+    if (nameRejections) reveal(nameInput.current, nameField.current);
+  }, [nameRejections]);
+  useEffect(() => {
+    if (save.error) reveal(saveError.current, saveError.current);
+  }, [save.error]);
   return (
     <form
       className="stack"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!save.isPending)
-          save.mutate(
-            {
-              workflow: {
-                ...draft,
-                constraints: goal ? draft.constraints : "",
-                allowDelegation: goal && draft.allowDelegation,
-              },
+        if (save.isPending) return;
+        if (nameTooLong || nameBlank) {
+          // An error from an earlier attempt does not describe this draft.
+          save.reset();
+          rejectName((count) => count + 1);
+          return;
+        }
+        save.mutate(
+          {
+            workflow: {
+              ...draft,
+              constraints: goal ? draft.constraints : "",
+              allowDelegation: goal && draft.allowDelegation,
             },
-            {
-              onSuccess: ({ workflow }) => {
-                if (workflow) saved(workflow);
-              },
+          },
+          {
+            onSuccess: ({ workflow }) => {
+              if (workflow) saved(workflow);
             },
-          );
+          },
+        );
       }}
     >
       <fieldset className="stack" disabled={save.isPending}>
         <div className="columns">
-          <label>
-            {t("name")}
-            <input
-              autoFocus={autoFocus}
-              value={draft.name}
-              maxLength={200}
-              required
-              onChange={(e) => update({ name: e.target.value })}
-            />
-          </label>
+          <div ref={nameField} className="stack compact">
+            <label>
+              {t("name")}
+              <input
+                ref={nameInput}
+                autoFocus={autoFocus}
+                value={draft.name}
+                required
+                aria-invalid={nameError ? true : undefined}
+                aria-describedby={nameError ? nameErrorId : undefined}
+                onChange={(e) => update({ name: e.target.value })}
+              />
+            </label>
+            {nameError && (
+              <small id={nameErrorId} className="field-error" role="status">
+                {nameError}
+              </small>
+            )}
+          </div>
           <label>
             {t("mode")}
             <select
@@ -252,7 +292,6 @@ function Editor({
                 update({
                   mode: Number(e.target.value),
                   source: alternative,
-                  allowDelegation: false,
                 });
               }}
             >
@@ -369,7 +408,11 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         </div>
         <small>{t("triggerHint")}</small>
       </fieldset>
-      <Problem error={save.error} />
+      {save.error && (
+        <div ref={saveError} tabIndex={-1}>
+          <Problem error={save.error} />
+        </div>
+      )}
       <div>
         <Button
           type="submit"
@@ -380,6 +423,12 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
       </div>
     </form>
   );
+}
+
+// Focuses the target and scrolls only as far as needed to show the content.
+function reveal(target: HTMLElement | null, content: HTMLElement | null) {
+  target?.focus({ preventScroll: true });
+  content?.scrollIntoView({ block: "nearest" });
 }
 
 function ContextPicker({

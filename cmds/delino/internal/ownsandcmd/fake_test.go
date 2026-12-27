@@ -94,6 +94,9 @@ type fakeServer struct {
 	writeModes []uint32
 	writes     int
 	fileWrites map[string]*fakeRelayWrite
+	// sandboxState is the state that GetSandbox returns; the default is
+	// RUNNING. A PAUSED sandbox also rejects a relay Exec request.
+	sandboxState ownsandv1.SandboxState
 	// execIDs are the exec IDs of the relay Exec requests, in order.
 	execIDs []string
 	// execRequests are the relay Exec requests, in order.
@@ -190,6 +193,12 @@ func newFakeServer(t testing.TB) *fakeServer {
 	t.Cleanup(srv.Close)
 	f.srv = srv
 	return f
+}
+
+func (f *fakeServer) setSandboxState(state ownsandv1.SandboxState) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sandboxState = state
 }
 
 func (f *fakeServer) rejected() error {
@@ -352,8 +361,9 @@ func (h *fakeSandbox) CreateSandbox(_ context.Context, r *connect.Request[ownsan
 func (h *fakeSandbox) GetSandbox(_ context.Context, r *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
 	h.f.mu.Lock()
 	h.f.getSandboxIDs = append(h.f.getSandboxIDs, r.Msg.GetSandboxId())
+	state := cmp.Or(h.f.sandboxState, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 	h.f.mu.Unlock()
-	return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: &ownsandv1.Sandbox{SandboxId: r.Msg.GetSandboxId(), OrganizationId: r.Msg.GetOrganizationId(), State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, CreateTime: timestamppb.Now(), Labels: h.f.labels}}), nil
+	return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: &ownsandv1.Sandbox{SandboxId: r.Msg.GetSandboxId(), OrganizationId: r.Msg.GetOrganizationId(), State: state, CreateTime: timestamppb.Now(), Labels: h.f.labels}}), nil
 }
 
 func (h *fakeSandbox) ListSandboxes(_ context.Context, r *connect.Request[ownsandv1.ListSandboxesRequest]) (*connect.Response[ownsandv1.ListSandboxesResponse], error) {
@@ -426,6 +436,10 @@ func (h *fakeRelay) Exec(ctx context.Context, r *connect.Request[ownsandv1.ExecR
 		return connect.NewError(connect.CodeUnavailable, errors.New("no grant"))
 	}
 	h.f.mu.Lock()
+	if h.f.sandboxState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		h.f.mu.Unlock()
+		return connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox is paused"))
+	}
 	h.f.execIDs = append(h.f.execIDs, r.Msg.GetExecId())
 	h.f.execRequests = append(h.f.execRequests, r.Msg)
 	h.f.mu.Unlock()

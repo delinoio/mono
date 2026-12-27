@@ -59,6 +59,7 @@ import {
   useRouter,
 } from "./router.tsx";
 import { CreateAttemptProvider } from "./sandbox-create-attempts.tsx";
+import { SandboxFiltersProvider } from "./sandbox-filters.tsx";
 
 /**
  * Clears a pending invitation secret when the route is outside the
@@ -132,7 +133,9 @@ export function Console({
         <Toasts />
         <LanguageSelectionProvider>
           <CreateAttemptProvider>
-            <Routes config={config} />
+            <SandboxFiltersProvider>
+              <Routes config={config} />
+            </SandboxFiltersProvider>
           </CreateAttemptProvider>
         </LanguageSelectionProvider>
       </RouterProvider>

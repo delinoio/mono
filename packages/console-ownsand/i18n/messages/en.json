@@ -109,6 +109,7 @@
   "errors.notFound": "This item was not found, or you no longer have access to it.",
   "errors.alreadyExists": "This item already exists.",
   "errors.unavailable": "OwnSand is not available right now. Try again in a moment.",
+  "errors.noDeviceAvailable": "No device can run the sandbox now, so no sandbox was created. Server message: {message}",
   "errors.billing": "A billing issue is blocking this action. Check billing at {url}.",
   "errors.billingAccountRequired": "No billing account is linked to this organization. The organization owner must link one in Settings. Manage billing at {url}.",
   "errors.billingBlocked": "The linked billing account has no active subscription or no balance. Manage billing at {url}.",
@@ -116,7 +117,9 @@
   "errors.resourceExhausted": "Too many requests. Wait a moment and try again.",
   "errors.invalidRequest": "The request is not valid.",
   "forms.ttl.idleRequired": "Enter an idle TTL greater than zero.",
+  "forms.ttl.idleWholeMinutes": "Enter the idle TTL as a whole number of minutes.",
   "forms.ttl.maxRequired": "Enter a maximum TTL greater than zero.",
+  "forms.ttl.maxWholeHours": "Enter the maximum TTL as a whole number of hours.",
   "forms.ttl.maxTooLong": "The maximum TTL cannot exceed 7 days (168 hours).",
   "forms.ttl.idleLongerThanMax": "The idle TTL must not be longer than the maximum TTL.",
   "forms.ttl.idleTooLong": "Without a maximum TTL, the idle TTL cannot exceed 7 days (10,080 minutes).",
@@ -282,6 +285,7 @@
   "sandboxes.createDialog.labelsDescription": "One key=value per line. Every member and API key can read labels, so never put secrets in them.",
   "sandboxes.createDialog.unconfirmedExpired": "The sandbox may have been created, but the retry window has ended. Check the sandbox list before creating another sandbox.",
   "sandboxes.createDialog.unconfirmedRetry": "The sandbox may have been created. Retry the original request to recover the sandbox.",
+  "sandboxes.createDialog.retryNoDevice": "The latest retry was refused because no device could run the sandbox. Server message: {message}",
   "sandboxes.createDialog.reviewEarlier": "Review earlier request",
   "sandboxes.createDialog.earlierUnconfirmed": "The result of an earlier request ({source}, sent {time}) was never confirmed. The sandbox may have been created.",
   "sandboxes.createDialog.earlierExpired": "An earlier request ({source}, sent {time}) may have created a sandbox, but its retry window has ended. Check the sandbox list before creating another sandbox.",
@@ -596,5 +600,7 @@
   "devices.kpi.memory": "Memory in use",
   "browser.open": "Open in browser",
   "browser.continue": "Continue here",
-  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu."
+  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu.",
+  "sandboxes.empty.partialTitle": "No match in the loaded sandboxes",
+  "sandboxes.search.partial": "The search is partial. It covers only the sandboxes loaded so far."
 }

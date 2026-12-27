@@ -109,6 +109,7 @@
   "errors.notFound": "No se encontró el recurso o ya no tiene acceso a él.",
   "errors.alreadyExists": "El recurso ya existe.",
   "errors.unavailable": "OwnSand no está disponible en este momento. Inténtelo de nuevo en unos instantes.",
+  "errors.noDeviceAvailable": "Ahora mismo ningún dispositivo puede ejecutar el sandbox, por lo que no se ha creado ningún sandbox. Mensaje del servidor: {message}",
   "errors.billing": "Un problema de facturación impide realizar esta acción. Revise la facturación en {url}.",
   "errors.billingAccountRequired": "No hay ninguna cuenta de facturación vinculada a esta organización. El propietario de la organización debe vincular una en Configuración. Gestione la facturación en {url}.",
   "errors.billingBlocked": "La cuenta de facturación vinculada no tiene una suscripción activa o no tiene saldo. Gestione la facturación en {url}.",
@@ -116,7 +117,9 @@
   "errors.resourceExhausted": "Demasiadas solicitudes. Espere un momento e inténtelo de nuevo.",
   "errors.invalidRequest": "La solicitud no es válida.",
   "forms.ttl.idleRequired": "Introduzca un TTL de inactividad mayor que cero.",
+  "forms.ttl.idleWholeMinutes": "Introduzca el TTL de inactividad como un número entero de minutos.",
   "forms.ttl.maxRequired": "Introduzca un TTL máximo mayor que cero.",
+  "forms.ttl.maxWholeHours": "Introduzca el TTL máximo como un número entero de horas.",
   "forms.ttl.maxTooLong": "El TTL máximo no puede superar los 7 días (168 horas).",
   "forms.ttl.idleLongerThanMax": "El TTL de inactividad no puede superar el TTL máximo.",
   "forms.ttl.idleTooLong": "Sin un TTL máximo, el TTL de inactividad no puede superar los 7 días (10 080 minutos).",
@@ -280,6 +283,7 @@
   "sandboxes.createDialog.labelsDescription": "Un par clave=valor por línea. Todos los miembros y todas las claves de API pueden leer las etiquetas, así que nunca incluya secretos en ellas.",
   "sandboxes.createDialog.unconfirmedExpired": "Es posible que se haya creado el sandbox, pero el plazo para reintentar la solicitud ha terminado. Revise la lista de sandboxes antes de crear otro.",
   "sandboxes.createDialog.unconfirmedRetry": "Es posible que se haya creado el sandbox. Reintente la solicitud original para recuperar el sandbox.",
+  "sandboxes.createDialog.retryNoDevice": "Se rechazó el último reintento porque ningún dispositivo podía ejecutar el sandbox. Mensaje del servidor: {message}",
   "sandboxes.createDialog.reviewEarlier": "Revisar la solicitud anterior",
   "sandboxes.createDialog.earlierUnconfirmed": "No se ha confirmado el resultado de una solicitud anterior ({source}, enviada el {time}). Es posible que se haya creado el sandbox.",
   "sandboxes.createDialog.earlierExpired": "Es posible que una solicitud anterior ({source}, enviada el {time}) haya creado un sandbox, pero el plazo para reintentarla ha terminado. Revise la lista de sandboxes antes de crear otro.",
@@ -596,5 +600,7 @@
   "browser.continue": "Continuar aquí",
   "browser.help": "Si la página no se abre, seleccione «Abrir en el navegador» en el menú de la aplicación.",
   "billing.credits.one": "{count} crédito",
-  "billing.credits.other": "{count} créditos"
+  "billing.credits.other": "{count} créditos",
+  "sandboxes.empty.partialTitle": "No hay coincidencias en los sandboxes cargados",
+  "sandboxes.search.partial": "La búsqueda es parcial. Solo incluye los sandboxes cargados hasta ahora."
 }

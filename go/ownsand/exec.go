@@ -137,6 +137,11 @@ type ExecParams struct {
 	// exec stream (the command keeps running on the agent) and Exec returns
 	// that error.
 	OnEvent func(ExecEvent) error
+	// OnPaused, when set, is called once for each wait for a resume of a
+	// paused sandbox, when the wait first observes the sandbox PAUSED. It
+	// runs on the goroutine of Exec, and the wait continues after it returns.
+	// A wait that finds the sandbox already resumed does not call it.
+	OnPaused func()
 }
 
 // AttachParams describes an AttachExec of an exec that the caller did not
@@ -145,6 +150,8 @@ type AttachParams struct {
 	StdoutOffset int64
 	StderrOffset int64
 	OnEvent      func(ExecEvent) error
+	// OnPaused is the same callback as ExecParams.OnPaused.
+	OnPaused func()
 }
 
 // callbackError wraps an error from OnEvent, so it ends the operation.
@@ -204,6 +211,7 @@ func (s *Sandbox) Exec(ctx context.Context, p ExecParams) (*ExecResult, error) {
 		generatedID: generatedID,
 		needExec:    true,
 		onEvent:     p.OnEvent,
+		onPaused:    p.OnPaused,
 		rec:         newRecovery(s.c.timing.recoveryWindow),
 		grant:       newRelayGrant(s, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, execID, relaybinding.ExecDigest(req)),
 	}
@@ -218,13 +226,14 @@ func (s *Sandbox) AttachExec(ctx context.Context, execID string, p AttachParams)
 		return nil, err
 	}
 	op := &execOp{
-		s:       s,
-		execID:  execID,
-		outOff:  p.StdoutOffset,
-		errOff:  p.StderrOffset,
-		onEvent: p.OnEvent,
-		rec:     newRecovery(s.c.timing.recoveryWindow),
-		grant:   newRelayGrant(s, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_ATTACH_EXEC, execID, nil),
+		s:        s,
+		execID:   execID,
+		outOff:   p.StdoutOffset,
+		errOff:   p.StderrOffset,
+		onEvent:  p.OnEvent,
+		onPaused: p.OnPaused,
+		rec:      newRecovery(s.c.timing.recoveryWindow),
+		grant:    newRelayGrant(s, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_ATTACH_EXEC, execID, nil),
 	}
 	return op.run(ctx)
 }
@@ -235,6 +244,7 @@ type execOp struct {
 	execID      string
 	generatedID bool
 	onEvent     func(ExecEvent) error
+	onPaused    func()
 
 	needExec   bool // the next attempt sends the identical ExecRequest
 	started    bool
@@ -336,7 +346,7 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 			// resume.
 			sessionErrors = 0
 			op.rec.reset()
-			if err := s.waitForResume(ctx, handleDone); err != nil {
+			if err := s.waitForResume(ctx, handleDone, op.onPaused); err != nil {
 				var ended *ErrSandboxEnded
 				if errors.As(err, &ended) {
 					return op.sandboxEnded(ended), nil
@@ -432,7 +442,7 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 					// recovery window and send the identical request after
 					// the resume.
 					op.rec.reset()
-					if werr := s.waitForResume(ctx, handleDone); werr != nil {
+					if werr := s.waitForResume(ctx, handleDone, op.onPaused); werr != nil {
 						var ended *ErrSandboxEnded
 						if errors.As(werr, &ended) {
 							return op.sandboxEnded(ended), nil

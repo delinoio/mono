@@ -12,10 +12,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// repairWriteWorkspaceMode gives the workspace that Mkdir just created in the
-// pinned parent mode 0700, whatever the umask removed. O_PATH pins the inode
-// without needing any access bit, so it works for a mask such as 0400.
-func repairWriteWorkspaceMode(parent int, name string) error {
+// repairWriteWorkspaceMode gives the workspace in the pinned parent mode 0700,
+// whatever the umask removed. O_PATH pins the inode without needing any access
+// bit, so it works for a mask such as 0400.
+func repairWriteWorkspaceMode(parent int, name string, origin workspaceOrigin) error {
 	fd, err := unix.Openat(parent, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		if isWriteWorkspaceTypeError(err) {
@@ -43,9 +43,11 @@ func repairWriteWorkspaceMode(parent int, name string) error {
 		err = os.Chmod("/proc/self/fd/"+strconv.Itoa(fd), writeReservationDirMode)
 	}
 	if err != nil {
-		// Do not leave a directory that the helper cannot use. A removal
-		// failure leaves it for the next acquisition to reject.
-		removePinnedWorkspace(parent, name, &pinned)
+		if origin == createdWorkspace {
+			// Do not leave a directory that the helper cannot use. A removal
+			// failure leaves it for the next acquisition to repair.
+			removePinnedWorkspace(parent, name, &pinned)
+		}
 		return err
 	}
 	return nil

@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ReactNode } from "react";
+import {
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { BadgeTone } from "./format";
 import { t } from "./i18n";
 import { display } from "./operations";
@@ -41,40 +48,112 @@ export function pageTabs<T extends string>(
   return { tabs, active: active.id };
 }
 
+// The tab list and the panel of its selected tab, with manual activation: the
+// arrow, Home and End keys only move focus, so that they add no history entry.
 export function SubTabs<T extends string>({
   tabs,
   active,
   onChange,
   label,
+  hideSingle = false,
+  children,
 }: {
   tabs: TabItem<T>[];
   active: T;
   onChange: (id: T) => void;
   label: string;
+  /** Shows the content of a lone tab without a tab list and panel. */
+  hideSingle?: boolean;
+  children: ReactNode;
 }) {
+  const baseId = useId();
+  const panelId = `${baseId}-panel`;
+  const tabId = (id: T) => `${baseId}-tab-${id}`;
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  // While focus is in the list, the tab stop follows it. Otherwise the Tab key
+  // would move from an unselected tab to the selected tab after it.
+  const [focused, setFocused] = useState<T>();
+  const tabStop = tabs.some((tab) => tab.id === focused) ? focused : active;
+
+  if (hideSingle && tabs.length < 2) return <>{children}</>;
+
+  function moveFocus(event: KeyboardEvent, index: number) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
+    let next: number;
+    switch (event.key) {
+      case "ArrowRight":
+        next = (index + 1) % tabs.length;
+        break;
+      case "ArrowLeft":
+        next = (index + tabs.length - 1) % tabs.length;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = tabs.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    buttons.current[next]?.focus();
+  }
+
+  function leaveList(event: FocusEvent<HTMLDivElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget)) {
+      setFocused(undefined);
+    }
+  }
+
   return (
-    <div className="subtabs" role="tablist" aria-label={label}>
-      {tabs.map((tab) => {
-        const selected = tab.id === active;
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            className={selected ? "subtab subtab-active" : "subtab"}
-            onClick={() => onChange(tab.id)}
-          >
-            <span>{tab.label}</span>
-            {tab.badge !== undefined && tab.badge !== "" && (
-              <Badge tone={tab.badgeTone ?? BadgeTone.Neutral}>
-                {tab.badge}
-              </Badge>
-            )}
-          </button>
-        );
-      })}
-    </div>
+    <>
+      <div
+        className="subtabs"
+        role="tablist"
+        aria-label={label}
+        onBlur={leaveList}
+      >
+        {tabs.map((tab, index) => {
+          const selected = tab.id === active;
+          return (
+            <button
+              key={tab.id}
+              ref={(button) => {
+                buttons.current[index] = button;
+              }}
+              type="button"
+              role="tab"
+              id={tabId(tab.id)}
+              aria-selected={selected}
+              aria-controls={panelId}
+              tabIndex={tab.id === tabStop ? 0 : -1}
+              className={selected ? "subtab subtab-active" : "subtab"}
+              onClick={() => onChange(tab.id)}
+              onFocus={() => setFocused(tab.id)}
+              onKeyDown={(event) => moveFocus(event, index)}
+            >
+              <span>{tab.label}</span>
+              {tab.badge !== undefined && tab.badge !== "" && (
+                <Badge tone={tab.badgeTone ?? BadgeTone.Neutral}>
+                  {tab.badge}
+                </Badge>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <div
+        className="subtab-panel"
+        role="tabpanel"
+        id={panelId}
+        aria-labelledby={tabId(active)}
+        tabIndex={0}
+      >
+        {children}
+      </div>
+    </>
   );
 }
 

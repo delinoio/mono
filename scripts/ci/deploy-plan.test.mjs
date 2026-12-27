@@ -3605,7 +3605,7 @@ test("check does not read an entitlements plist for a deployable without one", (
   check(dir);
 });
 
-test("only a Lino version bump selects its TestFlight upload independently of DeliDev", (t) => {
+test("only a Lino version bump selects its builds independently of DeliDev", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "lino-plan-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const input = join(dir, "status.json");
@@ -3623,6 +3623,19 @@ test("only a Lino version bump selects its TestFlight upload independently of De
     main({ argv: [input], env: { GITHUB_OUTPUT: output }, repoRoot: root });
     const result = readFileSync(output, "utf8").split("\n");
     assert.ok(result.includes(`lino_version=${linoVersion}`));
+    for (const [app, version] of [
+      ["lino", linoVersion],
+      ["delidev", delidevVersion],
+    ]) {
+      const manifest = JSON.parse(
+        readFileSync(join(root, "apps", app, "package.json"), "utf8"),
+      );
+      assert.ok(
+        result.includes(
+          `${app}_google_play=${Boolean(version && manifest.deploy.googlePlay)}`,
+        ),
+      );
+    }
     assert.ok(result.includes(`delidev_version=${delidevVersion}`));
   }
 });
@@ -3833,4 +3846,28 @@ test("Changesets cannot release the app without an update public key", (t) => {
   check(dir);
   configure([], "");
   assert.throws(() => check(dir), /pubkey in .*tauri\.conf\.json is empty/);
+});
+
+test("native apps select the Google Play track independently", () => {
+  const lino = pkg("apps/lino", {
+    name: "@apps/lino",
+    private: true,
+    deploy: { target: DeployTarget.NativeApp, googlePlay: false },
+  });
+  const packages = [lino, nativeAppManifest()];
+  const result = plan(
+    status(["@apps/lino", "0.1.3"], ["@apps/delidev", "0.3.4"]),
+    packages,
+  );
+  assert.deepEqual(
+    result.nativeApps.map(({ name, googlePlay }) => [name, googlePlay]),
+    [
+      ["@apps/delidev", true],
+      ["@apps/lino", false],
+    ],
+  );
+  assert.throws(
+    () => plan(status(), [nativeAppManifest({ name: "@apps/lino" })]),
+    /app directories/,
+  );
 });

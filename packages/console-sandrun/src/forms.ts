@@ -286,12 +286,68 @@ function multiplicity(n: number, factor: number): number {
   return count;
 }
 
+/** A number with a period as the decimal separator, with an optional exponent. */
+const DURATION_TEXT = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+/** A number whose periods can group thousands, such as `1.000`. */
+const PERIOD_GROUPED = /^-?[1-9]\d{0,2}(?:\.\d{3})+(?:[eE][+-]?\d+)?$/;
+
+/** Returns the decimal and grouping separators of a language. */
+function numberSeparators(lang: string): { decimal: string; group?: string } {
+  const parts = new Intl.NumberFormat(lang).formatToParts(1234567.5);
+  return {
+    decimal: parts.find((part) => part.type === "decimal")?.value ?? ".",
+    group: parts.find((part) => part.type === "group")?.value,
+  };
+}
+
 /**
- * Converts a native number field draft of a profile duration, in minutes or
- * hours (`unitMs` milliseconds). The draft is checked as an exact decimal, so
- * that Number cannot round a genuine fraction of a millisecond to a whole
- * value, however large or small its exponent is. A draft that is not a whole
- * number of milliseconds returns a number whose millisecond value is
+ * Reads the text of a duration field in the selected language. Returns the
+ * number with a period as the decimal separator, which is what
+ * parseProfileDurationFieldDraft takes, `""` for an empty field, or
+ * `undefined` for text that is not a number.
+ *
+ * A native number input cannot do this: the browser reads it with its own
+ * locale instead of the console language and drops or rejects a decimal comma,
+ * so `1,5` could become `15`. A language with a decimal comma also accepts a
+ * period, unless the period can group thousands there (`1.000`), because that
+ * text could mean one thousand. A language with a decimal period accepts no
+ * comma. Only a truly empty text is an empty field.
+ */
+export function readDurationText(
+  text: string,
+  lang: string,
+): string | undefined {
+  if (text === "") return "";
+  let number = text.trim();
+  const { decimal, group } = numberSeparators(lang);
+  if (decimal === ",") {
+    if (number.includes(",")) {
+      if (number.includes(".")) return undefined;
+      number = number.replace(",", ".");
+    } else if (group === "." && PERIOD_GROUPED.test(number)) {
+      return undefined;
+    }
+  }
+  // A second comma or any other separator fails here.
+  return DURATION_TEXT.test(number) ? number : undefined;
+}
+
+/**
+ * Returns the text that a duration field shows for a saved value, with the
+ * decimal separator of the selected language, so that readDurationText reads
+ * it back as the same number.
+ */
+export function formatDurationText(value: number | null, lang: string): string {
+  if (value === null) return "";
+  return String(value).replace(".", numberSeparators(lang).decimal);
+}
+
+/**
+ * Converts the number that readDurationText returns for a profile duration, in
+ * minutes or hours (`unitMs` milliseconds). The draft is checked as an exact
+ * decimal, so that Number cannot round a genuine fraction of a millisecond to a
+ * whole value, however large or small its exponent is. A draft that is not a
+ * whole number of milliseconds returns a number whose millisecond value is
  * fractional, which sends it to the whole millisecond field error. Other
  * drafts follow Number.
  *
@@ -339,14 +395,14 @@ export function parseProfileDurationDraft(
 }
 
 /**
- * Converts a native number field draft of a profile duration like
- * parseProfileDurationDraft, except that a draft with the exact decimal value
- * of the text that the form shows for the saved value returns the saved value
- * itself. A different decimal that Number rounds to the saved value is checked
- * like a new draft. The form shows a saved duration in
- * minutes or hours (see formFromProfile), and a millisecond count such as 1 ms
- * has no terminating decimal in minutes, so retyping the displayed text would
- * otherwise become a fractional millisecond draft and change the update mask.
+ * Converts a duration draft like parseProfileDurationDraft, except that a draft
+ * with the exact decimal value of the text that the form shows for the saved
+ * value returns the saved value itself. A different decimal that Number rounds
+ * to the saved value is checked like a new draft. The form shows a saved
+ * duration in minutes or hours (see formFromProfile), and a millisecond count
+ * such as 1 ms has no terminating decimal in minutes, so retyping the displayed
+ * text would otherwise become a fractional millisecond draft and change the
+ * update mask.
  * `saved` is null when the field has no saved value (create, or unset).
  */
 export function parseProfileDurationFieldDraft(
@@ -407,6 +463,25 @@ export function clearedTtlComparisonError(
     return errors;
   }
   return { ...errors, idleTtlMinutes: undefined };
+}
+
+/**
+ * Rechecks the shown TTL errors after a workload kind change. A dev session can
+ * leave the maximum TTL empty and a GitHub job cannot, and the idle TTL limit
+ * follows that rule, so a shown message can describe the previous kind. An
+ * error that still applies shows its current message. A field without an error
+ * gets none before the next save.
+ */
+export function recheckedTtlErrors(
+  errors: ProfileErrors,
+  values: ProfileFormValues,
+): ProfileErrors {
+  const current = profileErrors(values);
+  const next = { ...errors };
+  for (const field of ["idleTtlMinutes", "maxTtlHours"] as const) {
+    if (errors[field] !== undefined) next[field] = current[field];
+  }
+  return next;
 }
 
 /**

@@ -14,6 +14,10 @@ import (
 
 // ReencryptOldKeys is the daily lease-holder task. Each transaction locks
 // one row so rotation never overwrites a concurrent user or agent edit.
+//
+// A value that cannot be opened stays unchanged, is logged by its table and row
+// ID, and is left out of the returned count. It does not stop the other values.
+// A database error ends the run.
 func (r *Keyring) ReencryptOldKeys(ctx context.Context, d *db.DB) (int, error) {
 	count := 0
 	for _, s := range []struct {
@@ -30,19 +34,21 @@ func (r *Keyring) ReencryptOldKeys(ctx context.Context, d *db.DB) (int, error) {
 		update := fmt.Sprintf("UPDATE %s SET key_id=$1,ciphertext=$2 WHERE %s=$3", s.table, s.id)
 		cursor := "00000000-0000-0000-0000-000000000000"
 		for {
+			var openErr error
 			err := d.InTx(ctx, func(tx pgx.Tx) error {
 				b := Binding{Kind: s.kind}
 				var old Sealed
 				if err := tx.QueryRow(ctx, query, r.primary, cursor).Scan(&b.EntityID, &b.OrganizationID, &b.OwnerUserID, &old.KeyID, &old.Ciphertext); err != nil {
 					return err
 				}
+				cursor = b.EntityID
 				plain, err := r.Open(old, b)
 				if err != nil {
-					return err
+					openErr = err
+					return nil
 				}
 				defer clear(plain)
 				next := r.Seal(plain, b)
-				cursor = b.EntityID
 				_, err = tx.Exec(ctx, update, next.KeyID, next.Ciphertext, cursor)
 				return err
 			})
@@ -51,6 +57,11 @@ func (r *Keyring) ReencryptOldKeys(ctx context.Context, d *db.DB) (int, error) {
 			}
 			if err != nil {
 				return count, err
+			}
+			if openErr != nil {
+				// Open errors are fixed texts that hold no value or key.
+				slog.WarnContext(ctx, "secrets_reencrypt_failed", "table", s.table, "id", cursor, "error", openErr)
+				continue
 			}
 			count++
 		}

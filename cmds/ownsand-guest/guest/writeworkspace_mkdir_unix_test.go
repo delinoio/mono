@@ -262,3 +262,135 @@ func TestMkdirWriteReservationInUnreadableDestination(t *testing.T) {
 		t.Fatalf("workspace = %v, want a directory with mode 0700", st.Mode())
 	}
 }
+
+// A helper that stopped before the mode repair, or an older helper without one,
+// leaves a private workspace without owner access. A later upload must restore
+// that access, both in the state directory and in the destination directory of
+// a write to another volume.
+func TestWriteRestoresOwnerAccessOfExistingWorkspace(t *testing.T) { //nolint:paralleltest // Replaces stageLink.
+	for _, inDestination := range []bool{false, true} {
+		for _, mode := range []os.FileMode{0o500, 0o300, 0o400, 0o600, 0o000} {
+			t.Run(fmt.Sprintf("destination=%t mode %04o", inDestination, mode), func(t *testing.T) {
+				h := newHarness(t, nil)
+				dir := t.TempDir()
+				primary := h.srv.writes.reservationDir
+				workspace := primary
+				if inDestination {
+					workspace = filepath.Join(dir, h.srv.writes.reservationName)
+					original := stageLink
+					t.Cleanup(func() { stageLink = original })
+					stageLink = func(seed string, pinned *os.File, staging string) error {
+						if filepath.Dir(filepath.Dir(seed)) == primary {
+							return writeVolumeMismatch
+						}
+						return original(seed, pinned, staging)
+					}
+				}
+				if err := os.Mkdir(workspace, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(workspace, mode); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(workspace, 0o700) })
+
+				target := filepath.Join(dir, "out.bin")
+				id := newID(t)
+				salt := make([]byte, 32)
+				first := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: id, Path: target, BindingSalt: salt, Data: []byte("abc")}
+				if _, errd := h.write(first); errd != nil {
+					t.Fatalf("first chunk: %v", errd)
+				}
+				info, err := os.Lstat(workspace)
+				if err != nil || info.Mode().Perm() != 0o700 {
+					t.Fatalf("restored workspace = %v, %v, want mode 0700", info, err)
+				}
+				fin := &ownsandv1.WriteFileRequest{
+					SandboxId: testSandbox, WriteId: id, Path: target, BindingSalt: salt,
+					Finish: &ownsandv1.WriteFileFinish{SizeBytes: 3, Mode: 0o640},
+				}
+				if resp, errd := h.write(fin); errd != nil || !resp.GetFinished() {
+					t.Fatalf("finish: %v %v", resp, errd)
+				}
+				if got, err := os.ReadFile(target); err != nil || string(got) != "abc" {
+					t.Fatalf("target = %q, %v", got, err)
+				}
+			})
+		}
+	}
+}
+
+// Only a private directory of the helper's account gets its owner access back.
+// Every other entry at the workspace path is rejected and keeps its mode.
+func TestOpenWriteWorkspaceLeavesIneligibleEntriesUnchanged(t *testing.T) {
+	t.Parallel()
+	mkdir := func(t *testing.T, path string, mode os.FileMode) {
+		t.Helper()
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
+	}
+	// Each case returns the object whose mode must not change.
+	cases := map[string]struct {
+		mode    os.FileMode
+		prepare func(t *testing.T, path string, mode os.FileMode) string
+	}{
+		"group access": {0o550, func(t *testing.T, path string, mode os.FileMode) string {
+			mkdir(t, path, mode)
+			return path
+		}},
+		"other access": {0o505, func(t *testing.T, path string, mode os.FileMode) string {
+			mkdir(t, path, mode)
+			return path
+		}},
+		"symlink to a private directory": {0o500, func(t *testing.T, path string, mode os.FileMode) string {
+			victim := path + "-victim"
+			mkdir(t, victim, mode)
+			if err := os.Symlink(victim, path); err != nil {
+				t.Fatal(err)
+			}
+			return victim
+		}},
+		"regular file": {0o400, func(t *testing.T, path string, mode os.FileMode) string {
+			if err := os.WriteFile(path, []byte("unrelated"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, mode); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		}},
+		"directory of another account": {0o500, func(t *testing.T, path string, mode os.FileMode) string {
+			if os.Geteuid() != 0 {
+				t.Skip("only root can give a directory to another account")
+			}
+			mkdir(t, path, mode)
+			if err := os.Chown(path, 65534, 65534); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "workspace")
+			kept := tc.prepare(t, path, tc.mode)
+			root, _, err := openWriteWorkspace(path, true)
+			if root != nil {
+				root.Close()
+			}
+			if !errors.Is(err, errWriteWorkspaceRejected) {
+				t.Fatalf("error = %v, want the workspace rejection", err)
+			}
+			info, err := os.Lstat(kept)
+			if err != nil || info.Mode().Perm() != tc.mode {
+				t.Fatalf("entry = %v, %v, want mode %04o", info, err, tc.mode)
+			}
+		})
+	}
+}
