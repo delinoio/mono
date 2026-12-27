@@ -533,7 +533,16 @@ func (p *DataPlane) HandleEvent(ctx context.Context, e events.Event, channels ch
 	if e.Kind == events.KindDeviceRemoved {
 		return
 	}
+	p.revokeAccess(ctx, revoked, sessions)
+}
+
+func (p *DataPlane) revokeAccess(ctx context.Context, revoked []*grants.Grant, sessions []*session) {
 	for _, g := range revoked {
+		if p.S.Directory != nil {
+			if conn := p.Relays.Get(g.DeviceID, g.ChannelGen); conn != nil {
+				conn.RevokeGrant(g.ID)
+			}
+		}
 		// Keep the wall-clock comparison used for relay-grant revocations.
 		p.sendRevocation(ctx, g.DeviceID, g.ChannelGen, revocationTargetRelayGrant, g.RevocableUntil().Round(0), &ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_RelayGrantId{RelayGrantId: g.ID}})
 	}

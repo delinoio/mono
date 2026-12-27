@@ -177,7 +177,8 @@ type Config struct {
 	STUNRateBurstBytes     int
 
 	// Accounts configures usage reporting to Delino Accounts.
-	Accounts Accounts
+	Accounts        Accounts
+	SandRunClientID string
 	// MetricsAddr is the listen address of the internal Prometheus
 	// listener; empty turns it off.
 	MetricsAddr string
@@ -262,6 +263,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("%s needs %s", EnvNonceKeyPrevious, EnvNonceKey)
 	}
 
+	cfg.SandRunClientID = get("SANDRUN_CLIENT_ID")
+	if cfg.SandRunClientID != "" {
+		cfg.CORSOrigins = append(cfg.CORSOrigins, "https://console.delino.io")
+	}
 	if v := get(EnvCORSOrigins); v != "" {
 		cfg.CORSOrigins = nil
 		for _, origin := range splitOriginList(v) {
@@ -405,6 +410,20 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, err
 		}
 		cfg.Accounts.Enabled = true
+	}
+	if cfg.SandRunClientID != "" {
+		if !cfg.Accounts.Enabled || cfg.SandRunClientID == cfg.Accounts.ClientID {
+			return Config{}, fmt.Errorf("configure distinct OwnSand and SandRun machine identities for the shared directory")
+		}
+		for _, raw := range []string{cfg.Accounts.APIOrigin, cfg.Accounts.TokenEndpoint, cfg.RelayOrigin} {
+			if raw == "" {
+				continue
+			}
+			target, err := url.Parse(raw)
+			if err != nil || target.User != nil || (target.Scheme != "https" && (target.Scheme != "http" || target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback())) {
+				return Config{}, fmt.Errorf("shared directory endpoints require HTTPS or loopback")
+			}
+		}
 	}
 	if v := get(EnvWriteOwnerUnlinks); v != "" {
 		b, err := strconv.ParseBool(v)

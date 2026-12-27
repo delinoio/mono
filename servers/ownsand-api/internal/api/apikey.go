@@ -18,6 +18,20 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 )
 
+// The default scope preserves the organization key API. A separate scope
+// lets a member manage only the keys of their current membership.
+func (s *Service) keyScope(ctx context.Context, scope string) (authz.Action, string, error) {
+	switch scope {
+	case "", "organization":
+		return authz.ActionManageAPIKeys, "", nil
+	case "personal":
+		if s.Directory != nil && sharedGrant(ctx).MembershipID != "" {
+			return authz.ActionReadOrganization, sharedGrant(ctx).MembershipID, nil
+		}
+	}
+	return 0, "", errInvalidf("invalid Delino-Key-Scope")
+}
+
 // APIKeyHandler serves ApiKeyService.
 type APIKeyHandler struct{ *Service }
 
@@ -45,6 +59,10 @@ func scanAPIKey(row pgx.Row) (*ownsandv1.ApiKey, error) {
 }
 
 func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[ownsandv1.CreateApiKeyRequest]) (*connect.Response[ownsandv1.CreateApiKeyResponse], error) {
+	action, member, err := h.keyScope(ctx, req.Header().Get("Delino-Key-Scope"))
+	if err != nil {
+		return nil, err
+	}
 	orgID, err := normalizeID("organization_id", req.Msg.GetOrganizationId())
 	if err != nil {
 		return nil, err
@@ -56,7 +74,7 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[ow
 	auditID := newID()
 	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
-		p, _, err := h.authorize(ctx, tx, orgID, authz.ActionManageAPIKeys)
+		p, _, err := h.authorize(ctx, tx, orgID, action)
 		if err != nil {
 			return err
 		}
@@ -65,6 +83,9 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[ow
 		}
 		// A deletion in flight yields not_found, not a foreign key violation.
 		if err := lockOrganizationShare(ctx, tx, orgID); err != nil {
+			return err
+		}
+		if err := h.checkIssuer(ctx, tx, orgID, p.ID, action); err != nil {
 			return err
 		}
 		secret, err := auth.NewSecret(auth.SecretAPIKey)
@@ -76,9 +97,9 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[ow
 		if err := lockAPIKeyCreate(ctx, tx, id); err != nil {
 			return err
 		}
-		key, err := scanAPIKey(tx.QueryRow(ctx, `INSERT INTO api_keys (api_key_id, organization_id, name, secret_sha256, key_prefix, created_by_kind, created_by_id, create_time)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+apiKeyColumns,
-			id, orgID, req.Msg.GetName(), secret.Hash, secret.DisplayPrefix, int16(p.Kind), p.ID, h.now()))
+		key, err := scanAPIKey(tx.QueryRow(ctx, `INSERT INTO api_keys (api_key_id, organization_id, name, secret_sha256, key_prefix, created_by_kind, created_by_id, create_time,personal_membership_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8,NULLIF($9,'')::uuid) RETURNING `+apiKeyColumns,
+			id, orgID, req.Msg.GetName(), secret.Hash, secret.DisplayPrefix, int16(p.Kind), p.ID, h.now(), member))
 		if err != nil {
 			return err
 		}
@@ -107,11 +128,15 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[ow
 }
 
 func (h APIKeyHandler) ListApiKeys(ctx context.Context, req *connect.Request[ownsandv1.ListApiKeysRequest]) (*connect.Response[ownsandv1.ListApiKeysResponse], error) {
+	action, member, err := h.keyScope(ctx, req.Header().Get("Delino-Key-Scope"))
+	if err != nil {
+		return nil, err
+	}
 	orgID, err := normalizeID("organization_id", req.Msg.GetOrganizationId())
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err := h.authorize(ctx, h.DB.Pool, orgID, authz.ActionManageAPIKeys); err != nil {
+	if _, _, err := h.authorize(ctx, h.DB.Pool, orgID, action); err != nil {
 		return nil, err
 	}
 	limit, after, err := pageArgs(req.Msg.GetPageSize(), req.Msg.GetPageToken())
@@ -119,7 +144,7 @@ func (h APIKeyHandler) ListApiKeys(ctx context.Context, req *connect.Request[own
 		return nil, err
 	}
 	rows, err := h.DB.Pool.Query(ctx, `SELECT `+apiKeyColumns+` FROM api_keys
-		WHERE organization_id = $1 AND api_key_id > $2 ORDER BY api_key_id LIMIT $3`, orgID, afterKey(after), limit)
+		WHERE organization_id = $1 AND api_key_id > $2 AND personal_membership_id IS NOT DISTINCT FROM NULLIF($4,'')::uuid ORDER BY api_key_id LIMIT $3`, orgID, afterKey(after), limit, member)
 	if err != nil {
 		return nil, h.internal(ctx, "list api keys", err)
 	}
@@ -139,6 +164,10 @@ func (h APIKeyHandler) ListApiKeys(ctx context.Context, req *connect.Request[own
 }
 
 func (h APIKeyHandler) RevokeApiKey(ctx context.Context, req *connect.Request[ownsandv1.RevokeApiKeyRequest]) (*connect.Response[ownsandv1.RevokeApiKeyResponse], error) {
+	action, member, err := h.keyScope(ctx, req.Header().Get("Delino-Key-Scope"))
+	if err != nil {
+		return nil, err
+	}
 	orgID, err := normalizeID("organization_id", req.Msg.GetOrganizationId())
 	if err != nil {
 		return nil, err
@@ -146,7 +175,7 @@ func (h APIKeyHandler) RevokeApiKey(ctx context.Context, req *connect.Request[ow
 	rawKeyID := req.Msg.GetApiKeyId()
 	var resp *ownsandv1.RevokeApiKeyResponse
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
-		p, _, err := h.authorize(ctx, tx, orgID, authz.ActionManageAPIKeys)
+		p, _, err := h.authorize(ctx, tx, orgID, action)
 		if err != nil {
 			return err
 		}
@@ -154,7 +183,7 @@ func (h APIKeyHandler) RevokeApiKey(ctx context.Context, req *connect.Request[ow
 		if err != nil {
 			return err
 		}
-		key, err := scanAPIKey(tx.QueryRow(ctx, "SELECT "+apiKeyColumns+" FROM api_keys WHERE organization_id = $1 AND api_key_id = $2 FOR UPDATE", orgID, keyID))
+		key, err := scanAPIKey(tx.QueryRow(ctx, "SELECT "+apiKeyColumns+" FROM api_keys WHERE organization_id = $1 AND api_key_id = $2 AND personal_membership_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid FOR UPDATE", orgID, keyID, member))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound("API key")
 		}

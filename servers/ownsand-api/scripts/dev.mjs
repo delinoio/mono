@@ -79,7 +79,18 @@ export function resolveChildEnv(baseEnv, platform = process.platform) {
   applyEnvDefault(
     env,
     "CORS_ORIGINS",
-    [ProductionConsoleOrigin, ...DevelopmentConsoleOrigins].join(","),
+    [
+      ProductionConsoleOrigin,
+      ...DevelopmentConsoleOrigins,
+      ...(env.SANDRUN_CLIENT_ID
+        ? [
+            "https://console.delino.io",
+            "http://127.0.0.1:14100",
+            "https://console.delino.localhost",
+            "http://console.delino.localhost",
+          ]
+        : []),
+    ].join(","),
     platform,
   );
   applyAbsoluteTemporaryDirs(env, platform);

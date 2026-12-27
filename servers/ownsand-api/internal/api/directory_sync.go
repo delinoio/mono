@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	pb "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/productaccess"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
+)
+
+// syncGrant maintains local foreign keys and initializes billing. A stored
+// role never authorizes a request. Only changes take the organization lock.
+func (s *Service) syncGrant(ctx context.Context, user string, g productaccess.Grant) error {
+	org := g.OrganizationID
+	var current bool
+	if err := s.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM memberships m JOIN organizations o USING(organization_id)
+		WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3 AND role=$4 AND name=$5)`, org, user, g.MembershipID, sharedRole(g), g.Name).Scan(&current); err != nil || current {
+		return err
+	}
+	var change billing.Change
+	var pending bool
+	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO organizations(organization_id,name,create_time) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, org, g.Name, g.Created)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 1 {
+			if err := billing.InsertStatus(ctx, tx, org, s.now()); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO directory_organizations(organization_id,subject) VALUES($1,$2)`, org, user); err != nil {
+				return err
+			}
+		}
+		if err := lockOrganization(ctx, tx, org); err != nil {
+			return err
+		}
+		// A delayed request must not restore a prior owner or replace a newer membership.
+		live, err := s.liveGrant(ctx, user, org)
+		if err != nil {
+			return err
+		}
+		if g.MembershipID != live.MembershipID || sharedRole(g) != sharedRole(live) {
+			return errUnavailable("organization access changed")
+		}
+		if _, err := tx.Exec(ctx, `UPDATE organizations SET name=$2 WHERE organization_id=$1 AND name<>$2`, org, live.Name); err != nil {
+			return err
+		}
+		change, pending, err = s.demoteOwner(ctx, tx, org, user, g.MembershipID, g.Owner)
+		if err != nil {
+			return err
+		}
+		if err := s.removeFormerMember(ctx, tx, org, user, g.MembershipID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO memberships(organization_id,user_id,membership_id,role,join_time) VALUES($1,$2,$3,$4,now())
+			ON CONFLICT(organization_id,user_id) DO UPDATE SET role=excluded.role`, org, user, g.MembershipID, sharedRole(g))
+		return err
+	})
+	if err == nil {
+		s.notify()
+		s.finishBillingUnlink(ctx, org, change, pending)
+	}
+	return err
+}
+
+// A new owner or a live check of the former owner can reveal a transfer.
+func (s *Service) demoteOwner(ctx context.Context, tx pgx.Tx, org, user, member string, owner bool) (billing.Change, bool, error) {
+	tag, err := tx.Exec(ctx, `UPDATE memberships SET role=$3 WHERE organization_id=$1 AND role=$2
+		AND (($4 AND membership_id<>$5) OR (NOT $4 AND user_id=$6))`, org, pb.Role_ROLE_OWNER, pb.Role_ROLE_MEMBER, owner, member, user)
+	if err != nil || tag.RowsAffected() == 0 {
+		return billing.Change{}, false, err
+	}
+	return s.removeBillingLinkTx(ctx, tx, org, billing.SourceTransfer)
+}
+
+func (s *Service) removeFormerMember(ctx context.Context, tx pgx.Tx, org, user, current string) error {
+	var old string
+	err := tx.QueryRow(ctx, `DELETE FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id::text<>$3 RETURNING membership_id::text`, org, user, current).Scan(&old)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE enrollment_tokens SET revoke_time=now() WHERE organization_id=$1 AND membership_id=$2 AND use_time IS NULL AND revoke_time IS NULL`, org, old); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `UPDATE api_keys SET revoke_time=now() WHERE organization_id=$1 AND personal_membership_id=$2 AND revoke_time IS NULL RETURNING api_key_id::text`, org, old)
+	if err != nil {
+		return err
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if err := events.Write(ctx, tx, events.Event{Kind: events.KindAPIKeyRevoked, OrganizationID: org, APIKeyID: key}); err != nil {
+			return err
+		}
+	}
+	return events.Write(ctx, tx, events.Event{Kind: events.KindMembershipEnded, OrganizationID: org, UserID: user})
+}
+
+func (s *Service) reconcileMember(ctx context.Context) error {
+	var org, user, member string
+	var role pb.Role
+	err := s.DB.Pool.QueryRow(ctx, `UPDATE memberships SET check_after=now()+interval '1 minute' WHERE membership_id=(
+		SELECT membership_id FROM memberships WHERE check_after<=now() ORDER BY check_after LIMIT 1 FOR UPDATE SKIP LOCKED)
+		RETURNING organization_id::text,user_id,membership_id::text,role`).Scan(&org, &user, &member, &role)
+	if err != nil {
+		return err
+	}
+	state, err := s.Directory.Membership(ctx, user, org)
+	if err != nil {
+		return err
+	}
+	if state.OrganizationDeleted {
+		return s.deleteShared(ctx, org)
+	}
+	if state.ID == member {
+		if role != pb.Role_ROLE_OWNER {
+			return nil
+		}
+		g, err := s.Directory.Check(ctx, user, org)
+		if err != nil && !errors.Is(err, productaccess.ErrDenied) {
+			return err
+		}
+		if err == nil && g.Owner {
+			return nil
+		}
+	}
+	var change billing.Change
+	var pending bool
+	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if err := lockOrganization(ctx, tx, org); err != nil {
+			return err
+		}
+		var same bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM memberships WHERE organization_id=$1 AND user_id=$2 AND membership_id=$3 AND role=$4)`, org, user, member, role).Scan(&same); err != nil || !same {
+			return err
+		}
+		var err error
+		change, pending, err = s.demoteOwner(ctx, tx, org, user, member, false)
+		if err != nil {
+			return err
+		}
+		return s.removeFormerMember(ctx, tx, org, user, state.ID)
+	})
+	if err == nil {
+		s.notify()
+		s.finishBillingUnlink(ctx, org, change, pending)
+	}
+	return err
+}
+
+func (s *Service) deleteShared(ctx context.Context, org string) error {
+	_, err := (OrganizationHandler{s}).deleteOrganization(ctx, org, true)
+	return err
+}
+
+func (s *Service) reconcileEmpty(ctx context.Context) error {
+	var org, user string
+	err := s.DB.Pool.QueryRow(ctx, `UPDATE directory_organizations SET check_after=now()+interval '1 minute' WHERE organization_id=(
+		SELECT organization_id FROM directory_organizations d WHERE check_after<=now()
+		AND NOT EXISTS(SELECT 1 FROM memberships WHERE organization_id=d.organization_id)
+		ORDER BY check_after LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING organization_id::text,subject`).Scan(&org, &user)
+	if err != nil {
+		return err
+	}
+	state, err := s.Directory.Membership(ctx, user, org)
+	if err == nil && state.OrganizationDeleted {
+		return s.deleteShared(ctx, org)
+	}
+	return err
+}
+
+func (s *Service) activate(ctx context.Context) error {
+	var org, member string
+	err := s.DB.Pool.QueryRow(ctx, `UPDATE ownsand_activations SET retry_at=now()+interval '30 seconds' WHERE organization_id=(
+		SELECT organization_id FROM ownsand_activations WHERE retry_at<=now() ORDER BY retry_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+		RETURNING organization_id::text,membership_id::text`).Scan(&org, &member)
+	if err != nil {
+		return err
+	}
+	if err = s.Directory.Activate(ctx, org, member); errors.Is(err, productaccess.ErrDenied) {
+		_, err = s.DB.Pool.Exec(ctx, `DELETE FROM ownsand_activations WHERE organization_id=$1 AND membership_id=$2 AND retry_at IS NOT NULL`, org, member)
+		return err
+	} else if err != nil {
+		return err
+	}
+	_, err = s.DB.Pool.Exec(ctx, `UPDATE ownsand_activations SET retry_at=NULL WHERE organization_id=$1 AND membership_id=$2`, org, member)
+	return err
+}
+
+func (s *Service) DirectoryWorker(ctx context.Context) {
+	for ctx.Err() == nil {
+		idle := true
+		for _, step := range []func(context.Context) error{s.activate, s.reconcileMember, s.reconcileEmpty} {
+			if !s.Lease.Held() {
+				break
+			}
+			attempt, cancel := context.WithTimeout(ctx, 15*time.Second)
+			err := step(attempt)
+			cancel()
+			if err == nil {
+				idle = false
+			} else if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
+				s.Logger.WarnContext(ctx, "ownsand_directory_sync_failed", slog.Any("error", err))
+			}
+		}
+		if idle {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+		}
+	}
+}
