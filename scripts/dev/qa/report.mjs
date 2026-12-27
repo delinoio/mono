@@ -2,6 +2,10 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+function jobLabel({ area, scenario }) {
+  return scenario ? `${area}/${scenario}` : area;
+}
+
 export function summarize(job, run, live = []) {
   const result = run?.explore;
   if (!result) return { ...job, status: "error", steps: 0, findings: live };
@@ -42,7 +46,7 @@ export function summarize(job, run, live = []) {
       return screenshot
         ? {
             ...finding,
-            evidence: `./${job.area}/${job.scenario}/results/${screenshot.path}`,
+            evidence: `./${jobLabel(job)}/results/${screenshot.path}`,
           }
         : finding;
     }),
@@ -60,7 +64,7 @@ function findingKey(area, finding) {
   ]);
 }
 
-export function createReport(dir, jobs) {
+export function createReport(dir, jobs, suite = "Console") {
   const live = new Map(jobs.map((job) => [job, []]));
   const seen = new Set();
   const stream = resolve(dir, "findings.jsonl");
@@ -72,12 +76,7 @@ export function createReport(dir, jobs) {
     if (seen.has(key)) return;
     seen.add(key);
     appendFileSync(stream, JSON.stringify({ ...job, finding }) + "\n");
-    console.log(
-      `${job.area}/${job.scenario}`,
-      finding.kind,
-      finding.severity,
-      finding.title,
-    );
+    console.log(jobLabel(job), finding.kind, finding.severity, finding.title);
   }
 
   function finish() {
@@ -86,10 +85,7 @@ export function createReport(dir, jobs) {
       let run;
       try {
         run = JSON.parse(
-          readFileSync(
-            resolve(dir, job.area, job.scenario, "report.json"),
-            "utf8",
-          ),
+          readFileSync(resolve(dir, jobLabel(job), "report.json"), "utf8"),
         ).run;
       } catch (error) {
         if (error.code !== "ENOENT" && !(error instanceof SyntaxError))
@@ -114,20 +110,20 @@ export function createReport(dir, jobs) {
       });
       return summary;
     });
-    return writeSummary(dir, runs);
+    return writeSummary(dir, runs, suite);
   }
   return { record, finish };
 }
 
-function writeSummary(dir, runs) {
+function writeSummary(dir, runs, suite) {
   const lines = [
-    "# Local Console Bug Bash",
+    `# Local ${suite} Bug Bash`,
     "",
     "These are agent observations. Confirm findings before filing.",
     "",
   ];
   for (const run of runs) {
-    const label = `${run.area}/${run.scenario}`;
+    const label = jobLabel(run);
     lines.push(`## ${label} — ${run.status}`, "");
     if (!run.ended) {
       lines.push("No complete report. Check the runner output.", "");
@@ -144,7 +140,7 @@ function writeSummary(dir, runs) {
         "",
         ...(f.evidence ? [`[Screenshot](${f.evidence})`, ""] : []),
         ...(f.duplicates ?? []).flatMap((duplicate) => [
-          `Also reported by ${run.area}/${duplicate.scenario}` +
+          `Also reported by ${jobLabel({ area: run.area, scenario: duplicate.scenario })}` +
             (duplicate.evidence
               ? ` ([Screenshot](${duplicate.evidence}))`
               : ""),

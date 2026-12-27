@@ -192,6 +192,9 @@ importers:
       '@e2e-dev/acp':
         specifier: 0.1.5
         version: 0.1.5(patch_hash=745cd2579498e9134c0b10ed84b090e176cfacd56c68dda589b95c4b6566d89e)(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))
+      '@e2e-dev/mobile':
+        specifier: 0.13.1
+        version: 0.13.1(@e2e-dev/core@0.26.1(ai@7.0.188(zod@4.6.7)))(ai@7.0.188(zod@4.6.7))(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))
       '@e2e-dev/web':
         specifier: 0.17.2
         version: 0.17.2(@e2e-dev/core@0.26.1(ai@7.0.188(zod@4.6.7)))(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))
@@ -1571,6 +1574,19 @@ packages:
       ai: ^7.0.0
     peerDependenciesMeta:
       ai:
+        optional: true
+
+  '@e2e-dev/mobile@0.13.1':
+    resolution: {integrity: sha512-T6nsSm+sTFjjN2GL6wojeGGnQ2Tewzj8Cju4peOjBuEt55VswlLKhLAX+mMvfJ0pWzvivs/VA1q+tChEWMGaIg==}
+    engines: {node: ^22.22.3 || >=24.8.0}
+    peerDependencies:
+      '@e2e-dev/core': '>=0.26.0 <1'
+      ai: ^7.0.0
+      e2e: '>=0.26.0 <1'
+    peerDependenciesMeta:
+      ai:
+        optional: true
+      e2e:
         optional: true
 
   '@e2e-dev/web@0.17.2':
@@ -3181,6 +3197,16 @@ packages:
     resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
     engines: {node: '>=0.4.0'}
     hasBin: true
+
+  agent-device@0.21.45:
+    resolution: {integrity: sha512-23JuSUoJpqiP3935W38CsxmUqEGpiYp9/HxQK019GXlbAqqHH7youuPO8z0xcMLdw6YHQct36S1q/3T15YYZyA==}
+    engines: {node: '>=22.12'}
+    hasBin: true
+    peerDependencies:
+      ai: ^6.0.0 || ^7.0.0
+    peerDependenciesMeta:
+      ai:
+        optional: true
 
   agentkeepalive@4.6.0:
     resolution: {integrity: sha512-kja8j7PjmncONqaTsB8fQ+wE2mSU2DJ9D4XKoJ5PFWIdRMa6SLSN1ff4mOr4jCbfRSsxR4keIiySJU0N9T5hIQ==}
@@ -4830,6 +4856,16 @@ snapshots:
     optionalDependencies:
       ai: 7.0.188(zod@4.6.7)
 
+  '@e2e-dev/mobile@0.13.1(@e2e-dev/core@0.26.1(ai@7.0.188(zod@4.6.7)))(ai@7.0.188(zod@4.6.7))(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))':
+    dependencies:
+      '@e2e-dev/core': 0.26.1(ai@7.0.188(zod@4.6.7))
+      '@napi-rs/image': 1.16.0
+      agent-device: 0.21.45(ai@7.0.188(zod@4.6.7))
+      zod: 4.6.7
+    optionalDependencies:
+      ai: 7.0.188(zod@4.6.7)
+      e2e: 0.26.1(ai@7.0.188(zod@4.6.7))
+
   '@e2e-dev/web@0.17.2(@e2e-dev/core@0.26.1(ai@7.0.188(zod@4.6.7)))(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))':
     dependencies:
       '@e2e-dev/core': 0.26.1(ai@7.0.188(zod@4.6.7))
@@ -6063,6 +6099,10 @@ snapshots:
       acorn: 8.19.0
 
   acorn@8.19.0: {}
+
+  agent-device@0.21.45(ai@7.0.188(zod@4.6.7)):
+    optionalDependencies:
+      ai: 7.0.188(zod@4.6.7)
 
   agentkeepalive@4.6.0:
     dependencies:

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { codex } from "@e2e-dev/acp";
 import { resolve } from "node:path";
-import { explore } from "e2e/runner";
+import { runGoal } from "./goal.ts";
 import { openBrowser } from "./browser.ts";
 import { config, root } from "./config.ts";
 import scenarios from "./scenarios.json" with { type: "json" };
@@ -21,46 +20,16 @@ const url =
   area === "accounts"
     ? qa.accounts + "/billing"
     : qa.console + "/acme/" + (area === "console" ? "" : area);
-const result = await explore({
-  cwd: root,
+await runGoal({
+  root,
+  area: label,
+  model,
+  reasoningEffort,
   session: "alice",
   goal:
     goals[scenario][area] +
     " Focus on two short checks. For history checks, use Back and reopen links through the UI. The agent has no browser Forward action. Report only observed reproducible UX problems. Finish once you have tested the goal.",
-  maxSteps: 5,
-  timeoutMs: 300000,
-  onEvent(event) {
-    if (event.type !== "explore") return;
-    if (event.progress.phase === "step-started")
-      console.log(label, event.progress.step.index, event.progress.step.title);
-    if (event.progress.phase === "finding") process.send?.(event.progress);
-  },
-  config: {
-    ...config(endpoint, url, resolve(cwd, area, scenario)),
-    agents: {
-      default: {
-        executor: codex({
-          model,
-          reasoningEffort,
-          system:
-            "Write findings and summaries in English. Use only this local QA console and its linked local Accounts application. The user is signed in. Do not sign out, follow external links, enter credentials, send mail, make purchases or start workers. External services and compute are intentionally offline.",
-          env: {
-            CODEX_API_KEY: "",
-            OPENAI_API_KEY: "",
-            DEFAULT_AUTH_REQUEST: "",
-          },
-        }),
-      },
-    },
-  },
+  config: config(endpoint, url, resolve(cwd, area, scenario)),
+  system:
+    "Use only this local QA console and its linked local Accounts application. The user is signed in. Do not sign out, follow external links, enter credentials, send mail, make purchases or start workers. External services and compute are intentionally offline.",
 });
-console.log(
-  label,
-  result.status,
-  result.explore.ended,
-  result.explore.steps.length,
-  "steps",
-  result.explore.findings.length,
-  "findings",
-);
-process.exitCode = result.exitCode;

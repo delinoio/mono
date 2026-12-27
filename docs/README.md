@@ -13,7 +13,7 @@
 - [Authentication](repository-auth-contract.md)
 - [Billing currency, precision and shared billing accounts](repository-billing-contract.md)
 - [End-to-end testing](repository-e2e-contract.md)
-- [Local Console Bug Bash](repository-qa-contract.md)
+- [Local Console and mobile Bug Bash](repository-qa-contract.md)
 - [Localization](repository-localization-contract.md)
 
 ## Templates

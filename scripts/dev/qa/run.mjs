@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -15,6 +16,7 @@ import { resolve } from "node:path";
 import scenarios from "../../../apps/console/e2e/scenarios.json" with { type: "json" };
 import { isWorkspaceCli } from "../../ci/workspace-node.mjs";
 import { configure, products, root } from "./stack.mjs";
+import { installMobile } from "./mobile.mjs";
 import { createReport } from "./report.mjs";
 
 const base = resolve(
@@ -205,6 +207,10 @@ function provision() {
 export function parseBashArgs(args) {
   const {
     values: {
+      app = "console",
+      platform,
+      device,
+      smoke,
       product,
       model,
       concurrency,
@@ -213,19 +219,43 @@ export function parseBashArgs(args) {
   } = parseArgs({
     args,
     options: {
+      app: { type: "string" },
       product: { type: "string" },
+      platform: { type: "string" },
+      device: { type: "string" },
+      smoke: { type: "boolean" },
       model: { type: "string", default: "gpt-6-luna" },
-      concurrency: { type: "string", default: "7" },
+      concurrency: { type: "string" },
       "reasoning-effort": { type: "string", default: "high" },
     },
   });
   if (!model.trim()) throw new Error("--model cannot be empty");
   if (!reasoningEffort.trim())
     throw new Error("--reasoning-effort cannot be empty");
-  if (
-    !/^[1-9]\d*$/.test(concurrency) ||
-    !Number.isSafeInteger(Number(concurrency))
-  )
+  if (app !== "console") {
+    if (!["lino", "delidev"].includes(app))
+      throw new Error("Choose --app console, lino or delidev");
+    if (product !== undefined || concurrency !== undefined)
+      throw new Error("--product and --concurrency are only for Console");
+    if (!["ios", "android"].includes(platform))
+      throw new Error("Choose --platform ios or android");
+    return {
+      app,
+      platform,
+      device,
+      smoke,
+      areas: [`${app}-${platform}`],
+      model,
+      reasoningEffort,
+      concurrency: 1,
+    };
+  }
+  if (platform !== undefined || device !== undefined || smoke)
+    throw new Error(
+      "--platform, --device and --smoke require --app lino or delidev",
+    );
+  const workers = concurrency ?? "7";
+  if (!/^[1-9]\d*$/.test(workers) || !Number.isSafeInteger(Number(workers)))
     throw new Error("--concurrency must be a positive integer");
   const all = ["console", "accounts", ...products];
   if (product !== undefined && !all.includes(product))
@@ -234,7 +264,7 @@ export function parseBashArgs(args) {
     areas: product ? [product] : all,
     model,
     reasoningEffort,
-    concurrency: Number(concurrency),
+    concurrency: Number(workers),
   };
 }
 export function planScenarios(areas) {
@@ -256,10 +286,18 @@ export async function runScenarios(jobs, concurrency, signal, run) {
   );
 }
 async function bash() {
-  const { areas, model, reasoningEffort, concurrency } = parseBashArgs(
-    process.argv.slice(3),
-  );
-  const jobs = planScenarios(areas);
+  const target = parseBashArgs(process.argv.slice(3));
+  const {
+    app = "console",
+    areas,
+    platform,
+    smoke,
+    model,
+    reasoningEffort,
+    concurrency,
+  } = target;
+  const mobile = app !== "console";
+  const jobs = mobile ? [{ area: areas[0] }] : planScenarios(areas);
   const env = {
     ...process.env,
     E2E_TELEMETRY_DISABLED: "1",
@@ -267,47 +305,71 @@ async function bash() {
     OPENAI_API_KEY: "",
     DEFAULT_AUTH_REQUEST: "",
   };
-  const login = spawnSync("codex", ["login", "status"], {
-    env,
-    encoding: "utf8",
-  });
-  if (login.status !== 0 || !(login.stdout + login.stderr).includes("ChatGPT"))
-    throw new Error("Sign in with ChatGPT using codex login first.");
+  if (!smoke) {
+    const login = spawnSync("codex", ["login", "status"], {
+      env,
+      encoding: "utf8",
+    });
+    if (
+      login.status !== 0 ||
+      !(login.stdout + login.stderr).includes("ChatGPT")
+    )
+      throw new Error("Sign in with ChatGPT using codex login first.");
+  }
+  const reports = resolve(base, "reports");
+  mkdirSync(reports, { recursive: true, mode: 0o700 });
+  const output = mkdtempSync(
+    resolve(reports, new Date().toISOString().replaceAll(":", "-") + "-"),
+  );
+  console.log(
+    "Starting",
+    areas.join(", "),
+    { model, reasoningEffort, concurrency, scenarios: jobs.length },
+    output,
+  );
+  const report = createReport(output, jobs, mobile ? "Mobile" : "Console");
+  function run(job, entry, args) {
+    return new Promise((done) => {
+      const child = fork(entry, args, {
+        cwd: appDir,
+        env,
+        signal: stop.signal,
+      });
+      child.on("message", (progress) => {
+        if (progress.phase === "finding") report.record(job, progress.finding);
+      });
+      child.on("error", (error) => console.error(job, error.message));
+      child.once("close", (code) => done(code ?? 2));
+    });
+  }
+  if (mobile) {
+    const device = installMobile(base, target);
+    const code = await run(jobs[0], "e2e/mobile/run.ts", [
+      app,
+      platform,
+      device,
+      output,
+      smoke ? "smoke" : "explore",
+      model,
+      reasoningEffort,
+    ]);
+    process.exitCode = smoke ? code : report.finish();
+    if (stop.signal.aborted) process.exitCode = 130;
+    return;
+  }
   const owned = !existsSync(state);
   if (owned) await up();
   else await ready();
-  const output = resolve(
-    base,
-    "reports",
-    new Date().toISOString().replaceAll(":", "-"),
-  );
   try {
-    mkdirSync(output, { recursive: true, mode: 0o700 });
-    console.log(
-      "Starting",
-      areas.join(", "),
-      { model, reasoningEffort, concurrency, scenarios: jobs.length },
-      output,
-    );
-    const report = createReport(output, jobs);
-    await runScenarios(
-      jobs,
-      concurrency,
-      stop.signal,
-      (job) =>
-        new Promise((done) => {
-          const child = fork(
-            "e2e/explore.ts",
-            [dir, job.area, job.scenario, output, model, reasoningEffort],
-            { cwd: appDir, env, signal: stop.signal },
-          );
-          child.on("message", (progress) => {
-            if (progress.phase === "finding")
-              report.record(job, progress.finding);
-          });
-          child.on("error", (error) => console.error(job, error.message));
-          child.once("close", done);
-        }),
+    await runScenarios(jobs, concurrency, stop.signal, (job) =>
+      run(job, "e2e/explore.ts", [
+        dir,
+        job.area,
+        job.scenario,
+        output,
+        model,
+        reasoningEffort,
+      ]),
     );
     process.exitCode = report.finish();
     if (stop.signal.aborted) process.exitCode = 130;
@@ -316,9 +378,9 @@ async function bash() {
   }
 }
 if (isWorkspaceCli(import.meta)) {
-  if (process.env.CI) throw new Error("Console QA is local only.");
+  if (process.env.CI) throw new Error("QA is local only.");
   for (const signal of ["SIGINT", "SIGTERM"]) {
-    process.once(signal, () => stop.abort(new Error("Console QA interrupted")));
+    process.once(signal, () => stop.abort(new Error("Local QA interrupted")));
   }
   switch (process.argv[2]) {
     case "bash":

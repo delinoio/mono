@@ -1,8 +1,10 @@
-# Local Console Bug Bash
+# Local Console and mobile Bug Bash
 
-This contract owns `scripts/dev/qa/`, `scripts/dev/qa.test.mjs` and `apps/console/e2e/`. Run these commands from a trusted checkout on a local Linux or macOS development machine with Docker Compose, Go, OpenSSL, curl and the [workspace tools](repository-workflow-contract.md#installation). Use Docker with Linux containers matching the host architecture.
+This contract owns `scripts/dev/qa/`, `scripts/dev/qa.test.mjs`, `scripts/dev/qa-mobile.test.mjs` and `apps/console/e2e/`. Use a trusted local checkout and the [workspace tools](repository-workflow-contract.md#installation). The default target is Console (`--app console`). For [mobile](#mobile), select one app and platform per run.
 
-## Run
+## Run Console
+
+Use Linux or macOS with Docker Compose, Go, OpenSSL and curl. Use Docker with Linux containers matching the host architecture.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -22,7 +24,7 @@ Bug Bash defaults to `gpt-6-luna` with `high` reasoning effort, independent of l
 - `pnpm qa:reset` discards the active stack and its data, rebuilds and seeds again. Use this after source changes or to repeat the initial state.
 - `pnpm qa:down` removes this checkout's active Compose project, volumes, credentials and browser profiles. Reports survive teardown. Use it after a forced stop.
 
-## Environment and fixtures
+## Console environment and fixtures
 
 The launcher generates a private Compose file with pinned images and a unique project name. It cross-compiles Linux binaries for the six APIs and builds the two web apps from their Rsbuild configs using explicit public settings. Caddy serves the apps and proxies Logto and the APIs through one dynamic IPv4 loopback port. The isolated browser resolves QA hosts and trusts the generated certificate by its public key for this run. It redirects suite navigation to local origins, blocks other requests and disables service workers. The host's DNS and certificate store stay unchanged.
 
@@ -32,16 +34,40 @@ The seed creates a Linux dev session profile named `qa-linux-dev` in SandRun wit
 
 The stack tests the control plane. GitHub, email, payment, object storage and model providers are offline. The APIs use fixture settings where required. There are no attached runtimes, VM workers, workflow workers or external execution jobs. Treat results that require those dependencies as unverified.
 
+## Mobile
+
+Mobile exploration uses the same model and reasoning effort defaults and overrides as Console. A smoke-only run does not start Codex. `--product` and `--concurrency` apply only to Console.
+
+Run `pnpm install --frozen-lockfile`. Install Rust and the native tools for the selected platform. Boot a dedicated test device with no personal accounts, data or notifications. Device observations, including screen content, go to Codex. As for Console, use `codex login` with ChatGPT. The same usage charges, API key restrictions and CI guard apply. Mobile runs do not start or reuse the Console stack and do not need Docker or Chromium.
+
+- iOS: Use an Apple silicon Mac with Xcode, an iOS Simulator runtime and the `aarch64-apple-ios-sim` Rust target.
+- Android: Use a host-native ARM64 or x86-64 emulator, the corresponding `aarch64-linux-android` or `x86_64-linux-android` Rust target, a JDK, the Android SDK and NDK. Set `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME`. Put `adb` on `PATH`.
+
+```sh
+pnpm qa:bash --app delidev --platform ios
+pnpm qa:bash --app delidev --platform android
+pnpm qa:bash --app lino --platform ios
+pnpm qa:bash --app lino --platform android
+```
+
+If more than one device is running on the platform, add `--device <simulator-udid>` or `--device <emulator-serial>`. The launcher accepts only booted iOS simulators and online Android emulators, not physical devices. `--product` selects a Console area only. Add `--smoke` to build, install and verify the signed-in screen without a Codex login or exploration. Check `reports/<timestamp>-<suffix>/smoke/summary.md` for the result.
+
+The launcher builds the current frontend and a staged copy of the tracked Tauri project under `mobile/` in the QA output directory. It verifies the QA identifier before installation. The QA app stays installed as `io.delino.delidev.qa` or `io.delino.lino.qa`. On iOS, the embedded Lino share extension uses `io.delino.lino.qa.share`. Remove the QA app from the test device when finished. `qa:down` and `qa:reset` affect Console only.
+
+Only the QA frontend replaces Tauri commands with in-memory replies. Each launch resets local storage and starts in English with a synthetic session. Lino on iOS starts with an empty share inbox. Unsupported commands fail without calling a live service. The smoke check must pass before exploration. DeliDev checks session navigation, drafts, Inbox and Runs. Lino checks Chat and Memories. Check touch targets, keyboard overlap and clipping. Do not use these results to verify native RPCs, sign-in, backend behavior or persistence.
+
 ## Results
 
-Each area has two scenarios: `journey` checks a primary task and `navigation` checks a different path without saving changes. A full run starts 14 explorations and can use more Codex quota than a single pass. The runner queues all selected areas for `journey` first. Each free worker takes the next scenario without waiting for other workers to finish. With `--product`, both scenarios for that area can run at once.
+Each Console area has two scenarios: `journey` checks a primary task and `navigation` checks a different path without saving changes. A full run starts 14 explorations and can use more Codex quota than a single pass. The runner queues all selected areas for `journey` first. Each free worker takes the next scenario without waiting for other workers to finish. With `--product`, both scenarios for that area can run at once.
 
 Each scenario has its own browser profile, Codex agent, five exploration steps and a five-minute budget. The shared sign-in setup supplies the generated password through an `e2e` secret and restores Alice's session before exploration. All scenarios share the seeded tenant. Changes that one scenario saves can appear in another.
 
-Output lives under `apps/console/.e2e/qa/`, or `.t3-tmp/qa/` in a T3 worktree. Keep `active/` private. Each `reports/<timestamp>/` contains:
+Mobile uses one worker and one area named `<app>-<platform>`, with up to five steps and ten minutes. To check keyboard overlap, enable the software keyboard on the test device before the run. If it does not appear, the agent should note that keyboard behavior is unverified and continue with the other checks.
+
+Output lives under `apps/console/.e2e/qa/`, or `.t3-tmp/qa/` in a T3 worktree. Keep `active/` private. Each exploration run has a unique `reports/<timestamp>-<suffix>/` directory with:
 
 - `findings.jsonl`: the runner prints each new finding and appends it to this file as it arrives. Use `tail -f` to watch the file during exploration.
-- `<area>/<scenario>/report.json`: the original scenario report with steps and available evidence.
+- `<area>/<scenario>/report.json` for Console or `<app>-<platform>/report.json` for mobile: the original report with steps and available evidence.
 - `summary.md` and `summary.json`: final results in queue order. The runner retains live findings even if a scenario fails to write its report. It also adds findings that appear only in the completed reports.
 
 Both live and final results group findings by area, kind, path, title and observed result. The comparison ignores case and repeated or surrounding whitespace in the title and observed result. The live stream shows the first arrival. The final summary lists each group under the first matching scenario in queue order, with the highest severity and links to available screenshots. Grouping does not change scenario status. Check the actual steps, reproduce observations and compare them with the product contract before filing. Reports are local and may include test data.
