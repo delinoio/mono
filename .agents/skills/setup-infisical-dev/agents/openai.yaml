@@ -1,5 +1,5 @@
 interface:
-  display_name: "Set Up Infisical Development Variables"
+  display_name: "Set Up Infisical Variables"
 
 policy:
   allow_implicit_invocation: false
