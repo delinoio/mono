@@ -357,3 +357,51 @@ describe.each(FORMS)("$name form dialog openings", (form) => {
     }
   });
 });
+
+test("a new enrollment token opening starts with the 1-hour lifetime", async () => {
+  const held = holdingTransport(["CreateEnrollmentToken"]);
+  renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, {
+    transport: held.transport,
+  });
+
+  async function open() {
+    const [opener] = await screen.findAllByRole("button", {
+      name: "Create token",
+    });
+    await act(async () => {
+      fireEvent.click(opener!);
+    });
+    await settle(60);
+    return screen.findByRole("dialog", { name: "Create an enrollment token" });
+  }
+  const lifetimeOf = (dialog: HTMLElement) =>
+    within(dialog).getByRole("combobox", { name: "Expires after" });
+
+  const first = await open();
+  expect(lifetimeOf(first).textContent).toContain("1 hour");
+  await act(async () => {
+    fireEvent.click(lifetimeOf(first));
+  });
+  await act(async () => {
+    fireEvent.click(await screen.findByRole("option", { name: "24 hours" }));
+  });
+  expect(lifetimeOf(first).textContent).toContain("24 hours");
+  await act(async () => {
+    fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+  });
+  await settle(60);
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  const second = await open();
+  expect(lifetimeOf(second).textContent).toContain("1 hour");
+  // The request carries the shown lifetime.
+  await act(async () => {
+    fireEvent.click(
+      within(second).getByRole("button", { name: "Create token" }),
+    );
+  });
+  await waitFor(() => expect(held.calls.CreateEnrollmentToken).toHaveLength(1));
+  expect(held.calls.CreateEnrollmentToken![0]!.input).toMatchObject({
+    ttl: { seconds: 3600n },
+  });
+});
