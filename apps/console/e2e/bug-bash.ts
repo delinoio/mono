@@ -217,6 +217,34 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
     });
   }
 
+  test("Wait for seeded products to activate", async ({ app, screen }) => {
+    const seeded = screen.getByRole("article").filter({
+      hasText: /SandRun|SandCrew|Gateway Cloud/,
+    });
+    await expect
+      .poll(
+        async () => {
+          await app.open(team);
+          await expect(seeded).toHaveCount(3);
+          return seeded.getByText("Active", { exact: true }).count();
+        },
+        { timeout: 90000, intervals: [2000, 5000] },
+      )
+      .toBe(3);
+  });
+
+  for (const product of ["gateway", "sandflow"]) {
+    test("Return to the catalog from " + product, async ({ app, browser }) => {
+      await app.open(team);
+      const link = browser.locator(`h3 a[href="/acme/${product}"]`);
+      await checkRpc(browser, product, methods[product], () => link.tap());
+      await expect(browser).toHaveURL(team + product);
+      await browser.back();
+      await expect(browser).toHaveURL(team);
+      await expect(link).toBeVisible();
+    });
+  }
+
   test("Open Accounts billing", async ({ app, browser, screen }) => {
     await app.open(team + "settings/billing");
     await checkRpc(browser, "accounts", "ListBillingAccounts", () =>
