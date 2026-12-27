@@ -50,15 +50,25 @@ func (p *Program) Find() (Executable, bool) {
 	if p.Override != "" {
 		return inspect(p.Override)
 	}
-	// LookPath applies PATHEXT on Windows. An error includes ErrDot, a match in
-	// the current directory, which must not select a program.
-	if path, err := exec.LookPath(p.Name); err == nil {
-		if found, ok := inspect(path); ok {
-			return found, true
-		}
+	if found, ok := search(filepath.SplitList(os.Getenv("PATH")), p.Name); ok {
+		return found, true
 	}
-	for _, directory := range installDirectories() {
-		if path, err := exec.LookPath(filepath.Join(directory, p.Name)); err == nil {
+	return search(installDirectories(), p.Name)
+}
+
+// search returns the first usable program with this name in the directories. It
+// asks for one directory at a time: LookPath with a bare name stops at its first
+// match, so a match in the current directory would hide all later ones.
+func search(directories []string, name string) (Executable, bool) {
+	for _, directory := range directories {
+		// A relative or empty entry refers to the current directory, which must
+		// not select a program.
+		if !filepath.IsAbs(directory) {
+			continue
+		}
+		// With a directory in the name, LookPath still checks that the file is
+		// executable and applies PATHEXT on Windows.
+		if path, err := exec.LookPath(filepath.Join(directory, name)); err == nil {
 			if found, ok := inspect(path); ok {
 				return found, true
 			}

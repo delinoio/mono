@@ -20,6 +20,24 @@ func requestRow(r *sandrunv1.Request) []string {
 
 var requestHeaders = []string{"id", "kind", "state", "priority", "profile", "queued"}
 
+// mergeRequests merges the pages of ListRequests by request_id, as the API
+// contract requires: a request that ends between two page reads can be
+// listed a second time. The later copy is the current one and its position
+// follows the server order, so it replaces the earlier copy.
+func mergeRequests(items []*sandrunv1.Request) []*sandrunv1.Request {
+	last := make(map[string]int, len(items))
+	for i, r := range items {
+		last[r.GetRequestId()] = i
+	}
+	merged := make([]*sandrunv1.Request, 0, len(last))
+	for i, r := range items {
+		if last[r.GetRequestId()] == i {
+			merged = append(merged, r)
+		}
+	}
+	return merged
+}
+
 func (a *app) requestList(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	kind := fs.String("kind", "", "only this workload kind")
@@ -54,6 +72,7 @@ func (a *app) requestList(ctx context.Context, name string, args []string) error
 	if err != nil {
 		return err
 	}
+	items = mergeRequests(items)
 	rows := make([][]string, 0, len(items))
 	for _, r := range items {
 		rows = append(rows, requestRow(r))

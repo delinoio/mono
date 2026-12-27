@@ -507,14 +507,22 @@ func Fit(path string) error {
 	if err != nil {
 		return err
 	}
-	if t.hdr.LastUsableLBA == t.sectors-1-t.entrySectors()-1 {
+	last := t.sectors - 1
+	lastUsable := last - t.entrySectors() - 1
+	// A grown disk still describes its old end: its primary header names an
+	// older sector as the backup header and ends the usable range before it,
+	// and the new last sector holds no table. Any one of these facts at the
+	// current end shows that the disk already has the requested size. No
+	// single primary header field decides it, because a header that is wrong
+	// in that field would then take the grow path and be overwritten.
+	if t.hdr.BackupLBA == last || t.hdr.LastUsableLBA == lastUsable || t.confirmBackupHeader(f, last) {
 		// The disk already has the requested size, so nothing is written.
 		// Read checked only the primary table; verify (read-only) checks
 		// that the backup header and entry array are intact too, so a
 		// damaged backup table fails here and not later in the guest.
 		// The same disk must also keep every used entry inside the usable
 		// range, which neither Read nor verify checks.
-		if err := t.validatePartitionRanges(t.hdr.LastUsableLBA); err != nil {
+		if err := t.validatePartitionRanges(lastUsable); err != nil {
 			return err
 		}
 		return t.verify(f)

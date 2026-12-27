@@ -367,6 +367,47 @@ func TestFitRejectsInconsistentBackupHeader(t *testing.T) {
 	}
 }
 
+// TestFitRejectsInconsistentPrimaryHeader checks that Fit on a disk that
+// already has the requested size returns a gpt error, and leaves the disk
+// unchanged, when the primary header has a valid checksum but a field that
+// also tells Fit the size of the disk is wrong, so that such a header does
+// not send the disk down the grow path, which would rewrite it.
+func TestFitRejectsInconsistentPrimaryHeader(t *testing.T) {
+	const sectors = 1 << 14
+	const lastUsableErr = "primary header declares sector %d as the last usable sector, not sector 16350 before the backup entry array"
+	cases := []struct {
+		name    string
+		edit    func(*header)
+		wantErr string
+	}{
+		{"last usable sector before the array", func(h *header) { h.LastUsableLBA-- }, fmt.Sprintf(lastUsableErr, 16349)},
+		{"usable range overlaps the backup array", func(h *header) { h.LastUsableLBA = sectors - 33 }, fmt.Sprintf(lastUsableErr, sectors-33)},
+		{"usable range reaches the backup header", func(h *header) { h.LastUsableLBA = sectors - 1 }, fmt.Sprintf(lastUsableErr, sectors-1)},
+		{"backup header at another sector", func(h *header) { h.BackupLBA-- }, "primary header names sector 16382 as the location of the other header, not sector 16383"},
+		// Only the intact backup header at the last sector shows the size.
+		{"backup header and last usable sector", func(h *header) { h.BackupLBA--; h.LastUsableLBA-- }, "primary header names sector 16382 as the location of the other header, not sector 16383"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := newDisk(t, sectors)
+			rewriteHeaderAt(t, path, 1, c.edit)
+			f, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			before := diskDigest(t, f)
+			err = Fit(path)
+			if err == nil || !strings.HasPrefix(err.Error(), "gpt:") || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("Fit = %v, want a gpt error containing %q", err, c.wantErr)
+			}
+			if diskDigest(t, f) != before {
+				t.Fatal("Fit changed a disk of the current size")
+			}
+		})
+	}
+}
+
 // TestVerifyRejectsMismatchedEntryLayout checks that verify names the field
 // when the primary or the backup header declares another entry count or entry
 // size than the table, including a layout whose array has the same size in

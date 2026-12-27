@@ -67,10 +67,27 @@ export function Workflows({
   const [selected, select] = useState<Workflow>();
   const [creating, setCreating] = useState(false);
   const [view, setView] = useState(View.Runs);
+  // A new workflow whose row the library has not shown yet.
+  const [unrevealed, setUnrevealed] = useState<string>();
   function open(workflow?: Workflow) {
+    setUnrevealed(undefined);
     select(workflow);
     setCreating(!workflow);
     setView(workflow ? View.Runs : View.Edit);
+  }
+  function created(workflow: Workflow) {
+    open(workflow);
+    setUnrevealed(workflow.workflowId);
+  }
+  // The library keeps its scroll position when a workflow is added to it.
+  function revealRow(row: HTMLButtonElement | null) {
+    if (!row) return;
+    // A small screen stacks the library above the open workflow. Scroll only the
+    // library there, so that the page does not leave the workflow. The library
+    // lists the newest workflow first.
+    if (compact && row.parentElement) row.parentElement.scrollTop = 0;
+    else row.scrollIntoView({ block: "nearest" });
+    setUnrevealed(undefined);
   }
   // A save can finish after the owner opened another view. Stay in that view.
   function stored(workflow: Workflow) {
@@ -123,25 +140,34 @@ export function Workflows({
                   </button>
                 )}
                 <div className="choices">
-                  {items.map((w) => (
-                    <button
-                      key={w.workflowId}
-                      type="button"
-                      aria-current={active?.workflowId === w.workflowId}
-                      onClick={() => open(w)}
-                    >
-                      <strong>{w.name}</strong>
-                      <small>
-                        {w.mode === Mode.TYPESCRIPT ? "TypeScript" : t("goal")}{" "}
-                        ·{" "}
-                        {w.intervalSeconds
-                          ? t("schedule")
-                          : w.eventName
-                            ? t("event")
-                            : t("manual")}
-                      </small>
-                    </button>
-                  ))}
+                  {items.map((w) => {
+                    // A workflow can have a schedule and an event trigger.
+                    const triggers = [
+                      w.intervalSeconds ? t("schedule") : "",
+                      w.eventName ? t("event") : "",
+                    ].filter(Boolean);
+                    return (
+                      <button
+                        key={w.workflowId}
+                        ref={
+                          unrevealed === w.workflowId ? revealRow : undefined
+                        }
+                        type="button"
+                        aria-current={active?.workflowId === w.workflowId}
+                        onClick={() => open(w)}
+                      >
+                        <strong>{w.name}</strong>
+                        <small>
+                          {[
+                            w.mode === Mode.TYPESCRIPT
+                              ? "TypeScript"
+                              : t("goal"),
+                            ...(triggers.length ? triggers : [t("manual")]),
+                          ].join(" · ")}
+                        </small>
+                      </button>
+                    );
+                  })}
                   <More list={list} />
                 </div>
               </div>
@@ -200,7 +226,7 @@ export function Workflows({
             <>
               <h1>{t("newWorkflow")}</h1>
               <Editor
-                saved={open}
+                saved={created}
                 // Keep this editor and its messages if a later read finds the
                 // workflow that it sent.
                 sending={() => setCreating(true)}
@@ -289,6 +315,9 @@ function Editor({
       ? t("nameRequired")
       : undefined;
   const nameErrorId = useId();
+  const profileRequiredId = useId();
+  // Save stays disabled without a profile, so the form says why.
+  const profileMissing = !draft.runnerProfileId;
   const nameField = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const saveError = useRef<HTMLDivElement>(null);
@@ -517,13 +546,19 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
           {uncertain && <p role="alert">{t("saveUncertain")}</p>}
         </div>
       )}
-      <div>
-        <Button
-          type="submit"
-          disabled={save.isPending || !draft.runnerProfileId}
-        >
-          {t("save")}
-        </Button>
+      <div className="stack compact">
+        {profileMissing && (
+          <small id={profileRequiredId}>{t("profileRequired")}</small>
+        )}
+        <div>
+          <Button
+            type="submit"
+            disabled={save.isPending || profileMissing}
+            aria-describedby={profileMissing ? profileRequiredId : undefined}
+          >
+            {t("save")}
+          </Button>
+        </div>
       </div>
       <AlertDialog
         open={confirmCopy}

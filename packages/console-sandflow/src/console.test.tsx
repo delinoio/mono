@@ -39,6 +39,7 @@ import { MemoryPanel } from "./Memory.tsx";
 import { Timeline } from "./Runs.tsx";
 import { I18nProvider } from "./i18n.ts";
 import messages from "../i18n/messages/en.json";
+import registry from "../i18n/locales.json";
 
 const originalMatchMedia = window.matchMedia;
 const originalConfirm = window.confirm;
@@ -671,6 +672,143 @@ test("saves twice in a row and keeps the view that the owner chose during a save
   await waitFor(() => expect(pressed(messages.runs)).toBe("true"));
 });
 
+test("tells an event delivery apart from a manual start when the event has the manual label", async () => {
+  mount(<Workflows />, {
+    listWorkflows: () => ({
+      workflows: [
+        { workflowId: "one", name: "Check", eventName: messages.manual },
+      ],
+    }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByText(messages.noRuns);
+  const select = screen.getByLabelText(messages.triggers) as HTMLSelectElement;
+  expect([...select.options].map((option) => option.textContent)).toEqual([
+    messages.manual,
+    messages.eventOption.replace("{name}", messages.manual),
+  ]);
+});
+
+test("says that a runner profile is required until the draft has one", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+  });
+  await screen.findByText("Linux dev");
+  enter(messages.name, "Release check");
+  enter(messages.goal, "Check the branch");
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  const hint = screen.getByText(messages.profileRequired);
+  expect(save.disabled).toBe(true);
+  expect(save.getAttribute("aria-describedby")).toBe(hint.id);
+
+  enter(messages.profile, "linux");
+  expect(screen.queryByText(messages.profileRequired)).toBeNull();
+  expect(save.disabled).toBe(false);
+  expect(save.getAttribute("aria-describedby")).toBeNull();
+});
+
+test("labels each workflow in the list with every configured trigger", async () => {
+  mount(<Workflows />, {
+    listWorkflows: () => ({
+      workflows: [
+        {
+          workflowId: "both",
+          name: "Both",
+          mode: Mode.GOAL,
+          intervalSeconds: 3600,
+          eventName: "release",
+        },
+        {
+          workflowId: "schedule",
+          name: "Schedule only",
+          mode: Mode.GOAL,
+          intervalSeconds: 3600,
+        },
+        {
+          workflowId: "event",
+          name: "Event only",
+          mode: Mode.TYPESCRIPT,
+          eventName: "release",
+        },
+        { workflowId: "manual", name: "Neither", mode: Mode.GOAL },
+      ],
+    }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByText(messages.noRuns);
+  const label = (name: string) =>
+    screen.getByText(name, { selector: "strong" }).nextElementSibling
+      ?.textContent;
+  const { goal, schedule, event, manual } = messages;
+  expect(label("Both")).toBe(`${goal} · ${schedule} · ${event}`);
+  expect(label("Schedule only")).toBe(`${goal} · ${schedule}`);
+  expect(label("Event only")).toBe(`TypeScript · ${event}`);
+  expect(label("Neither")).toBe(`${goal} · ${manual}`);
+});
+
+test.each(registry.locales.map((locale) => locale.lang))(
+  "keeps the manual and event trigger labels distinct in %s",
+  (lang) => {
+    const catalog = JSON.parse(
+      readFileSync(
+        new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+        "utf8",
+      ),
+    ) as typeof messages;
+    expect(catalog.eventOption).toContain("{name}");
+    expect(catalog.eventOption.replace("{name}", catalog.manual)).not.toBe(
+      catalog.manual,
+    );
+  },
+);
+
+test("labels the manual result field with catalog text alone", async () => {
+  const korean = JSON.parse(
+    readFileSync(new URL("../i18n/messages/ko.json", import.meta.url), "utf8"),
+  ) as typeof messages;
+  const transport = createRouterTransport((router) =>
+    router.service(WorkflowService, {
+      getRun: () => ({
+        run: {
+          runId: "run",
+          status: Status.PAUSED,
+          steps: [
+            {
+              stepId: "agent",
+              name: "Agent",
+              kind: Kind.AGENT,
+              status: Status.PAUSED,
+            },
+          ],
+        },
+      }),
+    }),
+  );
+  const client = new QueryClient();
+  clients.add(client);
+  render(
+    <I18nProvider initial={{ lang: "ko", messages: korean }}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={client}>
+          <Timeline runId="run" organizationId="org" />
+        </QueryClientProvider>
+      </TransportProvider>
+    </I18nProvider>,
+  );
+  const summary = await screen.findByText(korean.resolve, {
+    selector: "summary",
+  });
+  // The first node of the label is its text. The textarea follows it.
+  expect(
+    summary.parentElement?.querySelector("label")?.firstChild?.textContent,
+  ).toBe(korean.resolveResult);
+});
+
 test("reuses a delivery ID when retrying a lost start response", async () => {
   const ids: string[] = [];
   mount(<Workflows />, {
@@ -966,6 +1104,14 @@ test("scopes all SandFlow CSS under .sandflow-root and scrolls code horizontally
   );
   expect(css).toMatch(
     /\.sandflow-root \.code\s*\{[^}]*white-space:\s*pre;[^}]*overflow-x:\s*auto;[^}]*overflow-wrap:\s*normal;/s,
+  );
+
+  // Long names stay inside their own buttons in a height-capped list.
+  expect(css).toMatch(
+    /\.sandflow-root \.choices > \*\s*\{[^}]*flex-shrink:\s*0;/s,
+  );
+  expect(css).toMatch(
+    /\.sandflow-root \.choices button\s*\{[^}]*overflow-wrap:\s*anywhere;/s,
   );
 
   mount(<App config={readConfig({})} />);
@@ -1321,4 +1467,95 @@ test("reports an over-limit or failed memory search without an empty result", as
   await screen.findByText("Notes", { selector: "pre" });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(queries).toEqual(["", "absent", "broken", "한".repeat(170)]);
+});
+
+test("does not start a run with input over 64 KiB of UTF-8", async () => {
+  let starts = 0;
+  mount(<Workflows />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
+    listRuns: () => ({ runs: [] }),
+    startRun: () => {
+      starts += 1;
+      return {};
+    },
+  });
+  await screen.findByText(messages.noRuns);
+  const input = screen.getByLabelText(messages.input);
+  const start = screen.getByRole("button", {
+    name: messages.start,
+  }) as HTMLButtonElement;
+  // The quotes of a JSON string take two of the bytes.
+  const atLimit = `"${"a".repeat(65534)}"`;
+  for (const value of [atLimit, `"${"é".repeat(32767)}"`]) {
+    enter(messages.input, value);
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(start.disabled).toBe(false);
+    expect(screen.queryByText(messages.inputTooLarge)).toBeNull();
+  }
+  for (const value of [`"${"a".repeat(65535)}"`, `"${"é".repeat(32768)}"`]) {
+    enter(messages.input, value);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(start.disabled).toBe(true);
+    screen.getByText(messages.inputTooLarge);
+    fireEvent.submit(start.form as HTMLFormElement);
+  }
+  await act(async () => {});
+  expect(starts).toBe(0);
+});
+
+test.each([
+  ["wide", false],
+  ["compact", true],
+])("shows the row of a new workflow on a %s screen", async (_, compact) => {
+  stubMatchMedia((query) => compact && query === "(max-width: 900px)");
+  const revealed: Element[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    revealed.push(this);
+  };
+  const stored = [savedWorkflow("old", "Old check")];
+  try {
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [...stored] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: ({ workflow }) => {
+        if (!workflow) throw new Error("missing workflow");
+        const saved = create(WorkflowSchema, {
+          ...workflow,
+          workflowId: "new",
+          revision: 1,
+        });
+        stored.unshift(saved);
+        return { workflow: saved };
+      },
+    });
+    await screen.findByRole("heading", { name: "Old check" });
+    const library = screen
+      .getByRole("button", { name: /Old check/ })
+      .closest(".choices") as HTMLElement;
+    fireEvent.click(
+      screen.getAllByRole("button", { name: `+ ${messages.new}` })[0],
+    );
+    await screen.findByText("Linux dev");
+    enter(messages.name, "Release check");
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    library.scrollTop = 200;
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await screen.findByRole("heading", { name: "Release check" });
+
+    const row = within(library).getByRole("button", { name: /Release check/ });
+    expect(row.getAttribute("aria-current")).toBe("true");
+    if (compact) {
+      expect(library.scrollTop).toBe(0);
+      expect(revealed).toEqual([]);
+    } else {
+      expect(revealed).toEqual([row]);
+    }
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
 });

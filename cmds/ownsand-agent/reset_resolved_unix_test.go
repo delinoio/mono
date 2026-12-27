@@ -6,8 +6,10 @@ package main
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -59,4 +61,85 @@ func TestResetReportsResolvedStateDir(t *testing.T) {
 	if _, err := os.Stat(markers[1]); err != nil {
 		t.Fatalf("lexical sentinel changed: %v", err)
 	}
+}
+
+// An absent state directory is named by its cleaned configured path, not by
+// the physical path that it would have, and reset changes nothing.
+func TestResetReportsConfiguredPathForAbsentStateDir(t *testing.T) {
+	sep := string(filepath.Separator)
+	for _, tc := range []struct {
+		name  string
+		dirs  []string
+		links map[string]string
+		// spelled is relative to the base directory and is not cleaned.
+		spelled string
+	}{
+		{
+			name:    "symlink followed by dot-dot",
+			dirs:    []string{"real/sub"},
+			links:   map[string]string{"link": "real/sub"},
+			spelled: "link" + sep + ".." + sep + "state",
+		},
+		{
+			name:    "symlinked parent",
+			dirs:    []string{"real"},
+			links:   map[string]string{"link": "real"},
+			spelled: "link" + sep + "state",
+		},
+		{name: "no symlink", spelled: "state"},
+		{
+			name:    "unresolvable",
+			links:   map[string]string{"dangle": "missing"},
+			spelled: "dangle" + sep + "state",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearAgentEnv(t)
+			t.Setenv("OWNSAND_AGENT_RUNTIME", "process")
+			t.Setenv("NO_COLOR", "1")
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, dir := range tc.dirs {
+				if err := os.MkdirAll(filepath.Join(base, dir), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, target := range tc.links {
+				if err := os.Symlink(target, filepath.Join(base, name)); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			}
+			before := treeEntries(t, base)
+			spelled := base + sep + tc.spelled
+			var out, errb bytes.Buffer
+			if code := run([]string{"reset", "--yes", "--state-dir", spelled}, nil, &out, &errb); code != exitOK {
+				t.Fatalf("reset: %d, stderr %q", code, errb.String())
+			}
+			want := "Local agent data deleted from " + filepath.Clean(spelled) + "\n"
+			if got := out.String(); got != want {
+				t.Fatalf("stdout %q, want %q", got, want)
+			}
+			if after := treeEntries(t, base); !slices.Equal(after, before) {
+				t.Fatalf("reset changed the tree: %q, want %q", after, before)
+			}
+		})
+	}
+}
+
+// treeEntries lists every entry below root without following symlinks.
+func treeEntries(t *testing.T, root string) []string {
+	t.Helper()
+	var entries []string
+	if err := filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		entries = append(entries, path)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return entries
 }

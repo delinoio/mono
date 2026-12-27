@@ -329,7 +329,7 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 		m.mu.Unlock()
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "confirm the sandbox state with pause or resume before taking a snapshot")
 	}
-	state, vm, rec := sb.rec.State, sb.vm, sb.rec
+	state, vm, guest, rec := sb.rec.State, sb.vm, sb.guest, sb.rec
 	if state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING && state != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		m.mu.Unlock()
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox is %s", state)
@@ -393,6 +393,11 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 		info, err = m.snapshotSavedState(ctx, &rec, filepath.Join(dir, contentDir))
 	} else {
 		info, err = m.rt.Snapshot(ctx, vm, filepath.Join(dir, contentDir))
+		// Before the error and publication checks, because a failed or
+		// canceled capture resumes the VM too.
+		if state == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING && snapshotSourceResumed(vm, info) {
+			m.setGuestClockAfterResume(context.WithoutCancel(ctx), sandboxID, guest)
+		}
 	}
 	if err != nil {
 		if info.SourceStateUncertain || info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
@@ -480,6 +485,21 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	m.mu.Unlock()
 	m.logger.Info("snapshot ready", "snapshot_id", snap.rec.SnapshotID, "size_bytes", snap.rec.SizeBytes, "has_memory_state", snap.rec.HasMemoryState)
 	return snap.entry(), nil
+}
+
+// snapshotSourceResumed reports whether the source VM of a runtime capture
+// runs again after Snapshot returned: the runtime did not report it as paused
+// or uncertain, and it did not exit.
+func snapshotSourceResumed(vm vmruntime.VM, info vmruntime.SnapshotInfo) bool {
+	if info.SourceStateUncertain || info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		return false
+	}
+	select {
+	case <-vm.Exited():
+		return false
+	default:
+		return true
+	}
 }
 
 // recordSnapshotSourceOutcome retains the runtime outcome even when storage
