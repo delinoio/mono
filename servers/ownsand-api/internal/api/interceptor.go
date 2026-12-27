@@ -286,17 +286,23 @@ func (a *Authenticator) Authenticate(ctx context.Context, header, client string)
 	}
 	sub, err := a.Logto.Validate(ctx, token)
 	if err != nil {
-		// A caller whose own context ended while the validator waited for
-		// signing keys did not present a bad credential.
-		switch {
-		case errors.Is(err, context.DeadlineExceeded):
-			return auth.Principal{}, connect.NewError(connect.CodeDeadlineExceeded, errors.New("request deadline exceeded"))
-		case errors.Is(err, context.Canceled):
-			return auth.Principal{}, connect.NewError(connect.CodeCanceled, errors.New("request canceled"))
-		}
-		return auth.Principal{}, errUnauthenticated("invalid access token")
+		return auth.Principal{}, tokenError(err, "invalid access token")
 	}
 	return auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER, ID: sub}, nil
+}
+
+// tokenError maps a Logto token validation error to the RPC status. rejected
+// is the unauthenticated message for a token that the validator refused.
+func tokenError(err error, rejected string) error {
+	// A caller whose own context ended while the validator waited for
+	// signing keys did not present a bad credential.
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return connect.NewError(connect.CodeDeadlineExceeded, errors.New("request deadline exceeded"))
+	case errors.Is(err, context.Canceled):
+		return connect.NewError(connect.CodeCanceled, errors.New("request canceled"))
+	}
+	return errUnauthenticated(rejected)
 }
 
 func (a *Authenticator) apiKey(ctx context.Context, token, client string) (auth.Principal, error) {
