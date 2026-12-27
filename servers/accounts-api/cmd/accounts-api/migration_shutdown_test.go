@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // multiError mimics go.uber.org/multierr, which goose uses to append cleanup
@@ -58,6 +61,15 @@ func TestMigrationStoppedByShutdown(t *testing.T) {
 		{"empty multi error", canceledContext(nil), multiError{}, false},
 		{"cause with the last lock-busy error", canceledContext(signalCause), fmt.Errorf("apply migrations: failed to initialize: %w", fmt.Errorf("%w: last error: %w", signalCause, errors.New("failed to acquire lock"))), true},
 		{"lock-busy error without a shutdown leaf", canceledContext(signalCause), fmt.Errorf("apply migrations: %w", errors.New("failed to acquire lock")), false},
+		{"cancellation with the teardown of the canceled transaction", canceledContext(nil), fmt.Errorf("apply migrations: %w", multiError{
+			fmt.Errorf("partial migration error (type:sql,version:6): %w", multiError{context.Canceled, sql.ErrTxDone}),
+			fmt.Errorf("reset migration isolation: %w", driver.ErrBadConn),
+			fmt.Errorf("discard migration lock connection: %w", sql.ErrConnDone),
+			fmt.Errorf("close migration lock session: %w", pgconn.ErrConnClosed),
+		}), true},
+		{"teardown leaves without a cancellation", canceledContext(nil), multiError{sql.ErrTxDone, driver.ErrBadConn}, false},
+		{"teardown leaf of a context that was not canceled", live, multiError{context.Canceled, sql.ErrTxDone}, false},
+		{"teardown leaves and an independent cleanup error", canceledContext(nil), multiError{context.Canceled, sql.ErrTxDone, unlockErr}, false},
 		{"lock-busy error and cleanup error", canceledContext(signalCause), fmt.Errorf("%w: last error: %w", signalCause, multiError{errors.New("failed to acquire lock"), unlockErr}), false},
 	}
 	for _, tc := range tests {

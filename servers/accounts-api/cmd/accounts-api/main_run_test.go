@@ -278,15 +278,25 @@ func TestMainExitDuringStartupMigration(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		sendSignal bool
+		// blockStatement starts the child at version 5 with a table lock held
+		// by another session, so migration 6 waits inside its transaction
+		// instead of waiting for the advisory lock.
+		blockStatement bool
 	}{
 		{name: "shutdown during lock wait", sendSignal: true},
+		{name: "shutdown during a blocked migration statement", sendSignal: true, blockStatement: true},
 		{name: "migration failure"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.sendSignal && runtime.GOOS == "windows" {
 				t.Skip("sending SIGTERM to a subprocess requires POSIX signals")
 			}
-			url := dbtest.NewEmptyURL(t)
+			var url string
+			if tc.blockStatement {
+				url = dbtest.NewURLAtVersion(t, 5)
+			} else {
+				url = dbtest.NewEmptyURL(t)
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			database, err := db.Open(ctx, url)
@@ -299,7 +309,14 @@ func TestMainExitDuringStartupMigration(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer fixture.Release()
-			if tc.sendSignal {
+			if tc.blockStatement {
+				// Migration 6 adds a column to top_ups and needs ACCESS
+				// EXCLUSIVE, so an open ACCESS SHARE lock blocks it. Keep the
+				// lock on this session until the child exits.
+				if _, err = fixture.Exec(ctx, "BEGIN"); err == nil {
+					_, err = fixture.Exec(ctx, "LOCK TABLE top_ups IN ACCESS SHARE MODE")
+				}
+			} else if tc.sendSignal {
 				// Keep the lock on this session until the child exits.
 				const migrationLockID int64 = 0x6163636f756e7473
 				_, err = fixture.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationLockID)
@@ -350,15 +367,27 @@ func TestMainExitDuringStartupMigration(t *testing.T) {
 			if tc.sendSignal {
 				// Goose polls with pg_try_advisory_lock. An idle session's last
 				// query shows that its probe completed while we held the lock.
+				// A blocked statement shows as a session that waits on a lock
+				// with the migration statement as its query.
+				waitingQuery := `SELECT EXISTS (
+						SELECT FROM pg_stat_activity
+						WHERE datname = current_database() AND state = 'idle'
+						AND query LIKE 'SELECT pg_try_advisory_lock(%'
+					)`
+				if tc.blockStatement {
+					waitingQuery = `SELECT EXISTS (
+						SELECT FROM pg_stat_activity
+						WHERE datname = current_database() AND wait_event_type = 'Lock'
+						AND query LIKE '%ALTER TABLE top_ups ADD COLUMN cap_time%'
+					)`
+				}
 				ticker := time.NewTicker(25 * time.Millisecond)
 				defer ticker.Stop()
 				for {
 					var waiting bool
-					err := fixture.QueryRow(ctx, `SELECT EXISTS (
-						SELECT FROM pg_stat_activity
-						WHERE datname = current_database() AND state = 'idle'
-						AND query LIKE 'SELECT pg_try_advisory_lock(%'
-					)`).Scan(&waiting)
+					// Observe on another connection: the fixture session holds an open
+					// transaction, and pg_stat_activity is a snapshot per transaction.
+					err := database.Pool.QueryRow(ctx, waitingQuery).Scan(&waiting)
 					if err != nil {
 						t.Fatalf("observe migration lock probe: %v", err)
 					}
@@ -397,6 +426,28 @@ func TestMainExitDuringStartupMigration(t *testing.T) {
 				if strings.Contains(logs, `"msg":"server_exited"`) {
 					t.Errorf("child logged a startup error after shutdown: %s", logs)
 				}
+			}
+			if tc.blockStatement {
+				// The canceled migration rolled back: the schema is still at
+				// version 5 and has no cap_time column.
+				if _, err := fixture.Exec(ctx, "ROLLBACK"); err != nil {
+					t.Fatal(err)
+				}
+				var version int64
+				if err := database.Pool.QueryRow(ctx, "SELECT max(version_id) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil {
+					t.Fatal(err)
+				}
+				var hasColumn bool
+				if err := database.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM information_schema.columns
+					WHERE table_name = 'top_ups' AND column_name = 'cap_time')`).Scan(&hasColumn); err != nil {
+					t.Fatal(err)
+				}
+				if version != 5 || hasColumn {
+					t.Errorf("schema version = %d, cap_time column = %t; want version 5 without the column", version, hasColumn)
+				}
+			}
+			if tc.sendSignal {
+				// A clean stop has no further log expectations.
 			} else if !strings.Contains(logs, `"msg":"server_exited"`) ||
 				!strings.Contains(logs, "apply migrations") || !strings.Contains(logs, "SQLSTATE 42P07") {
 				t.Errorf("child did not log the duplicate-table migration failure: %s", logs)
