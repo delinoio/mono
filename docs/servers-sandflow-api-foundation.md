@@ -8,6 +8,8 @@
 
 The Go service runs behind Caddy on the shared VPS at `https://sandflow.api.delino.io`. It serves Connect RPC, HTTP/1.1 and h2c on `ADDR` (development default `127.0.0.1:8095`), `GET /healthz` and optional Prometheus metrics on a separate `METRICS_ADDR`. The image listens on port 8080 with the deployment settings. Use Infisical folder `/servers/sandflow-api`.
 
+By default the API starts the sibling `sandflow-worker` executable after migrations and waits for its PostgreSQL connection before serving traffic. An unexpected worker exit stops the API. Use `-worker <path>` to select the executable. To scale the processes separately, start the API with `-api-only`, then start one or more Rust workers with the same database and execution settings. Workers have no inbound listener. Each runs one scheduler and four execution loops. A turn has a 50-second deadline within a one-minute lease. An interrupted worker leaves the lease for recovery. Old and new replicas can share the queue.
+
 Set `DATABASE_URL`, `LOGTO_ISSUER`, `LOGTO_TOKEN_ENDPOINT`, `LOGTO_M2M_CLIENT_ID` and `LOGTO_M2M_CLIENT_SECRET`. The issuer's `/jwks` path supplies signing keys. `LOGTO_JWKS_URL` overrides it. `CORS_ORIGINS` lists comma-separated browser origins and defaults to `https://sandflow.delino.io`. `SANDRUN_API_URL` and `SANDCREW_API_URL` default to the public service origins. Use the standard telemetry settings. The server applies embedded goose migrations at startup.
 
 ## Users and Operators
@@ -40,11 +42,11 @@ Log RPC names, request IDs, statuses, worker failures and run IDs through the sh
 
 ## Build and Test
 
-Run `pnpm --filter @servers/sandflow-api dev` to start development. Run `go test ./servers/sandflow-api/...` and `go vet ./servers/sandflow-api/...`. Database integration tests use `SANDFLOW_TEST_DATABASE_URL` and isolated test databases. Build with `pnpm --filter @servers/sandflow-api build`.
+Run `pnpm --filter @servers/sandflow-api dev` to start development. Run `go test ./servers/sandflow-api/...` and `go vet ./servers/sandflow-api/...`. Database integration tests use `SANDFLOW_TEST_DATABASE_URL` and isolated test databases. Build both executables with `pnpm --filter @servers/sandflow-api build`. For cross-language integration tests, also set `SANDFLOW_TEST_WORKER` to the absolute path of the worker binary. The Linux deployment build targets `x86_64-unknown-linux-musl` for the worker and includes its Rust notices.
 
 ## Dependencies and Integrations
 
-Use the repository's Connect, pgx, goose, Logto and telemetry packages. The public SandCrew and SandRun APIs own authorization for each delegated operation.
+The API uses the repository's Connect, pgx, goose, Logto and telemetry packages. The worker uses Tokio, SQLx, prost and Rustls. The API forwards the worker’s structured tracing events to the same telemetry bridge. The public SandCrew and SandRun APIs own authorization for each delegated operation.
 
 ## Change Triggers
 

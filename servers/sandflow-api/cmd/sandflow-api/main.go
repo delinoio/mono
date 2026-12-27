@@ -1,37 +1,39 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Command sandflow-api serves workflows and drains the durable execution queue.
+// Command sandflow-api serves workflows and supervises the Rust worker.
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"log/slog"
 	"net"
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/delinoio/mono/go/sandrun"
-	crew "github.com/delinoio/mono/protos/delino/sandcrew/v1"
-	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/logtomachine"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/internal/weborigin"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/api"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/db"
-	"github.com/delinoio/mono/servers/sandflow-api/internal/engine"
-	"github.com/delinoio/mono/servers/sandflow-api/internal/executor"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/server"
 )
 
 func main() {
+	worker := flag.String("worker", "", "Path to the SandFlow worker executable")
+	apiOnly := flag.Bool("api-only", false, "Serve the API with separately managed workers")
+	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx)
+	err := run(ctx, *worker, *apiOnly)
 	stop()
 	if err != nil {
 		slog.Error("sandflow_api_failed", "reason", err)
@@ -71,7 +73,7 @@ func allowedOrigins(raw string) ([]string, error) {
 	return origins, nil
 }
 
-func run(ctx context.Context) error {
+func run(ctx context.Context, worker string, apiOnly bool) error {
 	origins, err := allowedOrigins(setting("CORS_ORIGINS", "https://sandflow.delino.io"))
 	if err != nil {
 		return err
@@ -82,15 +84,12 @@ func run(ctx context.Context) error {
 	if !validURL(issuer) || !validURL(jwks) || databaseURL == "" {
 		return errors.New("invalid identity or database settings")
 	}
-	cfg := executor.Config{
-		TokenEndpoint: setting("LOGTO_TOKEN_ENDPOINT", ""),
-		ClientID:      setting("LOGTO_M2M_CLIENT_ID", ""),
-		ClientSecret:  os.Getenv("LOGTO_M2M_CLIENT_SECRET"),
-		SandRunURL:    setting("SANDRUN_API_URL", sandrun.DefaultBaseURL),
-		SandCrewURL:   setting("SANDCREW_API_URL", "https://sandcrew.api.delino.io"),
-	}
-	client, err := executor.New(cfg)
-	if err != nil {
+	tokenURL := setting("LOGTO_TOKEN_ENDPOINT", "")
+	clientID := setting("LOGTO_M2M_CLIENT_ID", "")
+	secret := os.Getenv("LOGTO_M2M_CLIENT_SECRET")
+	origin := setting("SANDRUN_API_URL", sandrun.DefaultBaseURL)
+	target, err := url.Parse(origin)
+	if err != nil || !validURL(origin) || target.Path != "" && target.Path != "/" || !validURL(tokenURL) || clientID == "" || secret == "" {
 		return errors.New("invalid execution service settings")
 	}
 	tel, err := telemetry.New(ctx, telemetry.Options{ServiceName: "sandflow-api"})
@@ -113,24 +112,35 @@ func run(ctx context.Context) error {
 	if err = database.Migrate(startup); err != nil {
 		return errors.New("database migration failed")
 	}
-	tokens := logtomachine.New(cfg.TokenEndpoint, cfg.ClientID, cfg.ClientSecret, sandrun.DefaultBaseURL, "sandrun:act-for-user")
-	s := &api.Service{DB: database, Profiles: api.NewProfiles(cfg.SandRunURL, tokens), Executor: func(owner string, w *v1.Workflow) engine.Executor {
-		vendor := map[v1.Vendor]crew.AgentVendor{
-			v1.Vendor_VENDOR_CLAUDE_CODE:  crew.AgentVendor_AGENT_VENDOR_CLAUDE_CODE,
-			v1.Vendor_VENDOR_OPENAI_CODEX: crew.AgentVendor_AGENT_VENDOR_OPENAI_CODEX,
-		}
-		return client.For(executor.Actor{
-			OwnerUserID: owner, OrganizationID: w.OrganizationId,
-			RunnerProfileID: w.RunnerProfileId, Vendor: vendor[w.Vendor],
-		})
-	}}
+	tokens := logtomachine.New(tokenURL, clientID, secret, sandrun.DefaultBaseURL, "sandrun:act-for-user")
+	s := &api.Service{DB: database, Profiles: api.NewProfiles(origin, tokens)}
 	auth := logtojwt.NewValidator(logtojwt.Config{Issuer: issuer, JWKSURL: jwks, Audience: api.Audience})
-	work, stop := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { defer close(done); s.Work(work) }()
-	err = server.Run(ctx, setting("ADDR", "127.0.0.1:8095"), setting("METRICS_ADDR", ""), server.NewHandler(origins, s.Handler(auth)), tel.MetricsHandler(nil))
+	service, stop := context.WithCancel(ctx)
+	defer stop()
+	var done <-chan error
+	if !apiOnly {
+		if worker == "" {
+			self, err := os.Executable()
+			if err != nil {
+				return errors.New("cannot locate worker")
+			}
+			worker = filepath.Join(filepath.Dir(self), "sandflow-worker")
+			if runtime.GOOS == "windows" {
+				worker += ".exe"
+			}
+		}
+		done, err = supervise(service, worker, stop)
+		if err != nil {
+			return err
+		}
+	}
+	err = server.Run(service, setting("ADDR", "127.0.0.1:8095"), setting("METRICS_ADDR", ""), server.NewHandler(origins, s.Handler(auth)), tel.MetricsHandler(nil))
 	stop()
-	<-done
+	if done != nil {
+		if workerErr := <-done; workerErr != nil {
+			return workerErr
+		}
+	}
 	if err != nil {
 		return errors.New("HTTP listener failed")
 	}

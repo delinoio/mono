@@ -2,11 +2,11 @@
 
 ## Scope
 
-`servers/sandflow-api/internal/engine/` owns step and attempt history, durable waits, recovery and the manager decision protocol. The service owns authorization, triggers, leasing, storage and delivery of events.
+`servers/sandflow-api/worker/` owns scheduled starts, run leases, durable turns, replay, recovery and manager decisions. The API owns authorization, manual and event starts, owner interventions and history queries. Both use the same PostgreSQL tables.
 
 ## Runtime and Language
 
-The Go package runs in SandFlow workers. The Rust library in `servers/sandflow-api/worker/` implements the same durable turns for the worker migration. Only an isolated SJE worker in a SandRun sandbox evaluates TypeScript. An owner can instead define a natural-language goal and constraints for a SandCrew manager.
+The Rust worker advances runs. The Go package in `internal/engine/` creates runs and applies owner interventions. Tests use the previous Go turn implementation to check compatibility during rolling upgrades. Only an isolated SJE worker in a SandRun sandbox evaluates TypeScript. An owner can instead define a natural-language goal and constraints for a SandCrew manager.
 
 ## Users and Operators
 
@@ -41,7 +41,7 @@ Run `cargo test --locked -p sandflow-worker`, `go test ./servers/sandflow-api/in
 
 ## Dependencies and Integrations
 
-The package uses the public SandRun and SandCrew clients through the service's executor and the SJE replay protocol through the local SJE integration. IDs come from `go/uuidv7`.
+The Rust worker uses the public SandRun and SandCrew services and the SJE replay protocol. The API uses `go/uuidv7` and the worker uses `Uuid::now_v7`.
 
 ## Change Triggers
 

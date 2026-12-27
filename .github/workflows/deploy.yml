@@ -248,6 +248,12 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install the static SandFlow worker toolchain
+        if: matrix.server.imageName == 'sandflow-api'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup toolchain install "$(tr -d '[:space:]' < rust-toolchain)" --profile minimal --target x86_64-unknown-linux-musl
       - name: Build
         env:
           NAME: ${{ matrix.server.name }}
