@@ -48,6 +48,13 @@ func appServer(arguments []string) {
 		reply := func(result message) { stream.Write(message{"id": request["id"], "result": result}) }
 		switch request["method"] {
 		case nil:
+			if failure, rejected := request["error"].(message); rejected {
+				// The driver rejected a request. Only the run of "other" asks this way.
+				text, _ := failure["message"].(string)
+				notify("item/completed", message{"threadId": "other", "turnId": "turn", "item": message{"type": "agentMessage", "id": "answer", "text": "rejected: " + text}})
+				notify("turn/completed", message{"threadId": "other", "turn": message{"id": "turn", "status": "completed"}})
+				continue
+			}
 			// The answer to the approval request.
 			answer, _ := json.Marshal(request["result"])
 			notify("serverRequest/resolved", message{"threadId": "thread", "requestId": request["id"]})
@@ -77,6 +84,10 @@ func appServer(arguments []string) {
 		case "config/read":
 			reply(message{"config": message{"model": "default-model"}})
 		case "thread/start":
+			if params["cwd"] == "/other" {
+				reply(message{"model": "new-model", "thread": message{"id": "other"}})
+				continue
+			}
 			reply(message{"model": "new-model", "thread": message{"id": "thread"}})
 		case "thread/resume":
 			if params["threadId"] != "thread" {
@@ -129,6 +140,14 @@ func appServer(arguments []string) {
 				stream.Write(message{"id": 90, "method": "item/commandExecution/requestApproval", "params": message{
 					"threadId": thread, "itemId": "c", "command": "rm a", "reason": "why",
 					"availableDecisions": []any{"accept", message{"acceptWithExecpolicyAmendment": message{"execpolicy_amendment": []string{"rm"}}}, "cancel"},
+				}})
+			case "orphan":
+				// The subagent stays alive after the run ends.
+				notify("thread/started", message{"thread": message{"id": "orphan", "parentThreadId": "thread"}})
+				done("completed", nil)
+			case "late request":
+				stream.Write(message{"id": 94, "method": "item/commandExecution/requestApproval", "params": message{
+					"threadId": "orphan", "itemId": "c", "command": "rm a", "availableDecisions": []any{"accept", "cancel"},
 				}})
 			case "withdraw":
 				stream.Write(message{"id": 91, "method": "item/fileChange/requestApproval", "params": message{"threadId": "thread", "itemId": "f"}})
@@ -299,6 +318,62 @@ func TestRunPermissionOfKnownSubagent(t *testing.T) {
 		if result.Err != nil || len(result.Events) != 4 {
 			t.Fatalf("%s: events = %q, error = %v", prompt, result.Events, result.Err)
 		}
+	}
+}
+
+// A subagent can outlive the run that started it. Its late request must not
+// reach an unrelated run.
+func TestTurnOfSubagentOfEndedRun(t *testing.T) {
+	ended, other, third := &turn{}, &turn{}, &turn{}
+	newClient := func(turns map[string]*turn) *client {
+		return &client{
+			turns:   turns,
+			parents: map[string]string{"child": "a", "grandchild": "child", "child-of-b": "b", "unrelated-child": "unknown"},
+			started: map[string]struct{}{"a": {}, "b": {}},
+		}
+	}
+	for _, test := range []struct {
+		name   string
+		turns  map[string]*turn
+		thread string
+		want   *turn
+	}{
+		{"child of an ended run", map[string]*turn{"b": other}, "child", nil},
+		{"grandchild of an ended run", map[string]*turn{"b": other}, "grandchild", nil},
+		{"ended run itself", map[string]*turn{"b": other}, "a", nil},
+		{"child of an ended run with two other runs", map[string]*turn{"b": other, "c": third}, "child", nil},
+		{"child of an active run among others", map[string]*turn{"a": ended, "b": other}, "child", ended},
+		{"grandchild of an active run", map[string]*turn{"a": ended, "b": other}, "grandchild", ended},
+		{"child of the only active run", map[string]*turn{"b": other}, "child-of-b", other},
+		{"unknown thread and one active run", map[string]*turn{"b": other}, "unknown-thread", other},
+		{"child of a thread of an earlier process", map[string]*turn{"b": other}, "unrelated-child", other},
+		{"unknown thread and two active runs", map[string]*turn{"b": other, "c": third}, "unknown-thread", nil},
+	} {
+		if got := newClient(test.turns).turnOf(test.thread, true); got != test.want {
+			t.Errorf("%s: turnOf = %p, want %p", test.name, got, test.want)
+		}
+	}
+}
+
+// The request of a subagent of an ended run must not reach another run, whose
+// user would see the wrong command, or whose auto-approval would allow it.
+func TestRunRejectsLateRequestOfSubagent(t *testing.T) {
+	d := newDriver(t)
+	first := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "orphan"}, nil)
+	if first.Err != nil || first.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+		t.Fatal(first.Outcome, first.Err)
+	}
+	for _, autoApprove := range []bool{false, true} {
+		// A run that received the request waits for an answer of its own request, so
+		// the timeout turns that failure into a result.
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		result := byoatest.Execute(ctx, d, agent.RunRequest{Prompt: "late request", Directory: "/other", AutoApprove: autoApprove},
+			func(string) string { return "accept" })
+		if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+			t.Fatal(result.Outcome, result.Err)
+		}
+		result.Expect(t, "started other new-model", `message answer "rejected: no run is active for this request"`)
 	}
 }
 

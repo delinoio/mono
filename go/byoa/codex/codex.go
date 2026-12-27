@@ -46,12 +46,17 @@ func (d *Driver) Close() { d.pool.Close() }
 // client is the connection to one app-server process.
 type client struct {
 	*agent.Conn
+	log *slog.Logger
 
 	mu sync.Mutex
 	// turns has the active turn of each thread.
 	turns map[string]*turn
 	// parents maps the thread of a subagent to the thread that started it.
 	parents map[string]string
+	// started has the threads that a run of this process opened. A thread stays
+	// here after its run ended, so that the driver can tell a subagent of an
+	// ended run from a subagent of an earlier process.
+	started map[string]struct{}
 	// logins has the results by login ID. The result can arrive before the
 	// driver waits for it.
 	logins map[string]chan loginCompleted
@@ -66,7 +71,7 @@ func (d *Driver) start(ctx context.Context, executable agent.Executable) (*clien
 	if err != nil {
 		return nil, agent.StartFailed(d.program)
 	}
-	c := &client{turns: map[string]*turn{}, parents: map[string]string{}, logins: map[string]chan loginCompleted{}}
+	c := &client{log: d.log, turns: map[string]*turn{}, parents: map[string]string{}, started: map[string]struct{}{}, logins: map[string]chan loginCompleted{}}
 	ready := make(chan struct{})
 	c.Conn = agent.NewConn(process, "", func(message agent.Incoming) {
 		<-ready
@@ -262,6 +267,7 @@ func (c *client) handle(message agent.Incoming) {
 		if t := c.turnOf(target.ThreadID, true); t != nil {
 			t.request(message)
 		} else {
+			c.log.Warn("codex request has no run", "method", message.Method, "thread", target.ThreadID)
 			c.ReplyError(message.ID, agent.RPCMethodNotFound, "no run is active for this request")
 		}
 		return
@@ -279,6 +285,10 @@ func (c *client) turnOf(threadID string, withParents bool) *turn {
 	if t := c.turns[threadID]; t != nil || !withParents {
 		return t
 	}
+	if _, ended := c.started[threadID]; ended {
+		// The run of this thread ended. Another run must not get its requests.
+		return nil
+	}
 	for range 32 {
 		parent, found := c.parents[threadID]
 		if !found {
@@ -286,6 +296,9 @@ func (c *client) turnOf(threadID string, withParents bool) *turn {
 		}
 		if t := c.turns[parent]; t != nil {
 			return t
+		}
+		if _, ended := c.started[parent]; ended {
+			return nil
 		}
 		threadID = parent
 	}
@@ -317,6 +330,7 @@ func (d *Driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 	t := newTurn(c, sink)
 	c.mu.Lock()
 	c.turns[threadID] = t
+	c.started[threadID] = struct{}{}
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
