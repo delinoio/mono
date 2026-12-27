@@ -377,6 +377,19 @@ func multipartRequest(t *testing.T, path, contentType, body string) (Request, er
 	return Parse(r, []byte(strings.ReplaceAll(body, "\n", "\r\n")))
 }
 
+// goReadsExtendedFormName reports whether the multipart reader of this Go
+// version decodes an extended `name*` parameter. Go 1.26.1 does; Go 1.26.12
+// reads only `name` and ignores `name*`.
+func goReadsExtendedFormName(t *testing.T) bool {
+	t.Helper()
+	body := "--X\r\nContent-Disposition: form-data; name=\"a\"; name*=UTF-8''b\r\n\r\nv\r\n--X--\r\n"
+	part, err := multipart.NewReader(strings.NewReader(body), "X").NextRawPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return part.FormName() == "b"
+}
+
 // The provider must read exactly what admission validated: one Content-
 // Disposition with the parsed name, no other client header and a content type
 // that names the boundary that the gateway used.
@@ -384,6 +397,10 @@ func TestMultipartIsSerializedAgain(t *testing.T) {
 	const path = "/v1/audio/transcriptions"
 	const model = "model-b"
 	file := "--X\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\nContent-Type: audio/wav\n\nRIFF\n"
+	// The `name*` part is named `prompt` when Go decodes the extended
+	// parameter and stays a second `model` part, which admission rejects,
+	// when it does not. Both outcomes keep the provider and admission aligned.
+	nameStarInvalid := !goReadsExtendedFormName(t)
 	for name, tc := range map[string]struct {
 		contentType, body string
 		invalid           bool
@@ -396,7 +413,7 @@ func TestMultipartIsSerializedAgain(t *testing.T) {
 		"two content types": {"multipart/form-data; boundary=X", "--X\nContent-Disposition: form-data; name=\"model\"\n\ncheap\n" + file +
 			"--X\nContent-Disposition: form-data; name=\"prompt\"\nContent-Type: text/plain\nContent-Type: text/html\n\nhi\n--X--\n", true, nil},
 		"name star": {"multipart/form-data; boundary=X", "--X\nContent-Disposition: form-data; name=\"model\"\n\ncheap\n" + file +
-			"--X\nContent-Disposition: form-data; name=\"model\"; name*=UTF-8''prompt\n\ndenied\n--X--\n", false, []string{"model", "file", "prompt"}},
+			"--X\nContent-Disposition: form-data; name=\"model\"; name*=UTF-8''prompt\n\ndenied\n--X--\n", nameStarInvalid, []string{"model", "file", "prompt"}},
 		"extra part header": {"multipart/form-data; boundary=X", "--X\nContent-Disposition: form-data; name=\"model\"\nX-Unvalidated: 1\n\ncheap\n" + file + "--X--\n", false, []string{"model", "file"}},
 		"boundary star":     {"multipart/form-data; boundary=AAA; boundary*=utf-8''X", "--X\nContent-Disposition: form-data; name=\"model\"\n\ncheap\n" + file + "--X--\n", false, []string{"model", "file"}},
 	} {
