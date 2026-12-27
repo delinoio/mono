@@ -1,5 +1,5 @@
 ---
-"@apps/sandcrew": patch
+"@apps/console": patch
 ---
 
-Stop saying that a paused session always frees its vCPUs and memory: on some devices it keeps them.
+Stop saying that a paused SandCrew session always frees its vCPUs and memory: on some devices it keeps them.
