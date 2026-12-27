@@ -1512,18 +1512,6 @@ var errDiskShrank = errors.New("fcrt: source disk shrank while copying")
 // diskCopyChunk bounds the work between two cancellation checks of copyDisk.
 const diskCopyChunk = 4 << 20
 
-func tool(name string) string {
-	if p, err := exec.LookPath(name); err == nil {
-		return p
-	}
-	for _, dir := range []string{"/usr/sbin", "/sbin"} {
-		if p := filepath.Join(dir, name); fileExists(p) {
-			return p
-		}
-	}
-	return name
-}
-
 // growDisk grows the disk image file to size bytes and leaves a larger or
 // equal image unchanged. It only extends the sparse file: it never parses or
 // runs a file system tool on the image, because the image holds
