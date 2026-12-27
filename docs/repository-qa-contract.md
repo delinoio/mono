@@ -1,6 +1,6 @@
 # Local Console Bug Bash
 
-This contract owns `scripts/dev/qa/` and `apps/console/e2e/`. Run these commands from a trusted checkout on a local Linux or macOS development machine with Docker Compose, Go, OpenSSL, curl and the [workspace tools](repository-workflow-contract.md#installation). Use Docker with Linux containers matching the host architecture.
+This contract owns `scripts/dev/qa/`, `scripts/dev/qa.test.mjs` and `apps/console/e2e/`. Run these commands from a trusted checkout on a local Linux or macOS development machine with Docker Compose, Go, OpenSSL, curl and the [workspace tools](repository-workflow-contract.md#installation). Use Docker with Linux containers matching the host architecture.
 
 ## Run
 
@@ -13,7 +13,7 @@ pnpm qa:bash
 
 Use `codex login` to sign in with ChatGPT if needed. Exploration consumes that account's Codex usage. The launcher checks the login, clears API key overrides for the adapter and refuses CI. No Infisical login or cloud service credentials are needed. Browser observations go to Codex. Use synthetic data only.
 
-Every area uses `gpt-6-luna` with `xhigh` reasoning effort, independent of local Codex defaults. If the ACP session cannot confirm both settings, exploration fails rather than falling back to a different model or effort.
+Bug Bash defaults to `gpt-6-luna` with `xhigh` reasoning effort, independent of local Codex defaults. Use `--model <model-id>` and `--reasoning-effort <effort>` together or separately to override those defaults for one run. For example, `pnpm qa:bash --product console --reasoning-effort high` keeps Luna and changes only the effort. All selected areas use the same settings. Choose a combination supported by your Codex account. If the ACP session cannot confirm both settings, exploration fails rather than falling back to a different model or effort.
 
 - `pnpm qa:bash` starts a fresh environment if one is not running, checks it, explores it and removes the environment it created. A stack already running in this checkout is reused and kept, including any changes from the exploration.
 - `pnpm qa:bash --product sandflow` selects one area. The choices are `console`, `accounts`, `ownsand`, `sandrun`, `sandcrew`, `sandflow` and `gateway`.
