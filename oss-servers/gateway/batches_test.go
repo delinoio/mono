@@ -237,6 +237,8 @@ func TestBatchInputAuthorization(t *testing.T) {
 		"not json\n",
 		`{"url":"/v1/chat/completions","body":{"messages":[]}}`,
 		`{"url":"/v1/chat/completions","body":{"model":"granted-model","Model":"ungranted-model"}}`,
+		`{"url":"/v1/chat/completions","body":{"model":"granted-model","Messages":[{"role":"user","content":"private-prompt"}],"max_tokens":100000}}`,
+		`{"url":"/v1/chat/completions","body":{"model":"granted-model","messages":[{"role":"user","content":"private-prompt"}],"MAX_TOKENS":100000}}`,
 		`{"url":"/v1/chat/completions","body":{"model":"granted-model","model":"ungranted-model"}}`,
 		`{"url":"/v1/chat/completions","body":{"model":"granted-model"},"Body":{"model":"ungranted-model"}}`,
 		"{\"url\":\"/v1/chat/completions\",\"body\":{\"model\":\"granted-model\"},\"x\":\r{\"body\":{\"model\":\"ungranted-model\"}}}",

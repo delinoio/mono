@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -34,6 +36,54 @@ type Quote struct {
 	Known             bool
 	Components        []Component
 }
+
+// fieldKind says how the estimate reads a top-level request field.
+type fieldKind int
+
+const (
+	// inputField carries text, token IDs or content parts of the input.
+	inputField fieldKind = iota + 1
+	// itemsField holds the per-item requests of batchEmbedContents.
+	itemsField
+	// toolField holds tool and output schemas, which count as serialized.
+	toolField
+	// imageField holds images.
+	imageField
+	// opaqueField names input that the request alone cannot measure.
+	opaqueField
+)
+
+// requestFields are the top-level names that the estimate reads, also in a
+// wrapped countTokens request. Any other field adds nothing.
+var requestFields = map[string]fieldKind{
+	"input": inputField, "prompt": inputField, "messages": inputField, "contents": inputField,
+	// A single native Gemini embedContent request carries its input in the
+	// top-level content and title, as each batchEmbedContents item does.
+	"content": inputField, "title": inputField,
+	"system": inputField, "systemInstruction": inputField, "system_instruction": inputField, "instructions": inputField,
+	"query": inputField, "documents": inputField, "text": inputField, "instances": inputField, "Text": inputField,
+	"requests": itemsField,
+	"tools":    toolField, "tool_choice": toolField, "functions": toolField, "response_format": toolField, "toolConfig": toolField, "tool_config": toolField,
+	"image": imageField, "images": imageField,
+	"file": opaqueField, "audio": opaqueField, "video": opaqueField, "previous_response_id": opaqueField, "document": opaqueField, "cachedContent": opaqueField, "cached_content": opaqueField,
+}
+
+// wrappedRequestField is the field in which a native Gemini countTokens request
+// can wrap its input.
+const wrappedRequestField = "generateContentRequest"
+
+// itemFields are the fields that the estimate reads of each requests item.
+var itemFields = []string{"content", "title"}
+
+// RequestFields returns the names that Estimate reads from a request, and from
+// a request that it wraps. A provider can match them without regard to case,
+// so a caller that accepts other names must refuse another spelling of these.
+func RequestFields() []string {
+	return append(slices.Collect(maps.Keys(requestFields)), wrappedRequestField)
+}
+
+// ItemFields returns the names that Estimate reads from each requests item.
+func ItemFields() []string { return slices.Clone(itemFields) }
 
 // requestedLifetime returns the longest cache lifetime that a request asks for
 // with Anthropic cache_control fields.
@@ -163,14 +213,12 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 	}
 	// A native Gemini countTokens request can wrap its input in
 	// generateContentRequest. Count those fields like top-level ones.
-	nested, _ := request["generateContentRequest"].(map[string]any)
+	nested, _ := request[wrappedRequestField].(map[string]any)
 	count := func(k string, v any) {
-		switch k {
-		// A single native Gemini embedContent request carries its input in the
-		// top-level content and title, as each batchEmbedContents item does.
-		case "input", "prompt", "messages", "contents", "content", "title", "system", "systemInstruction", "system_instruction", "instructions", "query", "documents", "text", "instances", "Text":
+		switch requestFields[k] {
+		case inputField:
 			scan(v, 0)
-		case "requests":
+		case itemsField:
 			// A native Gemini batchEmbedContents request carries its inputs in
 			// per-item EmbedContentRequest objects. Count only the embedded
 			// content and title of each item, not its model or task selectors.
@@ -186,7 +234,7 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 					continue
 				}
 				startText, startIDs := text, ids
-				for _, name := range []string{"content", "title"} {
+				for _, name := range itemFields {
 					if child, ok := item[name]; ok {
 						scan(child, 1)
 					}
@@ -197,20 +245,20 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 					itemText, itemIDs = size, count
 				}
 			}
-		case "tools", "tool_choice", "functions", "response_format", "toolConfig", "tool_config":
+		case toolField:
 			raw, err := json.Marshal(v)
 			if err != nil {
 				complete = false
 				return
 			}
 			tools += int64(len(raw))
-		case "image", "images":
+		case imageField:
 			if list, ok := v.([]any); ok {
 				q.Images += int64(len(list))
 			} else {
 				q.Images++
 			}
-		case "file", "audio", "video", "previous_response_id", "document", "cachedContent", "cached_content":
+		case opaqueField:
 			complete = false
 		}
 	}
