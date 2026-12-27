@@ -186,7 +186,7 @@ func (a *app) printBillingText(w *term.StickyWriter, org string, billing *ownsan
 // caller's to read from w, as for printBillingText.
 func (a *app) billingNotes(w io.Writer, org string, billing *ownsandv1.OrganizationBilling, usageDenied, accountChanged bool) {
 	if !billing.GetLinked() {
-		fmt.Fprintf(w, "No billing account is linked. The organization owner links one on the organization settings page of the console: %s/orgs/%s/settings\n", ConsoleURL, org)
+		fmt.Fprintf(w, "No billing account is linked. The organization owner can link one on the organization settings page of the console: %s/orgs/%s/settings\n", ConsoleURL, org)
 		fmt.Fprintf(w, "Create or manage billing accounts at %s\n", BillingURL)
 	}
 	switch billing.GetPhase() {
