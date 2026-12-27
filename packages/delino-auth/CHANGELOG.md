@@ -1,5 +1,12 @@
 # delino-auth
 
+## 0.0.4
+
+### Patch Changes
+
+- 0ec5868: Share the Connect interceptor that sends the access token to the API in `delino-auth`. The web apps behave as before.
+- 9cf58c2: The web apps now share the check for a denied Logto session store.
+
 ## 0.0.3
 
 ### Patch Changes

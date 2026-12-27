@@ -1,5 +1,32 @@
 # @servers/ownsand-api
 
+## 0.6.4
+
+### Patch Changes
+
+- 756b32a: Return the created organization when the lookup after an unknown `COMMIT` outcome finds it but ending the lookup transaction fails. Before, the request returned `INTERNAL`, so a client retry could create a second organization.
+- a53e54f: Reword the errors for an organization without a linked billing account.
+- 21afe4c: Reword the top-up dispute, macOS guest limit and request requeue messages, and the guides that quote them.
+- edbf3b4: Exclude devices that run the nonisolating `process` test runtime from sandbox placement. A test stack can allow them with `ALLOW_TEST_RUNTIME_PLACEMENT=true`.
+- a211d62: Fix the billing link presence scan so that it no longer skips an organization
+  when the instance loses the lease before the lookup of that organization.
+- 1190eb1: Use Accounts permissions for OwnSand in shared mode. SandRun uses devices in the same organization without an API key. Direct OwnSand access excludes SandRun sandboxes.
+- 11d600a: Reword the errors for a billing link that is in progress or was interrupted.
+- 8946215: Reject a Windows root device UNC path with an empty host or share, such as `\??\UNC\server\\`, as `invalid_argument` before a file read or write reaches the guest.
+- 06a2edb: The servers now share the selection of the client address for rate limits.
+- 7962eef: The servers now share the Connect code classification of their logs and metrics.
+- bf17fac: The servers now share the log level name parser of the command-line programs.
+  The accepted `LOG_LEVEL` values do not change.
+- 0ddeaa6: The two servers now share the limit of their `api_key_prefix_rate_limited`
+  warnings. The behavior does not change.
+- 91b12a8: Run browser tests for Accounts, OwnSand, SandCrew and SandRun against each console's API and an isolated Postgres database. Share the test runner and reuse the Accounts and SandRun fixtures outside Go tests.
+- 2949d27: Move the enrollment token handlers to their own file. The behavior does not change.
+- 22be5a3: Move the sandbox pause and resume code to its own file. The behavior does not change.
+- cdb456c: Move the snapshot export code to its own file. The behavior does not change.
+- a2d6618: Update `github.com/jackc/pgx/v5` to 5.14.0 (GHSA-w722-7wvf-5whx,
+  GHSA-xj8m-whmx-jxhc, GHSA-6h54-xp68-7vc5).
+- 0d95751: Update the container base image from Debian 12 to Debian 13.
+
 ## 0.6.3
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # sandrun-sdk
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [db3ea64]
+  - @delino/sandrun-protos@0.2.2
+
 ## 0.2.0
 
 ### Minor Changes

@@ -1,5 +1,31 @@
 # @servers/gateway-api
 
+## 0.7.4
+
+### Patch Changes
+
+- fa183b9: Apply the queue priority and arrival order when a fallback takes capacity in a new scope.
+- 8f9ab96: Check the model that a batch input file names against the grants and prices of the key before the batch starts, and record the reported batch usage once. A batch input file must use the `batch` purpose and name one model. Files uploaded earlier must be uploaded again before they can start a batch. Status reads no longer record the usage of a batch again on each poll.
+- 7e17ad3: A mask rule now blocks tool call arguments that have duplicate JSON keys or more than 128 nesting levels, with status 403. Before, the gateway could release them as invalid JSON.
+- 7e17ad3: A policy with content rules now refuses audio output with status 403, because the gateway cannot examine audio. To keep audio output, use a policy without content rules.
+- 1673ff8: Limit the stored management audit log: keep only the newest refused and anonymous management calls, and keep the total of refused calls for each action and outcome. Authenticated management actions stay until `AUDIT_TTL`, as before. The installation-wide `audit.list` returns the totals.
+- 20adbea: Keep Gateway Cloud requests that are in flight running for up to 15 seconds after SIGINT or SIGTERM, instead of cancelling them at the signal. Inference that has not reached a provider answers 503 and releases its hold.
+- 63d390b: Limit the Hybrid installations of each Gateway Cloud account and reject a repeated registration of a name that is in use.
+- 63d390b: Limit the Hybrid event receipts that Gateway Cloud stores for each installation. A full installation rejects new events and still accepts retries of stored ones.
+- 6caa80f: Open Gateway Cloud in Console and authorize management and inference against the selected Delino organization. Support organization selection in the Cloud command. Self-hosted installations keep local identities.
+- 75f1462: Look up managed files, batches, videos and responses faster when the gateway rewrites a provider result with many references, such as a list page or a stream with many events. Handles and output do not change.
+- 8f35320: Reject inference requests with a missing or invalid API key without waiting for other requests that update Gateway state.
+- 8f9ab96: Keep the reservation of a completed stream that reports no usage, instead of settling it at the admission estimate. Reconcile such a request with `usage.reconcile`, or have chat completion clients set `stream_options.include_usage`.
+- 7e17ad3: Content rules now examine tool call arguments in the same way in all encodings, including object keys, numbers and literals. A rule can now block or mask arguments that it ignored before, for example Anthropic `input` and Gemini `args`. A mask that cannot keep the arguments valid JSON blocks the call with status 403.
+- fa183b9: Keep the provider and credential rate accounting of an attempt that was sent when the request falls back to another route.
+- cd115b0: Price Anthropic cache writes by their lifetime. Without `CacheWriteUSD`, a 5-minute write now costs 1.25 times the input price instead of the input price. A 1-hour write now costs 2 times the input price, or `CacheWriteUSD` if that is higher. Before, `CacheWriteUSD` priced 1-hour writes. Records that were settled before the upgrade keep their amounts.
+- eee4781: Show who applied each configuration revision. `config.history` now returns the `Actor` of each revision that is applied or rolled back after this change.
+- f0e47fd: A Responses request that names a provider conversation or container is now refused, including a `code_interpreter` tool with a container ID. A container with `type: auto` still works.
+- 5c9b181: Allow Delino Console as the default browser origin for SandCrew, SandFlow and Gateway Cloud. Remove the old web app origins from development and production defaults.
+- a2d6618: Update `github.com/jackc/pgx/v5` to 5.14.0 (GHSA-w722-7wvf-5whx,
+  GHSA-xj8m-whmx-jxhc, GHSA-6h54-xp68-7vc5).
+- 0d95751: Update the container base image from Debian 12 to Debian 13.
+
 ## 0.7.3
 
 ### Patch Changes

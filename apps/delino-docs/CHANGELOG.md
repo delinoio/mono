@@ -1,5 +1,36 @@
 # @apps/delino-docs
 
+## 0.5.5
+
+### Patch Changes
+
+- db31653: Bind provider secret references to an approved provider origin. **Breaking:** add `Origin`, the origin of the provider's base URL, to every `SECRET_STORES` entry with the purpose `provider`. Until you add it, the gateway does not read that secret.
+- 1846603: Update the BYOA guides for `byoa` 0.2.3.
+- b08e728: Document the BYOA React controls for runs that an application manages, and correct three Korean sentences in the BYOA guides.
+- db3ea64: Show readable values in `ownsand-agent status` instead of protobuf enum names (`up to date`, `linux`), and reword some agent and guest error messages.
+- f208a36: Quote the current console labels in the OwnSand, SandRun and billing guides.
+- 1673ff8: Limit the stored management audit log: keep only the newest refused and anonymous management calls, and keep the total of refused calls for each action and outcome. Authenticated management actions stay until `AUDIT_TTL`, as before. The installation-wide `audit.list` returns the totals.
+- 6a214e3: Say in the Gateway Cloud guide which features the Cloud console has no page for.
+- 6a214e3: Fix two Korean sentences in the Gateway guides: the term for revoking an installation and the provider's native request format.
+- 6a214e3: Document that a `mask` rule blocks a tool call whose JSON arguments have duplicate keys or are nested too deeply.
+- bd40cc6: Update the Gateway guides for batch input files, streams without token counts, and provider containers and conversations.
+- 173cbb6: Update the Gateway guides for audio output under content rules, held webhook events, public status labels, installation names and organization owners.
+- bd4edd2: Use one term for each concept in the Spanish and Brazilian Portuguese translations.
+- bd4edd2: Use the glossary terms in the French and German translations.
+- bd4edd2: Use one term for each concept in the Korean and Japanese translations, as the shared glossary defines, and ask Korean confirmation questions in the formal register.
+- bd4edd2: Use one Simplified Chinese term for each concept, as the translation glossary defines it.
+- 21afe4c: Reword the top-up dispute, macOS guest limit and request requeue messages, and the guides that quote them.
+- 7be264a: Correct the OwnSand guides: Delino provides a signed Linux base image that `ownsand-agent image install` downloads, and the agent reference lists `image install` and `impact`.
+- 6630a01: Fixed awkward wording and inconsistent terms in the Delino Gateway guides.
+- 21afe4c: Fix awkward and unclear wording in the BYOA, OwnSand and SandRun guides and their translations.
+- 42d517e: Polish the wording of the Gateway consoles. Korean text now uses the formal `합니다` style, Korean and Japanese name an installation consistently with the guides, and several labels in English, Japanese, Chinese, Spanish and Portuguese read more naturally.
+- 11d600a: The troubleshooting guides quote the corrected server error messages.
+- cd115b0: Price Anthropic cache writes by their lifetime. Without `CacheWriteUSD`, a 5-minute write now costs 1.25 times the input price instead of the input price. A 1-hour write now costs 2 times the input price, or `CacheWriteUSD` if that is higher. Before, `CacheWriteUSD` priced 1-hour writes. Records that were settled before the upgrade keep their amounts.
+- 1d1efed: Require GitHub admin access to the organization to connect a SandRun GitHub App installation. A user who can only see the installation can no longer link it.
+- 68be05d: Show prepaid balances, usage and alerts in credits. One USD buys 1,000 credits before tax. Enter top-ups and thresholds in multiples of 10 credits. Payments and invoices stay in USD.
+- Updated dependencies [2fca572]
+  - delino-ui@0.0.5
+
 ## 0.5.4
 
 ### Patch Changes

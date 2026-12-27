@@ -1,5 +1,22 @@
 # @apps/delidev
 
+## 0.3.3
+
+### Patch Changes
+
+- bd4edd2: Use one term for each concept in the Spanish and Brazilian Portuguese translations.
+- bd4edd2: Use the glossary terms in the French and German translations.
+- bd4edd2: Use one term for each concept in the Korean and Japanese translations, as the shared glossary defines, and ask Korean confirmation questions in the formal register.
+- 222db8e: Keep the CEF notice staging directory when a canceled build cannot signal the Tauri CLI process group.
+- 1add82a: Replace all service logos with a unified Delino folded-ribbon vector logo system grounded in the finalized Delino brand mark across web favicons, desktop and mobile Tauri icons, Lino share PWA icons, Gateway console, and shared `delino-ui` brand and app-switcher components.
+- 484840f: Update the Jackson libraries of the DeliDev Android app to 2.18.11.
+- 70afe63: Update the Kotlin Gradle plugin of the DeliDev Android app to 2.4.20.
+- Updated dependencies [db3ea64]
+- Updated dependencies [2fca572]
+  - @delino/ownsand-protos@0.4.2
+  - @delino/sandrun-protos@0.2.2
+  - delino-ui@0.0.5
+
 ## 0.3.2
 
 ### Patch Changes

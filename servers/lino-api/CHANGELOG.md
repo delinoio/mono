@@ -1,5 +1,17 @@
 # @servers/lino-api
 
+## 0.0.2
+
+### Patch Changes
+
+- bd4edd2: Use one term for each concept in the Korean and Japanese translations, as the shared glossary defines, and ask Korean confirmation questions in the formal register.
+- a22e164: Redesign the Lino mobile Web Share Target page (`/share/`) to match the Delino UI light and dark visual tokens with card-based draft review and safe-area sticky actions.
+- a53e54f: Reword two assistant messages and the Korean and Japanese share page text.
+- 1add82a: Replace all service logos with a unified Delino folded-ribbon vector logo system grounded in the finalized Delino brand mark across web favicons, desktop and mobile Tauri icons, Lino share PWA icons, Gateway console, and shared `delino-ui` brand and app-switcher components.
+- a2d6618: Update `github.com/jackc/pgx/v5` to 5.14.0 (GHSA-w722-7wvf-5whx,
+  GHSA-xj8m-whmx-jxhc, GHSA-6h54-xp68-7vc5).
+- 0d95751: Update the container base image from Debian 12 to Debian 13.
+
 ## 0.0.1
 
 ### Patch Changes

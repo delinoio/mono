@@ -1,5 +1,20 @@
 # @apps/ownsand
 
+## 0.3.6
+
+### Patch Changes
+
+- Updated dependencies [db3ea64]
+- Updated dependencies [bd4edd2]
+- Updated dependencies [2fca572]
+- Updated dependencies [6e624e5]
+- Updated dependencies [0ec5868]
+- Updated dependencies [9cf58c2]
+  - @delino/ownsand-protos@0.4.2
+  - delino-i18n@0.1.6
+  - delino-ui@0.0.5
+  - delino-auth@0.0.4
+
 ## 0.3.5
 
 ### Patch Changes

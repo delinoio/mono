@@ -1,5 +1,18 @@
 # @apps/delino-site
 
+## 0.2.6
+
+### Patch Changes
+
+- 7d12912: Redesign delino.io to highlight Lino alongside developer infrastructure and add dedicated Lino, Developers, Privacy, and About pages across all registered languages.
+- bd4edd2: Use one term for each concept in the Spanish and Brazilian Portuguese translations.
+- bd4edd2: Use the glossary terms in the French and German translations.
+- bd4edd2: Use one term for each concept in the Korean and Japanese translations, as the shared glossary defines, and ask Korean confirmation questions in the formal register.
+- bd4edd2: Use one Simplified Chinese term for each concept, as the translation glossary defines it.
+- 6630a01: The German site now addresses readers formally, and the Simplified Chinese home page uses the same term for coding agents as the documentation.
+- Updated dependencies [2fca572]
+  - delino-ui@0.0.5
+
 ## 0.2.5
 
 ### Patch Changes

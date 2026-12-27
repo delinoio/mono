@@ -1,5 +1,17 @@
 # delino-cli
 
+## 0.1.3
+
+### Patch Changes
+
+- db3ea64: Reword unclear `delino` messages and help text: billing notices, an interrupted exec, a sync lock, the Windows base image error and the device table headers.
+- db3ea64: Reword unclear doc comments and an error message of the OwnSand and SandRun SDKs and schemas.
+- 5bdea87: Download a file or directory from a Windows dev session when its guest path has 260 or more characters. `delino` and its MCP server reported such a path as not found.
+- 9d4f70a: Keep sync from deleting files through a junction or directory symbolic link on Windows guests. When a parent directory of a removed file became such a link in the guest, sync no longer deletes it, reports a warning and does not count it as deleted. Sync still writes new and changed files through such a link.
+- 8946215: Reject a Windows root device UNC path with an empty host or share, such as `\??\UNC\server\\`, as `invalid_argument` before a file read or write reaches the guest.
+- 292d890: Share the protobuf output values of the OwnSand and SandRun commands. The output does not change.
+- 68be05d: Show prepaid balances, usage and alerts in credits. One USD buys 1,000 credits before tax. Enter top-ups and thresholds in multiples of 10 credits. Payments and invoices stay in USD.
+
 ## 0.1.2
 
 ### Patch Changes
