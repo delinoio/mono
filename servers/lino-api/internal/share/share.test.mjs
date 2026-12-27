@@ -354,3 +354,64 @@ test("the phone page requires review after sign-in and discarding a draft never 
   assert.equal(tab.size, 0);
   assert.equal(preview.length, 0);
 });
+
+test("the redesigned share shell updates status attributes and item classes", async (t) => {
+  const html = await readFile(
+    new URL("./assets/index.html", import.meta.url),
+    "utf8",
+  );
+  assert.match(html, /viewport-fit=cover/);
+  assert.match(html, /id="shell"/);
+  assert.match(html, /class="actions"/);
+
+  const schedule = setTimeout;
+  t.mock.method(globalThis, "setTimeout", (...args) =>
+    schedule(...args).unref(),
+  );
+  const appended = [];
+  const fields = {
+    shell: { dataset: {} },
+    language: { add() {}, setAttribute() {} },
+    primary: {},
+    cancel: {},
+    account: {},
+    heading: {},
+    message: {},
+    draft: {
+      replaceChildren: () => (appended.length = 0),
+      append: (el) => appended.push(el),
+    },
+  };
+  installBrowser(t, {
+    history: { replaceState() {} },
+    navigator: {
+      languages: ["en"],
+      locks: navigator.locks,
+      serviceWorker: { register: async () => {}, ready: Promise.resolve() },
+    },
+    localStorage: { getItem: () => null },
+    Option: class {},
+    document: {
+      documentElement: {},
+      getElementById: (id) => fields[id],
+      createElement: () => ({}),
+      head: { append() {} },
+    },
+    window: new EventTarget(),
+  });
+  const catalog = await asset("messages.json");
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === "./config.json") return Response.json(config);
+    if (url === "./messages.json") return Response.json(catalog);
+    return new Response(null, { status: 404 });
+  });
+  const handle = await capture(form());
+  location.hash = "#" + handle;
+  location.search = "";
+  await import("./assets/share.js?styled");
+  assert.equal(fields.shell.dataset.status, "note");
+  assert.equal(appended[0].className, "draft-title");
+  assert.equal(appended.at(-1).className, "draft-meta");
+  fields.cancel.onclick();
+  assert.equal(fields.shell.dataset.status, "canceled");
+});
