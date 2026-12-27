@@ -83,7 +83,7 @@ jobs:
         env:
           DISPATCH_SHA: ${{ github.sha }}
         run: |
-          if ! git diff --quiet "$DISPATCH_SHA" HEAD -- .github/workflows/deploy.yml .github/workflows/lino-ios.yml scripts/ci/; then
+          if ! git diff --quiet "$DISPATCH_SHA" HEAD -- .github/workflows/deploy.yml .github/workflows/lino-ios-build.yml .github/workflows/lino-ios.yml scripts/ci/; then
             echo "::error::The deploy workflow or its scripts changed on main after this run was dispatched at $DISPATCH_SHA. Start a new deployment."
             exit 1
           fi
@@ -418,6 +418,15 @@ jobs:
     with:
       ref: ${{ needs.plan.outputs.sha }}
       version: ${{ needs.plan.outputs.delidev_version }}
+
+  build-lino-ios:
+    name: Build Lino for iOS
+    needs: plan
+    if: needs.plan.outputs.lino_version != ''
+    uses: ./.github/workflows/lino-ios-build.yml # zizmor: ignore[self-repository]
+    with:
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
 
   sign-macos-binaries:
     name: Sign and notarize macOS binaries
@@ -767,6 +776,7 @@ jobs:
         sign-ownsand-windows,
         build-npm-packages,
         build-delidev,
+        build-lino-ios,
         sign-delidev-macos,
         sign-delidev-ios,
         sign-delidev-android,
@@ -1035,6 +1045,7 @@ jobs:
         sign-ownsand-windows,
         build-npm-packages,
         build-delidev,
+        build-lino-ios,
         sign-delidev-macos,
         sign-delidev-ios,
         sign-delidev-android,
@@ -1457,12 +1468,13 @@ jobs:
 
   upload-lino-testflight:
     name: Upload Lino to TestFlight
-    needs: [plan, release]
-    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.plan.outputs.lino_version != '' }}
+    needs: [plan, build-lino-ios, release]
+    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.build-lino-ios.result == 'success' && needs.plan.outputs.lino_version != '' }}
     uses: ./.github/workflows/lino-ios.yml # zizmor: ignore[self-repository]
     with:
       revision: ${{ needs.plan.outputs.sha }}
       version: ${{ needs.plan.outputs.lino_version }}
+      artifact: ${{ needs.build-lino-ios.outputs.artifact }}
     secrets:
       APPLE_DISTRIBUTION_CERTIFICATE_P12: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_P12 }}
       APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
