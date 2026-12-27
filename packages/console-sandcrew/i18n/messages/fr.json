@@ -374,5 +374,6 @@
   "sessions.kpi.loadedOnly": "Sessions chargées uniquement",
   "browser.open": "Ouvrir dans le navigateur",
   "browser.continue": "Continuer ici",
-  "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application."
+  "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application.",
+  "chat.actions": "Actions de la session"
 }

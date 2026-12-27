@@ -32,6 +32,7 @@ import {
 import { profileSummary, VENDORS, vendorName } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId, sessionPath, useRouter } from "../router.tsx";
+import { shouldAutoFocus } from "../viewport.ts";
 
 /** The longest session label. */
 export const LABEL_LIMIT = 100;
@@ -215,7 +216,7 @@ export function SessionNewPage() {
                   error={
                     errors.message === undefined ? undefined : t(errors.message)
                   }
-                  autoFocus
+                  autoFocus={shouldAutoFocus()}
                   autoResize
                   rows={4}
                 />

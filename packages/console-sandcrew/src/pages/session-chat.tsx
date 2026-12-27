@@ -12,7 +12,7 @@ import {
   SessionService,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, ButtonVariant } from "delino-ui/button";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
   Dialog,
   DialogActions,
@@ -21,6 +21,13 @@ import {
   DialogDescription,
   DialogTitle,
 } from "delino-ui/dialog";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "delino-ui/menu";
 import { Select, SelectOption } from "delino-ui/select";
 import { Textarea } from "delino-ui/textarea";
 import {
@@ -72,6 +79,16 @@ import {
   isTurnRunning,
   type Transcript,
 } from "../transcript.ts";
+import {
+  COMPACT_VIEWPORT_QUERY,
+  shouldAutoFocus,
+  useMediaQuery,
+} from "../viewport.ts";
+
+enum ChatHeaderAction {
+  Options = "options",
+  Delete = "delete",
+}
 
 /** Route `SESSION_CHAT`: the chat view of the owner, or the metadata view. */
 export function SessionChatPage({ sessionId }: { sessionId: string }) {
@@ -167,22 +184,24 @@ function OwnerChat({ session }: { session: Session }) {
     () => buildTranscript(transcriptState.events),
     [transcriptState.events],
   );
+  const compact = useMediaQuery(COMPACT_VIEWPORT_QUERY);
   const ended = session.state === SessionState.ENDED;
   const canConfigure =
     !ended && session.permissionMode !== PermissionMode.READ_ONLY;
   const composerRef = useRef<HTMLFormElement>(null);
   // Whether the restart field takes focus when the ended panel mounts. Direct
-  // entry to an ended session focuses it. A live ENDED transition keeps the
-  // focus and the scroll position of a user who reads the transcript, and
-  // focuses the field only when the composer that unmounts held the focus
-  // (the browser then moves it to `body`), so keyboard users keep their place.
+  // entry to an ended session focuses it on fine-pointer desktops. A live
+  // ENDED transition keeps the focus and the scroll position of a user who
+  // reads the transcript, and focuses the field only when the composer that
+  // unmounts held the focus (the browser then moves it to `body`), so keyboard
+  // users keep their place.
   const enteredEnded = useState(ended)[0];
   const restartFocus = useRef<boolean>(undefined);
   if (ended && restartFocus.current === undefined) {
     // Read during the render that ends the session, before React removes the
     // composer: the DOM still shows the focus of the last commit.
     restartFocus.current =
-      enteredEnded ||
+      (enteredEnded && shouldAutoFocus()) ||
       (composerRef.current?.contains(document.activeElement) ?? false);
   }
   const [deleting, setDeleting] = useState(false);
@@ -224,36 +243,89 @@ function OwnerChat({ session }: { session: Session }) {
     onSuccess: () => invalidateServices(queryClient, SessionService),
   });
 
+  const title = sessionTitle(session, t);
+  const headerDescription = t("chat.headerDescription", {
+    vendor: vendorName(session.vendor, t),
+    permissions: t(
+      labels.permissionMode[session.permissionMode] ?? "enum.unknown",
+    ),
+  });
+
   return (
     <div className="chat-page">
-      <PageHeader
-        title={sessionTitle(session, t)}
-        description={t("chat.headerDescription", {
-          vendor: vendorName(session.vendor, t),
-          permissions: t(
-            labels.permissionMode[session.permissionMode] ?? "enum.unknown",
-          ),
-        })}
-        action={
-          <div className="header-actions">
-            <SessionStateBadge session={session} />
-            {canConfigure ? (
-              <Button
-                variant={ButtonVariant.Secondary}
-                onClick={() => setOptionsOpen(true)}
-              >
-                {t("chat.options.title")}
-              </Button>
-            ) : null}
-            <Button
-              variant={ButtonVariant.Danger}
-              onClick={() => setDeleting(true)}
-            >
-              {t("chat.delete")}
-            </Button>
+      {compact ? (
+        <header className="page-header chat-context-bar">
+          <Link
+            to={orgPath(RouteId.SessionList, organizationId)}
+            className="chat-context-back"
+            aria-label={t("chat.backToSessions")}
+          >
+            <span aria-hidden="true">←</span>
+          </Link>
+          <div className="page-header-text chat-context-title">
+            <h1 tabIndex={-1}>{title}</h1>
+            <p className="chat-context-description">{headerDescription}</p>
           </div>
-        }
-      />
+          <div className="chat-context-actions">
+            <SessionStateBadge session={session} />
+            <Menu
+              onAction={(value) => {
+                if (value === ChatHeaderAction.Options) {
+                  setOptionsOpen(true);
+                } else if (value === ChatHeaderAction.Delete) {
+                  setDeleting(true);
+                }
+              }}
+            >
+              <MenuTrigger
+                variant={ButtonVariant.Secondary}
+                size={ButtonSize.Small}
+                className="chat-context-menu-trigger"
+                aria-label={t("chat.actions")}
+              >
+                <span aria-hidden="true">⋯</span>
+              </MenuTrigger>
+              <MenuContent align="end">
+                {canConfigure ? (
+                  <>
+                    <MenuItem value={ChatHeaderAction.Options}>
+                      {t("chat.options.title")}
+                    </MenuItem>
+                    <MenuSeparator />
+                  </>
+                ) : null}
+                <MenuItem value={ChatHeaderAction.Delete} destructive>
+                  {t("chat.delete")}
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          </div>
+        </header>
+      ) : (
+        <PageHeader
+          title={title}
+          description={headerDescription}
+          action={
+            <div className="header-actions">
+              <SessionStateBadge session={session} />
+              {canConfigure ? (
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  onClick={() => setOptionsOpen(true)}
+                >
+                  {t("chat.options.title")}
+                </Button>
+              ) : null}
+              <Button
+                variant={ButtonVariant.Danger}
+                onClick={() => setDeleting(true)}
+              >
+                {t("chat.delete")}
+              </Button>
+            </div>
+          }
+        />
+      )}
       <StateBanner
         session={session}
         onResume={() =>
@@ -500,16 +572,25 @@ export function TranscriptView({
     const onScroll = () => {
       const marker = end.current;
       if (!marker) return;
+      const viewport = window.visualViewport;
+      const viewportBottom = viewport
+        ? viewport.offsetTop + viewport.height
+        : window.innerHeight;
       following.current =
         marker.getBoundingClientRect().top <=
-        window.innerHeight - composerHeight() + FOLLOW_SLACK_PX;
+        viewportBottom - composerHeight() + FOLLOW_SLACK_PX;
     };
     window.addEventListener("scroll", onScroll, { passive: true });
+    const viewport = window.visualViewport;
+    viewport?.addEventListener("resize", followEnd);
+    viewport?.addEventListener("scroll", onScroll, { passive: true });
     const composer = composerRef?.current;
     const resize = composer ? new ResizeObserver(followEnd) : undefined;
     if (composer) resize?.observe(composer, { box: "border-box" });
     return () => {
       window.removeEventListener("scroll", onScroll);
+      viewport?.removeEventListener("resize", followEnd);
+      viewport?.removeEventListener("scroll", onScroll);
       resize?.disconnect();
     };
   }, [composerRef, composerHeight, followEnd]);
@@ -644,7 +725,7 @@ function Composer({
         }}
         onKeyDown={onKeyDown}
         error={error === undefined ? undefined : t(error)}
-        autoFocus
+        autoFocus={shouldAutoFocus()}
         autoResize
         rows={2}
       />

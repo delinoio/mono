@@ -374,5 +374,6 @@
   "sessions.kpi.loadedOnly": "Loaded sessions only",
   "browser.open": "Open in browser",
   "browser.continue": "Continue here",
-  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu."
+  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu.",
+  "chat.actions": "Session actions"
 }
