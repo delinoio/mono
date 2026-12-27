@@ -20,6 +20,10 @@ import (
 type ListenGate struct {
 	statement []byte
 	held      chan struct{}
+	// done ends every hold when the test function returns. A test that fails
+	// while the gate holds a statement then does not block the cleanups that
+	// wait for the listener, whatever order they were registered in.
+	done <-chan struct{}
 
 	mu   sync.Mutex
 	open chan struct{}
@@ -29,7 +33,7 @@ type ListenGate struct {
 // statements for the channel pass through the gate.
 func GateListen(t testing.TB, d *db.DB, channel string) (*db.DB, *ListenGate) {
 	t.Helper()
-	g := &ListenGate{statement: []byte("LISTEN " + channel), held: make(chan struct{}, 1), open: make(chan struct{})}
+	g := &ListenGate{statement: []byte("LISTEN " + channel), held: make(chan struct{}, 1), done: t.Context().Done(), open: make(chan struct{})}
 	close(g.open)
 	config := d.Pool.Config()
 	// The gate reads the statements, so the connections must not use TLS.
@@ -47,12 +51,11 @@ func GateListen(t testing.TB, d *db.DB, channel string) (*db.DB, *ListenGate) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	// A held statement must not block the cleanups that run before this one.
-	t.Cleanup(g.Release)
 	return &db.DB{Pool: pool}, g
 }
 
-// Hold blocks the next LISTEN statements until Release.
+// Hold blocks the next LISTEN statements until Release, or until the test
+// function returns.
 func (g *ListenGate) Hold() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -90,7 +93,10 @@ func (c *gatedConn) Write(data []byte) (int, error) {
 			case c.gate.held <- struct{}{}:
 			default:
 			}
-			<-open
+			select {
+			case <-open:
+			case <-c.gate.done:
+			}
 		}
 	}
 	return c.Conn.Write(data)
