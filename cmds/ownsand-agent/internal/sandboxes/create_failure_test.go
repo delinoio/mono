@@ -271,6 +271,7 @@ func TestCreateKeepsSandboxTrackedWhenTheEndFails(t *testing.T) {
 
 // TestCreateYieldsToConcurrentTTLEnd checks that a TTL end keeps ownership
 // whether it claims teardown before a retry or after the last failed attempt.
+// The create then replies ABORTED, as for a delete.
 func TestCreateYieldsToConcurrentTTLEnd(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -300,9 +301,7 @@ func TestCreateYieldsToConcurrentTTLEnd(t *testing.T) {
 			}
 			entry, err := e.m.Create(context.Background(), cmd)
 			e.m.bg.Wait()
-			if err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
-				t.Fatalf("create %v %v, want CREATING while Tick owns expiry", entry, err)
-			}
+			requireExpiryAborted(t, entry, err)
 			const (
 				deleted = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
 				reason  = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED
