@@ -52,7 +52,12 @@ import {
   deferNextReply,
 } from "./testing/form-submit-deferral.ts";
 import { listItems } from "./testing/list-rows.ts";
-import { fakeCheckout, renderApp, settle } from "./testing/render.tsx";
+import {
+  fakeCheckout,
+  renderApp,
+  renderAppWithI18n,
+  settle,
+} from "./testing/render.tsx";
 
 /** A token of an earlier link that waits in `sessionStorage`. */
 const EARLIER_INVITATION_TOKEN = "bai_earlier-token";
@@ -779,6 +784,18 @@ describe("list semantics", () => {
       await screen.findByRole("list", { name: "Linked organizations" }),
     );
   });
+
+  test.each([
+    { language: "en", name: "Linked organizations" },
+    { language: "ko", name: "연결된 조직" },
+  ])(
+    "linked organizations preview on Overview ($language)",
+    async ({ language, name }) => {
+      window.localStorage.setItem("delino.language", language);
+      await renderAppWithI18n(ACCOUNT_PATH);
+      expectExplicitList(await screen.findByRole("list", { name }));
+    },
+  );
 });
 
 describe("billing confirmations after a role refresh", () => {
