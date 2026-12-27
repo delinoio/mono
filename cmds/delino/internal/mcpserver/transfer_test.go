@@ -168,7 +168,7 @@ func TestAwaitTransferStopsOnServerCancellation(t *testing.T) {
 		result := make(chan error, 1)
 		start := time.Now()
 		go func() {
-			_, err := s.awaitTransfer(t.Context(), pending, MaxWait)
+			_, _, err := s.awaitTransfer(t.Context(), pending, MaxWait)
 			result <- err
 		}()
 

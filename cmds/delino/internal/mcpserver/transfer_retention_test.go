@@ -476,20 +476,33 @@ func TestTransferStatusKnownIDPendingCallerDeadline(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
-		// deadline and finish are relative to the start of the poll.
-		deadline, finish time.Duration
-		wait             int
-		late             bool
+		// deadline, finish and resume are relative to the start of the poll.
+		// resume is when the waiting poll runs again after its wake-up, as
+		// when the scheduler delays it. Zero means that it runs at once.
+		deadline, finish, resume time.Duration
+		wait                     int
+		late                     bool
 	}{
 		{name: "passed before a zero wait", deadline: -time.Second, wait: 0, late: true},
 		{name: "passed before a positive wait", deadline: -time.Second, wait: 1, late: true},
 		{name: "outcome at the deadline", deadline: time.Second, finish: time.Second, wait: 10, late: true},
 		{name: "outcome after the deadline", deadline: time.Second, finish: 2 * time.Second, wait: 10, late: true},
 		{name: "outcome before the deadline", deadline: 2 * time.Second, finish: time.Second, wait: 10},
+		{name: "outcome before the deadline, poll resumes after it", deadline: 2 * time.Second, finish: time.Second, resume: 3 * time.Second, wait: 10},
+		{name: "outcome at the deadline, poll resumes after it", deadline: 2 * time.Second, finish: 2 * time.Second, resume: 3 * time.Second, wait: 10, late: true},
+		{name: "outcome after the deadline, poll resumes after it", deadline: time.Second, finish: 2 * time.Second, resume: 3 * time.Second, wait: 10, late: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				s := New(Config{maxWait: time.Minute})
+				// The hook runs when the wait ends and holds the poll until
+				// resumeAt, so the poll observes the outcome later than the
+				// time at which the outcome was ready.
+				var resumeAt time.Time
+				s := New(Config{maxWait: time.Minute, afterTransferWait: func() {
+					if d := time.Until(resumeAt); d > 0 {
+						time.Sleep(d)
+					}
+				}})
 				defer s.Close()
 				want := &sandrun.DownloadResult{Files: 1, Bytes: 7}
 				tr, err := s.startTransfer("download", func(ctx context.Context, t *transfer) {
@@ -510,6 +523,7 @@ func TestTransferStatusKnownIDPendingCallerDeadline(t *testing.T) {
 				var deadline atomic.Pointer[time.Time]
 				at := time.Now().Add(tc.deadline)
 				deadline.Store(&at)
+				resumeAt = time.Now().Add(tc.resume)
 				ctx := movableDeadlineContext{Context: t.Context(), deadline: &deadline}
 
 				_, r, err := s.transferStatus(ctx, nil, transferStatusArgs{TransferID: tr.id, WaitSeconds: &tc.wait})

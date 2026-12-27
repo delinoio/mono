@@ -93,6 +93,10 @@ type transfer struct {
 	sync     *sandrun.SyncResult
 	download *sandrun.DownloadResult
 	err      error
+	// doneAt is when the transfer ended. finishTransfer sets it under mu
+	// before it closes done, so a waiter that sees done closed reads the
+	// time the result became ready, not the time the waiter woke.
+	doneAt time.Time
 }
 
 func (t *transfer) onProgress(p sandrun.TransferProgress) {
@@ -137,16 +141,27 @@ func (s *Server) finishTransfer(t *transfer) {
 	}
 	s.completeIDs[s.nextCompleteSlot] = t.id
 	s.nextCompleteSlot = (s.nextCompleteSlot + 1) % transferHistoryLimit
+	t.mu.Lock()
+	t.doneAt = time.Now()
+	t.mu.Unlock()
 	close(t.done)
 }
 
-// awaitTransfer waits up to wait and returns the result or the progress.
-func (s *Server) awaitTransfer(ctx context.Context, t *transfer, wait time.Duration) (transferResult, error) {
+// awaitTransfer waits up to wait and returns the result or the progress with
+// the time at which that outcome was ready: the end of the transfer for a
+// result, and the end of the wait for a progress snapshot. The time can be
+// earlier than the time at which the caller of awaitTransfer resumes, for
+// example when the scheduler runs the waiter late.
+func (s *Server) awaitTransfer(ctx context.Context, t *transfer, wait time.Duration) (transferResult, time.Time, error) {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
+	// ready is the time of the event that ended the wait. A wake that the
+	// poll cannot date (the caller or the server ended) uses the time of the
+	// wake itself.
+	var ready time.Time
 	select {
 	case <-t.done:
-	case <-timer.C:
+	case ready = <-timer.C:
 	case <-ctx.Done():
 	case <-s.ctx.Done():
 	}
@@ -154,25 +169,31 @@ func (s *Server) awaitTransfer(ctx context.Context, t *transfer, wait time.Durat
 		s.cfg.afterTransferWait()
 	}
 	if err := s.ctx.Err(); err != nil {
-		return transferResult{}, toolError(err)
+		return transferResult{}, time.Time{}, toolError(err)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	r := transferResult{TransferID: t.id, Kind: t.kind}
 	select {
 	case <-t.done:
+		// The outcome is ready when the transfer ended, even if the waiter
+		// picked another wake-up first or resumed later.
 		if t.err != nil {
-			return r, toolError(t.err)
+			return r, t.doneAt, toolError(t.err)
 		}
 		r.Sync, r.Download = t.sync, t.download
+		return r, t.doneAt, nil
 	default:
+		if ready.IsZero() {
+			ready = time.Now()
+		}
 		r.Running = true
 		r.Progress = &Progress{Phase: t.progress.Phase.String(), BytesDone: t.progress.BytesDone, BytesTotal: t.progress.BytesTotal}
 		if t.progress.Phase == 0 {
 			r.Progress.Phase = sandrun.TransferPreparing.String()
 		}
 	}
-	return r, nil
+	return r, ready, nil
 }
 
 // startedTransferResult returns the result of sync or download after it
@@ -214,7 +235,7 @@ func (s *Server) sync(ctx context.Context, _ *mcp.CallToolRequest, in syncArgs) 
 	if err != nil {
 		return nil, transferResult{}, toolError(err)
 	}
-	r, err := s.awaitTransfer(ctx, t, wait)
+	r, _, err := s.awaitTransfer(ctx, t, wait)
 	return s.startedTransferResult(ctx, r, err)
 }
 
@@ -246,7 +267,7 @@ func (s *Server) download(ctx context.Context, _ *mcp.CallToolRequest, in downlo
 	if err != nil {
 		return nil, transferResult{}, toolError(err)
 	}
-	r, err := s.awaitTransfer(ctx, t, wait)
+	r, _, err := s.awaitTransfer(ctx, t, wait)
 	return s.startedTransferResult(ctx, r, err)
 }
 
@@ -262,16 +283,25 @@ func (s *Server) transferStatus(ctx context.Context, _ *mcp.CallToolRequest, in 
 		// wait_seconds controls polling. The local credential check uses the tool cap.
 		return withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.missingTransferStatus))(ctx, nil, noArgs{})
 	}
-	r, err := s.awaitTransfer(ctx, t, wait)
+	// A caller that ended before the poll started gets its error whatever the
+	// transfer outcome is, so a result from before the deadline cannot hide
+	// that the caller has gone. Server shutdown keeps precedence:
+	// awaitTransfer reports it.
+	if callerErr := callerEnded(ctx, time.Now()); callerErr != nil && s.ctx.Err() == nil {
+		return nil, transferResult{}, toolError(callerErr)
+	}
+	r, ready, err := s.awaitTransfer(ctx, t, wait)
 	// awaitTransfer also wakes when the caller ends. Unlike sync and download,
 	// whose tool deadline hands the started transfer back as a snapshot, a
 	// status poll has no transfer to hand off: report the caller's end, even
-	// with a zero wait and over a failed transfer's stored error. callerEnded
-	// also rejects an outcome that is ready at or after the caller deadline
-	// while the context does not report it yet. The transfer stays pollable
-	// with a fresh context. Server shutdown keeps precedence: awaitTransfer
-	// already reported it.
-	if callerErr := callerEnded(ctx, time.Now()); callerErr != nil && s.ctx.Err() == nil {
+	// over a failed transfer's stored error. callerEnded compares the caller
+	// deadline with the time the outcome was ready, not with the time this
+	// poll resumed: an outcome that is ready at or after the deadline is late
+	// even while the context does not report it yet, and an outcome that was
+	// ready before it stays timely when the poll resumes later. The transfer
+	// stays pollable with a fresh context. Server shutdown keeps precedence:
+	// awaitTransfer already reported it.
+	if callerErr := callerEnded(ctx, ready); callerErr != nil && s.ctx.Err() == nil {
 		return nil, transferResult{}, toolError(callerErr)
 	}
 	return nil, r, err
