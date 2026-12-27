@@ -2043,10 +2043,18 @@ test("manages AI Gateway virtual keys and hybrid installations natively", async 
         return {
           requestId: "r2",
           resultJson: JSON.stringify({
-            TotalMicroUSD: 12_500_000,
-            TotalRequests: 42,
-            Groups: [{ Key: "2026-12-27", MicroUSD: 12_500_000 }],
+            MicroUSD: 12_500_000,
+            Requests: 42,
+            Groups: {},
           }),
+        };
+      }
+      if (action === "usage.list") {
+        return {
+          requestId: "r2b",
+          resultJson: JSON.stringify([
+            { ID: "u1", At: "2026-12-27T10:00:00Z", MicroUSD: 12_500_000 },
+          ]),
         };
       }
       if (action === "key.issue") {
@@ -2115,6 +2123,58 @@ test("revokes AI Gateway virtual keys using key.revoke", async () => {
     }),
   );
   expect(executed.some((e) => e.action === "key.cancel")).toBe(false);
+});
+
+test("loads AI Gateway usage totals without unsupported day grouping and buckets daily spend from usage.list", async () => {
+  const usageInputs: Record<string, unknown>[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      const input = JSON.parse(String(body.inputJson ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "usage.get") {
+        usageInputs.push(input);
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify({
+            MicroUSD: 5_000_000,
+            Requests: 7,
+            Groups: {
+              anthropic: { MicroUSD: 5_000_000, Requests: 7 },
+            },
+          }),
+        };
+      }
+      if (action === "usage.list") {
+        return {
+          requestId: "r3",
+          resultJson: JSON.stringify([
+            { ID: "u1", At: "2026-12-26T09:00:00Z", MicroUSD: 2_000_000 },
+            { ID: "u2", At: "2026-12-27T11:00:00Z", MicroUSD: 3_000_000 },
+          ]),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  expect(await screen.findByText("$5.00")).toBeTruthy();
+  expect(await screen.findByText("12-26")).toBeTruthy();
+  expect(screen.getByText("12-27")).toBeTruthy();
+  expect(usageInputs).toEqual([{}]);
 });
 
 test("invites organization members and creates session secrets in Workspace Admin", async () => {

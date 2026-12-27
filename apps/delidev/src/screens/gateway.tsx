@@ -92,6 +92,21 @@ interface GatewayRequestRecord {
   CreatedAt?: string;
 }
 
+interface GatewayUsageTotals {
+  Requests?: number;
+  MicroUSD?: number | string;
+}
+
+interface GatewayUsageReport extends GatewayUsageTotals {
+  Groups?: Record<string, GatewayUsageTotals>;
+}
+
+interface GatewayUsageRecord {
+  ID?: string;
+  At?: string;
+  MicroUSD?: number | string;
+}
+
 interface GatewayAlert {
   ID?: string;
   Message?: string;
@@ -206,12 +221,16 @@ export function GatewayWorkspace({
     queryKey: ["gateway-usage", organizationId, activeWs],
     enabled: Boolean(mgmt && activeWs),
     queryFn: ({ signal }) =>
-      execQuery<Record<string, unknown>>(
-        "usage.get",
-        { GroupBy: "day" },
-        {},
-        signal,
-      ),
+      execQuery<GatewayUsageReport>("usage.get", {}, {}, signal),
+  });
+
+  const usageRecords = useQuery({
+    queryKey: ["gateway-usage-records", organizationId, activeWs],
+    enabled: Boolean(mgmt && activeWs && tab === GatewayTab.Overview),
+    queryFn: async ({ signal }) => {
+      const data = await execQuery<unknown>("usage.list", {}, [], signal);
+      return asArray<GatewayUsageRecord>(data, "Records", "Items", "records");
+    },
   });
 
   const keys = useQuery({
@@ -359,31 +378,44 @@ export function GatewayWorkspace({
 
   const usageBuckets = useMemo(() => {
     const raw = usage.data;
-    const rows = asArray<Record<string, unknown>>(
-      raw,
-      "Groups",
-      "Buckets",
-      "Rows",
-      "Series",
-    );
+    const groupTotals =
+      raw?.Groups &&
+      typeof raw.Groups === "object" &&
+      !Array.isArray(raw.Groups)
+        ? Object.values(raw.Groups)
+        : [];
+    const records = usageRecords.data ?? [];
     const totalMicros =
-      toBigIntMicros(raw?.TotalMicroUSD as number | string | undefined) ||
-      toBigIntMicros(raw?.MicroUSD as number | string | undefined) ||
-      rows.reduce(
-        (acc, r) =>
-          acc + toBigIntMicros((r.MicroUSD ?? r.CostMicroUSD) as number),
-        0n,
-      );
+      raw?.MicroUSD !== undefined
+        ? toBigIntMicros(raw.MicroUSD)
+        : groupTotals.length > 0
+          ? groupTotals.reduce((acc, g) => acc + toBigIntMicros(g.MicroUSD), 0n)
+          : records.reduce((acc, r) => acc + toBigIntMicros(r.MicroUSD), 0n);
     const totalRequests =
-      Number(raw?.Requests ?? raw?.TotalRequests ?? 0) ||
-      rows.reduce((acc, r) => acc + Number(r.Requests ?? 0), 0);
-    const series = rows.slice(-7).map((r, i) => ({
-      label: String(r.Key ?? r.Day ?? r.Date ?? `D${i + 1}`).slice(-5),
-      micros: Number(toBigIntMicros((r.MicroUSD ?? r.CostMicroUSD) as number)),
-    }));
+      raw?.Requests !== undefined
+        ? Number(raw.Requests)
+        : groupTotals.length > 0
+          ? groupTotals.reduce((acc, g) => acc + Number(g.Requests ?? 0), 0)
+          : records.length;
+    const byDay = new Map<string, bigint>();
+    for (const r of records) {
+      if (!r.At) continue;
+      const parsed = Date.parse(r.At);
+      if (!Number.isFinite(parsed)) continue;
+      const day = new Date(parsed).toISOString().slice(0, 10);
+      byDay.set(day, (byDay.get(day) ?? 0n) + toBigIntMicros(r.MicroUSD));
+    }
+    const series = [...byDay.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .slice(-7)
+      .map(([day, micros]) => ({
+        day,
+        label: day.slice(-5),
+        micros: Number(micros),
+      }));
     const maxVal = Math.max(1, ...series.map((s) => s.micros));
     return { totalMicros, totalRequests, series, maxVal };
-  }, [usage.data]);
+  }, [usage.data, usageRecords.data]);
 
   const activeKeysCount = (keys.data ?? []).filter(
     (k) => !k.Revoked && !k.Canceled,
@@ -521,6 +553,9 @@ export function GatewayWorkspace({
             {directory.isError ? (
               <Failure error={directory.error} retry={directory.refetch} />
             ) : null}
+            {usage.isError ? (
+              <Failure error={usage.error} retry={usage.refetch} />
+            ) : null}
             <StatGrid className="kpi-grid">
               <StatCard
                 label={t("gateway.kpi.spend")}
@@ -552,7 +587,14 @@ export function GatewayWorkspace({
 
             <div className="two-col-grid">
               <SectionCard title={t("gateway.spendChart")}>
-                {usageBuckets.series.length === 0 ? (
+                {usageRecords.isError ? (
+                  <Failure
+                    error={usageRecords.error}
+                    retry={usageRecords.refetch}
+                  />
+                ) : !usageRecords.data ? (
+                  <LoadingList rows={2} />
+                ) : usageBuckets.series.length === 0 ? (
                   <EmptyState title={t("gateway.noUsage")} />
                 ) : (
                   <div
@@ -560,7 +602,7 @@ export function GatewayWorkspace({
                     aria-label={t("gateway.spendChart")}
                   >
                     {usageBuckets.series.map((bar) => (
-                      <div key={bar.label} className="bar-chart-col">
+                      <div key={bar.day} className="bar-chart-col">
                         <div className="bar-chart-track">
                           <div
                             className="bar-chart-fill"
