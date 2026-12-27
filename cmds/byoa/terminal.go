@@ -9,9 +9,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
+
+// typedAheadPause is the time without a line after which no typed line waits.
+const typedAheadPause = 200 * time.Millisecond
 
 // terminal shows the events of a run in their order and asks the permission
 // requests. One goroutine writes everything. While a question is open, the
@@ -34,7 +38,8 @@ type terminal struct {
 	// so a line that the user typed for an earlier question answers no other.
 	lines chan string
 
-	read     func()
+	// start starts to read the input. It does so only once.
+	start    func()
 	inputEnd chan struct{}
 	done     chan struct{}
 }
@@ -53,7 +58,7 @@ func newTerminal(printer *printer, input io.Reader, output io.Writer, answer fun
 	t.changed = sync.NewCond(&t.mu)
 	// Read only after the first question, because a read stops a program in the
 	// background.
-	t.read = sync.OnceFunc(func() { go t.readLines() })
+	t.start = sync.OnceFunc(t.dropTypedAhead)
 	go t.show()
 	return t
 }
@@ -122,15 +127,17 @@ func (t *terminal) show() {
 }
 
 func (t *terminal) ask(request *byoav1.PermissionRequest, closed <-chan struct{}) {
-	lines := make(chan string, 16)
-	t.setLines(lines)
-	defer t.setLines(nil)
 	for i, option := range request.GetOptions() {
 		fmt.Fprintf(t.output, "  %d) %s\n", i+1, printableLine(option.GetLabel()))
 	}
+	// The first question starts the reader. Do this before the question opens,
+	// so that a line typed earlier cannot answer it.
+	t.start()
+	lines := make(chan string, 16)
+	t.setLines(lines)
+	defer t.setLines(nil)
 	for {
 		fmt.Fprint(t.output, "Select an option: ")
-		t.read()
 		line, open := t.next(lines, closed)
 		if isClosed(closed) {
 			fmt.Fprintln(t.output, "\nThe request closed.")
@@ -144,6 +151,30 @@ func (t *terminal) ask(request *byoav1.PermissionRequest, closed <-chan struct{}
 		number, err := strconv.Atoi(strings.TrimSpace(line))
 		if err == nil && number >= 1 && number <= len(request.GetOptions()) {
 			t.answer(request.GetPermissionRequestId(), request.GetOptions()[number-1].GetOptionId())
+			return
+		}
+	}
+}
+
+// dropTypedAhead starts the reader and drops the lines that already wait, so
+// that they cannot answer the first question. Later lines need no such step,
+// because the reader then takes each line when it arrives.
+//
+// The pause is a workaround: Go has no portable call that tells whether input
+// waits or that discards the input of a terminal. A line that the system
+// delivers only after the pause counts as typed for the question. Remove the
+// pause when byoa can discard the input on Linux, macOS and Windows.
+func (t *terminal) dropTypedAhead() {
+	lines := make(chan string, 1)
+	t.setLines(lines)
+	defer t.setLines(nil)
+	go t.readLines()
+	for {
+		select {
+		case <-lines:
+		case <-t.inputEnd:
+			return
+		case <-time.After(typedAheadPause):
 			return
 		}
 	}

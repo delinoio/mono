@@ -116,6 +116,9 @@ export function AppShellNavProvider({ children }: { children: ReactNode }) {
       const active = Boolean(
         (event as CustomEvent<{ active?: boolean }>).detail?.active,
       );
+      // Cancelling the registration tells a product that mounts after the
+      // host-ready event that this host shows the trigger.
+      if (active) event.preventDefault();
       setExternalCount((count) => Math.max(0, count + (active ? 1 : -1)));
       if (!active) setExternalOpen(false);
     };

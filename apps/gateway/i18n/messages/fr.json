@@ -126,6 +126,8 @@
   "workspace.selectOrCreateAWorkspace": "Sélectionnez ou créez un espace de travail",
   "workspace.openAccessToViewYour": "Ouvrez Accès pour voir vos organisations, équipes et sessions personnelles, ou pour créer un espace de travail.",
   "workspace.openAccess": "Ouvrir Accès",
+  "workspace.selectAWorkspace": "Sélectionnez un espace de travail",
+  "workspace.selectedWorkspaceUnavailable": "L’espace de travail que vous avez sélectionné n’est plus disponible. Sélectionnez un autre espace de travail pour continuer.",
   "signIn.signInTitle": "Se connecter",
   "signIn.signInHint": "Routez entre les fournisseurs, appliquez des budgets et tracez les requêtes en local sans collecter les conversations.",
   "signIn.signInField": "Adresse e-mail",

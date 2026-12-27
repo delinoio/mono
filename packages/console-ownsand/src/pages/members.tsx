@@ -371,6 +371,8 @@ function Invitations() {
   const { organizationId } = useOrg();
   const i18n = useI18n();
   const { t, lang } = i18n;
+  // The revoke toast follows an await, so it uses the language active then.
+  const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
   const refresh = () => invalidateServices(queryClient, MemberService);
@@ -537,7 +539,7 @@ function Invitations() {
             organizationId,
             invitationId: revoking.invitationId,
           });
-          toast.success(t("invitations.revoked"));
+          toast.success(latestT("invitations.revoked"));
         }}
       />
       <FormDialog
