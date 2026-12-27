@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+export function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value)
+    throw new Error(
+      `${name} is not set. Run pnpm test:e2e:api from the repository root.`,
+    );
+  return value;
+}
+
+type Session = { origin: string; items: string[][] };
+
+export async function newUser(
+  path: "/users" | "/users/device-owner" = "/users",
+) {
+  const response = await fetch(`${requiredEnv("E2E_LOGTO_ENDPOINT")}${path}`, {
+    method: "POST",
+  });
+  if (!response.ok) throw new Error(`POST ${path}: ${response.status}`);
+  return (await response.json()) as {
+    items: string[][];
+    billingAccountName?: string;
+    organizationId?: string;
+  };
+}
+
+export async function signIn(
+  browser: {
+    addInitScript(
+      script: (session: Session) => void,
+      session: Session,
+    ): Promise<void>;
+  },
+  user: { items: string[][] },
+) {
+  await browser.addInitScript(
+    ({ origin, items }) => {
+      if (
+        location.origin !== origin ||
+        sessionStorage.getItem("e2e-session-seeded")
+      )
+        return;
+      sessionStorage.setItem("e2e-session-seeded", "true");
+      for (const [key, value] of items) localStorage.setItem(key, value);
+    },
+    { origin: requiredEnv("E2E_CONSOLE_URL"), items: user.items },
+  );
+}
