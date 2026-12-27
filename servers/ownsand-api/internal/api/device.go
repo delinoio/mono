@@ -593,10 +593,9 @@ func (s *Service) stampTombstonesTx(ctx context.Context, tx pgx.Tx, orgID string
 //
 // The job is recorded after the row DELETE: the DELETE waits for every
 // signing transaction that holds the row (handleSignedURLRequest takes
-// FOR SHARE), so the job's final_sweep_after (now + signedURLLifetime) is
-// computed after the last URL that can exist for the prefix was signed and
-// is never earlier than its expiry. The export state comes from the
-// deleted row (RETURNING), which is current even when the DELETE waited.
+// FOR SHARE), so startCleanupJobTx reads the expiry of the last upload URL
+// that can exist for the prefix. The export state comes from the deleted
+// row (RETURNING), which is current even when the DELETE waited.
 //
 // extraRecipients lists device IDs that get the snapshot-deleted event in
 // addition to the holders that the database lists (the device of the

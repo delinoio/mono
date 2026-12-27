@@ -410,9 +410,8 @@ func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID str
 	}
 	// The job is recorded after the cascade: the DELETE waits for every
 	// signing transaction that holds a snapshot row of the organization
-	// (handleSignedURLRequest takes FOR SHARE), so final_sweep_after is
-	// computed after the last URL that can exist for the prefix was signed
-	// and is never earlier than its expiry.
+	// (handleSignedURLRequest takes FOR SHARE), so startCleanupJobTx reads
+	// the expiry of the last upload URL that can exist for the prefix.
 	if err := s.startCleanupJobTx(ctx, tx, orgID, organizationKeyPrefix+orgID+"/"); err != nil {
 		return nil, nil, err
 	}
@@ -425,12 +424,32 @@ func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID str
 	return devices, failures, nil
 }
 
-// startCleanupJobTx records an R2 clean-up job for prefix.
+// startCleanupJobTx records an R2 clean-up job for prefix. The caller has
+// stopped URL signing for prefix in q: it holds or deleted the snapshot rows.
+//
+// The final sweep is due at the latest recorded expiry of the upload URLs
+// under prefix, and never earlier than signedURLLifetime from now. The
+// recorded expiry comes from the clock of the signer, which can read later
+// than this clock. The lifetime floor covers URLs without a record, which an
+// instance of an earlier release signed.
 func (s *Service) startCleanupJobTx(ctx context.Context, q pgx.Tx, orgID, prefix string) error {
 	now := s.now()
-	_, err := q.Exec(ctx, `INSERT INTO r2_cleanup_jobs (job_id, organization_id, prefix, create_time, final_sweep_after, next_attempt_time)
-		VALUES ($1, $2, $3, $4, $5, $4)`, newID(), orgID, prefix, now, now.Add(signedURLLifetime))
-	return err
+	floor := now.Add(signedURLLifetime)
+	jobID := newID()
+	var finalAfter time.Time
+	// GREATEST ignores the NULL of a prefix without a record.
+	if err := q.QueryRow(ctx, `INSERT INTO r2_cleanup_jobs (job_id, organization_id, prefix, create_time, final_sweep_after, next_attempt_time)
+		VALUES ($1, $2, $3, $4, GREATEST($5::timestamptz,
+			(SELECT max(expire_time) FROM r2_upload_expiries WHERE organization_id = $2 AND starts_with(prefix, $3))), $4)
+		RETURNING final_sweep_after`, jobID, orgID, prefix, now, floor).Scan(&finalAfter); err != nil {
+		return err
+	}
+	// The database keeps microseconds, so compare at that precision.
+	if extension := finalAfter.Sub(floor.Truncate(time.Microsecond)); extension > time.Microsecond {
+		s.Logger.WarnContext(ctx, "r2_cleanup_final_sweep_extended", slog.String("job_id", jobID), slog.String("organization_id", orgID),
+			slog.Duration("extension", extension))
+	}
+	return nil
 }
 
 func (h OrganizationHandler) TransferOwnership(ctx context.Context, req *connect.Request[ownsandv1.TransferOwnershipRequest]) (*connect.Response[ownsandv1.TransferOwnershipResponse], error) {

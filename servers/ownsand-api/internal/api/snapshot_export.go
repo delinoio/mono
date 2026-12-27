@@ -394,9 +394,11 @@ func partKey(prefix string, part int32) string {
 // The eligibility check and the signing run in one transaction that holds
 // the snapshot row with FOR SHARE, so snapshot and organization deletion
 // (whose row DELETE conflicts with that lock) wait for the signer and
-// record their clean-up job afterwards: every URL expires at or before the
-// job's final_sweep_after, and a request that loses the race finds no row
-// and gets no URL. The transaction ends before the grant is written to the
+// record their clean-up job afterwards, and a request that loses the race
+// finds no row and gets no URL. The transaction also records the latest
+// expiry of the UPLOAD URLs, which the clean-up job waits for, so every URL
+// expires at or before the job's final_sweep_after even when the clock of
+// the deletion reads earlier than the clock of the signer. The transaction ends before the grant is written to the
 // agent channel, so a slow channel never holds the lock. The lock order is
 // the snapshot row only: the signer takes no device or organization row
 // lock.
@@ -487,6 +489,7 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 			return refuse(ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "invalid operation")
 		}
 		var urls []*ownsandv1.SignedPartUrl
+		var latestExpiry time.Time
 		for _, n := range r.GetPartNumbers() {
 			if n < 1 || n > maxSnapshotParts {
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "invalid part number")
@@ -496,6 +499,16 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "signing failed")
 			}
 			urls = append(urls, &ownsandv1.SignedPartUrl{PartNumber: n, Url: u, ExpireTime: ts(exp)})
+			if exp.After(latestExpiry) {
+				latestExpiry = exp
+			}
+		}
+		// Only an upload can add an object after a sweep. The record commits
+		// before the grant is sent.
+		if r.GetOperation() == ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD {
+			if err := recordUploadExpiryTx(ctx, tx, conn.OrganizationID, prefix, latestExpiry); err != nil {
+				return err
+			}
 		}
 		grant.PartUrls = urls
 		return nil
@@ -526,6 +539,16 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 	s.Logger.InfoContext(ctx, "signed_urls_issued", slog.String("device_id", conn.DeviceID), slog.String("snapshot_id", grant.GetSnapshotId()),
 		slog.String("operation", r.GetOperation().String()), slog.Int("parts", len(grant.PartUrls)))
 	return nil
+}
+
+// recordUploadExpiryTx raises the latest expiry of the upload URLs signed
+// for prefix to expiry. The caller holds the snapshot row of prefix, so no
+// deletion can record a clean-up job before this record commits.
+func recordUploadExpiryTx(ctx context.Context, tx pgx.Tx, orgID, prefix string, expiry time.Time) error {
+	_, err := tx.Exec(ctx, `INSERT INTO r2_upload_expiries (organization_id, prefix, expire_time) VALUES ($1, $2, $3)
+		ON CONFLICT (organization_id, prefix) DO UPDATE SET expire_time = GREATEST(r2_upload_expiries.expire_time, excluded.expire_time)`,
+		orgID, prefix, expiry)
+	return err
 }
 
 // noAssignedImportReason is the fixed reason of a DOWNLOAD request without an

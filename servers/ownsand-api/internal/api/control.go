@@ -826,7 +826,11 @@ func (c *Control) RunCleanupOnce(ctx context.Context) {
 				return err
 			}
 			if firstDone && !s.now().Before(finalAfter) {
-				if _, err := tx.Exec(ctx, "DELETE FROM r2_cleanup_jobs WHERE job_id = $1", id); err != nil {
+				// The upload expiry records that this job waited for go with
+				// it.
+				if _, err := tx.Exec(ctx, `WITH job AS (DELETE FROM r2_cleanup_jobs WHERE job_id = $1 RETURNING organization_id, prefix, final_sweep_after)
+					DELETE FROM r2_upload_expiries AS e USING job
+					WHERE e.organization_id = job.organization_id AND starts_with(e.prefix, job.prefix) AND e.expire_time <= job.final_sweep_after`, id); err != nil {
 					return err
 				}
 				completedJobID = id
