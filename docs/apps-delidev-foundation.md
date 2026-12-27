@@ -251,7 +251,7 @@ This section owns the release channels, the signing decisions and the setup of t
 - One version applies to every target. The [native version step](repository-workflow-contract.md#native-app-versions) updates `apps/delidev/package.json`, `apps/delidev/src-tauri/Cargo.toml`, the root `Cargo.lock`, `apps/delidev/src-tauri/tauri.conf.json` and the iOS host project together.
 - Tauri derives the iOS bundle version and the Android version code from the version in `tauri.conf.json`. Do not set them separately.
 - The maintainer has declared that DeliDev uses only exempt encryption. The iOS target sets [`ITSAppUsesNonExemptEncryption`](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption) to `false` in both `project.yml` and `delidev_iOS/Info.plist` so App Store Connect receives the declaration with each build. The maintainer must review this declaration when the app or its dependencies change how they use encryption.
-- When a DeliDev build, a signature or a store check fails, the run deploys nothing and creates no version commit and no tag for any package.
+- Server and static site deployments run independently of DeliDev builds, signing and store checks. If any of those DeliDev jobs fails, deployments can still finish and stay live, but the run creates no version commit or tags for any package.
 - Store uploads and the GitHub Release start after the version commit and the tags exist. Each store upload can be retried separately, also when the store already has the build of that version.
 
 ### Mobile projects

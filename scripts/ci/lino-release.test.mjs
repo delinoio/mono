@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { workflowJob } from "./workflow-job.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import { readProfile } from "./delidev-release.mjs";
 import { checkApp, checkIosArchive, draft, plan } from "./lino-release.mjs";
@@ -251,24 +252,49 @@ test("the manual workflow isolates signing from the build and downloads by artif
   assert.doesNotMatch(sign, /upload-artifact|pnpm install|tauri build/);
 });
 
-test("deployment calls TestFlight only after tagging a Lino release", () => {
+test("deployment builds Lino alongside other builds and uploads that archive only after tagging", () => {
   const deploy = readFileSync(
     new URL("../../.github/workflows/deploy.yml", import.meta.url),
     "utf8",
   );
   assert.match(
     deploy,
-    /git diff --quiet .* HEAD -- .*lino-ios\.yml scripts\/ci\//,
+    /git diff --quiet .* HEAD -- .*lino-ios-build\.yml .*lino-ios\.yml scripts\/ci\//,
   );
   assert.match(
     deploy,
     /lino_version: \$\{\{ steps.plan.outputs.lino_version \}\}/,
   );
-  const job = deploy.split("\n  upload-lino-testflight:\n")[1].split("\n\n")[0];
-  assert.match(job, /needs: \[plan, release\]/);
+  const build = workflowJob(deploy, "build-lino-ios");
+  assert.match(build, /^    needs: plan$/m);
+  assert.match(build, /^    if: needs\.plan\.outputs\.lino_version != ''$/m);
+  assert.match(build, /uses: \.\/\.github\/workflows\/lino-ios-build\.yml/);
+  assert.match(build, /revision: \$\{\{ needs\.plan\.outputs\.sha \}\}/);
+  assert.match(
+    build,
+    /version: \$\{\{ needs\.plan\.outputs\.lino_version \}\}/,
+  );
+  assert.doesNotMatch(build, /secrets:|environment:/);
+  for (const name of ["deploy-servers", "deploy-static-sites"]) {
+    assert.doesNotMatch(workflowJob(deploy, name), /\bbuild-lino-ios\b/);
+  }
+  const release = workflowJob(deploy, "release");
+  for (const name of [
+    "deploy-servers",
+    "deploy-static-sites",
+    "build-lino-ios",
+  ])
+    assert.match(release, new RegExp(`^        ${name},$`, "m"));
+  assert.match(release, /!cancelled\(\) && !failure\(\)/);
+  const job = workflowJob(deploy, "upload-lino-testflight");
+  assert.match(job, /needs: \[plan, build-lino-ios, release\]/);
   assert.match(
     job,
-    /needs.release.result == 'success' && needs.plan.outputs.lino_version != ''/,
+    /needs\.release\.result == 'success' && needs\.build-lino-ios\.result == 'success' && needs\.plan\.outputs\.lino_version != ''/,
+  );
+  assert.match(
+    job,
+    /artifact: \$\{\{ needs\.build-lino-ios\.outputs\.artifact \}\}/,
   );
   assert.match(job, /uses: \.\/\.github\/workflows\/lino-ios\.yml/);
   assert.match(job, /revision: \$\{\{ needs.plan.outputs.sha \}\}/);
@@ -302,32 +328,67 @@ test("Deploy passes only the required Lino signing and upload secrets", () => {
   assert.equal(job.match(/\$\{\{ secrets\./g)?.length, names.size);
 });
 
-test("TestFlight checks deployment inputs or manual review before building and signing", () => {
+test("the reusable iOS build returns an unsigned archive ID without signing secrets", () => {
+  const build = readFileSync(
+    new URL("../../.github/workflows/lino-ios-build.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(build, /value: \$\{\{ jobs\.build\.outputs\.artifact \}\}/);
+  assert.match(
+    build,
+    /artifact: \$\{\{ steps\.upload\.outputs\.artifact-id \}\}/,
+  );
+  assert.match(
+    build,
+    /if: steps\.upload\.outputs\.artifact-id == ''\s+run: exit 1/,
+  );
+  assert.match(build, /ref: \$\{\{ inputs\.revision \}\}/);
+  assert.match(build, /VERSION: \$\{\{ inputs\.version \}\}/);
+  assert.match(build, /native-version\.mjs set @apps\/lino/);
+  assert.match(build, /tauri ios build --ci --archive-only --no-sign/);
+  assert.doesNotMatch(build, /secrets\.|contents: write|environment: releases/);
+});
+
+test("TestFlight verifies the tag on both paths and rebuilds only for a reviewed manual retry", () => {
   const workflow = readFileSync(
     new URL("../../.github/workflows/lino-ios.yml", import.meta.url),
     "utf8",
   );
-  const [build, sign] = workflow.split("\n  testflight:\n");
-  assert.match(build, /workflow_dispatch:/);
-  assert.match(build, /if: github.ref == 'refs\/heads\/main'/);
-  assert.match(build, /workflow_call:/);
+  const [review, sign] = workflow.split("\n  testflight:\n");
+  assert.match(review, /workflow_dispatch:/);
+  assert.match(review, /if: github.ref == 'refs\/heads\/main'/);
+  assert.match(review, /workflow_call:/);
   assert.match(
-    build,
+    review,
     /inputs.revision == '' && !inputs.export_reviewed \}\}\s+run: exit 1/,
   );
-  assert.match(build, /ref: \$\{\{ github.sha \}\}\s+fetch-depth: 0/);
-  assert.match(build, /lino-release\.mjs plan refs\/remotes\/origin\/main/);
+  assert.match(review, /ref: \$\{\{ github.sha \}\}\s+fetch-depth: 0/);
+  assert.match(review, /lino-release\.mjs plan refs\/remotes\/origin\/main/);
   assert.match(
-    build,
+    review,
     /inputs.revision != '' && \(steps.release.outputs.revision != inputs.revision \|\| steps.release.outputs.version != inputs.version\)\s+run: exit 1/,
   );
-  assert.match(build, /ref: \$\{\{ needs.plan.outputs.revision \}\}/);
-  assert.match(build, /native-version\.mjs set @apps\/lino/);
-  assert.match(build, /tauri ios build --ci --archive-only --no-sign/);
-  assert.doesNotMatch(build, /secrets\.|contents: write|environment: releases/);
+  const build = workflowJob(workflow, "build");
+  assert.match(build, /needs: plan\s+if: inputs\.revision == ''/);
+  assert.match(build, /uses: \.\/\.github\/workflows\/lino-ios-build\.yml/);
+  assert.match(build, /revision: \$\{\{ needs\.plan\.outputs\.revision \}\}/);
+  assert.match(build, /version: \$\{\{ needs\.plan\.outputs\.version \}\}/);
+  assert.doesNotMatch(
+    review,
+    /secrets\.|contents: write|environment: releases/,
+  );
+  assert.match(sign, /needs: \[plan, build\]/);
+  assert.match(
+    sign,
+    /!cancelled\(\) && !failure\(\) && needs\.plan\.result == 'success'/,
+  );
   assert.match(sign, /environment: releases/);
-  assert.match(sign, /if: needs\.build\.outputs\.artifact == ''\s+run: exit 1/);
-  assert.match(sign, /artifact-ids: \$\{\{ needs.build.outputs.artifact \}\}/);
+  assert.match(
+    sign,
+    /ARCHIVE_ID: \$\{\{ inputs\.artifact \|\| needs\.build\.outputs\.artifact \}\}/,
+  );
+  assert.match(sign, /if: env\.ARCHIVE_ID == ''\s+run: exit 1/);
+  assert.match(sign, /artifact-ids: \$\{\{ env\.ARCHIVE_ID \}\}/);
   assert.match(sign, /secrets\.LINO_APPLE_APP_STORE_PROVISIONING_PROFILE/);
   assert.match(
     sign,

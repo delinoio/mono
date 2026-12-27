@@ -658,12 +658,25 @@ test("the builds have no secrets, and the jobs with secrets build nothing", () =
   }
 });
 
-test("every signature exists before the version commit, and uploads follow it", () => {
-  for (const name of ["release", "deploy-servers"]) {
-    const job = workflowJob(deployWorkflow, name);
-    for (const needed of ["build-delidev", ...signingJobs])
-      assert.match(job, new RegExp(`^ {8}${needed},$`, "m"), name);
+test("DeliDev builds and signing can overlap server and site deployments", () => {
+  assert.match(
+    workflowJob(deployWorkflow, "build-delidev"),
+    /^    needs: plan$/m,
+  );
+  for (const name of ["deploy-servers", "deploy-static-sites"]) {
+    assert.doesNotMatch(
+      workflowJob(deployWorkflow, name),
+      /\b(?:build|sign)-delidev\b/,
+      name,
+    );
   }
+});
+
+test("the version commit waits for DeliDev builds and signatures, and uploads follow it", () => {
+  const release = workflowJob(deployWorkflow, "release");
+  for (const needed of ["build-delidev", ...signingJobs])
+    assert.match(release, new RegExp(`^ {8}${needed},$`, "m"), needed);
+  assert.match(release, /!cancelled\(\) && !failure\(\)/);
   for (const name of uploadJobs) {
     const job = workflowJob(deployWorkflow, name);
     assert.match(job, /^ {4}needs: \[plan, sign-delidev-[a-z]+, release\]$/m);

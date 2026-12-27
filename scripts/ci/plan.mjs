@@ -79,6 +79,10 @@ const changesetInputs = new Set([
 const workspaceNodeTest = "scripts/ci/workspace-node.test.mjs";
 const fixtureTestInputs = new Map([
   [".github/workflows/lino-macos.yml", ["scripts/ci/lino-release.test.mjs"]],
+  [
+    ".github/workflows/lino-ios-build.yml",
+    ["scripts/ci/lino-release.test.mjs"],
+  ],
   [".github/workflows/lino-ios.yml", ["scripts/ci/lino-release.test.mjs"]],
   [".github/workflows/nightly-tests.yml", ["scripts/ci/ci-workflows.test.mjs"]],
   [

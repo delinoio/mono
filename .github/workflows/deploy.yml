@@ -1,10 +1,11 @@
 name: Deploy
-# Deploys the packages selected by the pending changesets on `main`, in
-# dependency order: servers (Fly.io and the shared VPS) first, then
-# static sites (Cloudflare Pages). After the version commit and tags, it
-# publishes the binary releases (GitHub Releases and the signed agent update
-# manifest on R2), the self-hosted Gateway image on GHCR, the npm packages and
-# the DeliDev app (GitHub Release, update manifest, TestFlight and Google Play).
+# Pending changesets on `main` select the jobs to run. Builds run in parallel
+# and signing starts as each job's inputs become available. Deploy servers
+# (Fly.io and the shared VPS), then static sites (Cloudflare Pages). Both
+# deployments can overlap DeliDev builds and signing and the Lino iOS build.
+# Wait for all selected builds, signatures and deployments before tagging.
+# After tagging, publish binaries, npm packages and DeliDev, and upload Lino
+# to TestFlight. The Gateway image on GHCR waits for binary publication.
 # The PlanetScale Postgres database has no migration job yet; see
 # docs/repository-workflow-contract.md#deployment-workflow.
 on:
@@ -83,7 +84,7 @@ jobs:
         env:
           DISPATCH_SHA: ${{ github.sha }}
         run: |
-          if ! git diff --quiet "$DISPATCH_SHA" HEAD -- .github/workflows/deploy.yml .github/workflows/lino-ios.yml scripts/ci/; then
+          if ! git diff --quiet "$DISPATCH_SHA" HEAD -- .github/workflows/deploy.yml .github/workflows/lino-ios-build.yml .github/workflows/lino-ios.yml scripts/ci/; then
             echo "::error::The deploy workflow or its scripts changed on main after this run was dispatched at $DISPATCH_SHA. Start a new deployment."
             exit 1
           fi
@@ -210,14 +211,560 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-static-sites:
+    name: Build static sites
+    needs: plan
+    if: needs.plan.outputs.has_static_sites == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      artifact_id: ${{ steps.site-artifact.outputs.artifact-id }}
+    # No deployment environment and no secrets: the build runs third-party
+    # build plugins, so it runs on its own runner. The deploy job receives
+    # only the built output, never this workspace.
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          # Production artifacts must contain Git LFS objects, not pointers.
+          lfs: true
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build in dependency order
+        env:
+          SITES: ${{ needs.plan.outputs.static_sites }}
+          # Public build-time values (for example the Logto application IDs)
+          # come from repository variables, not secrets: they end up in the
+          # public bundle. Each site gets only the variables that its
+          # `deploy.buildEnv` maps.
+          BUILD_VARIABLES: ${{ toJSON(vars) }}
+        run: scripts/ci/deploy-targets.sh build-static-sites
+      - name: Pack the build output
+        env:
+          SITES: ${{ needs.plan.outputs.static_sites }}
+        run: scripts/ci/deploy-targets.sh pack-static-sites
+      - id: site-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: static-sites-${{ needs.plan.outputs.changeset_plan_artifact_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/static-sites.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  build-binaries:
+    name: Build binaries
+    needs: plan
+    if: needs.plan.outputs.has_binaries == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # No deployment environment and no secrets: the build compiles
+    # third-party modules. The signing and publishing jobs receive only the
+    # built files.
+    # Uploads from failed attempts can remain in the same run. Use distinct
+    # names and pass only this job's artifact IDs to consumers.
+    outputs:
+      gateway_images_id: ${{ steps.gateway-images.outputs.artifact-id }}
+      release_artifact_id: ${{ steps.upload-release.outputs.artifact-id }}
+      unsigned_setup_id: ${{ steps.windows-setup.outputs.artifact-id }}
+      unsigned_darwin_artifact_id: ${{ steps.upload-unsigned-darwin.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          # Production artifacts must contain Git LFS objects, not pointers.
+          lfs: true
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        if: needs.plan.outputs.gateway_version != ''
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: needs.plan.outputs.gateway_version != ''
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        if: needs.plan.outputs.gateway_version != ''
+        with:
+          platforms: arm64
+          cache-image: false
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - name: Build every platform without cgo and the license notices
+        env:
+          BINARIES: ${{ needs.plan.outputs.binaries }}
+        run: scripts/ci/release-binaries.sh build cross "$RUNNER_TEMP/binaries"
+      - name: Build the standalone OwnSand Windows installers
+        if: needs.plan.outputs.ownsand_installers == 'true'
+        env:
+          BINARIES: ${{ needs.plan.outputs.binaries }}
+        run: |
+          version="$(jq -er '.[] | select(.name == "ownsand-agent") | .version' <<< "$BINARIES")"
+          cmds/ownsand-agent/packaging/build-windows.sh "$RUNNER_TEMP/binaries/release/ownsand-agent" "$RUNNER_TEMP/windows-setup" "$version"
+      - id: windows-setup
+        if: needs.plan.outputs.ownsand_installers == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ownsand-unsigned-setup-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-setup
+          if-no-files-found: error
+          retention-days: 30
+      - id: gateway-images
+        if: needs.plan.outputs.gateway_version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gateway-images-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/binaries/gateway-images.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+      - id: upload-release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/binaries/release
+          if-no-files-found: error
+          retention-days: 30
+      - id: upload-unsigned-darwin
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries-unsigned-darwin-${{ needs.plan.outputs.sha }}-cross-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/binaries/darwin
+          # A run whose darwin executables all need cgo builds none here.
+          if-no-files-found: ignore
+          retention-days: 30
+
+  build-macos-binaries:
+    name: Build cgo binaries on macOS
+    needs: plan
+    if: needs.plan.outputs.has_cgo_binaries == 'true'
+    # The Virtualization.framework binding of the agent needs cgo on a macOS
+    # host; macos-15 is arm64.
+    runs-on: macos-15
+    timeout-minutes: 30
+    # No deployment environment and no secrets, as in `build-binaries`.
+    outputs:
+      unsigned_darwin_artifact_id: ${{ steps.upload-unsigned-darwin.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          lfs: true
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the cgo platforms
+        env:
+          BINARIES: ${{ needs.plan.outputs.binaries }}
+        run: scripts/ci/release-binaries.sh build cgo "$RUNNER_TEMP/binaries"
+      - id: upload-unsigned-darwin
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries-unsigned-darwin-${{ needs.plan.outputs.sha }}-cgo-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/binaries/darwin
+          if-no-files-found: error
+          retention-days: 30
+
+  build-npm-packages:
+    name: Build npm packages
+    needs: plan
+    if: needs.plan.outputs.has_npm_packages == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # No deployment environment and no OIDC token: the build runs
+    # third-party tools. The publishing job receives only the tarballs.
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build and pack the planned versions
+        env:
+          NPM_PACKAGES: ${{ needs.plan.outputs.npm_packages }}
+        run: node scripts/ci/npm-packages.mjs pack "$RUNNER_TEMP/npm"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-packages-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/npm
+          if-no-files-found: error
+          retention-days: 30
+
+  # The DeliDev app. The builds have no deployment environment and no
+  # credentials. Each signing job receives only the built files, runs no build
+  # and finishes before the version commit, so a broken build, signature or
+  # store setup leaves no tag. See the deployment workflow contract.
+  build-delidev:
+    name: Build DeliDev
+    needs: plan
+    if: needs.plan.outputs.delidev_version != ''
+    # For reusable workflows, ./ and $/ both use the caller's commit. Keep ./
+    # until actionlint supports $/.
+    uses: ./.github/workflows/ci-delidev.yml # zizmor: ignore[self-repository]
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.delidev_version }}
+
+  build-lino-ios:
+    name: Build Lino for iOS
+    needs: plan
+    if: needs.plan.outputs.lino_version != ''
+    uses: ./.github/workflows/lino-ios-build.yml # zizmor: ignore[self-repository]
+    with:
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
+
+  sign-macos-binaries:
+    name: Sign and notarize macOS binaries
+    needs: [plan, build-binaries, build-macos-binaries]
+    # Also when no cgo build ran.
+    if: ${{ !cancelled() && !failure() && needs.plan.outputs.has_darwin_binaries == 'true' }}
+    runs-on: macos-15
+    # Notarization usually takes minutes, but the job notarizes the darwin
+    # executables one after another and notarytool waits up to 45 minutes
+    # for each of them. The limit is the number of darwin assets of all
+    # release binaries (7: byoa 2, ownsand 2, ownsand-agent 1, SandRun 2)
+    # times 45 minutes, plus 15 minutes for the setup, the signing and the
+    # checks.
+    # Raise it with every added darwin platform;
+    # scripts/ci/deploy-signing-budget.test.mjs enforces the sum.
+    timeout-minutes: 330
+    environment: releases
+    # Only the Apple signing and notary secrets reach this job. It runs no
+    # build: it signs the downloaded executables with Apple's tools.
+    outputs:
+      signed_darwin_artifact_id: ${{ steps.upload-signed-darwin.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      # An empty ID would download all artifacts. Either build can omit its
+      # unsigned upload when it has no Darwin executables.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.build-binaries.outputs.unsigned_darwin_artifact_id != ''
+        with:
+          artifact-ids: ${{ needs.build-binaries.outputs.unsigned_darwin_artifact_id }}
+          path: ${{ runner.temp }}/unsigned
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.build-macos-binaries.outputs.unsigned_darwin_artifact_id != ''
+        with:
+          artifact-ids: ${{ needs.build-macos-binaries.outputs.unsigned_darwin_artifact_id }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign with the Developer ID and notarize
+        env:
+          BINARIES: ${{ needs.plan.outputs.binaries }}
+          APPLE_DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12 }}
+          APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+        run: scripts/ci/release-binaries.sh sign-macos "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
+      - id: upload-signed-darwin
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries-signed-darwin-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          retention-days: 30
+
+  sign-ownsand-macos:
+    name: Package and notarize the OwnSand service
+    needs: [plan, build-binaries, sign-macos-binaries]
+    if: needs.plan.outputs.ownsand_installers == 'true' || needs.plan.outputs.ownsand_installers == 'macos'
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.packages.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Require signed agent and notice artifacts
+        if: needs.sign-macos-binaries.outputs.signed_darwin_artifact_id == '' || needs.build-binaries.outputs.release_artifact_id == ''
+        run: exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign-macos-binaries.outputs.signed_darwin_artifact_id }}
+          path: ${{ runner.temp }}/signed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-binaries.outputs.release_artifact_id }}
+          path: ${{ runner.temp }}/release
+      - name: Sign and notarize the package
+        env:
+          BINARIES: ${{ needs.plan.outputs.binaries }}
+          APPLE_INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_P12 }}
+          APPLE_INSTALLER_PASSWORD: ${{ secrets.APPLE_INSTALLER_PASSWORD }}
+          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+        run: cmds/ownsand-agent/packaging/sign-macos.sh
+      - id: packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ownsand-macos-installers-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+          retention-days: 30
+
+  sign-ownsand-windows:
+    name: Sign the OwnSand Windows installers
+    needs: [plan, build-binaries]
+    if: needs.plan.outputs.ownsand_installers == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.packages.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Require the Windows setup artifact
+        if: needs.build-binaries.outputs.unsigned_setup_id == ''
+        run: exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-binaries.outputs.unsigned_setup_id }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign the Windows setup executables
+        env:
+          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+        shell: pwsh
+        run: ./cmds/ownsand-agent/packaging/sign-windows.ps1
+      - id: packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ownsand-windows-installers-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          retention-days: 30
+
+  sign-delidev-macos:
+    name: Sign and notarize DeliDev for macOS
+    needs: [plan, build-delidev]
+    runs-on: macos-15
+    # The job notarizes the app and the disk image of two architectures one
+    # after another, and each wait has a limit of 45 minutes. 30 minutes remain
+    # for the setup, the signing and the checks.
+    # scripts/ci/deploy-signing-budget.test.mjs enforces the sum.
+    timeout-minutes: 210
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # An empty ID would download all artifacts.
+      - name: Require the artifact ID
+        if: needs.build-delidev.outputs.macos-artifact == ''
+        run: |
+          echo "::error::Missing macOS artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-delidev.outputs.macos-artifact }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign with the Developer ID and notarize
+        env:
+          VERSION: ${{ needs.plan.outputs.delidev_version }}
+          APPLE_DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12 }}
+          APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+        run: node scripts/ci/delidev-release.mjs sign-macos "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-signed-macos-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  sign-delidev-ios:
+    name: Sign DeliDev for iOS
+    needs: [plan, build-delidev]
+    # The Xcode version of the iOS build.
+    runs-on: macos-26
+    timeout-minutes: 45
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # An empty ID would download all artifacts.
+      - name: Require the artifact ID
+        if: needs.build-delidev.outputs.ios-artifact == ''
+        run: |
+          echo "::error::Missing iOS artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-delidev.outputs.ios-artifact }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Export the signed app and validate it with App Store Connect
+        env:
+          VERSION: ${{ needs.plan.outputs.delidev_version }}
+          APPLE_DISTRIBUTION_CERTIFICATE_P12: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_P12 }}
+          APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          APPLE_APP_STORE_PROVISIONING_PROFILE: ${{ secrets.APPLE_APP_STORE_PROVISIONING_PROFILE }}
+          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+        run: node scripts/ci/delidev-release.mjs sign-ios "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-signed-ios-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  sign-delidev-android:
+    name: Sign DeliDev for Android
+    needs: [plan, build-delidev]
+    if: needs.plan.outputs.delidev_google_play == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # An empty ID would download all artifacts.
+      - name: Require the artifact ID
+        if: needs.build-delidev.outputs.android-artifact == ''
+        run: |
+          echo "::error::Missing Android artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-delidev.outputs.android-artifact }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign with the upload key
+        env:
+          VERSION: ${{ needs.plan.outputs.delidev_version }}
+          ANDROID_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: node scripts/ci/delidev-release.mjs sign-android "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
+      - name: Check the access to the Google Play app
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_KEY: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY }}
+        run: node scripts/ci/delidev-release.mjs check-play
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-signed-android-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  sign-delidev-updates:
+    name: Sign the DeliDev updates
+    needs: [plan, build-delidev, sign-delidev-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # The Tauri CLI signs the packages. It is a locked dependency, and
+      # `--ignore-scripts` runs no code of a dependency during the installation.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # An empty ID would download all artifacts.
+      - name: Require the artifact IDs
+        if: >-
+          needs.build-delidev.outputs.windows-artifact == ''
+          || needs.build-delidev.outputs.linux-artifact == ''
+          || needs.sign-delidev-macos.outputs.artifact_id == ''
+        run: |
+          echo "::error::Missing desktop artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign-delidev-macos.outputs.artifact_id }}
+          path: ${{ runner.temp }}/desktop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-delidev.outputs.windows-artifact }}
+          path: ${{ runner.temp }}/desktop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-delidev.outputs.linux-artifact }}
+          path: ${{ runner.temp }}/desktop
+      - name: Sign the update packages and assemble the release
+        env:
+          VERSION: ${{ needs.plan.outputs.delidev_version }}
+          REPOSITORY: ${{ github.repository }}
+          DELIDEV_UPDATE_SIGNING_KEY: ${{ secrets.DELIDEV_UPDATE_SIGNING_KEY }}
+          DELIDEV_UPDATE_SIGNING_KEY_PASSWORD: ${{ secrets.DELIDEV_UPDATE_SIGNING_KEY_PASSWORD }}
+        run: node scripts/ci/delidev-release.mjs sign-updates "$RUNNER_TEMP/desktop" "$RUNNER_TEMP/release"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
   deploy-servers:
     name: Deploy servers
-    # Every build, the static sites, npm packages, signed binaries and the
-    # signed DeliDev app included,
-    # finishes before the first upload, so a broken site or binary cannot
-    # leave new servers without a release. `!failure()` keeps the job when
-    # no site, binary (or no server build) ran. `deploy-static-sites` needs
-    # this job, so it also runs only after the binary builds.
+    # DeliDev and Lino iOS jobs can run alongside both deployments.
+    # `!failure()` allows skipped jobs when the plan selects only some targets.
     needs:
       [
         plan,
@@ -229,11 +776,6 @@ jobs:
         sign-ownsand-macos,
         sign-ownsand-windows,
         build-npm-packages,
-        build-delidev,
-        sign-delidev-macos,
-        sign-delidev-ios,
-        sign-delidev-android,
-        sign-delidev-updates,
       ]
     if: ${{ !cancelled() && !failure() && needs.plan.outputs.has_servers == 'true' }}
     runs-on: ubuntu-latest
@@ -391,51 +933,6 @@ jobs:
         run: |
           scripts/ci/deploy-targets.sh servers
 
-  build-static-sites:
-    name: Build static sites
-    needs: plan
-    if: needs.plan.outputs.has_static_sites == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    outputs:
-      artifact_id: ${{ steps.site-artifact.outputs.artifact-id }}
-    # No deployment environment and no secrets: the build runs third-party
-    # build plugins, so it runs on its own runner. The deploy job receives
-    # only the built output, never this workspace.
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          # Production artifacts must contain Git LFS objects, not pointers.
-          lfs: true
-          persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build in dependency order
-        env:
-          SITES: ${{ needs.plan.outputs.static_sites }}
-          # Public build-time values (for example the Logto application IDs)
-          # come from repository variables, not secrets: they end up in the
-          # public bundle. Each site gets only the variables that its
-          # `deploy.buildEnv` maps.
-          BUILD_VARIABLES: ${{ toJSON(vars) }}
-        run: scripts/ci/deploy-targets.sh build-static-sites
-      - name: Pack the build output
-        env:
-          SITES: ${{ needs.plan.outputs.static_sites }}
-        run: scripts/ci/deploy-targets.sh pack-static-sites
-      - id: site-artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: static-sites-${{ needs.plan.outputs.changeset_plan_artifact_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/static-sites.tar.gz
-          if-no-files-found: error
-          retention-days: 7
-
   deploy-static-sites:
     name: Deploy static sites
     needs: [plan, deploy-servers, build-static-sites]
@@ -543,13 +1040,14 @@ jobs:
         sign-ownsand-windows,
         build-npm-packages,
         build-delidev,
+        build-lino-ios,
         sign-delidev-macos,
         sign-delidev-ios,
         sign-delidev-android,
         sign-delidev-updates,
       ]
-    # Run only after every selected deployment succeeded. Skipped deployments
-    # (no server or no static site selected) do not block the release.
+    # Wait for both deployments, the DeliDev builds and signatures, and Lino iOS.
+    # Jobs skipped by the plan do not block the release.
     if: ${{ !cancelled() && !failure() && needs.plan.outputs.has_changesets == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -634,286 +1132,6 @@ jobs:
           git config user.name "delino-release-bot[bot]"
           git config user.email "331459759+delino-release-bot[bot]@users.noreply.github.com"
           scripts/ci/deploy-release.sh
-
-  build-binaries:
-    name: Build binaries
-    needs: plan
-    if: needs.plan.outputs.has_binaries == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    # No deployment environment and no secrets: the build compiles
-    # third-party modules. The signing and publishing jobs receive only the
-    # built files.
-    # Uploads from failed attempts can remain in the same run. Use distinct
-    # names and pass only this job's artifact IDs to consumers.
-    outputs:
-      gateway_images_id: ${{ steps.gateway-images.outputs.artifact-id }}
-      release_artifact_id: ${{ steps.upload-release.outputs.artifact-id }}
-      unsigned_setup_id: ${{ steps.windows-setup.outputs.artifact-id }}
-      unsigned_darwin_artifact_id: ${{ steps.upload-unsigned-darwin.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          # Production artifacts must contain Git LFS objects, not pointers.
-          lfs: true
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-        if: needs.plan.outputs.gateway_version != ''
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: needs.plan.outputs.gateway_version != ''
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
-        if: needs.plan.outputs.gateway_version != ''
-        with:
-          platforms: arm64
-          cache-image: false
-          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
-      - name: Build every platform without cgo and the license notices
-        env:
-          BINARIES: ${{ needs.plan.outputs.binaries }}
-        run: scripts/ci/release-binaries.sh build cross "$RUNNER_TEMP/binaries"
-      - name: Build the standalone OwnSand Windows installers
-        if: needs.plan.outputs.ownsand_installers == 'true'
-        env:
-          BINARIES: ${{ needs.plan.outputs.binaries }}
-        run: |
-          version="$(jq -er '.[] | select(.name == "ownsand-agent") | .version' <<< "$BINARIES")"
-          cmds/ownsand-agent/packaging/build-windows.sh "$RUNNER_TEMP/binaries/release/ownsand-agent" "$RUNNER_TEMP/windows-setup" "$version"
-      - id: windows-setup
-        if: needs.plan.outputs.ownsand_installers == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ownsand-unsigned-setup-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/windows-setup
-          if-no-files-found: error
-          retention-days: 30
-      - id: gateway-images
-        if: needs.plan.outputs.gateway_version != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: gateway-images-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/binaries/gateway-images.tar.gz
-          if-no-files-found: error
-          retention-days: 30
-      - id: upload-release
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: binaries-release-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/binaries/release
-          if-no-files-found: error
-          retention-days: 30
-      - id: upload-unsigned-darwin
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: binaries-unsigned-darwin-${{ needs.plan.outputs.sha }}-cross-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/binaries/darwin
-          # A run whose darwin executables all need cgo builds none here.
-          if-no-files-found: ignore
-          retention-days: 30
-
-  build-npm-packages:
-    name: Build npm packages
-    needs: plan
-    if: needs.plan.outputs.has_npm_packages == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # No deployment environment and no OIDC token: the build runs
-    # third-party tools. The publishing job receives only the tarballs.
-    outputs:
-      artifact_id: ${{ steps.upload.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build and pack the planned versions
-        env:
-          NPM_PACKAGES: ${{ needs.plan.outputs.npm_packages }}
-        run: node scripts/ci/npm-packages.mjs pack "$RUNNER_TEMP/npm"
-      - id: upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: npm-packages-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/npm
-          if-no-files-found: error
-          retention-days: 30
-
-  build-macos-binaries:
-    name: Build cgo binaries on macOS
-    needs: plan
-    if: needs.plan.outputs.has_cgo_binaries == 'true'
-    # The Virtualization.framework binding of the agent needs cgo on a macOS
-    # host; macos-15 is arm64.
-    runs-on: macos-15
-    timeout-minutes: 30
-    # No deployment environment and no secrets, as in `build-binaries`.
-    outputs:
-      unsigned_darwin_artifact_id: ${{ steps.upload-unsigned-darwin.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          lfs: true
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Build the cgo platforms
-        env:
-          BINARIES: ${{ needs.plan.outputs.binaries }}
-        run: scripts/ci/release-binaries.sh build cgo "$RUNNER_TEMP/binaries"
-      - id: upload-unsigned-darwin
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: binaries-unsigned-darwin-${{ needs.plan.outputs.sha }}-cgo-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/binaries/darwin
-          if-no-files-found: error
-          retention-days: 30
-
-  sign-macos-binaries:
-    name: Sign and notarize macOS binaries
-    needs: [plan, build-binaries, build-macos-binaries]
-    # Also when no cgo build ran.
-    if: ${{ !cancelled() && !failure() && needs.plan.outputs.has_darwin_binaries == 'true' }}
-    runs-on: macos-15
-    # Notarization usually takes minutes, but the job notarizes the darwin
-    # executables one after another and notarytool waits up to 45 minutes
-    # for each of them. The limit is the number of darwin assets of all
-    # release binaries (7: byoa 2, ownsand 2, ownsand-agent 1, SandRun 2)
-    # times 45 minutes, plus 15 minutes for the setup, the signing and the
-    # checks.
-    # Raise it with every added darwin platform;
-    # scripts/ci/deploy-signing-budget.test.mjs enforces the sum.
-    timeout-minutes: 330
-    environment: releases
-    # Only the Apple signing and notary secrets reach this job. It runs no
-    # build: it signs the downloaded executables with Apple's tools.
-    outputs:
-      signed_darwin_artifact_id: ${{ steps.upload-signed-darwin.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-      # An empty ID would download all artifacts. Either build can omit its
-      # unsigned upload when it has no Darwin executables.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.build-binaries.outputs.unsigned_darwin_artifact_id != ''
-        with:
-          artifact-ids: ${{ needs.build-binaries.outputs.unsigned_darwin_artifact_id }}
-          path: ${{ runner.temp }}/unsigned
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.build-macos-binaries.outputs.unsigned_darwin_artifact_id != ''
-        with:
-          artifact-ids: ${{ needs.build-macos-binaries.outputs.unsigned_darwin_artifact_id }}
-          path: ${{ runner.temp }}/unsigned
-      - name: Sign with the Developer ID and notarize
-        env:
-          BINARIES: ${{ needs.plan.outputs.binaries }}
-          APPLE_DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12 }}
-          APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
-          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
-          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
-          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
-        run: scripts/ci/release-binaries.sh sign-macos "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
-      - id: upload-signed-darwin
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: binaries-signed-darwin-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/signed
-          if-no-files-found: error
-          retention-days: 30
-
-  sign-ownsand-macos:
-    name: Package and notarize the OwnSand service
-    needs: [plan, build-binaries, sign-macos-binaries]
-    if: needs.plan.outputs.ownsand_installers == 'true' || needs.plan.outputs.ownsand_installers == 'macos'
-    runs-on: macos-15
-    timeout-minutes: 60
-    environment: releases
-    outputs:
-      artifact_id: ${{ steps.packages.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-      - name: Require signed agent and notice artifacts
-        if: needs.sign-macos-binaries.outputs.signed_darwin_artifact_id == '' || needs.build-binaries.outputs.release_artifact_id == ''
-        run: exit 1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.sign-macos-binaries.outputs.signed_darwin_artifact_id }}
-          path: ${{ runner.temp }}/signed
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.build-binaries.outputs.release_artifact_id }}
-          path: ${{ runner.temp }}/release
-      - name: Sign and notarize the package
-        env:
-          BINARIES: ${{ needs.plan.outputs.binaries }}
-          APPLE_INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_P12 }}
-          APPLE_INSTALLER_PASSWORD: ${{ secrets.APPLE_INSTALLER_PASSWORD }}
-          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
-          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
-          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
-        run: cmds/ownsand-agent/packaging/sign-macos.sh
-      - id: packages
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ownsand-macos-installers-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/packages
-          if-no-files-found: error
-          retention-days: 30
-
-  sign-ownsand-windows:
-    name: Sign the OwnSand Windows installers
-    needs: [plan, build-binaries]
-    if: needs.plan.outputs.ownsand_installers == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 15
-    environment: releases
-    outputs:
-      artifact_id: ${{ steps.packages.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-      - name: Require the Windows setup artifact
-        if: needs.build-binaries.outputs.unsigned_setup_id == ''
-        run: exit 1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.build-binaries.outputs.unsigned_setup_id }}
-          path: ${{ runner.temp }}/unsigned
-      - name: Sign the Windows setup executables
-        env:
-          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
-          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
-        shell: pwsh
-        run: ./cmds/ownsand-agent/packaging/sign-windows.ps1
-      - id: packages
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ownsand-windows-installers-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/signed
-          if-no-files-found: error
-          retention-days: 30
 
   publish-binaries:
     name: Publish binary releases
@@ -1134,222 +1352,6 @@ jobs:
           NPM_PACKAGES: ${{ needs.plan.outputs.npm_packages }}
         run: node scripts/ci/npm-packages.mjs publish "$RUNNER_TEMP/npm"
 
-  # The DeliDev app. The builds have no deployment environment and no
-  # credentials. Each signing job receives only the built files, runs no build
-  # and finishes before the version commit, so a broken build, signature or
-  # store setup leaves no tag. See the deployment workflow contract.
-  build-delidev:
-    name: Build DeliDev
-    needs: plan
-    if: needs.plan.outputs.delidev_version != ''
-    # For reusable workflows, ./ and $/ both use the caller's commit. Keep ./
-    # until actionlint supports $/.
-    uses: ./.github/workflows/ci-delidev.yml # zizmor: ignore[self-repository]
-    with:
-      ref: ${{ needs.plan.outputs.sha }}
-      version: ${{ needs.plan.outputs.delidev_version }}
-
-  sign-delidev-macos:
-    name: Sign and notarize DeliDev for macOS
-    needs: [plan, build-delidev]
-    runs-on: macos-15
-    # The job notarizes the app and the disk image of two architectures one
-    # after another, and each wait has a limit of 45 minutes. 30 minutes remain
-    # for the setup, the signing and the checks.
-    # scripts/ci/deploy-signing-budget.test.mjs enforces the sum.
-    timeout-minutes: 210
-    environment: releases
-    outputs:
-      artifact_id: ${{ steps.upload.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      # An empty ID would download all artifacts.
-      - name: Require the artifact ID
-        if: needs.build-delidev.outputs.macos-artifact == ''
-        run: |
-          echo "::error::Missing macOS artifact ID."
-          exit 1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.build-delidev.outputs.macos-artifact }}
-          path: ${{ runner.temp }}/unsigned
-      - name: Sign with the Developer ID and notarize
-        env:
-          VERSION: ${{ needs.plan.outputs.delidev_version }}
-          APPLE_DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12 }}
-          APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
-          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
-          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
-          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
-        run: node scripts/ci/delidev-release.mjs sign-macos "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
-      - id: upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: delidev-signed-macos-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/signed
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
-
-  sign-delidev-ios:
-    name: Sign DeliDev for iOS
-    needs: [plan, build-delidev]
-    # The Xcode version of the iOS build.
-    runs-on: macos-26
-    timeout-minutes: 45
-    environment: releases
-    outputs:
-      artifact_id: ${{ steps.upload.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      # An empty ID would download all artifacts.
-      - name: Require the artifact ID
-        if: needs.build-delidev.outputs.ios-artifact == ''
-        run: |
-          echo "::error::Missing iOS artifact ID."
-          exit 1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.build-delidev.outputs.ios-artifact }}
-          path: ${{ runner.temp }}/unsigned
-      - name: Export the signed app and validate it with App Store Connect
-        env:
-          VERSION: ${{ needs.plan.outputs.delidev_version }}
-          APPLE_DISTRIBUTION_CERTIFICATE_P12: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_P12 }}
-          APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
-          APPLE_APP_STORE_PROVISIONING_PROFILE: ${{ secrets.APPLE_APP_STORE_PROVISIONING_PROFILE }}
-          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
-          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
-          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
-        run: node scripts/ci/delidev-release.mjs sign-ios "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
-      - id: upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: delidev-signed-ios-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/signed
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
-
-  sign-delidev-android:
-    name: Sign DeliDev for Android
-    needs: [plan, build-delidev]
-    if: needs.plan.outputs.delidev_google_play == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment: releases
-    outputs:
-      artifact_id: ${{ steps.upload.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      # An empty ID would download all artifacts.
-      - name: Require the artifact ID
-        if: needs.build-delidev.outputs.android-artifact == ''
-        run: |
-          echo "::error::Missing Android artifact ID."
-          exit 1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.build-delidev.outputs.android-artifact }}
-          path: ${{ runner.temp }}/unsigned
-      - name: Sign with the upload key
-        env:
-          VERSION: ${{ needs.plan.outputs.delidev_version }}
-          ANDROID_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
-          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
-        run: node scripts/ci/delidev-release.mjs sign-android "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
-      - name: Check the access to the Google Play app
-        env:
-          GOOGLE_PLAY_SERVICE_ACCOUNT_KEY: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY }}
-        run: node scripts/ci/delidev-release.mjs check-play
-      - id: upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: delidev-signed-android-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/signed
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
-
-  sign-delidev-updates:
-    name: Sign the DeliDev updates
-    needs: [plan, build-delidev, sign-delidev-macos]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment: releases
-    outputs:
-      artifact_id: ${{ steps.upload.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      # The Tauri CLI signs the packages. It is a locked dependency, and
-      # `--ignore-scripts` runs no code of a dependency during the installation.
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      # An empty ID would download all artifacts.
-      - name: Require the artifact IDs
-        if: >-
-          needs.build-delidev.outputs.windows-artifact == ''
-          || needs.build-delidev.outputs.linux-artifact == ''
-          || needs.sign-delidev-macos.outputs.artifact_id == ''
-        run: |
-          echo "::error::Missing desktop artifact ID."
-          exit 1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.sign-delidev-macos.outputs.artifact_id }}
-          path: ${{ runner.temp }}/desktop
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.build-delidev.outputs.windows-artifact }}
-          path: ${{ runner.temp }}/desktop
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.build-delidev.outputs.linux-artifact }}
-          path: ${{ runner.temp }}/desktop
-      - name: Sign the update packages and assemble the release
-        env:
-          VERSION: ${{ needs.plan.outputs.delidev_version }}
-          REPOSITORY: ${{ github.repository }}
-          DELIDEV_UPDATE_SIGNING_KEY: ${{ secrets.DELIDEV_UPDATE_SIGNING_KEY }}
-          DELIDEV_UPDATE_SIGNING_KEY_PASSWORD: ${{ secrets.DELIDEV_UPDATE_SIGNING_KEY_PASSWORD }}
-        run: node scripts/ci/delidev-release.mjs sign-updates "$RUNNER_TEMP/desktop" "$RUNNER_TEMP/release"
-      - id: upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: delidev-release-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/release
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
-
   # The jobs below run after the version commit and tag. They are independent
   # and idempotent: rerun only the job that failed.
   publish-delidev:
@@ -1392,22 +1394,6 @@ jobs:
           RELEASES_R2_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_R2_SECRET_ACCESS_KEY }}
           RELEASES_R2_BUCKET: ${{ secrets.RELEASES_R2_BUCKET }}
         run: node scripts/ci/delidev-release.mjs publish "$RUNNER_TEMP/release"
-
-  upload-lino-testflight:
-    name: Upload Lino to TestFlight
-    needs: [plan, release]
-    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.plan.outputs.lino_version != '' }}
-    uses: ./.github/workflows/lino-ios.yml # zizmor: ignore[self-repository]
-    with:
-      revision: ${{ needs.plan.outputs.sha }}
-      version: ${{ needs.plan.outputs.lino_version }}
-    secrets:
-      APPLE_DISTRIBUTION_CERTIFICATE_P12: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_P12 }}
-      APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
-      LINO_APPLE_APP_STORE_PROVISIONING_PROFILE: ${{ secrets.LINO_APPLE_APP_STORE_PROVISIONING_PROFILE }}
-      APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
-      APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
-      APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
 
   upload-delidev-testflight:
     name: Upload DeliDev to TestFlight
@@ -1474,3 +1460,20 @@ jobs:
           VERSION: ${{ needs.plan.outputs.delidev_version }}
           GOOGLE_PLAY_SERVICE_ACCOUNT_KEY: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY }}
         run: node scripts/ci/delidev-release.mjs upload-play "$RUNNER_TEMP/signed"
+
+  upload-lino-testflight:
+    name: Upload Lino to TestFlight
+    needs: [plan, build-lino-ios, release]
+    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.build-lino-ios.result == 'success' && needs.plan.outputs.lino_version != '' }}
+    uses: ./.github/workflows/lino-ios.yml # zizmor: ignore[self-repository]
+    with:
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
+      artifact: ${{ needs.build-lino-ios.outputs.artifact }}
+    secrets:
+      APPLE_DISTRIBUTION_CERTIFICATE_P12: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_P12 }}
+      APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+      LINO_APPLE_APP_STORE_PROVISIONING_PROFILE: ${{ secrets.LINO_APPLE_APP_STORE_PROVISIONING_PROFILE }}
+      APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+      APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+      APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
