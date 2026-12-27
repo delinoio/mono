@@ -312,7 +312,7 @@ describe("billing accounts", () => {
     await openTab("Settings");
     // The owner reads all three conditions before the confirmation opens.
     const requirements = screen.getByText(/You can delete the billing account/);
-    expect(requirements.textContent).toContain("balance is 0 credits or more");
+    expect(requirements.textContent).toContain("it owes less than 10 credits");
     expect(requirements.textContent).toContain("no organization is linked");
     expect(requirements.textContent).toContain(
       "no top-up payment is awaiting confirmation",
@@ -337,6 +337,42 @@ describe("billing accounts", () => {
     await settle(60);
     expect(window.location.pathname).toBe("/billing");
     expect(await screen.findByText("No billing accounts yet")).toBeTruthy();
+  });
+
+  test("deletes an account that owes less than the debt limit", async () => {
+    const { api } = await renderAccount();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.linked = [];
+    account.balance = -13n;
+    await openTab("Settings");
+    await click(screen.getByRole("button", { name: "Delete billing account" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await click(
+      within(dialog).getByRole("button", { name: "Delete billing account" }),
+    );
+    await settle(60);
+    expect(window.location.pathname).toBe("/billing");
+    expect(await screen.findByText("No billing accounts yet")).toBeTruthy();
+    expect(account.deleted).toBe(true);
+    expect(account.balance).toBe(-13n);
+  });
+
+  test("keeps an account that owes the debt limit or more", async () => {
+    const { api } = await renderAccount();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.linked = [];
+    account.balance = -10_000n;
+    await openTab("Settings");
+    await click(screen.getByRole("button", { name: "Delete billing account" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await click(
+      within(dialog).getByRole("button", { name: "Delete billing account" }),
+    );
+    await settle(60);
+    expect(within(dialog).getByRole("alert").textContent).toContain(
+      "owes $0.01 or more",
+    );
+    expect(account.deleted).toBeFalsy();
   });
 
   test("an admin does not see the delete action", async () => {

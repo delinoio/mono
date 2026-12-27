@@ -52,6 +52,7 @@ import {
 import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import {
+  DELETION_DEBT_LIMIT_MICROS,
   formatCredits,
   paymentHint,
   toAmountInput,
@@ -640,7 +641,9 @@ function DeleteSection() {
         <div className="danger-zone-copy">
           <h2 id="delete-title">{t("deleteAccount.title")}</h2>
           <p className="muted">
-            {t("deleteAccount.description", { zero: formatCredits(0n, i18n) })}
+            {t("deleteAccount.description", {
+              limit: formatCredits(DELETION_DEBT_LIMIT_MICROS, i18n),
+            })}
           </p>
         </div>
         <Button

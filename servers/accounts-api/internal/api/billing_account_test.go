@@ -1287,8 +1287,8 @@ func TestDeleteBillingAccount(t *testing.T) {
 		return err
 	}
 
-	// A negative balance blocks the deletion.
-	if _, err := env.DB.Pool.Exec(ctx(), `UPDATE billing_accounts SET balance_usd_micros = -1 WHERE billing_account_id = $1`, f.AccountID); err != nil {
+	// A debt of $0.01 or more blocks the deletion.
+	if _, err := env.DB.Pool.Exec(ctx(), `UPDATE billing_accounts SET balance_usd_micros = -10000 WHERE billing_account_id = $1`, f.AccountID); err != nil {
 		t.Fatal(err)
 	}
 	wantCode(t, del(), connect.CodeFailedPrecondition)
@@ -1499,6 +1499,79 @@ func (s *invitationStage) release(t *testing.T, others ...<-chan error) {
 			t.Fatalf("RPC did not finish after releasing the recipient lock: %v", s.ctx.Err())
 		}
 	}
+}
+
+// TestDeleteBillingAccountSmallDebt checks the debt limit of the deletion: an
+// owner can delete an account that owes less than $0.01 (10,000 micro-USD),
+// and the debt stays on the deleted row without a ledger entry.
+func TestDeleteBillingAccountSmallDebt(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	setBalance := func(t *testing.T, accountID string, balance int64) {
+		t.Helper()
+		if _, err := env.DB.Pool.Exec(ctx(), `UPDATE billing_accounts SET balance_usd_micros = $2 WHERE billing_account_id = $1`, accountID, balance); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func(t *testing.T, accountID string) (balance int64, deleted bool, ledger int) {
+		t.Helper()
+		if err := env.DB.Pool.QueryRow(ctx(), `SELECT balance_usd_micros, delete_time IS NOT NULL,
+			(SELECT count(*) FROM ledger_entries WHERE billing_account_id = $1)
+			FROM billing_accounts WHERE billing_account_id = $1`, accountID).Scan(&balance, &deleted, &ledger); err != nil {
+			t.Fatal(err)
+		}
+		return balance, deleted, ledger
+	}
+	for _, debt := range []int64{-1, -13, -9_999} {
+		t.Run(fmt.Sprintf("deletes with a debt of %d micro-USD", -debt), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, env)
+			setBalance(t, f.AccountID, debt)
+			_, _, ledgerBefore := state(t, f.AccountID)
+			_, err := f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
+			wantCode(t, err, 0)
+			balance, deleted, ledger := state(t, f.AccountID)
+			if !deleted {
+				t.Error("delete_time is not set")
+			}
+			if balance != debt {
+				t.Errorf("balance = %d, want the debt %d to stay", balance, debt)
+			}
+			if ledger != ledgerBefore {
+				t.Errorf("ledger entries = %d, want %d: the debt gets no entry", ledger, ledgerBefore)
+			}
+		})
+	}
+	for _, debt := range []int64{-10_000, -10_001, -5_000_000} {
+		t.Run(fmt.Sprintf("refuses a debt of %d micro-USD", -debt), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, env)
+			setBalance(t, f.AccountID, debt)
+			_, err := f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
+			wantCode(t, err, connect.CodeFailedPrecondition)
+			if !strings.Contains(err.Error(), "owes $0.01 or more") {
+				t.Errorf("error = %v, want the debt limit in the message", err)
+			}
+			if balance, deleted, _ := state(t, f.AccountID); deleted || balance != debt {
+				t.Errorf("deleted = %t, balance = %d, want an unchanged account", deleted, balance)
+			}
+		})
+	}
+	t.Run("a linked organization still blocks a small debt", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, env)
+		setBalance(t, f.AccountID, -1)
+		if _, err := env.DB.Pool.Exec(ctx(), `INSERT INTO organization_links
+			(organization_link_id, service, organization_id, billing_account_id, link_time)
+			VALUES ('01900000-0000-7000-8000-0000000000a2', 'ownsand', 'org-small-debt', $1, now())`, f.AccountID); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
+		wantCode(t, err, connect.CodeFailedPrecondition)
+		if _, deleted, _ := state(t, f.AccountID); deleted {
+			t.Error("the account was deleted although an organization is linked")
+		}
+	})
 }
 
 func TestDeleteBillingAccountTimestampsAfterInvitation(t *testing.T) {

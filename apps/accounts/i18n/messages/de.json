@@ -260,7 +260,7 @@
   "alert.thresholdHint": "Mindestens {min}. Der Standardwert ist {default}.",
   "alert.saved": "Die Warnung wurde gespeichert.",
   "deleteAccount.title": "Abrechnungskonto löschen",
-  "deleteAccount.description": "Sie können das Abrechnungskonto nur löschen, wenn der Kontostand mindestens {zero} beträgt, keine Organisation verknüpft ist und keine Zahlung für eine Aufladung auf Bestätigung wartet. Beim Löschen endet das Abonnement sofort. Das Restguthaben wird nicht erstattet.",
+  "deleteAccount.description": "Sie können das Abrechnungskonto nur löschen, wenn es weniger als {limit} schuldet, keine Organisation verknüpft ist und keine Zahlung für eine Aufladung auf Bestätigung wartet. Beim Löschen endet das Abonnement sofort. Das Restguthaben wird nicht erstattet.",
   "deleteAccount.dialog.title": "{name} löschen?",
   "deleteAccount.dialog.description": "Das Abonnement endet sofort, das Restguthaben verfällt und alle Mitglieder verlieren den Zugriff. Dies kann nicht rückgängig gemacht werden.",
   "auth.sharedSignOutFailed": "Die gemeinsame Abmeldung konnte nicht gestartet werden. Ihre Delino-Sitzung ist möglicherweise noch aktiv.",
