@@ -206,6 +206,28 @@ func TestStandaloneBuildReportsItsOutput(t *testing.T) {
 	}
 }
 
+// With "." in CDPATH, `cd` prints each relative directory that it enters. The
+// build captures such directories with `pwd`, so it must clear CDPATH for them.
+func TestRootfsBuildIgnoresCDPATHForRelativePaths(t *testing.T) {
+	t.Parallel()
+	b := newRootfsBuild(t)
+	b.withStubMkfs()
+	checkout, err := filepath.Abs("../../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(checkout, filepath.Join(b.dir, "checkout")); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "checkout/cmds/ownsand-agent/images/linux/build-rootfs.sh", b.out, "8")
+	cmd.Dir = b.dir
+	cmd.Env = append(append(os.Environ(), b.env...), "STUB_APPLETS=sh", "CDPATH=.", "TMPDIR=tmp")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build failed: %v\n%s", err, out)
+	}
+	b.requireNoScratch()
+}
+
 func TestBusyboxLinkageCheck(t *testing.T) {
 	if _, err := exec.LookPath("mkfs.ext4"); err != nil {
 		if _, statErr := os.Stat("/usr/sbin/mkfs.ext4"); statErr != nil {

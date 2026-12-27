@@ -661,17 +661,81 @@ exit $status`,
 	opProbe: `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $p = $env:SANDRUN_DOWNLOAD_PATH
-if (Test-Path -LiteralPath $p -PathType Container) {
-  & "$env:SystemRoot\System32\tar.exe" -c -f $env:SANDRUN_DOWNLOAD_ARCHIVE --exclude '` + downloadArchiveExclude + `' -C $p .
-  if ($LASTEXITCODE -ne 0) { exit 1 }
-  [Console]::Out.WriteLine('dir ' + (Get-Item -LiteralPath $env:SANDRUN_DOWNLOAD_ARCHIVE -Force).Length)
-} elseif (Test-Path -LiteralPath $p -PathType Leaf) {
-  # -Force lets Get-Item see a file with the Hidden or System attribute,
-  # which it otherwise reports as not found.
-  [Console]::Out.WriteLine('file ' + (Get-Item -LiteralPath $p -Force).Length)
+# Windows PowerShell 5.1 cannot open a path of MAX_PATH (260) or more
+# characters and can report an existing one as not found. .NET opens the \\?\
+# form of such a path, which Windows takes literally, so this function also
+# removes the . and .. segments that Windows would resolve. $keep counts the
+# leading segments (a drive, or UNC, the server and the share) that ..
+# cannot remove. A path that already has a device prefix stays as it is.
+# Remove this when the guest minimum is a PowerShell that supports long paths.
+function Get-LongPath($path) {
+  $path = $path.Replace([char]47, [char]92)
+  if ($path -match '^\\[\\?][?.]\\') { return '\\?\' + $path.Substring(4) }
+  $keep = 1
+  if ($path.StartsWith('\\')) { $path = 'UNC' + $path.Substring(1); $keep = 3 }
+  $parts = New-Object System.Collections.Generic.List[string]
+  foreach ($s in $path.Split([char[]]@([char]92), [System.StringSplitOptions]::RemoveEmptyEntries)) {
+    if ($s -eq '..') {
+      if ($parts.Count -gt $keep) { $parts.RemoveAt($parts.Count - 1) }
+    } elseif ($s -ne '.') {
+      $parts.Add($s)
+    }
+  }
+  return '\\?\' + ($parts -join '\')
+}
+if ($p.Length -lt 260) {
+  if (Test-Path -LiteralPath $p -PathType Container) {
+    $directory = $true
+  } elseif (Test-Path -LiteralPath $p -PathType Leaf) {
+    # -Force lets Get-Item see a file with the Hidden or System attribute,
+    # which it otherwise reports as not found.
+    [Console]::Out.WriteLine('file ' + (Get-Item -LiteralPath $p -Force).Length)
+    exit 0
+  } else {
+    exit 66
+  }
 } else {
-  exit 66
-}`,
+  $long = Get-LongPath $p
+  # No Windows name holds a wildcard, but GetAttributes can accept one.
+  if ($long.Substring(4).IndexOfAny([char[]]'*?') -ge 0) { exit 66 }
+  # Only these two failures confirm that the path does not exist.
+  try {
+    $attributes = [System.IO.File]::GetAttributes($long)
+  } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+    exit 66
+  }
+  $directory = [bool]($attributes -band [System.IO.FileAttributes]::Directory)
+  if (-not $directory) {
+    if ($p -match '[\\/]$') { exit 66 }
+    [Console]::Out.WriteLine('file ' + (New-Object System.IO.FileInfo($long)).Length)
+    exit 0
+  }
+}
+$source = $p
+$junction = $null
+# The tar.exe of Windows cannot change to a directory of 259 or more
+# characters, not even in the \\?\ form, so pack it through a short temporary
+# junction. New-Item makes an unusable junction for a \\?\ target, so use
+# mklink, which reads both paths from the environment. A junction cannot name a
+# network volume, so such a UNC directory fails here. Remove this when the
+# guest tar.exe supports long paths.
+if ($p.Length -ge 259) {
+  $junction = [System.IO.Path]::GetTempPath() + 'sandrun-download-' + [guid]::NewGuid()
+  $env:SANDRUN_DOWNLOAD_JUNCTION = $junction
+  $env:SANDRUN_DOWNLOAD_TARGET = Get-LongPath $p
+  & cmd.exe /d /v:off /c 'mklink /J "%SANDRUN_DOWNLOAD_JUNCTION%" "%SANDRUN_DOWNLOAD_TARGET%" >nul'
+  if ($LASTEXITCODE -ne 0) { exit 1 }
+  $source = $junction
+}
+try {
+  & "$env:SystemRoot\System32\tar.exe" -c -f $env:SANDRUN_DOWNLOAD_ARCHIVE --exclude '` + downloadArchiveExclude + `' -C $source .
+  $status = $LASTEXITCODE
+} finally {
+  # Without recursion this removes only the junction, never its target.
+  if ($junction) { [System.IO.Directory]::Delete($junction) }
+}
+if ($status -ne 0) { exit 1 }
+[Console]::Out.WriteLine('dir ' + (Get-Item -LiteralPath $env:SANDRUN_DOWNLOAD_ARCHIVE -Force).Length)`,
 	opRemoveArchive: `$ProgressPreference = 'SilentlyContinue'
 $f = $env:SANDRUN_DOWNLOAD_ARCHIVE
 try {

@@ -3,7 +3,9 @@
 package share
 
 import (
+	"bytes"
 	"encoding/json"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,6 +25,19 @@ func TestStaticAssets(t *testing.T) {
 			}
 			if name == "sw.js" && w.Header().Get("Service-Worker-Allowed") != "/share/" {
 				t.Error("incorrect service worker scope")
+			}
+			if name == "icon192.png" || name == "icon512.png" {
+				cfg, err := png.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+				if err != nil {
+					t.Fatalf("invalid png %s: %v", name, err)
+				}
+				want := 192
+				if name == "icon512.png" {
+					want = 512
+				}
+				if cfg.Width != want || cfg.Height != want {
+					t.Errorf("%s dimensions = %dx%d, want %dx%d", name, cfg.Width, cfg.Height, want, want)
+				}
 			}
 		})
 	}

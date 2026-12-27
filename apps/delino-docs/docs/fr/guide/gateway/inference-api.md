@@ -134,7 +134,9 @@ Le fournisseur stocke ces objets. La passerelle remplace les ID du fournisseur p
 - Toutes les requêtes ultérieures sont envoyées au même compte fournisseur. Maintenez cette clé de fournisseur et cette route disponibles.
 - La passerelle ne peut pas récupérer un objet supprimé par le fournisseur. Le paramètre `ResourceSeconds` de la configuration de l’espace de travail peut raccourcir la durée d’accès.
 - Une liste n’affiche que les objets de la clé virtuelle. Une page vide peut tout de même contenir `"has_more": true`. Dans ce cas, poursuivez avec son `last_id`.
-- Les requêtes utilisant des magasins de vecteurs, des conversations ou des conteneurs du fournisseur sont refusées avec le code d’état 404.
+- Les requêtes qui désignent un magasin de vecteurs ou un conteneur du fournisseur sont refusées avec le code d’état 404. Un outil `code_interpreter` avec le conteneur `{"type": "auto"}` fonctionne. Le champ `conversation` n’est pas pris en charge et une requête qui le contient reçoit le code d’état 400.
+- Dans les versions ultérieures à la 0.6.4, un fichier d’entrée de lot doit avoir l’usage `batch` et toutes ses lignes doivent désigner le même ID de modèle du fournisseur dans `body.model`. Les autres fichiers sont refusés avec le code d’état 400. La clé virtuelle doit être autorisée à utiliser ce modèle et le modèle doit avoir des tarifs par jeton. Téléversez à nouveau les fichiers que vous avez téléversés avec une version antérieure.
+- Dans les versions ultérieures à la 0.6.4, la passerelle enregistre l’utilisation d’un lot la première fois que vous le consultez ou le listez par son intermédiaire après la fin du lot. Elle ne vérifie rien en arrière-plan. D’ici là, la requête reste [à régulariser](/fr/guide/gateway/usage#settle) et conserve une réservation pour tout le fichier.
 - La passerelle ne peut pas annuler une vidéo chez OpenRouter. L’opération `video.cancel` se contente d’enregistrer votre demande et le fournisseur peut toujours vous facturer la vidéo.
 
 ## Limites {#limits}

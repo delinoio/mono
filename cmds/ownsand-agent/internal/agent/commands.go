@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
@@ -338,7 +337,7 @@ func snapshotImportFailure(err error) *sandboxes.CommandError {
 // never carries the error text, which names a state path. It returns nil for
 // every other failure, which keeps its own status.
 func snapshotPublishFailure(err error) *sandboxes.CommandError {
-	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+	if snapxfer.IsDiskExhausted(err) {
 		return &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: "snapshot import ran out of local disk space"}
 	}
 	return nil

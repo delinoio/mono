@@ -300,6 +300,13 @@ func (h *BillingAccountHandler) TransferOwnership(ctx context.Context, req *conn
 		if err != nil {
 			return err
 		}
+		var deleting bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = $1)`, targetID).Scan(&deleting); err != nil {
+			return err
+		}
+		if deleting {
+			return failedPrecondition("cannot transfer ownership to an account that is being deleted")
+		}
 		// Demote first: the schema allows one owner per billing account at
 		// any time.
 		if _, err := tx.Exec(ctx, `UPDATE billing_account_members SET role = $3 WHERE billing_account_id = $1 AND user_id = $2`,

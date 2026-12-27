@@ -8,7 +8,7 @@ import { Card } from "delino-ui/card";
 import { EmptyState } from "delino-ui/empty-state";
 import { useEffect, useState } from "react";
 import { useI18n, type MessageKey } from "./i18n.ts";
-import { native } from "./ipc.ts";
+import { native, useDesktop } from "./ipc.ts";
 import {
   Confirm,
   DateTime,
@@ -242,6 +242,7 @@ function Detail({
 }: Selection & { memory: Memory; bytes: Uint8Array }) {
   const { t } = useI18n();
   const action = useAction();
+  const desktop = useDesktop();
   const client = useLino();
   const [previous, setPrevious] = useState(memory);
   const [title, setTitle] = useState(memory.title);
@@ -298,18 +299,20 @@ function Detail({
               <Icon name={IconName.Paperclip} size={16} />
               <span>{memory.name}</span>
             </span>
-            <Button
-              type="button"
-              variant={ButtonVariant.Secondary}
-              size={ButtonSize.Small}
-              onClick={() =>
-                action.mutate(() => native.save(memory.name, bytes))
-              }
-              disabled={action.isPending}
-            >
-              <Icon name={IconName.Download} size={14} />
-              {t("memory.download")}
-            </Button>
+            {desktop && (
+              <Button
+                type="button"
+                variant={ButtonVariant.Secondary}
+                size={ButtonSize.Small}
+                onClick={() =>
+                  action.mutate(() => native.save(memory.name, bytes))
+                }
+                disabled={action.isPending}
+              >
+                <Icon name={IconName.Download} size={14} />
+                {t("memory.download")}
+              </Button>
+            )}
           </div>
         )}
         {memory.extractedText && (

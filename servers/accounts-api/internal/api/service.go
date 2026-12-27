@@ -114,6 +114,7 @@ func (s *Service) Mounts(interceptors ...connect.Interceptor) []server.Mount {
 		}
 		mounts = append(mounts, server.Mount{Path: path, Handler: handler})
 	}
+	add(accountsv1connect.NewAccountServiceHandler(&AccountHandler{s}, opts...))
 	add(accountsv1connect.NewBillingAccountServiceHandler(&BillingAccountHandler{s}, opts...))
 	add(accountsv1connect.NewCreditServiceHandler(&CreditHandler{s}, opts...))
 	add(accountsv1connect.NewBillingUsageServiceHandler(&BillingUsageHandler{s}, opts...))

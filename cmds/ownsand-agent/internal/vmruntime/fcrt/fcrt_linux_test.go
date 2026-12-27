@@ -591,6 +591,20 @@ func TestGrowDisk(t *testing.T) {
 	}
 }
 
+// tool finds a file system tool of the host, also in the directories that the
+// PATH of a user often omits.
+func tool(name string) string {
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	for _, dir := range []string{"/usr/sbin", "/sbin"} {
+		if p := filepath.Join(dir, name); fileExists(p) {
+			return p
+		}
+	}
+	return name
+}
+
 // TestGrowDiskKeepsExt4Image grows a real ext4 image and checks that the
 // existing bytes stay identical: the host extends the file only, and the
 // guest helper grows the file system online.

@@ -182,7 +182,10 @@ export function Sand({
           <div className="centered-stage">
             <section className="sign-in-card" aria-labelledby="sign-in-title">
               <div className="card-brand-header">
-                <DelinoLogoMark className="card-brand-logo" />
+                <DelinoLogoMark
+                  product={tab.product}
+                  className="card-brand-logo"
+                />
                 <h1
                   id="sign-in-title"
                   className="card-brand-title"

@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import {
+  DelinoLogoMark,
+  DelinoProduct,
+  type DelinoLogoMarkProps,
+  resolveDelinoProduct,
+} from "./brand-logos.tsx";
 import { ButtonSize, ButtonVariant } from "./button.tsx";
 import {
   Menu,
@@ -9,6 +15,13 @@ import {
   MenuItem,
   MenuTrigger,
 } from "./menu.tsx";
+
+export {
+  DelinoLogoMark,
+  DelinoProduct,
+  resolveDelinoProduct,
+  type DelinoLogoMarkProps,
+};
 
 function joinClassName(base: string, className: string | undefined): string {
   return className ? `${base} ${className}` : base;
@@ -71,36 +84,17 @@ export function AppTopBar({
   );
 }
 
-/** The Delino rounded-square "D" brand mark. */
-export function DelinoLogoMark({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 64 64"
-      width="24"
-      height="24"
-      aria-hidden="true"
-      className={joinClassName("dui-brand-mark", className)}
-    >
-      <rect width="64" height="64" rx="14" fill="currentColor" />
-      <path
-        d="M20 16h13c10.5 0 18 6.8 18 16s-7.5 16-18 16H20V16zm8.5 7.5v17H33c5.6 0 9.5-3.4 9.5-8.5s-3.9-8.5-9.5-8.5h-4.5z"
-        fill="#ffffff"
-      />
-    </svg>
-  );
-}
-
 export interface DelinoBrandProps {
   /** Product name displayed after "Delino /", for example "Accounts". */
   product?: string;
   className?: string;
 }
 
-/** Brand lockup: Delino "D" mark, "Delino" wordmark, and optional product label. */
+/** Brand lockup: service or Delino mark, "Delino" wordmark, and optional product label. */
 export function DelinoBrand({ product, className }: DelinoBrandProps) {
   return (
     <span className={joinClassName("dui-brand", className)}>
-      <DelinoLogoMark />
+      <DelinoLogoMark product={product} />
       <span className="dui-brand-wordmark">Delino</span>
       {product ? (
         <>
@@ -185,18 +179,28 @@ export function AppSwitcher({
               data-current={app.current ? "" : undefined}
               aria-current={app.current ? "true" : undefined}
             >
-              <span className="dui-app-switcher-item">
-                <span className="dui-app-switcher-name">
-                  {app.name}
-                  {app.current ? (
-                    <span className="dui-app-switcher-dot" aria-hidden="true" />
+              <span className="dui-app-switcher-row">
+                <DelinoLogoMark
+                  product={app.id}
+                  size={20}
+                  className="dui-app-switcher-icon"
+                />
+                <span className="dui-app-switcher-item">
+                  <span className="dui-app-switcher-name">
+                    {app.name}
+                    {app.current ? (
+                      <span
+                        className="dui-app-switcher-dot"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </span>
+                  {app.description ? (
+                    <span className="dui-app-switcher-desc">
+                      {app.description}
+                    </span>
                   ) : null}
                 </span>
-                {app.description ? (
-                  <span className="dui-app-switcher-desc">
-                    {app.description}
-                  </span>
-                ) : null}
               </span>
             </MenuItem>
           ))}

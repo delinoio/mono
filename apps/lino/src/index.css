@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* Layout and surface styling for Lino Desktop in the Delino UI visual system
+/* Layout and surface styling for Lino in the Delino UI visual system
    (cool neutral canvas, elevated white cards, restrained blue accents,
    accessible focus rings, and responsive narrow-window layouts). */
 
@@ -401,7 +401,10 @@ h2 {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 48px 20px;
+  padding: calc(60px + env(safe-area-inset-top))
+    calc(20px + env(safe-area-inset-right))
+    calc(48px + env(safe-area-inset-bottom))
+    calc(20px + env(safe-area-inset-left));
   background:
     radial-gradient(
       640px 420px at 50% 24%,
@@ -413,8 +416,10 @@ h2 {
 
 .lino-welcome-corner {
   position: absolute;
-  top: 20px;
-  inset-inline-end: 24px;
+  top: calc(20px + env(safe-area-inset-top));
+  inset-inline-end: calc(
+    24px + max(env(safe-area-inset-right), env(safe-area-inset-left))
+  );
 }
 
 .lino-welcome-card {
@@ -514,7 +519,10 @@ h2 {
 
 /* Workspace App Shell */
 .lino-workspace {
+  height: 100vh;
   height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
   overflow-wrap: anywhere;
@@ -1624,5 +1632,35 @@ h2 {
   .lino-composer {
     margin: 8px 12px 14px;
     padding: 12px;
+  }
+
+  .lino-mobile {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .lino-mobile .lino-sidebar {
+    grid-row: 2;
+    padding: 4px;
+    border-top: 1px solid var(--dui-color-border-subtle);
+    border-bottom: 0;
+  }
+
+  .lino-mobile .lino-nav-group {
+    display: contents;
+  }
+
+  .lino-mobile .lino-nav-item {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 7px 2px;
+    font-size: 0.75rem;
+  }
+
+  .lino-mobile .lino-nav-label {
+    max-width: 100%;
+  }
+
+  .lino-mobile :is(input, select, textarea) {
+    font-size: 16px;
   }
 }

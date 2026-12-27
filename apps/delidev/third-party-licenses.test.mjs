@@ -95,7 +95,7 @@ if (args[0] === "tree") {
   );
   tool(
     "pnpm",
-    `require("node:fs").appendFileSync(${JSON.stringify(log)}, "pnpm " + process.argv.at(-1) + "\\n");\n`,
+    `require("node:fs").appendFileSync(${JSON.stringify(log)}, "pnpm " + process.argv.slice(2).join(" ") + "\\n");\n`,
   );
   write("sysroot/share/doc/rust/COPYRIGHT-library.html", "<p>std</p>\n");
 
@@ -196,7 +196,7 @@ test(
 );
 
 test("lists the crates of every mobile target", unixOnly, async (t) => {
-  const { buildThirdPartyLicenses, commands } = await fixture(t);
+  const { buildThirdPartyLicenses, commands, workspace } = await fixture(t);
   buildThirdPartyLicenses("android", "aarch64");
   const targets = [
     "aarch64-linux-android",
@@ -211,8 +211,14 @@ test("lists the crates of every mobile target", unixOnly, async (t) => {
 
   // The frontend build writes the npm license file before the CLI copies it.
   buildThirdPartyLicenses("ios");
-  assert.equal(commands()[2], "pnpm build");
+  assert.equal(
+    commands()[2],
+    `pnpm --dir ${join(workspace, "apps/delidev/")} build`,
+  );
   assert.match(commands()[3], /--target aarch64-apple-ios$/);
+  const directory = join(workspace, "apps/lino");
+  buildThirdPartyLicenses("ios", undefined, { directory });
+  assert.equal(commands()[5], `pnpm --dir ${directory} build`);
 });
 
 test(

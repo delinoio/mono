@@ -19,6 +19,7 @@ import (
 	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/internal/connectcode"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
+	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 )
@@ -203,9 +204,7 @@ type Authenticator struct {
 	Service *Service
 	Logto   TokenValidator
 
-	prefixWarningsMu sync.Mutex
-	prefixWarnings   map[string]time.Time
-	nextWarningSweep time.Time
+	prefixWarnings ratelimit.Warnings
 }
 
 const actingUserHeader = "Delino-Acting-User"
@@ -285,7 +284,7 @@ func (a *Authenticator) apiKey(ctx context.Context, token, client string) (auth.
 		if ok, retry := s.Limits.PerPrefix.Allow("apikey:"+prefix, 1); !ok {
 			// Keep only the display prefix bytes in the warning state and log.
 			prefix = strings.Clone(prefix)
-			if a.allowPrefixWarning(prefix) {
+			if a.prefixWarnings.Allow(prefix, a.Service.Now) {
 				// For short malformed inputs the prefix is the entire value.
 				if prefix == token {
 					prefix = "[redacted]"
@@ -318,32 +317,4 @@ func (a *Authenticator) apiKey(ctx context.Context, token, client string) (auth.
 	}
 	refund()
 	return auth.Principal{Kind: auth.PrincipalAPIKey, UserID: userID, APIKeyID: keyID, OrganizationID: orgID}, nil
-}
-
-func (a *Authenticator) allowPrefixWarning(prefix string) bool {
-	const (
-		interval    = 10 * time.Second
-		maxWarnings = 4096
-	)
-	a.prefixWarningsMu.Lock()
-	defer a.prefixWarningsMu.Unlock()
-
-	now := a.Service.Now()
-	if !now.Before(a.nextWarningSweep) {
-		for key, until := range a.prefixWarnings {
-			if !now.Before(until) {
-				delete(a.prefixWarnings, key)
-			}
-		}
-		a.nextWarningSweep = now.Add(interval)
-	}
-	// Keep active entries when full so each prefix stays quiet for the full interval.
-	if now.Before(a.prefixWarnings[prefix]) || len(a.prefixWarnings) >= maxWarnings {
-		return false
-	}
-	if a.prefixWarnings == nil {
-		a.prefixWarnings = make(map[string]time.Time)
-	}
-	a.prefixWarnings[prefix] = now.Add(interval)
-	return true
 }

@@ -345,7 +345,7 @@ function SignIn({
       <SignedOutTopBar />
       <main className="sign-in">
         <div className="sign-in-brand">
-          <DelinoLogoMark className="sign-in-logo" />
+          <DelinoLogoMark product="SandRun" className="sign-in-logo" />
           <h1>SandRun</h1>
         </div>
         <p className="muted">{t("signIn.tagline")}</p>

@@ -134,7 +134,9 @@ Der Anbieter speichert diese Objekte. Das Gateway ersetzt die IDs des Anbieters 
 - Alle späteren Anfragen gehen an dasselbe Anbieterkonto. Sorgen Sie dafür, dass dieser Anbieterschlüssel und diese Route verfügbar bleiben.
 - Das Gateway kann ein vom Anbieter gelöschtes Objekt nicht wiederherstellen. Mit `ResourceSeconds` in der Konfiguration des Arbeitsbereichs lässt sich die Zugriffsdauer verkürzen.
 - Eine Liste zeigt nur die Objekte des virtuellen Schlüssels an. Auch eine leere Seite kann `"has_more": true` enthalten. Fahren Sie dann mit der `last_id` dieser Seite fort.
-- Anfragen mit Vektorspeichern, Konversationen oder Containern des Anbieters lehnt das Gateway mit dem Status 404 ab.
+- Anfragen, die einen Vektorspeicher oder Container des Anbieters angeben, lehnt das Gateway mit dem Status 404 ab. Ein `code_interpreter`-Tool mit dem Container `{"type": "auto"}` funktioniert. Das Feld `conversation` wird nicht unterstützt, und eine Anfrage, die es enthält, erhält den Status 400.
+- In Versionen nach 0.6.4 muss eine Batch-Eingabedatei den Zweck `batch` haben, und jede Zeile muss in `body.model` dieselbe Modell-ID des Anbieters angeben. Andere Dateien werden mit dem Status 400 abgelehnt. Der virtuelle Schlüssel muss dieses Modell verwenden dürfen, und das Modell benötigt Tokenpreise. Laden Sie Dateien erneut hoch, die Sie mit einer früheren Version hochgeladen haben.
+- In Versionen nach 0.6.4 erfasst das Gateway die Nutzung eines Batches, wenn Sie ihn nach seinem Ende zum ersten Mal über das Gateway abrufen oder auflisten. Es prüft nicht im Hintergrund. Bis dahin ist die Anfrage [nicht abgerechnet](/de/guide/gateway/usage#settle) und behält eine Reservierung für die gesamte Datei.
 - Das Gateway kann die Videoerstellung bei OpenRouter nicht abbrechen. `video.cancel` erfasst nur Ihre Anfrage, und der Anbieter kann Ihnen trotzdem Kosten berechnen.
 
 ## Limits {#limits}

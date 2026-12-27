@@ -31,13 +31,13 @@ Estes filtros funcionam com as duas ações: `Provider`, `Account`, `ProviderKey
 
 O gateway usa o preço vigente no momento da execução da solicitação. Uma alteração posterior no preço não muda os registros antigos. O campo `Basis` de um registro indica a origem do valor:
 
-| Base        | Significado                                                                                                     |
-| ----------- | --------------------------------------------------------------------------------------------------------------- |
-| `measured`  | Contagens de tokens informadas pelo provedor, multiplicadas pelo preço da rota.                                 |
-| `provider`  | O provedor informou o custo, como faz o OpenRouter, ou uma pessoa liquidou a solicitação.                       |
-| `estimated` | O provedor não informou as contagens de tokens. O gateway usou a própria estimativa feita antes da solicitação. |
-| `free`      | A rota é gratuita.                                                                                              |
-| `unknown`   | Falta o preço ou uma quantidade. `Unpriced` contabiliza essas solicitações, e o custo delas não entra no total. |
+| Base        | Significado                                                                                                                                            |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `measured`  | Contagens de tokens informadas pelo provedor, multiplicadas pelo preço da rota.                                                                        |
+| `provider`  | O provedor informou o custo, como faz o OpenRouter, ou uma pessoa liquidou a solicitação.                                                              |
+| `estimated` | O provedor não informou as contagens de tokens de uma resposta que não é um streaming. O gateway usou a própria estimativa feita antes da solicitação. |
+| `free`      | A rota é gratuita.                                                                                                                                     |
+| `unknown`   | Falta o preço ou uma quantidade. `Unpriced` contabiliza essas solicitações, e o custo delas não entra no total.                                        |
 
 Uma estimativa considera 4 bytes por token de entrada e no máximo 256 tokens de saída. Por isso, pode ficar muito abaixo do custo real de uma resposta longa. Os fluxos de streaming compatíveis com a OpenAI só informam as contagens de tokens se a solicitação pedir esses dados. Envie este campo em cada solicitação de chat com streaming:
 
@@ -45,13 +45,15 @@ Uma estimativa considera 4 bytes por token de entrada e no máximo 256 tokens de
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
+Nas versões posteriores à 0.6.4, o gateway não estima um streaming concluído que não informa as contagens de tokens. A menos que a rota seja gratuita, a solicitação fica [não liquidada](#settle), e a base dela é `unknown` até você liquidá-la.
+
 As contagens de entrada e saída incluem tokens em cache e tokens de raciocínio. `CacheWrite` conta os tokens que o provedor gravou no cache dele. Se nem a rota nem o [catálogo de modelos](/pt-BR/guide/gateway/providers#models) tiver `CachedUSD` ou `CacheWriteUSD`, o gateway usará o preço normal de entrada para esses tokens. As [gravações em cache da Anthropic](/pt-BR/guide/gateway/routing#price-tiers) são uma exceção: elas custam mais, conforme o tempo de vida. Sem `ReasoningUSD`, ele usará o preço de saída.
 
 Em uma assinatura, o custo é o valor do uso a preços de tabela, e não uma cobrança do provedor. [Pools das suas próprias contas](/pt-BR/guide/gateway/account-pools#usage) mostra como compará-lo com a mensalidade.
 
 ## Liquidar uma solicitação de custo incerto {#settle}
 
-Uma solicitação fica não liquidada quando o gateway não sabe o custo final. Isso pode ocorrer por interrupção da conexão, tempo limite atingido após o envio da solicitação, cancelamento do streaming, bloqueio da resposta ou interrupção de um processo do gateway. O status é `uncertain`, e a solicitação mantém sua reserva em todos os orçamentos.
+Uma solicitação fica não liquidada quando o gateway não sabe o custo final. Isso pode ocorrer por interrupção da conexão, tempo limite atingido após o envio da solicitação, cancelamento do streaming, bloqueio da resposta ou interrupção de um processo do gateway. Nesses casos, o status é `uncertain`. Nas versões posteriores à 0.6.4, um streaming concluído sem contagens de tokens em uma rota não gratuita e um [lote](/pt-BR/guide/gateway/inference-api#resources) cujo uso ainda não foi registrado também ficam não liquidados, embora a solicitação não tenha falhado. Uma solicitação não liquidada mantém sua reserva em todos os orçamentos.
 
 1. No console, abra **Requisições** e selecione o filtro **Não liquidada**. Na CLI:
 
