@@ -19,11 +19,13 @@ import {
 import { enumLabel, formatTime, labels, memberName } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { useMembers } from "../members.ts";
+import { useMobileTableLayout } from "../use-media-query.ts";
 
 /** Route `audit`: audit events of the organization, newest first. */
 export function AuditPage() {
   const { lang, t, rich } = useI18n();
   const { organizationId } = useOrg();
+  const mobileCards = useMobileTableLayout();
   const { members } = useMembers(organizationId);
   const names = useMemo(
     () => new Map(members.map((member) => [member.userId, member.displayName])),
@@ -63,6 +65,58 @@ export function AuditPage() {
           const events = data.pages.flatMap((p) => p.events);
           return events.length === 0 ? (
             <Empty title={t("audit.empty")} />
+          ) : mobileCards ? (
+            <ul className="data-card-list" aria-label={t("audit.title")}>
+              {events.map((e) => (
+                <li key={e.auditEventId} className="data-card">
+                  <div className="data-card-head">
+                    <span className="data-card-title">
+                      {t(enumLabel(labels.auditAction, e.action))}
+                    </span>
+                    <span className="muted data-card-time">
+                      {formatTime(e.createTime, lang)}
+                    </span>
+                  </div>
+                  <dl className="data-card-fields">
+                    <div
+                      className={
+                        e.actorApiKeyId !== ""
+                          ? "data-card-field data-card-field-wide"
+                          : "data-card-field"
+                      }
+                    >
+                      <dt>{t("audit.column.actor")}</dt>
+                      <dd>
+                        {memberName(names, e.actorUserId)}
+                        {e.actorApiKeyId !== "" ? (
+                          <span className="muted">
+                            {" "}
+                            {rich("audit.withApiKey", {
+                              key: <ShortId id={e.actorApiKeyId} />,
+                            })}
+                          </span>
+                        ) : null}
+                      </dd>
+                    </div>
+                    <div className="data-card-field">
+                      <dt>{t("audit.column.target")}</dt>
+                      <dd>
+                        {t(enumLabel(labels.auditTargetKind, e.targetKind))}{" "}
+                        {e.targetId !== "" ? <ShortId id={e.targetId} /> : null}
+                      </dd>
+                    </div>
+                    <div className="data-card-field">
+                      <dt>{t("audit.column.subject")}</dt>
+                      <dd>
+                        {e.subjectUserId === ""
+                          ? "—"
+                          : memberName(names, e.subjectUserId)}
+                      </dd>
+                    </div>
+                  </dl>
+                </li>
+              ))}
+            </ul>
           ) : (
             <div
               className="table-wrap"
@@ -84,8 +138,10 @@ export function AuditPage() {
                   {events.map((e) => (
                     <tr key={e.auditEventId}>
                       <td>{formatTime(e.createTime, lang)}</td>
-                      <td>{t(enumLabel(labels.auditAction, e.action))}</td>
-                      <td>
+                      <td className="wrap">
+                        {t(enumLabel(labels.auditAction, e.action))}
+                      </td>
+                      <td className="wrap">
                         {memberName(names, e.actorUserId)}
                         {e.actorApiKeyId !== "" ? (
                           <span className="muted">
@@ -96,11 +152,11 @@ export function AuditPage() {
                           </span>
                         ) : null}
                       </td>
-                      <td>
+                      <td className="wrap">
                         {t(enumLabel(labels.auditTargetKind, e.targetKind))}{" "}
                         {e.targetId !== "" ? <ShortId id={e.targetId} /> : null}
                       </td>
-                      <td>
+                      <td className="wrap">
                         {e.subjectUserId === ""
                           ? "—"
                           : memberName(names, e.subjectUserId)}

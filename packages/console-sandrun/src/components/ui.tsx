@@ -326,23 +326,31 @@ export function ListPagination({
       query.error.code === Code.InvalidArgument
     ) {
       return (
-        <ErrorNotice
-          error={query.error}
-          retryLabel={t("common.startOver")}
-          onRetry={onRestart}
-        />
+        <div className="list-pagination">
+          <ErrorNotice
+            error={query.error}
+            retryLabel={t("common.startOver")}
+            onRetry={onRestart}
+          />
+        </div>
       );
     }
-    return <ErrorNotice error={query.error} onRetry={loadMore} />;
+    return (
+      <div className="list-pagination">
+        <ErrorNotice error={query.error} onRetry={loadMore} />
+      </div>
+    );
   }
   return (
-    <Button
-      variant={ButtonVariant.Secondary}
-      disabled={busy}
-      onClick={loadMore}
-    >
-      {t("common.showMore")}
-    </Button>
+    <div className="list-pagination">
+      <Button
+        variant={ButtonVariant.Secondary}
+        disabled={busy}
+        onClick={loadMore}
+      >
+        {t("common.showMore")}
+      </Button>
+    </div>
   );
 }
 

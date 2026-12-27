@@ -3433,14 +3433,14 @@ describe("keyboard scrolling in tables", () => {
     ...workTables.map((table) => ({ ...table, lastColumn: "Actions" })),
   ]) {
     const { path, tableName, lastColumn } = scenario;
-    test(`scrolls the ${tableName} table with the arrow keys at 320 px`, async ({
+    test(`scrolls the ${tableName} table with the arrow keys at 761 px`, async ({
       app,
       browser,
       screen,
     }) => {
       await app.open("/");
       await screen.getByRole("button", "Sign in with Delino").tap();
-      await browser.setViewport({ width: 320, height: 844 });
+      await browser.setViewport({ width: 761, height: 844 });
       await app.open(`/orgs/${ACME}${path}`);
 
       const table = screen.getByRole("table", tableName, { exact: true });
@@ -3532,7 +3532,7 @@ describe("keyboard scrolling in tables", () => {
     }) => {
       await app.open("/");
       await screen.getByRole("button", "Sign in with Delino").tap();
-      await browser.setViewport({ width: 320, height: 844 });
+      await browser.setViewport({ width: 761, height: 844 });
       await app.open(`/orgs/${ACME}${path}`);
 
       const regionName = `${tableName} table`;

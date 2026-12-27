@@ -30,6 +30,10 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-padding-top: calc(var(--topbar-height, 56px) + 8px);
+}
+
 body {
   margin: 0;
   min-height: 100vh;
@@ -37,16 +41,20 @@ body {
   line-height: 1.5;
 }
 
-a {
+.console-product-shell .dui-app-shell {
+  min-height: 0;
+}
+
+a:where(:not(.dui-button)) {
   color: var(--dui-color-accent-graphic);
   text-decoration: none;
 }
 
-a:hover {
+a:where(:not(.dui-button)):hover {
   text-decoration: underline;
 }
 
-a:focus-visible {
+a:where(:not(.dui-button)):focus-visible {
   outline: 2px solid var(--dui-color-focus-ring);
   outline-offset: 2px;
   border-radius: 4px;
@@ -103,8 +111,35 @@ h2 {
 }
 
 .org-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   min-width: 200px;
   max-width: 100%;
+}
+
+/* Keep org switcher load/refresh errors compact so they do not inflate the
+   sticky standalone top bar. */
+.topbar .notice {
+  margin-bottom: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  gap: 6px 10px;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  max-width: min(440px, 100%);
+}
+
+.topbar .notice p {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.topbar .notice .dui-button {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 0.8125rem;
 }
 
 /* The switcher's visible label is redundant next to the brand; keep it for
@@ -206,8 +241,10 @@ h2 {
 
 .page-header-action {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
 }
 
 /* KPI grids */
@@ -362,7 +399,7 @@ h2 {
 
 .runner-state-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
   gap: 12px;
   margin: 0;
 }
@@ -559,7 +596,7 @@ h2 {
 
 .profile-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr));
   gap: 16px;
   border: none;
   background: transparent;
@@ -630,7 +667,11 @@ h2 {
 }
 
 .member-row .list-actions {
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  align-items: flex-end;
   min-width: 0;
+  max-width: 100%;
 }
 
 /*
@@ -705,7 +746,14 @@ h2 {
   min-width: 170px;
 }
 
-.filters > button {
+.filters > .dui-checkbox-field {
+  min-width: auto;
+  min-height: 44px;
+  justify-content: center;
+}
+
+.filters > button,
+.filters > .dui-button {
   min-width: auto;
 }
 
@@ -748,6 +796,123 @@ h2 {
 .table td.wrap {
   white-space: normal;
   min-width: 160px;
+  overflow-wrap: anywhere;
+}
+
+.table-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.list-pagination {
+  margin-top: 16px;
+}
+
+.list-pagination .notice {
+  margin-bottom: 0;
+}
+
+/* Mobile card view for wide data tables (<= 760px) */
+
+.data-card-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+}
+
+.data-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--dui-color-surface);
+  border: 1px solid var(--dui-color-border-subtle);
+}
+
+.section .data-card {
+  background: var(--app-background);
+}
+
+.data-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.data-card-title {
+  font-weight: 700;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.data-card-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.data-card-time {
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.data-card-subtitle {
+  font-size: 0.8125rem;
+}
+
+.data-card-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  gap: 10px 14px;
+  margin: 0;
+}
+
+.data-card-field {
+  min-width: 0;
+}
+
+.data-card-field-wide {
+  grid-column: 1 / -1;
+}
+
+.data-card-field dt {
+  color: var(--dui-color-text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.data-card-field dd {
+  margin: 2px 0 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.data-card .meter-cell {
+  min-width: 0;
+  width: 100%;
+}
+
+.data-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--dui-color-border-subtle);
+}
+
+.data-card-actions .dui-button {
+  min-height: 40px;
 }
 
 .table th {
@@ -779,7 +944,7 @@ h2 {
 
 .details {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 16px 24px;
   margin: 0;
   padding: 24px;
@@ -828,8 +993,12 @@ h2 {
 
 .field-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 16px;
+}
+
+.field-row > * {
+  min-width: 0;
 }
 
 .inline-form {
@@ -1072,11 +1241,20 @@ h2 {
   .integration-summary-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .member-row .list-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
 }
 
 @media (max-width: 760px) {
   :root {
     --app-gap: 16px;
+  }
+
+  .page-header {
+    gap: 12px;
   }
 
   .section {
@@ -1085,6 +1263,19 @@ h2 {
 
   .list-row {
     padding: 12px 14px;
+    gap: 12px;
+  }
+
+  /* Personal API key rows keep their single Revoke button beside the wrapped
+     title; other list rows wrap multi-action controls below the copy. */
+  .list-row:not([data-key-state]) {
+    flex-wrap: wrap;
+  }
+
+  .list-row > .list-actions {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+    max-width: 100%;
   }
 
   .profile-grid {
@@ -1096,17 +1287,91 @@ h2 {
     width: 100%;
   }
 
+  .org-switcher > .dui-text-field {
+    flex: 1 1 180px;
+    min-width: 0;
+  }
+
+  .topbar .notice {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .topbar-links {
+    gap: 6px 12px;
+    justify-content: flex-start;
+    margin-inline-start: 0;
+    width: 100%;
+  }
+
+  .topbar-signed-out .topbar-links {
+    width: auto;
+    margin-inline-start: auto;
+  }
+
+  .language-select {
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .sign-in {
     margin: 40px 16px 0;
     padding: 24px;
   }
 
+  .filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+    align-items: end;
+    gap: 12px;
+  }
+
+  .filters-card {
+    padding: 14px 16px;
+  }
+
   .filters > * {
     min-width: 0;
-    flex: 1 1 140px;
+  }
+
+  .filters > .dui-checkbox-field {
+    grid-column: 1 / -1;
+    min-height: 0;
+    align-self: center;
+  }
+
+  .filters > button,
+  .filters > .dui-button {
+    grid-column: 1 / -1;
+    justify-self: start;
+    width: auto;
+    min-width: auto;
+  }
+
+  .list-pagination .dui-button {
+    min-height: 40px;
   }
 
   .inline-form > :first-child {
     min-width: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .data-card-actions .dui-button,
+  .list-actions .dui-button,
+  .table-actions .dui-button,
+  .list-pagination .dui-button,
+  .filters > button,
+  .filters > .dui-button,
+  .topbar-link,
+  .section-link {
+    min-height: 44px;
+  }
+
+  .topbar-link,
+  .section-link {
+    display: inline-flex;
+    align-items: center;
   }
 }

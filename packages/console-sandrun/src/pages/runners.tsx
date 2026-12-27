@@ -57,6 +57,7 @@ import {
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
+import { useMobileTableLayout } from "../use-media-query.ts";
 import { useRefreshRejectedLink } from "../use-refresh-rejected-link.ts";
 
 const ALL = "all";
@@ -150,6 +151,7 @@ export function RunnersPage() {
     },
   });
   const admin = can(role, Permission.DeleteRunners);
+  const mobileCards = useMobileTableLayout();
   function canDeleteSelection(
     data: InfiniteData<ListRunnersResponse> | undefined,
   ) {
@@ -268,6 +270,93 @@ export function RunnersPage() {
             >
               {t("runners.empty.description")}
             </SetupEmpty>
+          ) : mobileCards ? (
+            <ul className="data-card-list" aria-label={t("runners.title")}>
+              {runners.map((r) => {
+                const ended = TERMINAL_RUNNER_STATES.has(r.state);
+                const canDelete = admin && isDeletableRunnerState(r.state);
+                return (
+                  <li key={r.runnerId} className="data-card">
+                    <div className="data-card-head">
+                      <span className="data-card-title">
+                        <ShortId id={r.runnerId} />
+                      </span>
+                      <span className="data-card-status">
+                        <StateBadge
+                          text={t(enumLabel(labels.runnerState, r.state))}
+                          tone={runnerTone(r.state)}
+                        />
+                      </span>
+                    </div>
+                    <dl className="data-card-fields">
+                      <div className="data-card-field">
+                        <dt>{t("common.column.profile")}</dt>
+                        <dd>
+                          {profileNames?.get(r.runnerProfileId) ?? (
+                            <ShortId id={r.runnerProfileId} />
+                          )}
+                        </dd>
+                      </div>
+                      <div className="data-card-field">
+                        <dt>{t("common.column.kind")}</dt>
+                        <dd>
+                          {t(enumLabel(labels.workloadKind, r.kind))} ·{" "}
+                          {guestOsName(r.guestOs, t)}
+                        </dd>
+                      </div>
+                      <div className="data-card-field">
+                        <dt>{t("common.column.device")}</dt>
+                        <dd>
+                          {r.ownsandDeviceId === ""
+                            ? "—"
+                            : (deviceNames.get(r.ownsandDeviceId) ?? (
+                                <ShortId id={r.ownsandDeviceId} />
+                              ))}
+                        </dd>
+                      </div>
+                      <div className="data-card-field">
+                        <dt>{t("common.column.created")}</dt>
+                        <dd>{formatTime(r.createdAt, lang)}</dd>
+                      </div>
+                      {ended ? (
+                        <div className="data-card-field data-card-field-wide">
+                          <dt>{t("common.column.endReason")}</dt>
+                          <dd>
+                            {r.ownsandEndReason
+                              ? t("runners.endReasonWithDetail", {
+                                  reason: t(
+                                    enumLabel(
+                                      labels.runnerEndReason,
+                                      r.endReason,
+                                    ),
+                                  ),
+                                  detail: r.ownsandEndReason,
+                                })
+                              : t(
+                                  enumLabel(
+                                    labels.runnerEndReason,
+                                    r.endReason,
+                                  ),
+                                )}
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                    {canDelete ? (
+                      <div className="data-card-actions">
+                        <Button
+                          variant={ButtonVariant.Danger}
+                          size={ButtonSize.Small}
+                          onClick={() => setDeletingId(r.runnerId)}
+                        >
+                          {t("common.delete")}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
           ) : (
             <div
               className="table-wrap"

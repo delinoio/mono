@@ -64,6 +64,7 @@ import {
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
+import { useMobileTableLayout } from "../use-media-query.ts";
 import { useQueueWaitClock } from "../use-queue-wait-clock.ts";
 
 const ALL = "all";
@@ -213,6 +214,7 @@ export function RequestsPage() {
   });
   const admin = can(role, Permission.CancelRequests);
   const now = useQueueWaitClock();
+  const mobileCards = useMobileTableLayout();
   const requests = requestsById(usableQueryData(list));
   const formatNumber = useMemo(
     () => new Intl.NumberFormat(lang).format,
@@ -363,6 +365,89 @@ export function RequestsPage() {
             >
               {t("requests.empty.description")}
             </SetupEmpty>
+          ) : mobileCards ? (
+            <ul className="data-card-list" aria-label={t("requests.title")}>
+              {Array.from(requests.values(), (r) => {
+                const wait = queueWaitMs(r, now);
+                const ended = TERMINAL_REQUEST_STATES.has(r.state);
+                const canCancel =
+                  admin &&
+                  r.state === RequestState.QUEUED &&
+                  !isCancellationRejected(r);
+                return (
+                  <li key={r.requestId} className="data-card">
+                    <div className="data-card-head">
+                      <span className="data-card-title">
+                        <ShortId id={r.requestId} />
+                      </span>
+                      <span className="data-card-status">
+                        <StateBadge
+                          text={t(enumLabel(labels.requestState, r.state))}
+                          tone={requestStateTone(r.state)}
+                        />
+                      </span>
+                    </div>
+                    <dl className="data-card-fields">
+                      <div className="data-card-field data-card-field-wide">
+                        <dt>{t("requests.column.source")}</dt>
+                        <dd>{requestSource(r) || "—"}</dd>
+                      </div>
+                      <div className="data-card-field">
+                        <dt>{t("common.column.kind")}</dt>
+                        <dd>{t(enumLabel(labels.workloadKind, r.kind))}</dd>
+                      </div>
+                      <div className="data-card-field">
+                        <dt>{t("common.column.profile")}</dt>
+                        <dd>
+                          {profileNames?.get(r.runnerProfileId) ?? (
+                            <ShortId id={r.runnerProfileId} />
+                          )}
+                        </dd>
+                      </div>
+                      <div className="data-card-field">
+                        <dt>{t("common.column.priority")}</dt>
+                        <dd>{t(enumLabel(labels.priority, r.priority))}</dd>
+                      </div>
+                      <div className="data-card-field">
+                        <dt>{t("requests.column.queueWait")}</dt>
+                        <dd>
+                          {wait === undefined ? "—" : formatSpan(wait, i18n)}
+                        </dd>
+                      </div>
+                      <div className="data-card-field">
+                        <dt>{t("common.column.queued")}</dt>
+                        <dd>{formatTime(r.queuedAt, lang)}</dd>
+                      </div>
+                      {ended ? (
+                        <div className="data-card-field data-card-field-wide">
+                          <dt>{t("common.column.endReason")}</dt>
+                          <dd>
+                            {t(enumLabel(labels.requestEndReason, r.endReason))}
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                    {canCancel ? (
+                      <div className="data-card-actions">
+                        <Button
+                          variant={ButtonVariant.Danger}
+                          size={ButtonSize.Small}
+                          onClick={() => {
+                            setShowCancellationRejection(false);
+                            setCanceling({
+                              requestId: r.requestId,
+                              startAttempts: r.startAttempts,
+                            });
+                          }}
+                        >
+                          {t("common.cancel")}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
           ) : (
             <div
               className="table-wrap"

@@ -42,7 +42,9 @@ function CallbackError({ error }: { error: unknown }) {
   return (
     <>
       <SignedOutTopBar />
-      <ErrorNotice error={error} />
+      <main className="content content-narrow">
+        <ErrorNotice error={error} />
+      </main>
     </>
   );
 }

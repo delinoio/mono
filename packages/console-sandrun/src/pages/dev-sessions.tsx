@@ -58,6 +58,7 @@ import {
 import { useMembers } from "../members.ts";
 import { canDeleteDevSession, canPauseDevSession } from "../roles.ts";
 import { Link, orgPath, RouteId } from "../router.tsx";
+import { useMobileTableLayout } from "../use-media-query.ts";
 import { requestStateTone } from "./requests.tsx";
 
 /** How often the list refreshes while a pause or a resume is in progress. */
@@ -84,6 +85,7 @@ export function DevSessionsPage() {
   const [includeEnded, setIncludeEnded] = useState(false);
   const [deletingId, setDeletingId] = useState<string>();
   const [showQuickStart, setShowQuickStart] = useState(true);
+  const mobileCards = useMobileTableLayout();
   const { members } = useMembers(organizationId);
   const names = useMemo(
     () => new Map(members.map((member) => [member.userId, member.displayName])),
@@ -310,6 +312,100 @@ export function DevSessionsPage() {
                 ),
               })}
             </SetupEmpty>
+          ) : mobileCards ? (
+            <ul className="data-card-list" aria-label={t("devSessions.title")}>
+              {sessions.map((s) => {
+                const ended = TERMINAL_REQUEST_STATES.has(s.state);
+                const showPause =
+                  canPauseDevSession(role, userId, s) &&
+                  (s.state === RequestState.RUNNING ||
+                    s.state === RequestState.PAUSED);
+                const showDelete = canDeleteSession(s);
+                return (
+                  <li key={s.devSessionId} className="data-card">
+                    <div className="data-card-head">
+                      <span className="data-card-title">
+                        {s.label !== "" ? `${s.label} ` : null}
+                        <ShortId id={s.devSessionId} />
+                      </span>
+                      <span className="data-card-status">
+                        <StateBadge
+                          text={t(enumLabel(labels.requestState, s.state))}
+                          tone={requestStateTone(s.state)}
+                        />
+                        {!ended && s.deviceState === DeviceState.OFFLINE ? (
+                          <StateBadge
+                            text={t("devSessions.deviceOffline")}
+                            tone={BadgeVariant.DangerSubtle}
+                          />
+                        ) : null}
+                      </span>
+                    </div>
+                    <PauseTime session={s} className="data-card-subtitle" />
+                    <dl className="data-card-fields">
+                      <div className="data-card-field">
+                        <dt>{t("devSessions.column.owner")}</dt>
+                        <dd>
+                          {memberName(names, s.ownerUserId)}
+                          {s.ownerUserId === userId ? (
+                            <span className="muted"> {t("common.you")}</span>
+                          ) : null}
+                        </dd>
+                      </div>
+                      <div className="data-card-field">
+                        <dt>{t("common.column.profile")}</dt>
+                        <dd>
+                          {s.runnerProfileName || (
+                            <ShortId id={s.runnerProfileId} />
+                          )}
+                        </dd>
+                      </div>
+                      <div className="data-card-field">
+                        <dt>{t("common.column.guestOs")}</dt>
+                        <dd>{guestOsName(s.guestOs, t)}</dd>
+                      </div>
+                      <div className="data-card-field">
+                        <dt>{t("common.column.queued")}</dt>
+                        <dd>{formatTime(s.queuedAt, lang)}</dd>
+                      </div>
+                      {ended ? (
+                        <div className="data-card-field data-card-field-wide">
+                          <dt>{t("common.column.endReason")}</dt>
+                          <dd>
+                            {t(enumLabel(labels.requestEndReason, s.endReason))}
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                    {showPause || showDelete ? (
+                      <div className="data-card-actions">
+                        {showPause ? (
+                          <Button
+                            variant={ButtonVariant.Secondary}
+                            size={ButtonSize.Small}
+                            disabled={pendingPauseIds.has(s.devSessionId)}
+                            onClick={() => void changePause(s)}
+                          >
+                            {s.state === RequestState.PAUSED
+                              ? t("devSessions.resume")
+                              : t("devSessions.pause")}
+                          </Button>
+                        ) : null}
+                        {showDelete ? (
+                          <Button
+                            variant={ButtonVariant.Danger}
+                            size={ButtonSize.Small}
+                            onClick={() => setDeletingId(s.devSessionId)}
+                          >
+                            {t("common.delete")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
           ) : (
             <div
               className="table-wrap"
@@ -333,6 +429,11 @@ export function DevSessionsPage() {
                 <tbody>
                   {sessions.map((s) => {
                     const ended = TERMINAL_REQUEST_STATES.has(s.state);
+                    const showPause =
+                      canPauseDevSession(role, userId, s) &&
+                      (s.state === RequestState.RUNNING ||
+                        s.state === RequestState.PAUSED);
+                    const showDelete = canDeleteSession(s);
                     return (
                       <tr key={s.devSessionId}>
                         <td>
@@ -374,28 +475,30 @@ export function DevSessionsPage() {
                         </td>
                         <td>{formatTime(s.queuedAt, lang)}</td>
                         <td>
-                          {canPauseDevSession(role, userId, s) &&
-                          (s.state === RequestState.RUNNING ||
-                            s.state === RequestState.PAUSED) ? (
-                            <Button
-                              variant={ButtonVariant.Secondary}
-                              size={ButtonSize.Small}
-                              disabled={pendingPauseIds.has(s.devSessionId)}
-                              onClick={() => void changePause(s)}
-                            >
-                              {s.state === RequestState.PAUSED
-                                ? t("devSessions.resume")
-                                : t("devSessions.pause")}
-                            </Button>
-                          ) : null}{" "}
-                          {canDeleteSession(s) ? (
-                            <Button
-                              variant={ButtonVariant.Danger}
-                              size={ButtonSize.Small}
-                              onClick={() => setDeletingId(s.devSessionId)}
-                            >
-                              {t("common.delete")}
-                            </Button>
+                          {showPause || showDelete ? (
+                            <div className="table-actions">
+                              {showPause ? (
+                                <Button
+                                  variant={ButtonVariant.Secondary}
+                                  size={ButtonSize.Small}
+                                  disabled={pendingPauseIds.has(s.devSessionId)}
+                                  onClick={() => void changePause(s)}
+                                >
+                                  {s.state === RequestState.PAUSED
+                                    ? t("devSessions.resume")
+                                    : t("devSessions.pause")}
+                                </Button>
+                              ) : null}
+                              {showDelete ? (
+                                <Button
+                                  variant={ButtonVariant.Danger}
+                                  size={ButtonSize.Small}
+                                  onClick={() => setDeletingId(s.devSessionId)}
+                                >
+                                  {t("common.delete")}
+                                </Button>
+                              ) : null}
+                            </div>
                           ) : null}
                         </td>
                       </tr>
@@ -436,7 +539,13 @@ export function DevSessionsPage() {
  * When the session was paused, or when its owner asked for the resume that
  * still waits or runs.
  */
-function PauseTime({ session }: { session: DevSession }) {
+function PauseTime({
+  session,
+  className,
+}: {
+  session: DevSession;
+  className?: string;
+}) {
   const { lang, t } = useI18n();
   const resuming =
     session.state === RequestState.RESUME_QUEUED ||
@@ -449,7 +558,7 @@ function PauseTime({ session }: { session: DevSession }) {
     return null;
   }
   return (
-    <div className="muted">
+    <div className={className ? `muted ${className}` : "muted"}>
       {t(resuming ? "devSessions.resumeQueuedAt" : "devSessions.pausedAt", {
         time: formatTime(time, lang),
       })}
