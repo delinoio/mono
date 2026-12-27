@@ -128,11 +128,13 @@ test("repository rules always run, other steps follow the planner", () => {
   ]);
 });
 
-test("the database-free checks cover the same apps as the default browser tasks", () => {
-  for (const app of [...consoles, "delino-docs", "delino-site"]) {
+test("the UI checks run the integrated Console once and keep separate real API tasks", () => {
+  for (const app of [...consoles, "console", "delino-docs", "delino-site"]) {
     const site = app === "delino-docs" || app === "delino-site";
     const directory =
-      site || app === "accounts" ? `apps/${app}` : `packages/console-${app}`;
+      site || app === "accounts" || app === "console"
+        ? `apps/${app}`
+        : `packages/console-${app}`;
     const manifest = new URL(
       `../../${directory}/package.json`,
       import.meta.url,
@@ -141,12 +143,17 @@ test("the database-free checks cover the same apps as the default browser tasks"
     if (site) {
       assert.equal(scripts["test:e2e"], "e2e run");
       assert.equal(scripts["test:e2e:site"], scripts["test:e2e"]);
+    } else if (app === "console") {
+      assert.equal(scripts["test:e2e:mock"], "e2e run");
     } else {
       assert.equal(
         scripts["test:e2e"],
         `node ../../scripts/dev/e2e-api/run.ts ${app}`,
       );
-      assert.equal(scripts["test:e2e:mock"], "e2e run");
+      assert.equal(
+        scripts["test:e2e:mock"],
+        app === "accounts" ? "e2e run" : undefined,
+      );
     }
   }
 });

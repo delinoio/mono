@@ -1453,3 +1453,51 @@ test("the workflow validation summary reports the outcome of actionlint and of z
     });
   }
 });
+
+test("the browser matrix shards the Console once and includes other apps", () => {
+  const source = readFileSync(
+    join(root, ".github/workflows/ci-e2e.yml"),
+    "utf8",
+  );
+  const matrix = source.split("        suite:\n")[1].split("    runs-on:")[0];
+  const suites = [...matrix.matchAll(/^ +- (\S+)$/gm)].map((match) => match[1]);
+  const consoleShards = Array.from({ length: 7 }, (_, i) => `console-${i + 1}`);
+  assert.deepEqual(suites, [
+    ...consoleShards,
+    "accounts",
+    "delino-docs",
+    "other",
+  ]);
+  const selection = source.match(/case "\$SUITE" in[\s\S]*?esac/)[0];
+  for (const suite of suites) {
+    const { status, stdout, stderr } = spawnSync(
+      "bash",
+      [
+        "-eu",
+        "-c",
+        `
+      args=()
+      ${selection}
+      printf '%s\\n' "\${filters[@]}" "\${args[@]}"
+    `,
+      ],
+      { env: { ...process.env, SUITE: suite }, encoding: "utf8" },
+    );
+    assert.equal(status, 0, stderr);
+    const expected =
+      suite === "other"
+        ? [
+            "--filter=!./apps/console",
+            "--filter=!./apps/accounts",
+            "--filter=!./apps/delino-docs",
+          ]
+        : consoleShards.includes(suite)
+          ? [
+              "--filter=./apps/console",
+              "--shard",
+              `${consoleShards.indexOf(suite) + 1}/7`,
+            ]
+          : [`--filter=./apps/${suite}`];
+    assert.deepEqual(stdout.trim().split("\n"), expected);
+  }
+});
