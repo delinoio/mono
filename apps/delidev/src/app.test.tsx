@@ -286,6 +286,39 @@ test("reuses the sandbox idempotency key on failure and consumes it after succes
   expect(keys[2]).not.toBe(keys[1]);
 });
 
+test("uses NONE networking when creating a Windows sandbox", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListDevices: () => ({ devices: [] }),
+    ListSandboxes: () => ({ sandboxes: [] }),
+    CreateSandbox: () => ({ sandbox: { sandboxId: "win-1" } }),
+  });
+  renderApp(backend, "#/environments/org");
+  const openBtn = (
+    await screen.findAllByRole("button", { name: /Create Sandbox/ })
+  )[0]!;
+  fireEvent.click(openBtn);
+  const dialog = await screen.findByRole("dialog");
+  const guestSelect = within(dialog).getByRole("combobox", {
+    name: "Guest OS",
+  });
+  fireEvent.click(guestSelect);
+  fireEvent.click(await screen.findByRole("option", { name: "Windows" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual(
+      expect.objectContaining({
+        session: "one",
+        path: "/delino.ownsand.v1.SandboxService/CreateSandbox",
+        body: expect.objectContaining({
+          source: { baseImage: "BASE_IMAGE_WINDOWS" },
+          network: { mode: "NETWORK_MODE_NONE" },
+        }),
+      }),
+    ),
+  );
+});
+
 test("creates a SandRun runner profile from the Compute workspace", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),

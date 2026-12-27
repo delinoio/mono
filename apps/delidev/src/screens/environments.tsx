@@ -1048,6 +1048,11 @@ function CreateSandboxDialog({
 
   const create = useMutation({
     mutationFn: async () => {
+      // OwnSand scheduler rejects Windows guests with OUTBOUND networking.
+      const networkMode =
+        baseImage === BaseImage.WINDOWS
+          ? NetworkMode.NONE
+          : NetworkMode.OUTBOUND;
       const payload = {
         organizationId,
         baseImage,
@@ -1055,6 +1060,7 @@ function CreateSandboxDialog({
         vcpu: vcpu ?? 4,
         memoryGib: memoryGib ?? 8,
         diskGib: diskGib ?? 40,
+        networkMode,
       };
       const key = JSON.stringify(payload);
       const res = await sandboxService.createSandbox({
@@ -1068,7 +1074,7 @@ function CreateSandboxDialog({
         },
         idleTtl: durationFromMs(60 * 60_000),
         placement: deviceId ? { deviceId } : undefined,
-        network: { mode: NetworkMode.OUTBOUND },
+        network: { mode: networkMode },
       });
       ids.done(key);
       return res;
