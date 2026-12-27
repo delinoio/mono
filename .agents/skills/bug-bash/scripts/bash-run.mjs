@@ -289,12 +289,14 @@ function exportResults(run, state) {
 }
 
 function reconcile(run, state, path) {
-  check(state.stopped, "Finish discovery first");
   const expected = state.findings.map((row) => issue(state, row));
-  check(
-    isDeepStrictEqual(lines(join(run, "drafts.jsonl")), expected),
-    "Drafts differ from the frozen register",
-  );
+  const frozenDrafts = join(run, "drafts.jsonl");
+  if (state.frozen || existsSync(frozenDrafts)) {
+    check(
+      isDeepStrictEqual(lines(frozenDrafts), expected),
+      "Drafts differ from the frozen register",
+    );
+  }
   const drafts = new Map(expected.map((draft) => [draft.marker, draft]));
   const seen = new Map();
   const keys = new Set();
@@ -377,6 +379,7 @@ export function main([command, ...args]) {
   const path = join(run, "run.json");
   const state = JSON.parse(readFileSync(path, "utf8"));
   if (command === "reconcile") return reconcile(run, state, input);
+  const previousCount = state.findings.length;
   if (command === "accept") accept(state, input);
   if (command === "finish") {
     state.stopped = reason(state, Date.now() / 1000) || values.reason?.trim();
@@ -384,12 +387,18 @@ export function main([command, ...args]) {
       state.stopped,
       "Supply --reason if stopping before the count or deadline",
     );
+    state.frozen = true;
   }
   if (command !== "status") write(path, JSON.stringify(state));
   if (command === "finish") exportResults(run, state);
   const now = Date.now() / 1000;
   const { findings, ...info } = state;
   info.accepted = findings.length;
+  if (command === "accept") {
+    info.newDrafts = findings
+      .slice(previousCount)
+      .map((row) => issue(state, row));
+  }
   info.stop = reason(state, now);
   info.frozen = existsSync(join(run, "drafts.jsonl"));
   if (state.deadline !== null) {
