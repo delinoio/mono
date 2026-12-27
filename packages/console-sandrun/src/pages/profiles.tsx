@@ -21,7 +21,11 @@ import {
   RunnerProfileService,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { useMemo, useRef, useState } from "react";
-import { invalidateOrganizationDevSessions, resetWorkLists } from "../api.ts";
+import {
+  invalidateOrganizationDevSessions,
+  refreshAuditEventsAfterWrite,
+  resetWorkLists,
+} from "../api.ts";
 import { SetupEmpty, SetupStep } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -123,6 +127,11 @@ export function ProfilesPage() {
       await Promise.all([
         refreshRunnerProfiles(queryClient, issuingTransport, organizationId),
         resetWorkLists(queryClient, issuingTransport, organizationId),
+        refreshAuditEventsAfterWrite(
+          queryClient,
+          issuingTransport,
+          organizationId,
+        ),
       ]);
     },
   });
@@ -409,14 +418,17 @@ function ProfileDialog({
       transport,
       // Keep the issuing transport so a late response refreshes its own cache.
       onMutate: () => transport,
-      onSuccess: (_, { organizationId }, issuingTransport) =>
-        organizationId === undefined
-          ? undefined
-          : refreshRunnerProfiles(
-              queryClient,
-              issuingTransport,
-              organizationId,
-            ),
+      onSuccess: async (_, { organizationId }, issuingTransport) => {
+        if (organizationId === undefined) return;
+        await Promise.all([
+          refreshRunnerProfiles(queryClient, issuingTransport, organizationId),
+          refreshAuditEventsAfterWrite(
+            queryClient,
+            issuingTransport,
+            organizationId,
+          ),
+        ]);
+      },
     },
   );
   const updateProfile = useMutation(
@@ -426,22 +438,20 @@ function ProfileDialog({
       // Keep the issuing transport so a late response invalidates its own cache.
       onMutate: () => transport,
       onSuccess: async (_, { organizationId }, issuingTransport) => {
+        if (organizationId === undefined) return;
         await Promise.all([
-          organizationId === undefined
-            ? undefined
-            : refreshRunnerProfiles(
-                queryClient,
-                issuingTransport,
-                organizationId,
-              ),
+          refreshRunnerProfiles(queryClient, issuingTransport, organizationId),
           // A rename changes the profile name that Dev Sessions rows show.
-          organizationId === undefined
-            ? undefined
-            : invalidateOrganizationDevSessions(
-                queryClient,
-                organizationId,
-                issuingTransport,
-              ),
+          invalidateOrganizationDevSessions(
+            queryClient,
+            organizationId,
+            issuingTransport,
+          ),
+          refreshAuditEventsAfterWrite(
+            queryClient,
+            issuingTransport,
+            organizationId,
+          ),
         ]);
       },
     },
