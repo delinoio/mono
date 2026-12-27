@@ -3,6 +3,7 @@
   "cloud.installationNotAvailable": "Esta instalação não está disponível. Ela pode ter sido revogada. Atualize a lista.",
   "cloud.installationChanged": "A instalação mudou. Feche esta caixa de diálogo, atualize a lista e revise a política atual.",
   "cloud.installationNameInUse": "Já existe uma instalação com este nome. Escolha outro nome ou, se perdeu as credenciais, faça a rotação delas.",
+  "cloud.installationNameTooLong": "O nome é longo demais. Use um nome com no máximo 128 bytes em UTF-8. Caracteres como letras acentuadas ou emojis ocupam mais de um byte.",
   "cloud.installationLimitReached": "Você atingiu o limite de instalações. As instalações revogadas também contam.",
   "cloud.signInIncomplete": "Não foi possível concluir o login. Tente novamente.",
   "cloud.signInDocumentTitle": "Entrar · Delino Gateway Cloud",

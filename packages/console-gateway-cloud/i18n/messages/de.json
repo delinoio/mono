@@ -3,6 +3,7 @@
   "cloud.installationNotAvailable": "Diese Installation ist nicht verfügbar. Möglicherweise wurde sie widerrufen. Aktualisieren Sie die Liste.",
   "cloud.installationChanged": "Die Installation hat sich geändert. Schließen Sie diesen Dialog, aktualisieren Sie die Liste und prüfen Sie die aktuelle Richtlinie.",
   "cloud.installationNameInUse": "Eine Installation verwendet diesen Namen bereits. Wählen Sie einen anderen Namen oder rotieren Sie ihre Zugangsdaten, falls Sie diese verloren haben.",
+  "cloud.installationNameTooLong": "Der Name ist zu lang. Verwenden Sie einen Namen mit höchstens 128 Byte in UTF-8. Zeichen wie Umlaute oder Emojis belegen mehr als ein Byte.",
   "cloud.installationLimitReached": "Sie haben das Installationslimit erreicht. Widerrufene Installationen zählen ebenfalls.",
   "cloud.signInIncomplete": "Die Anmeldung konnte nicht abgeschlossen werden. Versuchen Sie es erneut.",
   "cloud.signInDocumentTitle": "Anmelden · Delino Gateway Cloud",

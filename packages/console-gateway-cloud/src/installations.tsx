@@ -40,6 +40,9 @@ const USAGE_PAGE = 168;
 /** The largest policy that the API accepts, in bytes. */
 const POLICY_LIMIT = 2 << 20;
 
+/** The longest installation name that the API accepts, in UTF-8 bytes. */
+const NAME_LIMIT = 128;
+
 enum DialogKind {
   Register = "register",
   Details = "details",
@@ -332,7 +335,7 @@ function InstallationDialog({
             // user closed this dialog before the reply.
             onSubmit={async (form) => {
               const { credentials } = await client.registerInstallation({
-                name: String(form.get("name")).trim(),
+                name: checkName(String(form.get("name"))),
               });
               onChanged();
               onOpen({
@@ -347,7 +350,6 @@ function InstallationDialog({
                 name="name"
                 required
                 pattern=".*\S.*"
-                maxLength={128}
                 spellCheck={false}
                 placeholder="edge-seoul"
               />
@@ -505,7 +507,7 @@ function DialogForm({
       ) : (
         problem !== undefined && (
           <p className="notice" role="alert">
-            {problem instanceof PolicyError
+            {problem instanceof FormError
               ? t(problem.key)
               : errorMessage(problem, t)}
           </p>
@@ -531,12 +533,21 @@ function DialogForm({
   );
 }
 
-export class PolicyError extends Error {
+export class FormError extends Error {
   readonly key: MessageKey;
   constructor(key: MessageKey) {
     super(key);
     this.key = key;
   }
+}
+
+/** Returns the trimmed name. The API limits its UTF-8 bytes, not characters. */
+function checkName(text: string): string {
+  const name = text.trim();
+  if (new TextEncoder().encode(name).length > NAME_LIMIT) {
+    throw new FormError("cloud.installationNameTooLong");
+  }
+  return name;
 }
 
 /** Checks the outer shape. The API validates the complete policy. */
@@ -545,13 +556,13 @@ export function checkPolicy(text: string): string {
   try {
     value = JSON.parse(text);
   } catch {
-    throw new PolicyError("cloud.policyNotJson");
+    throw new FormError("cloud.policyNotJson");
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new PolicyError("cloud.policyNotObject");
+    throw new FormError("cloud.policyNotObject");
   }
   if (new TextEncoder().encode(text).length > POLICY_LIMIT) {
-    throw new PolicyError("cloud.policyTooLarge");
+    throw new FormError("cloud.policyTooLarge");
   }
   return text;
 }
