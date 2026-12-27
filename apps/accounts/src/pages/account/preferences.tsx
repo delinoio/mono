@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useMutation, useQuery } from "@connectrpc/connect-query";
+import {
+  AccountAppearance,
+  AccountService,
+} from "@delino/accounts-protos/v1/account_pb";
+import { useQueryClient } from "@tanstack/react-query";
+import { Badge, BadgeVariant } from "delino-ui/badge";
+import { Button } from "delino-ui/button";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "delino-ui/segmented-control";
+import { Select, SelectOption } from "delino-ui/select";
+import { Switch } from "delino-ui/switch";
+import { toast } from "delino-ui/toast";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { invalidateServices } from "../../api.ts";
+import {
+  ErrorNotice,
+  Loading,
+  PageHeader,
+  RefetchNotice,
+} from "../../components/ui.tsx";
+import { useCurrentI18n, useI18n } from "../../i18n.ts";
+import {
+  appearanceFromValue,
+  appearanceToValue,
+  applyAppearance,
+} from "../../theme.ts";
+
+const COMMON_TIME_ZONES: readonly { value: string; label: string }[] = [
+  { value: "UTC", label: "UTC (UTC+00:00)" },
+  { value: "Asia/Seoul", label: "Asia/Seoul (UTC+09:00)" },
+  { value: "Asia/Tokyo", label: "Asia/Tokyo (UTC+09:00)" },
+  { value: "Asia/Shanghai", label: "Asia/Shanghai (UTC+08:00)" },
+  { value: "America/Los_Angeles", label: "America/Los_Angeles (PT)" },
+  { value: "America/New_York", label: "America/New_York (ET)" },
+  { value: "Europe/London", label: "Europe/London (GMT/BST)" },
+  { value: "Europe/Berlin", label: "Europe/Berlin (CET/CEST)" },
+  { value: "America/Sao_Paulo", label: "America/Sao_Paulo (BRT)" },
+];
+
+export function PreferencesSection() {
+  const queryClient = useQueryClient();
+  const i18n = useI18n();
+  const currentI18n = useCurrentI18n(i18n);
+  const { lang, locales, setLanguage, t } = i18n;
+
+  const query = useQuery(AccountService.method.getPreferences, {});
+  const update = useMutation(AccountService.method.updatePreferences);
+  const saved = query.data?.preferences;
+
+  const [draft, setDraft] = useState<{
+    language?: string;
+    timeZone?: string;
+    appearance?: AccountAppearance;
+    billingNotices?: boolean;
+    productUpdates?: boolean;
+  }>({});
+  const [saving, setSaving] = useState(false);
+  const [submitError, setSubmitError] = useState<unknown>();
+
+  // Synchronize persisted server preferences (e.g. from a fresh browser or
+  // another device) with the active document theme and language provider
+  // whenever a new server snapshot loads, without clobbering unsaved edits.
+  const lastSyncedRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!saved) return;
+    const syncKey = `${saved.language ?? ""}|${saved.appearance}|${saved.updateTime?.seconds ?? ""}:${saved.updateTime?.nanos ?? ""}`;
+    if (lastSyncedRef.current === syncKey) return;
+    lastSyncedRef.current = syncKey;
+
+    if (
+      draft.appearance === undefined &&
+      saved.appearance !== undefined &&
+      saved.appearance !== AccountAppearance.UNSPECIFIED
+    ) {
+      applyAppearance(saved.appearance);
+    }
+    if (
+      draft.language === undefined &&
+      saved.language &&
+      saved.language !== currentI18n.current.lang &&
+      currentI18n.current.locales.some((item) => item.lang === saved.language)
+    ) {
+      void currentI18n.current.setLanguage(saved.language).catch(() => {
+        // Keep the active catalog if the saved language chunk cannot be loaded.
+      });
+    }
+  }, [saved, draft.appearance, draft.language, currentI18n]);
+
+  const selectedLanguage = draft.language ?? (saved?.language || lang);
+  const selectedTimeZone = draft.timeZone ?? (saved?.timeZone || "UTC");
+  const selectedAppearance =
+    draft.appearance ??
+    (saved?.appearance !== undefined &&
+    saved.appearance !== AccountAppearance.UNSPECIFIED
+      ? saved.appearance
+      : AccountAppearance.SYSTEM);
+  const billingNotices =
+    draft.billingNotices ?? saved?.billingAndAccountNoticesEnabled ?? true;
+  const productUpdates =
+    draft.productUpdates ?? saved?.productUpdatesEnabled ?? false;
+
+  const timeZones = COMMON_TIME_ZONES.some(
+    (tz) => tz.value === selectedTimeZone,
+  )
+    ? COMMON_TIME_ZONES
+    : [
+        { value: selectedTimeZone, label: selectedTimeZone },
+        ...COMMON_TIME_ZONES,
+      ];
+
+  const onSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setSubmitError(undefined);
+    try {
+      await update.mutateAsync({
+        language: selectedLanguage,
+        timeZone: selectedTimeZone,
+        appearance: selectedAppearance,
+        billingAndAccountNoticesEnabled: billingNotices,
+        productUpdatesEnabled: productUpdates,
+      });
+      applyAppearance(selectedAppearance);
+      if (selectedLanguage && selectedLanguage !== lang) {
+        await setLanguage(selectedLanguage);
+      }
+      setDraft({});
+      await invalidateServices(queryClient, AccountService);
+      toast.success(currentI18n.current.t("account.preferences.saved"));
+    } catch (error) {
+      setSubmitError(error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title={t("account.preferences.title")}
+        description={t("account.preferences.description")}
+      />
+      <RefetchNotice
+        error={query.isRefetchError ? query.error : undefined}
+        onRetry={() => query.refetch()}
+      />
+      {query.isPending ? (
+        <Loading label={t("account.preferences.loading")} />
+      ) : query.error && saved === undefined ? (
+        <ErrorNotice error={query.error} onRetry={() => query.refetch()} />
+      ) : (
+        <form className="stack" onSubmit={onSubmit} noValidate>
+          <section
+            className="section"
+            aria-labelledby="preferences-region-title"
+          >
+            <h2 id="preferences-region-title">
+              {t("account.preferences.languageRegionTitle")}
+            </h2>
+            <div className="preferences-grid-2">
+              <Select
+                label={t("account.preferences.languageLabel")}
+                description={t("account.preferences.languageHint")}
+                value={selectedLanguage}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  setDraft((prev) => ({ ...prev, language: value }));
+                }}
+              >
+                {locales.map((item) => (
+                  <SelectOption
+                    key={item.lang}
+                    value={item.lang}
+                    lang={item.lang}
+                  >
+                    {item.label}
+                  </SelectOption>
+                ))}
+              </Select>
+
+              <Select
+                label={t("account.preferences.timeZoneLabel")}
+                description={t("account.preferences.timeZoneHint")}
+                value={selectedTimeZone}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  setDraft((prev) => ({ ...prev, timeZone: value }));
+                }}
+              >
+                {timeZones.map((tz) => (
+                  <SelectOption key={tz.value} value={tz.value}>
+                    {tz.label}
+                  </SelectOption>
+                ))}
+              </Select>
+            </div>
+          </section>
+
+          <section
+            className="section"
+            aria-labelledby="preferences-appearance-title"
+          >
+            <h2 id="preferences-appearance-title">
+              {t("account.preferences.appearanceTitle")}
+            </h2>
+            <p className="muted">
+              {t("account.preferences.appearanceDescription")}
+            </p>
+            <SegmentedControl
+              aria-label={t("account.preferences.appearanceLabel")}
+              value={appearanceToValue(selectedAppearance)}
+              onValueChange={(value) => {
+                if (!value) return;
+                const next = appearanceFromValue(value);
+                setDraft((prev) => ({ ...prev, appearance: next }));
+                applyAppearance(next);
+              }}
+            >
+              <SegmentedControlItem value="system">
+                {t("account.preferences.appearanceSystem")}
+              </SegmentedControlItem>
+              <SegmentedControlItem value="light">
+                {t("account.preferences.appearanceLight")}
+              </SegmentedControlItem>
+              <SegmentedControlItem value="dark">
+                {t("account.preferences.appearanceDark")}
+              </SegmentedControlItem>
+            </SegmentedControl>
+          </section>
+
+          <section
+            className="section"
+            aria-labelledby="preferences-notifications-title"
+          >
+            <h2 id="preferences-notifications-title">
+              {t("account.preferences.notificationsTitle")}
+            </h2>
+            <p className="muted">
+              {t("account.preferences.notificationsDescription")}
+            </p>
+            <div className="preferences-switches">
+              <div className="preferences-switch-row">
+                <div className="list-main">
+                  <div className="list-title-row">
+                    <span className="list-title">
+                      {t("account.preferences.securityAlertsLabel")}
+                    </span>
+                    <Badge variant={BadgeVariant.Neutral}>
+                      {t("account.preferences.securityAlertsAlwaysOn")}
+                    </Badge>
+                  </div>
+                  <span className="muted">
+                    {t("account.preferences.securityAlertsDescription")}
+                  </span>
+                </div>
+                <Switch
+                  label={t("account.preferences.securityAlertsLabel")}
+                  aria-label={t("account.preferences.securityAlertsLabel")}
+                  checked
+                  disabled
+                  className="switch-control-only"
+                />
+              </div>
+
+              <div className="preferences-switch-row">
+                <Switch
+                  label={t("account.preferences.billingNoticesLabel")}
+                  description={t(
+                    "account.preferences.billingNoticesDescription",
+                  )}
+                  checked={billingNotices}
+                  onCheckedChange={(checked) =>
+                    setDraft((prev) => ({ ...prev, billingNotices: checked }))
+                  }
+                />
+              </div>
+
+              <div className="preferences-switch-row">
+                <Switch
+                  label={t("account.preferences.productUpdatesLabel")}
+                  description={t(
+                    "account.preferences.productUpdatesDescription",
+                  )}
+                  checked={productUpdates}
+                  onCheckedChange={(checked) =>
+                    setDraft((prev) => ({ ...prev, productUpdates: checked }))
+                  }
+                />
+              </div>
+            </div>
+
+            {submitError !== undefined ? (
+              <ErrorNotice error={submitError} />
+            ) : null}
+
+            <div className="actions">
+              <Button type="submit" disabled={saving}>
+                {t("account.preferences.save")}
+              </Button>
+            </div>
+          </section>
+        </form>
+      )}
+    </>
+  );
+}

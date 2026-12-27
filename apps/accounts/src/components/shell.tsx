@@ -30,6 +30,7 @@ import { useI18n } from "../i18n.ts";
 import { useAllPages } from "../paging.ts";
 import { can, Permission } from "../roles.ts";
 import {
+  AccountSection,
   BillingSection,
   Link,
   RouteId,
@@ -167,6 +168,111 @@ function NavIcon({ kind }: { kind: string }) {
           <path d="M7.5 7.5h5M7.5 11h5" />
         </svg>
       );
+    case "profile":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="10" cy="7" r="3" />
+          <path d="M4.5 16.5c0-2.7 2.5-4.5 5.5-4.5s5.5 1.8 5.5 4.5" />
+        </svg>
+      );
+    case "security":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M10 2.5 16 5v4.5c0 3.7-2.5 6.8-6 8-3.5-1.2-6-4.3-6-8V5l6-2.5z" />
+          <path d="m7.5 10 1.8 1.8 3.4-3.6" />
+        </svg>
+      );
+    case "sessions":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="3" y="4" width="14" height="9.5" rx="1.5" />
+          <path d="M2 16h16" />
+        </svg>
+      );
+    case "connections":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M8.5 11.5 11.5 8.5" />
+          <path d="M7.5 8.5 6 10a2.8 2.8 0 0 0 4 4l1.5-1.5" />
+          <path d="M12.5 11.5 14 10a2.8 2.8 0 0 0-4-4L8.5 7.5" />
+        </svg>
+      );
+    case "preferences":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 6h14M3 10h14M3 14h14" />
+          <circle cx="7" cy="6" r="1.5" fill="currentColor" />
+          <circle cx="13" cy="10" r="1.5" fill="currentColor" />
+          <circle cx="8" cy="14" r="1.5" fill="currentColor" />
+        </svg>
+      );
+    case "danger":
+      return (
+        <svg
+          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M10 3.2 17 16H3L10 3.2z" />
+          <path d="M10 8v3.5M10 14h.01" />
+        </svg>
+      );
     default:
       return (
         <svg
@@ -186,6 +292,18 @@ function NavIcon({ kind }: { kind: string }) {
       );
   }
 }
+
+export const ACCOUNT_SECTIONS: readonly {
+  id: AccountSection;
+  title: MessageKey;
+}[] = [
+  { id: AccountSection.Profile, title: "nav.profile" },
+  { id: AccountSection.Security, title: "nav.security" },
+  { id: AccountSection.Sessions, title: "nav.sessions" },
+  { id: AccountSection.Connections, title: "nav.connections" },
+  { id: AccountSection.Preferences, title: "nav.preferences" },
+  { id: AccountSection.Danger, title: "nav.danger" },
+];
 
 export const BILLING_SECTIONS: readonly {
   id: BillingSection;
@@ -485,7 +603,7 @@ function AccountsSidebar({
   const { t } = useI18n();
   return (
     <AppSidebar aria-label={t("billingAccount.sections")}>
-      <AppSidebarGroup label={t("nav.accountGroup")}>
+      <AppSidebarGroup>
         <li>
           <Link
             to={routePath({ id: RouteId.Home })}
@@ -495,6 +613,25 @@ function AccountsSidebar({
             <span>{t("nav.home")}</span>
           </Link>
         </li>
+      </AppSidebarGroup>
+      <AppSidebarGroup label={t("nav.accountGroup")}>
+        {ACCOUNT_SECTIONS.map((item) => (
+          <li key={item.id}>
+            <Link
+              to={routePath({ id: RouteId.Account, section: item.id })}
+              aria-current={
+                route.id === RouteId.Account && route.section === item.id
+                  ? "page"
+                  : undefined
+              }
+            >
+              <NavIcon kind={item.id} />
+              <span>{t(item.title)}</span>
+            </Link>
+          </li>
+        ))}
+      </AppSidebarGroup>
+      <AppSidebarGroup label={t("nav.billingGroup")}>
         <li>
           <Link
             to={routePath({ id: RouteId.Billing })}

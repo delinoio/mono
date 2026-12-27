@@ -30,6 +30,11 @@ import type { AccountsConfig } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { pendingInvitation } from "./invitation.ts";
 import { type Checkout, CheckoutProvider } from "./checkout.tsx";
+import {
+  type LogtoAccountClient,
+  LogtoAccountProvider,
+} from "./logto-account.tsx";
+import { AccountPage } from "./pages/account.tsx";
 import { BillingAccountPage } from "./pages/billing-account.tsx";
 import { BillingAccountsPage } from "./pages/billing-accounts.tsx";
 import { LogtoCallbackPage } from "./pages/callback.tsx";
@@ -90,12 +95,15 @@ export function Accounts({
   transport,
   queryClient,
   checkout,
+  logtoAccount,
 }: {
   config: AccountsConfig;
   transport?: Transport;
   queryClient?: QueryClient;
   /** The hosted checkout when undefined. */
   checkout?: Checkout;
+  /** Optional Logto Account API test client. */
+  logtoAccount?: LogtoAccountClient;
 }) {
   const client = useMemo(
     () => queryClient ?? createQueryClient(),
@@ -106,12 +114,17 @@ export function Accounts({
   useState(() => clearInvitationOnStart(parseRoute(window.location.pathname)));
   return (
     <ApiProviders config={config} transport={transport} queryClient={client}>
-      <CheckoutProvider checkout={checkout}>
-        <RouterProvider onNavigate={clearInvitationOnLeave}>
-          <Toasts />
-          <Routes config={config} />
-        </RouterProvider>
-      </CheckoutProvider>
+      <LogtoAccountProvider
+        client={logtoAccount}
+        logtoEndpoint={config.logto?.endpoint}
+      >
+        <CheckoutProvider checkout={checkout}>
+          <RouterProvider onNavigate={clearInvitationOnLeave}>
+            <Toasts />
+            <Routes config={config} />
+          </RouterProvider>
+        </CheckoutProvider>
+      </LogtoAccountProvider>
     </ApiProviders>
   );
 }
@@ -198,6 +211,8 @@ function Routes({ config }: { config: AccountsConfig }) {
     return <SignIn configured={configured} />;
   }
   switch (route.id) {
+    case RouteId.Account:
+      return <AccountPage section={route.section} />;
     case RouteId.Billing:
       return <BillingAccountsPage />;
     case RouteId.BillingAccount:
