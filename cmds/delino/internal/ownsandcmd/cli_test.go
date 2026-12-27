@@ -523,6 +523,31 @@ func TestSubcommandHelpShowsOperands(t *testing.T) {
 	}
 }
 
+// TestSubcommandHelpShowsUnsetGlobalDefaults checks that the global flags
+// before a command do not change the defaults that its help shows.
+func TestSubcommandHelpShowsUnsetGlobalDefaults(t *testing.T) {
+	r := newRunner(t)
+	want := r.run("org", "list", "--help")
+	if want.code != ExitOK || want.stderr != "" || !strings.Contains(want.stdout, `output format: text or json (default "text")`) {
+		t.Fatalf("org list --help = %+v", want)
+	}
+	for _, globals := range [][]string{
+		{"--output", "json"},
+		{"--api-url", "http://127.0.0.1:1"},
+		{"--org", "org_passed"},
+		{"--transport", "relay"},
+		{"--verbose"},
+		{"--no-color"},
+	} {
+		for _, help := range []string{"--help", "-h"} {
+			args := append(slices.Clone(globals), "org", "list", help)
+			if res := r.run(args...); res != want {
+				t.Errorf("%v = %+v, want %+v", args, res, want)
+			}
+		}
+	}
+}
+
 func TestMissingOrganizationFailsBeforeRequest(t *testing.T) {
 	r := newRunner(t)
 	delete(r.env, ownsand.EnvOrganization)
