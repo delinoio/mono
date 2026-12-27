@@ -884,8 +884,10 @@ symlinkTest(
     const expected = `${JSON.stringify(buildManifest(f.root), null, 2)}\n`;
     assert.ok(Buffer.byteLength(expected) > 512);
 
+    // macOS /bin/sh can use 1024-byte blocks. Use dash for this fixture
+    // until the system shell consistently applies a 512-byte limit.
     const result = spawnSync(
-      "/bin/sh",
+      process.platform === "darwin" ? "/bin/dash" : "/bin/sh",
       [
         "-c",
         'ulimit -f 1 && exec "$0" "$@"',
