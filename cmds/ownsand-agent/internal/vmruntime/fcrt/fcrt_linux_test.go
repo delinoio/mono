@@ -734,7 +734,7 @@ done
 		{"missing", "./tools/missing-firecracker"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r, err := New(Options{Binary: tc.binary, Logger: quiet()})
+			r, err := newRuntime(Options{Binary: tc.binary, Logger: quiet()}, func() error { return nil })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -916,7 +916,7 @@ exit 1`)
 			t.Fatal(err)
 		}
 	}
-	r, err := New(Options{Binary: bin, Kernel: kernel, Rootfs: rootfs, Logger: quiet()})
+	r, err := newRuntime(Options{Binary: bin, Kernel: kernel, Rootfs: rootfs, Logger: quiet()}, func() error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

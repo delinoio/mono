@@ -61,10 +61,13 @@ const (
 
 // Runtime runs Firecracker microVMs.
 type Runtime struct {
-	opts   Options
-	logger *slog.Logger
-	mu     sync.Mutex
-	vms    map[string]*vm
+	opts       Options
+	jail       bool
+	jailErr    error
+	nextJailID int
+	logger     *slog.Logger
+	mu         sync.Mutex
+	vms        map[string]*vm
 	// closed is set by Close, after which no create is admitted. creates
 	// holds the admitted creates that have not returned. Both are guarded by
 	// mu.
@@ -172,7 +175,7 @@ func (r *Runtime) joinCreates(sandboxID string, all bool) {
 // network policy refresh loop until Close.
 func New(opts Options) (*Runtime, error) {
 	network := opts.Network
-	return newRuntime(opts, func() error {
+	instance, err := newRuntime(opts, func() error {
 		// Without CAP_NET_ADMIN this process cannot change the host
 		// network, so the clean-up is skipped.
 		if network == nil || !hasNetAdmin() {
@@ -180,6 +183,11 @@ func New(opts Options) (*Runtime, error) {
 		}
 		return network.CleanupHost()
 	})
+	if err != nil {
+		return nil, err
+	}
+	instance.jail, instance.jailErr = jailPolicy()
+	return instance, nil
 }
 
 // newRuntime builds the runtime with an injectable host network clean-up.
@@ -340,6 +348,14 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	} else {
 		check("firecracker-binary", false, "firecracker is not installed or does not run")
 	}
+	if r.jailErr != nil {
+		check("firecracker-jail", false, r.jailErr.Error())
+		fc = false
+	} else if r.jail {
+		check("firecracker-jail", true, "Linux capabilities for per-VM chroot, namespaces and identity are present")
+	} else {
+		check("firecracker-jail", false, "unprivileged agent: Firecracker runs as the agent user without a jail")
+	}
 	image := fileExists(r.opts.Kernel) && fileExists(r.opts.Rootfs)
 	if image {
 		check("linux-base-image", true, "kernel and root file system are present")
@@ -369,6 +385,7 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 
 type vm struct {
 	id       string
+	uid      int
 	dir      string
 	dirFile  *os.File
 	cmd      *exec.Cmd
@@ -431,6 +448,9 @@ func (v *vm) hasExited() bool {
 // socket path limit: /proc/self/fd/<dir fd>/<name> when the full path is
 // too long.
 func (v *vm) path(name string) string {
+	if v.uid != 0 {
+		name = filepath.Join(jailDir, v.socketName(name))
+	}
 	full := filepath.Join(v.dir, name)
 	if len(full) <= maxSocketPath {
 		return full
@@ -448,8 +468,7 @@ var vsockHandshakeTimeout = 10 * time.Second
 // canceled ctx aborts the handshake promptly and closes the connection, and a
 // ctx that is done never yields a connection.
 func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "unix", v.path(vsockSocket))
+	c, err := dialSocket(ctx, v.path(vsockSocket))
 	if err != nil {
 		return nil, err
 	}
@@ -612,9 +631,10 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 			return nil, fmt.Errorf("fcrt: resize disk: %w", err)
 		}
 	}
-	r.mu.Lock()
-	r.vms[spec.SandboxID] = v
-	r.mu.Unlock()
+	if err := r.register(v); err != nil {
+		cleanup()
+		return nil, err
+	}
 
 	if memoryRestore {
 		err := r.restoreMemory(ctx, v, spec.Snapshot)
@@ -689,14 +709,27 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 
 // startProcess starts firecracker for v, bound to the agent process.
 func (r *Runtime) startProcess(ctx context.Context, v *vm) error {
+	var cmd *exec.Cmd
+	if r.jail {
+		if v.uid == 0 {
+			return errors.New("fcrt: missing Firecracker jail identity")
+		}
+		if err := v.prepareJail(ctx, r.opts.Binary); err != nil {
+			return fmt.Errorf("fcrt: prepare Firecracker jail: %w", err)
+		}
+		cmd = v.jailCommand()
+		r.logger.Info("launching jailed Firecracker", "sandbox_id", v.id, "uid", v.uid)
+	} else {
+		os.Remove(filepath.Join(v.dir, apiSocket))
+		os.Remove(filepath.Join(v.dir, vsockSocket))
+		cmd = exec.Command(r.opts.Binary, "--api-sock", apiSocket, "--id", idPrefix+v.id)
+		cmd.Dir = v.dir
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
 	logf, err := vmruntime.OpenCappedLog(filepath.Join(v.dir, logFile), vmruntime.ConsoleLogLimit, r.logger, v.id, vmruntime.ConsoleLogKindFirecracker)
 	if err != nil {
 		return err
 	}
-	os.Remove(filepath.Join(v.dir, apiSocket))
-	os.Remove(filepath.Join(v.dir, vsockSocket))
-	cmd := exec.Command(r.opts.Binary, "--api-sock", apiSocket, "--id", idPrefix+v.id)
-	cmd.Dir = v.dir
 	// The child writes into a pipe whose read end the agent copies into the
 	// log itself (see logCopy), one *os.File for both streams. exec then
 	// starts no copying goroutine, so Wait returns once the child is reaped
@@ -707,7 +740,6 @@ func (r *Runtime) startProcess(ctx context.Context, v *vm) error {
 		return fmt.Errorf("fcrt: create the firecracker output pipe: %w", err)
 	}
 	cmd.Stdout, cmd.Stderr = lc.w, lc.w
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := r.launchProcess(ctx, cmd); err != nil {
 		lc.abort()
 		return fmt.Errorf("fcrt: start firecracker: %w", err)
@@ -761,10 +793,16 @@ func (r *Runtime) coldBoot(ctx context.Context, v *vm, spec vmruntime.Spec) erro
 	if err != nil {
 		return err
 	}
+	if v.uid != 0 {
+		if err := v.stageReadOnly(ctx, kernel, "vmlinux", 0o444); err != nil {
+			return fmt.Errorf("fcrt: stage jail kernel: %w", err)
+		}
+		kernel = "vmlinux"
+	}
 	args := "console=ttyS0 reboot=k panic=1 pci=off random.trust_cpu=on init=/sbin/init"
 	var tap string
 	if spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
-		link, t, err := r.opts.Network.Attach(ctx, v.id)
+		link, t, err := r.opts.Network.AttachForUser(ctx, v.id, v.uid)
 		if err != nil {
 			return err
 		}
@@ -779,7 +817,7 @@ func (r *Runtime) coldBoot(ctx context.Context, v *vm, spec vmruntime.Spec) erro
 		{http.MethodPut, "/machine-config", machineConfig{VCPUCount: spec.Resources.GetVcpuCount(), MemSizeMiB: spec.Resources.GetMemoryMib()}},
 		{http.MethodPut, "/boot-source", bootSource{KernelImagePath: kernel, BootArgs: args}},
 		{http.MethodPut, "/drives/rootfs", drive{DriveID: "rootfs", PathOnHost: diskFile, IsRootDevice: true}},
-		{http.MethodPut, "/vsock", vsock{GuestCID: guestCID, UDSPath: vsockSocket}},
+		{http.MethodPut, "/vsock", vsock{GuestCID: guestCID, UDSPath: v.socketName(vsockSocket)}},
 		{http.MethodPut, "/entropy", struct{}{}},
 	}
 	if tap != "" {
@@ -804,15 +842,7 @@ func (r *Runtime) restoreMemory(ctx context.Context, v *vm, snap *vmruntime.Snap
 	if err := r.startProcess(ctx, v); err != nil {
 		return err
 	}
-	state, _ := filepath.Abs(filepath.Join(snap.Dir, snapState))
-	mem, _ := filepath.Abs(filepath.Join(snap.Dir, snapMemory))
-	return v.api.call(ctx, http.MethodPut, "/snapshot/load", snapshotLoad{
-		SnapshotPath:  state,
-		MemBackend:    memBackend{BackendType: "File", BackendPath: mem},
-		ResumeVM:      true,
-		VsockOverride: &vsockOverride{UDSPath: vsockSocket},
-		ClockRealtime: true,
-	})
+	return v.loadSnapshot(ctx, v.api, snap.Dir, false)
 }
 
 // waitGuest waits until the guest helper answers CheckReady.
@@ -1035,12 +1065,7 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 		return vmruntime.SnapshotInfo{}, err
 	}
 	if v.network == ownsandv1.NetworkMode_NETWORK_MODE_NONE {
-		absDir, _ := filepath.Abs(dir)
-		if err := v.api.call(ctx, http.MethodPut, "/snapshot/create", snapshotCreate{
-			SnapshotType: "Full",
-			SnapshotPath: filepath.Join(absDir, snapState),
-			MemFilePath:  filepath.Join(absDir, snapMemory),
-		}); err != nil {
+		if err := v.captureSnapshot(ctx, v.api, dir); err != nil {
 			return vmruntime.SnapshotInfo{}, err
 		}
 		info.HasMemoryState = true

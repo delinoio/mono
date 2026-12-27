@@ -16,6 +16,68 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
+func TestJailedSnapshotRoundTrip(t *testing.T) {
+	instance := bareRuntime(Options{})
+	jail := filepath.Join(t.TempDir(), jailDir)
+	if err := os.Mkdir(jail, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	contents := map[string]string{snapState: "devices", snapMemory: "memory"}
+	recorder := &recorder{handleAPI: func(writer http.ResponseWriter, request *http.Request, body string) {
+		switch request.URL.Path {
+		case "/snapshot/create":
+			var capture snapshotCreate
+			if err := json.Unmarshal([]byte(body), &capture); err != nil || capture.SnapshotPath != snapState || capture.MemFilePath != snapMemory {
+				t.Errorf("unexpected capture: %s", body)
+			}
+			for name, data := range contents {
+				if err := os.WriteFile(filepath.Join(jail, name), []byte(data), 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+		case "/snapshot/load":
+			var load snapshotLoad
+			if err := json.Unmarshal([]byte(body), &load); err != nil || load.SnapshotPath != snapState || load.MemBackend.BackendPath != snapMemory || load.VsockOverride == nil || load.VsockOverride.UDSPath != "run/v.sock" {
+				t.Errorf("unexpected load: %s", body)
+			}
+			for name, want := range contents {
+				path := filepath.Join(jail, name)
+				info, err := os.Stat(path)
+				if err != nil || info.Mode().Perm() != 0o444 {
+					t.Errorf("restore input %s is not read-only: %v", name, err)
+				}
+				if data, err := os.ReadFile(path); err != nil || string(data) != want {
+					t.Errorf("read %s: %q, %v", name, data, err)
+				}
+			}
+		default:
+			t.Errorf("unexpected request %s", request.URL.Path)
+		}
+		writer.WriteHeader(http.StatusNoContent)
+	}}
+	api := startFakeVM(t, instance, "fixture", recorder).api
+	group := os.Getgid()
+	if group == 0 {
+		group = firstJailID
+	}
+	machine := &vm{dir: filepath.Dir(jail), uid: group}
+	dir := t.TempDir()
+	if err := machine.captureSnapshot(t.Context(), api, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := machine.loadSnapshot(t.Context(), api, dir, false); err != nil {
+		t.Fatal(err)
+	}
+	for name := range contents {
+		if _, err := os.Stat(filepath.Join(jail, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("jail retained %s: %v", name, err)
+		}
+		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("snapshot file %s is not private: %v", name, err)
+		}
+	}
+}
+
 // TestSnapshotVerifiesArtifactSet checks that Snapshot requires the artifact
 // set of its capture mode and returns an error, with the zero SnapshotInfo,
 // when a required file is missing or its size cannot be read.

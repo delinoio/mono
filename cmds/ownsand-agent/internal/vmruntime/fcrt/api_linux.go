@@ -10,7 +10,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // apiRequestTimeout bounds an API request that writes no guest memory.
@@ -29,10 +32,26 @@ func newAPIClient(socket string) *apiClient {
 	return &apiClient{hc: &http.Client{
 		Timeout: apiRequestTimeout,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", socket)
+			return dialSocket(ctx, socket)
 		}},
 	}}
+}
+
+func dialSocket(ctx context.Context, socket string) (net.Conn, error) {
+	file, err := os.OpenFile(socket, unix.O_PATH|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return nil, fmt.Errorf("fcrt: not a socket: %s", socket)
+	}
+	var dialer net.Dialer
+	return dialer.DialContext(ctx, "unix", fmt.Sprintf("/proc/self/fd/%d", file.Fd()))
 }
 
 // withTimeout returns a client on the same connections with another request

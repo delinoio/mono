@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -512,6 +513,10 @@ func TapMAC(linkIndex int) net.HardwareAddr {
 // that holds a link (HoldLink) gets that link, and every other sandbox gets
 // the lowest free one.
 func (m *Manager) Attach(ctx context.Context, sandboxID string) (Link, string, error) {
+	return m.AttachForUser(ctx, sandboxID, 0)
+}
+
+func (m *Manager) AttachForUser(ctx context.Context, sandboxID string, uid int) (Link, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, linkSetupTimeout)
 	defer cancel()
 	// Check the host before any change: no link is reserved and no command
@@ -573,8 +578,12 @@ func (m *Manager) Attach(ctx context.Context, sandboxID string) (Link, string, e
 		return fail(fmt.Errorf("netpolicy: enable IPv4 forwarding: %w", err))
 	}
 	_ = m.run(ctx, "ip", "link", "del", tap)
+	createTap := []string{"tuntap", "add", "dev", tap, "mode", "tap"}
+	if uid != 0 {
+		createTap = append(createTap, "user", strconv.Itoa(uid))
+	}
 	for _, args := range [][]string{
-		{"tuntap", "add", "dev", tap, "mode", "tap"},
+		createTap,
 		{"link", "set", tap, "address", TapMAC(idx).String()},
 		{"addr", "add", fmt.Sprintf("%s/%d", link.Gateway, link.Bits), "dev", tap},
 		{"link", "set", tap, "up"},
