@@ -1585,8 +1585,9 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
 
 for (const path of [
   "servers/ownsand-api/scripts/dev.mjs",
-  // The launchers import it.
+  // The launchers import them.
   "servers/internal/devlauncher/env.mjs",
+  "servers/internal/devlauncher/group.mjs",
 ]) {
   test(`${path} selects the Go checks and the workspace jobs`, (t) => {
     const f = fixture(t);
