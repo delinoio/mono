@@ -6333,7 +6333,7 @@ describe("runner profiles", () => {
 
       await submit.tap();
       await expect(dialog).toBeHidden();
-      await expect(row).toContainText(`· warm ${boundary} ·`);
+      await expect(row).toContainText(`· ${boundary} warm ·`);
     });
 
     test(`rejects invalid resources and saves corrected values in ${mode} mode`, async ({
