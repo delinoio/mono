@@ -18,7 +18,7 @@ On sign-in ensure the personal organization, then list all pages of current memb
 
 A successful Create organization opens the new team while the dialog that sent the request is still open. If the user dismisses the dialog while the request is pending, a later success refreshes the organization list and keeps the current page and its drafts. Each opening of the dialog starts with empty fields and shows no result of an earlier attempt. When the URL is already taken, the URL field names the rejected value and asks for a different URL until the value changes. Other failures show a general retry message. A URL with the reserved `personal-` prefix is explained at the URL field while it is in the field, and the dialog does not send it.
 
-In organization settings, the Organization name field shows the current name from the directory until the owner edits it. Save is available only for a name that differs from the current name, so a page that was open during a rename elsewhere cannot revert it. A blank name, including one of only spaces, is explained at the field while it is in the field, and Console does not send it.
+In organization settings, the Organization name field shows the current name from the directory until the owner edits it. Save is available only for a name that differs from the current name, so a page that was open during a rename elsewhere cannot revert it. A blank name, including one of only spaces, is explained at the field while it is in the field, and Console does not send it. The invitation link and its Revoke action stay until a later invitation succeeds or the invitation is revoked, so a rejected invitation does not remove them.
 
 ## Interfaces and Contracts
 

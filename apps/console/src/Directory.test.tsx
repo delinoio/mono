@@ -1097,3 +1097,48 @@ test.each(["   ", ""])(
     await waitFor(() => expect(renames).toStrictEqual(["Studio Labs"]));
   },
 );
+
+test("keeps the previous invitation when the next invitation fails", async () => {
+  const revoked: string[] = [];
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    inviteOrganizationMember: ({ email }) => {
+      if (email !== "first@example.test")
+        throw new ConnectError("invalid email", Code.InvalidArgument);
+      return { invitationId: "first-invitation" };
+    },
+    revokeOrganizationInvitation: ({ invitationId }) => {
+      revoked.push(invitationId);
+      return {};
+    },
+  });
+
+  const email = await screen.findByLabelText(messages.email);
+  const invite = async (address: string) => {
+    fireEvent.change(email, { target: { value: address } });
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.inviteMember }),
+    );
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+  };
+  const link = () =>
+    screen.getByRole("textbox", {
+      name: messages.inviteLink,
+    }) as HTMLInputElement;
+
+  await invite("first@example.test");
+  const url = `${window.location.origin}/invite/first-invitation`;
+  await waitFor(() => expect(link().value).toBe(url));
+
+  await invite("second@example.test");
+  await screen.findByText(messages.failed);
+  expect(link().value).toBe(url);
+
+  fireEvent.click(screen.getByRole("button", { name: messages.revoke }));
+  await waitFor(() => expect(revoked).toStrictEqual(["first-invitation"]));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("textbox", { name: messages.inviteLink }),
+    ).toBeNull(),
+  );
+});

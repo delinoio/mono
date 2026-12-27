@@ -662,8 +662,6 @@ export function Settings({
               event.preventDefault();
               const email = inviteEmail.trim();
               if (!email) return;
-              setInvitation(null);
-              setCopied(false);
               change.mutate(async () => {
                 const res = await api.inviteOrganizationMember({
                   organizationId,
@@ -673,6 +671,7 @@ export function Settings({
                   id: res.invitationId,
                   expireTime: res.expireTime,
                 });
+                setCopied(false);
                 setInviteEmail("");
               });
             }}
