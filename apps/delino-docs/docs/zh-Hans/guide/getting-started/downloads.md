@@ -1,12 +1,12 @@
 # 下载
 
-命令行工具和 OwnSand 设备代理程序均以单个可执行文件的形式在 GitHub Releases 上发布。本页介绍如何选择、验证、安装、更新和卸载这些工具。
+命令行工具和 OwnSand 设备代理程序均以单个可执行文件的形式在 GitHub Releases 上提供。本页介绍如何选择、校验、安装、更新和卸载这些工具。
 
 ## 选择文件
 
-本页不涉及 `byoa` 命令，其安装方法请参阅 [BYOA 指南](/zh-Hans/guide/byoa/command-line)。
+如需桌面应用，请参阅[安装 DeliDev](/zh-Hans/guide/delidev/installation)。如需使用 `byoa` 命令，请参阅 [BYOA 指南](/zh-Hans/guide/byoa/command-line)。您无需安装 CLI，即可在浏览器中使用 [SandCrew](/zh-Hans/guide/sandcrew) 和 [SandFlow](/zh-Hans/guide/sandflow)。
 
-每个工具都单独发布版本。发布名称由工具名称、`@` 字符和版本号组成，例如 `delino-cli@<version>`。GitHub 上的 **Latest** 标签只标记所有工具中最新的一个发布版本，因此请选择您所需工具的发布版本。
+每个工具都单独发布版本。发布名称由工具名称、`@` 字符和版本号组成，例如 `delino-cli@<version>`。在 GitHub 上，**Latest** 标签仅标记所有工具中最近发布的版本，因此请务必选择您所需工具的发布版本。
 
 | 工具                 | 发布版本                                                                                   | 许可证                             |
 | -------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------- |
@@ -14,9 +14,9 @@
 | OwnSand 设备代理程序 | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | 功能源代码许可证（`FSL-1.1-ALv2`） |
 | Delino Gateway       | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache 许可证 2.0                  |
 
-Delino CLI 的命令是 `delino`。它包含 OwnSand（`delino ownsand`）和 SandRun（`delino sandrun`）的命令，取代了不再发布新版本的独立工具 `ownsand` 和 `sandrun`。
+Delino CLI 对应的命令是 `delino`。它包含 OwnSand 的命令（`delino ownsand`）和 SandRun 的命令（`delino sandrun`）。它取代了原先独立的 `ownsand` 和 `sandrun` 工具，这两个工具不再发布新版本。
 
-Intel 和 AMD 处理器请选择 `amd64`。Apple 芯片和其他 64 位 ARM 处理器请选择 `arm64`。
+对于 Intel 和 AMD 处理器，请选择 `amd64`。对于 Apple 芯片和其他 64 位 ARM 处理器，请选择 `arm64`。
 
 | 系统             | Delino CLI                 | OwnSand 设备代理程序              |
 | ---------------- | -------------------------- | --------------------------------- |
@@ -29,14 +29,14 @@ Intel 和 AMD 处理器请选择 `amd64`。Apple 芯片和其他 64 位 ARM 处�
 
 Delino Gateway 仅支持 Linux：
 
-- **压缩包：** `delino-gateway-v<version>-linux-amd64.tar.gz` 或 `delino-gateway-v<version>-linux-arm64.tar.gz`。压缩包包含可执行文件 `delino-gateway` 和许可证文件。
-- **容器镜像：** `ghcr.io/delinoio/mono/delino-gateway:v<version>`。Docker 会自动选择架构。
+- **压缩包：**`delino-gateway-v<version>-linux-amd64.tar.gz` 或 `delino-gateway-v<version>-linux-arm64.tar.gz`。压缩包包含可执行文件 `delino-gateway` 和许可证文件。
+- **容器镜像：**`ghcr.io/delinoio/mono/delino-gateway:v<version>`。Docker 会自动选择架构。
 
 每个发布版本还包含许可证文件和校验和列表 `SHA256SUMS`。这些工具均无法通过 Homebrew、WinGet 或 Linux 软件包仓库获取。
 
-## 下载文件和校验和
+## 下载文件和校验和列表
 
-从同一发布版本中下载适用于您系统的文件和 `SHA256SUMS`，并将它们保存到同一目录。您可以使用浏览器或命令下载。以下示例为搭载 Apple 芯片的 Mac 下载 Delino CLI。请将 `<version>` 替换为发布页面上的版本号：
+从同一发布版本下载适用于您系统的文件和 `SHA256SUMS`，并将它们保存到同一目录。您可以使用浏览器或命令下载。以下示例下载适用于搭载 Apple 芯片的 Mac 的 Delino CLI。请将 `<version>` 替换为发布页面上的版本号：
 
 ```sh
 release="https://github.com/delinoio/mono/releases/download/delino-cli@<version>"
@@ -52,9 +52,9 @@ Invoke-WebRequest "$release/delino-windows-amd64.exe" -OutFile delino-windows-am
 Invoke-WebRequest "$release/SHA256SUMS" -OutFile SHA256SUMS
 ```
 
-## 验证下载的文件 {#check}
+## 校验下载的文件 {#check}
 
-通过校验和可以确认文件完整，并且与发布版本中列出的文件一致。
+通过校验和可以确认文件是否完整，以及是否与发布版本中列出的文件一致。
 
 在 Linux 上：
 
@@ -68,7 +68,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 shasum -a 256 --check --ignore-missing SHA256SUMS
 ```
 
-命令必须输出您的文件名和 `OK`，例如 `delino-darwin-arm64: OK`。如果输出 `FAILED`，请删除文件并重新下载。
+命令必须输出您的文件名和 `OK`，例如 `delino-darwin-arm64: OK`。如果输出 `FAILED`，请删除该文件并重新下载。
 
 在 Windows 上，请在第一行设置您的文件名：
 
@@ -82,7 +82,7 @@ $expected = (Select-String -Path SHA256SUMS -Pattern "  $file$").Line.Split(" ")
 
 ## 在 Linux 和 macOS 上安装
 
-使用简短的文件名将文件安装到 `PATH` 中的某个目录。完成此步骤后，下载时的文件名就无关紧要了。
+使用简短的名称将文件安装到 `PATH` 中的某个目录。完成此步骤后，下载文件的原始名称就不再重要了。
 
 ```sh
 sudo mkdir -p /usr/local/bin
@@ -96,14 +96,14 @@ sudo install -m 0755 delino-darwin-arm64 /usr/local/bin/delino
 | `delino-<system>`        | `/usr/local/bin/delino`        |
 | `ownsand-agent-<system>` | `/usr/local/bin/ownsand-agent` |
 
-安装 Delino Gateway 时，请先解压压缩包：
+对于 Delino Gateway，请先解压压缩包：
 
 ```sh
 tar -xzf delino-gateway-v<version>-linux-amd64.tar.gz
 sudo install -m 0755 delino-gateway /usr/local/bin/delino-gateway
 ```
 
-要验证安装是否成功，请打开新终端并运行以下命令之一：
+要检查安装是否成功，请打开一个新终端并运行以下命令之一：
 
 ```sh
 delino version
@@ -112,17 +112,17 @@ ownsand-agent version
 
 `delino help` 会输出命令和服务列表。
 
-### macOS 和 Gatekeeper {#gatekeeper}
+### macOS 与 Gatekeeper {#gatekeeper}
 
-macOS 文件均已使用 Apple Developer ID 签名，并通过 Apple 公证。通过浏览器下载文件时，macOS 会将其标记为下载的文件，Gatekeeper 会在您首次运行时进行检查。这些文件可以通过检查，因此无需移除标记或更改安全设置。首次运行时可能需要连接互联网，因为 macOS 会向 Apple 请求公证记录。
+macOS 版文件均已使用 Apple 开发者 ID 签名，并通过了 Apple 的公证。通过浏览器下载文件时，macOS 会将其标记为下载的文件，Gatekeeper 会在您首次运行该文件时进行检查。这些文件能够通过检查，因此您无需移除该标记或更改安全设置。首次运行时可能需要连接互联网，因为 macOS 会向 Apple 请求公证记录。
 
-如果 macOS 提示无法检查该文件，请勿选择**仍要打开**。请再次核对校验和，并确保文件来自发布页面。
+如果 macOS 提示无法检查该文件，请勿选择**仍要打开**。请重新核对校验和，并确认文件来自发布页面。
 
 如果终端显示 `permission denied`，则表示文件没有执行权限。请使用上面的 `install` 命令，或对该文件运行 `chmod +x`。
 
 ## 在 Windows 上安装
 
-以下命令会为当前用户安装 Delino CLI，并将其所在目录添加到用户的 `Path` 环境变量中：
+以下命令会为您的用户账户安装 Delino CLI，并将其所在目录添加到您的 `Path` 环境变量中：
 
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\Delino"
@@ -132,42 +132,42 @@ $path = [Environment]::GetEnvironmentVariable("Path", "User")
 [Environment]::SetEnvironmentVariable("Path", "$path;$dir", "User")
 ```
 
-打开新终端并运行 `delino help`。以后更新文件时，请勿再次将该目录添加到 `Path`。
+打开一个新终端并运行 `delino help`。以后更新文件时，请勿将该目录重复添加到 `Path`。
 
-Windows 文件没有代码签名，因此打开通过浏览器下载的文件时，Windows 可能会显示警告。请先核对校验和。要移除下载标记，请对该文件运行 `Unblock-File`。
+Windows 版文件没有代码签名，因此在您打开通过浏览器下载的文件时，Windows 可能会显示警告。请先核对校验和。如需移除下载标记，请对该文件运行 `Unblock-File`。
 
-设备代理程序作为 Windows 服务运行，其安装方法请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
+设备代理程序以 Windows 服务的形式运行。安装方法请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
 
-## 授予工具访问权限 {#access}
+## 为工具授予访问权限 {#access}
 
-Delino CLI 为每项服务使用单独的 API 密钥：
+Delino CLI 为每项服务分别使用一个 API 密钥：
 
-- **OwnSand：** 在 [OwnSand 控制台](https://console.delino.io/products/ownsand)的 **API 密钥**页面创建组织密钥，并将其设为 `OWNSAND_API_KEY` 环境变量的值。
-- **SandRun：** 在 [SandRun 控制台](https://console.delino.io/products/sandrun)的 **API 密钥**页面创建个人密钥，并将其设为 `SANDRUN_API_KEY` 环境变量的值。此密钥仅适用于开发会话和 MCP 服务器。
+- **OwnSand：**在 [OwnSand 控制台](https://console.delino.io/products/ownsand)中，打开 **API 密钥**。创建[个人或组织密钥](/zh-Hans/guide/ownsand/organizations#api-keys)，并将其设为 `OWNSAND_API_KEY` 环境变量的值。
+- **SandRun：**在 [SandRun 控制台](https://console.delino.io/products/sandrun)的 **API 密钥**页面中创建个人密钥，并将其设为 `SANDRUN_API_KEY` 环境变量的值。此密钥仅适用于开发会话和 MCP 服务器。
 
-在 Bash 中，以下命令可读取密钥而不显示输入内容：
+在 Bash 中，以下命令可在不显示密钥的情况下读取密钥：
 
 ```bash
 read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-CLI 还提供 `delino login` 命令，可一次登录所有服务，但在已发布的文件中尚不可用：命令会报错并停止，错误消息以 `logto: the tenant endpoint and the application ID are required` 开头。请使用 API 密钥，或在控制台中完成操作。
+CLI 还提供 `delino login` 命令，可让您一次登录所有服务，但该命令在已发布的文件中尚不可用。运行该命令时，程序会停止并显示以 `logto: the tenant endpoint and the application ID are required` 开头的错误消息。请使用 API 密钥，或在控制台中完成操作。
 
 ## 更新 {#update}
 
-命令行工具不会自动更新，也不会提示有新版本可用。要更新工具，请下载新文件，校验后覆盖旧文件。
+命令行工具不会自动更新，也不会通知您有新版本可用。要更新工具，请下载新文件，校验后覆盖安装旧文件。
 
-要在 Linux 上更新设备代理程序，请安装新文件并重启服务：
+要更新 Linux 上的设备代理程序，请安装新文件并重启服务：
 
 ```sh
 sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
 sudo systemctl restart ownsand-agent
 ```
 
-**警告：** 重启代理程序会终止设备上所有正在运行的沙箱。请等到设备上没有正在运行的沙箱后再操作。OwnSand 组织设置中的**代理程序版本策略**决定了该组织的设备安装哪个版本。有关代理程序的介绍，请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
+**警告：**重启代理程序会终止设备上所有正在运行的沙箱。请等到设备上没有沙箱运行时再重启。OwnSand 组织设置中的**代理程序版本策略**决定了该组织的设备安装哪个版本。有关代理程序的更多信息，请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
 
-更新 Delino Gateway 前，请先阅读 [Delino Gateway 指南](/zh-Hans/guide/gateway)。
+要更新 Delino Gateway，请先阅读 [Delino Gateway 指南](/zh-Hans/guide/gateway)。
 
 ## 卸载 {#uninstall}
 
@@ -179,7 +179,7 @@ sudo systemctl restart ownsand-agent
 
    在 Windows 上，从 `%LOCALAPPDATA%\Programs\Delino` 中删除 `delino.exe`。
 
-2. 如果配置目录存在，请将其删除：
+2. 如果存在设置目录，请将其删除：
 
    | 系统    | 目录                                   |
    | ------- | -------------------------------------- |
@@ -187,9 +187,9 @@ sudo systemctl restart ownsand-agent
    | macOS   | `~/Library/Application Support/delino` |
    | Windows | `%AppData%\delino`                     |
 
-3. 在控制台中打开 **API 密钥**页面，撤销该工具使用的密钥。
+3. 在控制台中，打开 **API 密钥**，撤销该工具使用的密钥。
 
-卸载设备代理程序前，请先在 OwnSand 控制台中移除设备。有关设备的介绍，请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
+卸载设备代理程序之前，请先在 OwnSand 控制台中移除该设备。有关设备的更多信息，请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
 
 ## 后续步骤
 

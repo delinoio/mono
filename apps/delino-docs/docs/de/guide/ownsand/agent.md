@@ -4,41 +4,41 @@ Auf dieser Seite finden Sie die Befehle, Einstellungen, Dateien und Exitcodes vo
 
 ## Befehle
 
-| Befehl                          | Zweck                                                                                             |
-| ------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `ownsand-agent enroll`          | Das Gerät mit einem einmaligen Registrierungstoken zu einer Organisation hinzufügen               |
-| `ownsand-agent run`             | Den Agenten ausführen. Der Dienst verwendet diesen Befehl                                         |
-| `ownsand-agent status`          | Registrierung, Verbindung, Prüfungen, Sandboxes, Snapshots und Update anzeigen                    |
-| `ownsand-agent impact`          | Die von einer Entfernung betroffenen Sandboxes und lokalen Daten als JSON auflisten               |
-| `ownsand-agent image install`   | Das signierte Linux-Image herunterladen oder ein bereits vorhandenes vollständiges Image behalten |
-| `ownsand-agent image build`     | Das Basis-Image für macOS oder Windows erstellen                                                  |
-| `ownsand-agent reset --yes`     | Alle lokalen Daten und den Geräteschlüssel löschen                                                |
-| `ownsand-agent service print`   | Die Dienstdefinition ausgeben, ohne Änderungen vorzunehmen                                        |
-| `ownsand-agent service install` | Die Dienstdefinition installieren                                                                 |
-| `ownsand-agent service migrate` | Nur Windows: Einen Dienst einer älteren Agentenversion auf das aktuelle Format umstellen          |
-| `ownsand-agent version`         | Die Version ausgeben                                                                              |
+| Befehl                          | Zweck                                                                                                |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `ownsand-agent enroll`          | Das Gerät mit einem einmalig verwendbaren Registrierungstoken zu einer Organisation hinzufügen       |
+| `ownsand-agent run`             | Den Agenten ausführen. Der Dienst verwendet diesen Befehl                                            |
+| `ownsand-agent status`          | Registrierung, Verbindung, Prüfungen, Sandboxes, Snapshots und Aktualisierungsstatus anzeigen        |
+| `ownsand-agent impact`          | Die von einer Entfernung betroffenen Sandboxes und lokalen Daten im JSON-Format auflisten            |
+| `ownsand-agent image install`   | Das signierte Linux-Image herunterladen oder ein bereits vorhandenes vollständiges Image beibehalten |
+| `ownsand-agent image build`     | Das Basis-Image für macOS oder Windows erstellen                                                     |
+| `ownsand-agent reset --yes`     | Alle lokalen Daten und den Geräteschlüssel löschen                                                   |
+| `ownsand-agent service print`   | Die Dienstdefinition ausgeben, ohne Änderungen vorzunehmen                                           |
+| `ownsand-agent service install` | Die Dienstdefinition installieren                                                                    |
+| `ownsand-agent service migrate` | Nur Windows: Einen Dienst einer älteren Agentenversion auf die aktuelle Form umstellen               |
+| `ownsand-agent version`         | Die Version ausgeben                                                                                 |
 
-Alle Befehle akzeptieren `--state-dir <directory>` und `--no-color`. Die Variable `NO_COLOR` deaktiviert ebenfalls die Farbausgabe.
+Alle Befehle akzeptieren `--state-dir <directory>` und `--no-color`. Auch die Variable `NO_COLOR` deaktiviert die Farbausgabe.
 
 ### enroll
 
 | Option         | Standardwert                             | Bedeutung                    |
 | -------------- | ---------------------------------------- | ---------------------------- |
-| `--token-file` | Eine Zeile von der Standardeingabe lesen | Datei, die das Token enthält |
-| `--name`       | Hostname des Rechners                    | Name des Geräts in OwnSand   |
+| `--token-file` | Eine Zeile aus der Standardeingabe lesen | Datei, die das Token enthält |
+| `--name`       | Hostname des Computers                   | Name des Geräts in OwnSand   |
 | `--api-url`    | `https://ownsand-relay.api.delino.io`    | Adresse der Steuerungsebene  |
 
-Sie können das Token nicht als Argument übergeben, da andere lokale Benutzer die Argumente eines Prozesses lesen können. Wenn die Netzwerkverbindung während der Registrierung ausfällt, führen Sie den Befehl mit demselben Token erneut aus. Mit einem Token können Sie ein Gerät hinzufügen.
+Sie können das Token nicht als Argument übergeben, da andere lokale Benutzer die Argumente eines Prozesses lesen können. Wenn während der Registrierung die Netzwerkverbindung ausfällt, führen Sie den Befehl erneut mit demselben Token aus. Mit einem Token können Sie ein Gerät hinzufügen.
 
 Nach der Registrierung können Sie den Namen eines Geräts nicht mehr ändern.
 
 ### image build
 
-Die Optionen finden Sie unter [macOS-Geräte](/de/guide/ownsand/macos-devices#macos-base-image) und [Windows-Geräte](/de/guide/ownsand/windows-devices#windows-base-image).
+Die Optionen sind unter [macOS-Geräte](/de/guide/ownsand/macos-devices#macos-base-image) und [Windows-Geräte](/de/guide/ownsand/windows-devices#windows-base-image) aufgeführt.
 
 ### status
 
-`status` liest lokale Dateien und funktioniert daher auch, wenn der Dienst nicht läuft. Die Zeile `Connection` zeigt, wann ihre Daten erfasst wurden. Auf einem Linux-Gerät sieht die Ausgabe so aus:
+`status` liest lokale Dateien und funktioniert daher auch, wenn der Dienst nicht läuft. Die Zeile `Connection` zeigt an, wann die darin enthaltenen Daten erfasst wurden. Auf einem Linux-Gerät sieht die Ausgabe so aus:
 
 ```text
 Enrollment: enrolled (device <device-id>, organization <organization-id>)
@@ -56,45 +56,46 @@ Sandboxes: 2 records
 Snapshots: 1
 ```
 
-Unter [Fehlerbehebung](/de/guide/ownsand/troubleshooting#device-checks) werden die einzelnen Prüfungen erläutert.
+Unter [Fehlerbehebung](/de/guide/ownsand/troubleshooting#device-checks) finden Sie Erläuterungen zu den einzelnen Prüfungen.
 
 ## Umgebungsvariablen {#environment-variables}
 
-Legen Sie die Variablen fest, wenn Sie `service install` ausführen. Der Befehl übernimmt alle Variablen, denen ein Wert zugewiesen ist, in die Dienstdefinition. Wenn Sie später einen Wert ändern, führen Sie `service install` erneut aus und starten Sie den Dienst neu. Unter Windows verhindert ein bereits installierter Dienst die erneute Ausführung von `service install`. Entfernen Sie daher zuerst den Dienst.
+Setzen Sie die Variablen, wenn Sie `service install` ausführen. Der Befehl übernimmt jede Variable, der ein Wert zugewiesen ist, in die Dienstdefinition. Wenn Sie später eine Variable ändern, führen Sie `service install` erneut aus und starten Sie den Dienst neu. Unter Windows verhindert ein bereits installierter Dienst die erneute Ausführung von `service install`. Entfernen Sie daher zuerst den Dienst.
 
-| Variable                             | Standardwert                                                                    | Bedeutung                                                            |
-| ------------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `OWNSAND_AGENT_STATE_DIR`            | Siehe [Dateien](#files)                                                         | Verzeichnis für alle Agentendaten                                    |
-| `OWNSAND_AGENT_LOG_LEVEL`            | `info`                                                                          | `debug`, `info`, `warn` oder `error`                                 |
-| `OWNSAND_AGENT_FIRECRACKER_BINARY`   | `firecracker` im `PATH`                                                         | Ausführbare Firecracker-Datei (Linux)                                |
-| `OWNSAND_AGENT_LINUX_KERNEL`         | `images/linux/vmlinux` im Zustandsverzeichnis                                   | Kernel des Linux-Images                                              |
-| `OWNSAND_AGENT_LINUX_ROOTFS`         | `images/linux/rootfs.ext4` im Zustandsverzeichnis                               | Root-Dateisystem des Linux-Images                                    |
-| `OWNSAND_AGENT_API_URL`              | Die bei der Registrierung verwendete Adresse                                    | Adresse der Steuerungsebene                                          |
-| `OWNSAND_AGENT_RUNTIME`              | `firecracker` unter Linux, `virtualization` unter macOS, `hyperv` unter Windows | Programm zum Ausführen der virtuellen Maschinen                      |
-| `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`                        | Liste der verfügbaren Versionen für Updates                          |
-| `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | keine                                                                           | Zusätzliche öffentliche Schlüssel für Updates, durch Kommas getrennt |
+| Variable                             | Standardwert                                                                    | Bedeutung                                                                                                                          |
+| ------------------------------------ | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `OWNSAND_AGENT_STATE_DIR`            | Siehe [Dateien](#files)                                                         | Verzeichnis für alle Daten des Agenten                                                                                             |
+| `OWNSAND_AGENT_LOG_LEVEL`            | `info`                                                                          | `debug`, `info`, `warn` oder `error`                                                                                               |
+| `OWNSAND_AGENT_MEMORY_STATE_PAUSE`   | `false`                                                                         | Versuchen, [beim Pausieren den Arbeitsspeicher auf der Festplatte zu speichern](/de/guide/ownsand/sandboxes#pause) (experimentell) |
+| `OWNSAND_AGENT_FIRECRACKER_BINARY`   | `firecracker` im `PATH`                                                         | Ausführbare Firecracker-Datei (Linux)                                                                                              |
+| `OWNSAND_AGENT_LINUX_KERNEL`         | `images/linux/vmlinux` im Zustandsverzeichnis                                   | Kernel des Linux-Images                                                                                                            |
+| `OWNSAND_AGENT_LINUX_ROOTFS`         | `images/linux/rootfs.ext4` im Zustandsverzeichnis                               | Root-Dateisystem des Linux-Images                                                                                                  |
+| `OWNSAND_AGENT_API_URL`              | Die bei der Registrierung verwendete Adresse                                    | Adresse der Steuerungsebene                                                                                                        |
+| `OWNSAND_AGENT_RUNTIME`              | `firecracker` unter Linux, `virtualization` unter macOS, `hyperv` unter Windows | Programm, das die virtuellen Maschinen ausführt                                                                                    |
+| `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`                        | Liste der veröffentlichten Versionen für Aktualisierungen                                                                          |
+| `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | Keine                                                                           | Zusätzliche öffentliche Schlüssel für Aktualisierungen, durch Kommas getrennt                                                      |
 
 Die letzten vier Variablen müssen Sie nicht ändern. Der Wert `process` für `OWNSAND_AGENT_RUNTIME` ist für Tests von OwnSand selbst vorgesehen.
 
-**Warnung:** Verwenden Sie die Laufzeitumgebung `process` niemals auf einem echten Gerät. Sie führt Befehle direkt auf dem Host aus, ohne Isolierung.
+**Warnung:** Verwenden Sie die Laufzeitumgebung `process` niemals auf einem echten Gerät. Sie führt Befehle ohne Isolation direkt auf dem Host aus.
 
 ## Dateien {#files}
 
-| Inhalt           | Linux                                       | macOS                                                  | Windows                                     |
-| ---------------- | ------------------------------------------- | ------------------------------------------------------ | ------------------------------------------- |
-| Agentendaten     | `/var/lib/ownsand-agent`                    | `/Library/Application Support/ownsand-agent`           | `C:\ProgramData\ownsand-agent`              |
-| Agentenprotokoll | systemd-Journal                             | `/Library/Logs/ownsand-agent.log`                      | `agent.log` im Verzeichnis der Agentendaten |
-| Dienst           | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | Dienst `ownsand-agent`                      |
+| Inhalt           | Linux                                       | macOS                                                  | Windows                          |
+| ---------------- | ------------------------------------------- | ------------------------------------------------------ | -------------------------------- |
+| Agentendaten     | `/var/lib/ownsand-agent`                    | `/Library/Application Support/ownsand-agent`           | `C:\ProgramData\ownsand-agent`   |
+| Agentenprotokoll | systemd-Journal                             | `/Library/Logs/ownsand-agent.log`                      | `agent.log` bei den Agentendaten |
+| Dienst           | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | Dienst `ownsand-agent`           |
 
-Die Agentendaten enthalten den Geräteschlüssel, die Sandbox-Datenträger, Snapshots und Basis-Images. Nur root bzw. unter Windows `SYSTEM` und Administratoren können diese Daten lesen. Sichern Sie `identity.json` nicht, um die Datei auf einem anderen Rechner wiederherzustellen, denn zwei Rechner können sich keine Geräteidentität teilen.
+Die Agentendaten umfassen den Geräteschlüssel, die virtuellen Festplatten der Sandboxes, Snapshots und Basis-Images. Nur root bzw. unter Windows `SYSTEM` und Administratoren können diese Daten lesen. Erstellen Sie keine Sicherungskopie von `identity.json`, um sie auf einem anderen Computer wiederherzustellen, da zwei Computer nicht dieselbe Geräteidentität verwenden können.
 
-Das Protokoll liegt im JSON-Format vor. Es enthält weder Befehle noch Befehlsausgaben, Dateiinhalte oder Zugangsdaten.
+Das Protokoll liegt im JSON-Format vor. Es enthält keine Befehle, Befehlsausgaben, Dateiinhalte oder Zugangsdaten.
 
 ## Exitcodes
 
-| Code | Bedeutung                                                                            |
-| ---- | ------------------------------------------------------------------------------------ |
-| `0`  | Erfolg                                                                               |
-| `1`  | Fehler                                                                               |
-| `2`  | Ungültiger Befehl, ungültige Option oder ungültige Einstellung                       |
-| `3`  | Das Gerät ist nicht registriert. Bei diesem Code wird der Dienst nicht neu gestartet |
+| Code | Bedeutung                                                                      |
+| ---- | ------------------------------------------------------------------------------ |
+| `0`  | Erfolg                                                                         |
+| `1`  | Fehler                                                                         |
+| `2`  | Ungültiger Befehl, ungültige Option oder ungültige Einstellung                 |
+| `3`  | Das Gerät ist nicht registriert. Nach diesem Code startet der Dienst nicht neu |

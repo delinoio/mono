@@ -128,10 +128,19 @@ delino ownsand sandbox resume <sandbox-id>
 
 In the console, open the sandbox and select **Pause** or **Resume**.
 
-- The vCPUs, memory and disk of a paused sandbox still count toward the device's limits. Pausing does not free capacity.
+- By default, a paused sandbox keeps its vCPUs, memory and disk. It does not survive an agent or device restart.
 - Commands and file operations fail while the sandbox is paused.
-- A paused sandbox does not survive a restart of the agent or of the device.
 - Pausing or resuming waits up to 60 seconds for the device. After an `unavailable` error, check the sandbox's state before you try again, because the device may still finish the operation.
+
+### Save memory to disk (experimental)
+
+This option has not passed full verification on any native runtime. To try it, set [`OWNSAND_AGENT_MEMORY_STATE_PAUSE=true`](/guide/ownsand/agent#environment-variables) and check that the device passes `memory-state-pause` for the runtime. The setting alone does not guarantee a saved state.
+
+When the agent saves the state and stops the VM, the sandbox releases its vCPUs and memory. It reserves extra disk equal to its memory rounded up to whole GiB. If there is not enough disk, the pause fails with `resource_exhausted` and the sandbox keeps running.
+
+A complete saved state survives an agent restart, agent update or device reboot. It is not a backup. The maximum TTL still applies. After a restart, processes can continue on resume, but you cannot reattach to the old commands and they no longer prevent idle expiry.
+
+Resume needs the original device and enough free vCPUs and memory. If the device is offline, busy or installing an update, wait and retry. If the VM cannot restore the saved state, the sandbox ends with `RESTORE_FAILED` instead of starting with an empty memory state.
 
 ## Delete a sandbox {#delete}
 

@@ -1,17 +1,17 @@
 # Sandboxes
 
-Un sandbox es una máquina virtual en uno de sus dispositivos. Todas las personas con [acceso a OwnSand](/es/guide/ownsand/organizations#roles), y todas las claves de API de la organización, pueden crear sandboxes, y usar y eliminar los de la organización. No ven los sandboxes que crea [SandRun](/es/guide/sandrun), pero estos ocupan capacidad en los mismos dispositivos.
+Un sandbox es una máquina virtual en uno de sus dispositivos. Todas las personas con [acceso a OwnSand](/es/guide/ownsand/organizations#roles) y todas las claves de API de la organización pueden crear sandboxes, así como usar y eliminar los sandboxes de la organización. Los sandboxes que crea [SandRun](/es/guide/sandrun) no son visibles para ellas, pero consumen capacidad en los mismos dispositivos.
 
 ## Crear un sandbox {#create}
 
-Necesita un dispositivo que esté en línea, tenga límites configurados y disponga de la imagen base, la instantánea o la plantilla que quiera usar.
+Necesita un dispositivo que esté en línea, tenga los límites configurados y disponga de la imagen base, la instantánea o la plantilla que desee usar.
 
 ### En la consola
 
 1. Abra **Sandboxes** y seleccione **Crear sandbox**.
 2. Elija el **Origen**: una imagen base, una plantilla o una instantánea.
-3. Modifique los recursos, los límites de tiempo, la red y el dispositivo según sea necesario. Los valores iniciales del formulario son 2 vCPU, 4096 MiB de memoria, 20 GiB de disco, un TTL de inactividad de 60 minutos, un TTL máximo de 24 horas y acceso saliente a la red.
-4. Seleccione **Crear**. El nuevo sandbox muestra primero el estado **Creando** y después **En ejecución**.
+3. Cambie los recursos, los límites de tiempo, la red y el dispositivo según sea necesario. Los valores iniciales del formulario son 2 vCPU, 4096 MiB de memoria, 20 GiB de disco, un TTL de inactividad de 60 minutos, un TTL máximo de 24 horas y acceso de red saliente.
+4. Seleccione **Crear**. El nuevo sandbox muestra el estado **En creación** y, a continuación, **En ejecución**.
 
 ### Con la CLI
 
@@ -23,7 +23,7 @@ delino ownsand sandbox create \
   --label project=website --label owner=ci
 ```
 
-El comando espera hasta que el sandbox esté en ejecución. Si el sandbox falla, el comando termina con el código de salida 1. Para no esperar, use `--wait=false`.
+El comando espera hasta que el sandbox esté en ejecución. Si el sandbox falla, el comando termina con el código de salida 1. Para que el comando termine sin esperar, use `--wait=false`.
 
 En un script, use la salida JSON:
 
@@ -34,92 +34,92 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 
 ## Opciones de creación {#options}
 
-| Opción                 | Indicadores de la CLI                  | Obligatoria | Reglas                                                                                                |
-| ---------------------- | -------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------- |
-| Origen                 | `--image`, `--template` o `--snapshot` | sí          | Exactamente uno. `--image` admite `linux`, `macos` o `windows`                                        |
-| vCPU                   | `--vcpu`                               | sí          | Al menos 1 y como máximo el límite de vCPU del dispositivo                                            |
-| Memoria                | `--memory`                             | sí          | En MiB                                                                                                |
-| Disco                  | `--disk`                               | sí          | En GiB. Como mínimo, el tamaño de la imagen base o del disco de la instantánea                        |
-| TTL de inactividad     | `--idle-ttl`                           | sí          | No puede superar el TTL máximo. Sin un TTL máximo, hasta 7 días                                       |
-| TTL máximo             | `--max-ttl`                            | no          | Hasta 7 días (`7d` o `168h`). Si se omite, el sandbox [no tiene una duración máxima](#no-maximum-ttl) |
-| Red                    | `--network`                            | no          | `outbound` (predeterminado) o `none`. Los sandboxes de Windows requieren `none`                       |
-| Dispositivo            | `--device`                             | no          | ID del dispositivo que se usará                                                                       |
-| Filtros de dispositivo | `--os`, `--arch`                       | no          | `linux`, `macos` o `windows`, y `amd64` o `arm64`                                                     |
-| Etiquetas              | `--label <key>=<value>`                | no          | Hasta 32. Una clave tiene de 1 a 63 bytes y un valor tiene como máximo 255 bytes                      |
+| Opción                  | Parámetros de la CLI                   | Obligatoria | Reglas                                                                                                      |
+| ----------------------- | -------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------- |
+| Origen                  | `--image`, `--template` o `--snapshot` | sí          | Exactamente uno. `--image` admite `linux`, `macos` o `windows`                                              |
+| vCPU                    | `--vcpu`                               | sí          | Como mínimo 1 y como máximo el límite de vCPU del dispositivo                                               |
+| Memoria                 | `--memory`                             | sí          | En MiB                                                                                                      |
+| Disco                   | `--disk`                               | sí          | En GiB. Como mínimo, el tamaño de la imagen base o del disco de la instantánea                              |
+| TTL de inactividad      | `--idle-ttl`                           | sí          | No puede superar el TTL máximo. Sin un TTL máximo, no puede superar los 7 días                              |
+| TTL máximo              | `--max-ttl`                            | no          | Como máximo 7 días (`7d` o `168h`). Si se omite, el sandbox [no tiene una duración máxima](#no-maximum-ttl) |
+| Red                     | `--network`                            | no          | `outbound` (predeterminado) o `none`. Los sandboxes de Windows requieren `none`                             |
+| Dispositivo             | `--device`                             | no          | ID del dispositivo que se usará                                                                             |
+| Filtros de dispositivos | `--os`, `--arch`                       | no          | `linux`, `macos` o `windows`, y `amd64` o `arm64`                                                           |
+| Etiquetas               | `--label <key>=<value>`                | no          | Como máximo 32. Cada clave ocupa de 1 a 63 bytes y cada valor, como máximo 255 bytes                        |
 
-La CLI acepta duraciones como `90s`, `30m`, `8h` y `7d`.
+La CLI admite duraciones como `90s`, `30m`, `8h` y `7d`.
 
 **Advertencia:** No incluya secretos en las etiquetas. Todos los miembros y todas las claves de API pueden leerlas.
 
-No puede cambiar los recursos, los límites de tiempo, la red ni las etiquetas de un sandbox después de crearlo. La CLI no permite filtrar por etiquetas. En la consola, la búsqueda de la página **Sandboxes** también incluye las etiquetas.
+Una vez creado un sandbox, no podrá cambiar sus recursos, límites de tiempo, red ni etiquetas. La CLI no permite filtrar por etiqueta. En la consola, la búsqueda de la página **Sandboxes** también incluye las etiquetas.
 
 ## Cómo selecciona OwnSand un dispositivo {#placement}
 
 Si no se especifica `--device`, OwnSand tiene en cuenta todos los dispositivos que:
 
-- están en línea y coinciden con los filtros,
-- pueden ejecutar el sistema operativo del sandbox y disponen del origen,
-- admiten el acceso saliente, si el sandbox lo necesita,
-- tienen suficientes vCPU, memoria y disco disponibles dentro de sus límites, así como suficiente espacio libre en disco y memoria disponible en el equipo.
+- estén en línea y cumplan los filtros,
+- puedan ejecutar el sistema operativo del sandbox y dispongan del origen,
+- admitan el acceso saliente, si el sandbox lo necesita,
+- tengan suficientes vCPU, memoria y disco libres dentro de sus límites, así como suficiente espacio libre en disco y memoria disponible en el equipo.
 
-De entre ellos, OwnSand selecciona el menos ocupado. Para cada dispositivo, toma el mayor de estos valores: la proporción en uso de cada límite y el uso de CPU y de memoria del equipo. Selecciona el dispositivo en el que ese valor es más bajo. Para una instantánea con estado de la memoria, tiene prioridad el dispositivo que puede restaurar la memoria. Si se especifica `--device`, OwnSand aplica las mismas reglas solo a ese dispositivo.
+Entre estos dispositivos, OwnSand selecciona el que tiene menos carga. Para cada dispositivo, toma el mayor de los siguientes valores: la proporción utilizada de cada límite y los porcentajes de uso de CPU y memoria del equipo. Selecciona el dispositivo en el que este valor es más bajo. En el caso de una instantánea con estado de memoria, tiene prioridad el dispositivo que pueda restaurar la memoria. Si se especifica `--device`, OwnSand aplica las mismas reglas únicamente a ese dispositivo.
 
-Si ningún dispositivo cumple los requisitos en ese momento, pero alguno podría cumplirlos más adelante, el código de error es `unavailable`. Si ningún dispositivo puede llegar a cumplirlos, el código es `failed_precondition`. El mensaje indica el motivo, y en [Solución de problemas](/es/guide/ownsand/troubleshooting#placement-errors) se enumeran todos. OwnSand no pone las solicitudes en cola, así que vuelva a intentarlo más tarde.
+Si ningún dispositivo cumple los requisitos en este momento, pero alguno podría cumplirlos más adelante, el código de error es `unavailable`. Si ningún dispositivo puede llegar a cumplirlos, el código es `failed_precondition`. El mensaje indica el motivo y en [Solución de problemas](/es/guide/ownsand/troubleshooting#placement-errors) se enumeran todos los motivos. OwnSand no pone las solicitudes en cola, así que vuelva a intentarlo más tarde.
 
 ## Estados {#states}
 
-| Consola          | CLI                         | Significado                                                                                                               |
-| ---------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| **Creando**      | `SANDBOX_STATE_CREATING`    | El dispositivo está preparando el disco e iniciando la máquina virtual                                                    |
-| **En ejecución** | `SANDBOX_STATE_RUNNING`     | El sandbox acepta comandos y operaciones con archivos                                                                     |
-| **En pausa**     | `SANDBOX_STATE_PAUSED`      | La máquina virtual está detenida y se conserva su memoria                                                                 |
-| **Eliminando**   | `SANDBOX_STATE_DELETING`    | El dispositivo está eliminando el sandbox                                                                                 |
-| **Eliminado**    | `SANDBOX_STATE_DELETED`     | El sandbox ha finalizado. Su disco se ha eliminado                                                                        |
-| **Con errores**  | `SANDBOX_STATE_FAILED`      | El sandbox no se inició o el dispositivo lo perdió. Su disco se ha eliminado                                              |
-| **Inaccesible**  | `SANDBOX_STATE_UNREACHABLE` | El dispositivo está desconectado. OwnSand también muestra el último estado conocido. El sandbox puede seguir en ejecución |
+| Consola            | CLI                         | Significado                                                                                                                        |
+| ------------------ | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **En creación**    | `SANDBOX_STATE_CREATING`    | El dispositivo está preparando el disco e iniciando la máquina virtual                                                             |
+| **En ejecución**   | `SANDBOX_STATE_RUNNING`     | El sandbox acepta comandos y operaciones con archivos                                                                              |
+| **En pausa**       | `SANDBOX_STATE_PAUSED`      | La máquina virtual está detenida y se conserva su memoria                                                                          |
+| **En eliminación** | `SANDBOX_STATE_DELETING`    | El dispositivo está eliminando el sandbox                                                                                          |
+| **Eliminado**      | `SANDBOX_STATE_DELETED`     | El sandbox ha finalizado. Se ha eliminado su disco                                                                                 |
+| **Fallido**        | `SANDBOX_STATE_FAILED`      | El sandbox no se inició o el dispositivo lo perdió. Se ha eliminado su disco                                                       |
+| **Inaccesible**    | `SANDBOX_STATE_UNREACHABLE` | El dispositivo está fuera de línea. OwnSand también muestra el último estado conocido. Es posible que el sandbox siga en ejecución |
 
-La consola y `delino ownsand sandbox list` ocultan los sandboxes eliminados y los que han fallado. Para verlos, seleccione **Mostrar sandboxes finalizados** o use `--include-ended`. OwnSand conserva el registro de un sandbox finalizado durante 30 días.
+La consola y `delino ownsand sandbox list` ocultan los sandboxes eliminados y fallidos. Para verlos, seleccione **Mostrar sandboxes finalizados** o use `--include-ended`. OwnSand conserva el registro de un sandbox finalizado durante 30 días.
 
-Un sandbox eliminado o que ha fallado tiene uno de estos motivos:
+Un sandbox eliminado o fallido tiene uno de los siguientes motivos de finalización:
 
-| Consola                          | CLI                    | Causa                                                             |
-| -------------------------------- | ---------------------- | ----------------------------------------------------------------- |
-| **Eliminado por el solicitante** | `deleted-by-caller`    | Una persona o un programa lo eliminó                              |
-| **TTL de inactividad agotado**   | `idle-ttl-expired`     | No hubo actividad durante el TTL de inactividad                   |
-| **TTL máximo agotado**           | `max-ttl-expired`      | Alcanzó su duración máxima                                        |
-| **Dispositivo retirado**         | `device-removed`       | Se eliminó el dispositivo de la organización                      |
-| **Organización eliminada**       | `organization-deleted` | Se eliminó la organización                                        |
-| **Error de creación**            | `create-failed`        | El dispositivo no pudo iniciarlo                                  |
-| **Perdido en el dispositivo**    | `lost-on-device`       | Se reinició el agente o el equipo, o se detuvo la máquina virtual |
+| Consola                          | CLI                    | Causa                                                                   |
+| -------------------------------- | ---------------------- | ----------------------------------------------------------------------- |
+| **Eliminado por el solicitante** | `deleted-by-caller`    | Una persona o un programa lo eliminó                                    |
+| **TTL de inactividad vencido**   | `idle-ttl-expired`     | No hubo actividad durante el período definido por el TTL de inactividad |
+| **TTL máximo vencido**           | `max-ttl-expired`      | Alcanzó su duración máxima                                              |
+| **Dispositivo eliminado**        | `device-removed`       | Se eliminó el dispositivo de la organización                            |
+| **Organización eliminada**       | `organization-deleted` | Se eliminó la organización                                              |
+| **Error de creación**            | `create-failed`        | El dispositivo no pudo iniciarlo                                        |
+| **Perdido en el dispositivo**    | `lost-on-device`       | El agente o el equipo se reinició, o la máquina virtual se detuvo       |
 
 `sandbox list` muestra los nombres abreviados de la tabla. `sandbox get` y la salida JSON muestran los nombres completos, como `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
 
 ## Límites de tiempo {#time-limits}
 
-El **TTL máximo** empieza a contar cuando se crea el sandbox e incluye el tiempo que pasa en pausa.
+El **TTL máximo** empieza a contar cuando se crea el sandbox y sigue contando mientras el sandbox está en pausa.
 
 El **TTL de inactividad** se reinicia cada vez que:
 
-- se inicia o termina un comando,
-- se lee o escribe un archivo,
+- se inicia o finaliza un comando,
+- se lee o se escribe un archivo,
 - se reanuda el sandbox.
 
-Mientras se ejecuta un comando, el sandbox no se considera inactivo, aunque el comando no muestre nada. Un proceso que usted haya dejado en segundo plano no cuenta como actividad una vez que termina el comando que lo inició. El tiempo de inactividad no corre mientras el sandbox está en pausa.
+Mientras se ejecuta un comando, el sandbox no se considera inactivo, aunque el comando no genere ninguna salida. Un proceso que se deja en segundo plano no cuenta como actividad una vez que finaliza su comando. El TTL de inactividad no avanza mientras el sandbox está en pausa.
 
 ### Sandboxes sin TTL máximo {#no-maximum-ttl}
 
 Para crear un sandbox sin una duración máxima, omita `--max-ttl` en la CLI o seleccione **Sin TTL máximo** en la consola. El sandbox finaliza cuando usted lo elimina, cuando vence su TTL de inactividad, cuando se elimina su dispositivo o su organización, o cuando falla. La consola muestra **Sin límite** como TTL máximo.
 
 - El TTL de inactividad es obligatorio y no puede superar los 7 días.
-- La CLI rechaza un valor vacío o igual a cero para `--max-ttl`, de modo que una variable de shell sin definir no elimina el límite.
+- La CLI rechaza un valor vacío o igual a cero para `--max-ttl`, de modo que la ausencia de una variable de shell no elimine el límite.
 - El agente del dispositivo debe admitir estos sandboxes. OwnSand no selecciona dispositivos con una versión anterior del agente. Si ningún dispositivo los admite, el comando falla con el mensaje `the device agent does not support sandboxes without max_ttl; update the agent`.
-- Un sandbox de este tipo puede retrasar una [actualización del agente](/es/guide/ownsand/manage-devices#updates), ya que el agente solo instala actualizaciones cuando no hay ningún sandbox.
+- Un sandbox de este tipo puede retrasar una [actualización del agente](/es/guide/ownsand/manage-devices#updates), porque el agente solo instala las actualizaciones cuando no hay ningún sandbox.
 
-El dispositivo aplica todos los límites de tiempo, incluso cuando no tiene conexión con OwnSand. Usted no puede ampliarlos. Para conservar su trabajo durante más tiempo, copie los archivos fuera del sandbox o cree una [instantánea](/es/guide/ownsand/snapshots-and-templates) antes de que finalice.
+El dispositivo aplica todos los límites de tiempo, incluso cuando no tiene conexión con OwnSand. No puede ampliarlos. Para conservar su trabajo durante más tiempo, copie los archivos fuera del sandbox o cree una [instantánea](/es/guide/ownsand/snapshots-and-templates) antes de que finalice el sandbox.
 
 ## Pausar y reanudar {#pause}
 
-Al pausar el sandbox, se detienen los procesadores de la máquina virtual. Se conservan la memoria y todos los procesos, que continúan al reanudar el sandbox.
+Al pausar el sandbox, se detienen los procesadores de la máquina virtual. Se conservan la memoria y todos los procesos, que continúan cuando se reanuda el sandbox.
 
 ```sh
 delino ownsand sandbox pause <sandbox-id>
@@ -128,10 +128,19 @@ delino ownsand sandbox resume <sandbox-id>
 
 En la consola, abra el sandbox y seleccione **Pausar** o **Reanudar**.
 
-- Las vCPU, la memoria y el disco de un sandbox en pausa siguen contando para los límites del dispositivo. Pausar un sandbox no libera capacidad.
+- De forma predeterminada, un sandbox en pausa conserva sus vCPU, memoria y disco. No se conserva si se reinicia el agente o el dispositivo.
 - Los comandos y las operaciones con archivos fallan mientras el sandbox está en pausa.
-- Un sandbox en pausa no sobrevive a un reinicio del agente o del dispositivo.
-- Las operaciones de pausa y reanudación esperan hasta 60 segundos a que responda el dispositivo. Si se produce un error `unavailable`, consulte el estado del sandbox antes de volver a intentarlo, ya que el dispositivo aún puede completar la operación.
+- Al pausar o reanudar el sandbox, se espera hasta 60 segundos a que responda el dispositivo. Si se produce un error `unavailable`, compruebe el estado del sandbox antes de volver a intentarlo, ya que el dispositivo aún podría completar la operación.
+
+### Guardar la memoria en disco (experimental)
+
+Esta opción no ha superado la verificación completa en ningún entorno de ejecución nativo. Para probarla, configure [`OWNSAND_AGENT_MEMORY_STATE_PAUSE=true`](/es/guide/ownsand/agent#environment-variables) y compruebe que el dispositivo supere la prueba `memory-state-pause` para el entorno de ejecución. Esta configuración por sí sola no garantiza que se guarde el estado.
+
+Cuando el agente guarda el estado y detiene la máquina virtual, el sandbox libera sus vCPU y su memoria. Reserva espacio adicional en disco equivalente al tamaño de su memoria redondeado al alza a GiB enteros. Si no hay suficiente espacio en disco, la pausa falla con el error `resource_exhausted` y el sandbox sigue en ejecución.
+
+Un estado guardado completo se conserva tras un reinicio o una actualización del agente, o un reinicio del dispositivo. No es una copia de seguridad. El TTL máximo sigue vigente. Tras un reinicio, los procesos pueden continuar al reanudar el sandbox, pero no podrá volver a conectarse a los comandos anteriores y estos ya no impedirán que venza el TTL de inactividad.
+
+Para reanudar el sandbox, se necesita el dispositivo original y suficientes vCPU y memoria libres. Si el dispositivo está fuera de línea, ocupado o instalando una actualización, espere y vuelva a intentarlo. Si la máquina virtual no puede restaurar el estado guardado, el sandbox finaliza con `RESTORE_FAILED` en lugar de iniciarse con un estado de memoria vacío.
 
 ## Eliminar un sandbox {#delete}
 
@@ -139,9 +148,9 @@ En la consola, abra el sandbox y seleccione **Pausar** o **Reanudar**.
 delino ownsand sandbox delete <sandbox-id>
 ```
 
-En la consola, abra el sandbox, seleccione **Eliminar** y, a continuación, **Eliminar sandbox**. El disco se elimina del dispositivo. Las instantáneas del sandbox se conservan.
+En la consola, abra el sandbox, seleccione **Eliminar** y, a continuación, **Eliminar sandbox**. El dispositivo elimina el disco. Se conservan las instantáneas del sandbox.
 
-Si el dispositivo está desconectado, OwnSand conserva la solicitud y elimina el sandbox cuando el dispositivo vuelve a conectarse. Elimine los sandboxes que no necesite, ya que un sandbox inactivo consume capacidad hasta que vence su TTL de inactividad.
+Si el dispositivo está fuera de línea, OwnSand conserva la solicitud y elimina el sandbox cuando el dispositivo vuelve a conectarse. Elimine los sandboxes que no necesite, ya que un sandbox inactivo consume capacidad hasta que vence su TTL de inactividad.
 
 ## Pasos siguientes
 

@@ -54,6 +54,23 @@ describe("guide sections", () => {
       await expect(link("sandrun/github-actions")).toBeVisible();
       await expect(link("sandrun/dev-sessions")).toBeVisible();
       await expect(link("sandrun/agent-sessions")).toHaveCount(0);
+
+      for (const [section, child] of [
+        ["getting-started", "console"],
+        ["sandcrew", "sessions"],
+        ["sandflow", "typescript"],
+        ["delidev", "installation"],
+        ["lino", "memories"],
+      ]) {
+        const page = `${section}/${child}`;
+        await expect(link(page)).toHaveCount(0);
+        await link(section).click();
+        await expect(link(section)).toHaveText(overview);
+        await expect(link("sandrun/dev-sessions")).toHaveCount(0);
+        await link(page).click();
+        await expect(browser).toHaveURL(`${prefix}/guide/${page}`);
+        await expect(browser.locator(".rp-doc h1")).toBeVisible();
+      }
     });
   }
 
@@ -98,14 +115,21 @@ describe("guide sections", () => {
     await app.open("/");
 
     // Rspress keys the cards by title, so the titles must differ.
-    await expect(browser.locator(".rp-home-feature__title")).toHaveCount(5);
-    for (const [index, title] of [
+    const titles = [
       "Delino Gateway",
       "OwnSand",
       "SandRun",
+      "SandCrew",
+      "SandFlow",
+      "DeliDev",
+      "Lino",
       "BYOA",
       "Accounts and billing",
-    ].entries()) {
+    ];
+    await expect(browser.locator(".rp-home-feature__title")).toHaveCount(
+      titles.length,
+    );
+    for (const [index, title] of titles.entries()) {
       await expect(
         browser.locator(".rp-home-feature__title").nth(index),
       ).toHaveText(title);

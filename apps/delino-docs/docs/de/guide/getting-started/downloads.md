@@ -1,12 +1,12 @@
 # Downloads
 
-Die Befehlszeilentools und der OwnSand-Geräteagent sind jeweils als einzelne ausführbare Datei auf GitHub Releases verfügbar. Auf dieser Seite erfahren Sie, wie Sie die Dateien auswählen, überprüfen, installieren, aktualisieren und entfernen.
+Die Befehlszeilentools und der OwnSand-Geräteagent stehen auf GitHub Releases jeweils als einzelne ausführbare Datei zur Verfügung. Auf dieser Seite erfahren Sie, wie Sie die Dateien auswählen, überprüfen, installieren, aktualisieren und entfernen.
 
 ## Datei auswählen
 
-Der Befehl `byoa` wird auf dieser Seite nicht behandelt. Seine Installation ist im [BYOA-Leitfaden](/de/guide/byoa/command-line) beschrieben.
+Informationen zur Desktop-App finden Sie unter [DeliDev installieren](/de/guide/delidev/installation). Informationen zum Befehl `byoa` finden Sie im [BYOA-Leitfaden](/de/guide/byoa/command-line). [SandCrew](/de/guide/sandcrew) und [SandFlow](/de/guide/sandflow) können Sie im Browser verwenden, ohne die CLI zu installieren.
 
-Jedes Tool hat eigene Releases. Der Name eines Releases setzt sich aus dem Namen des Tools, dem Zeichen `@` und der Versionsnummer zusammen, zum Beispiel `delino-cli@<version>`. Das Label **Latest** auf GitHub kennzeichnet nur das neueste Release aller Tools. Wählen Sie daher das Release des benötigten Tools aus.
+Jedes Tool hat eigene Releases. Der Name eines Releases setzt sich aus dem Namen des Tools, einem `@`-Zeichen und der Versionsnummer zusammen, zum Beispiel `delino-cli@<version>`. Auf GitHub kennzeichnet die Markierung **Latest** nur das neueste Release über alle Tools hinweg. Wählen Sie daher das Release des Tools aus, das Sie benötigen.
 
 | Tool                | Releases                                                                                   | Lizenz                                     |
 | ------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------ |
@@ -16,7 +16,7 @@ Jedes Tool hat eigene Releases. Der Name eines Releases setzt sich aus dem Namen
 
 Die Delino CLI rufen Sie mit dem Befehl `delino` auf. Sie enthält die Befehle für OwnSand (`delino ownsand`) und SandRun (`delino sandrun`). Sie ersetzt die separaten Tools `ownsand` und `sandrun`, für die keine neuen Versionen mehr erscheinen.
 
-Verwenden Sie `amd64` für Intel- und AMD-Prozessoren. Verwenden Sie `arm64` für Apple Silicon und andere 64-Bit-ARM-Prozessoren.
+Verwenden Sie `amd64` für Intel- und AMD-Prozessoren. Verwenden Sie `arm64` für Apple-Chips und andere 64-Bit-ARM-Prozessoren.
 
 | System           | Delino CLI                 | OwnSand-Geräteagent               |
 | ---------------- | -------------------------- | --------------------------------- |
@@ -36,7 +36,7 @@ Jedes Release enthält außerdem die Lizenzdateien und `SHA256SUMS`, die Liste d
 
 ## Datei und Prüfsummen herunterladen
 
-Laden Sie die Datei für Ihr System und `SHA256SUMS` aus demselben Release in dasselbe Verzeichnis herunter. Sie können dafür den Browser oder einen Befehl verwenden. In diesem Beispiel wird die Delino CLI für einen Mac mit Apple Silicon heruntergeladen. Ersetzen Sie `<version>` durch die Versionsnummer auf der Release-Seite:
+Laden Sie die Datei für Ihr System und `SHA256SUMS` aus demselben Release in dasselbe Verzeichnis herunter. Dazu können Sie einen Browser oder einen Befehl verwenden. In diesem Beispiel laden Sie die Delino CLI für einen Mac mit Apple-Chip herunter. Ersetzen Sie `<version>` durch die Versionsnummer von der Release-Seite:
 
 ```sh
 release="https://github.com/delinoio/mono/releases/download/delino-cli@<version>"
@@ -54,7 +54,7 @@ Invoke-WebRequest "$release/SHA256SUMS" -OutFile SHA256SUMS
 
 ## Download überprüfen {#check}
 
-Die Prüfsumme zeigt, dass die Datei vollständig ist und mit der im Release aufgeführten Datei übereinstimmt.
+Anhand der Prüfsumme können Sie feststellen, ob die Datei vollständig ist und mit der im Release aufgeführten Datei übereinstimmt.
 
 Unter Linux:
 
@@ -80,9 +80,9 @@ $expected = (Select-String -Path SHA256SUMS -Pattern "  $file$").Line.Split(" ")
 
 Der letzte Befehl muss `True` ausgeben.
 
-## Installation unter Linux und macOS
+## Unter Linux und macOS installieren
 
-Installieren Sie die Datei unter einem kurzen Namen in einem Verzeichnis, das in Ihrer Umgebungsvariablen `PATH` aufgeführt ist. Der Name der heruntergeladenen Datei spielt nach diesem Schritt keine Rolle mehr.
+Installieren Sie die Datei unter einem kurzen Namen in einem Verzeichnis, das in Ihrer Umgebungsvariablen `PATH` aufgeführt ist. Nach diesem Schritt spielt der Name der heruntergeladenen Datei keine Rolle mehr.
 
 ```sh
 sudo mkdir -p /usr/local/bin
@@ -103,7 +103,7 @@ tar -xzf delino-gateway-v<version>-linux-amd64.tar.gz
 sudo install -m 0755 delino-gateway /usr/local/bin/delino-gateway
 ```
 
-Um die Installation zu überprüfen, öffnen Sie ein neues Terminal und führen Sie einen der folgenden Befehle aus:
+Um die Installation zu überprüfen, öffnen Sie ein neues Terminal und führen Sie einen dieser Befehle aus:
 
 ```sh
 delino version
@@ -114,15 +114,15 @@ ownsand-agent version
 
 ### macOS und Gatekeeper {#gatekeeper}
 
-Die macOS-Dateien sind mit einer Apple Developer ID signiert und von Apple notarisiert. Wenn Sie eine Datei über einen Browser herunterladen, kennzeichnet macOS sie als Download. Gatekeeper überprüft sie bei der ersten Ausführung. Die Dateien bestehen diese Prüfung, sodass Sie weder die Kennzeichnung entfernen noch eine Sicherheitseinstellung ändern müssen. Bei der ersten Ausführung kann eine Internetverbindung erforderlich sein, da macOS den Notarisierungsnachweis bei Apple abfragt.
+Die Dateien für macOS sind mit einer Apple Developer ID signiert und von Apple notarisiert. Wenn Sie eine Datei mit einem Browser herunterladen, kennzeichnet macOS sie als Download. Gatekeeper überprüft sie bei der ersten Ausführung. Die Dateien bestehen diese Prüfung, sodass Sie weder die Kennzeichnung entfernen noch eine Sicherheitseinstellung ändern müssen. Bei der ersten Ausführung ist möglicherweise eine Internetverbindung erforderlich, da macOS den Notarisierungsnachweis bei Apple abruft.
 
-Wenn macOS meldet, dass die Datei nicht überprüft werden kann, wählen Sie nicht **Dennoch öffnen** aus. Vergleichen Sie die Prüfsumme erneut und stellen Sie sicher, dass die Datei von der Release-Seite stammt.
+Wenn macOS meldet, dass die Datei nicht überprüft werden kann, wählen Sie nicht **Dennoch öffnen**. Vergleichen Sie die Prüfsumme erneut und vergewissern Sie sich, dass die Datei von der Release-Seite stammt.
 
 Wenn im Terminal `permission denied` angezeigt wird, ist die Datei nicht ausführbar. Verwenden Sie den oben angegebenen Befehl `install` oder führen Sie `chmod +x` für die Datei aus.
 
-## Installation unter Windows
+## Unter Windows installieren
 
-Die folgenden Befehle installieren die Delino CLI für Ihr Benutzerkonto und fügen das Installationsverzeichnis Ihrem `Path` hinzu:
+Mit diesen Befehlen installieren Sie die Delino CLI für Ihr Benutzerkonto und fügen ihr Verzeichnis Ihrer Umgebungsvariablen `Path` hinzu:
 
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\Delino"
@@ -134,29 +134,29 @@ $path = [Environment]::GetEnvironmentVariable("Path", "User")
 
 Öffnen Sie ein neues Terminal und führen Sie `delino help` aus. Wenn Sie die Datei später aktualisieren, fügen Sie das Verzeichnis nicht erneut zu `Path` hinzu.
 
-Die Windows-Dateien haben keine Codesignatur. Daher kann Windows eine Warnung anzeigen, wenn Sie eine über einen Browser heruntergeladene Datei öffnen. Überprüfen Sie zuerst die Prüfsumme. Um die Download-Kennzeichnung zu entfernen, führen Sie `Unblock-File` für die Datei aus.
+Die Dateien für Windows haben keine Codesignatur. Daher zeigt Windows möglicherweise eine Warnung an, wenn Sie eine mit einem Browser heruntergeladene Datei öffnen. Überprüfen Sie zuerst die Prüfsumme. Um die Download-Kennzeichnung zu entfernen, führen Sie `Unblock-File` für die Datei aus.
 
-Der Geräteagent wird als Windows-Dienst ausgeführt. Die Installation ist im [OwnSand-Leitfaden](/de/guide/ownsand) beschrieben.
+Der Geräteagent wird als Windows-Dienst ausgeführt. Eine Installationsanleitung finden Sie im [OwnSand-Leitfaden](/de/guide/ownsand).
 
 ## Den Tools Zugriff gewähren {#access}
 
 Die Delino CLI verwendet für jeden Dienst einen eigenen API-Schlüssel:
 
-- **OwnSand:** Erstellen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) unter **API-Schlüssel** einen Organisationsschlüssel und legen Sie ihn als Wert von `OWNSAND_API_KEY` fest.
-- **SandRun:** Erstellen Sie in der [SandRun-Konsole](https://console.delino.io/products/sandrun) unter **API-Schlüssel** einen persönlichen Schlüssel und legen Sie ihn als Wert von `SANDRUN_API_KEY` fest. Dieser Schlüssel funktioniert nur für Entwicklungssitzungen und den MCP-Server.
+- **OwnSand:** Öffnen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) den Bereich **API-Schlüssel**. Erstellen Sie einen [persönlichen oder organisationsgebundenen Schlüssel](/de/guide/ownsand/organizations#api-keys) und legen Sie ihn als Wert für `OWNSAND_API_KEY` fest.
+- **SandRun:** Erstellen Sie in der [SandRun-Konsole](https://console.delino.io/products/sandrun) unter **API-Schlüssel** einen persönlichen Schlüssel und legen Sie ihn als Wert für `SANDRUN_API_KEY` fest. Dieser Schlüssel funktioniert nur für Entwicklungssitzungen und den MCP-Server.
 
-In Bash liest der folgende Befehl den Schlüssel ein, ohne ihn anzuzeigen:
+In Bash liest dieser Befehl den Schlüssel ein, ohne ihn anzuzeigen:
 
 ```bash
 read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-Die CLI bietet außerdem den Befehl `delino login`, mit dem Sie sich bei allen Diensten gleichzeitig anmelden. In den veröffentlichten Dateien funktioniert er aber noch nicht: Er bricht mit einer Fehlermeldung ab, die mit `logto: the tenant endpoint and the application ID are required` beginnt. Verwenden Sie einen API-Schlüssel oder führen Sie die Aufgabe in der Konsole aus.
+Die CLI bietet auch den Befehl `delino login`, mit dem Sie sich bei allen Diensten gleichzeitig anmelden können. In den veröffentlichten Dateien funktioniert er jedoch noch nicht. Er bricht mit einer Fehlermeldung ab, die mit `logto: the tenant endpoint and the application ID are required` beginnt. Verwenden Sie einen API-Schlüssel oder erledigen Sie die Aufgabe in der Konsole.
 
 ## Aktualisieren {#update}
 
-Die Befehlszeilentools aktualisieren sich nicht selbst und benachrichtigen Sie nicht über neue Versionen. Um ein Tool zu aktualisieren, laden Sie die neue Datei herunter, überprüfen Sie sie und installieren Sie sie über die alte Datei.
+Die Befehlszeilentools aktualisieren sich nicht selbst und benachrichtigen Sie nicht über neue Versionen. Um ein Tool zu aktualisieren, laden Sie die neue Datei herunter, überprüfen Sie sie und überschreiben Sie bei der Installation die alte Datei.
 
 Um den Geräteagenten unter Linux zu aktualisieren, installieren Sie die neue Datei und starten Sie den Dienst neu:
 
@@ -165,9 +165,9 @@ sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
 sudo systemctl restart ownsand-agent
 ```
 
-**Warnung:** Ein Neustart des Agenten beendet alle laufenden Sandboxes auf dem Gerät. Warten Sie, bis auf dem Gerät keine Sandbox mehr läuft. Die **Richtlinie für die Agent-Version** in den Einstellungen der OwnSand-Organisation legt fest, welche Version die Geräte der Organisation installieren. Mehr zum Agenten finden Sie im [OwnSand-Leitfaden](/de/guide/ownsand).
+**Warnung:** Ein Neustart des Agenten beendet alle laufenden Sandboxen auf dem Gerät. Warten Sie, bis auf dem Gerät keine Sandbox mehr läuft. Die **Richtlinie für Agentenversionen** in den Einstellungen der OwnSand-Organisation legt fest, welche Version auf den Geräten der Organisation installiert wird. Weitere Informationen zum Agenten finden Sie im [OwnSand-Leitfaden](/de/guide/ownsand).
 
-Lesen Sie vor dem Aktualisieren von Delino Gateway den [Leitfaden zu Delino Gateway](/de/guide/gateway).
+Lesen Sie vor einer Aktualisierung von Delino Gateway den [Leitfaden zu Delino Gateway](/de/guide/gateway).
 
 ## Deinstallieren {#uninstall}
 
@@ -177,7 +177,7 @@ Lesen Sie vor dem Aktualisieren von Delino Gateway den [Leitfaden zu Delino Gate
    sudo rm /usr/local/bin/delino
    ```
 
-   Löschen Sie unter Windows die Datei `delino.exe` aus dem Verzeichnis `%LOCALAPPDATA%\Programs\Delino`.
+   Löschen Sie unter Windows `delino.exe` aus `%LOCALAPPDATA%\Programs\Delino`.
 
 2. Löschen Sie das Einstellungsverzeichnis, falls es vorhanden ist:
 
@@ -187,9 +187,9 @@ Lesen Sie vor dem Aktualisieren von Delino Gateway den [Leitfaden zu Delino Gate
    | macOS   | `~/Library/Application Support/delino` |
    | Windows | `%AppData%\delino`                     |
 
-3. Öffnen Sie in der Konsole **API-Schlüssel** und widerrufen Sie den Schlüssel, den das Tool verwendet hat.
+3. Öffnen Sie in der Konsole den Bereich **API-Schlüssel** und widerrufen Sie den Schlüssel, den das Tool verwendet hat.
 
-Entfernen Sie vor der Deinstallation des Geräteagenten das Gerät in der OwnSand-Konsole. Mehr zu Geräten finden Sie im [OwnSand-Leitfaden](/de/guide/ownsand).
+Bevor Sie den Geräteagenten entfernen, entfernen Sie das Gerät in der OwnSand-Konsole. Weitere Informationen zu Geräten finden Sie im [OwnSand-Leitfaden](/de/guide/ownsand).
 
 ## Nächste Schritte
 

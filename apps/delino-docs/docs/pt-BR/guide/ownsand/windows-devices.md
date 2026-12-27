@@ -7,7 +7,7 @@ Um dispositivo Windows executa sandboxes Linux e Windows com o Hyper-V.
 | Item        | Requisito                                                                                                        |
 | ----------- | ---------------------------------------------------------------------------------------------------------------- |
 | Windows     | Windows Server ou Windows 11 Pro, Enterprise ou Education. O Windows 11 Home não tem Hyper-V                     |
-| Processador | x64. Os sandboxes Windows e a criação de imagens do Windows não funcionam no Windows on Arm                      |
+| Processador | x64. Os sandboxes Windows e a criação da imagem do Windows não funcionam no Windows em Arm                       |
 | Hyper-V     | Habilitado                                                                                                       |
 | Permissões  | Um prompt com privilégios de administrador para todos os comandos do agente. O serviço é executado como `SYSTEM` |
 | Rede        | Conexões de saída para os hosts da [tabela de firewall](/pt-BR/guide/ownsand/networking#firewall)                |
@@ -31,7 +31,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 Execute todas as etapas no PowerShell como administrador.
 
 1. Siga a [etapa 1](/pt-BR/guide/ownsand/quickstart#create-an-organization) e a [etapa 2](/pt-BR/guide/ownsand/quickstart#link-billing) do guia de início rápido para selecionar sua organização e vincular uma conta de faturamento.
-2. Baixe `ownsand-agent-windows-amd64.exe` e `SHA256SUMS` da [versão mais recente do agente de dispositivos](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
+2. Baixe `ownsand-agent-windows-amd64.exe` e `SHA256SUMS` da [versão mais recente do agente de dispositivo](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
 3. Compare o hash com a entrada em `SHA256SUMS`:
 
    ```powershell
@@ -45,13 +45,13 @@ Execute todas as etapas no PowerShell como administrador.
    Rename-Item .\ownsand-agent-windows-amd64.exe ownsand-agent.exe
    ```
 
-5. No console, abra **Tokens de registro** e selecione **Criar token**. Em seguida, execute o comando para registrar o dispositivo, cole o token e pressione Enter:
+5. No console, abra **Tokens de registro** e selecione **Criar token**. Em seguida, registre o dispositivo, cole o token e pressione Enter:
 
    ```powershell
    .\ownsand-agent.exe enroll
    ```
 
-6. Instale pelo menos uma das imagens base descritas nas próximas seções.
+6. Instale pelo menos uma das imagens base das próximas seções.
 7. Instale e inicie o serviço:
 
    ```powershell
@@ -62,13 +62,13 @@ Execute todas as etapas no PowerShell como administrador.
 8. Verifique o dispositivo com `.\ownsand-agent.exe status`. O estado da conexão é `connected` e o resultado da verificação `hyper-v` é `passed`.
 9. No console, abra **Dispositivos**, selecione o dispositivo e defina seus limites.
 
-O comando `service install` copia o agente para `C:\Program Files\OwnSand Agent`. O serviço executa essa cópia, e as atualizações a substituem.
+O comando `service install` copia o agente para `C:\Program Files\OwnSand Agent`. O serviço executa essa cópia, que é substituída nas atualizações.
 
 ## Adicionar a imagem base do Linux
 
-Para usar a [imagem que a Delino fornece](/pt-BR/guide/ownsand/base-images#download-the-linux-image), execute `.\ownsand-agent.exe image install`. Se precisar da imagem base do Windows, continue em [a imagem base do Windows](#windows-base-image).
+Para usar a [imagem fornecida pela Delino](/pt-BR/guide/ownsand/base-images#download-the-linux-image), execute `.\ownsand-agent.exe image install` e vá para a seção [Imagem base do Windows](#windows-base-image) se precisar dela.
 
-Você também pode compilar uma imagem pequena com um script de shell. Execute-o no Linux, em um Mac ou no WSL com o Docker e use a arquitetura `amd64`:
+Você também pode criar uma imagem pequena com um script de shell. Execute-o no Linux, em um Mac ou no WSL com o Docker e use a arquitetura `amd64`:
 
 ```sh
 git clone https://github.com/delinoio/mono.git
@@ -86,13 +86,13 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
 
 Registre o dispositivo antes de criar essa pasta, pois o registro cria o diretório de estado com as permissões de acesso corretas.
 
-Para usar uma distribuição Linux completa, crie uma [imagem Linux maior](/pt-BR/guide/ownsand/larger-linux-image).
+Para usar uma distribuição Linux completa, crie uma [imagem maior do Linux](/pt-BR/guide/ownsand/larger-linux-image).
 
 ## Adicionar a imagem base do Windows {#windows-base-image}
 
-O agente cria a imagem a partir de uma ISO de instalação do Windows para x64. Você fornece a ISO. Sua organização é responsável por cumprir os termos de licença do Windows. A Delino não fornece a ISO nem a chave do produto.
+O agente cria a imagem a partir de um arquivo ISO de instalação do Windows para x64. Você deve fornecer o arquivo ISO. Sua organização é responsável pelo cumprimento dos termos de licença do Windows. A Delino não fornece um arquivo ISO nem uma chave de produto.
 
-1. Em um computador com Git e Go 1.26 ou posterior, compile o utilitário auxiliar do sistema convidado a partir do código-fonte da versão do seu agente. Em um shell `bash`:
+1. Em um computador com Git e Go 1.26 ou posterior, compile o utilitário auxiliar do sistema convidado a partir do código-fonte da sua versão do agente. Em um shell `bash`:
 
    ```bash
    git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source
@@ -107,19 +107,19 @@ O agente cria a imagem a partir de uma ISO de instalação do Windows para x64. 
    .\ownsand-agent.exe image build --iso C:\iso\windows.iso --edition 2 --guest-binary .\ownsand-guest.exe
    ```
 
-Ao final, o comando exibe `Built the Windows base image`. O agente em execução informa o OwnSand sobre a nova imagem. Não é necessário reiniciá-lo.
+Ao terminar, o comando exibe `Built the Windows base image`. O agente em execução informa ao OwnSand que há uma nova imagem. Não é necessário reiniciá-lo.
 
-| Opção            | Padrão                                                   | Significado                                               |
-| ---------------- | -------------------------------------------------------- | --------------------------------------------------------- |
-| `--os`           | `windows` em um dispositivo Windows                      | Sistema operacional convidado                             |
-| `--iso`          | Nenhum, obrigatório                                      | ISO de instalação                                         |
-| `--edition`      | `1`                                                      | Índice ou nome da edição do Windows na ISO                |
-| `--guest-binary` | `ownsand-guest.exe` na pasta do agente, depois em `PATH` | Utilitário auxiliar do sistema convidado para Windows x64 |
-| `--disk-gib`     | `32`, no mínimo `16`                                     | Tamanho do disco da imagem                                |
-| `--cpus`         | `2`                                                      | vCPUs da máquina virtual usada para criar a imagem        |
-| `--memory-mib`   | `4096`                                                   | Memória da máquina virtual usada para criar a imagem      |
+| Opção            | Padrão                                                   | Significado                                          |
+| ---------------- | -------------------------------------------------------- | ---------------------------------------------------- |
+| `--os`           | `windows` em um dispositivo Windows                      | Sistema operacional convidado                        |
+| `--iso`          | Nenhum, obrigatório                                      | Arquivo ISO de instalação                            |
+| `--edition`      | `1`                                                      | Índice ou nome da edição do Windows no arquivo ISO   |
+| `--guest-binary` | `ownsand-guest.exe` na pasta do agente, depois no `PATH` | Utilitário auxiliar do sistema convidado Windows x64 |
+| `--disk-gib`     | `32`, no mínimo `16`                                     | Tamanho do disco da imagem                           |
+| `--cpus`         | `2`                                                      | vCPUs da máquina virtual usada para criar a imagem   |
+| `--memory-mib`   | `4096`                                                   | Memória da máquina virtual usada para criar a imagem |
 
-Uma ISO pode conter várias edições, por exemplo, uma com ambiente de área de trabalho e outra sem ele. Para listar os índices, monte a ISO e execute este comando com a letra da unidade correspondente:
+Um arquivo ISO pode conter várias edições, por exemplo, uma com área de trabalho e outra sem. Para listar os índices, monte o arquivo ISO e execute este comando com a letra da unidade correspondente:
 
 ```powershell
 Get-WindowsImage -ImagePath D:\sources\install.wim
@@ -127,7 +127,7 @@ Get-WindowsImage -ImagePath D:\sources\install.wim
 
 Um sandbox Windows executa comandos como `LocalSystem`. Um sandbox criado a partir de uma imagem de uma edição cliente do Windows precisa de pelo menos 2 vCPUs e 4096 MiB de memória.
 
-**Aviso:** Os sandboxes Windows não têm acesso à rede nesta versão. Sempre selecione **Sem rede** no console ou use `--network none` na CLI. O OwnSand rejeita sandboxes Windows com acesso de saída.
+**Aviso:** os sandboxes Windows não têm acesso à rede nesta versão. Sempre selecione **Sem rede** no console ou use `--network none` na CLI. O OwnSand rejeita sandboxes Windows com acesso de saída à rede.
 
 ## Serviço {#service}
 
@@ -138,17 +138,17 @@ Um sandbox Windows executa comandos como `LocalSystem`. Um sandbox criado a part
 | Ler o log              | `Get-Content -Wait $env:ProgramData\ownsand-agent\agent.log` |
 | Ler o estado do agente | `.\ownsand-agent.exe status`                                 |
 
-O serviço é iniciado com o Windows e reiniciado 5 segundos após uma falha. Se não conseguir abrir o próprio log, ele registra um erro no log de eventos de Aplicativo do Windows com a origem `ownsand-agent`.
+O serviço é iniciado com o Windows e reiniciado 5 segundos após uma falha. Se não conseguir abrir o próprio log, o serviço registra um erro no log de eventos de Aplicativo do Windows com a origem `ownsand-agent`.
 
-**Aviso:** Parar ou reiniciar o serviço encerra todos os sandboxes no dispositivo. Antes de realizar uma manutenção planejada, [drene o dispositivo](/pt-BR/guide/ownsand/manage-devices#drain).
+**Aviso:** por padrão, parar ou reiniciar o serviço encerra todos os sandboxes do dispositivo, inclusive os [sandboxes pausados](/pt-BR/guide/ownsand/sandboxes#pause). Antes de uma manutenção planejada, [drene o dispositivo](/pt-BR/guide/ownsand/manage-devices#drain).
 
 ## Limites
 
-- O disco de um sandbox Linux tem no máximo 2040 GiB.
-- O Hyper-V exige um tamanho de memória com um número par de MiB. Se você solicitar uma quantidade ímpar de memória, o OwnSand contabilizará 1 MiB a mais no limite do dispositivo.
+- O disco de um sandbox Linux pode ter no máximo 2040 GiB.
+- O Hyper-V exige que o tamanho da memória em MiB seja um número par. Se você solicitar um tamanho de memória ímpar, o OwnSand contabilizará 1 MiB a mais no limite do dispositivo.
 - Os snapshots de sandboxes em dispositivos Windows contêm apenas o disco, não a memória.
 
 ## Próximas etapas
 
 - [Gerenciar dispositivos](/pt-BR/guide/ownsand/manage-devices): limites, atualizações e remoção.
-- [Snapshots e modelos](/pt-BR/guide/ownsand/snapshots-and-templates): preservar um disco preparado.
+- [Snapshots e modelos](/pt-BR/guide/ownsand/snapshots-and-templates): preservar um disco já preparado.

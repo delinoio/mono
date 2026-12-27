@@ -4,20 +4,20 @@ Um Mac executa sandboxes Linux e macOS com o framework Virtualization da Apple.
 
 ## Requisitos
 
-| Item               | Requisito                                                                                         |
-| ------------------ | ------------------------------------------------------------------------------------------------- |
-| Mac                | Apple silicon. Não há agente para Macs com processador Intel                                      |
-| Sistema hospedeiro | macOS 15 ou posterior                                                                             |
-| Permissões         | Uma conta de administrador. O serviço é executado como root                                       |
-| Disco              | Espaço para as imagens base e para os discos de todos os sandboxes                                |
-| Rede               | Conexões de saída para os hosts da [tabela de firewall](/pt-BR/guide/ownsand/networking#firewall) |
+| Item            | Requisito                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------- |
+| Mac             | Chip da Apple. Não há agente para Macs com processador Intel                                      |
+| Sistema do host | macOS 15 ou posterior                                                                             |
+| Permissões      | Uma conta de administrador. O serviço é executado como root                                       |
+| Disco           | Espaço para as imagens base e para os discos de todos os sandboxes                                |
+| Rede            | Conexões de saída para os hosts da [tabela de firewall](/pt-BR/guide/ownsand/networking#firewall) |
 
 Você não precisa do Firecracker nem de outro hipervisor.
 
 ## Instalar o agente
 
 1. Siga a [etapa 1](/pt-BR/guide/ownsand/quickstart#create-an-organization) e a [etapa 2](/pt-BR/guide/ownsand/quickstart#link-billing) do guia de início rápido para selecionar sua organização e vincular uma conta de faturamento.
-2. Baixe `ownsand-agent-darwin-arm64` e `SHA256SUMS` da [versão mais recente do agente de dispositivos](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
+2. Baixe `ownsand-agent-darwin-arm64` e `SHA256SUMS` da [versão mais recente do agente de dispositivo](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
 3. Verifique o arquivo e instale-o:
 
    ```sh
@@ -28,7 +28,7 @@ Você não precisa do Firecracker nem de outro hipervisor.
 
    O primeiro comando exibe `ownsand-agent-darwin-arm64: OK`. O arquivo tem uma assinatura Developer ID e foi autenticado pela Apple. Não o assine novamente, pois a assinatura contém a permissão para iniciar máquinas virtuais.
 
-4. No console, abra **Tokens de registro** e selecione **Criar token**. Em seguida, registre o Mac, cole o token e pressione Enter:
+4. No console, abra **Tokens de registro** e selecione **Criar token**. Em seguida, execute o comando para registrar o Mac, cole o token e pressione Enter:
 
    ```sh
    sudo ownsand-agent enroll
@@ -47,7 +47,7 @@ Você não precisa do Firecracker nem de outro hipervisor.
 
 ## Adicionar a imagem base do Linux
 
-Para usar a [imagem que a Delino fornece](/pt-BR/guide/ownsand/base-images#download-the-linux-image), execute `sudo ownsand-agent image install` e pule as duas etapas abaixo. Para compilar uma imagem pequena:
+Para usar a [imagem fornecida pela Delino](/pt-BR/guide/ownsand/base-images#download-the-linux-image), execute `sudo ownsand-agent image install` e pule as duas etapas abaixo. Se preferir criar uma imagem pequena:
 
 1. Neste Mac ou em outro computador, crie uma imagem `arm64`. Para criar a imagem, você precisa do Git, do Go 1.26 ou posterior e do Docker.
 
@@ -68,9 +68,9 @@ Para usar uma distribuição Linux completa, crie uma [imagem Linux maior](/pt-B
 
 ## Adicionar a imagem base do macOS {#macos-base-image}
 
-O agente instala o macOS em uma nova imagem de disco. Ele baixa da Apple a versão mais recente do macOS compatível com este Mac, a menos que você forneça uma imagem de restauração. Sua organização é responsável por cumprir os termos de licença do macOS.
+O agente instala o macOS em uma nova imagem de disco. Se você não fornecer uma imagem de restauração, o agente baixará da Apple a versão mais recente do macOS compatível com este Mac. Sua organização é responsável por cumprir os termos de licença do macOS.
 
-1. Compile o programa auxiliar do sistema convidado a partir do código-fonte da sua versão do agente. O agente instala o programa na imagem. Para esta etapa, você precisa do Git e do Go 1.26 ou posterior.
+1. Compile o programa auxiliar do sistema convidado a partir do código-fonte da versão do seu agente. O agente instala o programa na imagem. Esta etapa requer o Git e o Go 1.26 ou posterior.
 
    ```sh
    git clone --depth 1 --branch "ownsand-agent@$(ownsand-agent version)" https://github.com/delinoio/mono.git ownsand-source
@@ -85,42 +85,42 @@ O agente instala o macOS em uma nova imagem de disco. Ele baixa da Apple a vers�
    sudo ownsand-agent image build --guest-binary ./ownsand-guest
    ```
 
-O processo de criação exibe o progresso em linhas JSON. Ao final, exibe `Built the macOS base image`. O agente em execução informa ao OwnSand que a nova imagem está disponível. Não é necessário reiniciar o agente.
+Durante a criação, o progresso é exibido em linhas JSON. Ao final, o comando exibe `Built the macOS base image`. O agente em execução informa o OwnSand sobre a nova imagem. Não é necessário reiniciá-lo.
 
-| Opção            | Padrão                                                          | Descrição                                                 |
-| ---------------- | --------------------------------------------------------------- | --------------------------------------------------------- |
-| `--os`           | `macos` em um Mac                                               | Sistema operacional convidado                             |
-| `--ipsw`         | Baixar da Apple a versão compatível mais recente                | Arquivo de imagem de restauração                          |
-| `--guest-binary` | `ownsand-guest` no mesmo diretório do agente e depois no `PATH` | Programa auxiliar do sistema convidado para macOS `arm64` |
-| `--disk-gib`     | `64`                                                            | Tamanho do disco da imagem                                |
-| `--cpus`         | `4`                                                             | vCPUs da máquina virtual usada para criar a imagem        |
-| `--memory-mib`   | `8192`, limitado à metade da memória do host                    | Memória da máquina virtual usada para criar a imagem      |
+| Opção            | Padrão                                                          | Significado                                          |
+| ---------------- | --------------------------------------------------------------- | ---------------------------------------------------- |
+| `--os`           | `macos` em um Mac                                               | Sistema operacional convidado                        |
+| `--ipsw`         | Baixar da Apple a versão compatível mais recente                | Arquivo de imagem de restauração                     |
+| `--guest-binary` | `ownsand-guest` no mesmo diretório do agente e depois no `PATH` | Programa auxiliar do sistema convidado macOS `arm64` |
+| `--disk-gib`     | `64`                                                            | Tamanho do disco da imagem                           |
+| `--cpus`         | `4`                                                             | vCPUs da máquina virtual usada para criar a imagem   |
+| `--memory-mib`   | `8192`, limitado à metade da memória do host                    | Memória da máquina virtual usada para criar a imagem |
 
-O disco de um sandbox macOS não pode ser menor que o disco da imagem. Com o valor padrão, crie sandboxes macOS com pelo menos 64 GiB de disco. A imagem de restauração também pode exigir um número mínimo de vCPUs e uma quantidade mínima de memória.
+Um sandbox macOS precisa de um disco pelo menos tão grande quanto o disco da imagem. Com a configuração padrão, crie sandboxes macOS com pelo menos 64 GiB de disco. A imagem de restauração também pode exigir um número mínimo de vCPUs e uma quantidade mínima de memória.
 
-Um sandbox macOS executa comandos como root e não tem uma conta de usuário para login. O processo de criação desativa o modo de repouso, a indexação do Spotlight e as verificações automáticas de atualizações do macOS. Não é possível atualizar o macOS no sistema convidado. Para obter uma nova versão, crie a imagem novamente.
+Um sandbox macOS executa comandos como root e não tem uma conta de usuário para login. O processo de criação da imagem desativa o modo de repouso, a indexação do Spotlight e as verificações automáticas de atualizações do macOS. Não é possível atualizar o macOS no sistema convidado. Para obter uma nova versão, crie a imagem novamente.
 
 ## Serviço {#service}
 
-| Tarefa                 | Comando                                                                                |
-| ---------------------- | -------------------------------------------------------------------------------------- |
-| Iniciar                | `sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist` |
-| Parar                  | `sudo launchctl bootout system/io.delino.ownsand-agent`                                |
-| Reiniciar              | `sudo launchctl kickstart -k system/io.delino.ownsand-agent`                           |
-| Ler o log              | `sudo tail -f /Library/Logs/ownsand-agent.log`                                         |
-| Ler o estado do agente | `sudo ownsand-agent status`                                                            |
+| Tarefa                       | Comando                                                                                |
+| ---------------------------- | -------------------------------------------------------------------------------------- |
+| Iniciar                      | `sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist` |
+| Parar                        | `sudo launchctl bootout system/io.delino.ownsand-agent`                                |
+| Reiniciar                    | `sudo launchctl kickstart -k system/io.delino.ownsand-agent`                           |
+| Ler o log                    | `sudo tail -f /Library/Logs/ownsand-agent.log`                                         |
+| Consultar o estado do agente | `sudo ownsand-agent status`                                                            |
 
-O serviço é iniciado quando o Mac é ligado, antes que um usuário entre no Mac. Configure o Mac para não entrar em repouso. Um Mac em repouso fica offline.
+O serviço é iniciado quando o Mac é ligado, antes que um usuário faça login. Configure o Mac para que ele não entre em repouso. Um Mac em repouso fica offline.
 
-**Aviso:** Parar ou reiniciar o serviço encerra todos os sandboxes no Mac. Antes de uma manutenção programada, [drene o dispositivo](/pt-BR/guide/ownsand/manage-devices#drain).
+**Aviso:** Por padrão, parar ou reiniciar o serviço encerra todos os sandboxes do Mac, inclusive os [sandboxes pausados](/pt-BR/guide/ownsand/sandboxes#pause). Antes de realizar uma manutenção programada, [drene o dispositivo](/pt-BR/guide/ownsand/manage-devices#drain).
 
 ## Limites
 
-- Pode haver no máximo dois sandboxes macOS ao mesmo tempo em um Mac. Os sandboxes pausados entram nessa contagem, mas os sandboxes Linux não.
+- Um Mac pode ter no máximo dois sandboxes macOS ao mesmo tempo. Os sandboxes pausados entram nessa contagem, mas os sandboxes Linux não.
 - O agente conecta os sandboxes à rede com seu próprio programa de rede. Ele não cria interfaces nem regras de firewall no Mac.
 - Um snapshot do macOS só pode ser executado em um Mac compatível com o modelo de hardware do snapshot.
 
 ## Próximas etapas
 
 - [Gerenciar dispositivos](/pt-BR/guide/ownsand/manage-devices): limites, atualizações e remoção.
-- [Snapshots e modelos](/pt-BR/guide/ownsand/snapshots-and-templates): mantenha um disco macOS preparado.
+- [Snapshots e modelos](/pt-BR/guide/ownsand/snapshots-and-templates): manter um disco macOS preparado.

@@ -41,10 +41,14 @@ The browser runs the [in-app browser script](packages-delino-ui-foundation.md#in
 | Section            | Content                                                                       |
 | ------------------ | ----------------------------------------------------------------------------- |
 | `introduction`     | Products and how they work together.                                          |
-| `getting-started`  | Product selection, requirements, sign-in and downloads.                       |
+| `getting-started`  | Product selection, requirements, Delino Console, downloads and Delino CLI.    |
 | `gateway`          | Delino Gateway: installation, configuration, operation and reference.         |
 | `ownsand`          | OwnSand: organizations, devices, sandboxes and reference.                     |
 | `sandrun`          | SandRun: runners, GitHub Actions jobs and dev sessions.                       |
+| `sandcrew`         | SandCrew: runner setup, vendor credentials, secrets and agent sessions.       |
+| `sandflow`         | SandFlow: goals, TypeScript workflows, triggers, approvals and run history.   |
+| `delidev`          | DeliDev: desktop installation, sign-in and product views.                     |
+| `lino`             | Lino: memories, mobile sharing, computers and tasks for users with access.    |
 | `byoa`             | BYOA: Tauri integration, React components, command, protocol and Go packages. |
 | `accounts-billing` | Billing accounts, OwnSand prices and the effect of non-payment.               |
 
@@ -52,7 +56,7 @@ Keep the path of a published page. The consoles, Delino Site and other sites lin
 
 Each product section covers the released product completely for its users: setup, each user-facing feature with its limits, administration, a command or configuration reference, and troubleshooting. Split the content by user task, so that one page answers one question.
 
-The guides cover only products that have a public release: Delino Gateway, OwnSand, SandRun and BYOA. Add a section for another product in the change that releases it. The guides describe the released behavior and its limits, and the contracts of each product own the facts. The prices on the `/guide/accounts-billing/prices` page repeat the [OwnSand meters](project-ownsand.md#billing) and the [billing model](project-accounts.md).
+Add a product section in the change that releases the product. The guides describe released behavior and its limits, and the contracts of each product own the facts. The exception is [Lino](project-lino.md): the site introduces it publicly, but its guides apply only to people with access to a build. Do not promise public downloads or availability on every platform. The prices on the `/guide/accounts-billing/prices` page repeat the [OwnSand meters](project-ownsand.md#billing) and the [billing model](project-accounts.md).
 
 Hosted product guides link to [Delino Console](https://console.delino.io) for organization selection and to `https://console.delino.io/products/{product}` for a product in the personal organization. Explain automatic personal organization creation, team invitations, explicit product grants and use of OwnSand devices in the same organization without sharing API keys. Keep personal account and billing account management in [Delino Accounts](https://accounts.delino.io). Self-hosted Gateway uses its installation console.
 

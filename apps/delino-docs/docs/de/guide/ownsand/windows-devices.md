@@ -1,13 +1,13 @@
 # Windows-Geräte
 
-Ein Windows-Gerät führt Linux-Sandboxes und Windows-Sandboxes mit Hyper-V aus.
+Ein Windows-Gerät führt Linux-Sandboxen und Windows-Sandboxen mit Hyper-V aus.
 
 ## Voraussetzungen
 
-| Element        | Voraussetzung                                                                                            |
+| Komponente     | Voraussetzung                                                                                            |
 | -------------- | -------------------------------------------------------------------------------------------------------- |
 | Windows        | Windows Server oder Windows 11 Pro, Enterprise oder Education. Windows 11 Home enthält kein Hyper-V      |
-| Prozessor      | x64. Windows-Sandboxes und die Erstellung des Windows-Images funktionieren unter Windows auf Arm nicht   |
+| Prozessor      | x64. Windows-Sandboxen und das Erstellen des Windows-Images funktionieren unter Windows auf Arm nicht    |
 | Hyper-V        | Aktiviert                                                                                                |
 | Berechtigungen | Eine Eingabeaufforderung mit Administratorrechten für alle Agentenbefehle. Der Dienst läuft als `SYSTEM` |
 | Netzwerk       | Ausgehende Verbindungen zu den Hosts in der [Firewall-Tabelle](/de/guide/ownsand/networking#firewall)    |
@@ -30,7 +30,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 Führen Sie alle Schritte in PowerShell als Administrator aus.
 
-1. Führen Sie [Schritt 1](/de/guide/ownsand/quickstart#create-an-organization) und [Schritt 2](/de/guide/ownsand/quickstart#link-billing) des Schnellstarts aus, um Ihre Organisation auszuwählen und ein Abrechnungskonto zu verknüpfen.
+1. Führen Sie [Schritt 1](/de/guide/ownsand/quickstart#create-an-organization) und [Schritt 2](/de/guide/ownsand/quickstart#link-billing) der Schnellstartanleitung aus, um Ihre Organisation auszuwählen und ein Abrechnungskonto zu verknüpfen.
 2. Laden Sie `ownsand-agent-windows-amd64.exe` und `SHA256SUMS` aus dem neuesten [Release des Geräteagenten](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true) herunter.
 3. Vergleichen Sie den Hashwert mit dem Eintrag in `SHA256SUMS`:
 
@@ -45,13 +45,13 @@ Führen Sie alle Schritte in PowerShell als Administrator aus.
    Rename-Item .\ownsand-agent-windows-amd64.exe ownsand-agent.exe
    ```
 
-5. Öffnen Sie in der Konsole **Registrierungstoken** und wählen Sie **Token erstellen** aus. Führen Sie dann den folgenden Befehl zur Geräteregistrierung aus, fügen Sie das Token ein und drücken Sie die Eingabetaste:
+5. Öffnen Sie in der Konsole **Registrierungstoken** und wählen Sie **Token erstellen** aus. Starten Sie dann die Registrierung des Geräts, fügen Sie das Token ein und drücken Sie die Eingabetaste:
 
    ```powershell
    .\ownsand-agent.exe enroll
    ```
 
-6. Installieren Sie mindestens eines der in den nächsten Abschnitten beschriebenen Basis-Images.
+6. Installieren Sie mindestens eines der in den nächsten Abschnitten beschriebenen Basisimages.
 7. Installieren und starten Sie den Dienst:
 
    ```powershell
@@ -60,15 +60,15 @@ Führen Sie alle Schritte in PowerShell als Administrator aus.
    ```
 
 8. Überprüfen Sie das Gerät mit `.\ownsand-agent.exe status`. Der Verbindungsstatus lautet `connected` und das Ergebnis der Prüfung `hyper-v` lautet `passed`.
-9. Öffnen Sie in der Konsole **Geräte**, wählen Sie das Gerät aus und legen Sie seine Limits fest.
+9. Öffnen Sie in der Konsole **Geräte**, wählen Sie das Gerät aus und legen Sie dessen Limits fest.
 
-`service install` kopiert den Agenten nach `C:\Program Files\OwnSand Agent`. Der Dienst führt diese Kopie aus, und Updates ersetzen sie.
+`service install` kopiert den Agenten nach `C:\Program Files\OwnSand Agent`. Der Dienst führt diese Kopie aus. Bei Updates wird sie ersetzt.
 
-## Linux-Basis-Image hinzufügen
+## Linux-Basisimage hinzufügen
 
-Um das [von Delino bereitgestellte Image](/de/guide/ownsand/base-images#download-the-linux-image) zu verwenden, führen Sie `.\ownsand-agent.exe image install` aus. Wenn Sie das Windows-Basis-Image benötigen, fahren Sie mit [dem Windows-Basis-Image](#windows-base-image) fort.
+Um das [von Delino bereitgestellte Image](/de/guide/ownsand/base-images#download-the-linux-image) zu verwenden, führen Sie `.\ownsand-agent.exe image install` aus und fahren Sie bei Bedarf mit dem [Windows-Basisimage](#windows-base-image) fort.
 
-Sie können auch mit einem Shellskript ein kleines Image erstellen. Führen Sie es unter Linux, auf einem Mac oder in WSL mit Docker aus und verwenden Sie die Architektur `amd64`:
+Sie können auch mit einem Shellskript ein kleines Image erstellen. Führen Sie das Skript unter Linux, auf einem Mac oder in WSL mit Docker aus und verwenden Sie die Architektur `amd64`:
 
 ```sh
 git clone https://github.com/delinoio/mono.git
@@ -84,11 +84,11 @@ New-Item -ItemType Directory -Force $images | Out-Null
 Copy-Item .\vmlinux, .\rootfs.ext4 $images
 ```
 
-Registrieren Sie das Gerät, bevor Sie diesen Ordner erstellen, denn bei der Registrierung wird das Zustandsverzeichnis mit den richtigen Zugriffsrechten erstellt.
+Registrieren Sie das Gerät, bevor Sie diesen Ordner erstellen, da bei der Registrierung das Zustandsverzeichnis mit den richtigen Zugriffsrechten angelegt wird.
 
 Um eine vollständige Linux-Distribution zu verwenden, erstellen Sie ein [größeres Linux-Image](/de/guide/ownsand/larger-linux-image).
 
-## Windows-Basis-Image hinzufügen {#windows-base-image}
+## Windows-Basisimage hinzufügen {#windows-base-image}
 
 Der Agent erstellt das Image aus einer Windows-Installations-ISO für x64. Sie stellen die ISO-Datei bereit. Ihre Organisation ist für die Einhaltung der Windows-Lizenzbedingungen verantwortlich. Delino stellt weder eine ISO-Datei noch einen Product Key bereit.
 
@@ -109,46 +109,46 @@ Der Agent erstellt das Image aus einer Windows-Installations-ISO für x64. Sie s
 
 Am Ende gibt der Befehl `Built the Windows base image` aus. Der laufende Agent meldet das neue Image an OwnSand. Sie müssen ihn nicht neu starten.
 
-| Option           | Standardwert                                                      | Bedeutung                                                    |
-| ---------------- | ----------------------------------------------------------------- | ------------------------------------------------------------ |
-| `--os`           | `windows` auf einem Windows-Gerät                                 | Gastbetriebssystem                                           |
-| `--iso`          | Kein Standardwert, erforderlich                                   | Installations-ISO                                            |
-| `--edition`      | `1`                                                               | Index oder Name der Windows-Edition in der ISO-Datei         |
-| `--guest-binary` | `ownsand-guest.exe` im Ordner des Agenten, danach Suche in `PATH` | Hilfsprogramm für das Gastsystem unter Windows x64           |
-| `--disk-gib`     | `32`, mindestens `16`                                             | Größe des Image-Datenträgers                                 |
-| `--cpus`         | `2`                                                               | vCPUs der virtuellen Maschine zur Image-Erstellung           |
-| `--memory-mib`   | `4096`                                                            | Arbeitsspeicher der virtuellen Maschine zur Image-Erstellung |
+| Option           | Standardwert                                              | Bedeutung                                                    |
+| ---------------- | --------------------------------------------------------- | ------------------------------------------------------------ |
+| `--os`           | `windows` auf einem Windows-Gerät                         | Gastbetriebssystem                                           |
+| `--iso`          | Kein Standardwert, erforderlich                           | Installations-ISO                                            |
+| `--edition`      | `1`                                                       | Index oder Name der Windows-Edition in der ISO-Datei         |
+| `--guest-binary` | `ownsand-guest.exe` im Ordner des Agenten, dann in `PATH` | Hilfsprogramm für das Gastsystem mit x64-Windows             |
+| `--disk-gib`     | `32`, mindestens `16`                                     | Größe des Datenträgers für das Image                         |
+| `--cpus`         | `2`                                                       | vCPUs der virtuellen Maschine zur Image-Erstellung           |
+| `--memory-mib`   | `4096`                                                    | Arbeitsspeicher der virtuellen Maschine zur Image-Erstellung |
 
-Eine ISO-Datei kann mehrere Editionen enthalten, beispielsweise eine Edition mit Desktop und eine ohne. Um die Indizes aufzulisten, binden Sie die ISO-Datei ein und führen Sie den folgenden Befehl mit dem entsprechenden Laufwerksbuchstaben aus:
+Eine ISO-Datei kann mehrere Editionen enthalten, beispielsweise eine mit und eine ohne Desktop. Um die Indizes aufzulisten, binden Sie die ISO-Datei ein und führen Sie den folgenden Befehl mit dem entsprechenden Laufwerkbuchstaben aus:
 
 ```powershell
 Get-WindowsImage -ImagePath D:\sources\install.wim
 ```
 
-Eine Windows-Sandbox führt Befehle als `LocalSystem` aus. Eine Sandbox aus dem Image einer Windows-Clientedition benötigt mindestens 2 vCPUs und 4096 MiB Arbeitsspeicher.
+Eine Windows-Sandbox führt Befehle als `LocalSystem` aus. Eine Sandbox auf Basis eines Images einer Windows-Clientedition benötigt mindestens 2 vCPUs und 4096 MiB Arbeitsspeicher.
 
-**Warnung:** Windows-Sandboxes haben in dieser Version keinen Netzwerkzugriff. Wählen Sie in der Konsole immer **Kein Netzwerk** aus oder verwenden Sie in der CLI `--network none`. OwnSand lehnt Windows-Sandboxes mit ausgehendem Netzwerkzugriff ab.
+**Warnung:** Windows-Sandboxen haben in dieser Version keinen Netzwerkzugriff. Wählen Sie in der Konsole immer **Kein Netzwerk** aus oder verwenden Sie in der CLI `--network none`. OwnSand lehnt Windows-Sandboxen mit ausgehendem Netzwerkzugriff ab.
 
 ## Dienst {#service}
 
-| Aufgabe                | Befehl                                                       |
-| ---------------------- | ------------------------------------------------------------ |
-| Starten                | `sc.exe start ownsand-agent`                                 |
-| Beenden                | `sc.exe stop ownsand-agent`                                  |
-| Protokoll lesen        | `Get-Content -Wait $env:ProgramData\ownsand-agent\agent.log` |
-| Agentenstatus abfragen | `.\ownsand-agent.exe status`                                 |
+| Aufgabe               | Befehl                                                       |
+| --------------------- | ------------------------------------------------------------ |
+| Starten               | `sc.exe start ownsand-agent`                                 |
+| Beenden               | `sc.exe stop ownsand-agent`                                  |
+| Protokoll lesen       | `Get-Content -Wait $env:ProgramData\ownsand-agent\agent.log` |
+| Agentenstatus abrufen | `.\ownsand-agent.exe status`                                 |
 
-Der Dienst startet mit Windows und wird 5 Sekunden nach einem Ausfall neu gestartet. Wenn er sein Protokoll nicht öffnen kann, schreibt er einen Fehler mit der Quelle `ownsand-agent` in das Windows-Anwendungsereignisprotokoll.
+Der Dienst startet mit Windows und wird 5 Sekunden nach einem Fehler neu gestartet. Wenn er sein Protokoll nicht öffnen kann, schreibt er einen Fehler mit der Quelle `ownsand-agent` in das Windows-Anwendungsereignisprotokoll.
 
-**Warnung:** Wenn Sie den Dienst beenden oder neu starten, werden alle Sandboxes auf dem Gerät beendet. [Leeren Sie das Gerät](/de/guide/ownsand/manage-devices#drain) vor geplanten Wartungsarbeiten.
+**Warnung:** Wenn Sie den Dienst beenden oder neu starten, werden standardmäßig alle Sandboxen auf dem Gerät beendet, einschließlich [pausierter Sandboxen](/de/guide/ownsand/sandboxes#pause). Lassen Sie vor geplanten Arbeiten [das Gerät leerlaufen](/de/guide/ownsand/manage-devices#drain).
 
-## Einschränkungen
+## Limits
 
-- Der Datenträger einer Linux-Sandbox ist höchstens 2040 GiB groß.
-- Hyper-V benötigt eine Arbeitsspeichergröße mit einer geraden Anzahl von MiB. Wenn Sie eine ungerade Arbeitsspeichergröße anfordern, rechnet OwnSand 1 MiB mehr auf das Gerätelimit an.
-- Snapshots von Sandboxes auf Windows-Geräten enthalten nur den Datenträger, nicht den Arbeitsspeicher.
+- Der Datenträger einer Linux-Sandbox darf höchstens 2040 GiB groß sein.
+- Hyper-V benötigt eine gerade Anzahl von MiB für den Arbeitsspeicher. Wenn Sie eine ungerade Anzahl anfordern, rechnet OwnSand 1 MiB mehr auf das Gerätelimit an.
+- Snapshots von Sandboxen auf Windows-Geräten enthalten nur den Datenträger, nicht den Arbeitsspeicher.
 
 ## Nächste Schritte
 
-- [Geräte verwalten](/de/guide/ownsand/manage-devices): Limits, Updates und Entfernen.
+- [Geräte verwalten](/de/guide/ownsand/manage-devices): Limits, Updates und Entfernen von Geräten.
 - [Snapshots und Vorlagen](/de/guide/ownsand/snapshots-and-templates): einen vorbereiteten Datenträger aufbewahren.

@@ -7,8 +7,13 @@ Select the product for your task, prepare your account and hardware, and then co
 | Task                                        | Product                                                         |
 | ------------------------------------------- | --------------------------------------------------------------- |
 | Send model requests through one endpoint    | [Delino Gateway](/guide/gateway)                                |
+| Use a hosted gateway or manage a hybrid one | [Gateway Cloud](/guide/gateway/cloud)                           |
 | Create isolated sandboxes on your devices   | [OwnSand](/guide/ownsand)                                       |
 | Run CI jobs or dev sessions on devices      | [OwnSand](/guide/ownsand) first, then [SandRun](/guide/sandrun) |
+| Ask a coding agent to work in a sandbox     | [SandCrew](/guide/sandcrew)                                     |
+| Schedule work or wait for approval          | [SandFlow](/guide/sandflow)                                     |
+| Manage agents and devices from a desktop    | [DeliDev](/guide/delidev)                                       |
+| Save personal notes and track reminders     | [Lino](/guide/lino) for users with access                       |
 | Add a coding agent to a desktop application | [BYOA](/guide/byoa)                                             |
 
 ## Check the requirements
@@ -16,13 +21,18 @@ Select the product for your task, prepare your account and hardware, and then co
 | Product        | Delino account | Billing account | Other requirements                                                                                     |
 | -------------- | -------------- | --------------- | ------------------------------------------------------------------------------------------------------ |
 | Delino Gateway | No             | No              | A Linux host and a PostgreSQL database                                                                 |
+| Gateway Cloud  | Yes            | No              | Your own provider credentials for hosted inference, or a local gateway for hybrid mode                 |
 | OwnSand        | Yes            | Yes             | A Linux, macOS or Windows computer that supports hardware virtualization                               |
 | SandRun        | Yes            | Through OwnSand | An OwnSand organization with at least one device. GitHub Actions jobs also need a GitHub organization. |
+| SandCrew       | Yes            | Through OwnSand | An allowed SandRun dev session profile and a vendor credential                                         |
+| SandFlow       | Yes            | Through OwnSand | A Linux runner profile, SJE for scripts and SandCrew setup for agent work                              |
+| DeliDev        | Yes            | By product      | A desktop installer and access to the products you use                                                 |
+| Lino           | Yes            | By task         | A Lino build. Computer setup for model turns requires OwnSand billing.                                 |
 | BYOA           | No             | No              | An installed coding agent. Building an application also requires Rust, Node.js and Tauri 3.            |
 
 A billing account needs a subscription that costs $10 per month. [Accounts and billing](/guide/accounts-billing) describes the billing account, and [Prices and usage](/guide/accounts-billing/prices) lists the prices.
 
-If you selected Delino Gateway or BYOA, go to the [Delino Gateway guide](/guide/gateway) or the [BYOA guide](/guide/byoa) now. The next sections apply to OwnSand and SandRun.
+For self-hosted Gateway or BYOA, go directly to the product guide. For hosted products, check [Delino Console access](/guide/getting-started/console). Only follow the OwnSand billing steps if your organization needs devices.
 
 ## Sign in {#sign-in}
 
@@ -50,7 +60,7 @@ See [Accounts and billing](/guide/accounts-billing#set-up-billing) for the full 
 You can do most tasks in Delino Console. Download these tools when you need them.
 
 - **OwnSand device agent:** On each computer that runs sandboxes.
-- **Delino CLI:** For scripts, file transfers, dev sessions and the SandRun MCP server.
+- **[Delino CLI](/guide/getting-started/cli):** For scripts, file transfers, dev sessions and the SandRun MCP server.
 - **Delino Gateway:** On the server that runs the gateway.
 
 [Downloads](/guide/getting-started/downloads) lists the files and explains how to check, install, update and remove them.
@@ -61,6 +71,11 @@ You can do most tasks in Delino Console. Download these tools when you need them
 2. **SandRun:** [Create a runner profile](/guide/sandrun).
 3. **Delino Gateway:** [Start the gateway and send a test request](/guide/gateway).
 4. **BYOA:** [Build a small application that runs an agent](/guide/byoa/quickstart).
+5. **SandCrew:** [Allow a profile and connect a coding agent](/guide/sandcrew/setup).
+6. **SandFlow:** [Run a workflow](/guide/sandflow).
+7. **DeliDev:** [Install the desktop app](/guide/delidev/installation).
+8. **Lino:** [Save your first note](/guide/lino).
+9. **Gateway Cloud:** [Set up hosted inference or hybrid mode](/guide/gateway/cloud).
 
 ## Get help {#get-help}
 

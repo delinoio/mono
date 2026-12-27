@@ -1,17 +1,17 @@
 # Sandboxes
 
-Eine Sandbox ist eine virtuelle Maschine auf einem Ihrer Geräte. Alle mit [Zugriff auf OwnSand](/de/guide/ownsand/organizations#roles) und alle API-Schlüssel der Organisation können Sandboxes erstellen und die Sandboxes der Organisation verwenden und löschen. Die Sandboxes, die [SandRun](/de/guide/sandrun) erstellt, sehen sie nicht, aber diese belegen Kapazität auf denselben Geräten.
+Eine Sandbox ist eine virtuelle Maschine auf einem Ihrer Geräte. Alle Personen mit [Zugriff auf OwnSand](/de/guide/ownsand/organizations#roles) können Sandboxes erstellen und die Sandboxes der Organisation nutzen und löschen. Das ist auch mit jedem API-Schlüssel der Organisation möglich. Die von [SandRun](/de/guide/sandrun) erstellten Sandboxes sind für diese Personen und API-Schlüssel nicht sichtbar, belegen aber Kapazität auf denselben Geräten.
 
 ## Sandbox erstellen {#create}
 
-Sie benötigen ein Gerät, das online ist, für das Limits festgelegt sind und auf dem das gewünschte Basis-Image, der gewünschte Snapshot oder die gewünschte Vorlage verfügbar ist.
+Sie benötigen ein Gerät, das online ist, dessen Limits festgelegt sind und auf dem das gewünschte Basisimage, der gewünschte Snapshot oder die gewünschte Vorlage verfügbar ist.
 
 ### In der Konsole
 
 1. Öffnen Sie **Sandboxes** und wählen Sie **Sandbox erstellen**.
-2. Wählen Sie die **Quelle**: ein Basis-Image, eine Vorlage oder einen Snapshot.
-3. Passen Sie die Ressourcen, die Zeitlimits, das Netzwerk und das Gerät nach Bedarf an. Das Formular ist mit 2 vCPUs, 4096 MiB Arbeitsspeicher, 20 GiB Festplattenspeicher, einer Leerlauf-TTL von 60 Minuten, einer maximalen TTL von 24 Stunden und ausgehendem Netzwerkzugriff vorbelegt.
-4. Wählen Sie **Erstellen**. Die neue Sandbox zeigt zunächst den Status **Wird erstellt** und dann **Wird ausgeführt** an.
+2. Wählen Sie die **Quelle**: ein Basisimage, eine Vorlage oder einen Snapshot.
+3. Passen Sie Ressourcen, Zeitlimits, Netzwerk und Gerät nach Bedarf an. Im Formular sind 2 vCPUs, 4096 MiB Arbeitsspeicher, 20 GiB Festplattenspeicher, eine Inaktivitäts-TTL von 60 Minuten, eine maximale TTL von 24 Stunden und ausgehender Netzwerkzugriff voreingestellt.
+4. Wählen Sie **Erstellen**. Die neue Sandbox zeigt zunächst den Status **Wird erstellt** und dann **Läuft** an.
 
 ### Mit der CLI
 
@@ -23,7 +23,7 @@ delino ownsand sandbox create \
   --label project=website --label owner=ci
 ```
 
-Der Befehl wartet, bis die Sandbox ausgeführt wird. Wenn der Start der Sandbox fehlschlägt, endet der Befehl mit dem Status 1. Wenn Sie nicht warten möchten, verwenden Sie `--wait=false`.
+Der Befehl wartet, bis die Sandbox läuft. Wenn die Sandbox fehlschlägt, endet der Befehl mit Status 1. Damit der Befehl ohne Wartezeit zurückkehrt, verwenden Sie `--wait=false`.
 
 Verwenden Sie in einem Skript die JSON-Ausgabe:
 
@@ -39,19 +39,19 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 | Quelle              | `--image`, `--template` oder `--snapshot` | ja           | Genau eine. Für `--image` sind `linux`, `macos` oder `windows` zulässig                                              |
 | vCPUs               | `--vcpu`                                  | ja           | Mindestens 1 und höchstens das vCPU-Limit des Geräts                                                                 |
 | Arbeitsspeicher     | `--memory`                                | ja           | In MiB                                                                                                               |
-| Festplattenspeicher | `--disk`                                  | ja           | In GiB. Mindestens die Größe des Basis-Images oder der Festplatte des Snapshots                                      |
-| Leerlauf-TTL        | `--idle-ttl`                              | ja           | Nicht länger als die maximale TTL. Ohne maximale TTL höchstens 7 Tage                                                |
+| Festplattenspeicher | `--disk`                                  | ja           | In GiB. Mindestens so groß wie das Basisimage oder die Festplatte des Snapshots                                      |
+| Inaktivitäts-TTL    | `--idle-ttl`                              | ja           | Nicht länger als die maximale TTL. Ohne maximale TTL höchstens 7 Tage                                                |
 | Maximale TTL        | `--max-ttl`                               | nein         | Höchstens 7 Tage (`7d` oder `168h`). Ohne diese Option hat die Sandbox [keine maximale Lebensdauer](#no-maximum-ttl) |
 | Netzwerk            | `--network`                               | nein         | `outbound` (Standard) oder `none`. Windows-Sandboxes erfordern `none`                                                |
 | Gerät               | `--device`                                | nein         | ID des zu verwendenden Geräts                                                                                        |
-| Gerätefilter        | `--os`, `--arch`                          | nein         | `linux`, `macos` oder `windows` sowie `amd64` oder `arm64`                                                           |
-| Labels              | `--label <key>=<value>`                   | nein         | Höchstens 32. Ein Schlüssel ist 1 bis 63 Byte lang, ein Wert höchstens 255 Byte                                      |
+| Gerätefilter        | `--os`, `--arch`                          | nein         | `linux`, `macos` oder `windows` und `amd64` oder `arm64`                                                             |
+| Labels              | `--label <key>=<value>`                   | nein         | Höchstens 32. Ein Schlüssel hat 1 bis 63 Byte, ein Wert höchstens 255 Byte                                           |
 
 Die CLI akzeptiert Zeitangaben wie `90s`, `30m`, `8h` und `7d`.
 
-**Warnung:** Speichern Sie keine Secrets in Labels. Alle Mitglieder und API-Schlüssel können sie lesen.
+**Warnung:** Geben Sie in Labels keine Secrets an. Alle Mitglieder können die Labels lesen, ebenso ist dies mit allen API-Schlüsseln möglich.
 
-Nach dem Erstellen einer Sandbox können Sie ihre Ressourcen, Zeitlimits, Netzwerkeinstellungen und Labels nicht mehr ändern. In der CLI können Sie nicht nach Labels filtern. In der Konsole durchsucht die Suche auf der Seite **Sandboxes** auch die Labels.
+Nach dem Erstellen einer Sandbox können Sie deren Ressourcen, Zeitlimits, Netzwerk und Labels nicht mehr ändern. Die CLI kann nicht nach Labels filtern. In der Konsole berücksichtigt die Suche auf der Seite **Sandboxes** auch Labels.
 
 ## So wählt OwnSand ein Gerät aus {#placement}
 
@@ -60,66 +60,66 @@ Ohne `--device` berücksichtigt OwnSand jedes Gerät, das:
 - online ist und den Filtern entspricht,
 - das Betriebssystem der Sandbox ausführen kann und über die Quelle verfügt,
 - ausgehenden Netzwerkzugriff unterstützt, falls die Sandbox ihn benötigt,
-- innerhalb seiner Limits genügend vCPUs, Arbeitsspeicher und Festplattenspeicher frei hat und auf dessen Computer genügend Festplattenplatz und Arbeitsspeicher verfügbar sind.
+- innerhalb seiner Limits über genügend freie vCPUs, Arbeitsspeicher und Festplattenspeicher verfügt und auf dessen Computer zudem genügend freier Festplattenspeicher und verfügbarer Arbeitsspeicher vorhanden sind.
 
-Von diesen Geräten wählt OwnSand das am wenigsten ausgelastete aus. Für jedes Gerät nimmt es den höchsten dieser Werte: den genutzten Anteil jedes Limits sowie die CPU- und Arbeitsspeicherauslastung des Computers. Es wählt das Gerät, bei dem dieser Wert am niedrigsten ist. Bei einem Snapshot mit Speicherzustand hat das Gerät Vorrang, das den Arbeitsspeicher wiederherstellen kann. Mit `--device` prüft OwnSand dieselben Regeln nur für dieses Gerät.
+Aus diesen Geräten wählt OwnSand das am wenigsten ausgelastete aus. Für jedes Gerät ermittelt OwnSand den höchsten der folgenden Werte: die prozentuale Auslastung jedes einzelnen Limits sowie die CPU- und Arbeitsspeicherauslastung des Computers. OwnSand wählt das Gerät aus, bei dem dieser Wert am niedrigsten ist. Bei einem Snapshot mit gespeichertem Arbeitsspeicherzustand hat das Gerät Vorrang, das den Arbeitsspeicher wiederherstellen kann. Mit `--device` wendet OwnSand dieselben Regeln nur auf das angegebene Gerät an.
 
-Wenn derzeit kein Gerät passt, später aber eines passen könnte, lautet der Fehlercode `unavailable`. Wenn nie ein Gerät passen kann, lautet der Code `failed_precondition`. Die Meldung nennt den Grund, und unter [Fehlerbehebung](/de/guide/ownsand/troubleshooting#placement-errors) finden Sie alle Gründe. OwnSand stellt Anfragen nicht in eine Warteschlange. Versuchen Sie es daher später erneut.
+Wenn derzeit kein Gerät geeignet ist, aber später eines geeignet sein könnte, lautet der Fehlercode `unavailable`. Wenn kein Gerät die Anforderungen jemals erfüllen kann, lautet der Code `failed_precondition`. Die Meldung nennt den Grund. Unter [Fehlerbehebung](/de/guide/ownsand/troubleshooting#placement-errors) finden Sie eine Liste aller Gründe. OwnSand stellt Anfragen nicht in eine Warteschlange. Versuchen Sie es daher später erneut.
 
-## Zustände {#states}
+## Status {#states}
 
-| Konsole              | CLI                         | Bedeutung                                                                                                                |
-| -------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| **Wird erstellt**    | `SANDBOX_STATE_CREATING`    | Das Gerät bereitet gerade die Festplatte vor und startet die virtuelle Maschine                                          |
-| **Wird ausgeführt**  | `SANDBOX_STATE_RUNNING`     | Die Sandbox nimmt Befehle und Dateioperationen an                                                                        |
-| **Pausiert**         | `SANDBOX_STATE_PAUSED`      | Die virtuelle Maschine ist angehalten, und ihr Arbeitsspeicher bleibt erhalten                                           |
-| **Wird gelöscht**    | `SANDBOX_STATE_DELETING`    | Das Gerät löscht die Sandbox                                                                                             |
-| **Gelöscht**         | `SANDBOX_STATE_DELETED`     | Die Sandbox wurde beendet. Ihre Festplatte wurde gelöscht                                                                |
-| **Fehlgeschlagen**   | `SANDBOX_STATE_FAILED`      | Die Sandbox konnte nicht gestartet werden oder ging auf dem Gerät verloren. Ihre Festplatte wurde gelöscht               |
-| **Nicht erreichbar** | `SANDBOX_STATE_UNREACHABLE` | Das Gerät ist offline. OwnSand zeigt auch den letzten bekannten Zustand an. Die Sandbox kann weiterhin ausgeführt werden |
+| Konsole              | CLI                         | Bedeutung                                                                                                        |
+| -------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| **Wird erstellt**    | `SANDBOX_STATE_CREATING`    | Das Gerät bereitet die Festplatte vor und startet die virtuelle Maschine                                         |
+| **Läuft**            | `SANDBOX_STATE_RUNNING`     | Die Sandbox nimmt Befehle und Dateioperationen an                                                                |
+| **Pausiert**         | `SANDBOX_STATE_PAUSED`      | Die virtuelle Maschine ist angehalten, der Inhalt des Arbeitsspeichers bleibt erhalten                           |
+| **Wird gelöscht**    | `SANDBOX_STATE_DELETING`    | Das Gerät löscht die Sandbox                                                                                     |
+| **Gelöscht**         | `SANDBOX_STATE_DELETED`     | Die Sandbox wurde beendet. Ihre Festplatte ist gelöscht                                                          |
+| **Fehlgeschlagen**   | `SANDBOX_STATE_FAILED`      | Die Sandbox konnte nicht gestartet werden oder ging auf dem Gerät verloren. Ihre Festplatte ist gelöscht         |
+| **Nicht erreichbar** | `SANDBOX_STATE_UNREACHABLE` | Das Gerät ist offline. OwnSand zeigt auch den letzten bekannten Status an. Die Sandbox läuft möglicherweise noch |
 
-Die Konsole und `delino ownsand sandbox list` blenden gelöschte und fehlgeschlagene Sandboxes aus. Um sie zu sehen, wählen Sie **Beendete Sandboxes anzeigen** oder verwenden Sie `--include-ended`. OwnSand bewahrt den Datensatz einer beendeten Sandbox 30 Tage lang auf.
+Die Konsole und `delino ownsand sandbox list` blenden gelöschte und fehlgeschlagene Sandboxes aus. Um sie anzuzeigen, wählen Sie **Beendete Sandboxes anzeigen** oder verwenden Sie `--include-ended`. OwnSand bewahrt den Datensatz einer beendeten Sandbox 30 Tage lang auf.
 
-Für eine gelöschte oder fehlgeschlagene Sandbox liegt einer der folgenden Gründe vor:
+Bei einer gelöschten oder fehlgeschlagenen Sandbox wird einer der folgenden Gründe angegeben:
 
-| Konsole                       | CLI                    | Ursache                                                                                      |
-| ----------------------------- | ---------------------- | -------------------------------------------------------------------------------------------- |
-| **Durch Aufrufer gelöscht**   | `deleted-by-caller`    | Eine Person oder ein Programm hat sie gelöscht                                               |
-| **Leerlauf-TTL abgelaufen**   | `idle-ttl-expired`     | Während der gesamten Leerlauf-TTL gab es keine Aktivität                                     |
-| **Maximale TTL abgelaufen**   | `max-ttl-expired`      | Sie hat ihr Höchstalter erreicht                                                             |
-| **Gerät entfernt**            | `device-removed`       | Das Gerät wurde aus der Organisation entfernt                                                |
-| **Organisation gelöscht**     | `organization-deleted` | Die Organisation wurde gelöscht                                                              |
-| **Erstellung fehlgeschlagen** | `create-failed`        | Das Gerät konnte sie nicht starten                                                           |
-| **Auf dem Gerät verloren**    | `lost-on-device`       | Der Agent oder der Computer wurde neu gestartet oder die virtuelle Maschine wurde angehalten |
+| Konsole                         | CLI                    | Ursache                                                                                      |
+| ------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------- |
+| **Vom Aufrufer gelöscht**       | `deleted-by-caller`    | Eine Person oder ein Programm hat die Sandbox gelöscht                                       |
+| **Inaktivitäts-TTL abgelaufen** | `idle-ttl-expired`     | Während der gesamten Inaktivitäts-TTL gab es keine Aktivität                                 |
+| **Maximale TTL abgelaufen**     | `max-ttl-expired`      | Die Sandbox hat ihr maximales Alter erreicht                                                 |
+| **Gerät entfernt**              | `device-removed`       | Das Gerät wurde aus der Organisation entfernt                                                |
+| **Organisation gelöscht**       | `organization-deleted` | Die Organisation wurde gelöscht                                                              |
+| **Erstellung fehlgeschlagen**   | `create-failed`        | Das Gerät konnte die Sandbox nicht starten                                                   |
+| **Auf dem Gerät verloren**      | `lost-on-device`       | Der Agent oder der Computer wurde neu gestartet oder die virtuelle Maschine wurde angehalten |
 
 `sandbox list` zeigt die Kurzbezeichnungen aus der Tabelle an. `sandbox get` und die JSON-Ausgabe zeigen die vollständigen Bezeichnungen an, z. B. `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
 
 ## Zeitlimits {#time-limits}
 
-Die **maximale TTL** beginnt mit dem Erstellen der Sandbox und läuft auch weiter, während die Sandbox pausiert ist.
+Die **maximale TTL** beginnt mit der Erstellung der Sandbox und läuft auch dann weiter, wenn die Sandbox pausiert ist.
 
-Die **Leerlauf-TTL** beginnt in jedem dieser Fälle von vorn:
+Die **Inaktivitäts-TTL** beginnt jedes Mal von Neuem, wenn:
 
-- Ein Befehl startet oder endet.
-- Eine Datei wird gelesen oder geschrieben.
-- Die Sandbox wird fortgesetzt.
+- ein Befehl startet oder endet,
+- eine Datei gelesen oder geschrieben wird,
+- die Sandbox fortgesetzt wird.
 
-Während ein Befehl ausgeführt wird, gilt die Sandbox nicht als inaktiv, auch wenn der Befehl nichts ausgibt. Ein Prozess, den Sie im Hintergrund weiterlaufen lassen, zählt nach dem Ende seines Befehls nicht mehr als Aktivität. Während die Sandbox pausiert ist, läuft die Leerlauf-TTL nicht weiter.
+Solange ein Befehl läuft, gilt die Sandbox nicht als inaktiv, selbst wenn der Befehl nichts ausgibt. Ein im Hintergrund weiterlaufender Prozess zählt nicht mehr als Aktivität, sobald der zugehörige Befehl beendet ist. Die Inaktivitäts-TTL läuft nicht, solange die Sandbox pausiert ist.
 
 ### Sandboxes ohne maximale TTL {#no-maximum-ttl}
 
-Um eine Sandbox ohne maximale Lebensdauer zu erstellen, lassen Sie `--max-ttl` in der CLI weg oder wählen Sie in der Konsole **Keine maximale TTL**. Die Sandbox endet, wenn Sie sie löschen, ihre Leerlauf-TTL abläuft, ihr Gerät oder ihre Organisation entfernt wird oder sie ausfällt. Die Konsole zeigt für ihre maximale TTL **Unbegrenzt** an.
+Um eine Sandbox ohne maximale Lebensdauer zu erstellen, lassen Sie in der CLI `--max-ttl` weg oder wählen Sie in der Konsole **Keine maximale TTL**. Die Sandbox endet, wenn Sie sie löschen, ihre Inaktivitäts-TTL abläuft, ihr Gerät oder ihre Organisation entfernt wird oder sie fehlschlägt. Die Konsole zeigt für die maximale TTL **Kein Limit** an.
 
-- Die Leerlauf-TTL ist erforderlich und beträgt höchstens 7 Tage.
-- Die CLI akzeptiert für `--max-ttl` weder einen leeren Wert noch null, damit eine fehlende Shell-Variable das Limit nicht aufhebt.
-- Der Geräteagent muss diese Sandboxes unterstützen. OwnSand wählt kein Gerät mit einem älteren Agenten aus. Wenn kein Gerät sie unterstützt, schlägt der Befehl mit der Meldung `the device agent does not support sandboxes without max_ttl; update the agent` fehl.
-- Eine solche Sandbox kann eine [Aktualisierung des Agenten](/de/guide/ownsand/manage-devices#updates) verzögern, weil der Agent ein Update nur installiert, wenn keine Sandbox vorhanden ist.
+- Eine Inaktivitäts-TTL ist erforderlich und darf höchstens 7 Tage betragen.
+- Die CLI akzeptiert für `--max-ttl` weder einen leeren Wert noch den Wert null. So hebt eine fehlende Shell-Variable das Limit nicht auf.
+- Der Agent auf dem Gerät muss solche Sandboxes unterstützen. OwnSand wählt kein Gerät mit einem älteren Agenten aus. Wenn kein Gerät solche Sandboxes unterstützt, schlägt der Befehl mit der Meldung `the device agent does not support sandboxes without max_ttl; update the agent` fehl.
+- Eine solche Sandbox kann ein [Agentenupdate](/de/guide/ownsand/manage-devices#updates) verzögern, da der Agent ein Update nur installiert, wenn keine Sandbox vorhanden ist.
 
 Das Gerät setzt alle Zeitlimits auch dann durch, wenn es keine Verbindung zu OwnSand hat. Sie können die Zeitlimits nicht verlängern. Um Ihre Arbeit länger aufzubewahren, kopieren Sie die Dateien aus der Sandbox oder erstellen Sie einen [Snapshot](/de/guide/ownsand/snapshots-and-templates), bevor die Sandbox endet.
 
 ## Pausieren und fortsetzen {#pause}
 
-Beim Pausieren werden die Prozessoren der virtuellen Maschine angehalten. Der Inhalt des Arbeitsspeichers und alle Prozesse bleiben erhalten. Nach dem Fortsetzen laufen die Prozesse weiter.
+Beim Pausieren werden die Prozessoren der virtuellen Maschine angehalten. Der Inhalt des Arbeitsspeichers und alle Prozesse bleiben erhalten. Die Prozesse laufen weiter, wenn Sie die Sandbox fortsetzen.
 
 ```sh
 delino ownsand sandbox pause <sandbox-id>
@@ -128,10 +128,19 @@ delino ownsand sandbox resume <sandbox-id>
 
 Öffnen Sie in der Konsole die Sandbox und wählen Sie **Pausieren** oder **Fortsetzen**.
 
-- Die vCPUs, der Arbeitsspeicher und der Festplattenspeicher einer pausierten Sandbox zählen weiterhin zu den Limits des Geräts. Durch das Pausieren wird keine Kapazität frei.
+- Standardmäßig behält eine pausierte Sandbox ihre vCPUs, ihren Arbeitsspeicher und ihren Festplattenspeicher. Bei einem Neustart des Agenten oder des Geräts geht sie verloren.
 - Befehle und Dateioperationen schlagen fehl, solange die Sandbox pausiert ist.
-- Eine pausierte Sandbox übersteht keinen Neustart des Agenten oder des Geräts.
-- Beim Pausieren oder Fortsetzen wird bis zu 60 Sekunden auf das Gerät gewartet. Prüfen Sie nach einem `unavailable`-Fehler den Zustand der Sandbox, bevor Sie es erneut versuchen, da das Gerät den Vorgang noch abschließen kann.
+- Beim Pausieren oder Fortsetzen wartet OwnSand bis zu 60 Sekunden auf das Gerät. Prüfen Sie nach einem `unavailable`-Fehler den Status der Sandbox, bevor Sie es erneut versuchen, da das Gerät den Vorgang möglicherweise noch abschließt.
+
+### Arbeitsspeicher auf der Festplatte speichern (experimentell)
+
+Diese Option hat bisher bei keiner nativen Laufzeitumgebung die vollständige Überprüfung bestanden. Um sie auszuprobieren, setzen Sie [`OWNSAND_AGENT_MEMORY_STATE_PAUSE=true`](/de/guide/ownsand/agent#environment-variables) und prüfen Sie, ob das Gerät den Test `memory-state-pause` für die Laufzeitumgebung besteht. Die Einstellung allein garantiert nicht, dass der Zustand gespeichert wird.
+
+Wenn der Agent den Zustand speichert und die VM anhält, gibt die Sandbox ihre vCPUs und ihren Arbeitsspeicher frei. Sie reserviert zusätzlichen Festplattenspeicher in Höhe der auf volle GiB aufgerundeten Arbeitsspeichergröße. Wenn nicht genügend Festplattenspeicher verfügbar ist, schlägt das Pausieren mit `resource_exhausted` fehl und die Sandbox läuft weiter.
+
+Ein vollständig gespeicherter Zustand bleibt bei einem Neustart des Agenten, einem Agentenupdate oder einem Neustart des Geräts erhalten. Er ist kein Backup. Die maximale TTL gilt weiterhin. Nach einem Neustart können die Prozesse beim Fortsetzen der Sandbox weiterlaufen. Sie können jedoch keine Verbindung mehr zu den alten Befehlen herstellen, und diese verhindern nicht mehr, dass die Inaktivitäts-TTL abläuft.
+
+Zum Fortsetzen benötigen Sie das ursprüngliche Gerät und genügend freie vCPUs und Arbeitsspeicher. Wenn das Gerät offline oder ausgelastet ist oder gerade ein Update installiert, warten Sie und versuchen Sie es erneut. Wenn die VM den gespeicherten Zustand nicht wiederherstellen kann, endet die Sandbox mit `RESTORE_FAILED`, statt mit leerem Arbeitsspeicher zu starten.
 
 ## Sandbox löschen {#delete}
 
@@ -139,9 +148,9 @@ delino ownsand sandbox resume <sandbox-id>
 delino ownsand sandbox delete <sandbox-id>
 ```
 
-Öffnen Sie in der Konsole die Sandbox, wählen Sie **Löschen** und dann **Sandbox löschen**. Die Festplatte wird auf dem Gerät gelöscht. Snapshots der Sandbox bleiben erhalten.
+Öffnen Sie in der Konsole die Sandbox, wählen Sie **Löschen** und dann **Sandbox löschen**. Das Gerät löscht die Festplatte. Snapshots der Sandbox bleiben erhalten.
 
-Wenn das Gerät offline ist, speichert OwnSand die Anfrage und löscht die Sandbox, sobald das Gerät wieder eine Verbindung herstellt. Löschen Sie nicht mehr benötigte Sandboxes, da eine inaktive Sandbox bis zum Ablauf ihrer Leerlauf-TTL Kapazität belegt.
+Wenn das Gerät offline ist, speichert OwnSand die Anfrage und löscht die Sandbox, sobald das Gerät wieder verbunden ist. Löschen Sie Sandboxes, die Sie nicht benötigen, da auch eine inaktive Sandbox bis zum Ablauf ihrer Inaktivitäts-TTL Kapazität belegt.
 
 ## Nächste Schritte
 

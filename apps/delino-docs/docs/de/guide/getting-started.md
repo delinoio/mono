@@ -1,76 +1,91 @@
 # Erste Schritte
 
-Wählen Sie das passende Produkt für Ihre Aufgabe aus, bereiten Sie Ihr Konto und Ihre Hardware vor und fahren Sie dann mit der Anleitung zu diesem Produkt fort.
+Wählen Sie das passende Produkt für Ihre Aufgabe aus, bereiten Sie Ihr Konto und Ihre Hardware vor und fahren Sie dann mit der Anleitung für das jeweilige Produkt fort.
 
 ## Produkt auswählen
 
-| Aufgabe                                                   | Produkt                                                                |
-| --------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Modellanfragen über einen einzigen Endpunkt senden        | [Delino Gateway](/de/guide/gateway)                                    |
-| Isolierte Sandboxes auf Ihren Geräten erstellen           | [OwnSand](/de/guide/ownsand)                                           |
-| CI-Jobs oder Entwicklungssitzungen auf Geräten ausführen  | Zuerst [OwnSand](/de/guide/ownsand), dann [SandRun](/de/guide/sandrun) |
-| Einen Coding-Agenten in eine Desktopanwendung integrieren | [BYOA](/de/guide/byoa)                                                 |
+| Aufgabe                                                                 | Produkt                                                                |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Modellanfragen über einen einzigen Endpunkt senden                      | [Delino Gateway](/de/guide/gateway)                                    |
+| Ein gehostetes Gateway verwenden oder ein hybrides Gateway verwalten    | [Gateway Cloud](/de/guide/gateway/cloud)                               |
+| Isolierte Sandboxen auf Ihren Geräten erstellen                         | [OwnSand](/de/guide/ownsand)                                           |
+| CI-Jobs oder Entwicklungssitzungen auf Geräten ausführen                | Zuerst [OwnSand](/de/guide/ownsand), dann [SandRun](/de/guide/sandrun) |
+| Einen Programmieragenten mit einer Aufgabe in einer Sandbox beauftragen | [SandCrew](/de/guide/sandcrew)                                         |
+| Aufgaben planen oder auf eine Genehmigung warten                        | [SandFlow](/de/guide/sandflow)                                         |
+| Agenten und Geräte vom Desktop aus verwalten                            | [DeliDev](/de/guide/delidev)                                           |
+| Persönliche Notizen speichern und Erinnerungen im Blick behalten        | [Lino](/de/guide/lino) für Benutzer mit Zugriff                        |
+| Einen Programmieragenten in eine Desktopanwendung integrieren           | [BYOA](/de/guide/byoa)                                                 |
 
 ## Voraussetzungen prüfen
 
 | Produkt        | Delino-Konto | Abrechnungskonto | Weitere Voraussetzungen                                                                                                           |
 | -------------- | ------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | Delino Gateway | Nein         | Nein             | Ein Linux-Host und eine PostgreSQL-Datenbank                                                                                      |
+| Gateway Cloud  | Ja           | Nein             | Ihre eigenen Anbieterzugangsdaten für gehostete Inferenz oder ein lokales Gateway für den Hybridmodus                             |
 | OwnSand        | Ja           | Ja               | Ein Linux-, macOS- oder Windows-Computer mit Unterstützung für Hardwarevirtualisierung                                            |
 | SandRun        | Ja           | Über OwnSand     | Eine OwnSand-Organisation mit mindestens einem Gerät. Für GitHub-Actions-Jobs ist außerdem eine GitHub-Organisation erforderlich. |
-| BYOA           | Nein         | Nein             | Ein installierter Coding-Agent. Um eine Anwendung zu entwickeln, außerdem Rust, Node.js und Tauri 3                               |
+| SandCrew       | Ja           | Über OwnSand     | Ein freigegebenes SandRun-Profil für Entwicklungssitzungen und Zugangsdaten eines Anbieters                                       |
+| SandFlow       | Ja           | Über OwnSand     | Ein Linux-Runner-Profil, SJE für Skripte und eine SandCrew-Einrichtung für Aufgaben mit Agenten                                   |
+| DeliDev        | Ja           | Je nach Produkt  | Ein Installationsprogramm für die Desktop-App und Zugriff auf die Produkte, die Sie verwenden                                     |
+| Lino           | Ja           | Je nach Aufgabe  | Ein Lino-Build. Für die Einrichtung eines Computers für Modellinteraktionen ist die Abrechnung über OwnSand erforderlich.         |
+| BYOA           | Nein         | Nein             | Ein installierter Programmieragent. Zum Erstellen einer Anwendung sind außerdem Rust, Node.js und Tauri 3 erforderlich.           |
 
-Für ein Abrechnungskonto ist ein Abonnement für 10 USD pro Monat erforderlich. Mehr zum Abrechnungskonto erfahren Sie unter [Konten und Abrechnung](/de/guide/accounts-billing), die Preise finden Sie unter [Preise und Nutzung](/de/guide/accounts-billing/prices).
+Für ein Abrechnungskonto ist ein Abonnement für 10 US-Dollar pro Monat erforderlich. Unter [Konten und Abrechnung](/de/guide/accounts-billing) finden Sie eine Beschreibung des Abrechnungskontos und unter [Preise und Nutzung](/de/guide/accounts-billing/prices) eine Preisübersicht.
 
-Wenn Sie Delino Gateway oder BYOA ausgewählt haben, fahren Sie jetzt mit der [Anleitung für Delino Gateway](/de/guide/gateway) oder der [Anleitung für BYOA](/de/guide/byoa) fort. Die folgenden Abschnitte gelten für OwnSand und SandRun.
+Wenn Sie Gateway selbst hosten oder BYOA verwenden, gehen Sie direkt zur jeweiligen Produktanleitung. Informationen zu gehosteten Produkten finden Sie unter [Zugriff auf Delino Console](/de/guide/getting-started/console). Führen Sie die Schritte zur Einrichtung der Abrechnung für OwnSand nur aus, wenn Ihre Organisation Geräte benötigt.
 
 ## Anmelden {#sign-in}
 
-Melden Sie sich bei [Delino Console](https://console.delino.io) an. Ihre persönliche Organisation wird automatisch erstellt.
+Melden Sie sich bei [Delino Console](https://console.delino.io) an. Delino erstellt automatisch Ihre persönliche Organisation.
 
 Nach der Anmeldung zeigt die Konsole Ihre Organisationen an. Informationen zu den Anmeldemethoden finden Sie unter [Delino-Konto](/de/guide/accounts-billing/account).
 
-## Organisation erstellen oder einer Organisation beitreten {#organization}
+## Eine Organisation erstellen oder ihr beitreten {#organization}
 
-Alle Produkte einer Organisation nutzen dieselbe Mitgliederliste. OwnSand verwaltet Geräte und Sandboxes. SandRun verwaltet Runner-Profile und Integrationen. Produktlinks öffnen Ihre persönliche Organisation. Wählen Sie für die Teamarbeit zuerst die Teamorganisation in Delino Console und öffnen Sie dort das Produkt.
+Eine Organisation hat eine gemeinsame Mitgliederliste für alle Produkte. OwnSand verwaltet Geräte und Sandboxen. SandRun verwaltet Runner-Profile und Integrationen. Produktlinks öffnen Ihre persönliche Organisation. Wenn Sie mit einem Team arbeiten möchten, wählen Sie zuerst dessen Organisation in Delino Console aus und öffnen Sie dann dort das Produkt.
 
-- Wählen Sie für ein Team **Organisation erstellen** und geben Sie einen Namen und eine URL ein. Sie werden Inhaber.
-- Unter **Einstellungen** → **Mitglieder** gibt der Inhaber oder ein Administrator des Teams die E-Mail-Adresse des Mitglieds ein und teilt den Einladungslink. Der Empfänger muss sich mit dieser bestätigten primären E-Mail-Adresse anmelden und die Einladung innerhalb von 7 Tagen annehmen.
-- Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
+- Wählen Sie für ein Team **Organisation erstellen** aus und geben Sie einen Namen und eine URL ein. Sie werden Inhaber der Organisation.
+- Unter **Einstellungen** → **Mitglieder** gibt der Inhaber oder ein Administrator der Teamorganisation die E-Mail-Adresse des Mitglieds ein und teilt den Einladungslink. Der Empfänger muss sich mit dieser bestätigten primären E-Mail-Adresse anmelden und die Einladung innerhalb von 7 Tagen annehmen.
+- Der Inhaber hat Administratorzugriff auf alle Produkte. Allen anderen Mitgliedern, einschließlich der Organisationsadministratoren, gewährt der Inhaber unter **Einstellungen** → **Berechtigungen** für jedes Produkt einzeln Zugriff.
 
-Eine OwnSand-Organisation benötigt von Anfang an ein Abrechnungskonto. Ohne Abrechnungskonto lässt OwnSand keine neuen Geräte, Sandboxes oder Snapshots zu. So bereiten Sie es vor:
+Eine OwnSand-Organisation benötigt von Anfang an ein Abrechnungskonto. Ohne dieses Konto lehnt OwnSand neue Geräte, Sandboxen und Snapshots ab. So richten Sie die Abrechnung ein:
 
 1. Erstellen Sie in [Delino Accounts](https://accounts.delino.io) ein Abrechnungskonto und schließen Sie das Abonnement ab.
-2. Öffnen Sie in der OwnSand-Konsole **Einstellungen**, dann **Abrechnung & Nutzung** und wählen Sie **Abrechnungskonto verknüpfen**.
+2. Öffnen Sie in der OwnSand-Konsole **Einstellungen** und dann **Abrechnung und Nutzung**. Wählen Sie **Abrechnungskonto verknüpfen** aus.
 
 Die vollständige Anleitung finden Sie unter [Konten und Abrechnung](/de/guide/accounts-billing#set-up-billing).
 
 ## Befehlszeilentools installieren
 
-Die meisten Aufgaben können Sie in Delino Console erledigen. Laden Sie bei Bedarf diese Tools herunter.
+Die meisten Aufgaben können Sie in Delino Console erledigen. Laden Sie die folgenden Tools bei Bedarf herunter.
 
-- **OwnSand-Geräteagent:** Auf jedem Computer, auf dem Sandboxes ausgeführt werden.
-- **Delino CLI:** Für Skripte, Dateiübertragungen, Entwicklungssitzungen und den SandRun-MCP-Server.
+- **OwnSand-Geräteagent:** Auf jedem Computer, auf dem Sandboxen ausgeführt werden.
+- **[Delino CLI](/de/guide/getting-started/cli):** Für Skripte, Dateiübertragungen, Entwicklungssitzungen und den SandRun-MCP-Server.
 - **Delino Gateway:** Auf dem Server, auf dem das Gateway ausgeführt wird.
 
-Unter [Downloads](/de/guide/getting-started/downloads) finden Sie die Dateien und erfahren, wie Sie sie überprüfen, installieren, aktualisieren und entfernen.
+Unter [Downloads](/de/guide/getting-started/downloads) finden Sie eine Liste der Dateien und erfahren, wie Sie sie überprüfen, installieren, aktualisieren und entfernen.
 
 ## Mit einem Produkt fortfahren
 
 1. **OwnSand:** [Ein Gerät hinzufügen und eine Sandbox erstellen](/de/guide/ownsand).
-2. **SandRun:** [Runner-Profil erstellen](/de/guide/sandrun).
+2. **SandRun:** [Ein Runner-Profil erstellen](/de/guide/sandrun).
 3. **Delino Gateway:** [Das Gateway starten und eine Testanfrage senden](/de/guide/gateway).
 4. **BYOA:** [Eine kleine Anwendung erstellen, die einen Agenten ausführt](/de/guide/byoa/quickstart).
+5. **SandCrew:** [Ein Profil freigeben und einen Programmieragenten verbinden](/de/guide/sandcrew/setup).
+6. **SandFlow:** [Einen Workflow ausführen](/de/guide/sandflow).
+7. **DeliDev:** [Die Desktop-App installieren](/de/guide/delidev/installation).
+8. **Lino:** [Ihre erste Notiz speichern](/de/guide/lino).
+9. **Gateway Cloud:** [Gehostete Inferenz oder den Hybridmodus einrichten](/de/guide/gateway/cloud).
 
 ## Hilfe erhalten {#get-help}
 
 Um ein Problem zu melden, [erstellen Sie ein GitHub-Issue](https://github.com/delinoio/mono/issues/new). GitHub-Issues sind öffentlich. Geben Sie folgende Informationen an:
 
 - Das Produkt und seine Version oder den Namen der Konsole.
-- Das Betriebssystem und die Prozessorarchitektur, wenn Sie ein Befehlszeilentool oder einen Agenten verwenden.
+- Das Betriebssystem und die Prozessorarchitektur, falls Sie ein Befehlszeilentool oder einen Agenten verwenden.
 - Die ausgeführten Schritte, das erwartete Ergebnis und das tatsächliche Ergebnis.
 - Die vollständige Fehlermeldung.
 
-Geben Sie keine API-Schlüssel, Tokens, Einladungslinks, Rechnungen oder sonstigen vertraulichen Daten an.
+Geben Sie keine API-Schlüssel, Token, Einladungslinks, Rechnungen oder sonstigen privaten Daten an.
 
 Erstellen Sie bei einem Sicherheitsproblem kein öffentliches Issue. [Senden Sie stattdessen einen privaten Bericht auf GitHub](https://github.com/delinoio/mono/security/advisories/new).
