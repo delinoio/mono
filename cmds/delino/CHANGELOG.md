@@ -1,5 +1,11 @@
 # delino-cli
 
+## 0.1.5
+
+### Patch Changes
+
+- 8126665: Say that `OWNSAND_API_KEY` accepts any API key in the `delino ownsand` help, and tidy a file mode message.
+
 ## 0.1.4
 
 ### Patch Changes

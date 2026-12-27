@@ -1,5 +1,12 @@
 # @apps/delidev
 
+## 0.3.5
+
+### Patch Changes
+
+- ddba003: Reword the Korean description of the product analytics choice.
+- cfc13b5: Expand the DeliDev Rust shell transport to support Accounts, SandCrew, SandRun, OwnSand, SandFlow, and Gateway Connect RPCs, verified external browser handoffs, and persisted desktop BYOA project directories.
+
 ## 0.3.4
 
 ### Patch Changes

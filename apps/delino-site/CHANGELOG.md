@@ -1,5 +1,12 @@
 # @apps/delino-site
 
+## 0.2.8
+
+### Patch Changes
+
+- 991cfb6: Add SandCrew, SandFlow, DeliDev, and the Delino CLI to the product overview. Explain Lino mobile sharing and where each service stores data.
+- 28b4986: State that Delino stores the material saved in Lino, and fix awkward wording on the marketing site.
+
 ## 0.2.7
 
 ### Patch Changes

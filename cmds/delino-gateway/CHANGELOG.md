@@ -1,5 +1,14 @@
 # delino-gateway
 
+## 0.7.1
+
+### Patch Changes
+
+- c0ce100: The command help and the agent skill now say that Gateway Cloud needs `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` with your own sign-in.
+- c0ce100: Reword a few messages of the command, its local key page and its MCP server.
+- 1c03f5e: Use singular and plural forms for the counts in the Gateway console, so that one item no longer reads as "1 credentials" or "All 1 models healthy".
+- 1c03f5e: Correct Gateway console texts that did not match the forms (simulator, statement comparison, sync status, service account and Playground help) and make several English and Korean texts read more naturally.
+
 ## 0.7.0
 
 ### Minor Changes

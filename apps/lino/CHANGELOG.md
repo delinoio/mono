@@ -1,5 +1,12 @@
 # @apps/lino
 
+## 0.1.7
+
+### Patch Changes
+
+- ddba003: Correct the computer setup and attachment text, point a too-long message to "Save only", and reword the phone share instructions.
+- 160f087: Share links, text, photos and files from other iPhone apps to Lino. Open Lino to review the items and save them to Memories.
+
 ## 0.1.6
 
 ### Patch Changes

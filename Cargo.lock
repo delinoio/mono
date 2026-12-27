@@ -984,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "delidev"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "getrandom 0.4.3",
  "gtk4",
@@ -2769,7 +2769,7 @@ checksum = "4d9aae57673c1a235149777a74d152f3210ebd3e3b13346d2cdb6809e566bd3c"
 
 [[package]]
 name = "lino"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "base64 0.22.1",
  "cc",

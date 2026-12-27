@@ -1,5 +1,11 @@
 # @apps/accounts
 
+## 0.2.10
+
+### Patch Changes
+
+- ddba003: Say that passkeys and account deletion apply to all Delino services, simplify the profile photo limit text, and reword a few account and billing strings.
+
 ## 0.2.9
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # @apps/delino-docs
 
+## 0.5.7
+
+### Patch Changes
+
+- 81d6742: Correct outdated and inaccurate statements in the BYOA guides and improve some Korean wording.
+- a2ee2fa: Add guides for SandCrew, SandFlow, DeliDev and Lino. Explain how to choose an organization in Delino Console, use the Delino CLI and manage sandbox access and capacity.
+- 1bfb73b: Correct outdated statements in the Delino Gateway guides, such as the console policy form, the versions that `account`, `mcp` and Gateway Cloud need and the Cloud organization variable, and improve unclear wording.
+- 8126665: Update the OwnSand guides for personal API keys, product access roles and SandRun sandboxes, and fix unclear steps and wording.
+- 28b4986: Document account management in Delino Accounts, correct the billing email and Gateway Cloud guidance, and improve the Korean and account guide wording.
+- 7a22a12: Correct the SandRun guides for shared organizations: where to copy the organization ID, who can reach runner sandboxes, the Console pages that replace CLI commands, and Windows support.
+
 ## 0.5.6
 
 ### Patch Changes
