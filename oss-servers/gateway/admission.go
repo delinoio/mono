@@ -250,6 +250,8 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 			prior.Status, prior.Code, prior.Next, prior.DurationMS = op.prior.Status, op.prior.Code, c.Provider, now.Sub(prior.At).Milliseconds()
 			if outcome := providerOutcome(op.prior); outcome != "" {
 				s.Routing.ObserveResponse(prev, outcome, op.prior.Header, now.Sub(prior.At), now, cfg.Health)
+			} else {
+				s.Routing.EndTrial(prev)
 			}
 			s.Routing.UpdateQuota(prev, op.prior.Header, now)
 			if a.RunID != "" {

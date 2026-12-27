@@ -158,6 +158,10 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	outcome := providerOutcome(result)
 	if outcome != "" {
 		s.Routing.ObserveResponse(c, outcome, result.Header, latency, now, s.space(t.Workspace).Config.Health)
+	} else {
+		// No evidence about the model, such as a client cancellation or a client
+		// error, so a trial of an unhealthy model must not stay claimed.
+		s.Routing.EndTrial(c)
 	}
 	s.Routing.UpdateQuota(c, result.Header, now)
 	s.Monitor.Observe(monitor.Sample{Workspace: t.Workspace, Key: t.Key, Provider: c.Provider, Model: c.Model, Tokens: t.Tokens, MicroUSD: t.MicroUSD, Failed: failed, Mock: t.Mock, KeyFailure: outcome == routing.Unauthorized || outcome == routing.Throttled || outcome == routing.Exhausted || outcome == "", Latency: latency}, now)

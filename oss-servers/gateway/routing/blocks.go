@@ -87,10 +87,34 @@ func (s *State) ReplaceCredential(c Candidate, now time.Time) {
 // no such result, for example a disconnect, permits the next one after the
 // window.
 func (s *State) BeginTrial(c Candidate, now time.Time) {
+	s.beginProviderTrial(c, now)
 	key := c.keyID()
 	until, found := s.KeyBlockedUntil[key]
 	if found && s.KeyBlocks[key].Reason == BlockExhausted && !now.Before(until) {
 		s.KeyBlockedUntil[key] = now.Add(trialWindow)
+	}
+}
+
+// beginProviderTrial takes the only trial of an unhealthy provider model once
+// its wait has passed. Plan keeps every other request away until the trial
+// reports, ends or times out.
+func (s *State) beginProviderTrial(c Candidate, now time.Time) {
+	h, ok := s.Providers[c.providerID()]
+	if !ok || !h.Unhealthy || now.Before(h.waitUntil()) {
+		return
+	}
+	h.TrialAt = now
+	s.Providers[c.providerID()] = h
+}
+
+// EndTrial releases the trial of an unhealthy provider model when its attempt
+// ends without evidence about the model, for example after a client
+// cancellation or a client error. Without it the next trial waits for
+// trialWindow.
+func (s *State) EndTrial(c Candidate) {
+	if h, ok := s.Providers[c.providerID()]; ok && !h.TrialAt.IsZero() {
+		h.TrialAt = time.Time{}
+		s.Providers[c.providerID()] = h
 	}
 }
 
@@ -278,11 +302,15 @@ func (s *State) RetryAt(req Request, c Candidate, p Policy, now time.Time) time.
 		return time.Time{}
 	}
 	for _, reason := range s.reasons(req, c, p, now) {
-		if reason != reasonKeyBlocked && reason != reasonQuota {
+		if reason != reasonKeyBlocked && reason != reasonQuota && reason != reasonUnhealthy {
 			return time.Time{}
 		}
 	}
-	return s.RecoveryFor(req, c, req.Input+req.Output, now)
+	at := s.RecoveryFor(req, c, req.Input+req.Output, now)
+	if wait := s.Health(c).waitUntil(); wait.After(at) && now.Before(wait) {
+		at = wait
+	}
+	return at
 }
 
 // RetryAt reports the soonest recovery among the denied candidates.
