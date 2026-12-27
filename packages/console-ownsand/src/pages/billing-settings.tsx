@@ -38,6 +38,7 @@ import {
   Loading,
   RefreshFailedNotice,
   showsFullError,
+  TableRegion,
 } from "../components/ui.tsx";
 import { ACCOUNTS_HOST } from "../components/billing.tsx";
 import { ACCOUNTS_URL } from "../config.ts";
@@ -288,7 +289,7 @@ export function BillingSection() {
               {formatCredits(total, i18n)}
             </Detail>
           </dl>
-          <div className="table-wrap">
+          <TableRegion label={usageTableName(data.monthStart, i18n)}>
             <table
               className="table"
               aria-label={usageTableName(data.monthStart, i18n)}
@@ -316,7 +317,7 @@ export function BillingSection() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableRegion>
           <p className="muted">{t("billing.usageNote")}</p>
         </>
       );

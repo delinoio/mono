@@ -209,8 +209,9 @@ export function EnrollmentTokensPage() {
           </Button>
         </div>
       </section>
-      <div className="subnav-bar" style={{ marginTop: 20 }}>
+      <div className="subnav-bar">
         <SegmentedControl
+          className="subnav-control"
           aria-label={t("enrollmentTokens.filter")}
           value={filter}
           onValueChange={(next) => {

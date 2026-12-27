@@ -100,14 +100,34 @@ export function ApiKeysPage() {
   const { t } = useI18n();
   const base = useTransport();
   const [selection, setSelection] = useState(KeyScope.Organization);
+  const [creatingScope, setCreatingScope] = useState<KeyScope | null>(null);
   const admin = can(role, Permission.ManageApiKeys);
-  const scope = admin ? selection : KeyScope.Personal;
-  if (!mount) return <KeyList scope={KeyScope.Organization} />;
+  const scope = !mount
+    ? KeyScope.Organization
+    : admin
+      ? selection
+      : KeyScope.Personal;
+  const creating = creatingScope === scope;
+  const onCreatingChange = (open: boolean) =>
+    setCreatingScope(open ? scope : null);
+
   return (
     <>
-      {admin && (
+      <PageHeader
+        title={t(
+          scope === KeyScope.Personal ? "apiKeys.personal" : "apiKeys.title",
+        )}
+        description={t("apiKeys.description")}
+        action={
+          <Button onClick={() => setCreatingScope(scope)}>
+            {t("apiKeys.create")}
+          </Button>
+        }
+      />
+      {mount && admin ? (
         <div className="subnav-bar">
           <SegmentedControl
+            className="subnav-control"
             aria-label={t("apiKeys.title")}
             value={scope}
             onValueChange={(value) => {
@@ -127,19 +147,33 @@ export function ApiKeysPage() {
             </SegmentedControlItem>
           </SegmentedControl>
         </div>
+      ) : null}
+      {mount ? (
+        <TransportProvider
+          transport={
+            scope === KeyScope.Personal ? personalKeyTransport(base) : base
+          }
+        >
+          <KeyList
+            key={scope}
+            creating={creating}
+            onCreatingChange={onCreatingChange}
+          />
+        </TransportProvider>
+      ) : (
+        <KeyList creating={creating} onCreatingChange={onCreatingChange} />
       )}
-      <TransportProvider
-        transport={
-          scope === KeyScope.Personal ? personalKeyTransport(base) : base
-        }
-      >
-        <KeyList key={scope} scope={scope} />
-      </TransportProvider>
     </>
   );
 }
 
-function KeyList({ scope }: { scope: KeyScope }) {
+function KeyList({
+  creating,
+  onCreatingChange,
+}: {
+  creating: boolean;
+  onCreatingChange: (open: boolean) => void;
+}) {
   const { organizationId } = useOrg();
   const [filter, setFilter] = useState<KeyFilter>(KeyFilter.All);
   const i18n = useI18n();
@@ -199,7 +233,6 @@ function KeyList({ scope }: { scope: KeyScope }) {
   const revoke = useMutation(ApiKeyService.method.revokeApiKey, {
     onSuccess: refresh,
   });
-  const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState<NameError>();
   const [secret, setSecret] = useState<string>();
@@ -219,19 +252,9 @@ function KeyList({ scope }: { scope: KeyScope }) {
 
   return (
     <>
-      <PageHeader
-        title={t(
-          scope === KeyScope.Personal ? "apiKeys.personal" : "apiKeys.title",
-        )}
-        description={t("apiKeys.description")}
-        action={
-          <Button onClick={() => setCreating(true)}>
-            {t("apiKeys.create")}
-          </Button>
-        }
-      />
       <div className="subnav-bar">
         <SegmentedControl
+          className="subnav-control"
           aria-label={t("apiKeys.filter")}
           value={filter}
           onValueChange={(next) => {
@@ -329,7 +352,7 @@ function KeyList({ scope }: { scope: KeyScope }) {
       <FormDialog
         open={creating}
         onOpenChange={(open) => {
-          setCreating(open);
+          onCreatingChange(open);
           if (!open) {
             setName("");
             setNameError(undefined);
@@ -361,7 +384,7 @@ function KeyList({ scope }: { scope: KeyScope }) {
           // dismissed opening neither closes the form of a later opening nor
           // shows its key; the key stays listed and can be revoked.
           if (!opening.isCurrent()) return;
-          setCreating(false);
+          onCreatingChange(false);
           setName("");
           setSecret(issuedSecret);
         }}

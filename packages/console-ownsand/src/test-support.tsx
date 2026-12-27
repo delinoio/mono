@@ -16,6 +16,7 @@ import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode, type ConsoleConfig } from "./config.ts";
 import { createMockTransport, MOCK_USER } from "./mock/mock-api.ts";
 import { QueryClientTracker } from "./query-client-teardown.ts";
+import type { Mount } from "./router.tsx";
 
 /**
  * Testing Library's timeout when a query or wait has no timeout option, as
@@ -93,6 +94,8 @@ export function renderConsole(
     queryClient?: QueryClient;
     /** The signed-in user; the mock user by default. */
     userId?: string;
+    /** Embedded console mount context, when testing embedded mode. */
+    mount?: Mount;
     /** Wraps the console, for example in a language provider. */
     wrap?: (console: ReactNode) => ReactNode;
   } = {},
@@ -122,6 +125,7 @@ export function renderConsole(
       <Console
         config={testConfig}
         transport={options.transport ?? createMockTransport()}
+        mount={options.mount}
         queryClient={queryClient}
       />
     </AuthContextProvider>

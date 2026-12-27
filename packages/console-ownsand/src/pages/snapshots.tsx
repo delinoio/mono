@@ -230,6 +230,7 @@ export function SnapshotsPage() {
       {signInError ? <ErrorNotice error={signInError} /> : null}
       <div className="subnav-bar">
         <SegmentedControl
+          className="subnav-control"
           aria-label={t("snapshots.view")}
           value={view}
           onValueChange={(next) => {
@@ -627,18 +628,20 @@ function ShowMore({
           onRetry={pages.retryLoadMore}
         />
       ) : null}
-      <Button
-        variant={ButtonVariant.Secondary}
-        aria-label={t(SHOW_MORE_LABELS[noun])}
-        // A refresh that waits for the network (`fetchStatus: "paused"`) is
-        // not `isFetching`, and `fetchNextPage({ cancelRefetch: false })`
-        // would join it instead of requesting the current continuation token.
-        // The button stays disabled until the query is idle.
-        disabled={boundary.isFetching || isRefreshPaused}
-        onClick={() => void fetchNextPage({ cancelRefetch: false })}
-      >
-        {t("common.showMore")}
-      </Button>
+      <div className="pagination-actions">
+        <Button
+          variant={ButtonVariant.Secondary}
+          aria-label={t(SHOW_MORE_LABELS[noun])}
+          // A refresh that waits for the network (`fetchStatus: "paused"`) is
+          // not `isFetching`, and `fetchNextPage({ cancelRefetch: false })`
+          // would join it instead of requesting the current continuation token.
+          // The button stays disabled until the query is idle.
+          disabled={boundary.isFetching || isRefreshPaused}
+          onClick={() => void fetchNextPage({ cancelRefetch: false })}
+        >
+          {t("common.showMore")}
+        </Button>
+      </div>
     </>
   );
 }

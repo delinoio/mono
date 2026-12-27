@@ -47,7 +47,11 @@ function UnreadableSessionNotice() {
   useEffect(() => {
     pendingInvitation.clear();
   }, []);
-  return <ErrorNotice error={UNREADABLE_SESSION} />;
+  return (
+    <main className="content content-narrow">
+      <ErrorNotice error={UNREADABLE_SESSION} />
+    </main>
+  );
 }
 
 function CompleteSignIn({ pending }: { pending: boolean }) {
@@ -71,8 +75,18 @@ function CompleteSignIn({ pending }: { pending: boolean }) {
   useEffect(() => {
     if (error) pendingInvitation.clear();
   }, [error]);
-  if (error) return <ErrorNotice error={error} />;
-  return isLoading ? <Loading label={t("callback.signingIn")} /> : null;
+  if (error) {
+    return (
+      <main className="content content-narrow">
+        <ErrorNotice error={error} />
+      </main>
+    );
+  }
+  return isLoading ? (
+    <main className="content content-narrow">
+      <Loading label={t("callback.signingIn")} />
+    </main>
+  ) : null;
 }
 
 /** Route `callback` with the mock API. */
