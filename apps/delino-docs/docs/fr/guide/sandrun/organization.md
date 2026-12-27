@@ -1,6 +1,6 @@
 # Organisation
 
-Une organisation a une liste de membres commune aux produits. OwnSand gère les appareils et les bacs à sable. SandRun gère les profils de runner et les intégrations. SandRun utilise les appareils OwnSand de la même organisation. Vous n’avez pas à fournir de clé API OwnSand à SandRun.
+Une organisation a une liste de membres commune aux produits. OwnSand gère les appareils et les bacs à sable, et SandRun gère les profils d’exécuteur et les intégrations. SandRun utilise les appareils OwnSand de la même organisation : vous n’avez donc pas à lui fournir de clé API OwnSand.
 
 ## Rôles
 

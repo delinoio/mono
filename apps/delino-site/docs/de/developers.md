@@ -33,7 +33,7 @@ Führen Sie GitHub-Actions-Jobs und interaktive Entwicklungssitzungen über eine
 
 ### BYOA by Delino
 
-Betten Sie Coding-Agenten – darunter OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI und OpenCode – in Tauri-Desktop-Anwendungen ein. Jeder Benutzer führt den Agenten mit seinem eigenen Konto und Tarif über den Befehl `byoa`, das Tauri-Plugin und die React-Komponenten aus.
+Betten Sie Coding-Agenten wie OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI und OpenCode in Tauri-Desktop-Anwendungen ein. Jeder Benutzer führt den Agenten mit seinem eigenen Konto und Tarif über den Befehl `byoa`, das Tauri-Plugin und die React-Komponenten aus.
 
 [Leitfaden zu BYOA lesen](https://docs.delino.io/guide/byoa)
 

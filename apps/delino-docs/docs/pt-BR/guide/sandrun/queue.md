@@ -84,7 +84,7 @@ Motivos de encerramento de um executor:
 | **Excluído pelo usuário**           | Um proprietário ou administrador excluiu o executor, ou um usuário excluiu a sessão de desenvolvimento.                                                                                                                                     |
 | **Falha na inicialização**          | Não foi possível iniciar o sandbox ou o programa do executor.                                                                                                                                                                               |
 | **Sandbox encerrado**               | O OwnSand encerrou o sandbox. O texto entre parênteses indica o motivo no OwnSand: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (o sandbox não está mais no dispositivo), `CREATE_FAILED` ou `RESTORE_FAILED`. |
-| **Limpeza**                         | O SandRun removeu o executor porque o perfil, a integração, o vínculo ou a solicitação correspondente não existe mais.                                                                                                                      |
+| **Limpeza**                         | O SandRun removeu o executor porque o perfil, a integração ou a solicitação correspondente não existe mais.                                                                                                                                 |
 
 ## Cancelar uma solicitação
 

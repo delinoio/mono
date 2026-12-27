@@ -20,7 +20,7 @@ Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** 
 
 SandRun nutzt die OwnSand-Geräte derselben Organisation. Sie müssen keinen OwnSand-API-Schlüssel an SandRun weitergeben.
 
-**SandRun** → **Übersicht**. Prüfen Sie, ob das Linux-Gerät im Gerätepool von SandRun online ist.
+Öffnen Sie **SandRun** → **Übersicht** und prüfen Sie im **Gerätepool**, ob das Linux-Gerät online ist.
 
 ## 3. Runner-Profil erstellen
 
@@ -65,7 +65,7 @@ Benennen Sie unter Windows die Datei `delino-windows-<architecture>.exe` in `del
 
 ## 6. Der CLI den Schlüssel übergeben
 
-Kopieren Sie die Organisations-ID aus den Einstellungen. Der Name in der URL ist keine ID.
+Kopieren Sie die Organisations-ID unter **OwnSand** → **Einstellungen**. SandRun verwendet dieselbe ID. Der Name in der URL ist keine ID.
 
 In Bash:
 

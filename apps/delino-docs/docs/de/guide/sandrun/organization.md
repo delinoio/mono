@@ -1,6 +1,6 @@
 # Organisation
 
-Alle Produkte einer Organisation nutzen dieselbe Mitgliederliste. OwnSand verwaltet Geräte und Sandboxes. SandRun verwaltet Runner-Profile und Integrationen. SandRun nutzt die OwnSand-Geräte derselben Organisation. Sie müssen keinen OwnSand-API-Schlüssel an SandRun weitergeben.
+Alle Produkte einer Organisation nutzen dieselbe Mitgliederliste. OwnSand verwaltet Geräte und Sandboxes, SandRun verwaltet Runner-Profile und Integrationen. SandRun nutzt die OwnSand-Geräte derselben Organisation. Deshalb müssen Sie keinen OwnSand-API-Schlüssel an SandRun weitergeben.
 
 ## Rollen
 

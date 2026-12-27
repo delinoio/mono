@@ -1,6 +1,6 @@
 # Organização
 
-Todos os produtos de uma organização usam a mesma lista de membros. O OwnSand gerencia dispositivos e sandboxes. O SandRun gerencia perfis de runner e integrações. O SandRun usa os dispositivos do OwnSand da mesma organização. Você não precisa fornecer uma chave de API do OwnSand ao SandRun.
+Todos os produtos de uma organização usam a mesma lista de membros. O OwnSand gerencia dispositivos e sandboxes, e o SandRun gerencia perfis de executor e integrações. O SandRun usa os dispositivos do OwnSand da mesma organização, por isso você não precisa fornecer a ele uma chave de API do OwnSand.
 
 ## Funções
 

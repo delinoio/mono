@@ -16,7 +16,7 @@ Delino entwickelt Entwicklertools für Teams, die KI-Workloads, Sandboxes und CI
 
 Verwenden Sie Delino Gateway, wenn mehrere Anwendungen oder Teams auf Modellanbieter zugreifen. Jede Anwendung erhält einen Arbeitsbereichsschlüssel und ruft einen Modellalias auf. Sie können den Anbieter, das Modell oder die Zugangsdaten hinter einem Alias ändern, ohne die Anwendungen anzupassen. Außerdem können Sie Budgets festlegen und jede Anfrage einsehen.
 
-Delino Gateway ist als Vorabversion für Entwickler verfügbar. Sie hosten es auf einem Linux-Server mit einer PostgreSQL-Datenbank. Delino bietet mit [Gateway Cloud](/de/guide/gateway) auch eine gehostete Vorabversion an, für die Sie ein Delino-Konto benötigen.
+Delino Gateway ist als Vorabversion für Entwickler verfügbar. Sie hosten es auf einem Linux-Server mit einer PostgreSQL-Datenbank. Delino bietet mit [Gateway Cloud](/de/guide/gateway/cloud) auch eine gehostete Vorabversion an, für die Sie ein Delino-Konto benötigen.
 
 ### OwnSand
 

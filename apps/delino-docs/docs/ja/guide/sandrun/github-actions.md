@@ -7,7 +7,7 @@ SandRun は、GitHub Actions ワークフローのジョブを、所有するデ
 以下が必要です。
 
 - github.com 上の GitHub 組織と、組織のオーナーなど、その組織の管理者アクセス権を持つ GitHub アカウント。SandRun は、このようなアカウントの場合にのみ組織を接続します。個人アカウントと GitHub Enterprise Server はサポートされていません。
-- Delino の組織の SandRun 管理者権限が必要です。 [OwnSand デバイスの使用](/ja/guide/sandrun/ownsand-link).
+- Delino の組織の SandRun 管理者権限と、その組織の OwnSand デバイス。[OwnSand デバイスの使用](/ja/guide/sandrun/ownsand-link)を参照してください。
 - [GitHub Actions ジョブの要件](/ja/guide/sandrun/images)を満たすイメージ。BusyBox ベースイメージは要件を満たしていません。
 
 ## GitHub 組織を接続する

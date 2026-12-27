@@ -20,7 +20,7 @@ O proprietário administra todos os produtos. Em **Configurações** → **Permi
 
 O SandRun usa os dispositivos do OwnSand da mesma organização. Você não precisa fornecer uma chave de API do OwnSand ao SandRun.
 
-**SandRun** → **Visão geral**. Verifique se o dispositivo Linux está online no grupo de dispositivos do SandRun.
+Abra **SandRun** → **Visão geral** e verifique no **Pool de dispositivos** se o dispositivo Linux está online.
 
 ## 3. Crie um perfil de executor
 
@@ -65,7 +65,7 @@ O comando `delino version` exibe o número da versão.
 
 ## 6. Forneça a chave à CLI
 
-Copie o ID da organização nas configurações. O nome no URL não é o ID.
+Copie o ID da organização em **OwnSand** → **Configurações**. O SandRun usa o mesmo ID. O nome no URL não é o ID.
 
 No Bash:
 

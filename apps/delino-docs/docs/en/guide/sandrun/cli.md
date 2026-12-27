@@ -40,19 +40,19 @@ error: logto: the tenant endpoint and the application ID are required (DELINO_LO
 
 Use the [console](https://console.delino.io/products/sandrun) for these tasks:
 
-| Commands                               | Page in the console                     |
-| -------------------------------------- | --------------------------------------- |
-| `org create`, `org list`, `org delete` | **Organizations** and **Settings**      |
-| `org-settings`                         | **Settings**                            |
-| `member`                               | **Members**                             |
-| `github`                               | **Integrations**                        |
-| `profile`                              | **Runner profiles**                     |
-| `request`, `runner`, `status`          | **Requests**, **Runners**, **Overview** |
-| `api-key`                              | **API keys**                            |
+| Commands                               | Page in the console                                      |
+| -------------------------------------- | -------------------------------------------------------- |
+| `org create`, `org list`, `org delete` | The organization switcher and **Settings** → **Members** |
+| `org-settings`                         | **SandRun** → **Settings**                               |
+| `member`                               | **Settings** → **Members**                               |
+| `github`                               | **Integrations**                                         |
+| `profile`                              | **Runner profiles**                                      |
+| `request`, `runner`, `status`          | **Requests**, **Runners**, **Overview**                  |
+| `api-key`                              | **API keys**                                             |
 
 ## Select the organization
 
-Use the organization ID from Settings. The organization name in the URL is a slug, not the ID.
+Copy the organization ID from **OwnSand** → **Settings**. SandRun uses the same ID. The name in the URL is a slug, not the ID.
 
 The CLI uses the first of these values:
 

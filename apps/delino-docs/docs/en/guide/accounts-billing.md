@@ -9,7 +9,7 @@ You use one Delino account for all hosted Delino services, and you manage billin
 - A **billing account** holds prepaid credits (1 USD buys 1,000 credits) and has its own members. It pays for the OwnSand organizations that are linked to it.
 - **Credit** is money that you pay in advance. Usage by the linked organizations reduces it.
 
-Billing accounts have separate members and roles. Invite a team member to the billing account before they can see it.
+A billing account has its own members and roles, separate from those of organizations. A team member can see it only after you invite them to it.
 
 A billing account can pay for more than one organization, but each organization has at most one billing account.
 

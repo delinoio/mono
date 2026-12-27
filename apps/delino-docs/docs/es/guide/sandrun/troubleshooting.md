@@ -6,7 +6,6 @@ Busque el estado o el mensaje que ve. Las páginas **Solicitudes** y **Ejecutore
 
 | Mensaje o problema                                                                              | Causa y solución                                                                                                                                                                                 |
 | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Los ejecutores no se inician**                                                                | Seleccione la organización propietaria de los dispositivos. [Compruebe el grupo de dispositivos](/es/guide/sandrun/ownsand-link).                                                                |
 | **No hay dispositivos** en **Grupo de dispositivos**                                            | La organización de OwnSand no tiene ningún dispositivo. [Añada un dispositivo](/es/guide/ownsand/quickstart).                                                                                    |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | El enlace de instalación de GitHub tiene más de 10 minutos o ya se utilizó. Vuelva a seleccionar **Conectar GitHub**.                                                                            |
 | **No tiene permiso para realizar esta acción.** después de que GitHub le devuelva a la consola  | Su cuenta de GitHub no tiene acceso de administrador a la organización de GitHub. Una persona con ese acceso debe desinstalar la aplicación en GitHub y después seleccionar **Conectar GitHub**. |
@@ -16,7 +15,7 @@ Busque el estado o el mensaje que ve. Las páginas **Solicitudes** y **Ejecutore
 
 ## Una solicitud permanece en la cola
 
-1. Seleccione la organización propietaria de los dispositivos.
+1. Compruebe que los dispositivos pertenezcan a la organización seleccionada.
 2. En la página **Vista general**, revise el **Grupo de dispositivos**. Debe haber un dispositivo **En línea** con suficientes vCPU, memoria y espacio en disco disponibles para el perfil. Los sandboxes que no creó SandRun también consumen recursos.
 3. Para macOS, cuente los sandboxes de macOS que hay en el Mac. El límite es de dos. Con una plantilla de macOS, solo puede ejecutarse un sandbox de ese origen, y el sandbox a partir del cual usted creó la plantilla también cuenta. Consulte [Imágenes de ejecutor](/es/guide/sandrun/images).
 4. Si un ejecutor permanece en el estado **Creando**, revise el estado de facturación en OwnSand. Si no tiene saldo ni una suscripción activa, OwnSand rechaza la creación de nuevos sandboxes. La solicitud continúa cuando usted soluciona el problema de [facturación](/es/guide/accounts-billing/non-payment).

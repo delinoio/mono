@@ -84,7 +84,7 @@ Gründe für das Ende eines Runners:
 | **Vom Benutzer gelöscht**           | Ein Organisationsinhaber oder Administrator hat den Runner gelöscht oder ein Benutzer hat die Entwicklungssitzung gelöscht.                                                                                                                                |
 | **Start fehlgeschlagen**            | Die Sandbox oder das Runner-Programm konnte nicht starten.                                                                                                                                                                                                 |
 | **Sandbox beendet**                 | OwnSand hat die Sandbox beendet. Der Text in Klammern gibt den Grund in OwnSand an: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (die Sandbox ist auf dem Gerät nicht mehr vorhanden), `CREATE_FAILED` oder `RESTORE_FAILED`. |
-| **Bereinigung**                     | SandRun hat den Runner entfernt, weil das zugehörige Profil, die Integration, die Verknüpfung oder die Anfrage nicht mehr existiert.                                                                                                                       |
+| **Bereinigung**                     | SandRun hat den Runner entfernt, weil das zugehörige Profil, die Integration oder die Anfrage nicht mehr existiert.                                                                                                                                        |
 
 ## Anfrage abbrechen
 

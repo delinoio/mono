@@ -16,7 +16,7 @@ Delino は、自分たちが所有するハードウェア上で AI ワークロ
 
 複数のアプリケーションやチームがモデルプロバイダーを呼び出す場合は、Delino Gateway を使用します。各アプリケーションにはワークスペースキーが発行され、モデルのエイリアスを使って呼び出しを行います。アプリケーションに手を加えずに、エイリアスに紐づくプロバイダー、モデル、認証情報を変更できます。予算の設定や個々のリクエストの確認もできます。
 
-Delino Gateway は開発プレビュー版です。PostgreSQL データベースを備えた Linux サーバー上でセルフホストします。Delino はホスト型のプレビュー版 [Gateway Cloud](/ja/guide/gateway) も提供しており、利用には Delino アカウントが必要です。
+Delino Gateway は開発プレビュー版です。PostgreSQL データベースを備えた Linux サーバー上でセルフホストします。Delino はホスト型のプレビュー版 [Gateway Cloud](/ja/guide/gateway/cloud) も提供しており、利用には Delino アカウントが必要です。
 
 ### OwnSand
 

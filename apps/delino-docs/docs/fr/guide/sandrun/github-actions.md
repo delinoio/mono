@@ -7,7 +7,7 @@ SandRun exécute des tâches GitHub Actions sur vos appareils. Lorsque GitHub me
 Vous avez besoin des éléments suivants :
 
 - Une organisation GitHub sur github.com et un compte GitHub disposant d’un accès administrateur à cette organisation, par exemple celui d’un propriétaire de l’organisation. SandRun ne connecte l’organisation que pour un tel compte. Les comptes personnels et GitHub Enterprise Server ne sont pas pris en charge.
-- Un accès administrateur à SandRun dans votre organisation Delino. [Utiliser les appareils OwnSand](/fr/guide/sandrun/ownsand-link).
+- Un accès administrateur à SandRun dans votre organisation Delino et des appareils OwnSand dans cette organisation. Consultez [Utiliser les appareils OwnSand](/fr/guide/sandrun/ownsand-link).
 - Une image qui répond aux [exigences des tâches GitHub Actions](/fr/guide/sandrun/images). L’image de base BusyBox ne répond pas à ces exigences.
 
 ## Connecter une organisation GitHub

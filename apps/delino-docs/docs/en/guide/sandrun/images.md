@@ -74,7 +74,7 @@ You need the [Delino CLI](/guide/ownsand/cli) or the OwnSand console, and an Own
 
 7. In the SandRun console, create or edit a runner profile. Select **OwnSand template** in **Source**, and enter the **Template ID**.
 
-When the link is active, SandRun checks the template when you save the profile. It rejects a template that does not exist or that has a different guest system.
+SandRun checks the template when you save the profile. It rejects a template that does not exist or that has a different guest system.
 
 **Warning:** Everything in the template is available to every job or session that uses it. Do not save long-lived credentials in it. If a tool needs a credential, use one with the least access possible.
 
