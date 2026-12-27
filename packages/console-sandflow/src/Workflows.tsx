@@ -252,7 +252,6 @@ function Editor({
                 update({
                   mode: Number(e.target.value),
                   source: alternative,
-                  allowDelegation: false,
                 });
               }}
             >

@@ -187,6 +187,41 @@ test("authors a scheduled goal with a chosen Linux profile, preserving drafts wh
   });
 });
 
+test.each([true, false])(
+  "keeps a goal delegation choice of %s across mode switches and never saves it for TypeScript",
+  async (allowDelegation) => {
+    const saved: boolean[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      saveWorkflow: ({ workflow }) => {
+        saved.push(Boolean(workflow?.allowDelegation));
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByText("Linux dev");
+    const delegate = () =>
+      screen.getByRole("checkbox", {
+        name: messages.delegate,
+      }) as HTMLInputElement;
+    if (allowDelegation) fireEvent.click(delegate());
+    enter(messages.mode, String(Mode.TYPESCRIPT));
+    enter(messages.mode, String(Mode.GOAL));
+    expect(delegate().checked).toBe(allowDelegation);
+
+    enter(messages.mode, String(Mode.TYPESCRIPT));
+    enter(messages.name, "Release check");
+    enter(messages.profile, "linux");
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await screen.findByText(/not saved/);
+    expect(saved).toEqual([false]);
+    enter(messages.mode, String(Mode.GOAL));
+    expect(delegate().checked).toBe(allowDelegation);
+  },
+);
+
 test("reuses a delivery ID when retrying a lost start response", async () => {
   const ids: string[] = [];
   mount(<Workflows />, {
