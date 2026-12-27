@@ -3,6 +3,7 @@
   "new": "Neu",
   "newWorkflow": "Neuer Workflow",
   "name": "Workflow-Name",
+  "nameTooLong": "Der Name ist in UTF-8 länger als 200 Byte. Kürzen Sie ihn und speichern Sie erneut.",
   "mode": "Erstellungsmodus",
   "goal": "Ziel",
   "constraints": "Einschränkungen",

@@ -3,6 +3,7 @@
   "new": "Novo",
   "newWorkflow": "Novo fluxo de trabalho",
   "name": "Nome do fluxo",
+  "nameTooLong": "O nome excede 200 bytes em UTF-8. Reduza o nome e salve novamente.",
   "mode": "Modo de criação",
   "goal": "Objetivo",
   "constraints": "Restrições",

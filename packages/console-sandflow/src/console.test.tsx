@@ -222,6 +222,48 @@ test.each([true, false])(
   },
 );
 
+test.each([
+  ["한", 66, true],
+  ["한", 67, false],
+  ["a", 200, true],
+  ["a", 201, false],
+])(
+  "limits a workflow name of %j repeated %i times by UTF-8 bytes",
+  async (character, count, fits) => {
+    const names: string[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      saveWorkflow: ({ workflow }) => {
+        names.push(workflow?.name ?? "");
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByText("Linux dev");
+    const name = character.repeat(count);
+    enter(messages.name, name);
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    const input = screen.getByLabelText(messages.name);
+    if (fits) {
+      await screen.findByText(/not saved/);
+      expect(names).toEqual([name]);
+      expect(screen.queryByText(messages.nameTooLong)).toBeNull();
+      expect(input.getAttribute("aria-invalid")).toBeNull();
+    } else {
+      const error = screen.getByText(messages.nameTooLong);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(input.getAttribute("aria-describedby")).toBe(error.id);
+      expect((input as HTMLInputElement).value).toBe(name);
+      await act(async () => {});
+      expect(names).toEqual([]);
+    }
+  },
+);
+
 test("reuses a delivery ID when retrying a lost start response", async () => {
   const ids: string[] = [];
   mount(<Workflows />, {

@@ -10,7 +10,7 @@ import {
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import { AppShell, AppSidebar } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { suiteLink } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { MemoryPanel } from "./Memory.tsx";
@@ -25,6 +25,8 @@ import {
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
+// SaveWorkflow limits a name to 200 UTF-8 bytes, not characters.
+const nameByteLimit = 200;
 enum View {
   Runs = "runs",
   Edit = "edit",
@@ -208,41 +210,57 @@ function Editor({
   const update = (change: Partial<Workflow>) =>
     setDraft({ ...draft, ...change });
   const goal = draft.mode === Mode.GOAL;
+  const nameTooLong =
+    new TextEncoder().encode(draft.name).length > nameByteLimit;
+  const nameErrorId = useId();
   const save = useMutation(methods.saveWorkflow, { onSuccess: refresh });
   return (
     <form
       className="stack"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!save.isPending)
-          save.mutate(
-            {
-              workflow: {
-                ...draft,
-                constraints: goal ? draft.constraints : "",
-                allowDelegation: goal && draft.allowDelegation,
-              },
+        if (save.isPending) return;
+        if (nameTooLong) {
+          // An error from an earlier attempt does not describe this draft.
+          save.reset();
+          return;
+        }
+        save.mutate(
+          {
+            workflow: {
+              ...draft,
+              constraints: goal ? draft.constraints : "",
+              allowDelegation: goal && draft.allowDelegation,
             },
-            {
-              onSuccess: ({ workflow }) => {
-                if (workflow) saved(workflow);
-              },
+          },
+          {
+            onSuccess: ({ workflow }) => {
+              if (workflow) saved(workflow);
             },
-          );
+          },
+        );
       }}
     >
       <fieldset className="stack" disabled={save.isPending}>
         <div className="columns">
-          <label>
-            {t("name")}
-            <input
-              autoFocus={autoFocus}
-              value={draft.name}
-              maxLength={200}
-              required
-              onChange={(e) => update({ name: e.target.value })}
-            />
-          </label>
+          <div className="stack compact">
+            <label>
+              {t("name")}
+              <input
+                autoFocus={autoFocus}
+                value={draft.name}
+                required
+                aria-invalid={nameTooLong || undefined}
+                aria-describedby={nameTooLong ? nameErrorId : undefined}
+                onChange={(e) => update({ name: e.target.value })}
+              />
+            </label>
+            {nameTooLong && (
+              <small id={nameErrorId} className="field-error" role="status">
+                {t("nameTooLong")}
+              </small>
+            )}
+          </div>
           <label>
             {t("mode")}
             <select
