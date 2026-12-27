@@ -108,9 +108,16 @@ const posixLinked = `
 // denied asks ls for the reason. It succeeds only for a denied lookup and then
 // leaves the ls message in lookup. LC_ALL=C keeps the reason in English. It
 // follows symbolic links, like test -e.
+//
+// The trailing slash works around the ls of macOS: its fts library lists a
+// symbolic link that it cannot follow as the link itself, without an error. The
+// slash makes the kernel follow the link also in that fallback, so a denied
+// target is reported. A reachable non-directory then fails with "Not a
+// directory", which is not a denial. Remove the slash when ls -dL on every
+// supported guest reports a link that it cannot follow because of a denial.
 const posixDenied = `
   denied() {
-    lookup=$(LC_ALL=C ls -dL -- "$1" 2>&1 >/dev/null)
+    lookup=$(LC_ALL=C ls -dL -- "$1/" 2>&1 >/dev/null)
     case $lookup in
       *": Permission denied") return 0 ;;
     esac
