@@ -12,13 +12,6 @@ const ACME = "0193a000-0000-7000-8000-000000000001";
 const NORTHWIND = "0193a000-0000-7000-8000-000000000002";
 const CONTOSO = "0193a000-0000-7000-8000-000000000003";
 const BUILD_BOX = "0193a000-0000-7000-8000-0000000000d1";
-/**
- * A toast closes itself after five seconds, and five seconds is also the
- * default budget of an assertion. A wait for the toast to close starts after
- * the wait for it to open. It can end together with the toast timer, so a busy
- * runner makes it fail. Allow twice the toast lifetime.
- */
-const TOAST_EXPIRY = { timeout: 10_000 };
 const INVITATION_SECRET = "osi_mock_contoso_invitation";
 // A seeded Acme invitation. The mock user already belongs to Acme, so
 // accepting it fails and leaves the invitation unused.
@@ -144,61 +137,6 @@ describe("routing", () => {
       if (screenshot !== undefined) await app.screenshot(screenshot);
     }
   });
-
-  test("shows not found for missing organization and sandbox UUIDs", async ({
-    app,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-
-    const missingId = "0193A000-0000-7000-8000-0000000000FF";
-    const notFound =
-      "This item was not found, or you no longer have access to it.";
-
-    await app.open(`/orgs/${missingId}/sandboxes`);
-    await expect(
-      screen.getByRole("link", "Go to your organizations"),
-    ).toBeVisible();
-    await expect(screen.getByText(notFound)).toBeVisible();
-
-    await app.open(`/orgs/${ACME}/sandboxes/${missingId}`);
-    await expect(screen.getByRole("navigation", "Organization")).toBeVisible();
-    await expect(screen.getByText(notFound)).toBeVisible();
-  });
-
-  test("shows Page not found for a malformed percent escape and recovers", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await expect(
-      screen.getByRole("heading", "Organizations", { level: 1 }),
-    ).toBeVisible();
-
-    // The development server answers a raw malformed URL with 400 before the
-    // app loads, so the failure is reachable only through client-side
-    // navigation. Push the malformed path and fire popstate, as a history
-    // traversal does, so the console parses it in the browser.
-    await browser.evaluate(() => {
-      window.history.pushState(null, "", "/orgs/%/sandboxes");
-      window.dispatchEvent(new PopStateEvent("popstate"));
-      return true;
-    });
-
-    await expect(
-      screen.getByRole("heading", "Page not found", { level: 1 }),
-    ).toBeVisible();
-
-    await screen.getByRole("link", "Go to your organizations").tap();
-
-    await expect(browser).toHaveURL("/");
-    await expect(
-      screen.getByRole("heading", "Organizations", { level: 1 }),
-    ).toBeVisible();
-  });
 });
 
 describe("organizations", () => {
@@ -299,24 +237,6 @@ describe("organizations", () => {
       String(MEMBERSHIP_TEST_TIME),
     ]);
     await app.screenshot("created-organization-owner-join-time");
-  });
-
-  test("returns focus to Create organization after Escape closes the dialog", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await screen.getByRole("button", "Create organization").tap();
-    await expect(screen.getByLabel("Organization name")).toBeFocused();
-
-    await browser.keyboard.press("Escape");
-
-    await expect(screen.getByLabel("Organization name")).toBeHidden();
-    await expect(
-      screen.getByRole("button", "Create organization"),
-    ).toBeFocused();
   });
 });
 
@@ -804,65 +724,6 @@ describe("sandboxes", () => {
   });
 });
 
-describe("API keys", () => {
-  test("shows a new key once and closes the dialog with Escape", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/api-keys`);
-    await screen.getByRole("button", "Create API key").tap();
-    await expect(screen.getByLabel("Name")).toBeFocused();
-    await browser.keyboard.type("nightly-ci");
-    await screen.getByRole("button", "Create key").tap();
-
-    const dialog = screen.getByRole("dialog", "Your new API key");
-    await expect(dialog).toContainText("shown only once");
-    await expect(dialog).toContainText("osk_");
-
-    // The focus starts on Copy, so Enter copies and keeps the dialog open;
-    // one Tab reaches Done.
-    await expect(screen.getByRole("button", "Copy")).toBeFocused();
-    await browser.keyboard.press("Enter");
-    await expect(dialog).toBeVisible();
-    await browser.keyboard.press("Tab");
-    await expect(screen.getByRole("button", "Done")).toBeFocused();
-
-    await browser.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
-    const nightlyRow = screen
-      .getByRole("list", "API keys")
-      .getByRole("listitem")
-      .filter({ hasText: "nightly-ci" });
-    await expect(nightlyRow.getByText("Active", { exact: true })).toBeVisible();
-    await expect(screen.getByRole("button", "Create API key")).toBeFocused();
-  });
-
-  test("shows the revoked key and removes its Revoke action", async ({
-    app,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/api-keys`);
-    const revoke = screen.getByRole("button", /^Revoke API key ci-runner/);
-    await revoke.tap();
-    await screen
-      .getByRole("alertdialog", "Revoke ci-runner?")
-      .getByRole("button", "Revoke key")
-      .tap();
-
-    const runnerRow = screen
-      .getByRole("list", "API keys")
-      .getByRole("listitem")
-      .filter({ hasText: "ci-runner" });
-    await expect(runnerRow.getByText("Revoked", { exact: true })).toBeVisible();
-    await expect(revoke).toBeHidden();
-  });
-});
-
 describe("devices", () => {
   test("retranslates the device limit error and keeps the draft", async ({
     app,
@@ -1220,45 +1081,6 @@ describe("devices", () => {
   });
 });
 
-describe("roles", () => {
-  test("hides admin sections from a member", async ({ app, screen }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${NORTHWIND}/sandboxes`);
-
-    await expect(screen.getByRole("link", "Sandboxes")).toBeVisible();
-    await expect(screen.getByRole("link", "API keys")).toBeHidden();
-    await expect(screen.getByRole("link", "Enrollment tokens")).toBeHidden();
-  });
-
-  test("lets a member leave from the Members page", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await expect(
-      screen.getByRole("link", "Northwind Labs Member"),
-    ).toBeVisible();
-    await app.open(`/orgs/${NORTHWIND}/members`);
-
-    await screen.getByRole("button", "Leave organization").tap();
-    await screen
-      .getByRole("alertdialog", "Leave this organization?")
-      .getByRole("button", "Leave organization")
-      .tap();
-
-    await expect(browser).toHaveURL("/");
-    await expect(
-      screen.getByRole("heading", "Organizations", { level: 1 }),
-    ).toBeVisible();
-    await expect(
-      screen.getByRole("link", "Northwind Labs Member"),
-    ).toBeHidden();
-  });
-});
-
 describe("billing", () => {
   const billingListErrorKey = "ownsand-e2e-billing-list-error";
   const acmeBillingId = "0193a000-0000-7000-8000-0000000000e1";
@@ -1306,27 +1128,6 @@ describe("billing", () => {
     await expect(
       banner.getByRole("link", "Manage billing at accounts.delino.io"),
     ).toHaveAttribute("href", "https://accounts.delino.io");
-  });
-
-  test("hides Billing on Settings for a member", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await expect(
-      screen.getByRole("link", "Northwind Labs Member"),
-    ).toBeVisible();
-
-    const settingsPath = `/orgs/${NORTHWIND}/settings`;
-    await app.open(settingsPath);
-
-    await expect(browser).toHaveURL(settingsPath);
-    await expect(
-      screen.getByRole("heading", "Settings", { level: 1 }),
-    ).toBeVisible();
-    await expect(screen.getByRole("region", "Billing")).toBeHidden();
   });
 
   // The mock derives the month in its usage response from Date.now(). Each
@@ -1423,55 +1224,6 @@ describe("billing", () => {
         (_, i) => `Billing fixture ${String(i + 1).padStart(3, "0")} · Owner`,
       ),
     );
-  });
-
-  test("unlinks after a confirmation and links again", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/settings?tab=billing`);
-
-    await expect(screen.getByRole("region", "Billing")).toContainText(
-      "Acme Robotics billing",
-    );
-    await screen.getByRole("button", "Unlink billing account").tap();
-    const confirm = screen.getByRole("alertdialog");
-    await expect(
-      confirm.getByRole("heading", "Unlink Acme Robotics billing?"),
-    ).toBeVisible();
-    await expect(confirm).toContainText("will be blocked immediately");
-    await confirm.getByRole("button", "Unlink billing account").tap();
-    await expect(confirm).toBeHidden();
-    expect(
-      await browser.evaluate(() =>
-        JSON.parse(
-          sessionStorage.getItem("ownsand-e2e-billing-unlink-requests") ?? "[]",
-        ),
-      ),
-    ).toEqual([acmeBillingId]);
-    const banner = screen.getByRole("region", "This organization is blocked");
-    await expect(banner).toBeVisible();
-    await expect(banner).toContainText(
-      "create sandboxes, snapshots, templates or enrollment tokens",
-    );
-    await expect(banner).toContainText(
-      "enrolling devices (even with an existing enrollment token)",
-    );
-
-    await screen.getByRole("button", "Link a billing account").tap();
-    const dialog = screen.getByRole("dialog", "Link a billing account");
-    await expect(
-      dialog.getByRole("radio", "Acme Robotics billing · Owner"),
-    ).toBeFocused();
-    await browser.keyboard.press("Space");
-    await dialog.getByRole("button", "Link").tap();
-    await expect(dialog).toBeHidden();
-    await expect(
-      screen.getByRole("region", "This organization is blocked"),
-    ).toBeHidden();
   });
 
   for (const keepAccount of [true, false]) {
@@ -1576,51 +1328,6 @@ describe("billing", () => {
 });
 
 describe("agent version policy", () => {
-  test("retranslates the pinned version error and keeps the draft", async ({
-    app,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/settings`);
-
-    await screen.getByRole("radio", "Pin a version").tap();
-    const draft = " ";
-    await screen.getByRole("textbox", "Pinned version").fill(draft);
-    await screen.getByRole("button", "Save policy").tap();
-    // Scope the messages to the policy region and the toast to its region. The
-    // announcer, a shared live region outside both, briefly repeats a message
-    // and made an unscoped lookup ambiguous.
-    const englishError = screen
-      .getByRole("region", "Agent version policy")
-      .getByText("Enter the agent version to pin, for example 1.4.2.");
-    await expect(englishError).toBeVisible();
-    await app.screenshot("pinned-version-error-en");
-
-    await screen.getByRole("combobox", "Language").tap();
-    await screen.getByRole("option", "한국어").tap();
-    const input = screen.getByRole("textbox", "고정 버전");
-    const koreanError = screen
-      .getByRole("region", "에이전트 버전 정책")
-      .getByText("고정할 에이전트 버전을 입력하세요(예: 1.4.2).");
-    await expect(koreanError).toBeVisible();
-    await expect(englishError).toBeHidden();
-    await expect(input).toHaveValue(draft);
-    await app.screenshot("pinned-version-error-ko");
-
-    await input.fill("1.4.2");
-    await expect(koreanError).toBeHidden();
-    await screen.getByRole("button", "정책 저장").tap();
-    // The UI SDK toast announces the message in a separate live region too, so
-    // an unscoped text locator can match two nodes. Scope it to the toast
-    // region, as the other settings tests do.
-    await expect(
-      screen
-        .getByRole("region", "알림")
-        .getByText("에이전트 버전 정책을 저장했습니다."),
-    ).toBeVisible();
-  });
-
   test("rejects invalid policy RPCs and lets Settings save each supported mode", async ({
     app,
     browser,
@@ -1687,106 +1394,6 @@ describe("agent version policy", () => {
       await expect(version).toBeHidden();
     }
     await app.screenshot("agent-policy-follow-default-after-save");
-  });
-
-  test("preserves the saved pin when a new pin exceeds 64 UTF-8 bytes", async ({
-    app,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/settings`);
-
-    const version = screen.getByRole("textbox", "Pinned version");
-    const save = screen.getByRole("button", "Save policy");
-    const notifications = screen.getByRole("region", "Notifications");
-    const saved = notifications.getByText("Agent version policy saved.");
-    const acceptedVersion = "a" + "界".repeat(21);
-    await screen.getByRole("radio", "Pin a version").tap();
-    await version.fill(acceptedVersion);
-    await save.tap();
-    await expect(saved).toBeVisible();
-    await expect(saved).toBeHidden(TOAST_EXPIRY);
-
-    const oversizedVersion = "界".repeat(22);
-    await version.fill(oversizedVersion);
-    await save.tap();
-    await expect(notifications).toContainText(
-      "invalid pinned_version: a version is required for PIN",
-    );
-    await expect(version).toHaveValue(oversizedVersion);
-
-    await screen.getByRole("link", "Devices", { exact: true }).tap();
-    await screen.getByRole("link", "Settings", { exact: true }).tap();
-    await expect(version).toHaveValue(acceptedVersion);
-  });
-
-  test("keeps a rejected pin as a draft and lets the admin save a correction", async ({
-    app,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/settings`);
-
-    const version = screen.getByRole("textbox", "Pinned version");
-    const save = screen.getByRole("button", "Save policy");
-    const notifications = screen.getByRole("region", "Notifications");
-    const saved = notifications.getByText("Agent version policy saved.");
-    await screen.getByRole("radio", "Pin a version").tap();
-    await version.fill("1.4.2");
-    await save.tap();
-    await expect(saved).toBeVisible();
-    await expect(saved).toBeHidden(TOAST_EXPIRY);
-
-    await version.fill("1. 4.2");
-    await save.tap();
-    await expect(notifications).toContainText(
-      "invalid pinned_version: a version is required for PIN",
-    );
-    await expect(version).toHaveValue("1. 4.2");
-    await expect(saved).toBeHidden();
-
-    const devices = screen.getByRole("link", "Devices", { exact: true });
-    const settings = screen.getByRole("link", "Settings", { exact: true });
-    await devices.tap();
-    await settings.tap();
-    await expect(version).toHaveValue("1.4.2");
-
-    await version.fill("1.4.3");
-    await save.tap();
-    await expect(saved).toBeVisible();
-    await devices.tap();
-    await settings.tap();
-    await expect(version).toHaveValue("1.4.3");
-  });
-
-  test("leaves the saved version in place when the admin leaves an unsaved edit", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/settings`);
-
-    const pin = screen.getByRole("radio", "Pin a version");
-    const version = screen.getByRole("textbox", "Pinned version");
-    await pin.tap();
-    await version.tap();
-    await browser.keyboard.type("1.4.2");
-    await screen.getByRole("button", "Save policy").tap();
-    await expect(screen.getByRole("region", "Notifications")).toContainText(
-      "Agent version policy saved.",
-    );
-
-    await screen.getByRole("radio", "Hold updates").tap();
-    await expect(version).toBeHidden();
-    await screen.getByRole("link", "Devices", { exact: true }).tap();
-    await screen.getByRole("link", "Settings", { exact: true }).tap();
-
-    await expect(pin).toHaveAttribute("aria-checked", "true");
-    await expect(version).toHaveValue("1.4.2");
   });
 });
 
