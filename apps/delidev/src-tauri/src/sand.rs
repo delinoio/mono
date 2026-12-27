@@ -26,7 +26,7 @@ use crate::{
 type Result<T> = std::result::Result<T, CommandError>;
 
 const DEVICE_SCOPES: &str = "openid offline_access accounts:organizations accounts:billing \
-                             sandcrew:use sandrun:use ownsand:use sandflow:use gateway:manage";
+                             sandcrew:use sandrun:use ownsand:use sandflow:use";
 
 /// Hosts allowed for external system-browser handoffs (checkout, invoices,
 /// GitHub App installation, and Account Center fallback).
@@ -49,7 +49,6 @@ pub enum Product {
     SandRun,
     OwnSand,
     SandFlow,
-    Gateway,
 }
 
 impl Product {
@@ -60,7 +59,6 @@ impl Product {
             Self::SandRun => "https://sandrun.api.delino.io",
             Self::OwnSand => "https://ownsand.api.delino.io",
             Self::SandFlow => "https://sandflow.api.delino.io",
-            Self::Gateway => "https://gateway.api.delino.io",
         }
     }
 
@@ -74,7 +72,6 @@ impl Product {
             Self::SandRun => "sandrun",
             Self::OwnSand => "ownsand",
             Self::SandFlow => "sandflow",
-            Self::Gateway => "gateway",
         };
         match organization_id {
             Some(id) => format!("https://console.delino.io/orgs/{id}/{product}"),
@@ -255,16 +252,6 @@ impl Product {
             | "/delino.sandflow.v1.WorkflowService/SaveMemory"
             | "/delino.sandflow.v1.WorkflowService/ListMemory" => Ok(Self::SandFlow),
 
-            // Delino Gateway (hosted management operations & hybrid
-            // installations)
-            "/delino.gateway.v1.ManagementService/Execute"
-            | "/delino.gateway.v1.CloudService/RegisterInstallation"
-            | "/delino.gateway.v1.CloudService/ListInstallations"
-            | "/delino.gateway.v1.CloudService/GetInstallation"
-            | "/delino.gateway.v1.CloudService/PublishPolicy"
-            | "/delino.gateway.v1.CloudService/RotateInstallation"
-            | "/delino.gateway.v1.CloudService/RevokeInstallation" => Ok(Self::Gateway),
-
             _ => Err(CommandError::invalid(Field::Resource)),
         }
     }
@@ -415,7 +402,6 @@ impl Sand {
                     ("resource", Product::SandRun.api()),
                     ("resource", Product::OwnSand.api()),
                     ("resource", Product::SandFlow.api()),
-                    ("resource", Product::Gateway.api()),
                 ],
             )
             .await?;
@@ -703,7 +689,6 @@ mod tests {
             (Product::SandRun, "sandrun"),
             (Product::OwnSand, "ownsand"),
             (Product::SandFlow, "sandflow"),
-            (Product::Gateway, "gateway"),
         ] {
             assert_eq!(
                 product.console(None),
@@ -759,10 +744,6 @@ mod tests {
         assert_eq!(
             Product::procedure("/delino.sandflow.v1.WorkflowService/ListWorkflows").unwrap(),
             Product::SandFlow
-        );
-        assert_eq!(
-            Product::procedure("/delino.gateway.v1.ManagementService/Execute").unwrap(),
-            Product::Gateway
         );
         assert!(Config::new("http://tenant.test", "native").is_none());
         assert!(Config::new("https://tenant.test", "").is_none());
@@ -882,7 +863,28 @@ mod tests {
         });
         let requests = fixture.received();
         assert_eq!(requests.len(), 6);
-        assert_eq!(requests[0].body.matches("resource=").count(), 6);
+        let form = url::form_urlencoded::parse(requests[0].body.as_bytes());
+        let values = |field: &str| {
+            form.filter_map(|(key, value)| (key == field).then_some(value))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            values("resource"),
+            [
+                "https://accounts.api.delino.io",
+                "https://sandcrew.api.delino.io",
+                "https://sandrun.api.delino.io",
+                "https://ownsand.api.delino.io",
+                "https://sandflow.api.delino.io",
+            ]
+        );
+        assert_eq!(
+            values("scope"),
+            [
+                "openid offline_access accounts:organizations accounts:billing sandcrew:use \
+                 sandrun:use ownsand:use sandflow:use"
+            ]
+        );
         assert!(requests[1].body.contains("device_code=device"));
         assert!(requests[2].body.contains("refresh_token=first"));
         assert!(requests[3].body.contains("refresh_token=second"));
