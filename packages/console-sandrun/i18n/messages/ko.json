@@ -354,7 +354,7 @@
   "common.decrease": "줄이기",
   "common.increase": "늘리기",
   "members.title": "멤버",
-  "members.description": "이 SandRun 조직을 사용할 수 있는 멤버입니다. SandRun 멤버십은 OwnSand 멤버십과 별개입니다. 프로필 정보는 Delino 계정에서 가져옵니다.",
+  "members.description": "이 SandRun 조직을 사용할 수 있는 멤버입니다. SandRun 멤버십은 OwnSand 멤버십과 별개입니다. 멤버 이름은 각자의 Delino 계정에서 가져옵니다.",
   "members.leave": "조직 나가기",
   "members.joined": "가입: {time}",
   "members.roleOf": "{name} 님의 역할",

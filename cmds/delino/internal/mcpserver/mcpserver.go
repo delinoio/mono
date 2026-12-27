@@ -89,7 +89,7 @@ func New(cfg Config) *Server {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{cfg: cfg, ctx: ctx, cancel: cancel, transfers: map[string]*transfer{}}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "sandrun", Title: "SandRun dev sessions", Version: cfg.Version}, &mcp.ServerOptions{
-		Instructions: "Dev sessions are Linux, macOS or Windows sandboxes on the team's SandRun device pool. " +
+		Instructions: "Dev sessions are Linux or macOS sandboxes on the team's SandRun device pool. " +
 			"Call list_profiles, create_session and wait_session until the state is RUNNING, then sync the local working tree, " +
 			"run builds and tests with exec, read more output with exec_output, and copy results back with download. " +
 			"Tool calls wait at most 50 seconds; call wait_session, exec_output or transfer_status again while work continues. " +
