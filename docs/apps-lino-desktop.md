@@ -69,9 +69,9 @@ For iOS, reqwest uses `native-tls` and Apple's Security framework for HTTPS. The
 
 Before distribution, the exporter must review the actual build, destination countries and any separate reporting obligations under [EAR § 740.17](https://www.bis.gov/regulations/ear/740). The plist is not a government filing. Reassess the declaration and any required documentation before shipping changes to encryption, bundled SDKs, network providers or distribution territories.
 
-### Apple silicon release
+### Desktop release
 
-After the version tag lands, run `gh workflow run lino-macos.yml --ref main` to prepare the [draft release](repository-workflow-contract.md#lino-macos-releases). Download the draft with `gh release download '@apps/lino@<version>'` into an empty directory. Verify `shasum -a 256 -c SHA256SUMS` and `xcrun stapler validate Lino_<version>_macos-arm64.dmg`. Run the macOS acceptance checks above on a disposable Apple silicon Mac with the signed disk image and the matching OwnSand installer. Leave the draft unpublished if any check fails. Once the checks pass, publish the tested files unchanged with `gh release edit '@apps/lino@<version>' --draft=false --latest=false`. Windows and Intel Mac installers are outside this workflow.
+After tagging, deployment prepares a [draft release](repository-workflow-contract.md#lino-desktop-releases). If preparation fails, retry with `gh workflow run lino-desktop.yml --ref main`. Download the draft with `gh release download '@apps/lino@<version>'` into an empty directory. Verify `shasum -a 256 -c SHA256SUMS` and `xcrun stapler validate Lino_<version>_macos-arm64.dmg`. Run the macOS acceptance checks above on a disposable Apple silicon Mac with the signed disk image and the matching OwnSand installer. Validate the staple on `Lino_<version>_macos-x64.dmg` and repeat the Mac checks on Intel. Verify installation and removal of the unsigned Windows x64 NSIS installer. On Linux x64, test the AppImage, Debian and RPM packages. Verify sign-in, chat, file saving, notifications and sign-out on each desktop before publication. Leave the draft unpublished if any check fails. Once the checks pass, publish the tested files unchanged with `gh release edit '@apps/lino@<version>' --draft=false --latest=false`. These installers require manual updates.
 
 ## Dependencies and Integrations
 

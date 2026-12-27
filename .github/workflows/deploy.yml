@@ -2,10 +2,11 @@ name: Deploy
 # Pending changesets on `main` select the jobs to run. Builds run in parallel
 # and signing starts as each job's inputs become available. Deploy servers
 # (Fly.io and the shared VPS), then static sites (Cloudflare Pages). Both
-# deployments can overlap DeliDev builds and signing and the Lino iOS build.
+# deployments can overlap DeliDev builds and signing and all Lino builds.
 # Wait for all selected builds, signatures and deployments before tagging.
-# After tagging, publish binaries, npm packages and DeliDev, and upload Lino
-# to TestFlight. The Gateway image on GHCR waits for binary publication.
+# After tagging, publish binaries, npm packages and DeliDev. Stage the Lino
+# desktop draft and upload Lino to TestFlight. The Gateway image on GHCR
+# waits for binary publication.
 # The PlanetScale Postgres database has no migration job yet; see
 # docs/repository-workflow-contract.md#deployment-workflow.
 on:
@@ -84,7 +85,7 @@ jobs:
         env:
           DISPATCH_SHA: ${{ github.sha }}
         run: |
-          if ! git diff --quiet "$DISPATCH_SHA" HEAD -- .github/workflows/deploy.yml .github/workflows/lino-ios-build.yml .github/workflows/lino-ios.yml scripts/ci/; then
+          if ! git diff --quiet "$DISPATCH_SHA" HEAD -- .github/workflows/deploy.yml .github/workflows/ci-lino.yml .github/workflows/lino-desktop.yml .github/workflows/lino-ios.yml scripts/ci/; then
             echo "::error::The deploy workflow or its scripts changed on main after this run was dispatched at $DISPATCH_SHA. Start a new deployment."
             exit 1
           fi
@@ -420,12 +421,53 @@ jobs:
       ref: ${{ needs.plan.outputs.sha }}
       version: ${{ needs.plan.outputs.delidev_version }}
 
+  build-lino-macos:
+    name: Build Lino for macOS
+    needs: plan
+    if: needs.plan.outputs.lino_version != ''
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
+    with:
+      platform: macos
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
+
+  build-lino-windows:
+    name: Build Lino for Windows
+    needs: plan
+    if: needs.plan.outputs.lino_version != ''
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
+    with:
+      platform: windows
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
+
+  build-lino-linux:
+    name: Build Lino for Linux
+    needs: plan
+    if: needs.plan.outputs.lino_version != ''
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
+    with:
+      platform: linux
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
+
+  build-lino-android:
+    name: Build Lino for Android
+    needs: plan
+    if: needs.plan.outputs.lino_version != ''
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
+    with:
+      platform: android
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
+
   build-lino-ios:
     name: Build Lino for iOS
     needs: plan
     if: needs.plan.outputs.lino_version != ''
-    uses: ./.github/workflows/lino-ios-build.yml # zizmor: ignore[self-repository]
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
     with:
+      platform: ios
       revision: ${{ needs.plan.outputs.sha }}
       version: ${{ needs.plan.outputs.lino_version }}
 
@@ -763,7 +805,7 @@ jobs:
 
   deploy-servers:
     name: Deploy servers
-    # DeliDev and Lino iOS jobs can run alongside both deployments.
+    # DeliDev and Lino jobs can run alongside both deployments.
     # `!failure()` allows skipped jobs when the plan selects only some targets.
     needs:
       [
@@ -1040,13 +1082,17 @@ jobs:
         sign-ownsand-windows,
         build-npm-packages,
         build-delidev,
+        build-lino-macos,
+        build-lino-windows,
+        build-lino-linux,
+        build-lino-android,
         build-lino-ios,
         sign-delidev-macos,
         sign-delidev-ios,
         sign-delidev-android,
         sign-delidev-updates,
       ]
-    # Wait for both deployments, the DeliDev builds and signatures, and Lino iOS.
+    # Wait for both deployments, the DeliDev builds and signatures, and all Lino builds.
     # Jobs skipped by the plan do not block the release.
     if: ${{ !cancelled() && !failure() && needs.plan.outputs.has_changesets == 'true' }}
     runs-on: ubuntu-latest
@@ -1475,6 +1521,26 @@ jobs:
       APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
       LINO_APPLE_APP_STORE_PROVISIONING_PROFILE: ${{ secrets.LINO_APPLE_APP_STORE_PROVISIONING_PROFILE }}
       LINO_SHARE_APPLE_APP_STORE_PROVISIONING_PROFILE: ${{ secrets.LINO_SHARE_APPLE_APP_STORE_PROVISIONING_PROFILE }}
+      APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+      APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+      APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+
+  prepare-lino-desktop:
+    needs:
+      [plan, build-lino-macos, build-lino-windows, build-lino-linux, release]
+    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.plan.outputs.lino_version != '' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/lino-desktop.yml # zizmor: ignore[self-repository]
+    with:
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
+      macos: ${{ needs.build-lino-macos.outputs.artifact }}
+      linux: ${{ needs.build-lino-linux.outputs.artifact }}
+      windows: ${{ needs.build-lino-windows.outputs.artifact }}
+    secrets:
+      APPLE_DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12 }}
+      APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
       APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
       APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
       APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}

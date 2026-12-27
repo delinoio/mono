@@ -1,0 +1,196 @@
+name: Build Lino
+# CI checks the full matrix. A deployment calls one platform at a time so
+# each caller gets the artifact ID of exactly one successful build.
+on:
+  workflow_call:
+    inputs:
+      base:
+        type: string
+      head:
+        type: string
+      revision:
+        type: string
+      version:
+        type: string
+      platform:
+        type: string
+    outputs:
+      lino-build:
+        value: ${{ jobs.lino-build.outputs.result || 'skipped' }}
+      artifact:
+        value: ${{ jobs.lino-build.outputs.artifact }}
+permissions:
+  contents: read
+jobs:
+  lino-build:
+    name: Lino for ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ inputs.platform && fromJSON(format('["{0}"]', inputs.platform)) || fromJSON('["macos","windows","linux","android","ios"]') }}
+    runs-on: ${{ matrix.platform == 'windows' && 'windows-2025' || matrix.platform == 'macos' && 'macos-15' || matrix.platform == 'ios' && 'macos-26' || 'ubuntu-24.04' }}
+    timeout-minutes: 150
+    outputs:
+      result: ${{ job.status }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+      LINO_LOGTO_ENDPOINT: ${{ vars.LOGTO_ENDPOINT }}
+      LINO_LOGTO_APP_ID: ${{ vars.LINO_LOGTO_APP_ID }}
+    steps:
+      - if: matrix.platform == 'windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.revision }}
+          lfs: ${{ inputs.version != '' }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare the planned version
+        if: inputs.version != ''
+        run: |
+          set -euo pipefail
+          [[ "$LINO_LOGTO_ENDPOINT" == https://auth.delino.io ]]
+          [[ "$LINO_LOGTO_APP_ID" =~ ^[a-zA-Z0-9_-]+$ ]]
+          node scripts/ci/native-version.mjs set @apps/lino "$VERSION"
+          node scripts/ci/native-version.mjs check
+          git add --update
+      - name: Install Linux build packages
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev file patchelf xdg-utils xvfb
+      - name: Install the Android SDK and NDK
+        if: matrix.platform == 'android'
+        run: |
+          set -euo pipefail
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          ndk=29.0.14206865
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37" "ndk;$ndk"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - name: Build and check the unsigned packages
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          targets=()
+          case "$PLATFORM" in
+            macos) targets=(--target aarch64-apple-darwin --target x86_64-apple-darwin) ;;
+            android) targets=(--target aarch64-linux-android --target armv7-linux-androideabi --target i686-linux-android --target x86_64-linux-android) ;;
+            ios) targets=(--target aarch64-apple-ios) ;;
+          esac
+          toolchain="$(tr -d '[:space:]' < rust-toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal "${targets[@]}"
+          out="$RUNNER_TEMP/lino"
+          mkdir "$out"
+          notices=(LICENSE-APACHE NOTICE npm/LICENSES.txt rust/LICENSES.txt rust/STANDARD-LIBRARY.html)
+          case "$PLATFORM" in
+            macos)
+              for arch in aarch64 x86_64; do
+                target="$arch-apple-darwin"
+                pnpm --filter @apps/lino tauri build --ci --no-sign --bundles app --target "$target"
+                dir="target/$target/release/bundle/macos"
+                for file in "${notices[@]}"; do test -s "$dir/Lino.app/Contents/Resources/licenses/$file"; done
+                COPYFILE_DISABLE=1 tar -cf "$out/Lino-$arch.tar" -C "$dir" Lino.app
+              done
+              ;;
+            windows)
+              pnpm --filter @apps/lino tauri build --ci --bundles nsis
+              files="$(7z l target/release/bundle/nsis/*-setup.exe)"
+              for file in "${notices[@]}"; do grep -F "licenses/$file" <<< "${files//\\//}"; done
+              cp target/release/bundle/nsis/*-setup.exe "$out/Lino_${VERSION}_windows-x64-setup.exe"
+              ;;
+            linux)
+              pnpm --filter @apps/lino tauri build --ci --bundles deb,rpm
+              files="$(dpkg-deb --contents target/release/bundle/deb/*.deb)"
+              for file in "${notices[@]}"; do grep -F "/licenses/$file" <<< "$files"; done
+              for file in LICENSE.txt CREDITS.html; do grep -F "/share/doc/lino/cef/$file" <<< "$files"; done
+              # The Tauri CLI downloads its AppImage script with one request, so one
+              # server error of raw.githubusercontent.com fails the bundle. Repeat
+              # only the bundle of the compiled app, and only for a 5xx status.
+              # Build all three packages with one command when the CLI repeats the
+              # download itself.
+              log="$RUNNER_TEMP/appimage.log"
+              for delay in 10 20 40 0; do
+                if pnpm --filter @apps/lino tauri bundle --ci --bundles appimage 2>&1 | tee "$log"; then
+                  break
+                fi
+                if [ "$delay" = 0 ] || ! grep -Eq 'http status: 5[0-9]{2}' "$log"; then
+                  exit 1
+                fi
+                echo "::warning::The AppImage script download failed. Next attempt in ${delay}s."
+                sleep "$delay"
+              done
+              cp target/release/bundle/deb/*.deb "$out/Lino_${VERSION}_linux-x64.deb"
+              cp target/release/bundle/rpm/*.rpm "$out/Lino_${VERSION}_linux-x64.rpm"
+              cp target/release/bundle/appimage/*.AppImage "$out/Lino_${VERSION}_linux-x64.AppImage"
+              mkdir "$RUNNER_TEMP/extracted"
+              (cd "$RUNNER_TEMP/extracted" && "$out/Lino_${VERSION}_linux-x64.AppImage" --appimage-extract >/dev/null)
+              for file in appimage/LICENSES.txt "${notices[@]}"; do
+                find "$RUNNER_TEMP/extracted" -path "*/lib/Lino/licenses/$file" -size +0 | grep .
+              done
+              ;;
+            android)
+              # Gradle downloads the Android dependencies from public repositories
+              # and requests a file only once when the answer is 403, which Maven
+              # Central sometimes sends to a runner. Repeat only this build, and
+              # only for a 403, 429 or 5xx answer of a repository. Cargo reuses
+              # the compiled libraries. Remove the repeat when Gradle repeats
+              # these requests itself.
+              log="$RUNNER_TEMP/android.log"
+              for delay in 30 60 120 0; do
+                if pnpm --filter @apps/lino tauri android build --ci --aab 2>&1 | tee "$log"; then
+                  break
+                fi
+                if [ "$delay" = 0 ] || ! grep -Eq "Could not (GET|HEAD) '[^']+'\. Received status code (403|429|5[0-9]{2}) from server" "$log"; then
+                  exit 1
+                fi
+                echo "::warning::A Gradle dependency download failed. Next attempt in ${delay}s."
+                sleep "$delay"
+              done
+              cp apps/lino/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/*.aab "$out/Lino.aab"
+              files="$(unzip -Z1 "$out/Lino.aab")"
+              for file in "${notices[@]}"; do grep -Fx "base/assets/licenses/$file" <<< "$files"; done
+              for abi in arm64-v8a armeabi-v7a x86 x86_64; do grep -Fx "base/lib/$abi/liblino_lib.so" <<< "$files"; done
+              git diff --exit-code
+              ;;
+            ios)
+              pnpm --filter @apps/lino tauri ios build --ci --archive-only --no-sign
+              git diff --exit-code
+              dir=apps/lino/src-tauri/gen/apple/build
+              app="$dir/lino_iOS.xcarchive/Products/Applications/Lino.app"
+              for file in "${notices[@]}"; do test -s "$app/assets/licenses/$file"; done
+              test -s "$app/PlugIns/LinoShare.appex/LinoShare"
+              COPYFILE_DISABLE=1 tar -cf "$out/Lino.xcarchive.tar" -C "$dir" lino_iOS.xcarchive
+              ;;
+            *) exit 1 ;;
+          esac
+      - id: upload
+        if: inputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lino-unsigned-${{ matrix.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lino
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Require the unsigned artifact ID
+        if: inputs.version != '' && steps.upload.outputs.artifact-id == ''
+        run: exit 1
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          BASE: ${{ inputs.base }}
+          HEAD_SHA: ${{ inputs.head || inputs.revision }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          echo "Lino $PLATFORM unsigned build for $BASE..$HEAD_SHA, version ${VERSION:-development}: $RESULT. Installation, signing and app launch skipped." >> "$GITHUB_STEP_SUMMARY"
