@@ -2358,6 +2358,77 @@ test("sets RequiresKey true when adding a hosted Gateway provider", async () => 
   );
 });
 
+test("renders Gateway budget alerts from ledger.Alert fields", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "budget.alerts") {
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify([
+            {
+              ID: "al-1",
+              ScopeID: "key:ci-runner",
+              Kind: "threshold",
+              Period: "daily",
+              Percent: 80,
+              Used: 8_000_000,
+              Amount: 10_000_000,
+            },
+            {
+              ID: "al-2",
+              ScopeID: "workspace",
+              Kind: "overage",
+              Period: "monthly",
+              Percent: 105,
+              Used: 105_000_000,
+              Amount: 100_000_000,
+            },
+            {
+              ID: "al-3",
+              ScopeID: "provider:anthropic",
+              Kind: "unknown_price",
+            },
+            {
+              ID: "al-4",
+              ScopeID: "provider:openai",
+              Kind: "unverified",
+            },
+          ]),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  expect(await screen.findByText("key:ci-runner · daily")).toBeTruthy();
+  expect(screen.getByText(/\$8\.00 \/ \$10\.00/)).toBeTruthy();
+  expect(screen.getByText("80% threshold").getAttribute("data-variant")).toBe(
+    "warning",
+  );
+  expect(screen.getByText("workspace · monthly")).toBeTruthy();
+  expect(screen.getByText("Overage").getAttribute("data-variant")).toBe(
+    "danger",
+  );
+  expect(screen.getByText("Unknown price").getAttribute("data-variant")).toBe(
+    "warning",
+  );
+  expect(
+    screen.getByText("Unverified charge").getAttribute("data-variant"),
+  ).toBe("warning");
+});
+
 test("invites organization members and creates session secrets in Workspace Admin", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),

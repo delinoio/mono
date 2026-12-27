@@ -194,11 +194,87 @@ interface GatewayUsageRecord {
   MicroUSD?: number | string;
 }
 
+enum GatewayAlertKind {
+  Threshold = "threshold",
+  Overage = "overage",
+  UnknownPrice = "unknown_price",
+  Unverified = "unverified",
+}
+
 interface GatewayAlert {
   ID?: string;
-  Message?: string;
-  Scope?: string;
-  Severity?: string;
+  Workspace?: string;
+  ScopeID?: string;
+  At?: string;
+  Kind?: string;
+  Period?: string;
+  Percent?: number;
+  Used?: number | string;
+  Amount?: number | string;
+}
+
+function describeGatewayAlert(
+  alert: GatewayAlert,
+  lang: string,
+): {
+  title: string;
+  detail: string;
+  badgeLabel: string;
+  badgeVariant: BadgeVariant;
+} {
+  let badgeLabel = alert.Kind || "Alert";
+  let badgeVariant = BadgeVariant.Neutral;
+  switch (alert.Kind?.toLowerCase()) {
+    case GatewayAlertKind.Overage:
+      badgeLabel = "Overage";
+      badgeVariant = BadgeVariant.Danger;
+      break;
+    case GatewayAlertKind.Threshold:
+      badgeLabel = alert.Percent ? `${alert.Percent}% threshold` : "Threshold";
+      badgeVariant = BadgeVariant.Warning;
+      break;
+    case GatewayAlertKind.UnknownPrice:
+      badgeLabel = "Unknown price";
+      badgeVariant = BadgeVariant.Warning;
+      break;
+    case GatewayAlertKind.Unverified:
+      badgeLabel = "Unverified charge";
+      badgeVariant = BadgeVariant.Warning;
+      break;
+  }
+
+  const titleParts = [alert.ScopeID || alert.ID || "Budget"];
+  if (alert.Period) titleParts.push(alert.Period);
+  const title = titleParts.join(" · ");
+
+  const detailParts: string[] = [];
+  const usedMicros =
+    alert.Used !== undefined ? toBigIntMicros(alert.Used) : null;
+  const amountMicros =
+    alert.Amount !== undefined ? toBigIntMicros(alert.Amount) : null;
+  if (usedMicros !== null && amountMicros !== null && amountMicros > 0n) {
+    detailParts.push(
+      `${formatUsd(usedMicros, lang)} / ${formatUsd(amountMicros, lang)}`,
+    );
+  } else if (usedMicros !== null && usedMicros > 0n) {
+    detailParts.push(formatUsd(usedMicros, lang));
+  }
+  if (
+    alert.Percent &&
+    alert.Kind?.toLowerCase() !== GatewayAlertKind.Threshold
+  ) {
+    detailParts.push(`${alert.Percent}%`);
+  }
+  if (alert.ScopeID && alert.ID) {
+    detailParts.push(alert.ID);
+  }
+
+  return {
+    title,
+    detail: detailParts.join(" · "),
+    badgeLabel,
+    badgeVariant,
+  };
 }
 
 function parseJson<T>(raw: string | undefined, fallback: T): T {
@@ -709,24 +785,33 @@ export function GatewayWorkspace({
                 title={t("gateway.alerts")}
                 count={alerts.data?.length}
               >
-                {!alerts.data ? (
+                {alerts.isError ? (
+                  <Failure error={alerts.error} retry={alerts.refetch} />
+                ) : !alerts.data ? (
                   <LoadingList rows={2} />
                 ) : alerts.data.length === 0 ? (
                   <EmptyState title={t("gateway.noAlerts")} />
                 ) : (
                   <ul className="list">
-                    {alerts.data.map((alert, index) => (
-                      <li key={alert.ID ?? String(index)} className="list-row">
-                        <div className="list-main">
-                          <span className="list-title">
-                            {alert.Message || alert.Scope || alert.ID}
-                          </span>
-                        </div>
-                        <Badge variant={BadgeVariant.Warning}>
-                          {alert.Severity || "Alert"}
-                        </Badge>
-                      </li>
-                    ))}
+                    {alerts.data.map((alert, index) => {
+                      const view = describeGatewayAlert(alert, lang);
+                      return (
+                        <li
+                          key={alert.ID ?? String(index)}
+                          className="list-row"
+                        >
+                          <div className="list-main">
+                            <span className="list-title">{view.title}</span>
+                            {view.detail ? (
+                              <span className="list-sub">{view.detail}</span>
+                            ) : null}
+                          </div>
+                          <Badge variant={view.badgeVariant}>
+                            {view.badgeLabel}
+                          </Badge>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </SectionCard>
