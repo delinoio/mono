@@ -8,8 +8,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// repairWriteWorkspaceMode gives the workspace that Mkdir just created in the
-// pinned parent mode 0700, whatever the umask removed.
+// repairWriteWorkspaceMode gives the workspace in the pinned parent mode 0700,
+// whatever the umask removed.
 //
 // A directory that the umask left readable by its owner is opened without
 // following links, compared with the entry that was inspected, and changed
@@ -22,7 +22,7 @@ import (
 // replacement is a directory of this account with no group or other access.
 // Remove the second path when a descriptor without access, such as O_SEARCH
 // on every supported system, is available.
-func repairWriteWorkspaceMode(parent int, name string) error {
+func repairWriteWorkspaceMode(parent int, name string, origin workspaceOrigin) error {
 	var before unix.Stat_t
 	if err := unix.Fstatat(parent, name, &before, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
@@ -40,9 +40,9 @@ func repairWriteWorkspaceMode(parent int, name string) error {
 		err = unix.Fchmodat(parent, name, uint32(writeReservationDirMode), unix.AT_SYMLINK_NOFOLLOW)
 	}
 	if err != nil {
-		if err != errWriteWorkspaceRejected {
+		if err != errWriteWorkspaceRejected && origin == createdWorkspace {
 			// Do not leave a directory that the helper cannot use. A removal
-			// failure leaves it for the next acquisition to reject.
+			// failure leaves it for the next acquisition to repair.
 			removePinnedWorkspace(parent, name, &before)
 		}
 		return err

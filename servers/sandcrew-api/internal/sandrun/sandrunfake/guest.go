@@ -29,6 +29,8 @@ type Guest struct {
 	files map[string][]byte
 	execs map[string]*Exec
 	order []*Exec
+	// emptyResponses counts the responses without an event that are still due.
+	emptyResponses int
 }
 
 // Exec is one command of a guest. Stdout before retained was discarded.
@@ -298,6 +300,21 @@ func (g *Guest) Truncate(e *Exec, offset int64) {
 	})
 }
 
+// SendEmptyResponse makes one bridge exec stream of the guest send a response
+// without an event, which the SandRun contract does not allow. The open stream
+// sends it next, or the next stream sends it before its first event.
+func (g *Guest) SendEmptyResponse() { g.f.locked(func() { g.emptyResponses++ }) }
+
+// takeEmptyResponse reports whether the stream of the exec sends a response
+// without an event now. The caller holds the lock.
+func (g *Guest) takeEmptyResponse(e *Exec) bool {
+	if g.emptyResponses == 0 || !slices.Contains(e.Command, "--state-dir") {
+		return false
+	}
+	g.emptyResponses--
+	return true
+}
+
 // Exit ends the exec with an exit code.
 func (g *Guest) Exit(e *Exec, code int64) {
 	g.f.locked(func() {
@@ -382,6 +399,14 @@ func (f *Fake) AttachDevSessionExec(ctx context.Context, r *connect.Request[v1.A
 // follow sends the events of an exec from the stdout offset until it ends or
 // the sandbox stops running.
 func (g *Guest) follow(ctx context.Context, e *Exec, offset int64, send func(*v1.DevSessionExecEvent) error) error {
+	g.f.mu.Lock()
+	empty := g.takeEmptyResponse(e)
+	g.f.mu.Unlock()
+	if empty {
+		if err := send(nil); err != nil {
+			return err
+		}
+	}
 	if err := send(&v1.DevSessionExecEvent{Event: &v1.DevSessionExecEvent_Started{Started: &v1.DevSessionExecStarted{ExecId: e.ID, StartTime: timestamppb.Now()}}}); err != nil {
 		return err
 	}
@@ -394,6 +419,13 @@ func (g *Guest) follow(ctx context.Context, e *Exec, offset int64, send func(*v1
 		if rotation != g.f.rotation {
 			g.f.mu.Unlock()
 			return nil
+		}
+		if g.takeEmptyResponse(e) {
+			g.f.mu.Unlock()
+			if err := send(nil); err != nil {
+				return err
+			}
+			continue
 		}
 		var ev *v1.DevSessionExecEvent
 		if offset < e.retained {

@@ -269,6 +269,93 @@ func TestReadBatch(t *testing.T) {
 	}
 }
 
+// callerFunc is a gateway that a test controls.
+type callerFunc func(ctx context.Context, action string) error
+
+func (f callerFunc) Call(ctx context.Context, action string, _, _ any) error { return f(ctx, action) }
+
+// An interrupt can arrive before, between or during the calls of a batch. Every
+// account has a result in all cases, and the result says which were not sent.
+func TestInterruptedBatch(t *testing.T) {
+	accounts := []connect.Account{{Name: "a"}, {Name: "b"}, {Name: "c"}}
+	for _, tc := range []struct {
+		name string
+		// The interrupt arrives in this call, or before the batch when it is 0.
+		call int
+		// during is true when the interrupt ends the call, and false when the
+		// gateway already answered.
+		during        bool
+		unknown       string
+		notAttempted  []string
+		summaryPrefix string
+	}{
+		{name: "not interrupted", call: -1},
+		{name: "before the first call", notAttempted: []string{"a", "b", "c"}, summaryPrefix: "3 of 3"},
+		{name: "between calls", call: 1, notAttempted: []string{"b", "c"}, summaryPrefix: "2 of 3"},
+		{name: "during a call", call: 2, during: true, unknown: "b", notAttempted: []string{"c"}, summaryPrefix: "2 of 3"},
+		{name: "during the last call", call: 3, during: true, unknown: "c", summaryPrefix: "1 of 3"},
+		{name: "after the last call", call: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.call == 0 {
+				cancel()
+			}
+			calls := 0
+			k := &connect.Connector{Caller: callerFunc(func(ctx context.Context, _ string) error {
+				if calls++; calls == tc.call {
+					cancel()
+					if tc.during {
+						return ctx.Err()
+					}
+				}
+				return nil
+			})}
+			results := k.ConnectBatch(ctx, connect.Service{ID: "x"}, "plans", accounts)
+			if len(results) != len(accounts) {
+				t.Fatalf("%+v", results)
+			}
+			var unknown string
+			var notAttempted []string
+			for i, r := range results {
+				if r.Name != accounts[i].Name || r.Service != "x" || r.Pool != "plans" {
+					t.Errorf("%+v", r)
+				}
+				switch {
+				case r.Status == connect.Unverified:
+				case r.Error.Refused():
+					if r.Error.Code != "not_attempted" || len(r.NextSteps) != 0 || !strings.Contains(r.Failure(), "saved nothing") {
+						t.Errorf("%+v %+v", r, r.Error)
+					}
+					notAttempted = append(notAttempted, r.Name)
+				default:
+					unknown += r.Name
+				}
+			}
+			if unknown != tc.unknown || !slices.Equal(notAttempted, tc.notAttempted) {
+				t.Errorf("unknown %q, not attempted %q", unknown, notAttempted)
+			}
+			var out bytes.Buffer
+			err := options{}.printResults(&out, results, true)
+			want := ""
+			if tc.summaryPrefix != "" {
+				want = "accounts that need attention: " + tc.summaryPrefix + ". See the result"
+			}
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if got != want {
+				t.Errorf("summary %q, want %q", got, want)
+			}
+			if strings.Count(out.String(), "Account: ") != len(accounts) || strings.Count(out.String(), "Not attempted") != len(tc.notAttempted) {
+				t.Error(out.String())
+			}
+		})
+	}
+}
+
 // accountRun runs the command in its own process, like an agent does.
 func accountRun(t *testing.T, input string, args ...string) (string, string, error) {
 	t.Helper()

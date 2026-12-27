@@ -309,7 +309,7 @@ const topUpKey = "0197f2c0-0000-7000-8000-000000000001"
 
 func (f *fixture) manualTopUp(acct, key string) error {
 	f.t.Helper()
-	_, err := f.s.CreateTopUp(ctx(), acct, "admin-user", key, 25*usd, func(pgx.Tx) error { return nil }, nil, nil)
+	_, err := f.s.CreateTopUp(ctx(), acct, "admin-user", key, 25*usd, TopUpNewCharge, func(pgx.Tx) error { return nil }, nil, nil)
 	return err
 }
 

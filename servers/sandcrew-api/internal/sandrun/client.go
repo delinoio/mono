@@ -246,7 +246,12 @@ func (s *stream[Res, Event]) finish(err error) {
 func (s *stream[Res, Event]) Next() (*Event, error) {
 	if s.res.Receive() {
 		s.silent.Reset(streamSilence)
-		return s.event(s.res.Msg()), nil
+		// An exec response wraps one event. Without it, the stream is broken.
+		event, err := present(s.event(s.res.Msg()), nil)
+		if err != nil {
+			s.finish(err)
+		}
+		return event, err
 	}
 	err := s.res.Err()
 	if err != nil && s.ctx.Err() == nil && Code(err) == connect.CodeCanceled {

@@ -326,12 +326,7 @@ func (o options) account(ctx context.Context, in io.Reader, out, notice io.Write
 			if err != nil {
 				return err
 			}
-			for _, a := range accounts {
-				results = append(results, k.Connect(ctx, input.service, args.pool, a))
-				if ctx.Err() != nil {
-					break
-				}
-			}
+			results = k.ConnectBatch(ctx, input.service, args.pool, accounts)
 		} else {
 			entry, err := input.read(ctx)
 			if err != nil {

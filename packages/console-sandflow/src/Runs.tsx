@@ -33,6 +33,7 @@ import {
   Problem,
   useCompactViewport,
   useRefresh,
+  useResume,
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
@@ -86,7 +87,13 @@ function formatRunOption(
   return parts.join(" · ");
 }
 
-export function Runs({ workflow }: { workflow: Workflow }) {
+export function Runs({
+  workflow,
+  visible = true,
+}: {
+  workflow: Workflow;
+  visible?: boolean;
+}) {
   const { t, lang } = useI18n();
   const compact = useCompactViewport();
   const { workflowId, eventName } = workflow;
@@ -94,8 +101,9 @@ export function Runs({ workflow }: { workflow: Workflow }) {
   const list = useInfiniteQuery(
     methods.listRuns,
     { workflowId, pageToken: "" },
-    { ...pagination, refetchInterval: 8000 },
+    { ...pagination, refetchInterval: visible ? 8000 : false },
   );
+  useResume(visible, list.refetch);
   const items = list.data?.pages.flatMap((page) => page.runs) ?? [];
   const runId = selected ?? items[0]?.runId;
   // A scheduled start must not replace a run while the owner reviews it.
@@ -155,6 +163,7 @@ export function Runs({ workflow }: { workflow: Workflow }) {
             key={runId}
             runId={runId}
             organizationId={workflow.organizationId}
+            visible={visible}
           />
         ) : (
           <p role="status">{t(list.isPending ? "loading" : "noRuns")}</p>
@@ -221,7 +230,9 @@ function Start({
               onChange={(e) => setEvent(e.target.value === "event")}
             >
               <option value="manual">{t("manual")}</option>
-              <option value="event">{eventName}</option>
+              <option value="event">
+                {t("eventOption", { name: eventName })}
+              </option>
             </select>
           </label>
         )}
@@ -266,9 +277,11 @@ interface Controls {
 export function Timeline({
   runId,
   organizationId,
+  visible = true,
 }: {
   runId: string;
   organizationId: string;
+  visible?: boolean;
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
@@ -278,9 +291,10 @@ export function Timeline({
     { runId },
     {
       refetchInterval: (query) =>
-        terminal(query.state.data?.run?.status) ? false : 2500,
+        !visible || terminal(query.state.data?.run?.status) ? false : 2500,
     },
   );
+  useResume(visible, query.refetch);
   const action = useMutation(methods.intervene, { onSuccess: refresh });
   const run = query.data?.run;
   if (!run)
@@ -665,7 +679,7 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
       <div className="stack compact">
         <small>{t("resolveHint")}</small>
         <label>
-          {t("result")} (JSON, ≤ 64 KiB)
+          {t("resolveResult")}
           <textarea
             className="code"
             rows={5}

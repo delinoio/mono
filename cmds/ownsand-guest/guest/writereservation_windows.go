@@ -4,6 +4,7 @@ package guest
 
 import (
 	"crypto/rand"
+	"io/fs"
 	"os"
 	"runtime"
 	"unsafe"
@@ -36,6 +37,10 @@ func mkdirWriteReservation(path string) error {
 	}
 	return nil
 }
+
+// restoreWriteWorkspaceAccess does nothing on Windows, where the protected ACL
+// of the workspace grants access and checkWriteWorkspaceAccess verifies it.
+func restoreWriteWorkspaceAccess(string, fs.FileInfo) error { return nil }
 
 // repairWriteReservationDir does nothing on Windows, which ignores Unix
 // permission bits. The protected ACL set at creation already grants access.

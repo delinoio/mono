@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
+	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
 )
 
@@ -43,6 +45,37 @@ const (
 	// still spend up to providerCallTimeout plus topUpOutcomeTimeout.
 	autoTopUpBudget = 30 * time.Second
 )
+
+// TopUpIntent tells CreateTopUp whether a request may start a charge.
+type TopUpIntent int
+
+const (
+	// TopUpNewCharge replays the stored top-up of the key, or records and
+	// charges a new one when the replay window holds none.
+	TopUpNewCharge TopUpIntent = iota
+	// TopUpReplayOnly replays the stored top-up of the key and never records
+	// or charges a new one. A retry sends it: the replay window is measured
+	// when the request arrives, so a retry that the caller sent in time can
+	// arrive after it.
+	TopUpReplayOnly
+)
+
+// replayNotAvailable is the error of a replay-only request without a stored
+// top-up inside the replay window. The detail tells it from a missing billing
+// account, which is not_found too. It must not be failed_precondition, which
+// tells the caller that the charge of its request was rejected.
+func replayNotAvailable() error {
+	err := connect.NewError(connect.CodeNotFound,
+		errors.New("there is no top-up to replay for this idempotency_key; no charge was started"))
+	detail, derr := connect.NewErrorDetail(&accountsv1.TopUpReplayRejection{
+		Reason: accountsv1.TopUpReplayRejectionReason_TOP_UP_REPLAY_REJECTION_REASON_NOT_AVAILABLE,
+	})
+	if derr != nil {
+		return derr
+	}
+	err.AddDetail(detail)
+	return err
+}
 
 // topUp is a top-up row.
 type topUp struct {
@@ -169,12 +202,16 @@ func (s *Service) queueAutoTopUp(ctx context.Context, tx pgx.Tx, acct *accountSt
 // DrainManualTopUps first and returns an unavailable error once that drain
 // has started.
 //
+// With TopUpReplayOnly, a request without a stored top-up in the window fails
+// with not_found and a TopUpReplayRejection detail. It records and charges
+// nothing.
+//
 // paymentURL is set when the bank wants the customer to authenticate the
 // payment. The top-up then has no charge yet, and the customer pays it on that
 // page; the payment webhook adds the credit. The link signs the customer in to
 // the Polar customer portal, so only an authorized caller may get it, and it
 // must never be logged. A repeated key returns a new link.
-func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key string, amount int64, authorize func(pgx.Tx) error, created func(pgx.Tx, string) error, committed func()) (paymentURL string, err error) {
+func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key string, amount int64, intent TopUpIntent, authorize func(pgx.Tx) error, created func(pgx.Tx, string) error, committed func()) (paymentURL string, err error) {
 	if err := ValidateTopUpAmount(amount); err != nil {
 		return "", err
 	}
@@ -189,7 +226,7 @@ func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key s
 	// A retry that starts inside the replay window stays eligible during the lock wait.
 	requestTime := s.timestamp()
 	var t topUp
-	var existing bool
+	var existing, replayMissed bool
 	err = s.db.InTx(ctx, func(tx pgx.Tx) error {
 		if err := authorize(tx); err != nil {
 			return err
@@ -218,6 +255,12 @@ func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key s
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		// Decide before the checks of a new charge: a replay that finds
+		// nothing answers the same whatever the subscription status.
+		if intent == TopUpReplayOnly {
+			replayMissed = true
+			return replayNotAvailable()
 		}
 		sub, err := LoadSubscription(ctx, tx, accountID, false)
 		if err != nil {
@@ -250,6 +293,11 @@ func (s *Service) CreateTopUp(ctx context.Context, accountID, actorUserID, key s
 		return nil
 	})
 	if err != nil {
+		if replayMissed {
+			s.logger.InfoContext(ctx, "billing_top_up_replay_unavailable",
+				slog.String("billing_account_id", accountID),
+				slog.Int64("amount_usd_micros", amount))
+		}
 		return "", err
 	}
 	if committed != nil {
