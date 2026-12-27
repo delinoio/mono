@@ -8,10 +8,11 @@ Auf dieser Seite erfahren Sie, wie OwnSand Sandboxes isoliert, wo Daten gespeich
 - Befehle haben in der Sandbox volle Rechte, auf dem Gerät jedoch keine.
 - Eine Sandbox kann weder das Gerät noch andere Sandboxes oder Ihre privaten Netzwerke erreichen. Siehe [Netzwerk](/de/guide/ownsand/networking#blocked).
 - Eine Sandbox erhält keine Zugangsdaten des Geräts oder von OwnSand.
+- Unter Linux läuft der Firecracker-Prozess jeder Sandbox als eigener Benutzer ohne Root-Rechte in einem [Jail](/de/guide/ownsand/linux-devices#jail). Dafür ist die Agentenversion 0.4.0 oder höher erforderlich. Ältere Versionen führen Firecracker als root aus.
 
 Es gelten folgende Einschränkungen:
 
-- Der Agent läuft mit Administratorrechten, da er virtuelle Maschinen startet und Netzwerkregeln festlegt. Unter Linux laufen in dieser Version auch die Firecracker-Prozesse als root. Wenn Sie nicht vertrauenswürdigen Code ausführen, verwenden Sie Geräte, die keine andere Aufgabe haben und keine wichtigen Daten enthalten.
+- Der Agent läuft mit Administratorrechten, da er virtuelle Maschinen startet und Netzwerkregeln festlegt. Wenn Sie nicht vertrauenswürdigen Code ausführen, verwenden Sie Geräte, die keine andere Aufgabe haben und keine wichtigen Daten enthalten.
 - Eine Sandbox mit ausgehendem Netzwerkzugriff kann alle ihre Daten ins Internet senden. Stellen Sie ihr nur die Daten bereit, die sie benötigt, oder verwenden Sie den Netzwerkmodus `none`.
 - Jedes Mitglied und jeder API-Schlüssel kann Befehle in jeder Sandbox der Organisation ausführen. Verwenden Sie separate Organisationen für Teams, die die Arbeit der anderen nicht sehen dürfen.
 

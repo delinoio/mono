@@ -60,9 +60,9 @@ Sans `--device`, OwnSand prend en compte tous les appareils qui remplissent ces 
 - l’appareil est en ligne et correspond aux filtres,
 - il peut exécuter le système d’exploitation du bac à sable et dispose de la source,
 - il prend en charge l’accès sortant si le bac à sable en a besoin,
-- il lui reste assez de vCPU, de mémoire et d’espace disque dans ses limites, ainsi qu’assez d’espace libre sur son disque.
+- il lui reste assez de vCPU, de mémoire et d’espace disque dans ses limites, et l’ordinateur a assez d’espace disque libre et de mémoire disponible.
 
-Parmi ces appareils, OwnSand sélectionne celui qui utilise la plus petite part de ses limites. Avec `--device`, OwnSand applique les mêmes règles à cet appareil uniquement.
+Parmi ces appareils, OwnSand sélectionne le moins chargé. Pour chaque appareil, il retient la plus élevée de ces valeurs : la part utilisée de chaque limite et l’utilisation du processeur et de la mémoire de l’ordinateur. Il choisit l’appareil pour lequel cette valeur est la plus basse. Pour un instantané avec état de la mémoire, l’appareil capable de restaurer la mémoire est prioritaire. Avec `--device`, OwnSand applique les mêmes règles à cet appareil uniquement.
 
 Si aucun appareil ne convient pour le moment, mais qu’un appareil pourrait convenir plus tard, le code d’erreur est `unavailable`. Si aucun appareil ne pourra jamais convenir, le code est `failed_precondition`. Le message indique la raison, et la page [Dépannage](/fr/guide/ownsand/troubleshooting#placement-errors) répertorie toutes les raisons. OwnSand ne met pas les demandes en file d’attente. Réessayez donc plus tard.
 

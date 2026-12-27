@@ -35,17 +35,18 @@ Busque el mensaje o el síntoma y aplique la solución. Empiece con estos comand
 
 `ownsand-agent status` muestra las comprobaciones del dispositivo. Una comprobación con el estado `failed` limita los sandboxes que el dispositivo puede ejecutar.
 
-| Comprobación                 | Dispositivo | Solución                                                                                                                                                                         |
-| ---------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kvm-access`                 | Linux       | `/dev/kvm` no existe o no es accesible. Habilite la virtualización en el firmware o la virtualización anidada en la nube. Asegúrese de que el módulo KVM del kernel esté cargado |
-| `firecracker-binary`         | Linux       | Instale Firecracker `v1.17.0` en un directorio incluido en el `PATH` del servicio, como `/usr/local/bin`                                                                         |
-| `outbound-network`           | Linux       | Instale los programas que se indican en los detalles (`ip` o `nft`) y ejecute el servicio como root. Los sandboxes con el modo de red `none` siguen funcionando                  |
-| `linux-base-image`           | Todos       | Copie `vmlinux` y `rootfs.ext4` en el [directorio de imágenes](/es/guide/ownsand/base-images#linux-image)                                                                        |
-| `virtualization-framework`   | macOS       | El Mac no puede iniciar máquinas virtuales, por ejemplo, porque él mismo es una máquina virtual                                                                                  |
-| `virtualization-entitlement` | macOS       | Falta la firma del agente o se ha modificado. Vuelva a instalar el archivo original de la versión publicada                                                                      |
-| `macos-base-image`           | macOS       | Solo es necesario para los sandboxes de macOS. [Cree la imagen](/es/guide/ownsand/macos-devices#macos-base-image)                                                                |
-| `hyper-v`                    | Windows     | Habilite Hyper-V y reinicie el equipo. Ejecute el agente como servicio o desde una consola con privilegios elevados                                                              |
-| `windows-base-image`         | Windows     | Solo es necesario para los sandboxes de Windows. [Cree la imagen](/es/guide/ownsand/windows-devices#windows-base-image)                                                          |
+| Comprobación                 | Dispositivo | Solución                                                                                                                                                                                     |
+| ---------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kvm-access`                 | Linux       | `/dev/kvm` no existe o no es accesible. Habilite la virtualización en el firmware o la virtualización anidada en la nube. Asegúrese de que el módulo KVM del kernel esté cargado             |
+| `firecracker-binary`         | Linux       | Instale Firecracker `v1.17.0` en un directorio incluido en el `PATH` del servicio, como `/usr/local/bin`                                                                                     |
+| `firecracker-jail`           | Linux       | El agente no puede aislar Firecracker. Ejecute el servicio como root con todas sus capacidades, como hace la [definición de servicio proporcionada](/es/guide/ownsand/linux-devices#service) |
+| `outbound-network`           | Linux       | Instale los programas que se indican en los detalles (`ip` o `nft`) y ejecute el servicio como root. Los sandboxes con el modo de red `none` siguen funcionando                              |
+| `linux-base-image`           | Todos       | Ejecute `ownsand-agent image install` o copie sus propios `vmlinux` y `rootfs.ext4` en el [directorio de imágenes](/es/guide/ownsand/base-images#linux-image)                                |
+| `virtualization-framework`   | macOS       | El Mac no puede iniciar máquinas virtuales, por ejemplo, porque él mismo es una máquina virtual                                                                                              |
+| `virtualization-entitlement` | macOS       | Falta la firma del agente o se ha modificado. Vuelva a instalar el archivo original de la versión publicada                                                                                  |
+| `macos-base-image`           | macOS       | Solo es necesario para los sandboxes de macOS. [Cree la imagen](/es/guide/ownsand/macos-devices#macos-base-image)                                                                            |
+| `hyper-v`                    | Windows     | Habilite Hyper-V y reinicie el equipo. Ejecute el agente como servicio o desde una consola con privilegios elevados                                                                          |
+| `windows-base-image`         | Windows     | Solo es necesario para los sandboxes de Windows. [Cree la imagen](/es/guide/ownsand/windows-devices#windows-base-image)                                                                      |
 
 Si el estado muestra `Capabilities: unknown`, el agente en ejecución aún no se ha conectado.
 
@@ -72,15 +73,16 @@ Los siguientes motivos tienen el código `failed_precondition`. Modifique la sol
 
 Los siguientes motivos tienen el código `unavailable`. Vuelva a intentarlo más tarde:
 
-| Motivo                                                                                                                              | Solución                                                                                                                |
-| ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `the device is offline`                                                                                                             | Consulte [El dispositivo está sin conexión](#offline)                                                                   |
-| `running sandboxes hold the vCPU capacity` y los mensajes equivalentes para la memoria y el disco                                   | Espere o elimine sandboxes. Los sandboxes en pausa también consumen capacidad                                           |
-| `the device does not have enough free disk space`                                                                                   | Elimine instantáneas o libere espacio en el disco del dispositivo                                                       |
-| `the device already runs two macOS guests`                                                                                          | Espere o elimine un sandbox de macOS                                                                                    |
-| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | Solo se puede ejecutar a la vez un sandbox de macOS derivado del mismo original. Espere o elimine el otro               |
-| `the device has not reported its capabilities`                                                                                      | El agente se ha conectado hace poco. Vuelva a intentarlo en un minuto                                                   |
-| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | Espere a que finalicen los sandboxes actuales y se instale la [actualización](/es/guide/ownsand/manage-devices#updates) |
+| Motivo                                                                                                                              | Solución                                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `the device is offline`                                                                                                             | Consulte [El dispositivo está sin conexión](#offline)                                                                          |
+| `running sandboxes hold the vCPU capacity` y los mensajes equivalentes para la memoria y el disco                                   | Espere o elimine sandboxes. Los sandboxes en pausa también consumen capacidad                                                  |
+| `the device does not have enough free disk space`                                                                                   | Elimine instantáneas o libere espacio en el disco del dispositivo                                                              |
+| `the host has insufficient available memory`                                                                                        | El equipo tiene menos memoria libre de la que necesita el sandbox. Cierre programas en el dispositivo o solicite menos memoria |
+| `the device already runs two macOS guests`                                                                                          | Espere o elimine un sandbox de macOS                                                                                           |
+| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | Solo se puede ejecutar a la vez un sandbox de macOS derivado del mismo original. Espere o elimine el otro                      |
+| `the device has not reported its capabilities`                                                                                      | El agente se ha conectado hace poco. Vuelva a intentarlo en un minuto                                                          |
+| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | Espere a que finalicen los sandboxes actuales y se instale la [actualización](/es/guide/ownsand/manage-devices#updates)        |
 
 El error `device not found` significa que `--device` especifica un dispositivo que no existe en esta organización.
 
@@ -96,6 +98,7 @@ Causas habituales:
 
 - **El disco es demasiado pequeño.** El registro contiene `the Linux base image needs at least` o `the snapshot disk needs at least` y el tamaño. Solicite un disco más grande. Para un sandbox de macOS o Windows, compare el tamaño del disco con el de la imagen.
 - **El sistema invitado no responde.** El sandbox permanece un tiempo en estado de creación y después falla. En su propia imagen de Linux, compruebe que `/sbin/init` sea el programa auxiliar del sistema invitado, que dicho programa sea un ejecutable estático para la arquitectura del dispositivo y que la imagen no tenga tabla de particiones.
+- **No se puede preparar la jail.** En Linux, el directorio de estado está en un sistema de archivos montado con `noexec` o `nodev`, o Firecracker no es un ejecutable estático. Consulte [Jail de Firecracker](/es/guide/ownsand/linux-devices#jail).
 - **No se puede iniciar la red.** En Linux, una interfaz del dispositivo usa una dirección del intervalo `172.30.0.0/16` o `nft` ha notificado un error. Pruebe con `--network none`.
 - **El dispositivo no tiene espacio libre en disco** o se ha modificado un límite al mismo tiempo.
 - **Ha fallado la descarga de una instantánea exportada.** Compruebe que el dispositivo pueda conectarse a `*.r2.cloudflarestorage.com`.

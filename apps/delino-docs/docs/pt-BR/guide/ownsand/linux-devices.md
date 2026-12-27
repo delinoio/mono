@@ -4,19 +4,21 @@ Um dispositivo Linux executa cada sandbox como uma microVM do Firecracker sobre 
 
 ## Requisitos
 
-| Item                    | Requisito                                                                                                       |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Processador             | `amd64` ou `arm64` com virtualização por hardware                                                               |
-| KVM                     | Acesso de leitura e gravação a `/dev/kvm`                                                                       |
-| Firecracker             | `v1.17.0`, no `PATH` do serviço                                                                                 |
-| Ferramentas de rede     | `ip` e `nft`, para sandboxes com acesso de saída à rede                                                         |
-| Permissões              | O serviço é executado como root. Ele precisa de acesso ao KVM, aos dispositivos de rede e às regras de firewall |
-| Gerenciador de serviços | `systemd`, para a definição de serviço fornecida                                                                |
-| Disco                   | Espaço para a imagem base e para os discos completos de todos os sandboxes ao mesmo tempo                       |
+| Item                    | Requisito                                                                                           |
+| ----------------------- | --------------------------------------------------------------------------------------------------- |
+| Processador             | `amd64` ou `arm64` com virtualização por hardware                                                   |
+| KVM                     | Acesso de leitura e gravação a `/dev/kvm`                                                           |
+| Firecracker             | `v1.17.0`, no `PATH` do serviço. Um executável estático, como o arquivo da versão publicada         |
+| Ferramentas de rede     | `ip` e `nft`, para sandboxes com acesso de saída à rede                                             |
+| Permissões              | O serviço é executado como root. Um usuário que tenha apenas capabilities do Linux não é suficiente |
+| IDs de usuário          | Os IDs de usuário e de grupo de `2000000000` a `2000016383` estão livres, apenas para os sandboxes  |
+| Diretório de estado     | Um sistema de arquivos que permita executar programas, criar hard links e arquivos de dispositivo   |
+| Gerenciador de serviços | `systemd`, para a definição de serviço fornecida                                                    |
+| Disco                   | Espaço para a imagem base e para os discos completos de todos os sandboxes ao mesmo tempo           |
 
 O agente também inicia com outra versão do Firecracker, mas o status dele informa que ele foi testado com a `v1.17.0`.
 
-O disco de cada sandbox é uma cópia da imagem base. Um sistema de arquivos que oferece cópia na gravação (copy-on-write) para arquivos, como o XFS com reflinks ou o Btrfs, torna essa cópia rápida. Em outros sistemas de arquivos, o agente copia os dados.
+O disco de cada sandbox é uma cópia da imagem base. Um sistema de arquivos que oferece cópia na gravação (copy-on-write) para arquivos, como o XFS com reflinks ou o Btrfs, torna essa cópia rápida. Em outros sistemas de arquivos, o agente copia os dados. Neles, restaurar um snapshot com [estado da memória](/pt-BR/guide/ownsand/snapshots-and-templates#contents) também requer espaço livre para uma cópia da memória.
 
 ## Preparar a instalação
 
@@ -25,6 +27,18 @@ Antes de seguir o guia de início rápido, verifique se:
 1. O dispositivo consegue abrir conexões com os hosts da [tabela de firewall](/pt-BR/guide/ownsand/networking#firewall). Não é necessário abrir nenhuma porta de entrada.
 2. Nenhuma interface de rede do dispositivo usa um endereço no intervalo `172.30.0.0/16`. O agente reserva esse intervalo para as conexões com seus sandboxes. Se algum endereço estiver em uso, os sandboxes com acesso de saída à rede não conseguirão iniciar. Os sandboxes sem rede não serão afetados.
 3. O relógio do dispositivo está correto. O OwnSand rejeita comandos quando há uma diferença de alguns minutos entre o relógio do dispositivo e o de quem envia o comando.
+
+## Jail do Firecracker {#jail}
+
+O agente executa o processo do Firecracker de cada sandbox em uma jail própria:
+
+- O processo é executado como um usuário e um grupo separados, dentre os IDs reservados, e não como root.
+- Um `chroot` o limita a um diretório privado com os arquivos do seu sandbox.
+- Em um sandbox com o modo de rede `none`, o processo também não tem rede.
+
+O próprio agente prepara a jail, portanto você não precisa do programa `jailer` do Firecracker. Se o agente não conseguir preparar a jail, o sandbox não inicia.
+
+As jails são usadas a partir da versão 0.4.0 do agente. Se você alterou o serviço para executá-lo como outro usuário com capabilities do Linux, volte para root antes da atualização.
 
 ## Serviço {#service}
 
@@ -44,7 +58,7 @@ O `systemd` reinicia o agente 5 segundos após a interrupção, a menos que o di
 
 ## Usar outros caminhos
 
-O agente lê as configurações das variáveis de ambiente. Defina-as ao executar `service install`, que as copia para a definição do serviço. Este exemplo mantém todos os dados do agente em outro disco:
+O agente lê as configurações das variáveis de ambiente. Defina-as ao executar `service install`, que as copia para a definição do serviço. Este exemplo mantém todos os dados do agente em outro disco: Não monte esse disco com `noexec` nem `nodev`.
 
 ```sh
 sudo OWNSAND_AGENT_STATE_DIR=/srv/ownsand-agent ownsand-agent enroll

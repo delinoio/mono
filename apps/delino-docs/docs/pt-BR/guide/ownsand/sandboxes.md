@@ -60,9 +60,9 @@ Sem `--device`, o OwnSand considera todos os dispositivos que atendem a estas co
 - o dispositivo está online e corresponde aos filtros,
 - ele pode executar o sistema operacional do sandbox e tem a origem,
 - ele oferece suporte ao acesso de saída, se o sandbox precisar,
-- ele tem vCPUs, memória e disco livres suficientes dentro dos limites, além de espaço livre suficiente no disco.
+- ele tem vCPUs, memória e disco livres suficientes dentro dos limites, além de espaço livre em disco e memória disponível suficientes no computador.
 
-Entre esses dispositivos, o OwnSand seleciona o que usa a menor parte dos seus limites. Com `--device`, o OwnSand aplica as mesmas regras apenas a esse dispositivo.
+Entre esses dispositivos, o OwnSand seleciona o menos ocupado. Para cada dispositivo, ele considera o maior destes valores: a parcela em uso de cada limite e o uso de CPU e de memória do computador. Ele escolhe o dispositivo em que esse valor é o menor. Para um snapshot com estado da memória, tem prioridade o dispositivo que consegue restaurar a memória. Com `--device`, o OwnSand aplica as mesmas regras apenas a esse dispositivo.
 
 Se nenhum dispositivo servir agora, mas algum puder servir mais tarde, o código de erro será `unavailable`. Se nenhum dispositivo puder servir em momento algum, o código será `failed_precondition`. A mensagem informa o motivo, e a página [Solução de problemas](/pt-BR/guide/ownsand/troubleshooting#placement-errors) lista todos eles. O OwnSand não coloca as solicitações em fila, portanto tente novamente mais tarde.
 

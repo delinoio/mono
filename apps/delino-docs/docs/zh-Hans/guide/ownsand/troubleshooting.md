@@ -35,17 +35,18 @@
 
 `ownsand-agent status` 会列出设备的各项检查。状态为 `failed` 的检查项会限制设备能运行的沙箱类型。
 
-| 检查项                       | 设备     | 解决方法                                                                                                |
-| ---------------------------- | -------- | ------------------------------------------------------------------------------------------------------- |
-| `kvm-access`                 | Linux    | `/dev/kvm` 不存在或无法访问。请在固件中启用虚拟化，或在云环境中启用嵌套虚拟化。确保已加载 KVM 内核模块  |
-| `firecracker-binary`         | Linux    | 将 Firecracker `v1.17.0` 安装到服务的 `PATH` 中包含的目录，例如 `/usr/local/bin`                        |
-| `outbound-network`           | Linux    | 安装详细信息中列出的程序（`ip` 或 `nft`），并以 root 身份运行服务。网络模式为 `none` 的沙箱仍可正常运行 |
-| `linux-base-image`           | 所有设备 | 将 `vmlinux` 和 `rootfs.ext4` 复制到[镜像目录](/zh-Hans/guide/ownsand/base-images#linux-image)          |
-| `virtualization-framework`   | macOS    | Mac 无法启动虚拟机，例如因为它本身就是虚拟机                                                            |
-| `virtualization-entitlement` | macOS    | 代理程序的签名缺失或已更改。请重新安装发布版本中的原始文件                                              |
-| `macos-base-image`           | macOS    | 仅 macOS 沙箱需要。[构建镜像](/zh-Hans/guide/ownsand/macos-devices#macos-base-image)                    |
-| `hyper-v`                    | Windows  | 启用 Hyper-V 并重启计算机。以服务形式运行代理程序，或在具有管理员权限的命令提示符中运行代理程序         |
-| `windows-base-image`         | Windows  | 仅 Windows 沙箱需要。[构建镜像](/zh-Hans/guide/ownsand/windows-devices#windows-base-image)              |
+| 检查项                       | 设备     | 解决方法                                                                                                                                         |
+| ---------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kvm-access`                 | Linux    | `/dev/kvm` 不存在或无法访问。请在固件中启用虚拟化，或在云环境中启用嵌套虚拟化。确保已加载 KVM 内核模块                                           |
+| `firecracker-binary`         | Linux    | 将 Firecracker `v1.17.0` 安装到服务的 `PATH` 中包含的目录，例如 `/usr/local/bin`                                                                 |
+| `firecracker-jail`           | Linux    | 代理程序无法隔离 Firecracker。请像[随附的服务定义](/zh-Hans/guide/ownsand/linux-devices#service)那样，以拥有全部 capability 的 root 身份运行服务 |
+| `outbound-network`           | Linux    | 安装详细信息中列出的程序（`ip` 或 `nft`），并以 root 身份运行服务。网络模式为 `none` 的沙箱仍可正常运行                                          |
+| `linux-base-image`           | 所有设备 | 运行 `ownsand-agent image install`，或将您自己的 `vmlinux` 和 `rootfs.ext4` 复制到[镜像目录](/zh-Hans/guide/ownsand/base-images#linux-image)     |
+| `virtualization-framework`   | macOS    | Mac 无法启动虚拟机，例如因为它本身就是虚拟机                                                                                                     |
+| `virtualization-entitlement` | macOS    | 代理程序的签名缺失或已更改。请重新安装发布版本中的原始文件                                                                                       |
+| `macos-base-image`           | macOS    | 仅 macOS 沙箱需要。[构建镜像](/zh-Hans/guide/ownsand/macos-devices#macos-base-image)                                                             |
+| `hyper-v`                    | Windows  | 启用 Hyper-V 并重启计算机。以服务形式运行代理程序，或在具有管理员权限的命令提示符中运行代理程序                                                  |
+| `windows-base-image`         | Windows  | 仅 Windows 沙箱需要。[构建镜像](/zh-Hans/guide/ownsand/windows-devices#windows-base-image)                                                       |
 
 如果状态中显示 `Capabilities: unknown`，则正在运行的代理程序尚未建立连接。
 
@@ -77,6 +78,7 @@
 | `the device is offline`                                                                                                             | 请参阅[设备离线](#offline)                                                      |
 | `running sandboxes hold the vCPU capacity`，以及针对内存和磁盘的类似消息                                                            | 等待或删除沙箱。已暂停的沙箱也会占用资源容量                                    |
 | `the device does not have enough free disk space`                                                                                   | 删除快照，或释放设备上的磁盘空间                                                |
+| `the host has insufficient available memory`                                                                                        | 计算机的可用内存少于沙箱所需的内存。请关闭设备上的程序，或减少请求的内存        |
 | `the device already runs two macOS guests`                                                                                          | 等待或删除一个 macOS 沙箱                                                       |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 源自同一原始沙箱的 macOS 沙箱一次只能运行一个。请等待或删除另一个沙箱           |
 | `the device has not reported its capabilities`                                                                                      | 代理程序刚刚建立连接。请在一分钟后重试                                          |
@@ -96,6 +98,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 - **磁盘太小。** 日志中包含 `the Linux base image needs at least` 或 `the snapshot disk needs at least`，以及所需的磁盘大小。请使用更大的磁盘。对于 macOS 或 Windows 沙箱，请将磁盘大小与镜像大小进行比较。
 - **客户机未响应。** 沙箱会在一段时间内处于正在创建状态，然后失败。如果使用自己的 Linux 镜像，请检查 `/sbin/init` 是否为客户机辅助程序、该辅助程序是否为适用于设备架构的静态链接可执行文件，以及镜像是否不含分区表。
+- **无法设置 jail。** 在 Linux 上，状态目录所在的文件系统以 `noexec` 或 `nodev` 挂载，或者 Firecracker 不是静态链接的可执行文件。请参阅 [Firecracker jail](/zh-Hans/guide/ownsand/linux-devices#jail)。
 - **网络无法启动。** 在 Linux 上，设备的某个网络接口使用了 `172.30.0.0/16` 范围内的地址，或 `nft` 报告了错误。请使用 `--network none` 进行测试。
 - **设备没有可用磁盘空间**，或限额恰好在同一时间发生了变化。
 - **已导出的快照下载失败。** 请检查设备是否可以连接到 `*.r2.cloudflarestorage.com`。

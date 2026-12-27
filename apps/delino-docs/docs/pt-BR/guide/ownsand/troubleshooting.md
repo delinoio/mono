@@ -35,17 +35,18 @@ Encontre a mensagem ou o sintoma e aplique a solução. Comece com estes comando
 
 `ownsand-agent status` lista as verificações do dispositivo. Uma verificação com o status `failed` limita os sandboxes que o dispositivo pode executar.
 
-| Verificação                  | Dispositivo | Solução                                                                                                                                                                                |
-| ---------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kvm-access`                 | Linux       | `/dev/kvm` não existe ou não está acessível. Ative a virtualização no firmware ou a virtualização aninhada em um ambiente de nuvem. Verifique se o módulo KVM do kernel está carregado |
-| `firecracker-binary`         | Linux       | Instale o Firecracker `v1.17.0` em um diretório que esteja no `PATH` do serviço, como `/usr/local/bin`                                                                                 |
-| `outbound-network`           | Linux       | Instale os programas indicados nos detalhes (`ip` ou `nft`) e execute o serviço como root. Os sandboxes com o modo de rede `none` continuam funcionando                                |
-| `linux-base-image`           | Todos       | Copie `vmlinux` e `rootfs.ext4` para o [diretório de imagens](/pt-BR/guide/ownsand/base-images#linux-image)                                                                            |
-| `virtualization-framework`   | macOS       | O Mac não consegue iniciar máquinas virtuais, por exemplo, porque ele próprio é uma máquina virtual                                                                                    |
-| `virtualization-entitlement` | macOS       | A assinatura do agente está ausente ou foi alterada. Reinstale o arquivo original da versão publicada                                                                                  |
-| `macos-base-image`           | macOS       | Necessária apenas para sandboxes macOS. [Crie a imagem](/pt-BR/guide/ownsand/macos-devices#macos-base-image)                                                                           |
-| `hyper-v`                    | Windows     | Ative o Hyper-V e reinicie o computador. Execute o agente como serviço ou em um prompt com privilégios elevados                                                                        |
-| `windows-base-image`         | Windows     | Necessária apenas para sandboxes Windows. [Crie a imagem](/pt-BR/guide/ownsand/windows-devices#windows-base-image)                                                                     |
+| Verificação                  | Dispositivo | Solução                                                                                                                                                                                    |
+| ---------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kvm-access`                 | Linux       | `/dev/kvm` não existe ou não está acessível. Ative a virtualização no firmware ou a virtualização aninhada em um ambiente de nuvem. Verifique se o módulo KVM do kernel está carregado     |
+| `firecracker-binary`         | Linux       | Instale o Firecracker `v1.17.0` em um diretório que esteja no `PATH` do serviço, como `/usr/local/bin`                                                                                     |
+| `firecracker-jail`           | Linux       | O agente não consegue isolar o Firecracker. Execute o serviço como root com todas as capabilities, como faz a [definição de serviço fornecida](/pt-BR/guide/ownsand/linux-devices#service) |
+| `outbound-network`           | Linux       | Instale os programas indicados nos detalhes (`ip` ou `nft`) e execute o serviço como root. Os sandboxes com o modo de rede `none` continuam funcionando                                    |
+| `linux-base-image`           | Todos       | Execute `ownsand-agent image install` ou copie os seus próprios `vmlinux` e `rootfs.ext4` para o [diretório de imagens](/pt-BR/guide/ownsand/base-images#linux-image)                      |
+| `virtualization-framework`   | macOS       | O Mac não consegue iniciar máquinas virtuais, por exemplo, porque ele próprio é uma máquina virtual                                                                                        |
+| `virtualization-entitlement` | macOS       | A assinatura do agente está ausente ou foi alterada. Reinstale o arquivo original da versão publicada                                                                                      |
+| `macos-base-image`           | macOS       | Necessária apenas para sandboxes macOS. [Crie a imagem](/pt-BR/guide/ownsand/macos-devices#macos-base-image)                                                                               |
+| `hyper-v`                    | Windows     | Ative o Hyper-V e reinicie o computador. Execute o agente como serviço ou em um prompt com privilégios elevados                                                                            |
+| `windows-base-image`         | Windows     | Necessária apenas para sandboxes Windows. [Crie a imagem](/pt-BR/guide/ownsand/windows-devices#windows-base-image)                                                                         |
 
 Se o status mostrar `Capabilities: unknown`, o agente em execução ainda não se conectou.
 
@@ -77,6 +78,7 @@ Estes motivos têm o código `unavailable`. Tente novamente mais tarde:
 | `the device is offline`                                                                                                             | Consulte [Dispositivo offline](#offline)                                                                                           |
 | `running sandboxes hold the vCPU capacity` e mensagens equivalentes para memória e disco                                            | Aguarde ou exclua sandboxes. Os sandboxes pausados também consomem recursos                                                        |
 | `the device does not have enough free disk space`                                                                                   | Exclua snapshots ou libere espaço no disco do dispositivo                                                                          |
+| `the host has insufficient available memory`                                                                                        | O computador tem menos memória livre do que o sandbox precisa. Feche programas no dispositivo ou solicite menos memória            |
 | `the device already runs two macOS guests`                                                                                          | Aguarde ou exclua um sandbox macOS                                                                                                 |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | Apenas um sandbox macOS derivado do mesmo original pode ser executado por vez. Aguarde ou exclua o outro                           |
 | `the device has not reported its capabilities`                                                                                      | O agente se conectou há pouco tempo. Tente novamente em um minuto                                                                  |
@@ -96,6 +98,7 @@ Causas comuns:
 
 - **O disco é pequeno demais.** O log contém `the Linux base image needs at least` ou `the snapshot disk needs at least` e o tamanho necessário. Solicite um disco maior. Para um sandbox macOS ou Windows, compare o tamanho do disco com o da imagem.
 - **O sistema convidado não responde.** O sandbox permanece no estado de criação por algum tempo e depois falha. Na sua própria imagem Linux, verifique se `/sbin/init` é o programa auxiliar do sistema convidado, se esse programa é um executável estático para a arquitetura do dispositivo e se a imagem não tem tabela de partições.
+- **Não foi possível preparar a jail.** No Linux, o diretório de estado está em um sistema de arquivos montado com `noexec` ou `nodev`, ou o Firecracker não é um executável estático. Consulte [Jail do Firecracker](/pt-BR/guide/ownsand/linux-devices#jail).
 - **Não foi possível iniciar a rede.** No Linux, uma interface do dispositivo usa um endereço no intervalo `172.30.0.0/16` ou o `nft` informou um erro. Teste com `--network none`.
 - **O dispositivo não tem espaço livre em disco** ou um limite foi alterado ao mesmo tempo.
 - **Falha no download de um snapshot exportado.** Verifique se o dispositivo consegue acessar `*.r2.cloudflarestorage.com`.

@@ -2,7 +2,7 @@
 
 小型 Linux 基础镜像没有包管理器和共享库。本页介绍如何使用 Linux 发行版构建根文件系统，安装您选择的软件包，然后将其安装到设备上。[SandRun](/zh-Hans/guide/sandrun) 需要这样的镜像。
 
-您只需制作 `rootfs.ext4` 文件。内核仍使用小型镜像中的 `vmlinux`。
+您只需制作 `rootfs.ext4` 文件。内核仍使用设备上已有的 `vmlinux`。
 
 ## 镜像要求
 
@@ -16,7 +16,7 @@
 
 ## 开始之前
 
-您需要 Git、Docker 和 Go 1.26 或更高版本。如果设备上还没有 Linux 镜像，请先[构建小型镜像](/zh-Hans/guide/ownsand/base-images#linux-image)并安装。您需要其中的 `vmlinux`。
+您需要 Git、Docker 和 Go 1.26 或更高版本。如果设备上还没有 Linux 镜像，请先[下载或构建一个镜像](/zh-Hans/guide/ownsand/base-images#linux-image)。您需要其中的 `vmlinux`。
 
 以下命令使用 `amd64`。如果设备的架构是 `arm64`，请将每条命令中的 `amd64` 替换为 `arm64`。
 
@@ -117,7 +117,7 @@ delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-
 - `systemd` 不会运行。`systemctl` 等命令会失败，软件包也不会启动其服务。请使用服务自身的命令启动服务。
 - `HOME` 为 `/`。如果程序需要 root 用户的主目录，请使用 `--env HOME=/root`。
 - 命令以 `root` 身份运行。要以其他用户身份运行程序，请在 Dockerfile 中创建该用户，并使用 `runuser` 等命令。
-- 内核来自小型镜像，不包含任何内核模块。Docker、FUSE 文件系统以及需要内核模块的 VPN 程序均无法使用。
+- 内核与之前相同，不包含任何内核模块。Docker、FUSE 文件系统以及需要内核模块的 VPN 程序均无法使用。
 - `/tmp` 位于内存中，最多可占用沙箱内存的一半。对于较大的临时文件，请将 `TMPDIR` 设置为磁盘上的目录，例如 `/var/tmp`。
 
 ## 后续添加工具

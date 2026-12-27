@@ -60,9 +60,9 @@ Without `--device`, OwnSand considers every device that:
 - is online, and matches the filters,
 - can run the operating system of the sandbox, and has the source,
 - supports outbound access, if the sandbox needs it,
-- has enough free vCPUs, memory and disk within its limits, and enough free space on its disk.
+- has enough free vCPUs, memory and disk within its limits, and enough free disk space and available memory on the computer.
 
-From these devices, OwnSand selects the one that is using the smallest share of its limits. With `--device`, OwnSand applies the same rules to that device only.
+From these devices, OwnSand selects the least busy one. For each device, it takes the highest of these values: the share of each limit in use, and the CPU and memory use of the computer. It selects the device where this value is lowest. For a snapshot with memory state, the device that can restore the memory comes first. With `--device`, OwnSand applies the same rules to that device only.
 
 If no device fits now but one could later, the error code is `unavailable`. If no device can ever fit, the code is `failed_precondition`. The message gives the reason, and [Troubleshooting](/guide/ownsand/troubleshooting#placement-errors) lists all reasons. OwnSand does not queue requests, so try again later.
 

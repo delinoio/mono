@@ -7,7 +7,7 @@ Ce guide vous explique comment ajouter un appareil Linux, y créer un bac à sab
 Vous avez besoin des éléments suivants :
 
 - Une machine Linux équipée d’un processeur `amd64` ou `arm64`, de `systemd`, d’un accès root et de la virtualisation matérielle. Une machine virtuelle dans le cloud ne convient que si elle prend en charge la virtualisation imbriquée.
-- Git, Docker et Go 1.26 ou version ultérieure pour créer l’image de base. Vous pouvez créer l’image sur un autre ordinateur et la copier.
+- Git, Docker et Go 1.26 ou version ultérieure pour créer l’image de base. Vous pouvez créer l’image sur un autre ordinateur et la copier. Vous n’avez pas besoin de ces outils si vous [téléchargez l’image](/fr/guide/ownsand/base-images#download-the-linux-image) fournie par Delino.
 - Un compte Delino. Vous pouvez le créer lors de votre connexion.
 
 Vérifiez que la machine a accès à KVM :
@@ -59,6 +59,8 @@ Effectuez ces étapes sur la machine Linux.
 
 ## 4. Créer l’image de base {#build-the-base-image}
 
+Delino fournit également une image Linux signée contenant Debian, `apt-get`, Git et `curl`. Pour l’utiliser, ignorez cette étape. À l’étape 5, exécutez `sudo ownsand-agent image install` à la place des deux commandes qui créent le répertoire des images et copient les fichiers.
+
 La création de l’image nécessite le téléchargement et la compilation d’un noyau Linux, ce qui peut prendre beaucoup de temps sur une machine peu puissante.
 
 ```sh
@@ -97,7 +99,7 @@ Cette petite image contient un interpréteur de commandes et les commandes de ba
    sudo ownsand-agent status
    ```
 
-   L’état de la connexion est `connected`, le champ `base images` affiche `BASE_IMAGE_LINUX` et chaque vérification indique `passed`. Si une vérification échoue, consultez la page [Dépannage](/fr/guide/ownsand/troubleshooting#device-checks).
+   L’état de la connexion est `connected`, le champ `base images` affiche `linux` et chaque vérification indique `passed`. Si une vérification échoue, consultez la page [Dépannage](/fr/guide/ownsand/troubleshooting#device-checks).
 
 ## 6. Définir les limites de l’appareil {#set-the-limits}
 

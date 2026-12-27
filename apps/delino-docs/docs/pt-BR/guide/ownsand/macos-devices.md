@@ -47,6 +47,8 @@ Você não precisa do Firecracker nem de outro hipervisor.
 
 ## Adicionar a imagem base do Linux
 
+Para usar a [imagem que a Delino fornece](/pt-BR/guide/ownsand/base-images#download-the-linux-image), execute `sudo ownsand-agent image install` e pule as duas etapas abaixo. Para compilar uma imagem pequena:
+
 1. Neste Mac ou em outro computador, crie uma imagem `arm64`. Para criar a imagem, você precisa do Git, do Go 1.26 ou posterior e do Docker.
 
    ```sh

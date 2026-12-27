@@ -27,6 +27,18 @@ Linux イメージは 2 つのファイルで構成されます。
 | macOS    | `/Library/Application Support/ownsand-agent/images/linux/` |
 | Windows  | `C:\ProgramData\ownsand-agent\images\linux\`               |
 
+### イメージをダウンロードする {#download-the-linux-image}
+
+デバイスで次のコマンドを実行します。Windows では、管理者として開いた PowerShell で `.\ownsand-agent.exe image install` を実行します。
+
+```sh
+sudo ownsand-agent image install
+```
+
+エージェントは、デバイスのプロセッサに合ったイメージをダウンロードして検証し、`Linux base image ready` と出力します。デバイスにすでに Linux イメージがある場合は、そのまま残します。
+
+このイメージは、Bash、`apt-get`、Git、`curl`、TLS 証明書を含む Debian システムです。このイメージから作成するサンドボックスには、1 GiB 以上のディスクが必要です。
+
 ### 小容量イメージをビルドする
 
 スクリプト `build-image.sh` は、Docker を使って両方のファイルをビルドします。Linux、macOS、WSL で実行できます。
@@ -45,7 +57,7 @@ cmds/ownsand-agent/images/linux/build-image.sh <amd64|arm64> <output-directory> 
 
 ### Linux サンドボックスの特徴
 
-以下の特徴は、小容量イメージとそれより大きなイメージの両方に共通します。
+以下の特徴は、すべての Linux イメージに共通します。
 
 - コマンドは `root` として実行されます。ゲストヘルパーが init プロセスとなるため、`systemd` とそのサービスは実行されません。必要なサービスは自分でコマンドを実行して起動してください。
 - ホスト名は `sandbox` です。

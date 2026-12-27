@@ -27,6 +27,18 @@ The agent reads them from these directories. To use other paths, set the variabl
 | macOS   | `/Library/Application Support/ownsand-agent/images/linux/` |
 | Windows | `C:\ProgramData\ownsand-agent\images\linux\`               |
 
+### Download the image {#download-the-linux-image}
+
+On the device, run this command. On Windows, run `.\ownsand-agent.exe image install` in PowerShell as administrator.
+
+```sh
+sudo ownsand-agent image install
+```
+
+The agent downloads the image for the device's processor, verifies it, and prints `Linux base image ready`. If the device already has a Linux image, the command keeps it.
+
+The image is a Debian system with Bash, `apt-get`, Git, `curl` and TLS certificates. A sandbox from it needs at least 1 GiB of disk.
+
 ### Build the small image
 
 The script `build-image.sh` builds both files with Docker. It runs on Linux, on macOS and in WSL.
@@ -45,7 +57,7 @@ The small image contains only BusyBox. It has no Bash, no package manager, no sh
 
 ### What Linux sandboxes have
 
-The following applies to both the small image and larger images:
+The following applies to all Linux images:
 
 - Commands run as `root`. The guest helper is the init process, so `systemd` and its services do not run. Start the services that you need with your own command.
 - The host name is `sandbox`.

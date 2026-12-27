@@ -27,6 +27,18 @@ O agente lê esses arquivos nos diretórios abaixo. Para usar outros caminhos, d
 | macOS       | `/Library/Application Support/ownsand-agent/images/linux/` |
 | Windows     | `C:\ProgramData\ownsand-agent\images\linux\`               |
 
+### Baixar a imagem {#download-the-linux-image}
+
+No dispositivo, execute este comando. No Windows, execute `.\ownsand-agent.exe image install` no PowerShell como administrador.
+
+```sh
+sudo ownsand-agent image install
+```
+
+O agente baixa a imagem para o processador do dispositivo, verifica-a e exibe `Linux base image ready`. Se o dispositivo já tiver uma imagem Linux, o comando a mantém.
+
+A imagem é um sistema Debian com Bash, `apt-get`, Git, `curl` e certificados TLS. Um sandbox criado a partir dela precisa de pelo menos 1 GiB de disco.
+
 ### Criar a imagem pequena
 
 O script `build-image.sh` cria os dois arquivos com o Docker. Ele funciona no Linux, no macOS e no WSL.
@@ -45,7 +57,7 @@ A imagem pequena contém apenas o BusyBox. Ela não tem Bash, gerenciador de pac
 
 ### Características dos sandboxes Linux
 
-Estas características se aplicam tanto à imagem pequena quanto às imagens maiores:
+O seguinte se aplica a todas as imagens Linux:
 
 - Os comandos são executados como `root`. O auxiliar do sistema convidado é o processo init, portanto o `systemd` e seus serviços não são executados. Inicie os serviços necessários com seu próprio comando.
 - O nome do host é `sandbox`.
