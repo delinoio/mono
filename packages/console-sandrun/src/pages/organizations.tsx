@@ -104,6 +104,7 @@ export function OrganizationsPage() {
                 setLinkError(undefined);
               }}
               error={linkError && t(linkError)}
+              autoFocus
               autoComplete="off"
             />
             <Button type="submit" variant={ButtonVariant.Secondary}>
