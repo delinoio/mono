@@ -6,6 +6,10 @@ import { qa } from "./state.ts";
 const team = qa.console + "/acme/";
 const profileName = "qa-linux-dev";
 
+function organizationMenu(browser: Browser) {
+  return browser.locator('button[aria-label^="Organization:"]');
+}
+
 async function checkRpc(
   browser: Browser,
   service: string,
@@ -43,7 +47,7 @@ async function login(browser: Browser, username: "alice" | "bob") {
   );
   await password.fill(secrets.get("qaPassword"));
   await password.press("Enter");
-  await expect(browser.locator("aside select")).toBeVisible({ timeout: 15000 });
+  await expect(organizationMenu(browser)).toBeVisible({ timeout: 15000 });
 }
 
 test.setup(
@@ -63,20 +67,30 @@ test.setup(
 describe("Acme Robotics", { serial: true, session: "alice" }, () => {
   test("Create and switch organizations", async ({ app, browser, screen }) => {
     await app.open();
-    const selector = screen.getByLabel("Organization");
-    const personal = await selector.inputValue();
-    if (!(await browser.locator('aside select option[value="acme"]').count())) {
-      await browser.locator("details summary").tap();
-      await screen.getByLabel("Organization name").fill("Acme Robotics");
-      await screen.getByLabel("Organization URL").fill("acme");
+    const selector = organizationMenu(browser);
+    await expect(selector).toBeVisible();
+    const personal = await screen
+      .getByRole("link", "Delino Console", { exact: true })
+      .getAttribute("href");
+    const acme = screen.getByRole("menuitem", /^Acme Robotics /);
+    await selector.tap();
+    const create = screen.getByRole("menuitem", "Create organization");
+    await expect(create).toBeVisible();
+    if (!(await acme.count())) {
+      await create.tap();
+      const dialog = screen.getByRole("dialog");
+      await dialog.getByLabel("Organization name").fill("Acme Robotics");
+      await dialog.getByLabel("Organization URL").fill("acme");
       await checkRpc(browser, "accounts", "CreateOrganization", () =>
-        screen.getByRole("button", "Create organization").tap(),
+        dialog.getByRole("button", "Create organization").tap(),
       );
-    } else await selector.selectOption({ value: "acme" });
+    } else await acme.tap();
     await expect(browser).toHaveURL(team);
-    await selector.selectOption({ value: personal });
-    await expect(browser).toHaveURL(qa.console + "/" + personal + "/");
-    await selector.selectOption({ value: "acme" });
+    await selector.tap();
+    await screen.getByRole("menuitem", /^Personal /).tap();
+    await expect(browser).toHaveURL(qa.console + personal);
+    await selector.tap();
+    await acme.tap();
     await expect(browser).toHaveURL(team);
   });
 
@@ -89,7 +103,7 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
       app.open(team + "settings/members"),
     );
     await expect(screen.getByRole("button", "Invite")).toBeVisible();
-    const bob = screen.getByRole("article").filter({ hasText: "bob" });
+    const bob = screen.getByRole("listitem").filter({ hasText: "bob" });
     if (!(await bob.count())) {
       await screen.getByLabel("Email").fill("bob@example.test");
       await checkRpc(browser, "accounts", "InviteOrganizationMember", () =>
@@ -109,8 +123,13 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
       await app.clearState();
       await login(browser, "alice");
       await app.open(team + "settings/permissions");
+      await screen
+        .getByRole("row")
+        .filter({ hasText: "bob" })
+        .getByRole("combobox", "OwnSand")
+        .tap();
       await checkRpc(browser, "accounts", "SetProductAccess", () =>
-        bob.getByLabel("OwnSand").selectOption({ label: "Member" }),
+        screen.getByRole("option", "Member").tap(),
       );
     }
   });
@@ -128,7 +147,7 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
         app.open(team + (product === "sandrun" ? "sandrun/profiles" : product)),
       );
       await expect(
-        browser.locator('nav.product-bar a[href="/acme/"]'),
+        browser.locator('a[aria-label="Delino Console"][href="/acme/"]'),
       ).toBeVisible();
       if (product === "sandrun") {
         const profile = screen
@@ -201,7 +220,7 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
   test("Open Accounts billing", async ({ app, browser, screen }) => {
     await app.open(team + "settings/billing");
     await checkRpc(browser, "accounts", "ListBillingAccounts", () =>
-      screen.getByRole("link", "Delino Accounts ↗").tap(),
+      screen.getByRole("link", "Open Delino Accounts Billing").tap(),
     );
     expect(new URL(await browser.url()).origin).toBe(qa.accounts);
   });
@@ -210,11 +229,7 @@ describe("Acme Robotics", { serial: true, session: "alice" }, () => {
     await app.clearState();
     await login(browser, "bob");
     await app.open(team);
-    await expect(
-      browser.locator('aside a[href="/acme/ownsand"]'),
-    ).toBeVisible();
-    await expect(browser.locator('aside a[href="/acme/gateway"]')).toHaveCount(
-      0,
-    );
+    await expect(browser.locator('h3 a[href="/acme/ownsand"]')).toBeVisible();
+    await expect(browser.locator('a[href="/acme/gateway"]')).toHaveCount(0);
   });
 });
