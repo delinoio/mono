@@ -161,7 +161,7 @@ Lists have one field with an array:
 delino sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
-`session exec` and `session attach` print one object in each line. In this format, the CLI exits with `0` if the command ran. Read `exit_code` for the result of the command.
+`session exec` and `session attach` print one object in each line. In this format, the CLI exits with `255` after a `stream_error` or if a part of the output was lost. Otherwise, it exits with `0` after a final result. Read `exit_code` for the result of the command.
 
 ```text
 {"event":"started","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6"}

@@ -161,7 +161,7 @@ API キーを使用する場合は、そのキーを作成した組織を指定�
 delino sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
-`session exec` と `session attach` は、1 行に 1 つのオブジェクトを出力します。この形式では、コマンドが実行された場合、CLI は `0` で終了します。コマンドの実行結果は `exit_code` で確認してください。
+`session exec` と `session attach` は、1 行に 1 つのオブジェクトを出力します。この形式では、`stream_error` の後、または出力の一部が失われた場合、CLI は `255` で終了します。それ以外の場合は、最終結果の後に `0` で終了します。コマンドの実行結果は `exit_code` で確認してください。
 
 ```text
 {"event":"started","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6"}

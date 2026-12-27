@@ -161,7 +161,7 @@ Listen enthalten ein Feld mit einem Array:
 delino sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
-`session exec` und `session attach` geben pro Zeile ein Objekt aus. Wenn ein Befehl ausgeführt wurde, gibt die CLI in diesem Format den Exit-Code `0` zurück. Lesen Sie `exit_code` aus, um das Ergebnis des Befehls zu ermitteln.
+`session exec` und `session attach` geben pro Zeile ein Objekt aus. In diesem Format gibt die CLI nach einem `stream_error` oder wenn ein Teil der Ausgabe verloren gegangen ist den Exit-Code `255` zurück. Andernfalls gibt sie nach einem Endergebnis den Exit-Code `0` zurück. Lesen Sie `exit_code` aus, um das Ergebnis des Befehls zu ermitteln.
 
 ```text
 {"event":"started","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6"}

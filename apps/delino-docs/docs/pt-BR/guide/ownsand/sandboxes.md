@@ -82,15 +82,16 @@ O console e `delino ownsand sandbox list` ocultam os sandboxes excluídos e com 
 
 Um sandbox excluído ou com falha apresenta um dos seguintes motivos:
 
-| Console                         | CLI                    | Causa                                                                  |
-| ------------------------------- | ---------------------- | ---------------------------------------------------------------------- |
-| **Excluído pelo solicitante**   | `deleted-by-caller`    | Uma pessoa ou um programa excluiu o sandbox                            |
-| **TTL de inatividade expirado** | `idle-ttl-expired`     | Não houve atividade durante o período definido pelo TTL de inatividade |
-| **TTL máximo expirado**         | `max-ttl-expired`      | O sandbox atingiu o tempo máximo de duração                            |
-| **Dispositivo removido**        | `device-removed`       | O dispositivo foi removido da organização                              |
-| **Organização excluída**        | `organization-deleted` | A organização foi excluída                                             |
-| **Falha na criação**            | `create-failed`        | O dispositivo não conseguiu iniciar o sandbox                          |
-| **Perdido no dispositivo**      | `lost-on-device`       | O agente ou o computador foi reiniciado, ou a máquina virtual parou    |
+| Console                         | CLI                    | Causa                                                                     |
+| ------------------------------- | ---------------------- | ------------------------------------------------------------------------- |
+| **Excluído pelo solicitante**   | `deleted-by-caller`    | Uma pessoa ou um programa excluiu o sandbox                               |
+| **TTL de inatividade expirado** | `idle-ttl-expired`     | Não houve atividade durante o período definido pelo TTL de inatividade    |
+| **TTL máximo expirado**         | `max-ttl-expired`      | O sandbox atingiu o tempo máximo de duração                               |
+| **Dispositivo removido**        | `device-removed`       | O dispositivo foi removido da organização                                 |
+| **Organização excluída**        | `organization-deleted` | A organização foi excluída                                                |
+| **Falha na criação**            | `create-failed`        | O dispositivo não conseguiu iniciar o sandbox                             |
+| **Perdido no dispositivo**      | `lost-on-device`       | O agente ou o computador foi reiniciado, ou a máquina virtual parou       |
+| **Falha na restauração**        | `restore-failed`       | Não foi possível restaurar o estado de memória salvo ao retomar o sandbox |
 
 `sandbox list` mostra os nomes curtos da tabela. `sandbox get` e a saída JSON mostram os nomes completos, como `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
 

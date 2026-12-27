@@ -51,7 +51,7 @@ Un ejecutor precalentado es un sandbox que está listo antes de que llegue el tr
 - En los perfiles de trabajos de GitHub, SandRun mantiene la cantidad de entornos en espera para cada organización de GitHub conectada. Con dos organizaciones y una cantidad de 2, habrá hasta 4 ejecutores precalentados.
 - Cuando un ejecutor precalentado alcanza un límite de tiempo, OwnSand lo elimina y SandRun crea uno nuevo. Si un ejecutor precalentado acepta un trabajo poco antes de que venza su TTL máximo, el trabajo no recibe tiempo adicional. Use un TTL máximo largo para los perfiles con ejecutores precalentados.
 
-Si un ejecutor precalentado no puede iniciarse, SandRun espera y vuelve a intentarlo. Si OwnSand rechaza el sandbox tres veces seguidas, por ejemplo, porque la plantilla no existe, SandRun deja de intentarlo. Corrija el perfil y vuelva a guardarlo.
+Si un ejecutor precalentado no puede iniciarse, SandRun espera y vuelve a intentarlo. La espera aumenta con los fallos repetidos, hasta un máximo de 10 minutos. Por ejemplo, si ningún dispositivo es apto para el perfil, los ejecutores precalentados vuelven a iniciarse cuando aparece un dispositivo apto. SandRun solo deja de intentarlo si OwnSand rechaza el sandbox tres veces seguidas porque la solicitud no es válida, no se encuentra algún elemento o falta un permiso, por ejemplo, porque la plantilla no existe. En ese caso, corrija el perfil y vuelva a guardarlo.
 
 ## Ejemplos
 

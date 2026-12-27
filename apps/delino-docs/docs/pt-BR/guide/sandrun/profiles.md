@@ -51,7 +51,7 @@ Um executor pré-aquecido é um sandbox que já está pronto antes da chegada do
 - Para um perfil de job do GitHub, o SandRun mantém a quantidade de sandboxes prontos para cada organização do GitHub conectada. Com duas organizações e uma quantidade de 2, há até 4 executores pré-aquecidos.
 - Quando um executor pré-aquecido atinge um limite de tempo, o OwnSand o exclui e o SandRun cria outro. Um job que um executor pré-aquecido recebe pouco antes de atingir o TTL máximo não ganha tempo adicional. Use um TTL máximo longo para perfis com executores pré-aquecidos.
 
-Se um executor pré-aquecido não conseguir iniciar, o SandRun aguarda e tenta novamente. Quando o OwnSand rejeita o sandbox três vezes seguidas, por exemplo, porque o modelo não existe, o SandRun para de tentar. Corrija o perfil e salve-o novamente.
+Se um executor pré-aquecido não conseguir iniciar, o SandRun aguarda e tenta novamente. A espera aumenta com falhas repetidas, até 10 minutos. Por exemplo, se nenhum dispositivo for elegível para o perfil, os executores pré-aquecidos voltam a iniciar quando surge um dispositivo elegível. O SandRun só para de tentar quando o OwnSand rejeita o sandbox três vezes seguidas porque a solicitação é inválida, algo não foi encontrado ou falta permissão, por exemplo, porque o modelo não existe. Nesse caso, corrija o perfil e salve-o novamente.
 
 ## Exemplos
 

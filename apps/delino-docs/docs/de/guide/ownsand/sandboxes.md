@@ -82,15 +82,16 @@ Die Konsole und `delino ownsand sandbox list` blenden gelöschte und fehlgeschla
 
 Bei einer gelöschten oder fehlgeschlagenen Sandbox wird einer der folgenden Gründe angegeben:
 
-| Konsole                         | CLI                    | Ursache                                                                                      |
-| ------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------- |
-| **Vom Aufrufer gelöscht**       | `deleted-by-caller`    | Eine Person oder ein Programm hat die Sandbox gelöscht                                       |
-| **Inaktivitäts-TTL abgelaufen** | `idle-ttl-expired`     | Während der gesamten Inaktivitäts-TTL gab es keine Aktivität                                 |
-| **Maximale TTL abgelaufen**     | `max-ttl-expired`      | Die Sandbox hat ihr maximales Alter erreicht                                                 |
-| **Gerät entfernt**              | `device-removed`       | Das Gerät wurde aus der Organisation entfernt                                                |
-| **Organisation gelöscht**       | `organization-deleted` | Die Organisation wurde gelöscht                                                              |
-| **Erstellung fehlgeschlagen**   | `create-failed`        | Das Gerät konnte die Sandbox nicht starten                                                   |
-| **Auf dem Gerät verloren**      | `lost-on-device`       | Der Agent oder der Computer wurde neu gestartet oder die virtuelle Maschine wurde angehalten |
+| Konsole                              | CLI                    | Ursache                                                                                       |
+| ------------------------------------ | ---------------------- | --------------------------------------------------------------------------------------------- |
+| **Vom Aufrufer gelöscht**            | `deleted-by-caller`    | Eine Person oder ein Programm hat die Sandbox gelöscht                                        |
+| **Inaktivitäts-TTL abgelaufen**      | `idle-ttl-expired`     | Während der gesamten Inaktivitäts-TTL gab es keine Aktivität                                  |
+| **Maximale TTL abgelaufen**          | `max-ttl-expired`      | Die Sandbox hat ihr maximales Alter erreicht                                                  |
+| **Gerät entfernt**                   | `device-removed`       | Das Gerät wurde aus der Organisation entfernt                                                 |
+| **Organisation gelöscht**            | `organization-deleted` | Die Organisation wurde gelöscht                                                               |
+| **Erstellung fehlgeschlagen**        | `create-failed`        | Das Gerät konnte die Sandbox nicht starten                                                    |
+| **Auf dem Gerät verloren**           | `lost-on-device`       | Der Agent oder der Computer wurde neu gestartet oder die virtuelle Maschine wurde angehalten  |
+| **Wiederherstellung fehlgeschlagen** | `restore-failed`       | Der gespeicherte Arbeitsspeicherzustand konnte beim Fortsetzen nicht wiederhergestellt werden |
 
 `sandbox list` zeigt die Kurzbezeichnungen aus der Tabelle an. `sandbox get` und die JSON-Ausgabe zeigen die vollständigen Bezeichnungen an, z. B. `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
 

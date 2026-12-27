@@ -91,6 +91,7 @@ La suppression ou l’échec d’un bac à sable s’explique par l’une des ra
 | **Organisation supprimée**   | `organization-deleted` | L’organisation a été supprimée                                             |
 | **Échec de la création**     | `create-failed`        | L’appareil n’a pas pu démarrer le bac à sable                              |
 | **Perdu sur l’appareil**     | `lost-on-device`       | L’agent ou l’ordinateur a redémarré, ou la machine virtuelle s’est arrêtée |
+| **Échec de la restauration** | `restore-failed`       | L’état de la mémoire enregistré n’a pas pu être restauré à la reprise      |
 
 `sandbox list` affiche les noms courts du tableau. `sandbox get` et la sortie JSON affichent les noms complets, tels que `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
 

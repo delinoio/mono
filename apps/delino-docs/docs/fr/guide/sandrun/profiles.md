@@ -51,7 +51,7 @@ Un exécuteur préchauffé est un bac à sable prêt avant l’arrivée du trava
 - Pour un profil de tâche GitHub, SandRun maintient le nombre de bacs à sable préactivés pour chaque organisation GitHub connectée. Avec deux organisations et un nombre fixé à 2, il y a jusqu’à 4 exécuteurs préchauffés.
 - Lorsqu’un exécuteur préchauffé atteint une limite de temps, OwnSand le supprime et SandRun en crée un nouveau. Une tâche prise en charge par un exécuteur préchauffé peu avant la fin de sa durée de vie maximale ne bénéficie d’aucun délai supplémentaire. Définissez une longue durée de vie maximale pour les profils avec des exécuteurs préchauffés.
 
-Si un exécuteur préchauffé ne peut pas démarrer, SandRun attend avant de réessayer. Si OwnSand refuse le bac à sable trois fois de suite, par exemple parce que le modèle n’existe pas, SandRun cesse les tentatives. Corrigez le profil, puis enregistrez-le à nouveau.
+Si un exécuteur préchauffé ne peut pas démarrer, SandRun attend avant de réessayer. L’attente s’allonge en cas d’échecs répétés, jusqu’à 10 minutes. Par exemple, si aucun appareil n’est éligible pour le profil, les exécuteurs préchauffés redémarrent lorsqu’un appareil éligible apparaît. SandRun ne cesse les tentatives que si OwnSand refuse le bac à sable trois fois de suite parce que la requête n’est pas valide, qu’un élément est introuvable ou qu’une autorisation manque, par exemple parce que le modèle n’existe pas. Dans ce cas, corrigez le profil, puis enregistrez-le à nouveau.
 
 ## Exemples
 

@@ -138,7 +138,7 @@ A flag takes priority over its variable. The diagnostic lines from `--verbose` c
 
 ## Output in scripts {#scripts}
 
-- With `--output json`, the CLI writes one JSON object. Field names have the form `sandbox_id`, states have the form `SANDBOX_STATE_RUNNING`, and large integers such as `memory_mib` are strings.
+- With `--output json`, the CLI writes one JSON object. The exception is `sandbox exec`, which [writes one JSON object per line](/guide/ownsand/commands-and-files#run-a-command) for each event, with the result (`exited`, `failed`, `sandbox_ended` or `data_path_error`) on the last line. Field names have the form `sandbox_id`, states have the form `SANDBOX_STATE_RUNNING`, and large integers such as `memory_mib` are strings.
 - Lists have at most 50 entries, or up to 200 with `--page-size`. If there are more, the JSON has the field `next_page_token`. In the text format, the CLI prints `More results: pass --page-token <token>`. Pass this value to `--page-token`.
 - Results go to standard output. Messages and errors go to standard error.
 
