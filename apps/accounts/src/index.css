@@ -963,6 +963,16 @@ h1[tabindex="-1"]:focus {
   font-weight: 700;
 }
 
+/* The blocker sentence and its action name the billing account. The list clips
+   its overflow, so a long name without break opportunities must wrap inside
+   the row. */
+.deletion-checklist .list-main > .muted,
+.deletion-checklist .service-card-link {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .checklist-row-blocked {
   background: var(--dui-color-warning-bg);
 }

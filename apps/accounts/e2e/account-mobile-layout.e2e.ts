@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create, toBinary } from "@bufbuild/protobuf";
+import { GetAccountDeletionStatusResponseSchema } from "@delino/accounts-protos/v1/account_pb";
 import {
   BillingAccountRole,
   GetBillingAccountResponseSchema,
@@ -26,6 +27,15 @@ async function intercept(browser: Browser, appOrigin: string) {
         },
       }),
     ),
+    GetAccountDeletionStatus: toBinary(
+      GetAccountDeletionStatusResponseSchema,
+      create(GetAccountDeletionStatusResponseSchema, {
+        canDelete: false,
+        blockingBillingAccounts: [
+          { billingAccountId: ACCOUNT_ID, name: LONG_NAME },
+        ],
+      }),
+    ),
   };
   await browser.route(`${API_ORIGIN}/**`, async (route) => {
     const headers = {
@@ -45,6 +55,12 @@ async function intercept(browser: Browser, appOrigin: string) {
     });
   });
 }
+
+const scrollToCenter = (browser: Browser, selector: string) =>
+  browser.evaluate((selector) => {
+    document.querySelector(selector)!.scrollIntoView({ block: "center" });
+    return null;
+  }, selector);
 
 const pageOverflow = (browser: Browser) =>
   browser.evaluate(
@@ -73,4 +89,42 @@ describe("narrow account layouts", () => {
       await app.screenshot(`breadcrumb-${section}-320px`);
     });
   }
+
+  test("keeps the billing ownership blocker inside the deletion checklist", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await intercept(browser, app.baseUrl);
+    await browser.setViewport({ width: 320, height: 640 });
+    await app.open("/account/danger");
+    const open = screen.getByRole("link", `Open ${LONG_NAME} →`);
+    await expect(open).toBeVisible();
+    const layout = () =>
+      browser.evaluate(() => {
+        const row = document.querySelector(".deletion-checklist .list-row")!;
+        const bounds = row.getBoundingClientRect();
+        const inside = [".list-main > .muted", ".service-card-link"].every(
+          (selector) => {
+            const range = document.createRange();
+            range.selectNodeContents(row.querySelector(selector)!);
+            return [...range.getClientRects()].every(
+              (rect) =>
+                rect.left >= bounds.left - 0.5 &&
+                rect.right <= bounds.right + 0.5,
+            );
+          },
+        );
+        return inside;
+      });
+    await expect.poll(layout).toBe(true);
+    await expect.poll(() => pageOverflow(browser)).toBe(0);
+    await scrollToCenter(browser, ".deletion-checklist");
+    await app.screenshot("deletion-blocker-320px");
+
+    await open.click();
+    await expect(
+      screen.getByRole("textbox", "Billing account name"),
+    ).toBeVisible();
+  });
 });
