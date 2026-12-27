@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   OrganizationKind,
   OrganizationRole,
@@ -79,12 +80,16 @@ export function userInitials(userId: string): string {
 }
 
 function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63);
+  return (
+    value
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+/, "")
+      .slice(0, 63)
+      // Strip after truncating, which can expose a separator at the end.
+      .replace(/-+$/, "")
+  );
 }
 
 export function ChevronDownIcon() {
@@ -753,8 +758,12 @@ export function ConsoleTopBar({
                     const target = grantedProducts.find(
                       (item) => item.path === value,
                     );
-                    if (target && target.path !== selectedProduct.path) {
-                      window.location.assign(`${base}/${target.path}`);
+                    if (!target) return;
+                    // Reselecting the current product away from its root goes
+                    // back there, so a missing page has a way out.
+                    const root = `${base}/${target.path}`;
+                    if (window.location.pathname.replace(/\/$/, "") !== root) {
+                      window.location.assign(root);
                     }
                   }}
                 >
@@ -1034,7 +1043,8 @@ export interface CreateOrganizationDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   pending: boolean;
-  error: boolean;
+  /** The failure of the last creation request. */
+  error: Error | null;
   onSubmit: (values: { name: string; slug: string }) => void;
 }
 
@@ -1049,6 +1059,12 @@ export function CreateOrganizationDialog({
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
+  const [submittedSlug, setSubmittedSlug] = useState("");
+  const slugTaken =
+    error !== null && ConnectError.from(error).code === Code.AlreadyExists;
+  // The Accounts API keeps this prefix for personal organizations. A team name
+  // such as "Personal Team" fills the URL with it.
+  const slugReserved = slug.trim().startsWith("personal-");
 
   function handleOpenChange(next: boolean) {
     if (!next) {
@@ -1064,7 +1080,7 @@ export function CreateOrganizationDialog({
       <DialogContent>
         <DialogTitle>{t("create")}</DialogTitle>
         <DialogDescription>{t("createDescription")}</DialogDescription>
-        {error ? (
+        {error && !slugTaken ? (
           <Banner
             variant={BannerVariant.Danger}
             role="alert"
@@ -1077,6 +1093,12 @@ export function CreateOrganizationDialog({
           className="console-dialog-form"
           onSubmit={(event) => {
             event.preventDefault();
+            if (slugReserved) {
+              const field = event.currentTarget.elements.namedItem("slug");
+              (field as HTMLInputElement).focus();
+              return;
+            }
+            setSubmittedSlug(slug.trim());
             onSubmit({ name: name.trim(), slug: slug.trim() });
           }}
         >
@@ -1100,11 +1122,20 @@ export function CreateOrganizationDialog({
             required
             minLength={3}
             maxLength={63}
-            pattern="[a-z0-9][a-z0-9\-]*[a-z0-9]"
+            pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]"
             placeholder={t("slugPlaceholder")}
             description={t("slugDescription", {
               slug: slug || t("slugPlaceholder"),
             })}
+            error={
+              slugReserved ? (
+                t("slugReserved")
+              ) : slugTaken && slug.trim() === submittedSlug ? (
+                <span role="alert">
+                  {t("slugTaken", { slug: submittedSlug })}
+                </span>
+              ) : undefined
+            }
             value={slug}
             disabled={pending}
             onChange={(event) => {

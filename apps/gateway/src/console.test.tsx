@@ -847,9 +847,13 @@ test("redesigned Models multi-select comparison, Requests trace waterfall, and H
   // Models multi-select compare without JSON typing
   fireEvent.click(within(screen.getByRole("navigation")).getByText("Models"));
   await screen.findByText("gpt-5");
-  fireEvent.click(screen.getByLabelText("Select gpt-5 for comparison"));
   fireEvent.click(
-    screen.getByLabelText("Select claude-sonnet-4 for comparison"),
+    screen.getByLabelText("Select gpt-5 from openai for comparison"),
+  );
+  fireEvent.click(
+    screen.getByLabelText(
+      "Select claude-sonnet-4 from anthropic for comparison",
+    ),
   );
   fireEvent.click(button("Compare selected (2)"));
   await screen.findByText("Request ID request-1");

@@ -126,6 +126,8 @@ type sizes struct {
 	text, tools, ids int64
 	// The context fields hold the part that one model sequence must hold.
 	contextText, contextIDs int64
+	// lifetime is the longest cache lifetime that the request asks for.
+	lifetime cacheLifetime
 }
 
 func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
@@ -285,7 +287,7 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 	// The provider embeds each batch item separately, so a context window
 	// applies to the shared fields plus one item, not to the whole batch.
 	q.ContextInput = q.Input
-	measured = sizes{text: text, tools: tools, ids: ids, contextText: text, contextIDs: ids}
+	measured = sizes{text: text, tools: tools, ids: ids, contextText: text, contextIDs: ids, lifetime: requestedLifetime(request, 0)}
 	if batchText > 0 || batchIDs > 0 {
 		measured.contextText, measured.contextIDs = text-batchText+itemText, ids-batchIDs+itemIDs
 		q.ContextInput = q.Input - tokens(text, ids) + tokens(measured.contextText, measured.contextIDs)
@@ -306,9 +308,9 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 	// The request does not tell whether the provider reads or writes its cache.
 	// Reserve for a write of the whole input when that costs more than ordinary
 	// input. A cache read never costs more than this.
-	if lifetime := requestedLifetime(request, 0); q.Input > 0 && p.writesCostMore(q.Input, lifetime) {
+	if q.Input > 0 && p.writesCostMore(q.Input, measured.lifetime) {
 		q.CacheWrite = q.Input
-		switch lifetime {
+		switch measured.lifetime {
 		case fiveMinutes:
 			q.CacheWrite5m = q.Input
 		case oneHour:

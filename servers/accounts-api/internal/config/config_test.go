@@ -75,6 +75,52 @@ func TestProductAccessClients(t *testing.T) {
 	}
 }
 
+// ASCII white space around entries stays valid, but Unicode white space and
+// product names that only match after Unicode or ASCII case mapping do not.
+func TestProductAccessClientsRejectsInexactEntries(t *testing.T) {
+	t.Parallel()
+	values := map[string]string{
+		"U+017F in ownsand":  "one=own\u017fand",
+		"U+017F in sandrun":  "one=\u017fandrun",
+		"U+017F in sandcrew": "one=\u017fandcrew",
+		"U+017F in sandflow": "one=\u017fandflow",
+		"uppercase product":  "one=OWNSAND",
+		"mixed case product": "one=Ownsand",
+		"mixed U+017F":       "one=own\u017fAND",
+	}
+	for name, space := range unicodeWhiteSpace {
+		values[name+" after entry"] = "one=ownsand" + space
+		values[name+" before entry"] = space + "one=ownsand"
+		values[name+" before second client"] = "one=ownsand, " + space + "two=gateway"
+		values[name+" only"] = space
+	}
+	for name, value := range values {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := Load(lookupFrom(map[string]string{EnvProductAccessClients: value}))
+			if err == nil || !strings.Contains(err.Error(), EnvProductAccessClients) {
+				t.Fatalf("Load(%q) error = %v, want an error that names %s", value, err, EnvProductAccessClients)
+			}
+			if len(cfg.ProductAccessClients) != 0 {
+				t.Errorf("ProductAccessClients = %v, want none", cfg.ProductAccessClients)
+			}
+		})
+	}
+}
+
+func TestProductAccessClientsTrimsASCIIPadding(t *testing.T) {
+	t.Parallel()
+	cfg, err := Load(lookupFrom(map[string]string{
+		EnvProductAccessClients: " \t\r\n\v\fone=ownsand \t,\r\n\v\f two=sandrun,three=sandcrew, four=sandflow,five=gateway ",
+	}))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if got := fmt.Sprint(cfg.ProductAccessClients); got != "map[five:PRODUCT_GATEWAY four:PRODUCT_SANDFLOW one:PRODUCT_OWNSAND three:PRODUCT_SANDCREW two:PRODUCT_SANDRUN]" {
+		t.Errorf("ProductAccessClients = %s", got)
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
 	cfg, err := Load(lookupFrom(map[string]string{EnvAddr: "  ", EnvLogLevel: ""}))
 	if err != nil {

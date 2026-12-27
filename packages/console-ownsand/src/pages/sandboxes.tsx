@@ -27,6 +27,7 @@ import {
   sandboxEnded,
   sandboxSettling,
 } from "../api.ts";
+import { BILLING_SECTION_TITLE_ID } from "../components/billing.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
   Empty,
@@ -300,6 +301,7 @@ export function SandboxesPage() {
             {can(role, Permission.ViewBilling) ? (
               <Link
                 to={`${routePath({ id: RouteId.Settings, organizationId })}?tab=billing`}
+                revealId={BILLING_SECTION_TITLE_ID}
               >
                 {t("sandboxes.status.viewBilling")} →
               </Link>

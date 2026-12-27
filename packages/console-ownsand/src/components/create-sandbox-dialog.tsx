@@ -28,7 +28,7 @@ import {
 } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type DispatchDeadline,
   dispatchDeadlineKey,
@@ -57,7 +57,9 @@ import {
   MAX_DISK_GIB,
   MAX_RESOURCE_INT64,
   parseLabels,
+  type ResourceInput,
   resourceErrors,
+  type TtlInput,
   ttlErrors,
 } from "../forms.ts";
 import { useI18n } from "../i18n.ts";
@@ -133,8 +135,54 @@ function sourceOf(value: string) {
   };
 }
 
-/** Field errors of one submit, in the language passed in. */
-type Validation = (text: Pick<Text, "t">) => Record<string, string>;
+/** The values that the client-side checks of the create form read. */
+interface CheckedValues {
+  ttl: TtlInput;
+  resources: ResourceInput;
+  labelText: string;
+}
+
+type CheckedField =
+  | keyof ReturnType<typeof ttlErrors>
+  | keyof ReturnType<typeof resourceErrors>
+  | "labels";
+
+type FieldErrors = Partial<Record<CheckedField, string>>;
+
+/** The checks of a submit that found errors. */
+interface Validation {
+  /** The fields that the submit reported. Only they show a message. */
+  reported: ReadonlySet<CheckedField>;
+  /** Follows the form after the submit, so the messages do too. */
+  values: CheckedValues;
+}
+
+/** Field errors of the checked values, in the language passed in. */
+function fieldErrors(
+  values: CheckedValues,
+  text: Pick<Text, "t">,
+): FieldErrors {
+  const labels = parseLabels(values.labelText, text);
+  return {
+    ...ttlErrors(values.ttl, text),
+    ...resourceErrors(values.resources, text),
+    ...("error" in labels ? { labels: labels.error } : {}),
+  };
+}
+
+/** Whether two reads of the form give the same checks. */
+function sameCheckedValues(a: CheckedValues, b: CheckedValues): boolean {
+  // `Object.is`, because an invalid draft reads as `NaN`.
+  return (
+    Object.is(a.ttl.idleMinutes, b.ttl.idleMinutes) &&
+    Object.is(a.ttl.maxHours, b.ttl.maxHours) &&
+    a.ttl.noMaxTtl === b.ttl.noMaxTtl &&
+    Object.is(a.resources.vcpu, b.resources.vcpu) &&
+    Object.is(a.resources.memory, b.resources.memory) &&
+    Object.is(a.resources.disk, b.resources.disk) &&
+    a.labelText === b.labelText
+  );
+}
 
 export function CreateSandboxDialog({
   open,
@@ -212,8 +260,12 @@ export function CreateSandboxDialog({
   const vcpuDraft = useRef<NumberInputDraft>(null);
   const memoryDraft = useRef<NumberInputDraft>(null);
   const diskDraft = useRef<NumberInputDraft>(null);
-  const idleTtlDraft = useRef<NumberInputIntegerBoundsDraft>(null);
-  const maxTtlDraft = useRef<NumberInputIntegerBoundsDraft>(null);
+  // Each TTL field keeps two kinds of typed text for the submit to report:
+  // fractions and integers outside the bounds.
+  const idleTtlDraft = useRef<NumberInputDraft>(null);
+  const maxTtlDraft = useRef<NumberInputDraft>(null);
+  const idleTtlBoundsDraft = useRef<NumberInputIntegerBoundsDraft>(null);
+  const maxTtlBoundsDraft = useRef<NumberInputIntegerBoundsDraft>(null);
   const [vcpu, setVcpu] = useState<number | null>(2);
   const [memory, setMemory] = useState<number | null>(4096);
   const [disk, setDisk] = useState<number | null>(20);
@@ -224,7 +276,78 @@ export function CreateSandboxDialog({
   const [device, setDevice] = useState(ALL);
   const [labelText, setLabelText] = useState("");
   const [validation, setValidation] = useState<Validation>();
-  const errors = attempt ? {} : (validation?.(i18n) ?? {});
+  const errors: FieldErrors = {};
+  if (validation && !attempt) {
+    // Derived here, so that a language change also translates the messages.
+    const current = fieldErrors(validation.values, i18n);
+    for (const field of validation.reported) errors[field] = current[field];
+  }
+  // The state, and the typed drafts that a field keeps without applying them
+  // to the state. It reads the inputs, so only handlers and effects call it.
+  const readCheckedValues = (): CheckedValues => ({
+    ttl: {
+      idleMinutes: idleTtlDraft.current?.hasFraction()
+        ? Number.NaN
+        : (idleTtlBoundsDraft.current?.valueOutsideBounds() ?? idleMinutes),
+      maxHours: maxTtlDraft.current?.hasFraction()
+        ? Number.NaN
+        : (maxTtlBoundsDraft.current?.valueOutsideBounds() ?? maxHours),
+      noMaxTtl,
+    },
+    resources: {
+      vcpu: vcpuDraft.current?.isInvalid()
+        ? Number.NaN
+        : (vcpuDraft.current?.valueBelowMin() ?? vcpu),
+      memory: memoryDraft.current?.isInvalid()
+        ? Number.NaN
+        : (memoryDraft.current?.valueBelowMin() ?? memory),
+      disk: diskDraft.current?.isInvalid()
+        ? Number.NaN
+        : (diskDraft.current?.valueBelowMin() ?? disk),
+    },
+    labelText,
+  });
+  // After a submit with errors, check the form again after each render, so a
+  // field loses its message as soon as its value is valid.
+  useLayoutEffect(() => {
+    if (!validation || attempt) return;
+    const values = readCheckedValues();
+    if (!sameCheckedValues(values, validation.values)) {
+      setValidation({ ...validation, values });
+    }
+  });
+  // A submit with errors moves the focus to the first invalid field in the form
+  // and scrolls the dialog to it. Otherwise the focus stays on Create, and on a
+  // short screen every message can be outside the visible part.
+  const resourceRow = useRef<HTMLDivElement>(null);
+  const focusInvalidField = useRef(false);
+  useEffect(() => {
+    // Only the submit moves the focus, not the later checks of the fields.
+    if (!focusInvalidField.current) return;
+    focusInvalidField.current = false;
+    const field = resourceRow.current
+      ?.closest("form")
+      ?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    // Center the field, so its label and its message are visible too. The
+    // scroll of `focus()` can stop with the field at the edge of the dialog.
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: "center" });
+  }, [validation]);
+  // A typed draft can change without a state change, for example `2` typed
+  // over a kept `0` while the value is still 2. So the number fields also
+  // render on the events that can change their text.
+  const [, setDraftRevision] = useState(0);
+  const recheckDrafts = () => {
+    if (validation) setDraftRevision((revision) => revision + 1);
+  };
+  const draftEvents = {
+    onInput: recheckDrafts,
+    onBlur: recheckDrafts,
+    // Arrow keys and the minus and plus buttons replace a draft without an
+    // input event.
+    onKeyUp: recheckDrafts,
+    onClick: recheckDrafts,
+  };
   // A locked view shows the values of its request and leaves the draft as is.
   const shown = attempt?.form ?? {
     source,
@@ -394,43 +517,21 @@ export function CreateSandboxDialog({
           ) {
             return;
           }
-          // The inputs are read once. The messages are derived from them with
-          // the language that is active when they are shown, so a language
-          // that loads after the submit translates the visible errors too.
-          const ttlInput = {
-            idleMinutes:
-              idleTtlDraft.current?.valueOutsideBounds() ?? idleMinutes,
-            maxHours: maxTtlDraft.current?.valueOutsideBounds() ?? maxHours,
-            noMaxTtl,
-          };
-          const memoryValue = memoryDraft.current?.isInvalid()
-            ? Number.NaN
-            : (memoryDraft.current?.valueBelowMin() ?? memory);
-          const resourceInput = {
-            vcpu: vcpuDraft.current?.isInvalid()
-              ? Number.NaN
-              : (vcpuDraft.current?.valueBelowMin() ?? vcpu),
-            memory: memoryValue,
-            disk: diskDraft.current?.isInvalid()
-              ? Number.NaN
-              : (diskDraft.current?.valueBelowMin() ?? disk),
-          };
-          const labelInput = labelText;
-          const validate: Validation = (text) => {
-            const next: Record<string, string> = {};
-            const ttl = ttlErrors(ttlInput, text);
-            if (ttl.idle) next.idle = ttl.idle;
-            if (ttl.max) next.max = ttl.max;
-            Object.assign(next, resourceErrors(resourceInput, text));
-            const labels = parseLabels(labelInput, text);
-            if ("error" in labels) next.labels = labels.error;
-            return next;
-          };
-          const parsed = parseLabels(labelInput, i18n);
-          setValidation(() => validate);
-          if (Object.keys(validate(i18n)).length > 0 || "error" in parsed) {
+          const values = readCheckedValues();
+          const reported = Object.keys(
+            fieldErrors(values, i18n),
+          ) as CheckedField[];
+          const parsed = parseLabels(labelText, i18n);
+          focusInvalidField.current = reported.length > 0;
+          setValidation(
+            reported.length > 0
+              ? { reported: new Set(reported), values }
+              : undefined,
+          );
+          if (reported.length > 0 || "error" in parsed) {
             return;
           }
+          const memoryValue = values.resources.memory;
 
           // Start the retry window before dispatch. A lost response can
           // hide a reservation made with this key.
@@ -656,7 +757,7 @@ export function CreateSandboxDialog({
           )}
         </QueryBoundary>
       )}
-      <div className="field-row">
+      <div ref={resourceRow} className="field-row" {...draftEvents}>
         <NumberInput
           label={t("sandboxes.createDialog.vcpus")}
           decrementLabel={t("common.decrease")}
@@ -702,7 +803,7 @@ export function CreateSandboxDialog({
           error={errors.disk}
         />
       </div>
-      <div className="field-row">
+      <div className="field-row" {...draftEvents}>
         <NumberInput
           label={t("sandboxes.createDialog.idleTtl")}
           description={t("sandboxes.createDialog.idleTtlDescription")}
@@ -711,7 +812,8 @@ export function CreateSandboxDialog({
           value={shown.idleMinutes}
           disabled={fieldsLocked}
           onValueChange={setIdleMinutes}
-          integerBoundsDraftRef={idleTtlDraft}
+          draftRef={idleTtlDraft}
+          integerBoundsDraftRef={idleTtlBoundsDraft}
           min={1}
           error={errors.idle}
         />
@@ -723,7 +825,8 @@ export function CreateSandboxDialog({
           value={shown.maxHours}
           disabled={fieldsLocked || shown.noMaxTtl}
           onValueChange={setMaxHours}
-          integerBoundsDraftRef={maxTtlDraft}
+          draftRef={maxTtlDraft}
+          integerBoundsDraftRef={maxTtlBoundsDraft}
           min={1}
           max={168}
           error={errors.max}

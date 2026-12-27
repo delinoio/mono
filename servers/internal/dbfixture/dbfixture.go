@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -131,30 +132,20 @@ func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Con
 	_, _ = rand.Read(suffix[:])
 	name := f.NamePrefix + hex.EncodeToString(suffix[:])
 
-	createConfig := cfg.ConnConfig.Copy()
-	// This connection runs one statement. Close on a server error so pgx
-	// returns the error even if the connection fails before ReadyForQuery.
-	createConfig.OnPgError = func(*pgconn.PgConn, *pgconn.PgError) bool { return false }
-	conn, err := pgx.ConnectConfig(ctx, createConfig)
-	if err != nil {
-		t.Fatalf("connect to test database: %s", redact(err, cfg.ConnConfig.Password, admin))
-	}
-	createErr := createDatabaseWithOptions(name, createOptions, func(sql string) error {
-		// Read the response directly. pgx.Conn.Exec can replace a read EOF
-		// with a "conn closed" error that SafeToRetry treats as before-send.
-		return conn.PgConn().Exec(ctx, sql).Close()
-	}, func() (bool, error) {
-		var exists bool
-		err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists)
-		return exists, err
-	}, func(waitForCreator bool) {
-		t.Cleanup(func() {
-			dropDatabase(t, name, waitForCreator, func(ctx context.Context) (adminConn, error) {
-				return pgx.ConnectConfig(ctx, cfg.ConnConfig)
+	connectErr, createErr := onCreatorSession(ctx, cfg.ConnConfig, func(exec func(string) error, exists func(string) (bool, error)) error {
+		return createDatabaseWithOptions(name, createOptions, exec, func() (bool, error) {
+			return exists(name)
+		}, func(waitForCreator bool) {
+			t.Cleanup(func() {
+				dropDatabase(t, name, waitForCreator, func(ctx context.Context) (adminConn, error) {
+					return pgx.ConnectConfig(ctx, cfg.ConnConfig)
+				})
 			})
 		})
 	})
-	_ = conn.Close(ctx)
+	if connectErr != nil {
+		t.Fatalf("connect to test database: %s", redact(connectErr, cfg.ConnConfig.Password, admin))
+	}
 	if createErr != nil {
 		t.Fatalf("create test database: %s", redact(createErr, cfg.ConnConfig.Password, admin))
 	}
@@ -209,6 +200,16 @@ func createDatabase(name string, exec func(string) error, exists func() (bool, e
 // createDatabaseWithOptions is createDatabase for a statement with extra
 // CREATE DATABASE options.
 func createDatabaseWithOptions(name, options string, exec func(string) error, exists func() (bool, error), registerCleanup func(waitForCreator bool)) error {
+	statement := "CREATE DATABASE " + name
+	if options != "" {
+		statement += " " + options
+	}
+	return createDatabaseByStatement(name, statement, exec, exists, registerCleanup)
+}
+
+// createDatabaseByStatement is createDatabase for a CREATE DATABASE statement
+// that the caller built for name, for example with a quoted identifier.
+func createDatabaseByStatement(name, statement string, exec func(string) error, exists func() (bool, error), registerCleanup func(waitForCreator bool)) error {
 	if err := exec(creatorLockSQL(name)); err != nil {
 		return err
 	}
@@ -220,10 +221,6 @@ func createDatabaseWithOptions(name, options string, exec func(string) error, ex
 		return errDatabaseExists
 	}
 
-	statement := "CREATE DATABASE " + name
-	if options != "" {
-		statement += " " + options
-	}
 	err = exec(statement)
 	if pgconn.SafeToRetry(err) {
 		return err
@@ -237,6 +234,30 @@ func createDatabaseWithOptions(name, options string, exec func(string) error, ex
 	}
 	registerCleanup(err != nil)
 	return err
+}
+
+// onCreatorSession runs create on a session of its own that connects with cfg,
+// and ends the session, which releases the creator lock. It passes create the
+// statement runner of the session and a lookup of a database name.
+func onCreatorSession(ctx context.Context, cfg *pgx.ConnConfig, create func(exec func(string) error, exists func(string) (bool, error)) error) (connectErr, createErr error) {
+	createConfig := cfg.Copy()
+	// This connection runs one create. Close on a server error so pgx returns
+	// the error even if the connection fails before ReadyForQuery.
+	createConfig.OnPgError = func(*pgconn.PgConn, *pgconn.PgError) bool { return false }
+	conn, err := pgx.ConnectConfig(ctx, createConfig)
+	if err != nil {
+		return err, nil
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	return nil, create(func(sql string) error {
+		// Read the response directly. pgx.Conn.Exec can replace a read EOF
+		// with a "conn closed" error that SafeToRetry treats as before-send.
+		return conn.PgConn().Exec(ctx, sql).Close()
+	}, func(name string) (bool, error) {
+		var exists bool
+		err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists)
+		return exists, err
+	})
 }
 
 // cleanupReporter is the part of testing.TB that dropDatabase reports failures to.
@@ -268,23 +289,31 @@ func dropDatabase(t cleanupReporter, name string, waitForCreator bool, connect f
 // the creator wait and the drop together.
 func dropDatabaseWithin(t cleanupReporter, name string, waitForCreator bool, budget time.Duration, connect func(ctx context.Context) (adminConn, error)) {
 	t.Helper()
+	if err := dropByIdentifier(name, name, waitForCreator, budget, connect); err != nil {
+		t.Errorf("dbtest: %s", err)
+	}
+}
+
+// dropByIdentifier drops the database name, which the DROP DATABASE statement
+// writes as identifier, within budget. Its error names the failed operation and
+// the database but never the connection error.
+func dropByIdentifier(name, identifier string, waitForCreator bool, budget time.Duration, connect func(ctx context.Context) (adminConn, error)) error {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	conn, err := connect(ctx)
 	if err != nil {
-		t.Errorf("dbtest: connect to drop test database %s failed", name)
-		return
+		return fmt.Errorf("connect to drop test database %s failed", name)
 	}
 	defer func() { _ = conn.Close(ctx) }()
 	if waitForCreator {
 		if _, err := conn.Exec(ctx, creatorLockSQL(name)); err != nil {
-			t.Errorf("dbtest: wait for the creator of test database %s failed", name)
-			return
+			return fmt.Errorf("wait for the creator of test database %s failed", name)
 		}
 	}
-	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
-		t.Errorf("dbtest: drop test database %s failed", name)
+	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+identifier+" WITH (FORCE)"); err != nil {
+		return fmt.Errorf("drop test database %s failed", name)
 	}
+	return nil
 }
 
 // redact removes the fixture URLs and the password selected by pgx.

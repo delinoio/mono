@@ -86,6 +86,227 @@ describe("sandbox create form integer drafts", () => {
     await settle(60);
   }
 
+  const VCPU_REQUIRED = "Enter at least 1 vCPU.";
+  const DISK_REQUIRED = "Enter the disk size in GiB.";
+  const IDLE_TOO_LONG = "The idle TTL must not be longer than the maximum TTL.";
+
+  function fields(dialog: HTMLElement) {
+    const get = (label: string) =>
+      within(dialog).getByLabelText(label) as HTMLInputElement;
+    return {
+      vcpu: get("vCPUs"),
+      disk: get("Disk (GiB)"),
+      idle: get("Idle TTL (minutes)"),
+      max: get("Maximum TTL (hours)"),
+    };
+  }
+
+  function expectInvalid(
+    dialog: HTMLElement,
+    input: HTMLInputElement,
+    message: string,
+  ) {
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(dialog.textContent).toContain(message);
+  }
+
+  function expectValid(
+    dialog: HTMLElement,
+    input: HTMLInputElement,
+    message: string,
+  ) {
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(dialog.textContent).not.toContain(message);
+  }
+
+  test(
+    "clears the message of a corrected field without another submit",
+    async () => {
+      const { dialog, requests } = await openForm();
+      const { vcpu, disk } = fields(dialog);
+      // A kept `0` leaves the value at 2, so typing `2` changes no value.
+      await type(vcpu, "0");
+      await blur(vcpu);
+      await type(disk, "0");
+      await blur(disk);
+      expectValid(dialog, vcpu, VCPU_REQUIRED);
+      await create(dialog);
+      expectInvalid(dialog, vcpu, VCPU_REQUIRED);
+      expectInvalid(dialog, disk, DISK_REQUIRED);
+
+      await type(vcpu, "2");
+      await blur(vcpu);
+      expectValid(dialog, vcpu, VCPU_REQUIRED);
+      expectInvalid(dialog, disk, DISK_REQUIRED);
+
+      // A field that had an error shows one again, with the current reason.
+      await type(vcpu, "1.5");
+      await blur(vcpu);
+      expectInvalid(
+        dialog,
+        vcpu,
+        "Enter a whole number of vCPUs from 1 to 2147483647.",
+      );
+      await type(vcpu, "4");
+      await type(disk, "30");
+      expectValid(dialog, vcpu, "vCPUs from 1 to 2147483647.");
+      expectValid(dialog, disk, DISK_REQUIRED);
+      expect(requests).toHaveLength(0);
+    },
+    10 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "focuses the first invalid field of each rejected submit",
+    async () => {
+      const { dialog, requests } = await openForm();
+      const { vcpu, disk, idle } = fields(dialog);
+      const labelsInput = within(dialog).getByLabelText(
+        "Labels",
+      ) as HTMLTextAreaElement;
+
+      await type(disk, "0");
+      await type(labelsInput, "oops");
+      await create(dialog);
+      expect(document.activeElement).toBe(disk);
+
+      // A later check of a corrected field leaves the focus where it is.
+      await act(async () => {
+        idle.focus();
+      });
+      await type(disk, "30");
+      await blur(disk);
+      expectValid(dialog, disk, DISK_REQUIRED);
+      expect(document.activeElement).toBe(idle);
+
+      // A submit with the same errors moves the focus again.
+      await create(dialog);
+      expect(document.activeElement).toBe(labelsInput);
+
+      // The first field in the form wins, not the first one reported.
+      await type(vcpu, "0");
+      await type(idle, "0");
+      await create(dialog);
+      expect(document.activeElement).toBe(vcpu);
+      expect(requests).toHaveLength(0);
+    },
+    10 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "keeps fractional TTLs and reports the whole units without a request",
+    async () => {
+      const { dialog, requests } = await openForm();
+      const { idle, max } = fields(dialog);
+      const idleError = "Enter the idle TTL as a whole number of minutes.";
+      const maxError = "Enter the maximum TTL as a whole number of hours.";
+
+      for (const [idleDraft, maxDraft] of [
+        ["1.5", "2.5"],
+        ["0.03", "0.03"],
+      ] as const) {
+        await type(idle, idleDraft);
+        await blur(idle);
+        await type(max, maxDraft);
+        await pressEnter(max);
+        await blur(max);
+        expect(idle.value).toBe(idleDraft);
+        expect(max.value).toBe(maxDraft);
+        await create(dialog);
+        expectInvalid(dialog, idle, idleError);
+        expectInvalid(dialog, max, maxError);
+        expect(idle.value).toBe(idleDraft);
+        expect(max.value).toBe(maxDraft);
+        expect(requests).toHaveLength(0);
+      }
+
+      await type(idle, "30");
+      await blur(idle);
+      await type(max, "2");
+      await blur(max);
+      expectValid(dialog, idle, idleError);
+      expectValid(dialog, max, maxError);
+      await create(dialog);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.idleTtl?.seconds).toBe(1_800n);
+      expect(requests[0]!.maxTtl?.seconds).toBe(7_200n);
+    },
+    10 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "shows no new error before the next submit",
+    async () => {
+      const { dialog, requests } = await openForm();
+      const { vcpu, disk } = fields(dialog);
+      await type(vcpu, "0");
+      await create(dialog);
+      expectInvalid(dialog, vcpu, VCPU_REQUIRED);
+
+      await type(disk, "0");
+      await blur(disk);
+      expectValid(dialog, disk, DISK_REQUIRED);
+      await create(dialog);
+      expectInvalid(dialog, disk, DISK_REQUIRED);
+      expect(requests).toHaveLength(0);
+    },
+    10 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "clears a draft error when an arrow key replaces the draft with the same value",
+    async () => {
+      const { dialog } = await openForm();
+      const { vcpu } = fields(dialog);
+      await type(vcpu, "1");
+      await type(vcpu, "0");
+      await create(dialog);
+      expectInvalid(dialog, vcpu, VCPU_REQUIRED);
+
+      // The step from the draft `0` is 1, which is already the value, so no
+      // value change and no input event follow.
+      await act(async () => {
+        fireEvent.keyDown(vcpu, { key: "ArrowUp" });
+      });
+      await act(async () => {
+        fireEvent.keyUp(vcpu, { key: "ArrowUp" });
+      });
+      expect(vcpu.value).toBe("1");
+      expectValid(dialog, vcpu, VCPU_REQUIRED);
+    },
+    10 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "checks the TTL rule again when the maximum TTL or its checkbox changes",
+    async () => {
+      const { dialog, requests } = await openForm();
+      const { idle, max } = fields(dialog);
+      await type(idle, "120");
+      await blur(idle);
+      await type(max, "1");
+      await blur(max);
+      await create(dialog);
+      expectInvalid(dialog, idle, IDLE_TOO_LONG);
+
+      await type(max, "3");
+      await blur(max);
+      expectValid(dialog, idle, IDLE_TOO_LONG);
+
+      await type(max, "1");
+      await blur(max);
+      expectInvalid(dialog, idle, IDLE_TOO_LONG);
+      await act(async () => {
+        fireEvent.click(
+          within(dialog).getByRole("checkbox", { name: "No maximum TTL" }),
+        );
+      });
+      expectValid(dialog, idle, IDLE_TOO_LONG);
+      expect(requests).toHaveLength(0);
+    },
+    10 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
   const FIELDS = [
     { label: "vCPUs", max: MAX_INT32, rangeError: "from 1 to 2147483647" },
     {

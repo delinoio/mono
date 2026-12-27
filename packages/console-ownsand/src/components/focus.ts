@@ -61,6 +61,22 @@ export function focusPendingPageHeading(): void {
 }
 
 /**
+ * Brings the section that an in-console link names into view and moves the
+ * focus to its heading, which needs `tabindex="-1"`. Call it right after the
+ * navigation: the page that it opened has rendered and run its own focus
+ * fallbacks by the next frame. The link can also name the section that is
+ * already shown, so this does not depend on a change of the address.
+ */
+export function revealSection(headingId: string): void {
+  requestAnimationFrame(() => {
+    const heading = document.getElementById(headingId);
+    // The scroll padding of the document keeps the heading below the top bar.
+    heading?.scrollIntoView({ block: "start" });
+    heading?.focus({ preventScroll: true });
+  });
+}
+
+/**
  * The `onOpenChangeComplete` handler of the dialogs: when a dialog has
  * finished closing, fall back to the page heading if nothing holds the focus.
  */

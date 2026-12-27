@@ -24,6 +24,20 @@ async function refreshBillingList({
   return true;
 }
 
+/**
+ * Whether the billing heading is visible between the sticky top bar and the
+ * bottom of the viewport.
+ */
+function billingHeadingInView() {
+  const heading = document.getElementById("billing-title");
+  const topBar = document.querySelector(".dui-topbar");
+  if (!heading || !topBar) return false;
+  const { top, bottom } = heading.getBoundingClientRect();
+  return (
+    top >= topBar.getBoundingClientRect().bottom && bottom <= window.innerHeight
+  );
+}
+
 describe("billing link focus", () => {
   test("focuses the first option after loading and on cached reopen", async ({
     app,
@@ -139,4 +153,95 @@ describe("billing link focus", () => {
     await expect(lab).toBeFocused();
     await app.screenshot("billing-link-focus-removed-option");
   });
+
+  test("focuses the page heading when Back closes the link dialog", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
+      return true;
+    });
+    await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+    await screen.getByRole("link", "Link a billing account").tap();
+    await screen.getByRole("button", "Link a billing account").tap();
+    const dialog = screen.getByRole("dialog", "Link a billing account");
+    await expect(
+      dialog.getByRole("radio", "Acme Robotics billing · Owner"),
+    ).toBeFocused();
+
+    await browser.evaluate(() => {
+      history.back();
+      return true;
+    });
+    await expect(dialog).toBeHidden();
+    await expect(screen.getByRole("heading", "Settings")).toBeFocused();
+    await app.screenshot("billing-link-focus-back-closes-dialog");
+    await browser.keyboard.press("Tab");
+    await expect(screen.getByRole("radio", "General & Policy")).toBeFocused();
+
+    // Forward and Back again, now with the focus on the section control.
+    await browser.evaluate(() => {
+      history.forward();
+      return true;
+    });
+    await expect(
+      screen.getByRole("button", "Link a billing account"),
+    ).toBeVisible();
+    await expect(screen.getByRole("radio", "General & Policy")).toBeFocused();
+    await expect(dialog).toBeHidden();
+  });
+
+  for (const [label, viewport] of [
+    ["phone", { width: 320, height: 568 }],
+    ["desktop", { width: 1280, height: 800 }],
+  ] as const) {
+    test(`brings the billing section into view on a ${label} viewport`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport(viewport);
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await browser.evaluate(() => {
+        sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
+        return true;
+      });
+      const heading = screen.getByRole("heading", "Billing");
+      const expectRevealed = async (screenshot: string) => {
+        await expect(heading).toBeFocused();
+        await expect
+          .poll(() => browser.evaluate(billingHeadingInView))
+          .toBe(true);
+        await app.screenshot(`billing-link-${label}-${screenshot}`);
+      };
+
+      // The banner link from another page.
+      await app.open(`/orgs/${MOCK_IDS.acme}/sandboxes`);
+      await screen.getByRole("link", "Link a billing account").tap();
+      await expectRevealed("from-sandboxes");
+
+      // The banner link while the billing section is already shown.
+      await browser.evaluate(() => {
+        window.scrollTo(0, 0);
+        return true;
+      });
+      await screen.getByRole("link", "Link a billing account").tap();
+      await expectRevealed("already-shown");
+
+      // The banner link from another section of Settings.
+      await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+      await screen.getByRole("link", "Link a billing account").tap();
+      await expectRevealed("from-settings");
+
+      // The billing link of the sandbox list.
+      await app.open(`/orgs/${MOCK_IDS.acme}/sandboxes`);
+      await screen.getByRole("link", "View billing →").tap();
+      await expectRevealed("view-billing");
+    });
+  }
 });

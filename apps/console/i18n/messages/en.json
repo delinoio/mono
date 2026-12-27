@@ -61,6 +61,8 @@
   "slugDescription": "Used in URLs: console.delino.io/{slug}. Use 3 to 63 lowercase letters, numbers, or hyphens.",
   "namePlaceholder": "Studio",
   "slugPlaceholder": "studio",
+  "slugReserved": "URLs that start with “personal-” are reserved. Choose a different URL.",
+  "slugTaken": "The URL “{slug}” is already taken. Choose a different URL.",
   "createdOn": "Created {date}",
   "activeProducts": "Active products",
   "activeProductsDetail": "Activated on first use",
