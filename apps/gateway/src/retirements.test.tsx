@@ -312,3 +312,24 @@ test("a past retirement is neither counted nor listed", async () => {
     screen.getByText("1 model is scheduled to retire within 30 days."),
   ).toBeTruthy();
 });
+
+test("a page refresh reads the open list again", async () => {
+  const models = [
+    { Provider: "alpha", ID: "first-model", RetiresAt: inDays(6) },
+  ];
+  const requests = openRetirements({ "model.list": models });
+  await (await request(requests, 0)).release(["first-model"]);
+  fireEvent.click(pill("90 days"));
+  await (await request(requests, 1)).release(["first-model"]);
+
+  models.push({ Provider: "alpha", ID: "added-model", RetiresAt: inDays(6) });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+  const refreshed = await request(requests, 2);
+  expect(refreshed.input).toEqual({ Days: 90 });
+  await refreshed.release(["first-model", "added-model"]);
+  expect(row("added-model")).toBeTruthy();
+  expect(
+    screen.getByRole("tab", { name: /^Upcoming retirements/ }).textContent,
+  ).toBe("Upcoming retirements2");
+});

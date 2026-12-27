@@ -1008,9 +1008,10 @@ export function ModelsPage({
 
   useEffect(() => {
     // Each visit reads the list again, because the provider filter that
-    // scopes it changes on another tab.
+    // scopes it changes on another tab. A workspace refresh reads it again
+    // too, so that it agrees with the count from the new page data.
     if (tab === "retirements") void loadRetirements(days);
-  }, [tab]);
+  }, [tab, data]);
 
   // A workspace refresh can add providers while this page stays open.
   const providerSet = providers.join("\0");
