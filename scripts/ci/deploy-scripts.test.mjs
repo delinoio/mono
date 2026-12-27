@@ -1536,6 +1536,30 @@ test("release pushes the version commit and tags atomically", { skip }, (t) => {
   assert.match(result.summary, /`b@0.0.1`/);
 });
 
+test(
+  "release wraps each tag in backticks in the version commit message",
+  { skip },
+  (t) => {
+    const { remote, work } = releaseFixture(t, { pages: true });
+    const sha = addChangeset(work, "one", {
+      "@apps/docs": "patch",
+      a: "patch",
+    });
+    const result = runRelease(work, sha, [
+      { name: "@apps/docs", version: "0.0.1" },
+      { name: "a", version: "0.0.1" },
+    ]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const message = remoteGit(remote, "log", "-1", "--format=%B", "main");
+    assert.match(message, /^- `@apps\/docs@0\.0\.1`$/m);
+    assert.match(message, /^- `a@0\.0\.1`$/m);
+    // No tag line may hold text outside the backticks, such as a bare scope.
+    assert.doesNotMatch(message, /^- [^`]/m);
+    // The message formatting does not change the Git tag names.
+    assert.equal(remoteGit(remote, "tag"), "@apps/docs@0.0.1\na@0.0.1");
+  },
+);
+
 test("release formats the changelogs that it writes", { skip }, (t) => {
   const { remote, work } = releaseFixture(t);
   writeFileSync(
