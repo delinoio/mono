@@ -2741,6 +2741,89 @@ test("disables product-grant selectors for organization admins while keeping inv
   expect(sandcrewGrant.disabled).toBe(true);
 });
 
+test("hides organization-role selector for organization admins while keeping member removal and allowing owners to change roles", async () => {
+  const roleUpdates: Record<string, unknown>[] = [];
+  const makeBackend = (callerRole: string) =>
+    new FakeBackend()
+      .on("sand_status", () => ({ configured: true, session: "one" }))
+      .on("sand_rpc", ({ path, body }) => {
+        const name = String(path).split("/").at(-1)!;
+        const org = {
+          organizationId: "org",
+          name: "Engineering",
+          slug: "engineering",
+          kind: "ORGANIZATION_KIND_TEAM",
+          membership: {
+            role: callerRole,
+            grants: [],
+          },
+        };
+        if (name === "EnsurePersonalOrganization") {
+          return { status: 200, body: JSON.stringify({ organization: org }) };
+        }
+        if (name === "ListOrganizations") {
+          return {
+            status: 200,
+            body: JSON.stringify({ organizations: [org] }),
+          };
+        }
+        if (name === "ListBillingAccounts") {
+          return {
+            status: 200,
+            body: JSON.stringify({ billingAccounts: [] }),
+          };
+        }
+        if (name === "ListSessions") {
+          return { status: 200, body: JSON.stringify({ sessions: [] }) };
+        }
+        if (name === "ListOrganizationMembers") {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              members: [
+                {
+                  membershipId: "m-1",
+                  userId: "user-alice",
+                  role: "ORGANIZATION_ROLE_MEMBER",
+                  grants: [],
+                },
+              ],
+            }),
+          };
+        }
+        if (name === "SetOrganizationRole") {
+          roleUpdates.push(body as Record<string, unknown>);
+          return { status: 200, body: JSON.stringify({}) };
+        }
+        throw { code: "internal" };
+      });
+
+  const adminView = renderApp(
+    makeBackend("ORGANIZATION_ROLE_ADMIN"),
+    "#/admin",
+  );
+  expect(await screen.findByText("user-alice")).toBeTruthy();
+  expect(
+    screen.queryByRole("combobox", { name: "Organization role" }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+  adminView.unmount();
+
+  renderApp(makeBackend("ORGANIZATION_ROLE_OWNER"), "#/admin");
+  expect(await screen.findByText("user-alice")).toBeTruthy();
+  const orgRoleSelect = screen.getByRole("combobox", {
+    name: "Organization role",
+  });
+  fireEvent.click(orgRoleSelect);
+  fireEvent.click(await screen.findByRole("option", { name: "Admin" }));
+  await waitFor(() => expect(roleUpdates).toHaveLength(1));
+  expect(roleUpdates[0]).toMatchObject({
+    organizationId: "org",
+    membershipId: "m-1",
+    role: "ORGANIZATION_ROLE_ADMIN",
+  });
+});
+
 test("disables SandCrew settings Save until settings load for the current organization", async () => {
   const resolvers = new Map<
     string,

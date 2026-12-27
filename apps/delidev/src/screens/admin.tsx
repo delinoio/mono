@@ -505,29 +505,33 @@ export function AdminWorkspace({
                               </Badge>
                             ) : isOwnerOrAdmin ? (
                               <>
-                                <Select
-                                  label={t("admin.orgRole")}
-                                  value={String(member.role)}
-                                  onValueChange={(value) => {
-                                    if (value) {
-                                      setOrgRole.mutate({
-                                        membershipId: member.membershipId,
-                                        role: Number(value) as OrganizationRole,
-                                      });
-                                    }
-                                  }}
-                                >
-                                  <SelectOption
-                                    value={String(OrganizationRole.ADMIN)}
+                                {isOrgOwner ? (
+                                  <Select
+                                    label={t("admin.orgRole")}
+                                    value={String(member.role)}
+                                    onValueChange={(value) => {
+                                      if (value) {
+                                        setOrgRole.mutate({
+                                          membershipId: member.membershipId,
+                                          role: Number(
+                                            value,
+                                          ) as OrganizationRole,
+                                        });
+                                      }
+                                    }}
                                   >
-                                    Admin
-                                  </SelectOption>
-                                  <SelectOption
-                                    value={String(OrganizationRole.MEMBER)}
-                                  >
-                                    Member
-                                  </SelectOption>
-                                </Select>
+                                    <SelectOption
+                                      value={String(OrganizationRole.ADMIN)}
+                                    >
+                                      Admin
+                                    </SelectOption>
+                                    <SelectOption
+                                      value={String(OrganizationRole.MEMBER)}
+                                    >
+                                      Member
+                                    </SelectOption>
+                                  </Select>
+                                ) : null}
                                 <Button
                                   size={ButtonSize.Small}
                                   variant={ButtonVariant.Danger}
