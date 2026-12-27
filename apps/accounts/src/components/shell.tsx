@@ -332,6 +332,9 @@ export const BILLING_SECTIONS: readonly {
   { id: BillingSection.Settings, title: "billingAccount.tab.settings" },
 ];
 
+/** How long the switcher shows its list before a reopen reads it again. */
+const SWITCHER_LIST_STALE_MS = 30_000;
+
 enum SwitcherAction {
   Retry = "__retry",
   RetryContinuation = "__retry_continuation",
@@ -366,7 +369,7 @@ function BillingAccountSwitcher({
     (account) => account.billingAccountId,
     {
       enabled: opened,
-      staleTime: 30_000,
+      staleTime: SWITCHER_LIST_STALE_MS,
       refetchOnMount: false,
       refetchOnWindowFocus: false,
     },
@@ -400,6 +403,15 @@ function BillingAccountSwitcher({
             !isUnauthenticated(accounts.continuationError)
           ) {
             void accounts.retryContinuation();
+          } else if (
+            accounts.error === undefined &&
+            accounts.refreshError === undefined &&
+            accounts.continuationError === undefined &&
+            Date.now() - accounts.updatedAt > SWITCHER_LIST_STALE_MS
+          ) {
+            // The menu never refetches by itself, so a rename in another tab
+            // shows only after this read. The loaded rows stay meanwhile.
+            void accounts.refetch();
           }
         }}
         onAction={(value) => {
