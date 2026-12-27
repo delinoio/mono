@@ -90,6 +90,8 @@ The project has one hosted server deployable (the control plane on Fly.io in Ash
 
 ### Identity and access
 
+- In [shared mode](servers-sandrun-api-foundation.md#shared-directory), Accounts supplies membership and SandRun connects to OwnSand in the same organization with a machine token. The local directory and organization API key requirements below apply to standalone installations.
+
 - People authenticate with Logto access tokens according to the [authentication contract](repository-auth-contract.md). The Logto user ID (`sub`) is the user ID in every SandRun table.
 - SandRun stores its own organizations, memberships and invitations. It shares OwnSand's `owner`, `admin` and `member` roles. SandRun also revokes a user's pending invitations in the organization when the user leaves, is removed or loses member-management permission. The [control plane contract](servers-sandrun-api-foundation.md#authorization) owns the authorization matrix.
 - The CLI, the `delino sandrun mcp` MCP server and the SDKs use Logto access tokens or personal API keys.

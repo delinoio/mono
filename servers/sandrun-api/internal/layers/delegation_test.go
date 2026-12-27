@@ -207,9 +207,15 @@ func TestSharedDelegatedSession(t *testing.T) {
 	})
 	env.StopBackground()
 	admin := env.User("admin")
-	if _, err := admin.OwnSandLink.SetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{OrganizationId: org, OwnsandOrganizationId: org, OwnsandApiKey: ownsandKey('a')})); err != nil {
-		t.Fatal(err)
+	if _, err := admin.OwnSandLink.SetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{OrganizationId: org, OwnsandOrganizationId: org, OwnsandApiKey: ownsandKey('a')})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("manual link: %v", err)
 	}
+	link, err := admin.OwnSandLink.GetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{OrganizationId: org}))
+	if err != nil || link.Msg.GetLink().GetOwnsandOrganizationId() != org || link.Msg.Link.CredentialSet {
+		t.Fatalf("managed link: %v %v", link, err)
+	}
+	_, err = admin.OwnSandLink.RemoveOwnSandLink(ctx, connect.NewRequest(&sandrunv1.RemoveOwnSandLinkRequest{OrganizationId: org}))
+	wantCode(t, "remove managed link", err, connect.CodeFailedPrecondition)
 	profile, err := admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: org, Profile: devProfileProto("delegated", 0, 0)}))
 	if err != nil {
 		t.Fatal(err)
