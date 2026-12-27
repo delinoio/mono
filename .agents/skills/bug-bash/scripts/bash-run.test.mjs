@@ -20,6 +20,17 @@ function finding(title, overrides = {}) {
   };
 }
 
+function match({ marker, title }, index) {
+  const key = "AI-" + (index + 1);
+  return {
+    marker,
+    title,
+    key,
+    status: "Triage",
+    url: "https://linear.app/delinoio/issue/" + key,
+  };
+}
+
 function start(t, ...args) {
   const run = main(["start", ...args]);
   t.after(() => rmSync(run, { recursive: true, force: true }));
@@ -29,6 +40,7 @@ function start(t, ...args) {
     return main([command, run, input]);
   }
   return {
+    run,
     status: main(["status", run]),
     accept: (...rows) => submit("accept", rows),
     finish: (...args) => main(["finish", run, ...args]),
@@ -46,7 +58,9 @@ test("the default run stops after one hour and preserves the original deadline",
   assert.equal(status.workers, 12);
   accept(finding("restore menu"));
   now += 3600000;
-  assert.equal(accept(finding("another finding")).accepted, 1);
+  const late = accept(finding("another finding"));
+  assert.equal(late.accepted, 1);
+  assert.deepEqual(late.newDrafts, []);
   assert.equal(finish().stop, "time");
 });
 
@@ -61,6 +75,9 @@ test("a count replaces the default limits and applies across batches", (t) => {
   );
   assert.equal(result.stop, "count");
   assert.equal(result.accepted, 2);
+  assert.deepEqual(result.newDrafts.map((draft) => draft.title), [
+    "console: repair search",
+  ]);
   assert.ok(finish().frozen);
   assert.throws(() => accept(finding("late result")), /frozen/u);
 });
@@ -120,6 +137,40 @@ test("the register preserves the issue format and escapes spreadsheet cells", (t
   assert.ok(read("findings.csv").includes(`"'=formula, ""one""\nnext line"`));
 });
 
+test("each new draft can be verified before the next admission and finish", (t) => {
+  const { run, accept, finish, read, reconcile } = start(t, "--count", "2");
+  const first = accept(finding("restore menu"));
+  assert.equal(first.frozen, false);
+  assert.equal(first.stop, null);
+  const [menu] = first.newDrafts;
+  const verified = match(menu, 0);
+  assert.deepEqual(reconcile(verified), { verified: 1, unmatched: 0 });
+  assert.deepEqual(accept(finding("Restore MENU")).newDrafts, []);
+
+  const last = accept(finding("repair search"));
+  assert.equal(last.stop, "count");
+  assert.equal(last.frozen, false);
+  const [search] = last.newDrafts;
+  // Recover the draft even if the coordinator lost the accept response.
+  assert.deepEqual(reconcile(verified), { verified: 1, unmatched: 1 });
+  assert.deepEqual(JSON.parse(read("unmatched.jsonl")), search);
+  const second = match(search, 1);
+  assert.throws(() => reconcile(second), /lost/u);
+  assert.deepEqual(reconcile(verified, second), { verified: 2, unmatched: 0 });
+  const index = read("linear.csv");
+  assert.ok(finish().frozen);
+  assert.deepEqual(read("drafts.jsonl").trim().split("\n").map(JSON.parse), [
+    menu,
+    search,
+  ]);
+  assert.deepEqual(reconcile(verified, second), { verified: 2, unmatched: 0 });
+  assert.equal(read("linear.csv"), index);
+  writeFileSync(join(run, "drafts.jsonl"), "");
+  assert.throws(() => reconcile(verified, second), /frozen register/u);
+  rmSync(join(run, "drafts.jsonl"));
+  assert.throws(() => reconcile(verified, second), /drafts.jsonl/u);
+});
+
 test("resume validates remote matches and preserves earlier mappings", (t) => {
   const { status, accept, finish, read, reconcile } = start(
     t,
@@ -132,17 +183,8 @@ test("resume validates remote matches and preserves earlier mappings", (t) => {
   const [first, second] = read("drafts.jsonl")
     .trim()
     .split("\n")
-    .map((line, index) => {
-      const { marker, title } = JSON.parse(line);
-      const key = "AI-" + (index + 1);
-      return {
-        marker,
-        title,
-        key,
-        status: "Triage",
-        url: "https://linear.app/delinoio/issue/" + key,
-      };
-    });
+    .map(JSON.parse)
+    .map(match);
   assert.equal(reconcile(first).unmatched, 1);
   assert.equal(JSON.parse(read("unmatched.jsonl")).marker, second.marker);
   assert.throws(() => reconcile(second), /lost/u);

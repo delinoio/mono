@@ -6,7 +6,7 @@ This contract owns `scripts/dev/qa/`, `scripts/dev/qa.test.mjs`, `scripts/dev/qa
 
 Explicitly invoke [`$bug-bash`](../.agents/skills/bug-bash/SKILL.md) for coordinated discovery and Linear filing. It defaults to local Console with up to 12 concurrent agents. Discovery stops at 500 distinct verified findings or one hour, whichever comes first. Specify a count, duration or another observable condition to replace the default limits. For example, `$bug-bash SandRun for 15 minutes or 30 findings` stops on the first of those two conditions.
 
-The coordinator reviews evidence during discovery, freezes the results, then files each finding separately in the Linear `AI` team's `Triage` state. Setup and publication are outside the discovery timer. Ask for a dry run to keep the results local. Resume with the same run directory so the coordinator can check existing issues before retrying. Running `pnpm qa:bash` directly keeps its own scenario limits and does not file issues.
+During discovery, the coordinator files a separate issue in the Linear `AI` team's `Triage` state as soon as it verifies each distinct finding. Setup precedes the discovery timer. Filing does not extend the deadline. When discovery stops, the coordinator freezes the results and checks all issue links, including the finding that triggered the stop. Ask for a dry run to keep the results local. Resume with the same run directory so the coordinator can check existing issues before retrying. Running `pnpm qa:bash` directly keeps its own scenario limits and does not file issues.
 
 ## Run Console
 
