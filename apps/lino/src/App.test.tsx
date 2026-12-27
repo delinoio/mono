@@ -99,15 +99,93 @@ test.each(["ios", "android"])(
           briefings: [{ briefingId: "urgent", urgent: true }],
         };
       },
-      (name) => calls.push(name),
+      (name) => {
+        calls.push(name);
+        return null;
+      },
       platform,
     );
     await screen.findByRole("heading", { name: "Chat" });
     expect(screen.queryByText("My computer")).toBeNull();
     expect(screen.queryByText(source["chat.setup"])).toBeNull();
-    expect(new Set(calls)).toEqual(new Set(["GetHome"]));
+    expect(new Set(calls)).toEqual(
+      new Set(platform === "ios" ? ["GetHome", "lino_share"] : ["GetHome"]),
+    );
   },
 );
+
+test("iOS reviews the account and shared originals before saving and retries the same draft", async () => {
+  let pending = true;
+  const actions: unknown[] = [];
+  mount(
+    (name) => {
+      expect(name).toBe("GetHome");
+      return home;
+    },
+    (name, args) => {
+      if (name === "lino_share")
+        return pending
+          ? {
+              id: "draft",
+              items: ["note", "https://example.org/", "photo.png"],
+            }
+          : null;
+      actions.push(args);
+      if (actions.length === 1) throw { code: "unavailable" };
+      pending = false;
+    },
+    "ios",
+  );
+  await screen.findByText("Save shared items to owner?");
+  expect(screen.getByText("photo.png")).toBeTruthy();
+  expect(
+    screen.queryByRole("link", { name: "https://example.org/" }),
+  ).toBeNull();
+  expect(actions).toEqual([]);
+  const save = within(screen.getByText("note").closest("section")!).getByText(
+    source["chat.save"],
+  );
+  fireEvent.click(save);
+  await screen.findByText(source["common.failed"]);
+  fireEvent.click(save);
+  await screen.findByText(source["chat.saved"]);
+  expect(actions).toEqual(
+    Array(2).fill({
+      sessionId: "session",
+      account: "owner",
+      id: "draft",
+      save: true,
+    }),
+  );
+});
+
+test("iOS checks for new shares on return and confirms discard", async () => {
+  let pending = false;
+  const actions: unknown[] = [];
+  mount(
+    () => home,
+    (name, args) => {
+      if (name === "lino_share")
+        return pending ? { id: "draft", items: ["note"] } : null;
+      actions.push(args);
+      pending = false;
+    },
+    "ios",
+  );
+  await screen.findByRole("heading", { name: "Chat" });
+  pending = true;
+  window.dispatchEvent(new Event("visibilitychange"));
+  await screen.findByText("note");
+  fireEvent.click(screen.getByText(source["common.delete"]));
+  expect(actions).toEqual([]);
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByText(source["common.delete"]),
+  );
+  await waitFor(() => expect(screen.queryByText("note")).toBeNull());
+  expect(actions).toEqual([
+    { sessionId: "session", account: "owner", id: "draft", save: false },
+  ]);
+});
 
 test("Connect JSON uses the native session and preserves typed errors", async () => {
   let sent: unknown;

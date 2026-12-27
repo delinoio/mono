@@ -171,5 +171,7 @@
   "memory.attachment": "Conteúdo do arquivo",
   "task.running": "Em execução agora",
   "settings.utc": "As contagens diárias são zeradas à meia-noite (UTC).",
-  "setup.console": "Abrir o Delino Console"
+  "setup.console": "Abrir o Delino Console",
+  "share.review": "Salvar os itens compartilhados em {account}?",
+  "share.discard": "Descartar estes itens compartilhados deste iPhone?"
 }

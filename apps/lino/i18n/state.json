@@ -172,7 +172,9 @@
     "messages/memory.attachment": "69423babe8e61aab549f347bcc8b9d77b7dcaca198fb0597bde0b5f97f968e38",
     "messages/task.running": "cb9581b3d253e0642f5c219cfe60b1832655c688efcc7a180b43ddc444591f51",
     "messages/settings.utc": "6e1700bd5b616c831851cb5de2ec51f994fdc0981c713dcac6ca44fed2ba4eb3",
-    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8"
+    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8",
+    "messages/share.review": "ad7c73bb1a89923b6d74d8a87e3d33c3f19ab0406524a0801eee08fd4df702bb",
+    "messages/share.discard": "44a4d9615cfd6acfbfb3bd16506101f43cdd592ce4690e1d98be03f819be8eed"
   },
   "ja": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -347,7 +349,9 @@
     "messages/memory.attachment": "69423babe8e61aab549f347bcc8b9d77b7dcaca198fb0597bde0b5f97f968e38",
     "messages/task.running": "cb9581b3d253e0642f5c219cfe60b1832655c688efcc7a180b43ddc444591f51",
     "messages/settings.utc": "6e1700bd5b616c831851cb5de2ec51f994fdc0981c713dcac6ca44fed2ba4eb3",
-    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8"
+    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8",
+    "messages/share.review": "ad7c73bb1a89923b6d74d8a87e3d33c3f19ab0406524a0801eee08fd4df702bb",
+    "messages/share.discard": "44a4d9615cfd6acfbfb3bd16506101f43cdd592ce4690e1d98be03f819be8eed"
   },
   "zh-Hans": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -522,7 +526,9 @@
     "messages/memory.attachment": "69423babe8e61aab549f347bcc8b9d77b7dcaca198fb0597bde0b5f97f968e38",
     "messages/task.running": "cb9581b3d253e0642f5c219cfe60b1832655c688efcc7a180b43ddc444591f51",
     "messages/settings.utc": "6e1700bd5b616c831851cb5de2ec51f994fdc0981c713dcac6ca44fed2ba4eb3",
-    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8"
+    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8",
+    "messages/share.review": "ad7c73bb1a89923b6d74d8a87e3d33c3f19ab0406524a0801eee08fd4df702bb",
+    "messages/share.discard": "44a4d9615cfd6acfbfb3bd16506101f43cdd592ce4690e1d98be03f819be8eed"
   },
   "es": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -697,7 +703,9 @@
     "messages/memory.attachment": "69423babe8e61aab549f347bcc8b9d77b7dcaca198fb0597bde0b5f97f968e38",
     "messages/task.running": "cb9581b3d253e0642f5c219cfe60b1832655c688efcc7a180b43ddc444591f51",
     "messages/settings.utc": "6e1700bd5b616c831851cb5de2ec51f994fdc0981c713dcac6ca44fed2ba4eb3",
-    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8"
+    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8",
+    "messages/share.review": "ad7c73bb1a89923b6d74d8a87e3d33c3f19ab0406524a0801eee08fd4df702bb",
+    "messages/share.discard": "44a4d9615cfd6acfbfb3bd16506101f43cdd592ce4690e1d98be03f819be8eed"
   },
   "fr": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -872,7 +880,9 @@
     "messages/memory.attachment": "69423babe8e61aab549f347bcc8b9d77b7dcaca198fb0597bde0b5f97f968e38",
     "messages/task.running": "cb9581b3d253e0642f5c219cfe60b1832655c688efcc7a180b43ddc444591f51",
     "messages/settings.utc": "6e1700bd5b616c831851cb5de2ec51f994fdc0981c713dcac6ca44fed2ba4eb3",
-    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8"
+    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8",
+    "messages/share.review": "ad7c73bb1a89923b6d74d8a87e3d33c3f19ab0406524a0801eee08fd4df702bb",
+    "messages/share.discard": "44a4d9615cfd6acfbfb3bd16506101f43cdd592ce4690e1d98be03f819be8eed"
   },
   "de": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1047,7 +1057,9 @@
     "messages/memory.attachment": "69423babe8e61aab549f347bcc8b9d77b7dcaca198fb0597bde0b5f97f968e38",
     "messages/task.running": "cb9581b3d253e0642f5c219cfe60b1832655c688efcc7a180b43ddc444591f51",
     "messages/settings.utc": "6e1700bd5b616c831851cb5de2ec51f994fdc0981c713dcac6ca44fed2ba4eb3",
-    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8"
+    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8",
+    "messages/share.review": "ad7c73bb1a89923b6d74d8a87e3d33c3f19ab0406524a0801eee08fd4df702bb",
+    "messages/share.discard": "44a4d9615cfd6acfbfb3bd16506101f43cdd592ce4690e1d98be03f819be8eed"
   },
   "pt-BR": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1222,6 +1234,8 @@
     "messages/memory.attachment": "69423babe8e61aab549f347bcc8b9d77b7dcaca198fb0597bde0b5f97f968e38",
     "messages/task.running": "cb9581b3d253e0642f5c219cfe60b1832655c688efcc7a180b43ddc444591f51",
     "messages/settings.utc": "6e1700bd5b616c831851cb5de2ec51f994fdc0981c713dcac6ca44fed2ba4eb3",
-    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8"
+    "messages/setup.console": "fc303f16ee533a088620cd913d938ae4653dd8fdbd422c27f1c07d0871c723e8",
+    "messages/share.review": "ad7c73bb1a89923b6d74d8a87e3d33c3f19ab0406524a0801eee08fd4df702bb",
+    "messages/share.discard": "44a4d9615cfd6acfbfb3bd16506101f43cdd592ce4690e1d98be03f819be8eed"
   }
 }

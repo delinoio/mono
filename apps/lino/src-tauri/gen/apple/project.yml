@@ -63,6 +63,8 @@ targets:
         CFBundleVersion: "0.1.6"
     entitlements:
       path: lino_iOS/lino_iOS.entitlements
+      properties:
+        com.apple.security.application-groups: [group.io.delino.lino]
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full
@@ -78,6 +80,8 @@ targets:
         EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
       groups: [app]
     dependencies:
+      - target: LinoShare
+        embed: true
       - framework: libapp.a
         embed: false
       - sdk: CoreGraphics.framework
@@ -95,3 +99,19 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+  LinoShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LinoShare
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.delino.lino.share
+        INFOPLIST_FILE: LinoShare/Info.plist
+        APPLICATION_EXTENSION_API_ONLY: true
+        SKIP_INSTALL: true
+        SWIFT_VERSION: "5.0"
+    entitlements:
+      path: LinoShare/LinoShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.io.delino.lino]
