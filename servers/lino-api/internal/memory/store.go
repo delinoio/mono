@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"mime"
 	"net/http"
@@ -88,6 +89,32 @@ func prefix(s string, size int) string {
 		size--
 	}
 	return s[:size]
+}
+
+// decodeLink percent-decodes a saved link for search. url.QueryUnescape drops
+// the whole result for one bad escape, so decode escape by escape instead: a
+// malformed one stays as written, and NUL or non-UTF-8 bytes, which Postgres
+// cannot store as text, become spaces. The result is never longer than link.
+func decodeLink(link string) string {
+	out := make([]byte, 0, len(link))
+	for i := 0; i < len(link); i++ {
+		c := link[i]
+		switch c {
+		case '+':
+			c = ' '
+		case '%':
+			if i+2 < len(link) {
+				if b, err := hex.DecodeString(link[i+1 : i+3]); err == nil {
+					c, i = b[0], i+2
+				}
+			}
+		}
+		if c == 0 {
+			c = ' '
+		}
+		out = append(out, c)
+	}
+	return strings.ToValidUTF8(string(out), " ")
 }
 
 // prepare preserves the original text exactly. The derived title and excerpt
@@ -226,10 +253,7 @@ func (s *Store) save(ctx context.Context, owner string, in Input, generated bool
 			// Shared video and document links often carry searchable clues
 			// only in encoded path segments or the title parameter. Decode
 			// them locally and preserve the exact URL as original evidence.
-			linkText, _ := url.QueryUnescape(in.URL)
-			if !validText(linkText, 4096) {
-				linkText = ""
-			}
+			linkText := decodeLink(in.URL)
 			_, err = tx.Exec(ctx, `INSERT INTO lino_memories
 				(owner_id,memory_id,generated,title,original,user_note,source_url,file_name,mime_type,content,excerpt,extracted_text,link_text)
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,

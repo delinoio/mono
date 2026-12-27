@@ -53,6 +53,21 @@ func TestPrepare(t *testing.T) {
 	}
 }
 
+func TestDecodeLink(t *testing.T) {
+	for _, tc := range []struct{ link, want string }{
+		{"", ""},
+		{"a+b%20c%2B%2f?q=%EC%98%A4", "a b c+/?q=오"},
+		{"오+%EC%98%A4", "오 오"},
+		{"t=50%&u=%4&v=%zz&w=%+1&x=%%41", "t=50%&u=%4&v=%zz&w=% 1&x=%A"},
+		{"t=50%", "t=50%"},
+		{"%E9&n=%00&m=%EC%98", " &n= &m= "},
+	} {
+		if got := decodeLink(tc.link); got != tc.want || len(got) > len(tc.link) {
+			t.Errorf("decodeLink(%q) = %q, want %q", tc.link, got, tc.want)
+		}
+	}
+}
+
 func TestClues(t *testing.T) {
 	for input, want := range map[string][]string{
 		"  ": nil, "%_": {"%_"},
@@ -318,5 +333,25 @@ func TestDesktopEvidenceAndTransaction(t *testing.T) {
 	}
 	if ok, err := s.Exists(ctx, "owner", []string{photo.ID}); err != nil || !ok {
 		t.Fatalf("owner rollback %t,%v", ok, err)
+	}
+}
+
+func TestUndecodableLinkRecall(t *testing.T) {
+	s := newStore(t)
+	const link = "https://example.org/watch?v=1&title=%EC%98%A4%EC%82%AC%EC%B9%B4"
+	// Each owner holds one memory, so a result can only come from its own link.
+	for name, suffix := range map[string]string{
+		"malformed escape": "&t=50%",
+		"invalid UTF-8":    "&enc=%E9",
+		"NUL":              "&enc=%00",
+	} {
+		saved := mustSave(t, s, name, Input{RequestID: name, URL: link + suffix})
+		if saved.SourceURL != link+suffix {
+			t.Fatalf("%s: source URL changed: %q", name, saved.SourceURL)
+		}
+		items, err := s.Search(t.Context(), name, "오사카", 2)
+		if err != nil || len(items) != 1 || items[0].ID != saved.ID || items[0].Match != "url" || items[0].SourceURL != link+suffix {
+			t.Fatalf("%s: decoded link recall: %+v,%v", name, items, err)
+		}
 	}
 }
