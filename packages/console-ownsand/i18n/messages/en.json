@@ -583,7 +583,7 @@
   "apiKeys.filter": "Filter API keys",
   "apiKeys.filter.all": "All keys",
   "apiKeys.filter.active": "Active",
-  "settings.description": "Organization details, agent version policy, billing and ownership controls.",
+  "settings.description": "Organization details, agent version policy and billing.",
   "settings.tabs.label": "Settings sections",
   "settings.tabs.general": "General & Policy",
   "settings.tabs.billing": "Billing & Usage",

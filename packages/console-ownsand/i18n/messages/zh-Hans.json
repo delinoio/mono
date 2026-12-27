@@ -581,7 +581,7 @@
   "apiKeys.filter": "筛选 API 密钥",
   "apiKeys.filter.all": "全部密钥",
   "apiKeys.filter.active": "有效",
-  "settings.description": "管理组织信息、代理程序版本策略、计费和所有权。",
+  "settings.description": "管理组织信息、代理程序版本策略和计费。",
   "settings.tabs.label": "设置分区",
   "settings.tabs.general": "常规与策略",
   "settings.tabs.billing": "计费与用量",

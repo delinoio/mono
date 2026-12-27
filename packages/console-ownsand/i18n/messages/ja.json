@@ -581,7 +581,7 @@
   "apiKeys.filter": "API キーのフィルター",
   "apiKeys.filter.all": "すべてのキー",
   "apiKeys.filter.active": "アクティブ",
-  "settings.description": "組織の詳細、エージェントのバージョンポリシー、請求、所有権を管理します。",
+  "settings.description": "組織の詳細、エージェントのバージョンポリシー、請求を管理します。",
   "settings.tabs.label": "設定セクション",
   "settings.tabs.general": "一般とポリシー",
   "settings.tabs.billing": "請求と使用量",
