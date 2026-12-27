@@ -190,7 +190,9 @@ func (b *Bridge) applyPrompt(id, text string, recovered bool) {
 func (b *Bridge) apply(input *sandcrewv1.BridgeInput) {
 	id := input.GetInputId()
 	malformed := sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED
-	if b.start.GetPermissionMode() == sandcrewv1.PermissionMode_PERMISSION_MODE_READ_ONLY && input.GetPrompt() == nil && input.GetCancelTurn() == nil {
+	// An input without a known case is not a READ_ONLY rejection: it falls to
+	// the default case below and is UNSUPPORTED in every permission mode.
+	if b.start.GetPermissionMode() == sandcrewv1.PermissionMode_PERMISSION_MODE_READ_ONLY && input.GetInput() != nil && input.GetPrompt() == nil && input.GetCancelTurn() == nil {
 		b.reject(id, malformed)
 		return
 	}
