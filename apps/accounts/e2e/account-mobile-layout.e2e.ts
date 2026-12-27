@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create, toBinary } from "@bufbuild/protobuf";
-import { GetAccountDeletionStatusResponseSchema } from "@delino/accounts-protos/v1/account_pb";
+import {
+  GetAccountDeletionStatusResponseSchema,
+  GetPreferencesResponseSchema,
+} from "@delino/accounts-protos/v1/account_pb";
 import {
   BillingAccountRole,
   GetBillingAccountResponseSchema,
@@ -35,6 +38,10 @@ async function intercept(browser: Browser, appOrigin: string) {
           { billingAccountId: ACCOUNT_ID, name: LONG_NAME },
         ],
       }),
+    ),
+    GetPreferences: toBinary(
+      GetPreferencesResponseSchema,
+      create(GetPreferencesResponseSchema, { preferences: {} }),
     ),
   };
   await browser.route(`${API_ORIGIN}/**`, async (route) => {
@@ -127,4 +134,76 @@ describe("narrow account layouts", () => {
       screen.getByRole("textbox", "Billing account name"),
     ).toBeVisible();
   });
+
+  for (const [language, label] of [
+    ["English", "Security alerts"],
+    ["Deutsch", "Sicherheitswarnungen"],
+  ] as const) {
+    test(`shows the ${language} security alert label once`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await intercept(browser, app.baseUrl);
+      await app.open("/account/preferences");
+      if (language !== "English") {
+        await screen.getByRole("combobox", "Language").first().click();
+        await screen.getByRole("option", language).click();
+      }
+      await expect(screen.getByRole("switch", label)).toBeDisabled();
+
+      for (const width of [320, 1280]) {
+        await browser.setViewport({ width, height: 800 });
+        const layout = () =>
+          browser.evaluate((label) => {
+            const rows = [
+              ...document.querySelectorAll(".preferences-switch-row"),
+            ];
+            const alertRow = rows[0]!;
+            // Count rendered copies of the label. The copy that names the
+            // switch for assistive technology is clipped to 1 px.
+            const visibleLabels = [...alertRow.querySelectorAll("*")].filter(
+              (element) =>
+                element.childElementCount === 0 &&
+                element.textContent === label &&
+                !element.closest(".dui-switch-text"),
+            ).length;
+            const hidden = alertRow
+              .querySelector(".dui-switch-text")!
+              .getBoundingClientRect();
+            const text = alertRow
+              .querySelector(".list-main")!
+              .getBoundingClientRect();
+            const control = alertRow
+              .querySelector("[role=switch]")!
+              .getBoundingClientRect();
+            const rights = rows.map(
+              (row) =>
+                row.querySelector("[role=switch]")!.getBoundingClientRect()
+                  .right,
+            );
+            return {
+              visibleLabels,
+              hiddenWidth: hidden.width,
+              overlaps: text.right > control.left + 0.5,
+              aligned: Math.max(...rights) - Math.min(...rights) < 1,
+              overflow:
+                document.documentElement.scrollWidth -
+                document.documentElement.clientWidth,
+            };
+          }, label);
+        await expect.poll(layout).toEqual({
+          visibleLabels: 1,
+          hiddenWidth: 1,
+          overlaps: false,
+          aligned: true,
+          overflow: 0,
+        });
+        await scrollToCenter(browser, ".preferences-switches");
+        await app.screenshot(
+          `preferences-${language === "Deutsch" ? "de" : "en"}-${width}px`,
+        );
+      }
+    });
+  }
 });

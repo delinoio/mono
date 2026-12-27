@@ -258,13 +258,16 @@ export function PreferencesSection() {
                     {t("account.preferences.securityAlertsDescription")}
                   </span>
                 </div>
-                <Switch
-                  label={t("account.preferences.securityAlertsLabel")}
-                  aria-label={t("account.preferences.securityAlertsLabel")}
-                  checked
-                  disabled
-                  className="switch-control-only"
-                />
+                {/* `Switch` puts `className` on the control, not on the field
+                    that holds the label, so scope the layout with a wrapper. */}
+                <div className="switch-control-only">
+                  <Switch
+                    label={t("account.preferences.securityAlertsLabel")}
+                    aria-label={t("account.preferences.securityAlertsLabel")}
+                    checked
+                    disabled
+                  />
+                </div>
               </div>
 
               <div className="preferences-switch-row">

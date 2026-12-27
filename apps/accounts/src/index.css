@@ -940,8 +940,15 @@ h1[tabindex="-1"]:focus {
   justify-content: space-between;
 }
 
+/* Wraps a `Switch` whose label and description the row already shows, so only
+   the control is visible. The `.dui-switch-text` label stays for assistive
+   technology. */
 .switch-control-only {
-  width: auto !important;
+  flex: none;
+}
+
+.preferences-switch-row .switch-control-only .dui-switch-field {
+  width: auto;
 }
 
 .switch-control-only .dui-switch-text {
