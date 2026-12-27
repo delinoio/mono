@@ -23,7 +23,7 @@
   "cloud.registerInstallation": "설치 환경 등록",
   "cloud.loadingInstallations": "설치 환경 불러오는 중…",
   "cloud.noInstallations": "아직 설치 환경 없음",
-  "cloud.noInstallationsHelp": "자체 호스팅 Gateway를 등록해 여기에서 정책을 관리하세요. 제공업체 키와 추론 데이터는 로컬에 남습니다.",
+  "cloud.noInstallationsHelp": "자체 호스팅 게이트웨이를 등록해 여기에서 정책을 관리하세요. 제공업체 키와 추론 데이터는 로컬에 남습니다.",
   "cloud.installationsTable": "설치 환경 표",
   "cloud.policy": "정책",
   "cloud.lastReport": "마지막 보고",

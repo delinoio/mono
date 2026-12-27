@@ -16,7 +16,7 @@ go get github.com/delinoio/mono/go/sandrun
 
 `Sync`를 사용하려면 프로그램을 실행하는 컴퓨터에 `git`도 있어야 합니다.
 
-## 인증 정보
+## 자격 증명
 
 `APIKey`에 [개인 API 키](/ko/guide/sandrun/organization)를 설정하세요. 이 키는 한 조직의 개발 세션에만 쓸 수 있습니다. 러너 프로필 같은 클라이언트의 다른 서비스는 `permission_denied`로 이 키를 거부합니다.
 
@@ -131,7 +131,7 @@ import를 추가한 후 `go mod tidy`를 실행하세요.
 | `client.DevSessions()`                                  | `CreateDevSession`, `DeleteDevSession` 등 개발 세션의 모든 호출을 갖춘 자동 생성 클라이언트를 반환합니다.                         |
 | `client.AllDevSessionProfiles`, `client.AllDevSessions` | 목록의 모든 페이지를 순회합니다.                                                                                                  |
 | `client.WaitDevSession`                                 | 세션이 실행되거나 종료될 때까지 기다립니다. `Interval`을 설정하지 않으면 2초마다 상태를 확인합니다. 컨텍스트에 기한을 설정하세요. |
-| `client.Sync`                                           | Git 작업 트리를 작업 공간에 복사합니다.                                                                                           |
+| `client.Sync`                                           | Git 작업 트리를 워크스페이스에 복사합니다.                                                                                        |
 | `client.Exec`                                           | 명령을 실행하고 출력을 `OnEvent`로 전달한 다음 결과를 반환합니다.                                                                 |
 | `client.AttachExec`                                     | 지정한 위치부터 명령 출력을 이어서 읽습니다.                                                                                      |
 | `client.Download`                                       | 파일이나 디렉터리를 로컬 경로에 복사하고 그 경로의 기존 항목을 대체합니다.                                                        |

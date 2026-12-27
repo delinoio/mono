@@ -35,7 +35,7 @@
   "nav.briefing": "브리핑",
   "nav.computer": "내 컴퓨터",
   "nav.settings": "설정",
-  "chat.welcome": "무엇을 도와드릴까요?",
+  "chat.welcome": "무엇을 도와드리면 되겠습니까?",
   "chat.hint": "파일을 끌어다 놓거나 링크를 붙여넣거나 무엇을 지켜봐야 할지 알려주세요.",
   "chat.prompt": "Lino에게 질문하거나 기억 저장하기",
   "chat.send": "보내기",
@@ -94,7 +94,7 @@
   "settings.end": "종료 시각",
   "settings.zone": "시간대",
   "settings.quietHelp": "0시부터 23시까지의 시각을 사용하세요. 방해 금지 시간을 끄려면 시작 시각과 종료 시각을 동일하게 설정하세요.",
-  "setup.idle": "Lino가 이 컴퓨터를 어떻게 사용하면 될까요?",
+  "setup.idle": "Lino가 이 컴퓨터를 어떻게 사용하면 되겠습니까?",
   "setup.boundary": "작업을 실행할 때는 독립적인 OwnSand 서비스와 이 컴퓨터의 리소스 일부를 사용합니다. Lino는 공유해 주신 파일을 사용하여 샌드박스에서 작업합니다. 데스크톱을 제어할 수는 없습니다.",
   "setup.both": "채팅 및 작업 실행",
   "setup.chat": "채팅만 사용",
@@ -102,7 +102,7 @@
   "setup.workerHint": "이 창을 닫아도 작업은 계속 실행됩니다.",
   "setup.checking": "이 컴퓨터 확인 중…",
   "setup.organization": "워크스페이스 선택",
-  "setup.warning": "공유 워크스페이스에서는 다른 구성원도 샌드박스에 접근할 수 있습니다. 비공개 작업에는 개인 워크스페이스를 사용하세요.",
+  "setup.warning": "공유 워크스페이스에서는 다른 멤버도 샌드박스에 접근할 수 있습니다. 비공개 작업에는 개인 워크스페이스를 사용하세요.",
   "setup.personal": "개인 워크스페이스 만들기",
   "setup.invite": "초대 링크",
   "setup.accept": "초대 수락",
@@ -174,5 +174,5 @@
   "memory.attachment": "파일 내용",
   "task.running": "현재 실행 중",
   "settings.utc": "일일 집계는 UTC 기준 자정에 초기화됩니다.",
-  "setup.acceptHelp": "초대를 수락하면 워크스페이스에 가입됩니다. 컴퓨터를 공유하기 전에 어떤 팀원이 내 샌드박스에 액세스할 수 있는지 확인하세요."
+  "setup.acceptHelp": "초대를 수락하면 워크스페이스에 가입됩니다. 컴퓨터를 공유하기 전에 어떤 팀 멤버가 내 샌드박스에 액세스할 수 있는지 확인하세요."
 }

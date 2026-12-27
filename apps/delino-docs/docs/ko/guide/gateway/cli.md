@@ -8,7 +8,7 @@
 | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `delino-gateway serve`                                                 | 서버를 시작합니다. [설정](/ko/guide/gateway/settings)을 읽습니다.                                                |
 | `delino-gateway bootstrap <email>`                                     | 새 설치 환경의 소유자를 만듭니다. 한 번만 실행할 수 있습니다. 데이터베이스에 직접 연결합니다.                    |
-| `delino-gateway init [<directory>]`                                    | [Docker Compose 설치 파일](/ko/guide/gateway/docker-compose)을 만듭니다.                                         |
+| `delino-gateway init [<directory>]`                                    | [Docker Compose 설치 환경](/ko/guide/gateway/docker-compose)을 만듭니다.                                         |
 | `delino-gateway login <email>`                                         | 로그인하고 개인 세션을 출력합니다.                                                                               |
 | `delino-gateway whoami`                                                | [저장된 로그인 정보](#saved-login)를 확인하고 해당 계정과 워크스페이스를 표시합니다.                             |
 | `delino-gateway logout`                                                | 세션을 종료하고 저장된 로그인 정보를 삭제합니다.                                                                 |

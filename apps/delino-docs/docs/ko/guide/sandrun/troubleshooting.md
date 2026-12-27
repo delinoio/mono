@@ -43,7 +43,7 @@ SandRun이 세 번 시도했습니다. 콘솔은 자세한 원인을 보여 주�
 1. 이미지에 [이 작업 유형에 필요한 도구](/ko/guide/sandrun/images)가 모두 있는지 확인하세요.
 2. 샌드박스가 인터넷에 연결할 수 있고 `github.com`에서 다운로드할 수 있는지 확인하세요.
 3. 프로필의 디스크 크기가 템플릿의 디스크 크기 이상이고 러너 프로그램을 위한 여유 공간이 있는지 확인하세요.
-4. 개발 세션이라면 작업 공간 경로가 기존 파일의 경로가 아닌지 확인하세요.
+4. 개발 세션이라면 워크스페이스 경로가 기존 파일의 경로가 아닌지 확인하세요.
 5. OwnSand 템플릿이라면 템플릿이 아직 있는지 확인하세요.
 
 ## GitHub Actions
@@ -76,15 +76,15 @@ SandRun이 세 번 시도했습니다. 콘솔은 자세한 원인을 보여 주�
 
 ## 동기화와 다운로드
 
-| 메시지                                                                    | 원인 및 해결 방법                                                                                                |
-| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `the local directory is not in a Git working tree`                        | `sync`는 Git 저장소에서만 작동합니다. 새 디렉터리라면 `git init`을 실행하세요. 파일을 커밋하지 않아도 됩니다.    |
-| `sandrun: sync needs git on the local machine`                            | Git을 설치하고 `PATH`에 있는지 확인하세요.                                                                       |
-| `another sync is running in this dev session (the sync lock exists); ...` | 다른 `sync`가 끝날 때까지 기다리세요. 실행 중인 것이 없다면 `--force`를 추가하세요.                              |
-| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...`  | 파일을 `.gitignore`에 추가하거나 세션에서 명령으로 다운로드하세요.                                               |
-| `paths differ only in case, and the guest file system ignores case: ...`  | 파일 중 하나의 이름을 변경하세요. macOS는 두 파일을 모두 저장할 수 없습니다.                                     |
-| 작업 공간에 파일이 없음                                                   | Git이 무시하는 파일이거나 서브모듈에 있는 파일입니다. `git status --ignored`로 무시된 파일을 확인할 수 있습니다. |
-| `the guest path ... does not exist`                                       | 상대 경로는 작업 공간 경로에서 시작합니다. `delino sandrun session exec <session-id> -- ls`로 파일을 확인하세요. |
+| 메시지                                                                    | 원인 및 해결 방법                                                                                                   |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `the local directory is not in a Git working tree`                        | `sync`는 Git 저장소에서만 작동합니다. 새 디렉터리라면 `git init`을 실행하세요. 파일을 커밋하지 않아도 됩니다.       |
+| `sandrun: sync needs git on the local machine`                            | Git을 설치하고 `PATH`에 있는지 확인하세요.                                                                          |
+| `another sync is running in this dev session (the sync lock exists); ...` | 다른 `sync`가 끝날 때까지 기다리세요. 실행 중인 것이 없다면 `--force`를 추가하세요.                                 |
+| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...`  | 파일을 `.gitignore`에 추가하거나 세션에서 명령으로 다운로드하세요.                                                  |
+| `paths differ only in case, and the guest file system ignores case: ...`  | 파일 중 하나의 이름을 변경하세요. macOS는 두 파일을 모두 저장할 수 없습니다.                                        |
+| 워크스페이스에 파일이 없음                                                | Git이 무시하는 파일이거나 서브모듈에 있는 파일입니다. `git status --ignored`로 무시된 파일을 확인할 수 있습니다.    |
+| `the guest path ... does not exist`                                       | 상대 경로는 워크스페이스 경로에서 시작합니다. `delino sandrun session exec <session-id> -- ls`로 파일을 확인하세요. |
 
 ## MCP 서버
 
@@ -97,4 +97,4 @@ SandRun이 세 번 시도했습니다. 콘솔은 자세한 원인을 보여 주�
 
 ## 도움받기
 
-문제가 계속되면 [GitHub의 Delino 저장소](https://github.com/delinoio/mono/issues)에 이슈를 등록하세요. CLI 버전, 요청이나 러너의 ID, 발생 시각을 적어 주세요. **러너** 페이지와 `delino sandrun session get`에서 ID를 확인할 수 있습니다. 키나 비밀 정보가 있는 출력은 넣지 마세요.
+문제가 계속되면 [GitHub의 Delino 저장소](https://github.com/delinoio/mono/issues)에 이슈를 등록하세요. CLI 버전, 요청이나 러너의 ID, 발생 시각을 적어 주세요. **러너** 페이지와 `delino sandrun session get`에서 ID를 확인할 수 있습니다. 키나 시크릿이 포함된 출력은 넣지 마세요.

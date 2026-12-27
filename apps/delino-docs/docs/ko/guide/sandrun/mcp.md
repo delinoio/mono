@@ -83,25 +83,25 @@ Windows에서 에이전트가 명령어를 찾지 못하면 `delino.exe`의 전�
 | `--pass-env <name>` | 서버의 환경 변수를 세션에서 실행되는 각 명령에 전달합니다. 이 옵션은 여러 번 사용할 수 있습니다.      |
 | `--verbose`         | 표준 오류에 더 많은 로그를 출력합니다.                                                                |
 
-빌드에 필요한 비밀 정보는 `--pass-env`로 전달합니다(예: `--pass-env NPM_TOKEN`). 이 변수는 서버 환경에도 있어야 하므로 구성의 `env` 또는 `env_vars`에 추가하세요. 에이전트는 다른 변수를 선택할 수 없고, 도구 결과에도 값이 들어가지 않습니다. 하지만 명령이 값을 출력하면 에이전트가 그 값을 볼 수 있습니다.
+빌드에 필요한 시크릿은 `--pass-env`로 전달합니다(예: `--pass-env NPM_TOKEN`). 이 변수는 서버 환경에도 있어야 하므로 구성의 `env` 또는 `env_vars`에 추가하세요. 에이전트는 다른 변수를 선택할 수 없고, 도구 결과에도 값이 들어가지 않습니다. 하지만 명령이 값을 출력하면 에이전트가 그 값을 볼 수 있습니다.
 
 ## 도구
 
 모든 도구는 서버에 설정된 조직을 사용합니다. 호출은 최대 50초 동안 기다립니다. 더 오래 걸리는 작업은 계속 진행되고, 에이전트가 상태를 다시 조회합니다.
 
-| 도구              | 인수                                                                                                 | 결과                                                                     |
-| ----------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `list_profiles`   | —                                                                                                    | 개발 세션 프로필: 이름, 게스트 시스템, 리소스, 작업 공간 경로, 시간 제한 |
-| `create_session`  | `profile`, `label`(선택 사항)                                                                        | 세션 ID와 상태. 대기하지 않습니다.                                       |
-| `wait_session`    | `session_id`, `wait_seconds`(선택 사항)                                                              | 세션이 실행되거나 종료된 시점 또는 대기 시간이 지난 시점의 상태          |
-| `list_sessions`   | `include_ended`(선택 사항)                                                                           | 내 세션 목록                                                             |
-| `get_session`     | `session_id`                                                                                         | 세션 하나의 정보                                                         |
-| `delete_session`  | `session_id`                                                                                         | 최종 상태                                                                |
-| `sync`            | `session_id`, `local_path`, `force`, `wait_seconds`(마지막 세 인수는 선택 사항)                      | 복사하고, 삭제하고, 건너뛴 파일 수 또는 `transfer_id`                    |
-| `exec`            | `session_id`, `command`, `cwd`, `env`, `timeout_seconds`, `wait_seconds`(마지막 네 인수는 선택 사항) | 종료 코드와 출력 또는 `running: true`와 `exec_id`                        |
-| `exec_output`     | `session_id`, `exec_id`, `stdout_offset`, `stderr_offset`, `wait_seconds`(선택 사항)                 | 지정한 위치부터의 출력과 명령이 종료된 경우 종료 코드                    |
-| `download`        | `session_id`, `guest_path`, `local_path`, `wait_seconds`(선택 사항)                                  | 로컬 경로, 파일 수, 바이트 수 또는 `transfer_id`                         |
-| `transfer_status` | `transfer_id`, `wait_seconds`(선택 사항)                                                             | `sync` 또는 `download`의 진행 상황이나 결과                              |
+| 도구              | 인수                                                                                                 | 결과                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `list_profiles`   | —                                                                                                    | 개발 세션 프로필: 이름, 게스트 시스템, 리소스, 워크스페이스 경로, 시간 제한 |
+| `create_session`  | `profile`, `label`(선택 사항)                                                                        | 세션 ID와 상태. 대기하지 않습니다.                                          |
+| `wait_session`    | `session_id`, `wait_seconds`(선택 사항)                                                              | 세션이 실행되거나 종료된 시점 또는 대기 시간이 지난 시점의 상태             |
+| `list_sessions`   | `include_ended`(선택 사항)                                                                           | 내 세션 목록                                                                |
+| `get_session`     | `session_id`                                                                                         | 세션 하나의 정보                                                            |
+| `delete_session`  | `session_id`                                                                                         | 최종 상태                                                                   |
+| `sync`            | `session_id`, `local_path`, `force`, `wait_seconds`(마지막 세 인수는 선택 사항)                      | 복사하고, 삭제하고, 건너뛴 파일 수 또는 `transfer_id`                       |
+| `exec`            | `session_id`, `command`, `cwd`, `env`, `timeout_seconds`, `wait_seconds`(마지막 네 인수는 선택 사항) | 종료 코드와 출력 또는 `running: true`와 `exec_id`                           |
+| `exec_output`     | `session_id`, `exec_id`, `stdout_offset`, `stderr_offset`, `wait_seconds`(선택 사항)                 | 지정한 위치부터의 출력과 명령이 종료된 경우 종료 코드                       |
+| `download`        | `session_id`, `guest_path`, `local_path`, `wait_seconds`(선택 사항)                                  | 로컬 경로, 파일 수, 바이트 수 또는 `transfer_id`                            |
+| `transfer_status` | `transfer_id`, `wait_seconds`(선택 사항)                                                             | `sync` 또는 `download`의 진행 상황이나 결과                                 |
 
 - `wait_seconds`는 0~50 사이의 정수입니다. 기본값은 50입니다.
 - `command`는 프로그램과 인수의 목록입니다(예: `["npm", "test"]`). 파이프나 변수가 필요하면 에이전트가 셸을 시작합니다(예: `["sh", "-c", "npm test | tail"]`).
