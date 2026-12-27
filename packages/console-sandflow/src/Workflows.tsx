@@ -67,10 +67,27 @@ export function Workflows({
   const [selected, select] = useState<Workflow>();
   const [creating, setCreating] = useState(false);
   const [view, setView] = useState(View.Runs);
+  // A new workflow whose row the library has not shown yet.
+  const [unrevealed, setUnrevealed] = useState<string>();
   function open(workflow?: Workflow) {
+    setUnrevealed(undefined);
     select(workflow);
     setCreating(!workflow);
     setView(workflow ? View.Runs : View.Edit);
+  }
+  function created(workflow: Workflow) {
+    open(workflow);
+    setUnrevealed(workflow.workflowId);
+  }
+  // The library keeps its scroll position when a workflow is added to it.
+  function revealRow(row: HTMLButtonElement | null) {
+    if (!row) return;
+    // A small screen stacks the library above the open workflow. Scroll only the
+    // library there, so that the page does not leave the workflow. The library
+    // lists the newest workflow first.
+    if (compact && row.parentElement) row.parentElement.scrollTop = 0;
+    else row.scrollIntoView({ block: "nearest" });
+    setUnrevealed(undefined);
   }
   // A save can finish after the owner opened another view. Stay in that view.
   function stored(workflow: Workflow) {
@@ -132,6 +149,9 @@ export function Workflows({
                     return (
                       <button
                         key={w.workflowId}
+                        ref={
+                          unrevealed === w.workflowId ? revealRow : undefined
+                        }
                         type="button"
                         aria-current={active?.workflowId === w.workflowId}
                         onClick={() => open(w)}
@@ -206,7 +226,7 @@ export function Workflows({
             <>
               <h1>{t("newWorkflow")}</h1>
               <Editor
-                saved={open}
+                saved={created}
                 // Keep this editor and its messages if a later read finds the
                 // workflow that it sent.
                 sending={() => setCreating(true)}
