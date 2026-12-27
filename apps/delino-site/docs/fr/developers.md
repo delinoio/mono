@@ -21,7 +21,7 @@ Offrez à vos applications un point de terminaison unique pour accéder à vos f
 
 ### OwnSand
 
-Transformez vos machines Linux, macOS et Windows en un cloud privé de bacs à sable. Chaque bac à sable s’exécute dans une machine virtuelle isolée dont le disque reste sur votre appareil. Gérez vos appareils et vos bacs à sable depuis la console web, la CLI Delino ou les SDK TypeScript et Go.
+Transformez vos machines Linux, macOS et Windows en un cloud privé de bacs à sable. Chaque bac à sable s’exécute dans une machine virtuelle isolée dont le disque reste sur votre appareil. Gérez vos appareils et vos bacs à sable depuis la console web, la CLI Delino ou le SDK Go.
 
 [Consulter le guide OwnSand](https://docs.delino.io/guide/ownsand)
 
@@ -44,7 +44,7 @@ Intégrez des agents de programmation — notamment OpenAI Codex, Claude Code, G
 - **SandRun** s’appuie sur OwnSand pour que les tâches CI et les sessions de développement partagent une même file d’attente et les mêmes machines.
 - **BYOA by Delino** fonctionne de manière autonome et ne nécessite aucun compte Delino.
 
-## Des licences transparentes
+## Licences
 
 L’intégralité du code source se trouve dans [delinoio/mono](https://github.com/delinoio/mono).
 

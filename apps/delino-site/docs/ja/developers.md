@@ -21,7 +21,7 @@ Delino の各ツールは単独で利用することも、組み合わせてチ�
 
 ### OwnSand
 
-お手持ちの Linux、macOS、Windows マシンでプライベートなサンドボックスクラウドを構築できます。各サンドボックスは分離された仮想マシンとして動作し、ディスクはお使いのデバイス上に保持されます。Web コンソール、Delino CLI、TypeScript および Go の SDK からデバイスとサンドボックスを管理できます。
+お手持ちの Linux、macOS、Windows マシンでプライベートなサンドボックスクラウドを構築できます。各サンドボックスは分離された仮想マシンとして動作し、ディスクはお使いのデバイス上に保持されます。Web コンソール、Delino CLI、Go SDK からデバイスとサンドボックスを管理できます。
 
 [OwnSand ガイドを読む](https://docs.delino.io/guide/ownsand)
 
@@ -44,7 +44,7 @@ OpenAI Codex、Claude Code、Grok Build、Google Antigravity CLI、OpenCode な�
 - **SandRun** は OwnSand を基盤としており、CI ジョブと開発セッションで単一のキューと同じマシンを共有できます。
 - **BYOA by Delino** は単独で利用でき、Delino アカウントは不要です。
 
-## 透明性の高いライセンス体系
+## ライセンス
 
 すべてのソースコードは [delinoio/mono](https://github.com/delinoio/mono) で公開しています。
 

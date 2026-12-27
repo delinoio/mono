@@ -30,7 +30,7 @@ Os softwares da Delino são projetados com base em uma regra simples: manter a e
 
 ## Segurança e transparência
 
-- A documentação pública de todos os serviços hospedados e auto-hospedados para desenvolvedores está disponível no [Delino Docs](https://docs.delino.io).
+- O [Delino Docs](https://docs.delino.io) oferece guias públicos do Delino Gateway, OwnSand, SandRun e BYOA by Delino.
 - O código-fonte e as somas de verificação das versões (`SHA256SUMS`) são publicados no [GitHub](https://github.com/delinoio/mono).
 
 Saiba mais [sobre a Delino](/pt-BR/about), explore o [Lino](/pt-BR/lino) ou consulte as [ferramentas para desenvolvedores](/pt-BR/developers).

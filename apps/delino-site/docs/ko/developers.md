@@ -21,7 +21,7 @@ Delino의 각 도구를 독립적으로 사용하거나 여러 도구를 조합�
 
 ### OwnSand
 
-Linux, macOS, Windows 머신을 프라이빗 샌드박스 클라우드로 활용하세요. 각 샌드박스는 격리된 가상 머신으로 실행되며 디스크는 사용자의 기기에 유지됩니다. 웹 콘솔, Delino CLI 또는 TypeScript 및 Go SDK에서 기기와 샌드박스를 관리하세요.
+Linux, macOS, Windows 머신을 프라이빗 샌드박스 클라우드로 활용하세요. 각 샌드박스는 격리된 가상 머신으로 실행되며 디스크는 사용자의 기기에 유지됩니다. 웹 콘솔, Delino CLI 또는 Go SDK에서 기기와 샌드박스를 관리하세요.
 
 [OwnSand 가이드 읽기](https://docs.delino.io/guide/ownsand)
 
@@ -44,7 +44,7 @@ OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI, OpenCode 등의 �
 - **SandRun**은 OwnSand를 기반으로 하므로 CI 작업과 개발 세션이 하나의 대기열과 동일한 머신을 공유합니다.
 - **BYOA by Delino**는 독립적으로 작동하며 Delino 계정이 필요하지 않습니다.
 
-## 투명한 라이선스 정책
+## 라이선스
 
 모든 소스 코드는 [delinoio/mono](https://github.com/delinoio/mono)에서 확인할 수 있습니다.
 
@@ -55,4 +55,4 @@ OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI, OpenCode 등의 �
 
 `FSL-1.1-ALv2`로 출시된 각 버전의 라이선스는 출시 2년 후 Apache License 2.0으로 전환됩니다.
 
-일상적인 메모, 링크 관리, 모니터링을 위한 개인용 AI 어시스턴트를 찾고 계십니까? [Lino를 만나보세요](/ko/lino). 또는 [개인정보 보호 및 하드웨어](/ko/privacy)에서 데이터가 어디에 보관되는지 확인하세요.
+일상적인 메모, 링크 관리, 모니터링을 위한 개인 AI 비서를 찾고 계십니까? [Lino를 만나보세요](/ko/lino). 또는 [개인정보 보호 및 하드웨어](/ko/privacy)에서 데이터가 어디에 보관되는지 확인하세요.

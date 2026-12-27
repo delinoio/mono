@@ -26,11 +26,11 @@ Delino software is designed around a straightforward rule: keep your execution a
 - **Saving never triggers hidden work:** Saving a note, file, or link stores the original without fetching the URL or starting an AI task.
 - **Read-only by design:** Lino runs model turns inside a read-only sandbox. It cannot control your desktop, modify your local apps, make purchases, or send external messages on your behalf.
 - **Provenance stays visible:** Original files, your personal notes, and Lino’s interpretations are stored separately, and briefings link back to the evidence they relied on.
-- **No silent local removal:** Uninstalling Lino Desktop keeps an existing OwnSand service intact by default, and removing OwnSand always shows the affected local data first.
+- **No local data is removed silently:** Uninstalling Lino Desktop keeps an existing OwnSand service intact by default, and removing OwnSand always shows the affected local data first.
 
 ## Security and transparency
 
-- Public documentation for every hosted and self-hosted developer service is available on [Delino Docs](https://docs.delino.io).
+- [Delino Docs](https://docs.delino.io) has public guides for Delino Gateway, OwnSand, SandRun, and BYOA by Delino.
 - Source code and release checksums (`SHA256SUMS`) are published on [GitHub](https://github.com/delinoio/mono).
 
 Learn more [about Delino](/about), explore [Lino](/lino), or view [Developer tools](/developers).

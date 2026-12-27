@@ -23,13 +23,13 @@ Busque entre sus recuerdos guardados por palabra, título, nombre de archivo, en
 
 ### Supervisar los cambios sin interrupciones
 
-Pídale a Lino que le recuerde algo o que compruebe periódicamente si se cumple una condición según un horario establecido. Solo los hallazgos relevantes respaldados por pruebas generan un informe. Puede pausar, reanudar, editar o detener cualquier tarea en cualquier momento. Al detener una tarea, sus recuerdos guardados siempre permanecen intactos.
+Pídale a Lino que le recuerde algo o que compruebe periódicamente si se cumple una condición según un horario establecido. Solo los hallazgos relevantes respaldados por pruebas generan un resumen. Puede pausar, reanudar, editar o detener cualquier tarea en cualquier momento. Al detener una tarea, sus recuerdos guardados siempre permanecen intactos.
 
 ### Compartir desde el teléfono
 
-Instale en su teléfono la página de Lino para compartir desde dispositivos móviles y envíe enlaces, texto y archivos directamente desde otras aplicaciones. Antes de guardar, siempre se le pide confirmación explícita. Al guardar, nunca se ejecutan tareas en segundo plano ni se abren enlaces automáticamente.
+En los teléfonos compatibles, puede instalar la página de Lino para compartir desde dispositivos móviles y enviar enlaces, texto y archivos directamente desde otras aplicaciones. Antes de guardar, siempre se le pide confirmación explícita. Al guardar, nunca se ejecutan tareas en segundo plano ni se abren enlaces automáticamente.
 
-## Se ejecuta en su equipo. Nunca lo controla.
+## Se ejecuta en su equipo sin controlarlo
 
 Lino Desktop funciona en macOS y Windows. Cuando inicia sesión con su cuenta de Delino, usted elige cómo le ayuda cada equipo: solo chat, solo tareas en segundo plano o ambas opciones.
 
@@ -41,6 +41,6 @@ Lino Desktop funciona en macOS y Windows. Cuando inicia sesión con su cuenta de
 
 1. Cree o gestione su cuenta y consulte o gestione su saldo en [Delino Accounts](https://accounts.delino.io).
 2. Instale Lino Desktop en macOS o Windows e inicie sesión a través de su navegador.
-3. Elija **Solo chat** para guardar y buscar recuerdos de inmediato, o configure su equipo para ejecutar tareas privadas en segundo plano en un sandbox.
+3. Elija **Solo chatear** para guardar y buscar recuerdos de inmediato, o configure su equipo para ejecutar tareas privadas en segundo plano en un sandbox. Para ejecutar tareas también necesita una suscripción activa y un saldo positivo en Delino Accounts, y su proveedor de IA conectado en SandCrew.
 
 ¿Quiere saber cómo gestiona Delino sus archivos, dispositivos y permisos? Lea [Privacidad y hardware](/es/privacy) o explore las [Herramientas para desarrolladores](/es/developers) si busca puertas de enlace, sandboxes y ejecutores de CI.

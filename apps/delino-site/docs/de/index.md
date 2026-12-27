@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: Delino
   text: KI, die für Sie arbeitet – auf Ihrer eigenen Hardware
-  tagline: Lernen Sie Lino kennen, einen persönlichen Assistenten, der sich merkt, was Sie ihm mitteilen, und auf Änderungen achtet – entwickelt zusammen mit privaten KI-Gateways und Sandboxes für Teams.
+  tagline: Lernen Sie Lino kennen, einen persönlichen Assistenten, der sich merkt, was Sie ihm mitteilen, und auf Änderungen achtet. Für Teams entwickelt Delino außerdem private KI-Gateways und Sandboxes.
   actions:
     - theme: brand
       text: Lino kennenlernen

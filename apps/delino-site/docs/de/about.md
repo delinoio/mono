@@ -9,12 +9,12 @@ outline: false
 
 Delino entwickelt KI-Software und Ausführungsinfrastruktur für Hardware, die Ihnen gehört und die Sie selbst kontrollieren – für Privatpersonen ebenso wie für Entwicklungsteams.
 
-## Eine gemeinsame Grundlage für KI im Alltag und Entwickler­infrastruktur
+## Produkte für Privatpersonen und Teams
 
-Moderne KI-Tools zwingen Sie oft dazu, zwischen Komfort und Kontrolle abzuwägen. Delino schafft eine gemeinsame, praxisnahe Grundlage, damit Sie sich nicht entscheiden müssen:
+Delino möchte, dass KI-Tools bequem sind, ohne dass Sie die Kontrolle abgeben.
 
-- **Für Privatpersonen:** [Lino](/de/lino) macht aus dieser Grundlage einen unaufdringlichen persönlichen Assistenten, der sich merkt, was Sie ihm mitteilen, auf Ihren Wunsch bestimmte Dinge im Blick behält und jede Erkenntnis anhand klarer Belege erklärt.
-- **Für Entwickler und Teams:** [Delino Gateway, OwnSand, SandRun und BYOA by Delino](/de/developers) bieten Ihnen modulare Bausteine, mit denen Sie Anfragen an Modelle weiterleiten, isolierte VM-Sandboxes auf Ihren eigenen Computern betreiben, CI- und Entwicklungssitzungen in Warteschlangen einreihen und lokale Coding-Agenten in Desktop-Apps einbetten können.
+- **Für Privatpersonen:** [Lino](/de/lino) ist ein persönlicher Assistent, der sich merkt, was Sie ihm mitteilen, auf Ihren Wunsch bestimmte Dinge im Blick behält und zu jeder Erkenntnis die Belege zeigt.
+- **Für Entwickler und Teams:** [Delino Gateway, OwnSand, SandRun und BYOA by Delino](/de/developers) ermöglichen es Ihnen, Anfragen an Modelle weiterzuleiten, isolierte VM-Sandboxes auf Ihren eigenen Computern zu betreiben, CI-Jobs und Entwicklungssitzungen in Warteschlangen einzureihen und lokale Coding-Agenten in Desktop-Apps einzubinden.
 
 ## Open Source und öffentlich einsehbarer Quellcode
 

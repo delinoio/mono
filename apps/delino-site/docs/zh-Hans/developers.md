@@ -21,7 +21,7 @@ outline: false
 
 ### OwnSand
 
-将您的 Linux、macOS 和 Windows 设备打造成私有沙箱云。每个沙箱都以独立隔离的虚拟机运行，虚拟磁盘始终保留在您的设备上。您可以通过 Web 控制台、Delino CLI 或 TypeScript 和 Go SDK 管理设备和沙箱。
+将您的 Linux、macOS 和 Windows 设备打造成私有沙箱云。每个沙箱都以独立隔离的虚拟机运行，虚拟磁盘始终保留在您的设备上。您可以通过 Web 控制台、Delino CLI 或 Go SDK 管理设备和沙箱。
 
 [阅读 OwnSand 指南](https://docs.delino.io/guide/ownsand)
 
@@ -44,15 +44,15 @@ outline: false
 - **SandRun** 基于 OwnSand 构建，让 CI 作业和开发会话共用一个队列和同一批设备。
 - **BYOA by Delino** 可独立使用，无需 Delino 账号。
 
-## 透明的许可机制
+## 许可证
 
 所有源代码均托管在 [delinoio/mono](https://github.com/delinoio/mono)。
 
-| 组件                                                 | 许可证                             |
-| ---------------------------------------------------- | ---------------------------------- |
-| Delino Gateway、Delino CLI、SDK、BYOA 和 Web 控制台  | Apache 许可证 2.0                  |
-| 托管控制平面和 OwnSand 设备代理程序 / 客户机辅助程序 | 功能源代码许可证（`FSL-1.1-ALv2`） |
+| 组件                                                 | 许可证                                      |
+| ---------------------------------------------------- | ------------------------------------------- |
+| Delino Gateway、Delino CLI、SDK、BYOA 和 Web 控制台  | Apache 许可证 2.0                           |
+| 托管控制平面和 OwnSand 设备代理程序 / 客户机辅助程序 | Functional Source License（`FSL-1.1-ALv2`） |
 
 根据 `FSL-1.1-ALv2` 发布的每个版本都会在发布两年后转为采用 Apache 许可证 2.0。
 
-您是否正在寻找一款用于日常笔记、链接管理和监控的个人 AI 助手？[认识 Lino](/zh-Hans/lino)，或查看[隐私与硬件](/zh-Hans/privacy)，了解数据存储在哪里。
+您是否正在寻找一款用于日常笔记、链接管理和监控的个人 AI 助理？[认识 Lino](/zh-Hans/lino)，或查看[隐私与硬件](/zh-Hans/privacy)，了解数据存储在哪里。

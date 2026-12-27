@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: Delino
   text: AI that works for you, on your own hardware
-  tagline: Meet Lino, a personal assistant that remembers what you share and watches for changes — built alongside private AI gateways and sandboxes for teams.
+  tagline: Meet Lino, a personal assistant that remembers what you share and watches for changes. For teams, Delino also builds private AI gateways and sandboxes.
   actions:
     - theme: brand
       text: Meet Lino

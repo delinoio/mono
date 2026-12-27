@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: Delino
   text: Une IA à votre service, sur votre propre matériel
-  tagline: Découvrez Lino, un assistant personnel qui mémorise ce que vous partagez et surveille les changements — développé aux côtés de passerelles d’IA et de bacs à sable privés pour les équipes.
+  tagline: Découvrez Lino, un assistant personnel qui mémorise ce que vous partagez et surveille les changements. Pour les équipes, Delino développe aussi des passerelles d’IA et des bacs à sable privés.
   actions:
     - theme: brand
       text: Découvrir Lino

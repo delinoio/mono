@@ -25,12 +25,12 @@ El software de Delino se ha diseñado siguiendo una regla sencilla: mantener la 
 
 - **Guardar nunca activa tareas ocultas:** Al guardar una nota, un archivo o un enlace, se almacena el original sin acceder a la URL ni iniciar una tarea de IA.
 - **Solo lectura por diseño:** Lino ejecuta los turnos del modelo en un sandbox de solo lectura. No puede controlar su escritorio, modificar sus aplicaciones locales, realizar compras ni enviar mensajes externos en su nombre.
-- **El origen de la información siempre está visible:** Los archivos originales, sus notas personales y las interpretaciones de Lino se almacenan por separado, y los informes incluyen enlaces a las fuentes en las que se basan.
+- **El origen de la información siempre está visible:** Los archivos originales, sus notas personales y las interpretaciones de Lino se almacenan por separado, y los resúmenes incluyen enlaces a las fuentes en las que se basan.
 - **Sin eliminaciones locales sin previo aviso:** Al desinstalar Lino Desktop, el servicio OwnSand existente se mantiene intacto de forma predeterminada. Antes de eliminar OwnSand, siempre se muestran los datos locales que se verán afectados.
 
 ## Seguridad y transparencia
 
-- La documentación pública de todos los servicios alojados y autoalojados para desarrolladores está disponible en [Delino Docs](https://docs.delino.io).
+- [Delino Docs](https://docs.delino.io) ofrece guías públicas de Delino Gateway, OwnSand, SandRun y BYOA by Delino.
 - El código fuente y las sumas de verificación de las versiones (`SHA256SUMS`) se publican en [GitHub](https://github.com/delinoio/mono).
 
 Obtenga más información [sobre Delino](/es/about), explore [Lino](/es/lino) o consulte las [herramientas para desarrolladores](/es/developers).

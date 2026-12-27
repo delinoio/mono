@@ -9,12 +9,12 @@ outline: false
 
 Delino 面向普通用户和工程团队，打造可在您拥有并掌控的硬件上运行的 AI 软件和执行基础设施。
 
-## 日常 AI 应用与开发者基础设施，共用同一套技术底座
+## 面向个人和团队的产品
 
-如今的 AI 工具往往让您不得不在便利性与掌控权之间做出取舍。Delino 打造了一套实用的通用技术底座，让您无需二选一：
+Delino 希望让 AI 工具既方便使用，又不让您失去掌控权。
 
-- **面向个人用户：**[Lino](/zh-Hans/lino) 依托这套技术底座，成为一位安静贴心的个人助手，能记住您分享的内容，持续关注您指定的事项，并用清晰的证据解释每一项发现。
-- **面向开发者和团队：**[Delino Gateway、OwnSand、SandRun 和 BYOA by Delino](/zh-Hans/developers) 提供模块化组件，让您可以进行模型路由、在自己的计算机上运行隔离的虚拟机沙箱、将 CI 任务和开发会话加入队列，以及将本地编程智能体嵌入桌面应用。
+- **面向个人用户：**[Lino](/zh-Hans/lino) 是一款个人助理，能记住您分享的内容，关注您指定的事项，并为每项发现列出证据。
+- **面向开发者和团队：**[Delino Gateway、OwnSand、SandRun 和 BYOA by Delino](/zh-Hans/developers) 让您可以路由模型请求、在自己的计算机上运行隔离的虚拟机沙箱、将 CI 作业和开发会话加入队列，以及将本地编程智能体添加到桌面应用。
 
 ## 开源代码与源码可用代码
 
@@ -22,7 +22,7 @@ Delino 在 [github.com/delinoio/mono](https://github.com/delinoio/mono) 公开�
 
 ## 相关链接
 
-- **个人助手：**[认识 Lino](/zh-Hans/lino)
+- **个人助理：**[认识 Lino](/zh-Hans/lino)
 - **开发者产品：**[开发者工具](/zh-Hans/developers)
 - **数据所有权：**[隐私与硬件](/zh-Hans/privacy)
 - **文档：**[Delino Docs](https://docs.delino.io)
