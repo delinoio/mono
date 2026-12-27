@@ -543,7 +543,8 @@
     "messages/sessions.inspector.noSecrets": "1c045df47459c44482c783a05adeedf50bb783250f2d548296685d631629848b",
     "messages/sessions.inspector.secrets": "a53740ebe390209227fc2b9c5bad344e35ca526ac07de1550dabfc2fc14d1f5c",
     "messages/sessions.openLocalAgents": "9b9fb4ba6284735fecdbea04210f81e5be058eba46aa4e4d94742946de4ab389",
-    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b"
+    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b",
+    "messages/admin.retentionUnlimited": "ff9fc6feaf07e63a4322661219e9eaa4c8f9339b843265274374e6fc4222077a"
   },
   "ja": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1089,7 +1090,8 @@
     "messages/sessions.inspector.noSecrets": "1c045df47459c44482c783a05adeedf50bb783250f2d548296685d631629848b",
     "messages/sessions.inspector.secrets": "a53740ebe390209227fc2b9c5bad344e35ca526ac07de1550dabfc2fc14d1f5c",
     "messages/sessions.openLocalAgents": "9b9fb4ba6284735fecdbea04210f81e5be058eba46aa4e4d94742946de4ab389",
-    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b"
+    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b",
+    "messages/admin.retentionUnlimited": "ff9fc6feaf07e63a4322661219e9eaa4c8f9339b843265274374e6fc4222077a"
   },
   "zh-Hans": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1635,7 +1637,8 @@
     "messages/sessions.inspector.noSecrets": "1c045df47459c44482c783a05adeedf50bb783250f2d548296685d631629848b",
     "messages/sessions.inspector.secrets": "a53740ebe390209227fc2b9c5bad344e35ca526ac07de1550dabfc2fc14d1f5c",
     "messages/sessions.openLocalAgents": "9b9fb4ba6284735fecdbea04210f81e5be058eba46aa4e4d94742946de4ab389",
-    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b"
+    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b",
+    "messages/admin.retentionUnlimited": "ff9fc6feaf07e63a4322661219e9eaa4c8f9339b843265274374e6fc4222077a"
   },
   "es": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -2181,7 +2184,8 @@
     "messages/sessions.inspector.noSecrets": "1c045df47459c44482c783a05adeedf50bb783250f2d548296685d631629848b",
     "messages/sessions.inspector.secrets": "a53740ebe390209227fc2b9c5bad344e35ca526ac07de1550dabfc2fc14d1f5c",
     "messages/sessions.openLocalAgents": "9b9fb4ba6284735fecdbea04210f81e5be058eba46aa4e4d94742946de4ab389",
-    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b"
+    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b",
+    "messages/admin.retentionUnlimited": "ff9fc6feaf07e63a4322661219e9eaa4c8f9339b843265274374e6fc4222077a"
   },
   "fr": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -2727,7 +2731,8 @@
     "messages/sessions.inspector.noSecrets": "1c045df47459c44482c783a05adeedf50bb783250f2d548296685d631629848b",
     "messages/sessions.inspector.secrets": "a53740ebe390209227fc2b9c5bad344e35ca526ac07de1550dabfc2fc14d1f5c",
     "messages/sessions.openLocalAgents": "9b9fb4ba6284735fecdbea04210f81e5be058eba46aa4e4d94742946de4ab389",
-    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b"
+    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b",
+    "messages/admin.retentionUnlimited": "ff9fc6feaf07e63a4322661219e9eaa4c8f9339b843265274374e6fc4222077a"
   },
   "de": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -3273,7 +3278,8 @@
     "messages/sessions.inspector.noSecrets": "1c045df47459c44482c783a05adeedf50bb783250f2d548296685d631629848b",
     "messages/sessions.inspector.secrets": "a53740ebe390209227fc2b9c5bad344e35ca526ac07de1550dabfc2fc14d1f5c",
     "messages/sessions.openLocalAgents": "9b9fb4ba6284735fecdbea04210f81e5be058eba46aa4e4d94742946de4ab389",
-    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b"
+    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b",
+    "messages/admin.retentionUnlimited": "ff9fc6feaf07e63a4322661219e9eaa4c8f9339b843265274374e6fc4222077a"
   },
   "pt-BR": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -3819,6 +3825,7 @@
     "messages/sessions.inspector.noSecrets": "1c045df47459c44482c783a05adeedf50bb783250f2d548296685d631629848b",
     "messages/sessions.inspector.secrets": "a53740ebe390209227fc2b9c5bad344e35ca526ac07de1550dabfc2fc14d1f5c",
     "messages/sessions.openLocalAgents": "9b9fb4ba6284735fecdbea04210f81e5be058eba46aa4e4d94742946de4ab389",
-    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b"
+    "messages/sessions.vendor": "74aa1bd047a167650bddd9eeaacb7576c06ae354df18d3c7228996089090b18b",
+    "messages/admin.retentionUnlimited": "ff9fc6feaf07e63a4322661219e9eaa4c8f9339b843265274374e6fc4222077a"
   }
 }

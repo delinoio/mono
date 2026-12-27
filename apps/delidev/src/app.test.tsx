@@ -2540,6 +2540,40 @@ test("invites organization members and creates session secrets in Workspace Admi
   );
 });
 
+test("preserves unlimited paused-session retention when saving SandCrew settings", async () => {
+  const updates: Record<string, unknown>[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListOrganizationMembers: () => ({ members: [] }),
+    GetOrganizationSettings: () => ({
+      settings: {
+        organizationId: "org",
+        allowedRunnerProfileIds: [],
+        pauseDelay: "1800s",
+        pausedSessionRetention: { unlimited: true },
+      },
+    }),
+    UpdateOrganizationSettings: (body) => {
+      updates.push(body);
+      return { settings: body.settings };
+    },
+  });
+
+  renderApp(backend, "#/admin");
+  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew Policy" }));
+  const unlimitedSwitch = await screen.findByRole("switch", {
+    name: "Keep paused sessions indefinitely",
+  });
+  await waitFor(() =>
+    expect(unlimitedSwitch.getAttribute("aria-checked")).toBe("true"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(updates).toHaveLength(1));
+  expect(
+    (updates[0]!.settings as Record<string, unknown>).pausedSessionRetention,
+  ).toEqual({ unlimited: true });
+});
+
 test("displays prepaid credits in Account & Billing and opens Polar checkout on top-up", async () => {
   const openedUrls: string[] = [];
   const backend = signedIn({

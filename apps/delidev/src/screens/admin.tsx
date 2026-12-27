@@ -44,6 +44,7 @@ import { EmptyState } from "delino-ui/empty-state";
 import { NumberInput } from "delino-ui/number-input";
 import { PageHeader } from "delino-ui/page-header";
 import { Select, SelectOption } from "delino-ui/select";
+import { Switch } from "delino-ui/switch";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "delino-ui/tabs";
 import { TextField } from "delino-ui/text-field";
 import { Textarea } from "delino-ui/textarea";
@@ -62,6 +63,11 @@ enum AdminTab {
   Credentials = "credentials",
   Settings = "settings",
   Local = "local",
+}
+
+enum RetentionMode {
+  Duration = "duration",
+  Unlimited = "unlimited",
 }
 
 const ALL_PRODUCTS: Array<{ product: AccountsProduct; label: string }> = [
@@ -290,6 +296,9 @@ export function AdminWorkspace({
 
   const [allowedProfiles, setAllowedProfiles] = useState<string[]>([]);
   const [pauseMinutes, setPauseMinutes] = useState<number | null>(30);
+  const [retentionMode, setRetentionMode] = useState<RetentionMode>(
+    RetentionMode.Duration,
+  );
   const [retentionDays, setRetentionDays] = useState<number | null>(14);
 
   useEffect(() => {
@@ -301,7 +310,10 @@ export function AdminWorkspace({
         Math.max(1, Math.round(Number(s.pauseDelay.seconds) / 60)),
       );
     }
-    if (s.pausedSessionRetention?.retention.case === "duration") {
+    if (s.pausedSessionRetention?.retention.case === "unlimited") {
+      setRetentionMode(RetentionMode.Unlimited);
+    } else if (s.pausedSessionRetention?.retention.case === "duration") {
+      setRetentionMode(RetentionMode.Duration);
       setRetentionDays(
         Math.max(
           1,
@@ -322,10 +334,13 @@ export function AdminWorkspace({
           allowedRunnerProfileIds: allowedProfiles,
           pauseDelay: durationFromMs((pauseMinutes ?? 30) * 60_000),
           pausedSessionRetention: {
-            retention: {
-              case: "duration",
-              value: durationFromMs((retentionDays ?? 14) * 86_400_000),
-            },
+            retention:
+              retentionMode === RetentionMode.Unlimited
+                ? { case: "unlimited", value: true }
+                : {
+                    case: "duration",
+                    value: durationFromMs((retentionDays ?? 14) * 86_400_000),
+                  },
           },
         },
         updateMask: {
@@ -694,6 +709,17 @@ export function AdminWorkspace({
               />
             ) : (
               <div className="form">
+                <Switch
+                  checked={retentionMode === RetentionMode.Unlimited}
+                  onCheckedChange={(checked) =>
+                    setRetentionMode(
+                      checked
+                        ? RetentionMode.Unlimited
+                        : RetentionMode.Duration,
+                    )
+                  }
+                  label={t("admin.retentionUnlimited")}
+                />
                 <div className="field-row">
                   <NumberInput
                     label={t("admin.pauseDelayMinutes")}
@@ -701,13 +727,15 @@ export function AdminWorkspace({
                     onValueChange={setPauseMinutes}
                     min={1}
                   />
-                  <NumberInput
-                    label={t("admin.retentionDays")}
-                    value={retentionDays}
-                    onValueChange={setRetentionDays}
-                    min={1}
-                    max={365}
-                  />
+                  {retentionMode === RetentionMode.Duration ? (
+                    <NumberInput
+                      label={t("admin.retentionDays")}
+                      value={retentionDays}
+                      onValueChange={setRetentionDays}
+                      min={1}
+                      max={365}
+                    />
+                  ) : null}
                 </div>
                 {(runnerProfiles.data ?? []).length > 0 ? (
                   <div className="section-stack">

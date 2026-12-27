@@ -542,5 +542,6 @@
   "sessions.inspector.noSecrets": "No session secrets configured.",
   "sessions.inspector.secrets": "Session secrets",
   "sessions.openLocalAgents": "Open Local Agents",
-  "sessions.vendor": "Agent vendor"
+  "sessions.vendor": "Agent vendor",
+  "admin.retentionUnlimited": "Keep paused sessions indefinitely"
 }

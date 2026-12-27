@@ -542,5 +542,6 @@
   "sessions.inspector.noSecrets": "セッションシークレットはまだ設定されていません。",
   "sessions.inspector.secrets": "セッションシークレット",
   "sessions.openLocalAgents": "ローカルエージェントを開く",
-  "sessions.vendor": "エージェントベンダー"
+  "sessions.vendor": "エージェントベンダー",
+  "admin.retentionUnlimited": "一時停止セッションを無期限に保持"
 }

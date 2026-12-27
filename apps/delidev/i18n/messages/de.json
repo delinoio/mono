@@ -542,5 +542,6 @@
   "sessions.inspector.noSecrets": "Keine Sitzungs-Secrets konfiguriert.",
   "sessions.inspector.secrets": "Sitzungs-Secrets",
   "sessions.openLocalAgents": "Lokale Agents öffnen",
-  "sessions.vendor": "Agent-Anbieter"
+  "sessions.vendor": "Agent-Anbieter",
+  "admin.retentionUnlimited": "Pausierte Sitzungen unbegrenzt aufbewahren"
 }

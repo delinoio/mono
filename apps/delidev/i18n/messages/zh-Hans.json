@@ -542,5 +542,6 @@
   "sessions.inspector.noSecrets": "尚未配置会话密钥。",
   "sessions.inspector.secrets": "会话密钥",
   "sessions.openLocalAgents": "打开本地代理",
-  "sessions.vendor": "代理供应商"
+  "sessions.vendor": "代理供应商",
+  "admin.retentionUnlimited": "无限期保留已暂停的会话"
 }

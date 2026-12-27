@@ -542,5 +542,6 @@
   "sessions.inspector.noSecrets": "Aucun secret de session configuré.",
   "sessions.inspector.secrets": "Secrets de session",
   "sessions.openLocalAgents": "Ouvrir les agents locaux",
-  "sessions.vendor": "Fournisseur d'agent"
+  "sessions.vendor": "Fournisseur d'agent",
+  "admin.retentionUnlimited": "Conserver les sessions en pause indéfiniment"
 }
