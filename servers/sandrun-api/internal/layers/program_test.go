@@ -30,6 +30,9 @@ import (
 type programAdapter struct {
 	work.BaseAdapter
 	started chan string
+	// unconfirmed makes Start report that OwnSand did not confirm the reserved
+	// exec, so the reservation stays pending.
+	unconfirmed bool
 }
 
 func (programAdapter) Kind() sandrunv1.WorkloadKind {
@@ -52,6 +55,9 @@ func (a programAdapter) Start(ctx context.Context, g *work.Guest) (work.StartRes
 		return work.StartResult{}, err
 	}
 	a.started <- g.Runner.ID
+	if a.unconfirmed {
+		return work.StartResult{}, work.ErrStartUnconfirmed
+	}
 	return work.StartResult{ProgramExecID: execID}, nil
 }
 
