@@ -720,3 +720,33 @@ test("computer resource limits allow arbitrary valid integers while nudging by 5
   );
   expect(disk.value).toBe("37");
 });
+
+test("computer setup keeps Resume available when a managed device is paused in error state", () => {
+  let resumed = 0;
+  const setup = makeSetup(
+    {
+      mode: "worker",
+      step: "error",
+      error: "paused",
+      device: { ...managedDevice, newWorkPaused: true },
+    },
+    {
+      resume: async () => {
+        resumed++;
+      },
+    },
+  );
+  render(
+    <StrictMode>
+      <I18nProvider initial={{ lang: "en", messages: source }}>
+        <Computer setup={setup} chat={() => {}} />
+      </I18nProvider>
+    </StrictMode>,
+  );
+  expect(screen.getByRole("alert").textContent).toContain(
+    source["setup.paused"],
+  );
+  expect(screen.queryByRole("button", { name: source["nav.chat"] })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: source["setup.resume"] }));
+  expect(resumed).toBe(1);
+});

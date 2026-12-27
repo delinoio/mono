@@ -267,7 +267,7 @@ export function Computer({
               </>
             )}
           </div>
-          {ready && (
+          {((managed && device) || (ready && mode !== "worker")) && (
             <div className="lino-card-tools">
               {managed && device && (
                 <Button
@@ -280,7 +280,7 @@ export function Computer({
                   {t(device.newWorkPaused ? "setup.resume" : "setup.pause")}
                 </Button>
               )}
-              {mode !== "worker" && (
+              {ready && mode !== "worker" && (
                 <Button
                   type="button"
                   variant={ButtonVariant.Primary}
