@@ -54,6 +54,7 @@
   "organizationSettings": "조직 설정",
   "manageMembers": "멤버 관리",
   "open": "열기",
+  "openProduct": "{name} 열기",
   "backToOrganizations": "내 조직으로 돌아가기",
   "backToOverview": "개요로 돌아가기",
   "languageLoadFailed": "{language} 언어를 불러오지 못했습니다. 다시 시도하세요.",

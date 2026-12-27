@@ -54,6 +54,7 @@
   "organizationSettings": "Paramètres de l’organisation",
   "manageMembers": "Gérer les membres",
   "open": "Ouvrir",
+  "openProduct": "Ouvrir {name}",
   "backToOrganizations": "Revenir à mes organisations",
   "backToOverview": "Revenir à la vue d’ensemble",
   "languageLoadFailed": "Impossible de charger {language}. Veuillez réessayer.",

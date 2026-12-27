@@ -54,6 +54,7 @@
   "organizationSettings": "組織設定",
   "manageMembers": "メンバーを管理",
   "open": "開く",
+  "openProduct": "{name}を開く",
   "backToOrganizations": "自分の組織に戻る",
   "backToOverview": "概要に戻る",
   "languageLoadFailed": "{language} を読み込めませんでした。もう一度お試しください。",

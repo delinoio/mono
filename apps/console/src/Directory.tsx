@@ -711,7 +711,11 @@ export function Directory({
                             {hasAccess ? roleLabel : t("noAccess")}
                           </Badge>
                           {hasAccess ? (
-                            <a href={href} className="console-product-open">
+                            <a
+                              href={href}
+                              className="console-product-open"
+                              aria-label={t("openProduct", { name: item.name })}
+                            >
                               <span>{t("open")}</span>
                               <span aria-hidden="true">→</span>
                             </a>
