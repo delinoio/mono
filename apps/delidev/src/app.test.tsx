@@ -345,6 +345,52 @@ test("runs a SandFlow workflow and approves a waiting step inline", async () => 
   );
 });
 
+test("sends the current head revision when saving workflow memory", async () => {
+  let memoryEntries: { revision: number; markdown: string }[] = [];
+  const savedRequests: Record<string, unknown>[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListWorkflows: () => ({
+      workflows: [
+        {
+          workflowId: "wf-1",
+          name: "Nightly Release",
+          source: "export default async () => {}",
+        },
+      ],
+    }),
+    ListRuns: () => ({ runs: [] }),
+    ListMemory: () => ({ memories: memoryEntries }),
+    SaveMemory: (body) => {
+      savedRequests.push(body);
+      const nextRev = Number(body.revision ?? 0) + 1;
+      memoryEntries = [
+        { revision: nextRev, markdown: String(body.markdown) },
+        ...memoryEntries,
+      ];
+      return { memory: memoryEntries[0] };
+    },
+  });
+  renderApp(backend, "#/workflows/org");
+  fireEvent.click(await screen.findByRole("tab", { name: "Memory" }));
+  await screen.findByText("No memory entries recorded yet.");
+
+  const input = screen.getByLabelText("Append a memory entry");
+  fireEvent.input(input, { target: { value: "First note" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Rev 1");
+
+  fireEvent.input(input, { target: { value: "Second note" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Rev 2");
+
+  // Connect JSON omits default uint32 0, then sends revision 1 for the next head.
+  expect(savedRequests).toEqual([
+    { workflowId: "wf-1", markdown: "First note" },
+    { workflowId: "wf-1", markdown: "Second note", revision: 1 },
+  ]);
+});
+
 test("aggregates waiting sessions and workflow approvals in the unified Inbox", async () => {
   const backend = signedIn({
     ListSessions: () => ({

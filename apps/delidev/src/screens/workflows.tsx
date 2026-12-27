@@ -158,7 +158,7 @@ export function WorkflowsWorkspace({
       service!.saveMemory({
         workflowId: activeWorkflow!.workflowId,
         markdown: memoryDraft,
-        revision: (memories.data?.[0]?.revision ?? 0) + 1,
+        revision: memories.data?.[0]?.revision ?? 0,
       }),
     onSuccess: () => {
       setMemoryDraft("");
@@ -430,7 +430,9 @@ export function WorkflowsWorkspace({
                         className="form"
                         onSubmit={(event) => {
                           event.preventDefault();
-                          if (memoryDraft.trim()) saveMemory.mutate();
+                          if (memoryDraft.trim() && memories.data) {
+                            saveMemory.mutate();
+                          }
                         }}
                       >
                         <Textarea
@@ -443,7 +445,9 @@ export function WorkflowsWorkspace({
                           <Button
                             type="submit"
                             disabled={
-                              saveMemory.isPending || !memoryDraft.trim()
+                              saveMemory.isPending ||
+                              !memoryDraft.trim() ||
+                              !memories.data
                             }
                           >
                             {t("common.save")}
