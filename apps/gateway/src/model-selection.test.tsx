@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { Console } from "./console";
 import { rememberSession, type Values } from "./operations";
@@ -18,7 +19,7 @@ afterEach(() => {
 });
 
 /** Opens the Catalog with one model of each of two providers. */
-async function openCatalog() {
+async function openCatalog(providers = ["a", "b"], ids = ["m1", "m2"]) {
   const compared: Values[] = [];
   const results: Values = {
     "identity.list": {
@@ -27,8 +28,8 @@ async function openCatalog() {
       Permissions: { w: ["view"] },
     },
     "model.list": [
-      { Provider: "a", ID: "m1" },
-      { Provider: "b", ID: "m2" },
+      { Provider: providers[0], ID: ids[0] },
+      { Provider: providers[1], ID: ids[1] },
     ],
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
@@ -64,7 +65,7 @@ function selected(count: number) {
 
 test("the header checkbox keeps and compares hidden selections", async () => {
   const compared = await openCatalog();
-  fireEvent.click(box("Select m1 for comparison"));
+  fireEvent.click(box("Select m1 from a for comparison"));
   filterProvider("b");
   expect(header().checked).toBe(false);
 
@@ -87,14 +88,14 @@ test("clearing the header checkbox clears only the visible rows", async () => {
 
   fireEvent.click(header());
   selected(1);
-  expect(box("Select m2 for comparison").checked).toBe(false);
-  filterProvider("all");
-  expect(box("Select m1 for comparison").checked).toBe(true);
+  expect(box("Select m2 from b for comparison").checked).toBe(false);
+  filterProvider("");
+  expect(box("Select m1 from a for comparison").checked).toBe(true);
 });
 
 test("the header checkbox without visible rows changes nothing", async () => {
   await openCatalog();
-  fireEvent.click(box("Select m1 for comparison"));
+  fireEvent.click(box("Select m1 from a for comparison"));
   fireEvent.change(screen.getByRole("searchbox", { name: "Filter models" }), {
     target: { value: "no such model" },
   });
@@ -106,13 +107,51 @@ test("the header checkbox without visible rows changes nothing", async () => {
 
 test("Clear removes hidden selections and a row changes only itself", async () => {
   await openCatalog();
-  fireEvent.click(box("Select m1 for comparison"));
+  fireEvent.click(box("Select m1 from a for comparison"));
   filterProvider("b");
-  fireEvent.click(box("Select m2 for comparison"));
+  fireEvent.click(box("Select m2 from b for comparison"));
   selected(2);
 
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-  filterProvider("all");
-  expect(box("Select m1 for comparison").checked).toBe(false);
-  expect(box("Select m2 for comparison").checked).toBe(false);
+  filterProvider("");
+  expect(box("Select m1 from a for comparison").checked).toBe(false);
+  expect(box("Select m2 from b for comparison").checked).toBe(false);
+});
+
+test("the provider filter can select a provider named all", async () => {
+  await openCatalog(["all", "qa-dry"]);
+  const select = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Filter by provider",
+  });
+  // The label of an option is unique even when two values are not.
+  const choose = (label: string) =>
+    fireEvent.change(select, {
+      target: {
+        value: screen.getByRole<HTMLOptionElement>("option", { name: label })
+          .value,
+      },
+    });
+  const shown = () =>
+    Array.from(
+      document.querySelectorAll("tbody .cell-strong"),
+      (cell) => cell.textContent,
+    );
+
+  choose("all");
+  expect(shown()).toEqual(["m1"]);
+  choose("qa-dry");
+  expect(shown()).toEqual(["m2"]);
+  choose("All providers");
+  expect(shown()).toEqual(["m1", "m2"]);
+});
+
+test("control names tell apart one model of two providers", async () => {
+  await openCatalog(["a", "b"], ["m1", "m1"]);
+  for (const provider of ["a", "b"]) {
+    const row = box(`Select m1 from ${provider} for comparison`).closest("tr")!;
+    expect(row.textContent).toContain(provider);
+    expect(
+      within(row).getByRole("button", { name: `Inspect m1 from ${provider}` }),
+    ).toBeTruthy();
+  }
 });
