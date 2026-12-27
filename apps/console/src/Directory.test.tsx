@@ -631,6 +631,18 @@ test("resolves only a granted product under the current slug", () => {
 for (const [incoming, canonical] of [
   ["/products/sandflow", "/personal-me/sandflow"],
   ["/orgs/shared/ownsand/settings", "/studio/ownsand/settings"],
+  [
+    "/orgs/shared/ownsand/settings?tab=billing",
+    "/studio/ownsand/settings?tab=billing",
+  ],
+  [
+    "/orgs/shared/ownsand/snapshots?tab=templates",
+    "/studio/ownsand/snapshots?tab=templates",
+  ],
+  [
+    "/products/ownsand/snapshots?tab=templates#list",
+    "/personal-me/ownsand/snapshots?tab=templates#list",
+  ],
   ["/orgs/shared/sessions/abc", "/studio/sandcrew/sessions/abc"],
   ["/orgs/shared/sandcrew/sessions/abc", "/studio/sandcrew/sessions/abc"],
 ]) {
