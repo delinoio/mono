@@ -75,3 +75,7 @@ Update this contract when routes, module boundaries or shared session behavior c
 - [Organization API](protos-accounts-api-contract.md#shared-organizations)
 - [Browser sign-in](repository-auth-contract.md#browser-sign-in-sessions)
 - [Local Console Bug Bash](repository-qa-contract.md)
+
+## Browser tests
+
+The Console browser tests start the real shell with the development server. Only the test configuration substitutes the Logto and Connect clients. The directory and the product fixtures share organization IDs so a test can follow a user across products. The local Bug Bash uses its separate configuration and live APIs.

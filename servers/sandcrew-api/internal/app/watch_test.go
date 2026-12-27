@@ -232,3 +232,83 @@ func TestWatchRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Changes that commit while the listener is down, also after the stream read on
+// the loss signal, reach the open stream when the listener is back. Nothing
+// else wakes the stream here, and its rotation is far away.
+func TestWatchSessionListenerLoss(t *testing.T) {
+	for _, change := range []string{"none", "events", "deletion"} {
+		t.Run(change, func(t *testing.T) {
+			var gate *dbtest.ListenGate
+			e := newEnv(t, func(e *env) { e.db, gate = dbtest.GateListen(t, e.db, events.Channel) }).setup()
+			s, m := e.idleSession(e.manual())
+			last := e.sequence(s.SessionId)
+			w := e.watch(alice, s.SessionId, uint64(last))
+			received := func() ([]uint64, []pb.SessionState) {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				return slices.Clone(w.events), slices.Clone(w.states)
+			}
+			gate.Hold()
+			e.exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND query LIKE 'LISTEN%'")
+			select {
+			case <-gate.Held():
+			case <-time.After(15 * time.Second):
+				t.Fatal("no new LISTEN")
+			}
+			// The read that follows the loss signal ends before the commit.
+			e.quiet("a frame without a change", func() bool { events, states := received(); return len(events)+len(states) > 0 })
+			switch change {
+			case "events":
+				m.emit(activity(working), says("in the gap"))
+				e.eventually("the commit", func() bool { return e.sequence(s.SessionId) == last+2 })
+				e.quiet("a frame without the listener", func() bool { return w.count() > 0 })
+			case "deletion":
+				call(t, e.as(alice).DeleteSession, &pb.DeleteSessionRequest{OrganizationId: e.org, SessionId: s.SessionId})
+				select {
+				case err := <-w.done:
+					t.Fatal("the stream ended without the listener", err)
+				case <-time.After(250 * time.Millisecond):
+				}
+			}
+			gate.Release()
+			if change == "deletion" {
+				select {
+				case err := <-w.done:
+					if connect.CodeOf(err) != connect.CodeNotFound {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("the stream is still open")
+				}
+				if events, states := received(); len(events)+len(states) > 0 {
+					t.Fatal("frames of a deleted session", events, states)
+				}
+				return
+			}
+			var want []uint64
+			if change == "events" {
+				want = []uint64{uint64(last + 1), uint64(last + 2)}
+				e.eventually("the events of the gap", func() bool {
+					events, states := received()
+					return len(events) == 2 && slices.Contains(states, running)
+				})
+			} else {
+				e.quiet("a frame after the listener is back", func() bool { events, states := received(); return len(events)+len(states) > 0 })
+			}
+			// The stream stays open and follows the next notification.
+			m.emit(says("after"))
+			want = append(want, uint64(last+len(want)+1))
+			e.eventually("the next event", func() bool { return w.count() >= len(want) })
+			e.quiet("a repeated event", func() bool { return w.count() > len(want) })
+			if events, _ := received(); !slices.Equal(events, want) {
+				t.Fatal(events, want)
+			}
+			select {
+			case err := <-w.done:
+				t.Fatal("the stream ended", err)
+			default:
+			}
+		})
+	}
+}

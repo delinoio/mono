@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -295,7 +296,12 @@ func TestInvalidFileHidesItsContent(t *testing.T) {
 			t.Fatalf("content %q: error %v", content, err)
 		}
 	}
-	if _, err := f.client().Logout(t.Context()); err != nil {
+	// The file goes, but no token can be revoked, so the logout is incomplete.
+	var incomplete *signin.IncompleteLogoutError
+	if _, err := f.client().Logout(t.Context()); !errors.As(err, &incomplete) || strings.Contains(err.Error(), "secret-token") {
+		t.Fatalf("logout of an invalid file: %v", err)
+	}
+	if _, err := f.client().Status(t.Context()); !errors.Is(err, signin.ErrNotSignedIn) {
 		t.Fatalf("logout must remove an invalid file: %v", err)
 	}
 	f.login(t)
@@ -361,6 +367,162 @@ func TestLogoutRevokesWhenTheKeychainKeepsTheEntry(t *testing.T) {
 			t.Fatalf("status after logout: %v", err)
 		}
 	}
+}
+
+// countRevocations returns the number of revocation requests that reach the
+// tenant from now on.
+func countRevocations(f *fixture) *atomic.Int32 {
+	n := new(atomic.Int32)
+	f.logto.OnRevocation(func() { n.Add(1) })
+	return n
+}
+
+func keychainFixture(t *testing.T) *fixture {
+	t.Helper()
+	keyring.MockInit()
+	f := newFixture(t)
+	delete(f.env, signin.EnvLoginStore)
+	if s := f.login(t); s.Storage != signin.Keychain {
+		t.Fatalf("storage %q", s.Storage)
+	}
+	return f
+}
+
+// A locked or busy keychain can answer later. The file is the only reference to
+// the entry, so the logout must keep it and must not claim a revocation.
+func TestLogoutKeepsTheSignInWhenTheKeychainCannotBeRead(t *testing.T) {
+	for _, reachable := range []bool{true, false} {
+		t.Run(fmt.Sprintf("reachable=%v", reachable), func(t *testing.T) {
+			f := keychainFixture(t)
+			f.logto.FailRevocation(!reachable)
+			requests := countRevocations(f)
+			before := f.file(t)
+			// The nested test restores the keychain reads when it ends.
+			t.Run("locked", func(t *testing.T) {
+				signin.FailKeychainGet(t, errors.New("locked"))
+				revoked, err := f.client().Logout(t.Context())
+				var incomplete *signin.IncompleteLogoutError
+				if revoked || !errors.As(err, &incomplete) || !strings.Contains(err.Error(), "not complete: cannot read the OS keychain") {
+					t.Fatalf("revoked %v, error %v", revoked, err)
+				}
+			})
+			if n := requests.Load(); n != 0 || f.file(t) != before {
+				t.Fatalf("%d revocation requests; the file must stay", n)
+			}
+			revoked, err := f.client().Logout(t.Context())
+			if err != nil || revoked != reachable || requests.Load() != 1 || f.logto.Revoked() != reachable {
+				t.Fatalf("next logout: revoked %v, %d requests, %v", revoked, requests.Load(), err)
+			}
+		})
+	}
+}
+
+// No later read can find the token, so the logout removes the file and reports
+// that it revoked nothing.
+func TestLogoutWithoutATokenSendsNoRevocation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prepare func(t *testing.T) *fixture
+		want    string
+	}{
+		{"missing entry", func(t *testing.T) *fixture {
+			f := keychainFixture(t)
+			signin.FailKeychainGet(t, keyring.ErrNotFound)
+			return f
+		}, "keychain holds no refresh token"},
+		{"empty entry", func(t *testing.T) *fixture {
+			f := keychainFixture(t)
+			signin.FailKeychainGet(t, nil)
+			return f
+		}, "keychain holds no refresh token"},
+		{"invalid file", func(t *testing.T) *fixture {
+			f := newFixture(t)
+			if err := (credstore.Store{Dir: f.dir}).Save([]byte("not JSON")); err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}, "credential file was not valid and is deleted"},
+		{"empty token in the file", func(t *testing.T) *fixture {
+			f := newFixture(t)
+			signintest.Store(t, f.dir, f.logto.URL, "session", "", nil, nil)
+			return f
+		}, "credential file was not valid and is deleted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := tc.prepare(t)
+			requests := countRevocations(f)
+			revoked, err := f.client().Logout(t.Context())
+			var incomplete *signin.IncompleteLogoutError
+			if revoked || !errors.As(err, &incomplete) || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "keychain") || strings.Contains(err.Error(), "did not confirm") {
+				t.Fatalf("revoked %v, error %v", revoked, err)
+			}
+			if n := requests.Load(); n != 0 {
+				t.Fatalf("%d revocation requests", n)
+			}
+			if _, err := f.client().Status(t.Context()); !errors.Is(err, signin.ErrNotSignedIn) {
+				t.Fatalf("status after logout: %v", err)
+			}
+			if revoked, err := f.client().Logout(t.Context()); !revoked || err != nil || requests.Load() != 0 {
+				t.Fatalf("logout without a sign-in: revoked %v, %d requests, %v", revoked, requests.Load(), err)
+			}
+		})
+	}
+}
+
+// A read error of the file says nothing about the token, so the file stays.
+func TestLogoutKeepsAFileThatItCannotRead(t *testing.T) {
+	f := newFixture(t)
+	path := filepath.Join(f.dir, credstore.FileName)
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	revoked, err := f.client().Logout(t.Context())
+	if revoked || err == nil || !strings.Contains(err.Error(), "the logout is not complete") {
+		t.Fatalf("revoked %v, error %v", revoked, err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The keychain deletion can wait for a person. An interrupt there ends the
+// logout before the request, so it must not report an unconfirmed revocation.
+func TestLogoutInterruptedInTheKeychainDeletionSendsNoRevocation(t *testing.T) {
+	for _, entryLeft := range []bool{false, true} {
+		t.Run(fmt.Sprintf("entryLeft=%v", entryLeft), func(t *testing.T) {
+			f := keychainFixture(t)
+			requests := countRevocations(f)
+			ctx, cancel := context.WithCancel(t.Context())
+			if entryLeft {
+				signin.FailKeychainDelete(t, errors.New("locked"))
+				// Cancel once the file, which is deleted first, is gone.
+				ctx = canceledWithout{ctx, filepath.Join(f.dir, credstore.FileName)}
+			} else {
+				signin.OnKeychainDeleted(t, func(string) { cancel() })
+			}
+			defer cancel()
+			revoked, err := f.client().Logout(ctx)
+			if revoked || !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "no revocation was sent") || strings.Contains(err.Error(), "did not confirm") {
+				t.Fatalf("revoked %v, error %v", revoked, err)
+			}
+			if n := requests.Load(); n != 0 {
+				t.Fatalf("%d revocation requests", n)
+			}
+		})
+	}
+}
+
+// canceledWithout is a context that ends when the file at path is gone.
+type canceledWithout struct {
+	context.Context
+	path string
+}
+
+func (c canceledWithout) Err() error {
+	if _, err := os.Stat(c.path); errors.Is(err, os.ErrNotExist) {
+		return context.Canceled
+	}
+	return c.Context.Err()
 }
 
 // canceledAt is a context that ends when the file at path exists.

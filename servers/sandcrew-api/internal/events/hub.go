@@ -84,7 +84,8 @@ func (s *Subscription) Close() {
 func (s *Subscription) C() <-chan struct{} { return s.signal }
 
 // Take returns the collected changes. Lost reports that the listener lost its
-// connection, so changes can be missing.
+// connection, or that it started to listen after the subscription existed, so
+// changes can be missing. The owner must read the current state again.
 func (s *Subscription) Take() (changes map[string]Change, lost bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -174,6 +175,13 @@ func (h *Hub) listen(ctx context.Context, connected func()) {
 		return
 	}
 	connected()
+	h.log.InfoContext(ctx, "event_listener_listening")
+	// Postgres does not keep the notifications of the changes that committed
+	// while no connection listened. A subscriber that read after the loss can
+	// have missed them, and one that subscribed after the loss signal got no
+	// signal at all, so signal every subscriber again. This comes before
+	// setConnected: a subscriber that waits in Ready missed nothing.
+	h.broadcast(Change{}, true)
 	h.setConnected(true)
 	for {
 		// A dead connection delivers no error by itself, so check it regularly.

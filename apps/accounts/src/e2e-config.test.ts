@@ -3,9 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { describe, expect, test } from "@rstest/core";
-import ownsandConfig from "../../../packages/console-ownsand/e2e.config.ts";
-import sandCrewConfig from "../../../packages/console-sandcrew/e2e.config.ts";
-import sandRunConfig from "../../../packages/console-sandrun/e2e.config.ts";
+import consoleConfig from "../../console/e2e.config.ts";
 import accountsConfig from "../e2e.config.ts";
 
 // An e2e app command that lets Rsbuild read `.env` and `.env.local` makes the
@@ -28,39 +26,10 @@ describe("e2e app command", () => {
       },
     },
     {
-      directory: "../packages/console-ownsand",
-      config: ownsandConfig,
+      directory: "console",
+      config: consoleConfig,
       configArgs: ["--config", "e2e/rsbuild.config.ts"],
-      env: {
-        PUBLIC_OWNSAND_MOCK_API: " true ",
-        PUBLIC_API_ORIGIN: "\u00a0https://api.example.test/\u00a0",
-      },
-    },
-    {
-      directory: "../packages/console-sandrun",
-      config: sandRunConfig,
-      configArgs: [
-        "--mode",
-        "development",
-        "--config",
-        "e2e/rsbuild.config.ts",
-      ],
-      env: { NODE_ENV: "production", PUBLIC_SANDRUN_MOCK_API: " true " },
-    },
-    {
-      directory: "../packages/console-sandcrew",
-      config: sandCrewConfig,
-      configArgs: [
-        "--mode",
-        "development",
-        "--config",
-        "e2e/rsbuild.config.ts",
-      ],
-      env: {
-        NODE_ENV: "production",
-        PUBLIC_SANDCREW_MOCK_API: " true ",
-        PUBLIC_API_ORIGIN: "\u00a0https://api.example.test\u00a0",
-      },
+      env: undefined,
     },
   ]) {
     test(`starts ${directory} through Node on the selected loopback port`, () => {
@@ -88,13 +57,13 @@ describe("e2e app command", () => {
         "--port",
         "{port}",
       ]);
-      expect(command.env).toEqual(env);
+      expect("env" in command ? command.env : undefined).toEqual(env);
       expect(command.log).toBe(".e2e/logs/app.log");
     });
   }
 
   test("passes --no-env in every app e2e config that has a .env.example", () => {
-    const guarded = [appsDirectory, new URL("../packages/", appsDirectory)]
+    const guarded = [appsDirectory]
       .flatMap((root) =>
         readdirSync(root, { withFileTypes: true })
           .filter((entry) => entry.isDirectory())
@@ -103,7 +72,7 @@ describe("e2e app command", () => {
       .filter(
         (dir) =>
           (existsSync(new URL(".env.example", dir)) ||
-            dir.pathname.includes("/packages/console-")) &&
+            dir.pathname.endsWith("/apps/console/")) &&
           existsSync(new URL("e2e.config.ts", dir)),
       );
     expect(guarded.length).toBeGreaterThanOrEqual(2);

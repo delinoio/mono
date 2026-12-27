@@ -19,6 +19,7 @@
     "preview": "rsbuild preview",
     "lint": "tsc --noEmit -p tsconfig.json",
     "test": "delino-i18n check && rstest run",
+    "test:e2e:mock": "e2e run",
     "typecheck": "tsc --noEmit",
     "i18n:check": "delino-i18n check",
     "i18n:translate": "delino-i18n translate"
@@ -48,6 +49,8 @@
   },
   "devDependencies": {
     "@agentclientprotocol/codex-acp": "2.14.1",
+    "@delino/ownsand-protos": "workspace:*",
+    "@delino/sandrun-protos": "workspace:*",
     "@e2e-dev/acp": "0.1.5",
     "@e2e-dev/mobile": "0.13.1",
     "@e2e-dev/web": "0.17.2",
@@ -64,6 +67,7 @@
     "happy-dom": "21.0.4",
     "playwright-core": "1.65.1",
     "portless": "0.18.1",
+    "sandrun-sdk": "workspace:*",
     "typescript": "6.0.3"
   }
 }

@@ -272,6 +272,19 @@ function classifyPasskeyKind(agent?: string, name?: string): PasskeyKind {
   return PasskeyKind.Synced;
 }
 
+// Mobile user agents carry several browser tokens: almost every browser also
+// says "Safari", and Chromium forks also say "Chrome". Check the most specific
+// token first.
+function mobileBrowserName(ua: string): string {
+  if (/\b(?:edg|edga|edgios)\//.test(ua)) return "Edge";
+  if (/\b(?:opr|opt)\//.test(ua)) return "Opera";
+  if (ua.includes("samsungbrowser/")) return "Samsung Internet";
+  if (ua.includes("firefox/") || ua.includes("fxios/")) return "Firefox";
+  if (ua.includes("chrome") || ua.includes("crios/")) return "Chrome";
+  if (ua.includes("safari")) return "Safari";
+  return "Mobile browser";
+}
+
 function classifySessionDevice(
   userAgent?: string,
   deviceName?: string,
@@ -284,11 +297,7 @@ function classifySessionDevice(
     };
   }
   if (ua.includes("iphone") || ua.includes("ipad") || ua.includes("android")) {
-    const browser = ua.includes("safari")
-      ? "Safari"
-      : ua.includes("chrome")
-        ? "Chrome"
-        : "Mobile browser";
+    const browser = mobileBrowserName(ua);
     const os = ua.includes("iphone")
       ? "iPhone"
       : ua.includes("ipad")

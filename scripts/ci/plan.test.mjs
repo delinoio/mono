@@ -133,7 +133,7 @@ test("only pull requests with changed test files select the repeat job", (t) => 
   f.git("mv", "old.test.js", "new name.test.js");
   f.write("apps/a/src/page.test.tsx", "modified");
   f.write("apps/a/e2e/page.e2e.ts");
-  f.write("packages/console-sandrun/e2e/profiles.e2e.ts");
+  f.write("apps/console/e2e/sandrun/profiles.e2e.ts");
   f.write("src/one_test.go");
   f.write("src/unit.rs", "#[test] fn example() {}");
   f.write("packages/ownsand-sdk/src/e2e.test.ts");
@@ -141,10 +141,7 @@ test("only pull requests with changed test files select the repeat job", (t) => 
   assert.deepEqual(Object.fromEntries(changedTests(f.cwd, base, head)), {
     node: ["new name.test.js"],
     rstest: ["apps/a/src/page.test.tsx"],
-    e2e: [
-      "apps/a/e2e/page.e2e.ts",
-      "packages/console-sandrun/e2e/profiles.e2e.ts",
-    ],
+    e2e: ["apps/a/e2e/page.e2e.ts", "apps/console/e2e/sandrun/profiles.e2e.ts"],
     go: ["packages/ownsand-sdk/src/e2e.test.ts", "src/one_test.go"],
     rust: ["src/unit.rs"],
   });
