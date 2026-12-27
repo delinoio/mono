@@ -3,7 +3,7 @@
 ## Scope
 
 `packages/sandflow-sdk/workflow.d.ts` declares the authoring API.
-`servers/sandflow-api/internal/sje/` prepares one TypeScript module and validates the resulting operation journal.
+`servers/sandflow-api/worker/src/replay.rs` embeds the SDK runtime from `servers/sandflow-api/internal/sje/runtime.ts`, prepares one TypeScript module and validates the resulting operation journal.
 The [executor](servers-sandflow-executor.md) runs that module in SandRun.
 
 ## Runtime and Language
@@ -63,7 +63,7 @@ Return fixed errors and operation ordinals. Keep all source, input, results and 
 
 ## Build and Test
 
-Run `go test ./servers/sandflow-api/internal/sje`. For trusted fixture tests, set `SANDFLOW_TEST_SJE` to the absolute path to the pinned CLI.
+Run `cargo test --locked -p sandflow-worker` and `go test ./servers/sandflow-api/internal/sje`. For trusted fixture tests, set `SANDFLOW_TEST_SJE` to the absolute path to the pinned CLI.
 The production service has no local execution path.
 Test repeated names, parallel groups, rejection, malformed data and replay after a process restart.
 

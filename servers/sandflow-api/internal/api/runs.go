@@ -260,3 +260,22 @@ func (s *Service) Intervene(ctx context.Context, r *connect.Request[v1.Intervene
 	}
 	return connect.NewResponse(&v1.InterveneResponse{Run: e.history()}), nil
 }
+
+// The caller has locked this run and checked its lease or established that
+// the previous lease expired.
+func save(ctx context.Context, tx pgx.Tx, e execution) error {
+	state, brief, err := encode(e)
+	if err != nil {
+		return err
+	}
+	var due *time.Time
+	switch e.Run.Status {
+	case engine.StatusRunning:
+		now := time.Now()
+		due = &now
+	case engine.StatusWaiting:
+		due = e.Run.WakeAt
+	}
+	_, err = tx.Exec(ctx, `UPDATE runs SET state=$2,summary=$3,due_at=$4,lease_id=NULL,lease_until=NULL WHERE run_id=$1`, e.Run.ID, state, brief, due)
+	return err
+}

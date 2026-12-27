@@ -128,8 +128,8 @@ func create(t *testing.T, c rpc.WorkflowServiceClient) *v1.Workflow {
 
 func TestDurableDispatchAndOwnerIsolation(t *testing.T) {
 	ctx := t.Context()
-	s := &Service{DB: database(t)}
-	c := client(t, s)
+	s := &legacyWorker{Service: &Service{DB: database(t)}}
+	c := client(t, s.Service)
 	w := create(t, c)
 	originalProfile := w.RunnerProfileId
 	originalOrg := w.OrganizationId
@@ -196,7 +196,7 @@ func TestDurableDispatchAndOwnerIsolation(t *testing.T) {
 	if _, err := c.SaveMemory(ctx, request(edit)); err != nil {
 		t.Fatal(err)
 	}
-	replacement := &Service{DB: s.DB, Executor: s.Executor}
+	replacement := &legacyWorker{Service: s.Service, Executor: s.Executor}
 	if err := replacement.advance(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -237,10 +237,10 @@ func TestDurableDispatchAndOwnerIsolation(t *testing.T) {
 
 func TestScheduleAndIntervention(t *testing.T) {
 	ctx := t.Context()
-	s := &Service{DB: database(t), Executor: func(string, *v1.Workflow) engine.Executor {
+	s := &legacyWorker{Service: &Service{DB: database(t)}, Executor: func(string, *v1.Workflow) engine.Executor {
 		return manager(`{"steps":[{"kind":"approval","name":"Deploy","payload":{"prompt":"Proceed?"}}]}`)
 	}}
-	c := client(t, s)
+	c := client(t, s.Service)
 	w := create(t, c)
 	if _, err := s.DB.Pool.Exec(ctx, "UPDATE workflows SET next_trigger=now()-interval '5 hours'"); err != nil {
 		t.Fatal(err)
@@ -276,10 +276,10 @@ func TestScheduleAndIntervention(t *testing.T) {
 
 func TestPaginationAndMemoryPublication(t *testing.T) {
 	ctx := t.Context()
-	s := &Service{DB: database(t), Executor: func(string, *v1.Workflow) engine.Executor {
+	s := &legacyWorker{Service: &Service{DB: database(t)}, Executor: func(string, *v1.Workflow) engine.Executor {
 		return manager(`{"done":true,"output":null,"memory":"Published after success."}`)
 	}}
-	c := client(t, s)
+	c := client(t, s.Service)
 	first := create(t, c)
 	var oldest string
 	for i := 0; i <= pageSize; i++ {

@@ -15,7 +15,7 @@
     ]
   },
   "scripts": {
-    "build": "go build -buildvcs=false -o dist/sandflow-api ./cmd/sandflow-api",
+    "build": "go build -buildvcs=false -o dist/sandflow-api ./cmd/sandflow-api && node scripts/worker.mjs",
     "dev": "node ../../scripts/dev/with-infisical.mjs --path=/servers/sandflow-api -- node scripts/dev.mjs",
     "lint": "go vet ./...",
     "test": "go test -count=1 ./... && pnpm run test:launcher",

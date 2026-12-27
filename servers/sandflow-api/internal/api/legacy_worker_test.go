@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"sync"
+
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,9 +18,15 @@ import (
 	"github.com/delinoio/mono/servers/sandflow-api/internal/engine"
 )
 
+// Model an old replica during a rolling upgrade. Only tests run Go turns.
+type legacyWorker struct {
+	*Service
+	Executor func(owner string, definition *v1.Workflow) engine.Executor
+}
+
 // Workers across replicas may run at the same time. A scheduler locks a
 // workflow only while it advances its timer and inserts the new run.
-func (s *Service) trigger(ctx context.Context) error {
+func (s *legacyWorker) trigger(ctx context.Context) error {
 	return s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		var raw []byte
 		var now time.Time
@@ -46,7 +52,7 @@ type claim struct {
 	state        execution
 }
 
-func (s *Service) claim(ctx context.Context) (claim, error) {
+func (s *legacyWorker) claim(ctx context.Context) (claim, error) {
 	var c claim
 	lease, err := uuidv7.NewString()
 	if err != nil {
@@ -68,28 +74,9 @@ func (s *Service) claim(ctx context.Context) (claim, error) {
 	return c, err
 }
 
-// The caller has locked this run and checked its lease or established that
-// the previous lease expired.
-func save(ctx context.Context, tx pgx.Tx, e execution) error {
-	state, brief, err := encode(e)
-	if err != nil {
-		return err
-	}
-	var due *time.Time
-	switch e.Run.Status {
-	case engine.StatusRunning:
-		now := time.Now()
-		due = &now
-	case engine.StatusWaiting:
-		due = e.Run.WakeAt
-	}
-	_, err = tx.Exec(ctx, `UPDATE runs SET state=$2,summary=$3,due_at=$4,lease_id=NULL,lease_until=NULL WHERE run_id=$1`, e.Run.ID, state, brief, due)
-	return err
-}
-
 var errLeaseLost = errors.New("execution lease lost")
 
-func (s *Service) commitTurn(ctx context.Context, c claim) error {
+func (s *legacyWorker) commitTurn(ctx context.Context, c claim) error {
 	e := c.state
 	return s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		var valid bool
@@ -118,7 +105,7 @@ func (s *Service) commitTurn(ctx context.Context, c claim) error {
 	})
 }
 
-func (s *Service) advance(ctx context.Context) error {
+func (s *legacyWorker) advance(ctx context.Context) error {
 	c, err := s.claim(ctx)
 	if err != nil {
 		return err
@@ -135,35 +122,4 @@ func (s *Service) advance(ctx context.Context) error {
 	}
 	slog.InfoContext(ctx, "sandflow_run_advanced", "run_id", e.Run.ID, "status", e.Run.Status)
 	return nil
-}
-
-// Work runs the scheduler independently of execution so that slow remote
-// calls cannot delay timers. Database leases, not process memory, own work.
-func (s *Service) Work(ctx context.Context) {
-	var workers sync.WaitGroup
-	loop := func(name string, step func(context.Context) error) {
-		workers.Go(func() {
-			for ctx.Err() == nil {
-				op, cancel := context.WithTimeout(ctx, 50*time.Second)
-				err := step(op)
-				cancel()
-				if err == nil {
-					continue
-				}
-				if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
-					slog.WarnContext(ctx, "sandflow_worker_failed", "worker", name)
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(time.Second):
-				}
-			}
-		})
-	}
-	loop("schedule", s.trigger)
-	for range 4 {
-		loop("run", s.advance)
-	}
-	workers.Wait()
 }

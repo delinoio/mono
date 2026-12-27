@@ -31,13 +31,23 @@
     },
     "build": {
       "cache": false,
-      "passThroughEnv": ["CGO_ENABLED", "GOOS", "GOARCH", "TMPDIR"]
+      "passThroughEnv": [
+        "CGO_ENABLED",
+        "GOOS",
+        "GOARCH",
+        "TMPDIR",
+        "CARGO_TARGET_DIR"
+      ]
     },
     "lint": { "cache": false },
     "test:launcher": { "cache": false, "passThroughEnv": ["TMPDIR"] },
     "test": {
       "cache": false,
-      "passThroughEnv": ["SANDFLOW_TEST_DATABASE_URL", "TMPDIR"]
+      "passThroughEnv": [
+        "SANDFLOW_TEST_DATABASE_URL",
+        "SANDFLOW_TEST_WORKER",
+        "TMPDIR"
+      ]
     }
   }
 }

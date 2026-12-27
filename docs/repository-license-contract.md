@@ -34,6 +34,8 @@ Imported agent skills retain their upstream licenses, attribution and notices. A
 
 Future distributions must include the complete applicable license terms and notices. A server image that the deployment workflow builds is a distribution and carries `servers/LICENSE`, `GO-LICENSE` (the Go toolchain license for the statically linked standard library and runtime) and `THIRD-PARTY-LICENSES.txt` (the license files of every third-party Go module that the production command package links) in `/usr/share/licenses/<service>/` ([deployment workflow](repository-workflow-contract.md#deployment-workflow)).
 
+The SandFlow server image also includes the Rust worker’s linked crate licenses and the Rust standard library notice under `/usr/share/licenses/sandflow-api/rust/`.
+
 The server images are public packages of GitHub Container Registry, and the artifacts of the workflows in this public repository are available to every signed-in GitHub user. Thus an image or a workflow artifact must not contain a program whose license does not permit redistribution, for example a proprietary agent program of a vendor.
 
 The `delino` release carries the root `LICENSE-APACHE` and `NOTICE`. The BYOA command release carries `cmds/byoa/LICENSE` and `cmds/byoa/NOTICE`. The OwnSand device agent release carries `cmds/ownsand-agent/LICENSE` under the asset name `LICENSE`. Each of these agent and CLI releases also carries `GO-LICENSE` (the Go toolchain license for the statically linked standard library and runtime), `THIRD-PARTY-LICENSES.txt` (the license files of every linked third-party Go module) and `SHA256SUMS` (the SHA-256 checksums of all other release assets) next to the executables. See [Binary releases](repository-workflow-contract.md#binary-releases).

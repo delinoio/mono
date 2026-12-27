@@ -18,6 +18,7 @@ const entryPoints = [
   "servers/accounts-api/scripts/dev.mjs",
   "servers/lino-api/scripts/dev.mjs",
   "servers/sandflow-api/scripts/dev.mjs",
+  "servers/sandflow-api/scripts/worker.mjs",
   "servers/ownsand-api/scripts/dev.mjs",
   "servers/sandrun-api/scripts/dev.mjs",
 ];

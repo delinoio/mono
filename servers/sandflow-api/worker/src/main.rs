@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+mod agent;
+mod rpc;
+mod sandbox;
+mod store;
+
+#[allow(dead_code, clippy::all)]
+mod crew {
+    include!(concat!(env!("OUT_DIR"), "/delino.sandcrew.v1.rs"));
+}
+#[allow(dead_code, clippy::all)]
+mod sand {
+    include!(concat!(env!("OUT_DIR"), "/delino.sandrun.v1.rs"));
+}
+#[allow(dead_code, clippy::all)]
+mod flow {
+    include!(concat!(env!("OUT_DIR"), "/delino.sandflow.v1.rs"));
+}
+
+use std::{sync::Arc, time::Duration};
+
+use chrono::Utc;
+use futures_util::future::join_all;
+use sandflow_worker::{Kind, Response};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use tokio::{
+    task::JoinSet,
+    time::{sleep, timeout},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+fn setting(key: &str, fallback: &str) -> String {
+    std::env::var(key)
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| fallback.into())
+}
+
+async fn advance(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
+    let Some(mut claim) = store::claim(pool).await? else {
+        return Ok(false);
+    };
+    let due = claim.execution.run.prepare(Utc::now())?;
+    let owner = &claim.owner;
+    let e = &claim.execution;
+    let responses = join_all(due.into_iter().map(|i| async move {
+        let step = &e.run.steps[i];
+        let call = async {
+            if owner.trim().is_empty()
+                || owner.trim() != owner
+                || owner.contains([',', '\r', '\n'])
+                || [&e.organization_id, &e.runner_profile_id, &step.latest().id]
+                    .iter()
+                    .any(|id| !uuid::Uuid::parse_str(id).is_ok_and(|v| v.get_version_num() == 7))
+            {
+                return Err("Invalid workflow identity or runner profile.");
+            }
+            match step.kind {
+                Kind::Manager | Kind::Agent => agent::execute(&clients.crew, owner, e, step).await,
+                Kind::Script | Kind::Command => {
+                    sandbox::execute(&clients.run, owner, e, step).await
+                }
+                _ => Err("Unknown operation."),
+            }
+        };
+        let response = timeout(Duration::from_secs(40), call)
+            .await
+            .unwrap_or(Err("Execution service timeout."))
+            .unwrap_or_else(Response::failed);
+        (i, response, Utc::now())
+    }))
+    .await;
+    for (index, response, ended) in responses {
+        claim.execution.run.consume(index, response, ended);
+    }
+    claim.execution.run.schedule(Utc::now());
+    claim.commit(pool).await?;
+    Ok(true)
+}
+
+async fn worker(pool: PgPool, clients: Option<Arc<rpc::Clients>>) {
+    loop {
+        let turn = async {
+            match &clients {
+                Some(c) => advance(&pool, c).await,
+                None => store::trigger(&pool).await,
+            }
+        };
+        match timeout(Duration::from_secs(50), turn).await {
+            Ok(Ok(true)) => continue,
+            Ok(Ok(false)) => {}
+            _ => tracing::warn!(scheduler = clients.is_none(), "sandflow_worker_failed"),
+        }
+        sleep(Duration::from_secs(1)).await;
+    }
+}
+
+async fn run() -> Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let clients = Arc::new(rpc::Clients::new()?);
+    let pool = PgPoolOptions::new()
+        .max_connections(6)
+        .connect(&setting("DATABASE_URL", ""))
+        .await?;
+    let mut workers = JoinSet::new();
+    workers.spawn(worker(pool.clone(), None));
+    for _ in 0..4 {
+        workers.spawn(worker(pool.clone(), Some(clients.clone())));
+    }
+    tracing::info!("sandflow_worker_started");
+    tokio::select! {
+        _=workers.join_next()=>Err("worker stopped".into()),
+        _=tokio::signal::ctrl_c()=>Ok(()),
+    }
+}
+
+#[tokio::main]
+async fn main() -> std::process::ExitCode {
+    tracing_subscriber::fmt()
+        .json()
+        .with_env_filter("sandflow_worker=info")
+        .with_target(false)
+        .init();
+    if run().await.is_err() {
+        tracing::error!("sandflow_worker_stopped");
+        return std::process::ExitCode::FAILURE;
+    }
+    std::process::ExitCode::SUCCESS
+}
