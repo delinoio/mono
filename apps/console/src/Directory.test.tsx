@@ -435,7 +435,7 @@ test("renders billing settings handoff linking to Delino Accounts", async () => 
   expect(link.getAttribute("href")).toBe("https://accounts.delino.io/billing");
 });
 
-test("renders standalone sign-in configuration notice without Console brand text", () => {
+test("shows the Console logo in the home link and sign-in configuration notice", () => {
   render(
     <I18nProvider initial={{ lang: "en", messages }}>
       <App
@@ -447,6 +447,10 @@ test("renders standalone sign-in configuration notice without Console brand text
     </I18nProvider>,
   );
   expect(screen.getByText(messages.config)).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Delino" })).toBeTruthy();
+  const home = screen.getByRole("link", { name: "Delino Console" });
+  expect(home.querySelector('svg[data-product="console"]')).toBeTruthy();
+  expect(
+    screen.getByRole("main").querySelector('svg[data-product="console"]'),
+  ).toBeTruthy();
   expect(screen.queryByText("Console")).toBeNull();
 });

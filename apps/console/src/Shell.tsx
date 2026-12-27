@@ -10,6 +10,7 @@ import {
   AppSidebarGroup,
   AppTopBar,
   DelinoLogoMark,
+  DelinoProduct,
 } from "delino-ui/app-shell";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Banner, BannerVariant } from "delino-ui/banner";
@@ -500,8 +501,12 @@ export function ConsoleTopBar({
       minimal={minimal}
       left={
         <div className="console-breadcrumb-bar">
-          <a href={homeHref} className="console-logo-link" aria-label="Delino">
-            <DelinoLogoMark size={24} />
+          <a
+            href={homeHref}
+            className="console-logo-link"
+            aria-label="Delino Console"
+          >
+            <DelinoLogoMark product={DelinoProduct.Console} size={24} />
           </a>
 
           {!minimal && organizations && organizations.length > 0 ? (

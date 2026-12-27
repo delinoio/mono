@@ -18,7 +18,7 @@ import {
   TokenRefreshError,
   useSignInOnEntry,
 } from "delino-auth";
-import { AppShell, DelinoLogoMark } from "delino-ui/app-shell";
+import { AppShell, DelinoLogoMark, DelinoProduct } from "delino-ui/app-shell";
 import { Banner, BannerVariant } from "delino-ui/banner";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Card } from "delino-ui/card";
@@ -81,6 +81,14 @@ function StandaloneNotice({
   );
 }
 
+function AuthLogo({ size = 44 }: { size?: number }) {
+  return (
+    <div className="console-auth-logo">
+      <DelinoLogoMark product={DelinoProduct.Console} size={size} />
+    </div>
+  );
+}
+
 function LoadingCard() {
   const { t } = useI18n();
   return (
@@ -90,9 +98,7 @@ function LoadingCard() {
       aria-busy="true"
       aria-label={t("loading")}
     >
-      <div className="console-auth-logo">
-        <DelinoLogoMark size={40} />
-      </div>
+      <AuthLogo size={40} />
       <div className="console-loading-stack">
         <Skeleton height="24px" width="60%" />
         <Skeleton height="16px" width="90%" />
@@ -113,9 +119,7 @@ function SignInCard({
   const { t } = useI18n();
   return (
     <Card className="console-auth-card" aria-labelledby="console-signin-title">
-      <div className="console-auth-logo">
-        <DelinoLogoMark size={44} />
-      </div>
+      <AuthLogo />
       <h1 id="console-signin-title" className="console-auth-title">
         {t("signInTitle")}
       </h1>
@@ -163,9 +167,7 @@ export function App({
     return (
       <StandaloneNotice>
         <Card className="console-auth-card">
-          <div className="console-auth-logo">
-            <DelinoLogoMark size={44} />
-          </div>
+          <AuthLogo />
           <h1 className="console-auth-title">{t("signInTitle")}</h1>
           <Banner variant={BannerVariant.Danger} role="alert">
             {t("config")}
@@ -177,9 +179,7 @@ export function App({
     return (
       <StandaloneNotice>
         <Card className="console-auth-card">
-          <div className="console-auth-logo">
-            <DelinoLogoMark size={44} />
-          </div>
+          <AuthLogo />
           <h1 className="console-auth-title">{t("signInTitle")}</h1>
           <Banner variant={BannerVariant.Danger} role="alert">
             {t("storage")}
