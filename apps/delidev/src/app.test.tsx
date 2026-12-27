@@ -62,6 +62,30 @@ function signedIn(
       if (name === "ListWorkflows" && !handlers[name]) {
         return { status: 200, body: JSON.stringify({ workflows: [] }) };
       }
+      if (name === "ListRunners" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ runners: [] }) };
+      }
+      if (name === "ListRunnerProfiles" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ profiles: [] }) };
+      }
+      if (name === "ListGitHubInstallations" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ installations: [] }) };
+      }
+      if (name === "GetOwnSandLink" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({}) };
+      }
+      if (name === "ListSnapshots" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ snapshots: [] }) };
+      }
+      if (name === "ListTemplates" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ templates: [] }) };
+      }
+      if (name === "ListEnrollmentTokens" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ tokens: [] }) };
+      }
+      if (name === "GetAgentVersionPolicy" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({}) };
+      }
       const reply = handlers[name]?.(body as Record<string, unknown>);
       if (!reply) throw { code: "internal" };
       return { status: 200, body: JSON.stringify(reply) };
@@ -213,8 +237,6 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
     ResumeSandbox: () => ({}),
   });
   renderApp(backend, "#/environments/org");
-  expect(await screen.findByText("Builder")).toBeTruthy();
-  expect(screen.getByText("macOS")).toBeTruthy();
   expect(await screen.findByText("Unknown · Builder")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
   await waitFor(() =>
@@ -223,6 +245,825 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
       path: "/delino.ownsand.v1.SandboxService/ResumeSandbox",
       body: { organizationId: "org", sandboxId: "box" },
     }),
+  );
+  fireEvent.click(screen.getByRole("tab", { name: /Devices/ }));
+  expect(await screen.findByText("Builder")).toBeTruthy();
+  expect(screen.getByText(/macOS/)).toBeTruthy();
+});
+
+test("displays and copies the supported delino ownsand sandbox exec command", async () => {
+  const copied: string[] = [];
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: (text: string) => {
+        copied.push(text);
+        return Promise.resolve();
+      },
+    },
+  });
+  try {
+    const backend = signedIn({
+      ListSessions: () => ({ sessions: [] }),
+      ListDevices: () => ({ devices: [] }),
+      ListSandboxes: () => ({
+        sandboxes: [
+          {
+            sandboxId: "box-exec",
+            state: "SANDBOX_STATE_RUNNING",
+            deviceId: "d",
+          },
+        ],
+      }),
+    });
+    renderApp(backend, "#/environments/org");
+    expect(
+      await screen.findByText(/\$ delino ownsand sandbox exec box-exec -- sh/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Copy shell command" }));
+    expect(copied).toEqual(["delino ownsand sandbox exec box-exec -- sh"]);
+  } finally {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: originalClipboard,
+    });
+  }
+});
+
+test("reuses the sandbox idempotency key on failure and consumes it after success", async () => {
+  const keys: string[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListDevices: () => ({ devices: [] }),
+    ListSandboxes: () => ({ sandboxes: [] }),
+    CreateSandbox: (body) => {
+      keys.push(String(body.idempotencyKey));
+      if (keys.length === 1) throw { code: "timed-out" };
+      return { sandbox: { sandboxId: `box-${keys.length}` } };
+    },
+  });
+  renderApp(backend, "#/environments/org");
+  const openBtn = (
+    await screen.findAllByRole("button", { name: /Create Sandbox/ })
+  )[0]!;
+  fireEvent.click(openBtn);
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(keys).toHaveLength(1));
+
+  // Retry after uncertain failure reuses the same key.
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(keys).toHaveLength(2));
+  expect(keys[1]).toBe(keys[0]);
+
+  // Reopening after confirmed success issues a fresh key.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(openBtn);
+  const reopened = await screen.findByRole("dialog");
+  fireEvent.click(within(reopened).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(keys).toHaveLength(3));
+  expect(keys[2]).not.toBe(keys[1]);
+});
+
+test("uses NONE networking when creating a Windows sandbox", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListDevices: () => ({ devices: [] }),
+    ListSandboxes: () => ({ sandboxes: [] }),
+    CreateSandbox: () => ({ sandbox: { sandboxId: "win-1" } }),
+  });
+  renderApp(backend, "#/environments/org");
+  const openBtn = (
+    await screen.findAllByRole("button", { name: /Create Sandbox/ })
+  )[0]!;
+  fireEvent.click(openBtn);
+  const dialog = await screen.findByRole("dialog");
+  const guestSelect = within(dialog).getByRole("combobox", {
+    name: "Guest OS",
+  });
+  fireEvent.click(guestSelect);
+  fireEvent.click(await screen.findByRole("option", { name: "Windows" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual(
+      expect.objectContaining({
+        session: "one",
+        path: "/delino.ownsand.v1.SandboxService/CreateSandbox",
+        body: expect.objectContaining({
+          source: { baseImage: "BASE_IMAGE_WINDOWS" },
+          network: { mode: "NETWORK_MODE_NONE" },
+        }),
+      }),
+    ),
+  );
+});
+
+test("preserves exact MiB device memory limits when editing other fields", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListDevices: () => ({
+      devices: [
+        {
+          deviceId: "dev-mem",
+          name: "Edge box",
+          hostOs: "HOST_OS_LINUX",
+          state: "DEVICE_STATE_ONLINE",
+          limits: {
+            vcpuCount: 4,
+            memoryMib: "512",
+            diskGib: "100",
+          },
+        },
+      ],
+    }),
+    ListSandboxes: () => ({ sandboxes: [] }),
+    ReplaceDeviceLimits: () => ({
+      device: {
+        deviceId: "dev-mem",
+        name: "Edge box",
+        hostOs: "HOST_OS_LINUX",
+        state: "DEVICE_STATE_ONLINE",
+        limits: {
+          vcpuCount: 8,
+          memoryMib: "512",
+          diskGib: "100",
+        },
+      },
+    }),
+  });
+  renderApp(backend, "#/environments/org/devices");
+  fireEvent.click(await screen.findByRole("button", { name: "Device limits" }));
+  const dialog = await screen.findByRole("dialog");
+  const ramInput = within(dialog).getByLabelText(
+    "RAM (MiB)",
+  ) as HTMLInputElement;
+  expect(ramInput.value).toBe("512");
+  const vcpuInput = within(dialog).getByLabelText("vCPU");
+  fireEvent.input(vcpuInput, { target: { value: "8" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      path: "/delino.ownsand.v1.DeviceService/ReplaceDeviceLimits",
+      body: {
+        organizationId: "org",
+        deviceId: "dev-mem",
+        preserveVcpuOvercommit: true,
+        limits: {
+          vcpuCount: 8,
+          memoryMib: "512",
+          diskGib: "100",
+        },
+      },
+    }),
+  );
+});
+
+test("offers the Export action to retry a failed snapshot export", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListDevices: () => ({ devices: [] }),
+    ListSandboxes: () => ({ sandboxes: [] }),
+    ListSnapshots: () => ({
+      snapshots: [
+        {
+          snapshotId: "snap-failed",
+          guestOs: "GUEST_OS_LINUX",
+          state: "SNAPSHOT_STATE_READY",
+          exportState: "SNAPSHOT_EXPORT_STATE_EXPORT_FAILED",
+        },
+      ],
+    }),
+    ExportSnapshot: () => ({}),
+  });
+  renderApp(backend, "#/environments/org");
+  fireEvent.click(
+    await screen.findByRole("tab", { name: "Snapshots & Templates" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Export" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      path: "/delino.ownsand.v1.SnapshotService/ExportSnapshot",
+      body: { organizationId: "org", snapshotId: "snap-failed" },
+    }),
+  );
+});
+
+test("polls snapshots until creating and exporting operations finish", async () => {
+  let polls = 0;
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListDevices: () => ({ devices: [] }),
+    ListSandboxes: () => ({ sandboxes: [] }),
+    ListSnapshots: () => {
+      polls++;
+      return {
+        snapshots: [
+          {
+            snapshotId: "snap-async",
+            guestOs: "GUEST_OS_LINUX",
+            state:
+              polls === 1 ? "SNAPSHOT_STATE_CREATING" : "SNAPSHOT_STATE_READY",
+            exportState:
+              polls === 1
+                ? "SNAPSHOT_EXPORT_STATE_EXPORTING"
+                : "SNAPSHOT_EXPORT_STATE_EXPORT_FAILED",
+          },
+        ],
+      };
+    },
+  });
+  renderApp(backend, "#/environments/org/snapshots");
+  expect(await screen.findByText(/CREATING/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
+  expect(
+    await screen.findByRole("button", { name: "Export" }, { timeout: 5000 }),
+  ).toBeTruthy();
+  expect(screen.getByText(/READY/)).toBeTruthy();
+  expect(polls).toBeGreaterThanOrEqual(2);
+});
+
+test("displays an enrollment command that passes the token over stdin", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListDevices: () => ({ devices: [] }),
+    ListSandboxes: () => ({ sandboxes: [] }),
+    CreateEnrollmentToken: () => ({ enrollmentToken: "ose_test_secret_123" }),
+  });
+  renderApp(backend, "#/environments/org");
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Create Enrollment Token/ }),
+  );
+  const cmd = await screen.findByText(/ownsand-agent enroll/);
+  expect(cmd.textContent).toBe(
+    "printf '%s\\n' 'ose_test_secret_123' | ownsand-agent enroll",
+  );
+  expect(cmd.textContent).not.toContain("--token");
+});
+
+test("clears OwnSand secrets when switching organizations and ignores late responses", async () => {
+  let resolveLateKey:
+    ((value: { status: number; body: string }) => void) | undefined;
+  let keyCalls = 0;
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org-1",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_PERSONAL",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org-1",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_PERSONAL",
+              },
+              {
+                organizationId: "org-2",
+                name: "Platform",
+                slug: "platform",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListDevices") {
+        return { status: 200, body: JSON.stringify({ devices: [] }) };
+      }
+      if (name === "ListSandboxes") {
+        return { status: 200, body: JSON.stringify({ sandboxes: [] }) };
+      }
+      if (name === "ListSnapshots") {
+        return { status: 200, body: JSON.stringify({ snapshots: [] }) };
+      }
+      if (name === "ListEnrollmentTokens") {
+        return { status: 200, body: JSON.stringify({ tokens: [] }) };
+      }
+      if (name === "CreateEnrollmentToken") {
+        return {
+          status: 200,
+          body: JSON.stringify({ enrollmentToken: "ose_org1_token_secret" }),
+        };
+      }
+      if (name === "ListApiKeys") {
+        const orgId = (body as Record<string, unknown>).organizationId;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            apiKeys:
+              orgId === "org-2"
+                ? [
+                    {
+                      apiKeyId: "ok-2",
+                      name: "Platform OwnSand key",
+                      keyPrefix: "osk_plat",
+                      state: "API_KEY_STATE_ACTIVE",
+                    },
+                  ]
+                : [],
+          }),
+        };
+      }
+      if (name === "CreateApiKey") {
+        keyCalls++;
+        if (keyCalls === 1) {
+          return {
+            status: 200,
+            body: JSON.stringify({ apiKeySecret: "osk_org1_key_secret" }),
+          };
+        }
+        return new Promise((resolve) => {
+          resolveLateKey = resolve;
+        });
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/environments");
+  fireEvent.click(
+    (
+      await screen.findAllByRole("button", { name: /Create Enrollment Token/ })
+    )[0]!,
+  );
+  expect(await screen.findByText(/ose_org1_token_secret/)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: "API Keys" }));
+  const keyInput = await screen.findByLabelText("Key name");
+  fireEvent.input(keyInput, { target: { value: "Eng key" } });
+  fireEvent.click(screen.getByRole("button", { name: "+ Create" }));
+  expect(await screen.findByText("osk_org1_key_secret")).toBeTruthy();
+
+  // Start a second key creation in org-1, then switch to org-2 before it resolves.
+  fireEvent.input(keyInput, { target: { value: "Late key" } });
+  fireEvent.click(screen.getByRole("button", { name: "+ Create" }));
+  await waitFor(() => expect(resolveLateKey).toBeDefined());
+
+  const switcher = screen.getByRole("combobox", { name: "Organization" });
+  fireEvent.click(switcher);
+  fireEvent.click(await screen.findByRole("option", { name: "Platform" }));
+  expect(await screen.findByText("Platform OwnSand key")).toBeTruthy();
+  expect(screen.queryByText("osk_org1_key_secret")).toBeNull();
+
+  // Late response from org-1 must not appear in org-2.
+  resolveLateKey?.({
+    status: 200,
+    body: JSON.stringify({ apiKeySecret: "osk_org1_late_secret" }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryByText("osk_org1_late_secret")).toBeNull();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Enrollment Tokens" }));
+  expect(screen.queryByText(/ose_org1_token_secret/)).toBeNull();
+});
+
+test("creates a SandRun runner profile from the Compute workspace", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    CreateRunnerProfile: () => ({
+      profile: { runnerProfileId: "prof-1", name: "Linux CI" },
+    }),
+  });
+  renderApp(backend, "#/compute/org");
+  fireEvent.click(await screen.findByRole("button", { name: /New Profile/ }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.input(within(dialog).getByLabelText("Profile name"), {
+    target: { value: "Linux CI" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual(
+      expect.objectContaining({
+        session: "one",
+        path: "/delino.sandrun.v1.RunnerProfileService/CreateRunnerProfile",
+        body: expect.objectContaining({
+          organizationId: "org",
+          profile: expect.objectContaining({ name: "Linux CI" }),
+        }),
+      }),
+    ),
+  );
+});
+
+test("passes expectedOwnsandLinkId when removing a standalone OwnSand link", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    GetOwnSandLink: () => ({
+      link: {
+        ownsandLinkId: "link-42",
+        organizationId: "org",
+        ownsandOrganizationId: "ownsand-org-1",
+        state: "OWN_SAND_LINK_STATE_ACTIVE",
+        credentialSet: true,
+      },
+    }),
+    RemoveOwnSandLink: () => ({}),
+  });
+  renderApp(backend, "#/compute/org/integrations");
+  fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      path: "/delino.sandrun.v1.OwnSandLinkService/RemoveOwnSandLink",
+      body: {
+        organizationId: "org",
+        expectedOwnsandLinkId: "link-42",
+      },
+    }),
+  );
+});
+
+test("renders managed OwnSand links as read-only without manual save or remove controls", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    GetOwnSandLink: () => ({
+      link: {
+        ownsandLinkId: "link-managed",
+        organizationId: "org",
+        ownsandOrganizationId: "org",
+        state: "OWN_SAND_LINK_STATE_ACTIVE",
+        credentialSet: false,
+      },
+    }),
+  });
+  renderApp(backend, "#/compute/org/integrations");
+  expect(
+    await screen.findByText(
+      "Delino Accounts manages this OwnSand connection automatically.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByLabelText("OwnSand API key")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+});
+
+test("omits unsupported Windows from the runner profile guest OS selector", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+  });
+  renderApp(backend, "#/compute/org");
+  fireEvent.click(await screen.findByRole("button", { name: /New Profile/ }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("combobox", { name: "Guest OS" }));
+  expect(await screen.findByRole("option", { name: "Linux" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "macOS" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "Windows" })).toBeNull();
+});
+
+test("supplies a valid maxTtl when creating a GitHub job runner profile", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    CreateRunnerProfile: () => ({
+      profile: { runnerProfileId: "prof-gh", name: "linux-gh" },
+    }),
+  });
+  renderApp(backend, "#/compute/org");
+  fireEvent.click(await screen.findByRole("button", { name: /New Profile/ }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.input(within(dialog).getByLabelText("Profile name"), {
+    target: { value: "linux-gh" },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("combobox", { name: "Workload kind" }),
+  );
+  fireEvent.click(await screen.findByRole("option", { name: "GitHub job" }));
+  expect(within(dialog).getByLabelText("Max TTL (h)")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual(
+      expect.objectContaining({
+        session: "one",
+        path: "/delino.sandrun.v1.RunnerProfileService/CreateRunnerProfile",
+        body: expect.objectContaining({
+          organizationId: "org",
+          profile: expect.objectContaining({
+            name: "linux-gh",
+            workloadKind: "WORKLOAD_KIND_GITHUB_JOB",
+            maxTtl: "21600s",
+          }),
+        }),
+      }),
+    ),
+  );
+});
+
+test("polls dev sessions while an asynchronous transition is pending", async () => {
+  let polls = 0;
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    ListDevSessions: () => {
+      polls++;
+      return {
+        devSessions: [
+          {
+            devSessionId: "dev-1",
+            label: "Workspace",
+            runnerProfileId: "prof-1",
+            guestOs: "GUEST_OS_LINUX",
+            workspacePath: "/workspace",
+            state:
+              polls === 1 ? "REQUEST_STATE_PAUSING" : "REQUEST_STATE_PAUSED",
+          },
+        ],
+      };
+    },
+  });
+  renderApp(backend, "#/compute/org/dev-sessions");
+  expect(await screen.findByText("Pausing")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+  expect(
+    await screen.findByRole("button", { name: "Resume" }, { timeout: 5000 }),
+  ).toBeTruthy();
+  expect(polls).toBeGreaterThanOrEqual(2);
+});
+
+test("clears the displayed SandRun API-key secret when switching organizations", async () => {
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org-1",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_PERSONAL",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org-1",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_PERSONAL",
+              },
+              {
+                organizationId: "org-2",
+                name: "Platform",
+                slug: "platform",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListRequests") {
+        return { status: 200, body: JSON.stringify({ requests: [] }) };
+      }
+      if (name === "ListRunners") {
+        return { status: 200, body: JSON.stringify({ runners: [] }) };
+      }
+      if (name === "ListRunnerProfiles") {
+        return { status: 200, body: JSON.stringify({ profiles: [] }) };
+      }
+      if (name === "ListGitHubInstallations") {
+        return { status: 200, body: JSON.stringify({ installations: [] }) };
+      }
+      if (name === "GetOwnSandLink") {
+        return { status: 200, body: JSON.stringify({}) };
+      }
+      if (name === "ListApiKeys") {
+        const orgId = (body as Record<string, unknown>).organizationId;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            apiKeys:
+              orgId === "org-2"
+                ? [
+                    {
+                      apiKeyId: "k-2",
+                      name: "Platform key",
+                      displayPrefix: "srk_plat",
+                      state: "API_KEY_STATE_ACTIVE",
+                    },
+                  ]
+                : [],
+          }),
+        };
+      }
+      if (name === "CreateApiKey") {
+        return {
+          status: 200,
+          body: JSON.stringify({ secret: "srk_org1_secret_value" }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/compute/org-1/api-keys");
+  const keyNameInput = await screen.findByLabelText("Key name");
+  fireEvent.input(keyNameInput, { target: { value: "Eng key" } });
+  fireEvent.click(screen.getByRole("button", { name: /Create/ }));
+  expect(await screen.findByText("srk_org1_secret_value")).toBeTruthy();
+
+  const switcher = screen.getByRole("combobox", { name: "Organization" });
+  fireEvent.click(switcher);
+  fireEvent.click(await screen.findByRole("option", { name: "Platform" }));
+  expect(await screen.findByText("Platform key")).toBeTruthy();
+  expect(screen.queryByText("srk_org1_secret_value")).toBeNull();
+});
+
+test("runs a SandFlow workflow and approves a waiting step inline", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListWorkflows: () => ({
+      workflows: [
+        {
+          workflowId: "wf-1",
+          name: "Nightly Release",
+          definition: {
+            case: "source",
+            value: "export default async () => {}",
+          },
+        },
+      ],
+    }),
+    ListRuns: () => ({
+      runs: [
+        {
+          runId: "run-9",
+          workflowId: "wf-1",
+          status: "STATUS_WAITING",
+        },
+      ],
+    }),
+    GetRun: (body) => ({
+      run: {
+        runId: body.runId,
+        workflowId: "wf-1",
+        status: "STATUS_WAITING",
+        steps: [
+          {
+            stepId: "s-approve",
+            name: "Publish release",
+            kind: "KIND_APPROVAL",
+            status: "STATUS_WAITING",
+          },
+        ],
+      },
+    }),
+    StartRun: () => ({ run: { runId: "run-10" } }),
+    Intervene: () => ({ run: { runId: "run-9" } }),
+  });
+  renderApp(backend, "#/workflows/org");
+  expect(
+    (await screen.findAllByText("Nightly Release")).length,
+  ).toBeGreaterThan(0);
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      organizationId: "org",
+      path: "/delino.sandflow.v1.WorkflowService/GetRun",
+      body: { runId: "run-9" },
+    }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /Run now/ }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual(
+      expect.objectContaining({
+        session: "one",
+        organizationId: "org",
+        path: "/delino.sandflow.v1.WorkflowService/StartRun",
+        body: expect.objectContaining({ workflowId: "wf-1" }),
+      }),
+    ),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      organizationId: "org",
+      path: "/delino.sandflow.v1.WorkflowService/Intervene",
+      body: {
+        runId: "run-9",
+        stepId: "s-approve",
+        action: "ACTION_APPROVE",
+      },
+    }),
+  );
+});
+
+test("sends the current head revision when saving workflow memory", async () => {
+  let memoryEntries: { revision: number; markdown: string }[] = [];
+  const savedRequests: Record<string, unknown>[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListWorkflows: () => ({
+      workflows: [
+        {
+          workflowId: "wf-1",
+          name: "Nightly Release",
+          source: "export default async () => {}",
+        },
+      ],
+    }),
+    ListRuns: () => ({ runs: [] }),
+    ListMemory: () => ({ memories: memoryEntries }),
+    SaveMemory: (body) => {
+      savedRequests.push(body);
+      const nextRev = Number(body.revision ?? 0) + 1;
+      memoryEntries = [
+        { revision: nextRev, markdown: String(body.markdown) },
+        ...memoryEntries,
+      ];
+      return { memory: memoryEntries[0] };
+    },
+  });
+  renderApp(backend, "#/workflows/org");
+  fireEvent.click(await screen.findByRole("tab", { name: "Memory" }));
+  await screen.findByText("No memory entries recorded yet.");
+
+  const input = screen.getByLabelText("Append a memory entry");
+  fireEvent.input(input, { target: { value: "First note" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Rev 1");
+
+  fireEvent.input(input, { target: { value: "Second note" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Rev 2");
+
+  // Connect JSON omits default uint32 0, then sends revision 1 for the next head.
+  expect(savedRequests).toEqual([
+    { workflowId: "wf-1", markdown: "First note" },
+    { workflowId: "wf-1", markdown: "Second note", revision: 1 },
+  ]);
+});
+
+test("includes the displayed default runner profile when creating a workflow", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListWorkflows: () => ({ workflows: [] }),
+    ListRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "prof-default", name: "Default Runner" }],
+    }),
+    SaveWorkflow: (body) => ({
+      workflow: {
+        ...(body.workflow as Record<string, unknown>),
+        workflowId: "wf-new",
+        revision: 1,
+      },
+    }),
+  });
+  renderApp(backend, "#/workflows/org");
+  const nameInput = await screen.findByLabelText("Workflow name");
+  fireEvent.input(nameInput, { target: { value: "Deploy check" } });
+  const saveButton = screen.getByRole("button", { name: "Save" });
+  await waitFor(() =>
+    expect((saveButton as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(saveButton);
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual(
+      expect.objectContaining({
+        session: "one",
+        organizationId: "org",
+        path: "/delino.sandflow.v1.WorkflowService/SaveWorkflow",
+        body: {
+          workflow: expect.objectContaining({
+            name: "Deploy check",
+            runnerProfileId: "prof-default",
+          }),
+        },
+      }),
+    ),
   );
 });
 

@@ -12,13 +12,15 @@ import {
   useHash,
   useScreenFocus,
 } from "./router.tsx";
+import { ComputeWorkspace } from "./screens/compute.tsx";
 import { ConsentScreen } from "./screens/consent.tsx";
+import { EnvironmentsWorkspace } from "./screens/environments.tsx";
 import { Inbox } from "./screens/inbox.tsx";
 import { LocalAgentsWorkspace } from "./screens/local-agents.tsx";
 import { NewSession, Sessions } from "./screens/sessions.tsx";
 import { SettingsScreen } from "./screens/settings.tsx";
 import { SignInCard } from "./screens/sign-in.tsx";
-import { Environments, Runs } from "./screens/work.tsx";
+import { WorkflowsWorkspace } from "./screens/workflows.tsx";
 import { record, useTelemetry } from "./telemetry.ts";
 import { initTheme } from "./theme.ts";
 import { ErrorBoundary } from "./ui/error-boundary.tsx";
@@ -314,14 +316,28 @@ function Shell({ route }: { route: string[] }) {
     );
   }
 
+  if (section === NavSection.Workflows) {
+    return (
+      <ShellFrame active={NavSection.Workflows}>
+        <ErrorBoundary route={routeKey}>
+          <WorkflowsWorkspace
+            organizationId={orgId}
+            organizationName={orgName}
+            initialWorkflowId={parts[0]}
+          />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
+  }
+
   if (section === NavSection.Compute) {
     return (
       <ShellFrame active={NavSection.Compute}>
         <ErrorBoundary route={routeKey}>
-          <Runs
+          <ComputeWorkspace
             organizationId={orgId}
             organizationName={orgName}
-            product="SandRun"
+            initialTab={parts[0] === orgId ? parts[1] : parts[0]}
           />
         </ErrorBoundary>
       </ShellFrame>
@@ -332,17 +348,17 @@ function Shell({ route }: { route: string[] }) {
     return (
       <ShellFrame active={NavSection.Environments}>
         <ErrorBoundary route={routeKey}>
-          <Environments
+          <EnvironmentsWorkspace
             organizationId={orgId}
             organizationName={orgName}
-            product="OwnSand"
+            initialTab={parts[0] === orgId ? parts[1] : parts[0]}
           />
         </ErrorBoundary>
       </ShellFrame>
     );
   }
 
-  // Workflows, Gateway, Admin, and Billing workspaces land in Layers 3 & 4.
+  // Gateway, Admin, and Billing workspaces land in Layer 4.
   return (
     <ShellFrame active={meta.nav} narrow>
       <ErrorBoundary route={routeKey}>
