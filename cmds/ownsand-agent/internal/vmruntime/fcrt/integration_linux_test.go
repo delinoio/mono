@@ -108,7 +108,9 @@ func fieldOr(fields []string, i int) string {
 // collectExec joins the output of an exec stream and returns its ExecExited
 // event. A stream that has no exited event (it ended on a failure, on the end
 // of the sandbox, on a pause or without any terminal event) and a stream with
-// an error frame are errors: a nil *ExecExited would read as exit code 0.
+// an error frame are errors: a nil *ExecExited would read as exit code 0. A
+// second exited event and output after the exited event are errors too: they
+// would replace the exit status or supply output that a check expects.
 func collectExec(frames []*ownsandv1.DataFrame) (string, *ownsandv1.ExecExited, error) {
 	var out strings.Builder
 	var exited *ownsandv1.ExecExited
@@ -117,6 +119,14 @@ func collectExec(frames []*ownsandv1.DataFrame) (string, *ownsandv1.ExecExited, 
 			return out.String(), nil, fmt.Errorf("exec error frame: %v", f.GetError())
 		}
 		ev := f.GetExecEvent()
+		if exited != nil {
+			if ev.GetExited() != nil {
+				return out.String(), nil, fmt.Errorf("second exited event in the exec stream: %v after %v", ev.GetExited(), exited)
+			}
+			if ev.GetStdout() != nil || ev.GetStderr() != nil {
+				return out.String(), nil, fmt.Errorf("exec output after the exited event: %v", ev)
+			}
+		}
 		out.Write(ev.GetStdout().GetData())
 		out.Write(ev.GetStderr().GetData())
 		if failed := ev.GetFailed(); failed != nil {
