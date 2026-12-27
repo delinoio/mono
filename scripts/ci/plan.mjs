@@ -621,7 +621,9 @@ export function isDelidevBuildInput(path) {
     // The Go packages and the generated protocol of the `byoa` command.
     (/^(?:go\/byoa|internal|protos\/delino\/byoa\/v1)\/.+\.go$/.test(path) &&
       !path.endsWith("_test.go")) ||
-    (/^(?:apps\/delidev|cmds\/byoa|crates\/tauri-plugin-byoa)\//.test(path) &&
+    (/^(?:apps\/delidev|cmds\/byoa|crates\/(?:native-session|tauri-plugin-byoa))\//.test(
+      path,
+    ) &&
       !/\.md$|\.test\.mjs$|_test\.go$/.test(path))
   );
 }

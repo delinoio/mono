@@ -18,6 +18,7 @@ tauri-build = { version = "=3.0.0-alpha.5", features = [] }
 
 [dependencies]
 getrandom = "0.4"
+native-session = { path = "../../../crates/native-session" }
 # `rustls-no-provider` avoids a second cryptography library: the app installs
 # `ring`, which the lockfile already contains.
 reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider", "system-proxy"] }

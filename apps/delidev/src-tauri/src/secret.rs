@@ -17,6 +17,10 @@ impl Secret {
         Self(Zeroizing::new(value.into()))
     }
 
+    pub fn into_inner(self) -> Zeroizing<String> {
+        self.0
+    }
+
     /// Returns the value for a request to its service.
     pub fn expose(&self) -> &str {
         &self.0

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The native transport holds Logto credentials in memory. The bundled UI
+//! The native transport owns the Logto credentials. The bundled UI
 //! supplies a Connect procedure and its JSON message, never an API origin.
 
 use std::{
@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use native_session::{Sessions, TokenLifetime};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -356,25 +357,28 @@ struct Rejection {
     error: String,
 }
 
-struct Session {
-    id: Uuid,
-    refresh: Secret,
-    access: HashMap<Product, (Instant, Secret)>,
-}
+type AccessTokens = HashMap<Product, (TokenLifetime, Secret)>;
 
 pub struct Sand {
     config: Option<Config>,
     http: Result<HttpClient>,
-    session: Mutex<Option<Session>>,
+    session: Mutex<Sessions<AccessTokens>>,
     attempt: Mutex<Option<Uuid>>,
 }
 
 impl Sand {
     pub fn new(http: Result<HttpClient>) -> Self {
+        let config = Config::from_build();
+        let session = Sessions::new(
+            "io.delino.delidev.logto",
+            config
+                .as_ref()
+                .map(|c| (c.tenant.as_str(), c.app_id.as_str())),
+        );
         Self {
-            config: Config::from_build(),
+            config,
             http,
-            session: Mutex::default(),
+            session: Mutex::new(session),
             attempt: Mutex::default(),
         }
     }
@@ -482,11 +486,11 @@ impl Sand {
                     return Err(ErrorCode::SignInCanceled.into());
                 }
                 *current = None;
-                *self.session.lock().await = Some(Session {
-                    id,
-                    refresh: grant.refresh_token,
-                    access: HashMap::new(),
-                });
+                self.session
+                    .lock()
+                    .await
+                    .start(id, grant.refresh_token.into_inner())
+                    .map_err(|_| ErrorCode::StorageFailed)?;
                 return Ok(id);
             }
             match response.json::<Rejection>()?.error.as_str() {
@@ -503,13 +507,10 @@ impl Sand {
         // Serialize refreshes across all audiences because Logto rotates the
         // refresh token. Release the lock before sending the business request.
         let mut current = self.session.lock().await;
-        let session = current
-            .as_mut()
-            .filter(|s| s.id == id)
-            .ok_or(ErrorCode::CredentialExpired)?;
-        let now = Instant::now();
-        if let Some((expiry, token)) = session.access.get(&product)
-            && *expiry > now
+        let session = current.get(id).ok_or(ErrorCode::CredentialExpired)?;
+        let issued = TokenLifetime::start();
+        if let Some((expiry, token)) = session.data.get(&product)
+            && expiry.valid()
         {
             return Ok(token.clone());
         }
@@ -519,28 +520,37 @@ impl Sand {
                 &[
                     ("client_id", &self.config()?.app_id),
                     ("grant_type", "refresh_token"),
-                    ("refresh_token", session.refresh.expose()),
+                    ("refresh_token", session.refresh()),
                     ("resource", product.api()),
                 ],
             )
             .await?;
         if !response.success {
             if response.json::<Rejection>()?.error == "invalid_grant" {
-                *current = None;
+                current.expire(id);
                 return Err(ErrorCode::CredentialExpired.into());
             }
             return Err(ErrorCode::SignInFailed.into());
         }
         let token: Token = response.json()?;
-        if let Some(refresh) = token.refresh_token {
-            session.refresh = refresh;
+        if token
+            .refresh_token
+            .as_ref()
+            .is_some_and(|r| r.expose().is_empty())
+        {
+            return Err(ErrorCode::SignInFailed.into());
         }
+        current
+            .rotate(token.refresh_token.map(Secret::into_inner))
+            .map_err(|_| ErrorCode::StorageFailed)?;
         if token.access_token.expose().is_empty() || token.expires_in == 0 {
             return Err(ErrorCode::SignInFailed.into());
         }
-        let expiry = now + Duration::from_secs(token.expires_in.min(86400).saturating_sub(30));
-        session
-            .access
+        let expiry = issued.with_lifetime(token.expires_in);
+        current
+            .get(id)
+            .ok_or(ErrorCode::CredentialExpired)?
+            .data
             .insert(product, (expiry, token.access_token.clone()));
         Ok(token.access_token)
     }
@@ -557,7 +567,12 @@ pub struct Status {
 pub async fn sand_status(sand: State<'_, Sand>) -> Result<Status> {
     Ok(Status {
         configured: sand.config.is_some(),
-        session: sand.session.lock().await.as_ref().map(|s| s.id),
+        session: sand
+            .session
+            .lock()
+            .await
+            .status()
+            .map_err(|_| ErrorCode::StorageFailed)?,
     })
 }
 
@@ -590,9 +605,13 @@ pub async fn sand_sign_in(
 
 #[tauri::command]
 pub async fn sand_sign_out(sand: State<'_, Sand>) -> Result<()> {
-    *sand.attempt.lock().await = None;
-    *sand.session.lock().await = None;
-    Ok(())
+    let mut attempt = sand.attempt.lock().await;
+    *attempt = None;
+    sand.session
+        .lock()
+        .await
+        .clear()
+        .map_err(|_| ErrorCode::StorageFailed.into())
 }
 
 #[tauri::command]
@@ -643,10 +662,7 @@ pub async fn sand_rpc(
     let status = response.status.as_u16();
     tracing::info!(?product, procedure = path, status, "Sand RPC");
     if status == 401 {
-        let mut current = sand.session.lock().await;
-        if current.as_ref().is_some_and(|s| s.id == session) {
-            *current = None;
-        }
+        sand.session.lock().await.expire(session);
         return Err(ErrorCode::CredentialExpired.into());
     }
     if response.status.is_redirection() {
@@ -661,6 +677,8 @@ pub async fn sand_rpc(
 
 #[cfg(test)]
 mod tests {
+    mod session;
+
     use serde_json::json;
 
     use super::*;
@@ -805,7 +823,7 @@ mod tests {
             *sand.attempt.lock().await = Some(id);
             let device = sand.device().await.unwrap();
             assert_eq!(sand.poll(id, device).await.unwrap(), id);
-            assert_eq!(sand.session.lock().await.as_ref().unwrap().id, id);
+            assert_eq!(sand.session.lock().await.status().unwrap(), Some(id));
         });
         let requests = fixture.received();
         assert_eq!(requests.len(), 4);
@@ -860,7 +878,7 @@ mod tests {
                 sand.access(id, Product::OwnSand).await.unwrap_err().code,
                 ErrorCode::CredentialExpired
             );
-            assert!(sand.session.lock().await.is_none());
+            assert!(sand.session.lock().await.status().unwrap().is_none());
         });
         let requests = fixture.received();
         assert_eq!(requests.len(), 6);
