@@ -67,11 +67,11 @@ var reasons = map[string]string{
 	"pool_owner_denied":         "The virtual key belongs to a different person than the pool.",
 	"pool_without_accounts":     "The pool is empty. Connect an account.",
 	"model_not_offered":         "The provider does not list the model. Check list_models, or map the model name in Models of the pool.",
-	"cooldown":                  "The account waits after a refusal of the provider.",
+	"cooldown":                  "The account is in a cooldown after the provider refused a request.",
 	"throttled":                 "The provider limited the request rate. The gateway tries again by itself.",
 	"unauthorized":              "The provider refused the key. The account needs a new key.",
 	"exhausted":                 "The plan or the credit of the account is used up until the next reset.",
-	"key_unavailable":           "The key is blocked after a refusal of the provider.",
+	"key_unavailable":           "The key is blocked because the provider refused a request.",
 	"quota_exhausted":           "The rate limit of the provider is used up for now.",
 	"credential_unavailable":    "The gateway cannot read the key of the provider.",
 	"credential_grant_denied":   "The credential is restricted to other users or virtual keys.",
@@ -234,7 +234,7 @@ func (s *Server) diagnose(ctx context.Context, in diagnoseInput) (diagnosis, err
 		if p.Available == 0 {
 			f.Severity = severe
 		}
-		f.Text = fmt.Sprintf("%d of %d accounts of the pool can serve.", p.Available, p.Total)
+		f.Text = fmt.Sprintf("%d of %d accounts in the pool can serve requests.", p.Available, p.Total)
 		for _, a := range p.Accounts {
 			if !a.Available && len(f.Text) < 1000 {
 				f.Text += " " + a.Key + ": " + explain(a.Reason)
@@ -270,7 +270,7 @@ func (s *Server) diagnose(ctx context.Context, in diagnoseInput) (diagnosis, err
 	for _, v := range services {
 		for _, incident := range v.Incidents {
 			if incident.Recovered == nil {
-				d.add(finding{Severity: severe, Code: findIncident, Subject: v.Provider + "/" + v.Model, Text: "The provider model fails since " + incident.Started.Format(time.RFC3339) + ". Other routes of the alias serve if they are available."})
+				d.add(finding{Severity: severe, Code: findIncident, Subject: v.Provider + "/" + v.Model, Text: "The provider model has been failing since " + incident.Started.Format(time.RFC3339) + ". Requests use other routes of the alias if any are available."})
 			}
 		}
 	}
@@ -301,7 +301,7 @@ func (s *Server) diagnose(ctx context.Context, in diagnoseInput) (diagnosis, err
 	}
 	for _, b := range slices.Backward(budgets) {
 		if b.At.After(since) {
-			f := finding{Severity: warning, Code: findBudget, Subject: b.ScopeID, Text: fmt.Sprintf("The use reached %d%% of a %s budget at %s.", b.Percent, cmp.Or(b.Period, "lifetime"), b.At.Format(time.RFC3339))}
+			f := finding{Severity: warning, Code: findBudget, Subject: b.ScopeID, Text: fmt.Sprintf("Usage reached %d%% of a %s budget at %s.", b.Percent, cmp.Or(b.Period, "lifetime"), b.At.Format(time.RFC3339))}
 			if b.Percent >= 100 {
 				f.Severity = severe
 			}

@@ -74,7 +74,7 @@ const accountHelp = `Connect your own AI subscriptions to a gateway
   delino-gateway account reconnect NAME [options]
   delino-gateway account remove NAME [--yes]
 
-The key (the first available way is the default):
+The key (by default, the first of these that is available):
   DELINO_GATEWAY_PROVIDER_KEY, or one key on standard input (--stdin)
   --batch         Several accounts on standard input: NAME=KEY or one JSON object per line
   --open          Open the provider's key page and read the key in the terminal without echo
@@ -152,7 +152,7 @@ func parseAccount(args []string) (accountOptions, error) {
 			return o, errors.New("unknown option. Run delino-gateway account help")
 		}
 		if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "--") {
-			return o, errors.New("missing value of " + arg)
+			return o, errors.New("missing value for " + arg)
 		}
 		value := args[0]
 		args = args[1:]
@@ -225,7 +225,7 @@ func parseAccount(args []string) (accountOptions, error) {
 		// Refuse them before the OpenRouter sign-in creates a key. The lines of a
 		// batch supply the names.
 		if err := gateway.ValidateAccount(cmp.Or(o.name, "batch"), o.pool, o.tier, o.plan); err != nil {
-			return o, errors.New("an option of the account is not valid. " + inputProblem(err))
+			return o, errors.New("an account option is not valid. " + inputProblem(err))
 		}
 	case accountReconnect:
 		if o.target == "" || o.source == sourceBatch {
@@ -922,7 +922,7 @@ func writeOverview(b *strings.Builder, o connect.Overview) {
 	line("Key expires", at(o.KeyEnds))
 	line("Last used", at(o.LastUsed))
 	for _, w := range o.Windows {
-		used := "use unknown"
+		used := "usage unknown"
 		if w.PercentUsed != nil {
 			used = strconv.FormatFloat(*w.PercentUsed, 'f', -1, 64) + "% used"
 		}
