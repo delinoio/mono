@@ -20,8 +20,16 @@ import { StrictMode } from "react";
 import source from "../i18n/messages/en.json";
 import { App, notifyUrgent } from "./App.tsx";
 import { linkOnly, sharedLink } from "./Chat.tsx";
+import { Computer } from "./Computer.tsx";
 import { I18nProvider } from "./i18n.ts";
 import { linoTransport, uuidV7 } from "./ipc.ts";
+import type { useOnboarding } from "./onboarding/index.ts";
+import {
+  initialState,
+  type DeviceStatus,
+  type Limits,
+  type SetupState,
+} from "./onboarding/types.ts";
 import { httpsUrl } from "./shared.tsx";
 
 configure({ asyncUtilTimeout: 5000 });
@@ -615,4 +623,100 @@ test("settings stepper controls adjust numeric budgets within bounds", async () 
     screen.getByRole("button", { name: `- ${source["settings.concurrent"]}` }),
   );
   expect(concurrent.value).toBe("2");
+});
+
+const managedDevice: DeviceStatus = {
+  installed: true,
+  needsRepair: false,
+  version: "1.0",
+  organizationId: "workspace",
+  deviceId: "device-1",
+  connected: true,
+  newWorkPaused: false,
+  sandboxes: 0,
+  snapshots: 0,
+  images: 1,
+  linuxReady: true,
+  cpuCount: 8,
+  memoryMib: 16384,
+  freeDiskBytes: 128 * 2 ** 30,
+  supported: true,
+  sandboxIds: [],
+  confirmation: "",
+};
+
+function makeSetup(
+  patch: Partial<SetupState>,
+  overrides: Partial<Omit<ReturnType<typeof useOnboarding>, "state">> = {},
+): ReturnType<typeof useOnboarding> {
+  const noop = async () => {};
+  return {
+    state: {
+      ...initialState,
+      mode: "both",
+      organizationId: "workspace",
+      organizations: [{ id: "workspace", name: "Personal" }],
+      device: managedDevice,
+      ...patch,
+    },
+    start: noop,
+    chooseOrganization: noop,
+    linkBilling: noop,
+    acceptInvitation: noop,
+    retry: noop,
+    refresh: noop,
+    pause: noop,
+    resume: noop,
+    setLimits: noop,
+    inspectRemoval: noop,
+    confirmRemoval: noop,
+    cancelRemoval: () => {},
+    ...overrides,
+  };
+}
+
+test("computer resource limits allow arbitrary valid integers while nudging by 512 MiB and 4 GiB", () => {
+  let saved: Limits | undefined;
+  const setup = makeSetup(
+    {
+      step: "ready",
+      limits: { vcpuCount: 2, memoryMib: 5000, diskGib: 33 },
+    },
+    {
+      setLimits: async (limits) => {
+        saved = limits;
+      },
+    },
+  );
+  render(
+    <StrictMode>
+      <I18nProvider initial={{ lang: "en", messages: source }}>
+        <Computer setup={setup} chat={() => {}} />
+      </I18nProvider>
+    </StrictMode>,
+  );
+  const cpu = screen.getByLabelText<HTMLInputElement>(source["setup.cpu"]);
+  const ram = screen.getByLabelText<HTMLInputElement>(source["setup.ram"]);
+  const disk = screen.getByLabelText<HTMLInputElement>(source["setup.disk"]);
+  expect(ram.step).toBe("1");
+  expect(disk.step).toBe("1");
+  expect(ram.validity.stepMismatch).toBe(false);
+  expect(disk.validity.stepMismatch).toBe(false);
+  expect(cpu.form?.checkValidity()).toBe(true);
+
+  fireEvent.click(
+    screen.getByRole("button", { name: `+ ${source["setup.cpu"]}` }),
+  );
+  expect(cpu.value).toBe("3");
+  fireEvent.click(screen.getByRole("button", { name: source["common.save"] }));
+  expect(saved).toEqual({ vcpuCount: 3, memoryMib: 5000, diskGib: 33 });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: `+ ${source["setup.ram"]}` }),
+  );
+  expect(ram.value).toBe("5512");
+  fireEvent.click(
+    screen.getByRole("button", { name: `+ ${source["setup.disk"]}` }),
+  );
+  expect(disk.value).toBe("37");
 });

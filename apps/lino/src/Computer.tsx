@@ -117,7 +117,7 @@ function ResourceFields({
         label={t("setup.ram")}
         name="memoryMib"
         min={minimum.memoryMib}
-        step={512}
+        nudgeStep={512}
         defaultValue={limits.memoryMib}
         disabled={disabled}
       />
@@ -125,7 +125,7 @@ function ResourceFields({
         label={t("setup.disk")}
         name="diskGib"
         min={minimum.diskGib}
-        step={4}
+        nudgeStep={4}
         defaultValue={limits.diskGib}
         disabled={disabled}
       />

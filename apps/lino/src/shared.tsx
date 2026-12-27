@@ -276,6 +276,7 @@ export function StepperInput({
   min,
   max,
   step = 1,
+  nudgeStep = step,
   value,
   defaultValue,
   onChange,
@@ -287,6 +288,7 @@ export function StepperInput({
   min: number;
   max?: number;
   step?: number;
+  nudgeStep?: number;
   value?: string;
   defaultValue?: number;
   onChange?: (e: ChangeEvent<HTMLInputElement>) => void;
@@ -328,7 +330,7 @@ export function StepperInput({
           className="lino-stepper-btn"
           aria-label={`- ${label}`}
           disabled={disabled}
-          onClick={() => nudge(-step)}
+          onClick={() => nudge(-nudgeStep)}
         >
           <Icon name={IconName.Minus} size={14} />
         </button>
@@ -351,7 +353,7 @@ export function StepperInput({
           className="lino-stepper-btn"
           aria-label={`+ ${label}`}
           disabled={disabled}
-          onClick={() => nudge(step)}
+          onClick={() => nudge(nudgeStep)}
         >
           <Icon name={IconName.Plus} size={14} />
         </button>
