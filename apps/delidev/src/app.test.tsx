@@ -2858,6 +2858,85 @@ test("disables SandCrew settings Save until settings load for the current organi
   expect(updates).toHaveLength(0);
 });
 
+test("blocks selecting ineligible runner profiles while allowing existing ones to be removed", async () => {
+  const updates: Record<string, unknown>[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListOrganizationMembers: () => ({ members: [] }),
+    GetOrganizationSettings: () => ({
+      settings: {
+        organizationId: "org",
+        allowedRunnerProfileIds: ["prof-existing-ineligible"],
+        pauseDelay: "1800s",
+        pausedSessionRetention: { duration: "1209600s" },
+      },
+    }),
+    ListRunnerProfiles: () => ({
+      profiles: [
+        {
+          runnerProfileId: "prof-selectable",
+          name: "Linux Small",
+          vcpuCount: 4,
+          selectable: true,
+          ineligibility: [],
+        },
+        {
+          runnerProfileId: "prof-ineligible",
+          name: "Windows Ephemeral",
+          vcpuCount: 4,
+          selectable: false,
+          ineligibility: [
+            "PROFILE_INELIGIBILITY_GUEST_OS_UNSUPPORTED",
+            "PROFILE_INELIGIBILITY_HAS_MAXIMUM_LIFETIME",
+          ],
+        },
+        {
+          runnerProfileId: "prof-existing-ineligible",
+          name: "Legacy Profile",
+          vcpuCount: 2,
+          selectable: false,
+          ineligibility: ["PROFILE_INELIGIBILITY_HAS_MAXIMUM_LIFETIME"],
+        },
+      ],
+    }),
+    UpdateOrganizationSettings: (body) => {
+      updates.push(body);
+      return { settings: body.settings };
+    },
+  });
+
+  renderApp(backend, "#/admin");
+  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew Policy" }));
+  const blocked = (await screen.findByRole("checkbox", {
+    name: /Windows Ephemeral/,
+  })) as HTMLButtonElement;
+  expect(blocked.disabled).toBe(true);
+  expect(
+    screen.getByText(/Guest OS is not supported by SandCrew/),
+  ).toBeTruthy();
+
+  const existing = screen.getByRole("checkbox", {
+    name: /Legacy Profile/,
+  }) as HTMLButtonElement;
+  await waitFor(() =>
+    expect(existing.getAttribute("aria-checked")).toBe("true"),
+  );
+  expect(existing.disabled).toBe(false);
+  fireEvent.click(existing);
+  await waitFor(() =>
+    expect(existing.getAttribute("aria-checked")).toBe("false"),
+  );
+  // Once deselected, an ineligible profile cannot be re-added.
+  expect(existing.disabled).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(updates).toHaveLength(1));
+  expect(
+    (updates[0]!.settings as Record<string, unknown>).allowedRunnerProfileIds ??
+      [],
+  ).toEqual([]);
+});
+
 test("displays prepaid credits in Account & Billing and opens Polar checkout on top-up", async () => {
   const openedUrls: string[] = [];
   const backend = signedIn({

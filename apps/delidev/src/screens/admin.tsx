@@ -12,6 +12,7 @@ import {
 import {
   AgentVendor,
   CredentialScope,
+  ProfileIneligibility,
   VendorCredentialKind,
 } from "@delino/sandcrew-protos/v1/common_pb";
 import {
@@ -758,19 +759,42 @@ export function AdminWorkspace({
                       const checked = allowedProfiles.includes(
                         prof.runnerProfileId,
                       );
+                      const ineligibilityReasons = prof.ineligibility.map(
+                        (reason) => {
+                          switch (reason) {
+                            case ProfileIneligibility.HAS_MAXIMUM_LIFETIME:
+                              return t("admin.profileIneligible.maxLifetime");
+                            case ProfileIneligibility.NETWORK_NOT_OUTBOUND:
+                              return t("admin.profileIneligible.network");
+                            case ProfileIneligibility.GUEST_OS_UNSUPPORTED:
+                              return t("admin.profileIneligible.guestOs");
+                            default:
+                              return t("admin.profileIneligible.generic");
+                          }
+                        },
+                      );
+                      const description =
+                        ineligibilityReasons.length > 0
+                          ? ineligibilityReasons.join(" · ")
+                          : !prof.selectable
+                            ? t("admin.profileIneligible.generic")
+                            : undefined;
                       return (
                         <Checkbox
                           key={prof.runnerProfileId}
                           checked={checked}
-                          onCheckedChange={(next) =>
+                          disabled={!prof.selectable && !checked}
+                          description={description}
+                          onCheckedChange={(next) => {
+                            if (next && !prof.selectable) return;
                             setAllowedProfiles((prev) =>
                               next
                                 ? [...new Set([...prev, prof.runnerProfileId])]
                                 : prev.filter(
                                     (id) => id !== prof.runnerProfileId,
                                   ),
-                            )
-                          }
+                            );
+                          }}
                           label={`${prof.name} (${prof.vcpuCount} vCPU)`}
                         />
                       );
