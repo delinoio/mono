@@ -1132,3 +1132,55 @@ func FuzzJSONConfig(f *testing.F) {
 		}
 	})
 }
+
+func TestTOMLTableSpans(t *testing.T) {
+	const (
+		primary = "[a.b]\nx = \"\"\"\n# heading\"\"\"\n\n[c]\ny = 1\n"
+		kept    = "\n[c]\ny = 1\n"
+	)
+	config := tomlConfig{}
+	path := []string{"a", "b"}
+
+	for _, tt := range []struct{ name, data, table, removed string }{
+		{"basic string closing line", primary, "[a.b]\nx = \"\"\"\n# heading\"\"\"", kept},
+		{"closing delimiter on its own line", "[a.b]\nx = \"\"\"\n# heading\n\"\"\"\n\n[c]\ny = 1\n",
+			"[a.b]\nx = \"\"\"\n# heading\n\"\"\"", kept},
+		{"literal string", "[a.b]\nx = '''\n# heading'''\n\n[c]\ny = 1\n", "[a.b]\nx = '''\n# heading'''", kept},
+		{"indented line", "[a.b]\nx = \"\"\"\n  # heading\"\"\"\n\n[c]\ny = 1\n",
+			"[a.b]\nx = \"\"\"\n  # heading\"\"\"", kept},
+		{"CRLF", "[a.b]\r\nx = \"\"\"\r\n# heading\"\"\"\r\n\r\n[c]\r\ny = 1\r\n",
+			"[a.b]\r\nx = \"\"\"\r\n# heading\"\"\"", "\r\n[c]\r\ny = 1\r\n"},
+		{"end of file", "[c]\ny = 1\n\n[a.b]\nx = \"\"\"\n# heading\"\"\"\n",
+			"[a.b]\nx = \"\"\"\n# heading\"\"\"", "[c]\ny = 1\n"},
+		{"comment before the next header", "[a.b]\nx = 1\n# note about c\n\n[c]\ny = 1\n",
+			"[a.b]\nx = 1", "# note about c\n\n[c]\ny = 1\n"},
+		{"comment after a multi-line string", "[a.b]\nx = \"\"\"\n# heading\"\"\"\n# note about c\n\n[c]\ny = 1\n",
+			"[a.b]\nx = \"\"\"\n# heading\"\"\"", "# note about c\n\n[c]\ny = 1\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			table, exists, err := config.get([]byte(tt.data), path)
+			if err != nil || !exists || table != tt.table {
+				t.Errorf("get = %q, %v, %v, want %q", table, exists, err, tt.table)
+			}
+			removed, err := config.remove([]byte(tt.data), path)
+			if err != nil || string(removed) != tt.removed {
+				t.Errorf("remove = %q, %v, want %q", removed, err, tt.removed)
+			}
+		})
+	}
+
+	t.Run("set", func(t *testing.T) {
+		data, err := config.set([]byte(primary), path, "[a.b]\nx = 2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree, err := config.decode(data)
+		want := map[string]any{
+			"a": map[string]any{"b": map[string]any{"x": int64(2)}},
+			"c": map[string]any{"y": int64(1)},
+		}
+		if err != nil || !reflect.DeepEqual(tree, want) || strings.Contains(string(data), "heading") {
+			t.Fatalf("set = %q, %v", data, err)
+		}
+	})
+}
