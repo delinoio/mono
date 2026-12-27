@@ -18,8 +18,8 @@ import {
   canOperate,
   execute,
   friendly,
+  maskGuardPatterns,
   pageDefinition,
-  secretMask,
   type Values,
 } from "../operations";
 import {
@@ -455,16 +455,6 @@ const guardToolLists = [
   { field: "AllowTypes", label: "policies.allowTypes", allowlist: true },
   { field: "DenyTypes", label: "policies.denyTypes", allowlist: false },
 ] as const;
-
-// A guard pattern can contain the text that it matches, such as a leaked token,
-// so this page never renders patterns, not even in the raw JSON.
-function maskGuardPatterns(policy: Values): Values {
-  return JSON.parse(
-    JSON.stringify(policy, (key, item) =>
-      key === "Pattern" ? secretMask : item,
-    ),
-  ) as Values;
-}
 
 function guardSettings(policy: Values) {
   const guard = asRecord(policy.Guard);

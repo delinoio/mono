@@ -864,6 +864,17 @@ export function display(value: unknown, oneTime = false) {
   );
 }
 
+// A guard pattern can contain the text that it matches, such as a leaked token,
+// so the Policies page and its result dialogs never render patterns, not even in
+// the raw JSON. This is for display only: requests keep the stored patterns.
+export function maskGuardPatterns<T>(policy: T): T {
+  return JSON.parse(
+    JSON.stringify(policy, (key, item) =>
+      key === "Pattern" ? secretMask : item,
+    ),
+  ) as T;
+}
+
 const sessionKey = "delino.gateway.session";
 
 // The ID only selects an HttpOnly cookie. Bearer sessions stay in memory.
