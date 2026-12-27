@@ -62,6 +62,30 @@ function signedIn(
       if (name === "ListWorkflows" && !handlers[name]) {
         return { status: 200, body: JSON.stringify({ workflows: [] }) };
       }
+      if (name === "ListRunners" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ runners: [] }) };
+      }
+      if (name === "ListRunnerProfiles" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ profiles: [] }) };
+      }
+      if (name === "ListGitHubInstallations" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ installations: [] }) };
+      }
+      if (name === "GetOwnSandLink" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({}) };
+      }
+      if (name === "ListSnapshots" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ snapshots: [] }) };
+      }
+      if (name === "ListTemplates" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ templates: [] }) };
+      }
+      if (name === "ListEnrollmentTokens" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ tokens: [] }) };
+      }
+      if (name === "GetAgentVersionPolicy" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({}) };
+      }
       const reply = handlers[name]?.(body as Record<string, unknown>);
       if (!reply) throw { code: "internal" };
       return { status: 200, body: JSON.stringify(reply) };
@@ -213,8 +237,6 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
     ResumeSandbox: () => ({}),
   });
   renderApp(backend, "#/environments/org");
-  expect(await screen.findByText("Builder")).toBeTruthy();
-  expect(screen.getByText("macOS")).toBeTruthy();
   expect(await screen.findByText("Unknown · Builder")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
   await waitFor(() =>
@@ -222,6 +244,103 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
       session: "one",
       path: "/delino.ownsand.v1.SandboxService/ResumeSandbox",
       body: { organizationId: "org", sandboxId: "box" },
+    }),
+  );
+  fireEvent.click(screen.getByRole("tab", { name: /Devices/ }));
+  expect(await screen.findByText("Builder")).toBeTruthy();
+  expect(screen.getByText(/macOS/)).toBeTruthy();
+});
+
+test("creates a SandRun runner profile from the Compute workspace", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    CreateRunnerProfile: () => ({
+      profile: { runnerProfileId: "prof-1", name: "Linux CI" },
+    }),
+  });
+  renderApp(backend, "#/compute/org");
+  fireEvent.click(await screen.findByRole("button", { name: /New Profile/ }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.input(within(dialog).getByLabelText("Profile name"), {
+    target: { value: "Linux CI" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual(
+      expect.objectContaining({
+        session: "one",
+        path: "/delino.sandrun.v1.RunnerProfileService/CreateRunnerProfile",
+        body: expect.objectContaining({
+          organizationId: "org",
+          profile: expect.objectContaining({ name: "Linux CI" }),
+        }),
+      }),
+    ),
+  );
+});
+
+test("runs a SandFlow workflow and approves a waiting step inline", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListWorkflows: () => ({
+      workflows: [
+        {
+          workflowId: "wf-1",
+          name: "Nightly Release",
+          definition: {
+            case: "source",
+            value: "export default async () => {}",
+          },
+        },
+      ],
+    }),
+    ListRuns: () => ({
+      runs: [
+        {
+          runId: "run-9",
+          workflowId: "wf-1",
+          status: "STATUS_WAITING",
+          steps: [
+            {
+              stepId: "s-approve",
+              name: "Publish release",
+              kind: "KIND_APPROVAL",
+              status: "STATUS_WAITING",
+            },
+          ],
+        },
+      ],
+    }),
+    StartRun: () => ({ run: { runId: "run-10" } }),
+    Intervene: () => ({ run: { runId: "run-9" } }),
+  });
+  renderApp(backend, "#/workflows/org");
+  expect(
+    (await screen.findAllByText("Nightly Release")).length,
+  ).toBeGreaterThan(0);
+  fireEvent.click(await screen.findByRole("button", { name: /Run now/ }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual(
+      expect.objectContaining({
+        session: "one",
+        organizationId: "org",
+        path: "/delino.sandflow.v1.WorkflowService/StartRun",
+        body: expect.objectContaining({ workflowId: "wf-1" }),
+      }),
+    ),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      organizationId: "org",
+      path: "/delino.sandflow.v1.WorkflowService/Intervene",
+      body: {
+        runId: "run-9",
+        stepId: "s-approve",
+        action: "ACTION_APPROVE",
+      },
     }),
   );
 });
