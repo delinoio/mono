@@ -136,10 +136,10 @@ var ErrDestinationInsideSource = errors.New("fsutil: copy destination is inside 
 //   - It compares the cleaned absolute paths after it resolves the symbolic
 //     links of the part of dst that exists, with filepath.Rel, which also
 //     compares case-insensitively on Windows.
-//   - It asks the file system whether an existing ancestor of dst is the same
-//     directory as src, which also catches a case-insensitive file system
-//     (macOS) and a link in the existing part of dst that the path
-//     comparison cannot see.
+//   - It asks the file system whether an existing ancestor of the resolved dst
+//     is the same directory as src, which also catches a case-insensitive file
+//     system (macOS). The ancestors are those of the resolved path because the
+//     directory that holds a link is not an ancestor of the link's target.
 func rejectDestinationInsideSource(src, dst string) error {
 	srcInfo, err := os.Lstat(src)
 	if err != nil || !srcInfo.IsDir() {
@@ -156,14 +156,14 @@ func rejectDestinationInsideSource(src, dst string) error {
 	if resolved, err := filepath.EvalSymlinks(srcAbs); err == nil {
 		srcAbs = resolved
 	}
-	dstResolved, existing := resolveExistingPrefix(dstAbs)
+	dstResolved, ancestor := resolveExistingPrefix(dstAbs)
 	if isSameOrBelow(srcAbs, dstResolved) {
 		return fmt.Errorf("%w: source %q, destination %q", ErrDestinationInsideSource, src, dst)
 	}
-	// existing is the longest ancestor of dst that exists, with dst itself
-	// first. Every directory between src and dst exists, so when dst is
-	// below src, one of them is src.
-	for path := existing; ; {
+	// ancestor is the longest part of the resolved dst that exists, with dst
+	// itself first. Every directory between src and dst exists, so when dst is
+	// below src, it or one of its parents is src.
+	for path := ancestor; ; {
 		if info, err := os.Stat(path); err == nil && os.SameFile(info, srcInfo) {
 			return fmt.Errorf("%w: source %q, destination %q", ErrDestinationInsideSource, src, dst)
 		}
@@ -176,10 +176,12 @@ func rejectDestinationInsideSource(src, dst string) error {
 }
 
 // resolveExistingPrefix resolves the symbolic links of the longest existing
-// ancestor of the absolute path and appends the part that does not exist
-// yet. It also returns that existing ancestor, unresolved.
-func resolveExistingPrefix(abs string) (resolved, existing string) {
-	existing = abs
+// ancestor of the absolute path. It returns that ancestor and, in resolved,
+// the ancestor with the part that does not exist yet appended. When the links
+// do not resolve, for example through a dangling link, both keep the
+// unresolved ancestor.
+func resolveExistingPrefix(abs string) (resolved, ancestor string) {
+	existing := abs
 	var rest []string
 	for {
 		if _, err := os.Lstat(existing); err == nil {
@@ -192,14 +194,15 @@ func resolveExistingPrefix(abs string) (resolved, existing string) {
 		rest = append(rest, filepath.Base(existing))
 		existing = parent
 	}
-	resolved = existing
+	ancestor = existing
 	if r, err := filepath.EvalSymlinks(existing); err == nil {
-		resolved = r
+		ancestor = r
 	}
+	resolved = ancestor
 	for i := len(rest) - 1; i >= 0; i-- {
 		resolved = filepath.Join(resolved, rest[i])
 	}
-	return resolved, existing
+	return resolved, ancestor
 }
 
 // isSameOrBelow reports whether path is dir or is below dir. Both are
