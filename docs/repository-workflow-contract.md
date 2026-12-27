@@ -610,6 +610,14 @@ Go modules declare no license, so the check compares the license files of the li
 
 The check does not cover the npm lockfiles in `cmds/sandcrew-bridge/internal/pins/npm/`, the Go and Rust standard libraries, container base images, or fonts and other files that are copied into the repository.
 
+## Dependency vulnerabilities
+
+GitHub Actions schedules [Dependency audit](../.github/workflows/dependency-audit.yml) at 18:43 UTC each day (03:43 in Korea the next day) on `main`. A maintainer can also start it manually. It is not a pull request check, so a new advisory does not block unrelated changes. It runs these checks in separate jobs:
+
+- `govulncheck` on the root Go module for `linux`, `windows` and `darwin`, with the toolchain of `go.mod`. It fails on a vulnerability that the code can reach.
+- `cargo audit` on `Cargo.lock`. It fails on a vulnerability advisory. Unmaintained and yanked crates are warnings.
+- `pnpm audit` on the workspace lockfile and `npm audit` on the adapter lockfiles in `cmds/sandcrew-bridge/internal/pins/npm/`. They fail on a `high` or `critical` advisory.
+
 ## Dependency updates
 
 Renovate extends `github>delinoio/renovate-config`. Ordinary updates and lockfile maintenance use Monday 00:00–04:00 in `Asia/Seoul`; vulnerability updates retain the inherited immediate security policy. A custom regex manager in `renovate.json` tracks the PostgreSQL tag and digest inside the conditional service image expression in `ci-flaky-test.yml`. Root `renovate.json` also defines custom regex managers for versions that source code pins outside a package manifest: `RunnerVersion` (the GitHub Actions runner that `sandrun-api` installs in guests, a `github-releases` dependency) in `servers/sandrun-api/internal/github/install.go`, whose pull request note asks for the checksums of the new release archives, as the [sandrun-api contract](servers-sandrun-api-foundation.md#runner-installation) requires. Follow the dependency security contract and retain unresolved findings in pull requests, Linear issues or CI records.
