@@ -253,6 +253,62 @@ describe("Translator", () => {
 });
 
 describe("createI18n", () => {
+  it("keeps the latest translator in the selected language after its caller unmounted", async () => {
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async () => korean,
+    });
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    let latest: ReturnType<typeof i18n.useLatestTranslate> | undefined;
+    let hideCaller: (() => void) | undefined;
+    function Caller() {
+      latest = i18n.useLatestTranslate();
+      return null;
+    }
+    function Page() {
+      api = i18n.useI18n();
+      const [shown, setShown] = useState(true);
+      hideCaller = () => setShown(false);
+      return shown ? <Caller /> : null;
+    }
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <Page />
+        </i18n.I18nProvider>,
+      );
+    });
+    const started = latest!;
+    expect(started("greeting", { name: "Ada" })).toBe("Hello Ada");
+
+    await act(async () => hideCaller!());
+    await act(() => api!.setLanguage("ko"));
+    expect(started("greeting", { name: "Ada" })).toBe("안녕하세요 Ada");
+    await act(async () => root.unmount());
+  });
+
+  it("returns the source language from the latest translator outside a provider", async () => {
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async () => korean,
+    });
+    let text = "";
+    function Probe() {
+      text = i18n.useLatestTranslate()("greeting", { name: "Ada" });
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(<Probe />));
+    expect(text).toBe("Hello Ada");
+    await act(async () => root.unmount());
+  });
+
   let container: HTMLDivElement | undefined;
   afterEach(() => {
     container?.remove();

@@ -250,11 +250,15 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
 
   // Outside a provider, for example in a unit test that renders one
   // component, components use the source language and cannot switch.
-  const Context = createContext<I18n<K>>(
-    bind({ lang: registry.sourceLang, messages: source }, null, async () => {
+  const outside = bind(
+    { lang: registry.sourceLang, messages: source },
+    null,
+    async () => {
       throw new Error("Language selection requires I18nProvider.");
-    }),
+    },
   );
+  const Context = createContext<I18n<K>>(outside);
+  const LatestTranslateContext = createContext<I18n<K>["t"]>(outside.t);
 
   /**
    * Returns the registry spelling of a stored tag, or null when no registered
@@ -476,12 +480,41 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       [current, pendingLanguage, setLanguage],
     );
 
-    return <Context value={value}>{children}</Context>;
+    const activeTranslate = useRef(value.t);
+    // A layout effect runs in the commit that installs the new catalog,
+    // before an event or a promise continuation can see the new language.
+    useLayoutEffect(() => {
+      activeTranslate.current = value.t;
+    }, [value]);
+    const latestTranslate = useCallback<I18n<K>["t"]>(
+      (key, values) => activeTranslate.current(key, values),
+      [],
+    );
+
+    return (
+      <Context value={value}>
+        <LatestTranslateContext value={latestTranslate}>
+          {children}
+        </LatestTranslateContext>
+      </Context>
+    );
   }
 
   function useI18n(): I18n<K> {
     return useContext(Context);
   }
 
-  return { I18nProvider, useI18n, loadInitialLanguage };
+  /**
+   * Returns a stable `t` that uses the language selected when it is called,
+   * not the language of the render that got it. Use it for text that an async
+   * action shows after it awaits a request, because the user can switch the
+   * language while the request is pending. The provider holds the translator,
+   * so it also follows a switch after the caller unmounted. Outside a
+   * provider it returns the source language.
+   */
+  function useLatestTranslate(): I18n<K>["t"] {
+    return useContext(LatestTranslateContext);
+  }
+
+  return { I18nProvider, useI18n, useLatestTranslate, loadInitialLanguage };
 }
