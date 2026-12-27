@@ -4,6 +4,8 @@ SandRun has one queue for each organization. GitHub jobs and dev sessions all wa
 
 ## Where to see the work
 
+For sessions that another product starts on your behalf, check [SandCrew sessions](/guide/sandcrew/sessions) or [SandFlow runs](/guide/sandflow/runs). These sessions use the same device capacity but do not appear in the SandRun queue or dev session list.
+
 | Page in the console | Content                                                                                                                      |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | **Overview**        | The waiting requests in queue order, the runners by state, and the resources of each device. The page updates automatically. |

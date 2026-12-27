@@ -5,7 +5,7 @@
   },
   {
     "page": "getting-started",
-    "pages": ["downloads"]
+    "pages": ["console", "downloads", "cli"]
   },
   {
     "page": "gateway",
@@ -74,6 +74,22 @@
       "security",
       "troubleshooting"
     ]
+  },
+  {
+    "page": "sandcrew",
+    "pages": ["setup", "secrets", "sessions", "troubleshooting"]
+  },
+  {
+    "page": "sandflow",
+    "pages": ["typescript", "triggers", "runs"]
+  },
+  {
+    "page": "delidev",
+    "pages": ["installation", "workspace"]
+  },
+  {
+    "page": "lino",
+    "pages": ["memories", "sharing", "computer", "tasks"]
   },
   {
     "page": "byoa",

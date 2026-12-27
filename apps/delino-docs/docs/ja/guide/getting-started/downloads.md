@@ -1,12 +1,12 @@
 # ダウンロード
 
-コマンドラインツールと OwnSand デバイスエージェントは、それぞれ単一の実行ファイルとして GitHub Releases で公開されています。このページでは、ファイルの選択、検証、インストール、更新、削除の方法を説明します。
+コマンドラインツールと OwnSand デバイスエージェントは、それぞれ単一の実行ファイルとして GitHub Releases で配布されています。このページでは、ファイルの選択、検証、インストール、更新、削除の方法を説明します。
 
-## ファイルを選択する
+## ファイルの選択
 
-このページでは `byoa` コマンドは扱いません。インストール方法については、[BYOA ガイド](/ja/guide/byoa/command-line)をご覧ください。
+デスクトップアプリについては、[DeliDev のインストール](/ja/guide/delidev/installation)をご覧ください。`byoa` コマンドについては、[BYOA ガイド](/ja/guide/byoa/command-line)をご覧ください。[SandCrew](/ja/guide/sandcrew) と [SandFlow](/ja/guide/sandflow) は、CLI をインストールしなくてもブラウザーで利用できます。
 
-各ツールは個別にリリースされます。リリース名は、`delino-cli@<version>` のように、ツール名、`@` 記号、バージョンを並べたものです。GitHub の **Latest** ラベルは、すべてのツールの中で最も新しいリリースにのみ表示されるため、必要なツールのリリースを選択してください。
+リリースはツールごとに分かれています。リリース名は、ツール名、`@` 記号、バージョンの順に並べたもので、たとえば `delino-cli@<version>` です。GitHub では、すべてのツールの中で最も新しいリリースにのみ **Latest** ラベルが付くため、必要なツールのリリースを選択してください。
 
 | ツール                       | リリース                                                                                   | ライセンス                                 |
 | ---------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------ |
@@ -14,9 +14,9 @@
 | OwnSand デバイスエージェント | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | Functional Source License (`FSL-1.1-ALv2`) |
 | Delino Gateway               | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache License 2.0                         |
 
-Delino CLI のコマンド名は `delino` です。OwnSand のコマンド（`delino ownsand`）と SandRun のコマンド（`delino sandrun`）が含まれています。従来の個別ツール `ownsand` と `sandrun` に代わるもので、これらの個別ツールの新しいバージョンは今後リリースされません。
+Delino CLI のコマンド名は `delino` です。OwnSand のコマンド（`delino ownsand`）と SandRun のコマンド（`delino sandrun`）が含まれています。従来の個別ツール `ownsand` と `sandrun` は Delino CLI に置き換えられ、今後は新しいバージョンがリリースされません。
 
-Intel および AMD プロセッサの場合は `amd64` を使用してください。Apple シリコンおよびその他の 64 ビット ARM プロセッサの場合は `arm64` を使用してください。
+Intel および AMD のプロセッサーには `amd64` を使用してください。Apple シリコンおよびその他の 64 ビット ARM プロセッサーには `arm64` を使用してください。
 
 | システム         | Delino CLI                 | OwnSand デバイスエージェント      |
 | ---------------- | -------------------------- | --------------------------------- |
@@ -29,14 +29,14 @@ Intel および AMD プロセッサの場合は `amd64` を使用してくださ
 
 Delino Gateway は Linux でのみ利用できます。
 
-- **アーカイブ:** `delino-gateway-v<version>-linux-amd64.tar.gz` または `delino-gateway-v<version>-linux-arm64.tar.gz`。アーカイブには実行ファイル `delino-gateway` とライセンスファイルが含まれています。
-- **コンテナイメージ:** `ghcr.io/delinoio/mono/delino-gateway:v<version>`。Docker がアーキテクチャを選択します。
+- **アーカイブ：** `delino-gateway-v<version>-linux-amd64.tar.gz` または `delino-gateway-v<version>-linux-arm64.tar.gz` です。アーカイブには、実行ファイル `delino-gateway` とライセンスファイルが含まれています。
+- **コンテナイメージ：** `ghcr.io/delinoio/mono/delino-gateway:v<version>` です。Docker がアーキテクチャを選択します。
 
-各リリースには、ライセンスファイルとチェックサムの一覧である `SHA256SUMS` も含まれています。これらのツールは、Homebrew、WinGet、Linux のパッケージリポジトリでは提供されていません。
+各リリースには、ライセンスファイルとチェックサムの一覧 `SHA256SUMS` も含まれています。これらのツールは、Homebrew、WinGet、Linux のパッケージリポジトリでは配布されていません。
 
-## ファイルとチェックサムをダウンロードする
+## ファイルとチェックサムのダウンロード
 
-お使いのシステムに対応するファイルと `SHA256SUMS` を、同じリリースから同じディレクトリにダウンロードしてください。ブラウザまたはコマンドを使用できます。次の例では、Apple シリコン搭載 Mac 用の Delino CLI をダウンロードします。`<version>` はリリースページに記載されているバージョンに置き換えてください。
+お使いのシステムに対応するファイルと `SHA256SUMS` を、同じリリースから同じディレクトリにダウンロードしてください。ブラウザーまたはコマンドを使用できます。次の例では、Apple シリコン搭載 Mac 用の Delino CLI をダウンロードします。`<version>` はリリースページに記載されているバージョンに置き換えてください。
 
 ```sh
 release="https://github.com/delinoio/mono/releases/download/delino-cli@<version>"
@@ -44,7 +44,7 @@ curl -fLO "$release/delino-darwin-arm64"
 curl -fLO "$release/SHA256SUMS"
 ```
 
-Windows の PowerShell の場合:
+Windows の PowerShell では、次のコマンドを実行します。
 
 ```powershell
 $release = "https://github.com/delinoio/mono/releases/download/delino-cli@<version>"
@@ -52,25 +52,25 @@ Invoke-WebRequest "$release/delino-windows-amd64.exe" -OutFile delino-windows-am
 Invoke-WebRequest "$release/SHA256SUMS" -OutFile SHA256SUMS
 ```
 
-## ダウンロードしたファイルを検証する {#check}
+## ダウンロードしたファイルの検証 {#check}
 
-チェックサムで、ファイルに欠損がなく、リリースに記載されているファイルと一致することを確認できます。
+チェックサムを使って、ファイルが完全にダウンロードされ、リリースに記載されているファイルと一致することを確認できます。
 
-Linux の場合:
+Linux の場合：
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-macOS の場合:
+macOS の場合：
 
 ```sh
 shasum -a 256 --check --ignore-missing SHA256SUMS
 ```
 
-コマンドの実行結果に、`delino-darwin-arm64: OK` のように、ファイル名と `OK` が表示されることを確認してください。`FAILED` と表示された場合は、ファイルを削除して再度ダウンロードしてください。
+コマンドの出力に、`delino-darwin-arm64: OK` のようにファイル名と `OK` が表示されることを確認してください。`FAILED` と表示された場合は、ファイルを削除して再度ダウンロードしてください。
 
-Windows の場合は、1 行目にファイル名を指定してください。
+Windows では、1 行目にダウンロードしたファイルの名前を指定してください。
 
 ```powershell
 $file = "delino-windows-amd64.exe"
@@ -78,18 +78,18 @@ $expected = (Select-String -Path SHA256SUMS -Pattern "  $file$").Line.Split(" ")
 (Get-FileHash -Algorithm SHA256 $file).Hash -eq $expected
 ```
 
-最後のコマンドの実行結果に `True` が表示されることを確認してください。
+最後のコマンドで `True` と表示されることを確認してください。
 
-## Linux と macOS にインストールする
+## Linux と macOS へのインストール
 
-`PATH` に含まれるディレクトリに、短い名前でファイルをインストールします。この手順が完了すると、ダウンロード時のファイル名は関係なくなります。
+`PATH` に含まれるディレクトリに、短い名前を付けてファイルをインストールしてください。この手順を終えると、ダウンロード時のファイル名は不要になります。
 
 ```sh
 sudo mkdir -p /usr/local/bin
 sudo install -m 0755 delino-darwin-arm64 /usr/local/bin/delino
 ```
 
-他のファイルにも同じコマンドを使用してください。
+ほかのファイルにも同じコマンドを使用してください。
 
 | ダウンロードしたファイル | インストール先                 |
 | ------------------------ | ------------------------------ |
@@ -114,15 +114,15 @@ ownsand-agent version
 
 ### macOS と Gatekeeper {#gatekeeper}
 
-macOS 用のファイルは Apple Developer ID で署名され、Apple の公証を受けています。ブラウザでファイルをダウンロードすると、macOS はダウンロードしたファイルであることを示すマークを付け、初回実行時に Gatekeeper がファイルを検証します。これらのファイルは検証に合格するため、マークを削除したり、セキュリティ設定を変更したりする必要はありません。macOS が Apple に公証記録を照会するため、初回実行時にはインターネット接続が必要になる場合があります。
+macOS 用のファイルは、Apple Developer ID で署名され、Apple の公証を受けています。ブラウザーでファイルをダウンロードすると、macOS がダウンロードしたファイルであることを示すマークを付け、初回実行時に Gatekeeper がファイルを検証します。これらのファイルは検証に合格するため、マークを削除したり、セキュリティ設定を変更したりする必要はありません。初回実行時には、macOS が Apple に公証記録を照会するため、インターネット接続が必要になる場合があります。
 
-macOS でファイルを検証できないというメッセージが表示された場合は、**このまま開く** を選択しないでください。チェックサムを再度照合し、ファイルをリリースページから入手したことを確認してください。
+ファイルを検証できないと macOS に表示された場合は、**このまま開く**を選択しないでください。チェックサムをもう一度照合し、リリースページからダウンロードしたファイルであることを確認してください。
 
-ターミナルに `permission denied` と表示された場合は、ファイルに実行権限がありません。上記の `install` コマンドを使用するか、対象のファイルに対して `chmod +x` を実行してください。
+ターミナルに `permission denied` と表示された場合は、ファイルに実行権限がありません。上記の `install` コマンドを使用するか、ファイルに対して `chmod +x` を実行してください。
 
-## Windows にインストールする
+## Windows へのインストール
 
-次のコマンドを実行すると、現在のユーザー用に Delino CLI がインストールされ、そのディレクトリが `Path` に追加されます。
+次のコマンドは、お使いのユーザーアカウントに Delino CLI をインストールし、インストール先のディレクトリを `Path` に追加します。
 
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\Delino"
@@ -132,52 +132,52 @@ $path = [Environment]::GetEnvironmentVariable("Path", "User")
 [Environment]::SetEnvironmentVariable("Path", "$path;$dir", "User")
 ```
 
-新しいターミナルを開き、`delino help` を実行してください。後でファイルを更新する際は、ディレクトリを `Path` に再度追加しないでください。
+新しいターミナルを開き、`delino help` を実行してください。後でファイルを更新するときは、ディレクトリを `Path` に再度追加しないでください。
 
-Windows 用のファイルにはコード署名がないため、ブラウザでダウンロードしたファイルを開くと、Windows に警告が表示される場合があります。まずチェックサムを確認してください。ダウンロードしたファイルであることを示すマークを削除するには、対象のファイルに対して `Unblock-File` を実行してください。
+Windows 用のファイルにはコード署名がないため、ブラウザーでダウンロードしたファイルを開くと、Windows が警告を表示する場合があります。まずチェックサムを確認してください。ダウンロードマークを削除するには、ファイルに対して `Unblock-File` を実行してください。
 
-デバイスエージェントは Windows サービスとして動作します。インストール方法については、[OwnSand ガイド](/ja/guide/ownsand)をご覧ください。
+デバイスエージェントは Windows サービスとして実行されます。インストール方法については、[OwnSand ガイド](/ja/guide/ownsand)をご覧ください。
 
-## ツールにアクセス権を付与する {#access}
+## ツールへのアクセス権の付与 {#access}
 
 Delino CLI はサービスごとに API キーを使用します。
 
-- **OwnSand:** [OwnSand コンソール](https://console.delino.io/products/ownsand)の **API キー**で組織キーを作成し、`OWNSAND_API_KEY` に設定してください。
-- **SandRun:** [SandRun コンソール](https://console.delino.io/products/sandrun)の **API キー**で個人キーを作成し、`SANDRUN_API_KEY` に設定してください。このキーは開発セッションと MCP サーバーでのみ使用できます。
+- **OwnSand：** [OwnSand コンソール](https://console.delino.io/products/ownsand)で **API キー**を開きます。[個人用または組織用のキー](/ja/guide/ownsand/organizations#api-keys)を作成し、`OWNSAND_API_KEY` に設定してください。
+- **SandRun：** [SandRun コンソール](https://console.delino.io/products/sandrun)の **API キー**で個人用のキーを作成し、`SANDRUN_API_KEY` に設定してください。このキーは開発セッションと MCP サーバーでのみ使用できます。
 
-Bash では、次のコマンドを使用すると、キーを画面に表示せずに読み込むことができます。
+Bash では、次のコマンドでキーを画面に表示せずに入力できます。
 
 ```bash
 read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-CLI には、すべてのサービスに一度にログインする `delino login` コマンドもあります。ただし、現在リリースされているファイルではまだ動作せず、`logto: the tenant endpoint and the application ID are required` で始まるエラーが表示されて停止します。API キーを使用するか、コンソールで操作を行ってください。
+CLI には、すべてのサービスに一度にログインできる `delino login` コマンドもありますが、リリース済みのファイルではまだ動作しません。`logto: the tenant endpoint and the application ID are required` で始まるエラーが表示され、処理が停止します。API キーを使用するか、コンソールで操作してください。
 
-## 更新する {#update}
+## 更新 {#update}
 
-コマンドラインツールには、自動更新機能も新しいバージョンの通知機能もありません。ツールを更新するには、新しいファイルをダウンロードして検証し、古いファイルに上書きインストールしてください。
+コマンドラインツールには、自動更新機能や新しいバージョンの通知機能はありません。ツールを更新するには、新しいファイルをダウンロードして検証し、古いファイルに上書きインストールしてください。
 
-Linux でデバイスエージェントを更新するには、新しいファイルをインストールしてサービスを再起動します。
+Linux でデバイスエージェントを更新するには、新しいファイルをインストールし、サービスを再起動してください。
 
 ```sh
 sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
 sudo systemctl restart ownsand-agent
 ```
 
-**警告:** エージェントを再起動すると、デバイス上で実行中のすべてのサンドボックスが終了します。デバイス上で実行中のサンドボックスがなくなるまで待ってください。デバイスにインストールされるバージョンは、OwnSand の組織設定にある**エージェントのバージョンポリシー**によって決まります。エージェントについては、[OwnSand ガイド](/ja/guide/ownsand)をご覧ください。
+**警告：** エージェントを再起動すると、デバイス上で実行中のすべてのサンドボックスが終了します。デバイス上で実行中のサンドボックスがなくなるまでお待ちください。組織のデバイスにインストールされるバージョンは、OwnSand の組織設定にある**エージェントのバージョンポリシー**で決まります。エージェントについて詳しくは、[OwnSand ガイド](/ja/guide/ownsand)をご覧ください。
 
 Delino Gateway を更新する場合は、先に [Delino Gateway ガイド](/ja/guide/gateway)をお読みください。
 
-## アンインストールする {#uninstall}
+## アンインストール {#uninstall}
 
-1. 実行ファイルを削除します。Linux と macOS の場合:
+1. 実行ファイルを削除します。Linux と macOS では、次のコマンドを実行してください。
 
    ```sh
    sudo rm /usr/local/bin/delino
    ```
 
-   Windows の場合は、`%LOCALAPPDATA%\Programs\Delino` から `delino.exe` を削除してください。
+   Windows では、`%LOCALAPPDATA%\Programs\Delino` から `delino.exe` を削除してください。
 
 2. 設定ディレクトリが存在する場合は削除します。
 
@@ -189,10 +189,10 @@ Delino Gateway を更新する場合は、先に [Delino Gateway ガイド](/ja/
 
 3. コンソールで **API キー**を開き、ツールが使用していたキーを失効させます。
 
-デバイスエージェントを削除する前に、OwnSand コンソールでデバイスを削除してください。デバイスについては、[OwnSand ガイド](/ja/guide/ownsand)をご覧ください。
+デバイスエージェントを削除する前に、OwnSand コンソールでデバイスを削除してください。デバイスについて詳しくは、[OwnSand ガイド](/ja/guide/ownsand)をご覧ください。
 
 ## 次のステップ
 
-- [OwnSand をセットアップする](/ja/guide/ownsand)。
-- [SandRun をセットアップする](/ja/guide/sandrun)。
-- [Delino Gateway を起動する](/ja/guide/gateway)。
+- [OwnSand のセットアップ](/ja/guide/ownsand)。
+- [SandRun のセットアップ](/ja/guide/sandrun)。
+- [Delino Gateway の起動](/ja/guide/gateway)。

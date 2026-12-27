@@ -4,7 +4,7 @@ The command-line tools and the OwnSand device agent are single executable files 
 
 ## Select a file
 
-This page does not cover the `byoa` command. See the [BYOA guide](/guide/byoa/command-line) to install it.
+For the desktop app, see [Install DeliDev](/guide/delidev/installation). For the `byoa` command, see the [BYOA guide](/guide/byoa/command-line). You can use [SandCrew](/guide/sandcrew) and [SandFlow](/guide/sandflow) in the browser without installing the CLI.
 
 Each tool has its own releases. The name of a release is the name of the tool, an `@` character and the version, for example `delino-cli@<version>`. On GitHub, the **Latest** label marks only the newest release across all tools, so select the release of the tool that you need.
 
@@ -142,7 +142,7 @@ The device agent runs as a Windows service. See the [OwnSand guide](/guide/ownsa
 
 The Delino CLI uses an API key for each service:
 
-- **OwnSand:** Create an organization key in **API keys** in the [OwnSand console](https://console.delino.io/products/ownsand), and set it as `OWNSAND_API_KEY`.
+- **OwnSand:** In the [OwnSand console](https://console.delino.io/products/ownsand), open **API keys**. Create a [personal or organization key](/guide/ownsand/organizations#api-keys) and set it as `OWNSAND_API_KEY`.
 - **SandRun:** Create a personal key in **API keys** in the [SandRun console](https://console.delino.io/products/sandrun), and set it as `SANDRUN_API_KEY`. This key works only for dev sessions and the MCP server.
 
 In Bash, this command reads the key without showing it:

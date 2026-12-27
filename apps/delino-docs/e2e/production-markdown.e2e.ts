@@ -844,7 +844,13 @@ async function checkConsoleLinks(outDir: string) {
       /https:\/\/(?:ownsand|sandrun|sandcrew|sandflow|gateway)\.delino\.io\b/,
       file,
     );
-    for (const product of ["ownsand", "sandrun", "gateway"]) {
+    for (const product of [
+      "ownsand",
+      "sandrun",
+      "sandcrew",
+      "sandflow",
+      "gateway",
+    ]) {
       const url = `https://console.delino.io/products/${product}`;
       assert.ok(bundle.includes(`](${url})`), `${file} must link to ${url}`);
     }

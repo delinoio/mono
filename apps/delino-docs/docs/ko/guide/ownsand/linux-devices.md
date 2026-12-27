@@ -54,7 +54,7 @@ jail은 에이전트 버전 0.4.0 이상에서 사용합니다. Linux capability
 
 `systemd`는 에이전트가 중지되면 5초 후에 다시 시작합니다. 단, 기기가 등록되지 않은 경우에는 다시 시작하지 않습니다.
 
-**경고:** 서비스를 중지하거나 다시 시작하면 기기의 모든 샌드박스가 종료됩니다. 예정된 작업을 하기 전에 [기기를 비우세요](/ko/guide/ownsand/manage-devices#drain).
+**경고:** 기본적으로 서비스를 중지하거나 다시 시작하면 [일시 중지된 샌드박스](/ko/guide/ownsand/sandboxes#pause)를 포함하여 기기의 모든 샌드박스가 종료됩니다. 예정된 작업을 하기 전에 [기기를 비우세요](/ko/guide/ownsand/manage-devices#drain).
 
 ## 다른 경로 사용
 

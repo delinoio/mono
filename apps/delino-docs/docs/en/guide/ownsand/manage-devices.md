@@ -35,7 +35,7 @@ The limits are the total resources that all sandboxes on the device can use toge
 - Snapshots and base images do not count toward the disk limit, but they take up disk space. In addition to the limit, OwnSand checks the free disk space that the device reports.
 - Use overcommit when sandboxes are idle most of the time, for example for coding agents that wait for a model. You cannot overcommit memory or disk.
 - You can set a limit below the current usage. Existing sandboxes continue, and the device gets no new sandboxes until enough capacity is free.
-- Sandboxes use capacity while they are creating, running, paused or deleting. A paused sandbox keeps its vCPUs and memory.
+- Sandboxes use capacity while they are creating, running, paused or deleting. A paused sandbox keeps its vCPUs and memory unless the agent [saves its memory to disk](/guide/ownsand/sandboxes#pause).
 
 ## Drain a device {#drain}
 
@@ -47,11 +47,11 @@ OwnSand has no switch to disable a device. To stop new sandboxes, set the limits
 4. Do the maintenance work.
 5. Set the limits back to the old values.
 
-**Warning:** Stopping or restarting the agent, or restarting the computer, ends all sandboxes on the device, even the paused ones. They show as **Failed** with the reason **Lost on the device**. Snapshots are kept.
+**Warning:** Stopping or restarting the agent, or restarting the computer, ends all sandboxes except paused ones with a [complete saved memory state](/guide/ownsand/sandboxes#pause). Lost sandboxes show as **Failed** with the reason **Lost on the device**. Snapshots are kept.
 
 ## Update the agent {#updates}
 
-The agent can update itself. It downloads a signed release, checks the signature and the hash, and installs the release when the device has no sandboxes and no snapshot transfer is running. Then the service starts the new version.
+The agent can update itself. It downloads a signed release, checks the signature and the hash, and installs the release when the device is idle. A sandbox blocks the update unless it is paused with a complete saved memory state. Snapshot transfers and restores also block installation. Then the service starts the new version.
 
 The organization's policy decides which version the devices get. An owner or admin can change it in **Settings**, **General & Policy**, **Agent version policy**:
 
@@ -69,7 +69,7 @@ The device list shows the update state next to the agent version:
 | ------------------------------------- | -------------------------------------------------------------------------------------- |
 | **Up to date**                        | No update is needed                                                                    |
 | **Downloading**                       | The agent is downloading and checking the release                                      |
-| **Waiting for idle**                  | The update is ready. The agent installs it when no sandbox exists                      |
+| **Waiting for idle**                  | The update is ready. The agent installs it when the device is idle                     |
 | **Installing**                        | The agent is installing the update. The device gets no sandboxes during this time      |
 | **Update failed**                     | The download, the check or the installation failed. The agent log has the cause        |
 | **Revoked version, waiting for idle** | The version is revoked. The device gets no new sandboxes until the update is installed |

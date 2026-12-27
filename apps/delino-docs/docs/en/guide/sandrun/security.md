@@ -40,7 +40,7 @@ SandRun uses the OwnSand devices in the same organization, so you do not need to
 
 ## Who can see what
 
-- All members of the SandRun organization can see the requests, the repository and job names, the labels of dev sessions and the audit events.
+- SandRun members can see requests, repository and job names, dev session labels and audit events. Sessions that another product starts on your behalf do not appear in the SandRun session list or queue.
 - Only the owner of a dev session can run commands and read files in it. This rule also applies to admins.
 - Members and API keys of the organization cannot run commands in runner sandboxes through OwnSand. A person with administrator access to a device can read the sandboxes on it. Give this access only to people you trust with all work.
 

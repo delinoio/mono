@@ -62,17 +62,18 @@ Snapshots: 1
 
 `service install`을 실행할 때 환경 변수를 설정하세요. 이 명령은 값이 설정된 변수를 서비스 정의에 복사합니다. 나중에 값을 변경한 경우 `service install`을 다시 실행하고 서비스를 다시 시작하세요. Windows에서는 서비스가 이미 설치되어 있으면 `service install`을 다시 실행할 수 없으므로 먼저 서비스를 제거하세요.
 
-| 변수                                 | 기본값                                                                          | 의미                                     |
-| ------------------------------------ | ------------------------------------------------------------------------------- | ---------------------------------------- |
-| `OWNSAND_AGENT_STATE_DIR`            | [파일](#files) 참조                                                             | 모든 에이전트 데이터를 저장하는 디렉터리 |
-| `OWNSAND_AGENT_LOG_LEVEL`            | `info`                                                                          | `debug`, `info`, `warn` 또는 `error`     |
-| `OWNSAND_AGENT_FIRECRACKER_BINARY`   | `PATH`에 있는 `firecracker`                                                     | Firecracker 실행 파일(Linux)             |
-| `OWNSAND_AGENT_LINUX_KERNEL`         | 상태 디렉터리의 `images/linux/vmlinux`                                          | Linux 이미지의 커널                      |
-| `OWNSAND_AGENT_LINUX_ROOTFS`         | 상태 디렉터리의 `images/linux/rootfs.ext4`                                      | Linux 이미지의 루트 파일 시스템          |
-| `OWNSAND_AGENT_API_URL`              | 등록 시 사용한 주소                                                             | 컨트롤 플레인 주소                       |
-| `OWNSAND_AGENT_RUNTIME`              | Linux에서는 `firecracker`, macOS에서는 `virtualization`, Windows에서는 `hyperv` | 가상 머신을 실행하는 프로그램            |
-| `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`                        | 업데이트용 릴리스 목록                   |
-| `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | 없음                                                                            | 업데이트용 추가 공개 키(쉼표로 구분)     |
+| 변수                                 | 기본값                                                                          | 의미                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `OWNSAND_AGENT_STATE_DIR`            | [파일](#files) 참조                                                             | 모든 에이전트 데이터를 저장하는 디렉터리                                                   |
+| `OWNSAND_AGENT_LOG_LEVEL`            | `info`                                                                          | `debug`, `info`, `warn` 또는 `error`                                                       |
+| `OWNSAND_AGENT_MEMORY_STATE_PAUSE`   | `false`                                                                         | [일시 중지 시 메모리를 디스크에 저장](/ko/guide/ownsand/sandboxes#pause) 시도(실험적 기능) |
+| `OWNSAND_AGENT_FIRECRACKER_BINARY`   | `PATH`에 있는 `firecracker`                                                     | Firecracker 실행 파일(Linux)                                                               |
+| `OWNSAND_AGENT_LINUX_KERNEL`         | 상태 디렉터리의 `images/linux/vmlinux`                                          | Linux 이미지의 커널                                                                        |
+| `OWNSAND_AGENT_LINUX_ROOTFS`         | 상태 디렉터리의 `images/linux/rootfs.ext4`                                      | Linux 이미지의 루트 파일 시스템                                                            |
+| `OWNSAND_AGENT_API_URL`              | 등록 시 사용한 주소                                                             | 컨트롤 플레인 주소                                                                         |
+| `OWNSAND_AGENT_RUNTIME`              | Linux에서는 `firecracker`, macOS에서는 `virtualization`, Windows에서는 `hyperv` | 가상 머신을 실행하는 프로그램                                                              |
+| `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`                        | 업데이트용 릴리스 목록                                                                     |
+| `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | 없음                                                                            | 업데이트용 추가 공개 키(쉼표로 구분)                                                       |
 
 마지막 변수 네 개는 변경할 필요가 없습니다. `OWNSAND_AGENT_RUNTIME`의 `process` 값은 OwnSand 자체를 테스트할 때 사용합니다.
 

@@ -140,7 +140,7 @@ A Windows sandbox runs commands as `LocalSystem`. A sandbox from an image of a W
 
 The service starts with Windows and restarts 5 seconds after a failure. If it cannot open its log, it writes an error to the Windows Application event log with the source `ownsand-agent`.
 
-**Warning:** Stopping or restarting the service ends every sandbox on the device. Before planned work, [drain the device](/guide/ownsand/manage-devices#drain).
+**Warning:** By default, stopping or restarting the service ends every sandbox on the device, including [paused sandboxes](/guide/ownsand/sandboxes#pause). Before planned work, [drain the device](/guide/ownsand/manage-devices#drain).
 
 ## Limits
 

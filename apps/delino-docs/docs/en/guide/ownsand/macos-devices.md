@@ -112,7 +112,7 @@ A macOS sandbox runs commands as root and has no user account to log in to. The 
 
 The service starts when the Mac starts, before a user logs in. Configure the Mac so that it does not sleep. A sleeping Mac is offline.
 
-**Warning:** Stopping or restarting the service ends every sandbox on the Mac. Before planned work, [drain the device](/guide/ownsand/manage-devices#drain).
+**Warning:** By default, stopping or restarting the service ends every sandbox on the Mac, including [paused sandboxes](/guide/ownsand/sandboxes#pause). Before planned work, [drain the device](/guide/ownsand/manage-devices#drain).
 
 ## Limits
 

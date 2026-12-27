@@ -40,7 +40,7 @@ You set a sandbox's time limits when you create it. The **idle TTL** ends a sand
 - Delino provides only a Linux base image. You build the macOS and Windows base images yourself.
 - A sandbox does not accept connections from the network. You can use it only through commands and files.
 - A command gets no standard input, so interactive programs do not work.
-- Stopping or restarting the device agent ends every sandbox on the device, even a paused one.
+- Stopping or restarting the device agent ends running sandboxes and, by default, [paused sandboxes](/guide/ownsand/sandboxes#pause).
 - A sandbox does not move to another device.
 - The TypeScript SDK is not published.
 

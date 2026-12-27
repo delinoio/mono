@@ -19,7 +19,11 @@ A billing account can pay for more than one organization, but each organization 
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | OwnSand                     | Relay traffic, storage of exported snapshots and API calls. See [Prices and usage](/guide/accounts-billing/prices). |
 | SandRun                     | None in this version. OwnSand charges its usual prices for SandRun's sandboxes and API calls.                       |
+| SandCrew and SandFlow       | Work on your devices counts toward OwnSand usage. Agent work can also incur charges from your model vendor.         |
+| Gateway Cloud               | No Delino fee during the [preview](/guide/gateway/cloud). You pay providers directly.                               |
 | Delino Gateway, self-hosted | None. It does not need a billing account.                                                                           |
+
+[DeliDev](/guide/delidev) uses the services of the selected organization. [Lino computer setup](/guide/lino/computer) also uses OwnSand. Check the organization before starting work. You do not need a separate billing account for each app.
 
 A billing account needs a subscription that costs $10 per month. Each payment adds up to 10,000 credits, so you can spend the subscription price on usage. There is no free tier or trial.
 

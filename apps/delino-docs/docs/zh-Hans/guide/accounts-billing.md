@@ -1,15 +1,15 @@
-# 账户与计费
+# 账户与结算
 
-您可以使用同一个 Delino 账户访问所有由 Delino 托管的服务，并在 [Delino Accounts](https://accounts.delino.io) 中管理结算账户、额度和发票。目前，只有 OwnSand 按用量收费。
+您可以使用同一个 Delino 账户访问所有由 Delino 托管的服务，并在 [Delino Accounts](https://accounts.delino.io) 中管理结算账户、预付额度和发票。目前，只有 OwnSand 按用量收费。
 
 ## 基本概念
 
-- 一个 Delino 账户即可登录 [Delino Console](https://console.delino.io) 和 [Delino Accounts](https://accounts.delino.io)。
-- 组织中的所有产品共用一份成员列表。OwnSand 管理设备和沙箱，SandRun 管理运行器配置文件和集成。
-- **结算账户**存有预付额度，并有自己的成员。它为关联的 OwnSand 组织支付费用。 每 1 USD（税前）可购买 1,000 点额度。
-- **额度**是您预先支付的款项。关联组织产生的使用费用会从中扣除。
+- 同一个 Delino 账户用于在 [Delino Console](https://console.delino.io) 和 [Delino Accounts](https://accounts.delino.io) 中识别您的身份。
+- 一个组织在所有产品中共用一份成员列表。OwnSand 管理设备和沙箱，SandRun 管理运行器配置文件和集成。
+- **结算账户**用于存放预付点数（1 美元可购买 1,000 点），并有自己的成员。它为与其关联的 OwnSand 组织支付费用。
+- **预付额度**是您预先支付的金额。关联组织产生的使用费用会从中扣除。
 
-结算账户有独立的成员和角色。团队成员还须受邀加入结算账户才能查看它。
+结算账户有自己的成员和角色，与组织的成员和角色相互独立。团队成员只有在您邀请他们加入结算账户后才能看到该账户。
 
 一个结算账户可以为多个组织支付费用，但每个组织最多只能关联一个结算账户。
 
@@ -18,47 +18,51 @@
 | 产品                    | Delino 收取的费用                                                                                     |
 | ----------------------- | ----------------------------------------------------------------------------------------------------- |
 | OwnSand                 | 中继流量、导出快照的存储和 API 调用费用。请参阅[价格与用量](/zh-Hans/guide/accounts-billing/prices)。 |
-| SandRun                 | 当前版本不收费。OwnSand 按常规价格对 SandRun 使用的沙箱和发起的 API 调用收费。                        |
+| SandRun                 | 当前版本不收费。OwnSand 按常规价格对 SandRun 使用的沙箱和 API 调用收费。                              |
+| SandCrew 和 SandFlow    | 在您的设备上执行的工作计入 OwnSand 用量。智能体执行工作时，您的模型供应商也可能收取费用。             |
+| Gateway Cloud           | [预览期间](/zh-Hans/guide/gateway/cloud) Delino 不收费。您直接向提供商付费。                          |
 | 自托管的 Delino Gateway | 不收费。无需结算账户。                                                                                |
 
-结算账户需要每月 10 美元的订阅。每次付款最多可增加 10,000 点额度，因此订阅费可以用来抵扣使用费用。不提供免费套餐或试用。
+[DeliDev](/zh-Hans/guide/delidev) 使用所选组织的服务。[Lino 计算机设置](/zh-Hans/guide/lino/computer)也会使用 OwnSand。开始工作前，请确认所选组织。您无需为每个应用单独设置结算账户。
 
-价格不含税。Polar 是登记商户（Merchant of Record），负责处理付款、加收税款和开具发票。
+结算账户需要每月 10 美元的订阅。每次付款最多可获得 10,000 点，因此您可以将订阅费用于支付使用费用。不提供免费套餐或试用。
+
+价格不含税。Polar 是登记商户，负责处理付款、加收税款和开具发票。
 
 ## 设置结算 {#set-up-billing}
 
 您需要一个 Delino 账户。要关联组织，您必须是该 OwnSand 组织的所有者，同时也是结算账户的所有者或管理员。
 
-1. 登录 [Delino Accounts](https://accounts.delino.io)，打开**账单**。
-2. 选择**创建结算账户**，输入名称，然后选择**创建**。系统会打开新结算账户的页面，您就是该账户的所有者。
-3. 在**概览**中，选择**开通订阅**。在 Polar 结账页面完成付款。
-4. 等待订阅状态变为**生效中**。Polar 确认付款后，页面会更新。额度会显示在**余额**中，有时会比状态更新稍晚一些。
-5. 在 [OwnSand 控制台](https://console.delino.io/products/ownsand)中打开组织，依次打开**设置**和**计费与用量**。 产品链接会打开您的个人组织。如需团队协作，请先在 Delino Console 中选择团队组织，再从该组织打开产品。
+1. 登录 [Delino Accounts](https://accounts.delino.io)，打开**结算**。
+2. 选择**创建结算账户**，输入名称，然后选择**创建**。系统会打开新结算账户的页面，您将成为该账户的所有者。
+3. 在**概览**中，选择**开始订阅**。在 Polar 结账页面完成付款。
+4. 等待订阅状态变为**有效**。Polar 确认付款后，页面会自动更新。预付额度会显示在**余额**中，有时会在状态变更后稍晚显示。
+5. 在 [OwnSand 控制台](https://console.delino.io/products/ownsand)中，打开组织，依次选择**设置**和**结算与用量**。产品链接默认打开您的个人组织。如果您要与团队协作，请先在 Delino Console 中选择团队的组织，再从该组织打开产品。
 6. 选择**关联结算账户**，选择要关联的结算账户，然后选择**关联**。
 
-现在，**计费与用量**页面会显示**有效**状态、结算账户名称和余额。在 Delino Accounts 中，该组织会显示在**组织**列表中。
+此时，**结算与用量**会显示**有效**状态、结算账户名称和余额。在 Delino Accounts 中，该组织会出现在**组织**列表中。
 
-如果组织显示**此组织已受限**，则表示结算账户没有有效订阅，或额度已用尽。请参阅[余额耗尽时](/zh-Hans/guide/accounts-billing/non-payment)。
+如果组织显示**此组织已被停用**，则表示结算账户没有有效订阅或预付额度已用完。请参阅[预付额度用完时](/zh-Hans/guide/accounts-billing/non-payment)。
 
 ## 更改或解除关联
 
 已关联结算账户的组织无法再关联其他结算账户。要更换结算账户，请按以下步骤操作：
 
-1. 在 OwnSand 控制台中，依次打开**设置**和**计费与用量**。
-2. 选择**解除结算账户关联**并确认。OwnSand 会立即封锁该组织。
-3. 选择**关联结算账户**，然后选择新的结算账户。如果新账户有有效订阅和额度，OwnSand 会解除封锁。
+1. 在 OwnSand 控制台中，打开**设置**，然后选择**结算与用量**。
+2. 选择**解除结算账户关联**并确认。OwnSand 会立即停用该组织。
+3. 选择**关联结算账户**，然后选择新的结算账户。如果新账户有有效订阅且仍有预付额度，OwnSand 会重新启用该组织。
 
-更换前产生的用量仍留在原结算账户中。
+更换前产生的用量仍计入原结算账户。
 
 转让组织所有权也会解除关联。新所有者必须关联自己拥有的结算账户，或自己担任管理员的结算账户。
 
 ## 本节页面
 
-| 任务                                       | 页面                                                            |
-| ------------------------------------------ | --------------------------------------------------------------- |
-| 登录、更改语言                             | [Delino 账户](/zh-Hans/guide/accounts-billing/account)          |
-| 邀请成员、更改角色、转让或删除结算账户     | [成员和角色](/zh-Hans/guide/accounts-billing/members)           |
-| 开始或取消订阅、充值、查看发票             | [订阅与额度](/zh-Hans/guide/accounts-billing/credit)            |
-| 估算费用、查看每月用量                     | [价格与用量](/zh-Hans/guide/accounts-billing/prices)            |
-| 了解额度用尽后哪些服务会停止，以及如何恢复 | [余额耗尽时](/zh-Hans/guide/accounts-billing/non-payment)       |
-| 查找错误消息的原因                         | [结算问题排查](/zh-Hans/guide/accounts-billing/troubleshooting) |
+| 任务                                               | 页面                                                            |
+| -------------------------------------------------- | --------------------------------------------------------------- |
+| 登录、更改语言                                     | [Delino 账户](/zh-Hans/guide/accounts-billing/account)          |
+| 邀请成员、更改角色、转让或删除结算账户             | [成员与角色](/zh-Hans/guide/accounts-billing/members)           |
+| 开始或取消订阅、充值、查看发票                     | [订阅与预付额度](/zh-Hans/guide/accounts-billing/credit)        |
+| 估算费用、查看每月用量                             | [价格与用量](/zh-Hans/guide/accounts-billing/prices)            |
+| 了解预付额度用完后哪些服务会停止，以及如何恢复服务 | [预付额度用完时](/zh-Hans/guide/accounts-billing/non-payment)   |
+| 查找错误消息的原因                                 | [结算问题排查](/zh-Hans/guide/accounts-billing/troubleshooting) |

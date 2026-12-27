@@ -1,24 +1,24 @@
 # Geräte verwalten
 
-Der Inhaber und die OwnSand-[Administratoren](/de/guide/ownsand/organizations#roles) können die Limits eines Geräts festlegen, seine Updates steuern und es entfernen. Alle mit Zugriff auf OwnSand können die Geräte sehen.
+Der Inhaber und die [Administratoren](/de/guide/ownsand/organizations#roles) von OwnSand können die Limits eines Geräts festlegen, seine Updates steuern und es entfernen. Alle Personen mit Zugriff auf OwnSand können die Geräte sehen.
 
 ## Gerätestatus
 
-Die Geräteliste in der Konsole und `delino ownsand device list` zeigen die folgenden Status an:
+Die Geräteliste in der Konsole und `delino ownsand device list` zeigen folgende Status an:
 
-| Status   | Bedeutung                                                                                                                                      |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Online   | Der Agent ist verbunden. Dem Gerät können Sandboxes zugewiesen werden, sofern seine Limits dies zulassen                                       |
-| Offline  | Der Agent ist nicht verbunden. Seine Sandboxes werden als **Nicht erreichbar** angezeigt und dem Gerät werden keine neuen Sandboxes zugewiesen |
-| Entfernt | Das Gerät wurde aus der Organisation entfernt                                                                                                  |
+| Status   | Bedeutung                                                                                                                           |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Online   | Der Agent ist verbunden. Das Gerät kann Sandboxes erhalten, wenn seine Limits dies zulassen                                         |
+| Offline  | Der Agent ist nicht verbunden. Seine Sandboxes werden als **Nicht erreichbar** angezeigt und das Gerät erhält keine neuen Sandboxes |
+| Entfernt | Das Gerät wurde aus der Organisation entfernt                                                                                       |
 
-OwnSand markiert ein Gerät als offline, sobald die Verbindung getrennt wird oder 45 Sekunden seit der letzten Nachricht des Agenten vergangen sind. Auf der Geräteseite werden außerdem die Kapazität des Hosts, die unterstützten Gastbetriebssysteme und der Zeitpunkt des letzten Kontakts angezeigt.
+OwnSand markiert ein Gerät als offline, sobald die Verbindung geschlossen wird oder 45 Sekunden seit der letzten Nachricht des Agenten vergangen sind. Auf der Geräteseite sehen Sie außerdem die Kapazität des Hosts, die unterstützten Gastbetriebssysteme und den Zeitpunkt des letzten Kontakts.
 
 Wenn ein Gerät offline ist, können seine Sandboxes weiterlaufen. Der Agent setzt ihre Zeitlimits auch ohne Verbindung durch. Sobald das Gerät wieder verbunden ist, zeigt OwnSand den tatsächlichen Status jeder Sandbox an.
 
 ## Limits festlegen {#limits}
 
-Die Limits geben an, wie viele Ressourcen alle Sandboxes auf dem Gerät zusammen nutzen dürfen. Bei einem neuen Gerät sind die Limits 0, daher führt es keine Sandboxes aus.
+Die Limits legen fest, wie viele Ressourcen alle Sandboxes auf dem Gerät zusammen nutzen können. Bei einem neuen Gerät sind die Limits auf 0 gesetzt, sodass darauf keine Sandboxes laufen.
 
 1. Öffnen Sie in der Konsole **Geräte** und wählen Sie das Gerät aus.
 2. Ändern Sie unter **Limits** die Werte.
@@ -28,57 +28,57 @@ Die Limits geben an, wie viele Ressourcen alle Sandboxes auf dem Gerät zusammen
 | ------------------------------ | ----------------------------------------------------------------------------------------------- |
 | **vCPU-Limit**                 | Gesamtzahl der vCPUs. Eine einzelne Sandbox kann nie mehr vCPUs als diesen Wert erhalten        |
 | **Arbeitsspeicherlimit (MiB)** | Gesamter Arbeitsspeicher                                                                        |
-| **Speicherplatzlimit (GiB)**   | Gesamte Festplattenkapazität der Sandboxes                                                      |
+| **Festplattenlimit (GiB)**     | Gesamte Festplattengröße aller Sandboxes                                                        |
 | **vCPU-Überbuchung**           | 100 % bis 400 % in Schritten von 25 %. OwnSand kann diesen Prozentsatz des vCPU-Limits zuweisen |
 
-- Wählen Sie die Limits so, dass genügend Arbeits- und Festplattenspeicher für das Betriebssystem des Geräts verbleibt. OwnSand gleicht Ihre Limits nicht mit der Kapazität des Hosts ab.
-- Snapshots und Basis-Images werden nicht auf das Festplattenlimit angerechnet, belegen aber Festplattenspeicher. Zusätzlich zum Limit prüft OwnSand den vom Gerät gemeldeten freien Festplattenspeicher.
-- Nutzen Sie die Überbuchung, wenn die Sandboxes die meiste Zeit im Leerlauf sind, etwa bei Programmieragenten, die auf ein Modell warten. Für Arbeits- und Festplattenspeicher ist keine Überbuchung möglich.
-- Sie können ein Limit unterhalb der aktuellen Nutzung festlegen. Die bestehenden Sandboxes laufen weiter und dem Gerät werden erst wieder neue Sandboxes zugewiesen, wenn genügend Kapazität frei ist.
-- Sandboxes mit dem Status „Wird erstellt“, „Wird ausgeführt“, „Pausiert“ und „Wird gelöscht“ belegen Kapazität. Eine pausierte Sandbox behält ihre vCPUs und ihren Arbeitsspeicher.
+- Wählen Sie die Limits so, dass genügend Arbeitsspeicher und Festplattenspeicher für das Betriebssystem des Geräts verbleiben. OwnSand gleicht Ihre Limits nicht mit der Kapazität des Hosts ab.
+- Snapshots und Basis-Images werden nicht auf das Festplattenlimit angerechnet, belegen aber Festplattenspeicher. Zusätzlich zum Limit prüft OwnSand den freien Festplattenspeicher, den das Gerät meldet.
+- Nutzen Sie die Überbuchung, wenn Sandboxes die meiste Zeit im Leerlauf sind, etwa bei Programmieragenten, die auf ein Modell warten. Arbeitsspeicher und Festplattenspeicher können Sie nicht überbuchen.
+- Sie können ein Limit unterhalb der aktuellen Nutzung festlegen. Bestehende Sandboxes laufen weiter und das Gerät erhält keine neuen Sandboxes, bis wieder genügend Kapazität frei ist.
+- Sandboxes belegen Kapazität, während sie erstellt werden, laufen, pausiert sind oder gelöscht werden. Eine pausierte Sandbox behält ihre vCPUs und ihren Arbeitsspeicher, sofern der Agent nicht [ihren Arbeitsspeicher auf der Festplatte speichert](/de/guide/ownsand/sandboxes#pause).
 
 ## Gerät leeren {#drain}
 
-OwnSand hat keinen Schalter zum Deaktivieren eines Geräts. Um die Zuweisung neuer Sandboxes zu verhindern, setzen Sie die Limits auf 0:
+In OwnSand gibt es keinen Schalter zum Deaktivieren eines Geräts. Damit das Gerät keine neuen Sandboxes erhält, setzen Sie die Limits auf 0:
 
-1. Notieren Sie die aktuellen Limits.
-2. Setzen Sie die Limits für vCPUs, Arbeitsspeicher und Festplattenspeicher auf `0` und speichern Sie sie. Neue Sandboxes werden anderen Geräten zugewiesen.
-3. Warten Sie, bis die Sandboxes beendet sind, oder löschen Sie sie. Filtern Sie die Sandbox-Liste nach Gerät, um sie anzuzeigen. Die Liste zeigt die Sandboxes, die SandRun erstellt, nicht an. Warten Sie, bis diese beendet sind, oder brechen Sie die zugehörige Arbeit in SandRun ab.
+1. Notieren Sie sich die aktuellen Limits.
+2. Setzen Sie die Limits für vCPUs, Arbeitsspeicher und Festplattenspeicher auf `0` und speichern Sie die Änderungen. Neue Sandboxes werden anderen Geräten zugewiesen.
+3. Warten Sie, bis die Sandboxes beendet sind, oder löschen Sie sie. Filtern Sie die Sandbox-Liste nach Gerät, um die Sandboxes anzuzeigen. Die Liste enthält keine Sandboxes, die SandRun erstellt. Warten Sie, bis diese beendet sind, oder brechen Sie die zugehörigen Aufgaben in SandRun ab.
 4. Führen Sie die Wartungsarbeiten durch.
 5. Setzen Sie die Limits auf die vorherigen Werte zurück.
 
-**Warnung:** Wenn Sie den Agenten stoppen oder neu starten oder den Computer neu starten, werden alle Sandboxes auf dem Gerät beendet, auch die pausierten. Sie werden mit dem Status **Fehlgeschlagen** und dem Grund **Auf dem Gerät verloren** angezeigt. Snapshots bleiben erhalten.
+**Warnung:** Wenn Sie den Agenten stoppen oder neu starten oder den Computer neu starten, werden alle Sandboxes beendet. Ausgenommen sind pausierte Sandboxes mit einem [vollständig gespeicherten Arbeitsspeicherzustand](/de/guide/ownsand/sandboxes#pause). Verlorene Sandboxes werden als **Fehlgeschlagen** mit dem Grund **Auf dem Gerät verloren gegangen** angezeigt. Snapshots bleiben erhalten.
 
 ## Agenten aktualisieren {#updates}
 
-Der Agent kann sich selbst aktualisieren. Er lädt eine signierte Version herunter, prüft die Signatur und den Hashwert und installiert die Version, wenn sich auf dem Gerät keine Sandboxes befinden und keine Snapshot-Übertragung läuft. Anschließend startet der Dienst die neue Version.
+Der Agent kann sich selbst aktualisieren. Er lädt eine signierte Version herunter, prüft die Signatur und den Hashwert und installiert die Version, sobald sich das Gerät im Leerlauf befindet. Eine Sandbox blockiert das Update, es sei denn, sie ist pausiert und ihr Arbeitsspeicherzustand wurde vollständig gespeichert. Auch die Übertragung und Wiederherstellung von Snapshots blockieren die Installation. Anschließend startet der Dienst die neue Version.
 
-Die Richtlinie der Organisation legt fest, welche Version die Geräte erhalten. Ein Inhaber oder Administrator kann sie unter **Einstellungen**, **Allgemein & Richtlinie**, **Richtlinie für die Agent-Version** ändern:
+Die Richtlinie der Organisation legt fest, welche Version die Geräte erhalten. Der Inhaber oder ein Administrator kann sie unter **Einstellungen**, **Allgemein & Richtlinien**, **Richtlinie für Agentenversionen** ändern:
 
-| Aktualisierungsmodus           | Auswirkung                                                                                                                                      |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Standardversion übernehmen** | Die Geräte installieren die von OwnSand ausgewählte Standardversion. Dies ist die Standardeinstellung. Eine ältere Version wird nie installiert |
-| **Version fixieren**           | Die Geräte installieren die von Ihnen angegebene Version, auch wenn sie älter ist                                                               |
-| **Updates aussetzen**          | Die Geräte behalten ihre aktuelle Version                                                                                                       |
+| Updatemodus                   | Auswirkung                                                                                                                                      |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Standardversion verwenden** | Die Geräte installieren die von OwnSand ausgewählte Standardversion. Dies ist die Standardeinstellung. Eine ältere Version wird nie installiert |
+| **Version festlegen**         | Die Geräte installieren die von Ihnen eingegebene Version, auch wenn sie älter ist                                                              |
+| **Updates aussetzen**         | Die Geräte behalten ihre Version                                                                                                                |
 
-Die Standardversion kann älter sein als die neueste auf GitHub veröffentlichte Version. Wenn eine Version aus Sicherheitsgründen zurückgezogen wird, erhalten Geräte mit dieser Version in jedem Modus die Standardversion.
+Die Standardversion kann älter sein als die neueste auf GitHub veröffentlichte Version. Wird eine Version aus Sicherheitsgründen widerrufen, erhalten Geräte mit dieser Version in jedem Modus die Standardversion.
 
-Die Geräteliste zeigt neben der Agentenversion den Aktualisierungsstatus an:
+Die Geräteliste zeigt neben der Agentenversion den Updatestatus an:
 
-| Status                                         | Bedeutung                                                                                                           |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| **Auf dem neuesten Stand**                     | Kein Update erforderlich                                                                                            |
-| **Wird heruntergeladen**                       | Der Agent lädt die Version gerade herunter und prüft sie                                                            |
-| **Wartet auf Leerlauf**                        | Das Update ist bereit. Der Agent installiert es, sobald keine Sandboxes mehr vorhanden sind                         |
-| **Wird installiert**                           | Der Agent installiert gerade das Update. Währenddessen werden dem Gerät keine Sandboxes zugewiesen                  |
-| **Update fehlgeschlagen**                      | Der Download, die Prüfung oder die Installation ist fehlgeschlagen. Die Ursache finden Sie im Agentenprotokoll      |
-| **Version zurückgezogen, wartet auf Leerlauf** | Die Version wurde zurückgezogen. Dem Gerät werden bis zur Installation des Updates keine neuen Sandboxes zugewiesen |
+| Status                                      | Bedeutung                                                                                                 |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Aktuell**                                 | Es ist kein Update erforderlich                                                                           |
+| **Download läuft**                          | Der Agent lädt die Version herunter und prüft sie                                                         |
+| **Warten auf Leerlauf**                     | Das Update ist bereit. Der Agent installiert es, sobald sich das Gerät im Leerlauf befindet               |
+| **Installation läuft**                      | Der Agent installiert das Update. Währenddessen erhält das Gerät keine Sandboxes                          |
+| **Update fehlgeschlagen**                   | Der Download, die Prüfung oder die Installation ist fehlgeschlagen. Die Ursache steht im Agentenprotokoll |
+| **Version widerrufen, Warten auf Leerlauf** | Die Version wurde widerrufen. Das Gerät erhält keine neuen Sandboxes, bis das Update installiert ist      |
 
-Wenn ein Gerät länger als 24 Stunden auf den Leerlauf wartet, weist OwnSand ihm bis zur Installation des Updates keine neuen Sandboxes mehr zu. Sandboxes mit einer maximalen TTL werden nach spätestens 7 Tagen beendet. Eine Sandbox [ohne maximale TTL](/de/guide/ownsand/sandboxes#no-maximum-ttl) kann das Update länger verzögern. Löschen Sie sie, damit der Agent das Update installieren kann.
+Wenn ein Gerät seit mehr als 24 Stunden auf den Leerlauf wartet, weist OwnSand ihm keine neuen Sandboxes mehr zu, bis das Update installiert ist. Sandboxes mit einer maximalen TTL enden nach spätestens 7 Tagen. Eine Sandbox [ohne maximale TTL](/de/guide/ownsand/sandboxes#no-maximum-ttl) kann das Update länger verzögern. Löschen Sie sie, damit der Agent das Update installieren kann.
 
-### Eine Version manuell installieren
+### Eine Version selbst installieren
 
-Unter Linux und macOS können Sie die ausführbare Datei ersetzen. [Leeren Sie zuerst das Gerät](#drain). Laden Sie dann die Version herunter und prüfen Sie ihren Hashwert wie bei der Erstinstallation. Führen Sie anschließend folgenden Befehl aus:
+Unter Linux und macOS können Sie die ausführbare Datei ersetzen. [Leeren Sie zuerst das Gerät](#drain). Laden Sie dann die Version herunter, prüfen Sie ihren Hashwert wie bei der Erstinstallation und führen Sie folgenden Befehl aus:
 
 ```sh
 sudo install -m 0755 <downloaded-file> /usr/local/bin/ownsand-agent
@@ -95,19 +95,19 @@ sc.exe delete ownsand-agent
 sc.exe start ownsand-agent
 ```
 
-Wenn Sie [Umgebungsvariablen](/de/guide/ownsand/agent#environment-variables) für den Agenten verwenden, setzen Sie diese vor `service install` erneut.
+Wenn Sie die [Umgebungsvariablen](/de/guide/ownsand/agent#environment-variables) des Agenten verwenden, setzen Sie sie vor `service install` erneut.
 
 ## Gerät entfernen {#remove}
 
 1. Öffnen Sie in der Konsole **Geräte** und wählen Sie das Gerät aus.
-2. Wählen Sie unter **Gerät entfernen** die Option **Gerät entfernen** und bestätigen Sie die Auswahl.
+2. Wählen Sie unter **Gerät entfernen** die Option **Gerät entfernen** und bestätigen Sie den Vorgang.
 
-Beim Entfernen eines Geräts geschieht Folgendes:
+Wenn Sie ein Gerät entfernen, führt OwnSand folgende Schritte aus:
 
-- Die Zugangsdaten des Geräts werden widerrufen.
-- Die Sandboxes des Geräts werden mit dem Grund **Gerät entfernt** beendet.
-- Die Snapshots des Geräts und die Vorlagen, die diese verwenden, werden gelöscht. Exportierte Snapshots bleiben ebenso erhalten wie Snapshots, von denen ein anderes Gerät eine Kopie hat.
-- Der Agent wird angewiesen, alle lokalen Daten einschließlich der Basis-Images zu löschen. Wenn das Gerät offline ist, führt der Agent diesen Schritt aus, sofern innerhalb eines Jahres wieder eine Verbindung hergestellt wird.
+- OwnSand widerruft die Zugangsdaten des Geräts.
+- OwnSand beendet die Sandboxes des Geräts mit dem Grund **Gerät entfernt**.
+- OwnSand löscht die Snapshots des Geräts und die Vorlagen, die sie verwenden. Exportierte Snapshots bleiben erhalten, ebenso wie Snapshots, von denen ein anderes Gerät eine Kopie hat.
+- OwnSand weist den Agenten an, alle seine lokalen Daten einschließlich der Basis-Images zu löschen. Ist das Gerät offline, löscht der Agent die Daten, wenn er innerhalb eines Jahres wieder eine Verbindung herstellt.
 
 Deinstallieren Sie anschließend den Agenten auf dem Gerät. Unter Linux:
 
@@ -134,10 +134,10 @@ Remove-Item -Recurse "$env:ProgramFiles\OwnSand Agent"
 
 ## Gerät zurücksetzen {#reset}
 
-`ownsand-agent reset --yes` löscht alle Sandboxes, Snapshots, Basis-Images und den Geräteschlüssel auf dem Computer. OwnSand wird darüber nicht informiert. Verwenden Sie den Befehl in folgenden Fällen:
+`ownsand-agent reset --yes` löscht alle Sandboxes, Snapshots, Basis-Images und den Geräteschlüssel auf dem Computer. OwnSand wird darüber nicht benachrichtigt. Verwenden Sie den Befehl in folgenden Fällen:
 
 - Das Gerät wurde vor mehr als einem Jahr aus der Organisation entfernt oder kann keine Verbindung mehr herstellen.
-- Sie möchten den Computer in einer anderen Organisation registrieren. Entfernen Sie ihn zuerst aus seiner aktuellen Organisation.
+- Sie möchten den Computer bei einer anderen Organisation registrieren. Entfernen Sie ihn zunächst aus seiner aktuellen Organisation.
 
 Stoppen Sie vor dem Zurücksetzen den Dienst:
 
@@ -146,9 +146,9 @@ sudo systemctl stop ownsand-agent
 sudo ownsand-agent reset --yes
 ```
 
-Um den Computer wieder zu verwenden, registrieren Sie ihn mit einem neuen Token, installieren Sie die Basis-Images und starten Sie den Dienst. OwnSand behandelt ihn als neues Gerät, daher sind seine Limits 0.
+Um den Computer wieder zu verwenden, registrieren Sie ihn mit einem neuen Token, installieren Sie die Basis-Images und starten Sie den Dienst. OwnSand behandelt ihn als neues Gerät, daher sind seine Limits auf 0 gesetzt.
 
 ## Nächste Schritte
 
 - [Geräteagent](/de/guide/ownsand/agent): Befehle, Variablen und Dateien.
-- [Fehlerbehebung](/de/guide/ownsand/troubleshooting): Offlinegeräte und fehlgeschlagene Prüfungen.
+- [Fehlerbehebung](/de/guide/ownsand/troubleshooting): Geräte im Offlinestatus und fehlgeschlagene Prüfungen.

@@ -12,12 +12,12 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 | 磁盘     | 有足够的空间存放基础镜像和所有沙箱的磁盘                                             |
 | 网络     | 允许向[防火墙表](/zh-Hans/guide/ownsand/networking#firewall)中列出的主机发起出站连接 |
 
-无需安装 Firecracker 或其他虚拟机监控程序。
+您不需要 Firecracker 或其他虚拟机监控程序。
 
 ## 安装代理程序
 
-1. 按照快速入门的[第 1 步](/zh-Hans/guide/ownsand/quickstart#create-an-organization)和[第 2 步](/zh-Hans/guide/ownsand/quickstart#link-billing)选择组织并关联结算账户。
-2. 从最新的[设备代理程序发布版本](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-darwin-arm64` 和 `SHA256SUMS`。
+1. 按照快速入门指南的[第 1 步](/zh-Hans/guide/ownsand/quickstart#create-an-organization)和[第 2 步](/zh-Hans/guide/ownsand/quickstart#link-billing)选择您的组织并关联结算账户。
+2. 从最新的[设备代理程序发行版](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-darwin-arm64` 和 `SHA256SUMS`。
 3. 校验文件并安装：
 
    ```sh
@@ -26,9 +26,9 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
    sudo install -m 0755 ownsand-agent-darwin-arm64 /usr/local/bin/ownsand-agent
    ```
 
-   第一条命令会输出 `ownsand-agent-darwin-arm64: OK`。该文件已使用 Developer ID 签名并通过公证。请勿重新签名，因为该签名包含启动虚拟机所需的权限。
+   第一条命令会输出 `ownsand-agent-darwin-arm64: OK`。该文件带有 Developer ID 签名，且已通过公证。请勿重新签名，因为该签名包含启动虚拟机所需的权限。
 
-4. 在控制台中，打开**注册令牌**，然后选择**创建令牌**。接着，运行以下命令注册 Mac，粘贴令牌并按 Enter 键：
+4. 在控制台中打开**注册令牌**，然后选择**创建令牌**。接着运行以下命令注册 Mac，粘贴令牌并按 Enter 键：
 
    ```sh
    sudo ownsand-agent enroll
@@ -42,14 +42,14 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
    sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist
    ```
 
-7. 使用 `sudo ownsand-agent status` 检查设备。连接状态应为 `connected`。
-8. 在控制台中，打开**设备**，选择这台 Mac 并设置其限额。
+7. 使用 `sudo ownsand-agent status` 检查设备状态。连接状态应为 `connected`。
+8. 在控制台中打开**设备**，选择这台 Mac 并设置其资源限制。
 
 ## 添加 Linux 基础镜像
 
-如果使用 [Delino 提供的镜像](/zh-Hans/guide/ownsand/base-images#download-the-linux-image)，请运行 `sudo ownsand-agent image install`，并跳过下面两个步骤。如果要自行构建小型镜像，请执行以下步骤：
+如需使用 [Delino 提供的镜像](/zh-Hans/guide/ownsand/base-images#download-the-linux-image)，请运行 `sudo ownsand-agent image install`，然后跳过以下两个步骤。如果您想自行构建小型镜像，请按以下步骤操作：
 
-1. 在这台 Mac 或其他计算机上构建 `arm64` 镜像。构建需要 Git、Go 1.26 或更高版本以及 Docker。
+1. 在这台 Mac 或另一台计算机上构建 `arm64` 镜像。构建需要 Git、Go 1.26 或更高版本以及 Docker。
 
    ```sh
    git clone https://github.com/delinoio/mono.git
@@ -57,7 +57,7 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
    cmds/ownsand-agent/images/linux/build-image.sh arm64 "$HOME/ownsand-image"
    ```
 
-2. 将镜像复制到状态目录：
+2. 将镜像复制到状态目录中：
 
    ```sh
    sudo install -d -m 0700 "/Library/Application Support/ownsand-agent/images/linux"
@@ -68,9 +68,9 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 
 ## 添加 macOS 基础镜像 {#macos-base-image}
 
-代理程序会将 macOS 安装到新的磁盘镜像中。除非您提供恢复镜像，否则代理程序会从 Apple 下载这台 Mac 支持的最新 macOS 版本。您的组织负责遵守 macOS 的许可条款。
+代理程序会将 macOS 安装到新的磁盘镜像中。除非您提供恢复镜像，否则代理程序会从 Apple 下载这台 Mac 支持的最新 macOS 版本。您的组织有责任遵守 macOS 的许可条款。
 
-1. 使用与代理程序版本对应的源代码构建客户机辅助程序。代理程序会将其安装到镜像中。此步骤需要 Git 和 Go 1.26 或更高版本。
+1. 使用与您的代理程序版本对应的源代码构建客户机辅助程序。代理程序会将其安装到镜像中。此步骤需要 Git 和 Go 1.26 或更高版本。
 
    ```sh
    git clone --depth 1 --branch "ownsand-agent@$(ownsand-agent version)" https://github.com/delinoio/mono.git ownsand-source
@@ -85,20 +85,20 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
    sudo ownsand-agent image build --guest-binary ./ownsand-guest
    ```
 
-构建过程中会以 JSON 行格式输出进度。构建完成后，会输出 `Built the macOS base image`。正在运行的代理程序会向 OwnSand 报告新镜像，无需重启代理程序。
+构建过程中会逐行以 JSON 格式输出进度。构建完成后，会输出 `Built the macOS base image`。正在运行的代理程序会向 OwnSand 报告新镜像。您无需重启代理程序。
 
-| 参数             | 默认值                                                           | 含义                                  |
-| ---------------- | ---------------------------------------------------------------- | ------------------------------------- |
-| `--os`           | 在 Mac 上为 `macos`                                              | 客户机操作系统                        |
-| `--ipsw`         | 从 Apple 下载支持的最新版本                                      | 恢复镜像文件                          |
-| `--guest-binary` | 先在代理程序所在目录中查找 `ownsand-guest`，然后在 `PATH` 中查找 | 适用于 `arm64` macOS 的客户机辅助程序 |
-| `--disk-gib`     | `64`                                                             | 镜像的磁盘大小                        |
-| `--cpus`         | `4`                                                              | 构建所用虚拟机的 vCPU 数量            |
-| `--memory-mib`   | `8192`，但不超过主机内存的一半                                   | 构建所用虚拟机的内存大小              |
+| 选项             | 默认值                                                         | 含义                                  |
+| ---------------- | -------------------------------------------------------------- | ------------------------------------- |
+| `--os`           | 在 Mac 上为 `macos`                                            | 客户机操作系统                        |
+| `--ipsw`         | 从 Apple 下载最新的受支持版本                                  | 恢复镜像文件                          |
+| `--guest-binary` | 先在代理程序所在目录中查找 `ownsand-guest`，再在 `PATH` 中查找 | 适用于 `arm64` macOS 的客户机辅助程序 |
+| `--disk-gib`     | `64`                                                           | 镜像的磁盘大小                        |
+| `--cpus`         | `4`                                                            | 用于构建镜像的虚拟机的 vCPU 数量      |
+| `--memory-mib`   | `8192`，但不超过主机内存的一半                                 | 用于构建镜像的虚拟机的内存大小        |
 
-macOS 沙箱的磁盘不能小于镜像的磁盘。使用默认值时，请为 macOS 沙箱分配至少 64 GiB 的磁盘空间。恢复镜像也可能对 vCPU 数量和内存大小有最低要求。
+macOS 沙箱的磁盘大小不得小于镜像的磁盘大小。使用默认值时，请在创建 macOS 沙箱时分配至少 64 GiB 的磁盘空间。恢复镜像也可能对 vCPU 数量和内存大小有最低要求。
 
-macOS 沙箱以 root 身份运行命令，没有可用于登录的用户账户。构建过程会关闭睡眠、Spotlight 索引和 macOS 更新自动检查。您无法在客户机中更新 macOS。如需获取新版本，请重新构建镜像。
+macOS 沙箱以 root 身份运行命令，没有可供登录的用户账户。构建过程中会关闭睡眠、Spotlight 索引和 macOS 更新自动检查功能。您无法在客户机中更新 macOS。如需使用新版本，请重新构建镜像。
 
 ## 服务 {#service}
 
@@ -110,17 +110,17 @@ macOS 沙箱以 root 身份运行命令，没有可用于登录的用户账户�
 | 查看日志         | `sudo tail -f /Library/Logs/ownsand-agent.log`                                         |
 | 查看代理程序状态 | `sudo ownsand-agent status`                                                            |
 
-服务会在 Mac 开机时、用户登录前启动。请将 Mac 设置为不进入睡眠。睡眠中的 Mac 处于离线状态。
+服务会在 Mac 启动时、用户登录前启动。请将 Mac 设置为不进入睡眠状态。处于睡眠状态的 Mac 会离线。
 
-**警告：** 停止或重启服务会终止这台 Mac 上的所有沙箱。在进行计划内维护之前，请先[排空设备](/zh-Hans/guide/ownsand/manage-devices#drain)。
+**警告：** 默认情况下，停止或重启服务会终止这台 Mac 上的所有沙箱，包括[已暂停的沙箱](/zh-Hans/guide/ownsand/sandboxes#pause)。在进行计划内维护之前，请先[排空设备](/zh-Hans/guide/ownsand/manage-devices#drain)。
 
 ## 限制
 
-- 一台 Mac 上最多可同时存在两个 macOS 沙箱。已暂停的沙箱计入此限制，Linux 沙箱不计入。
-- 代理程序使用自身的网络程序为沙箱提供网络访问。它不会在 Mac 上创建网络接口或防火墙规则。
+- 一台 Mac 上同时最多可以有两个 macOS 沙箱。已暂停的沙箱计入此限制，Linux 沙箱不计入。
+- 代理程序使用自带的网络程序将沙箱连接到网络，不会在 Mac 上创建网络接口或防火墙规则。
 - macOS 快照只能在支持该快照硬件型号的 Mac 上运行。
 
 ## 后续步骤
 
-- [管理设备](/zh-Hans/guide/ownsand/manage-devices)：设置限额、更新和移除设备。
+- [管理设备](/zh-Hans/guide/ownsand/manage-devices)：设置资源限制、更新和移除设备。
 - [快照和模板](/zh-Hans/guide/ownsand/snapshots-and-templates)：保留已准备好的 macOS 磁盘。

@@ -139,7 +139,7 @@ The [shared directory](servers-sandcrew-api-foundation.md#shared-directory) repl
 - Logs use `log/slog` in Go with OpenTelemetry to self-hosted Grafana. No log record, metric label, audit event or analytics event contains tokens, credentials, secrets, prompts, agent output, tool output or file contents.
 - Console UX follows the Toss Design Guidelines, uses `delino-ui` components with light and dark themes, closes dialogs with `Esc` and focuses the single critical input of a form. Browser end-to-end tests follow the [e2e contract](repository-e2e-contract.md).
 - Product analytics use PostHog Cloud, server-side only ([control plane contract](servers-sandcrew-api-foundation.md#product-analytics)).
-- SandCrew has no public user documentation in `apps/delino-docs` in the MVP.
+- The MVP had no public user guide. The [SandCrew guide](https://docs.delino.io/guide/sandcrew) now covers setup, credentials, session secrets, session controls and troubleshooting in `apps/delino-docs`.
 - SandCrew needs no feature flag. It is a new product with a new console, so no existing behavior needs protection. The SandRun and OwnSand changes are additive and backward compatible, and only the new scope and new runner profiles use them.
 
 ### Deviations from repository defaults

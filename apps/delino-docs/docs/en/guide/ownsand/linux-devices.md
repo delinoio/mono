@@ -54,7 +54,7 @@ Agent version 0.4.0 or later uses jails. If you changed the service to run as an
 
 `systemd` restarts the agent 5 seconds after it stops, unless the device is not enrolled.
 
-**Warning:** Stopping or restarting the service ends every sandbox on the device. Before planned work, [drain the device](/guide/ownsand/manage-devices#drain).
+**Warning:** By default, stopping or restarting the service ends every sandbox on the device, including [paused sandboxes](/guide/ownsand/sandboxes#pause). Before planned work, [drain the device](/guide/ownsand/manage-devices#drain).
 
 ## Use other paths
 

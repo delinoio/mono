@@ -1,22 +1,22 @@
 # デバイスエージェント
 
-このページでは、`ownsand-agent` のコマンド、設定、ファイル、終了コードについて説明します。コマンドは、Linux と macOS では root として、Windows では管理者権限のプロンプトで実行してください。
+このページでは、`ownsand-agent` のコマンド、設定、ファイル、終了コードを一覧で紹介します。Linux と macOS では root として、Windows では管理者権限で開いたプロンプトでコマンドを実行してください。
 
 ## コマンド
 
-| コマンド                        | 用途                                                                                        |
-| ------------------------------- | ------------------------------------------------------------------------------------------- |
-| `ownsand-agent enroll`          | ワンタイム登録トークンを使ってデバイスを組織に追加する                                      |
-| `ownsand-agent run`             | エージェントを実行する。サービスはこのコマンドを使用する                                    |
-| `ownsand-agent status`          | 登録、接続、チェック、サンドボックス、スナップショット、更新の状況を表示する                |
-| `ownsand-agent impact`          | 削除の影響を受けるサンドボックスとローカルデータを JSON で一覧表示する                      |
-| `ownsand-agent image install`   | 署名済みの Linux イメージをダウンロードする（完全なイメージがすでにある場合はそのまま使う） |
-| `ownsand-agent image build`     | macOS または Windows のベースイメージをビルドする                                           |
-| `ownsand-agent reset --yes`     | すべてのローカルデータとデバイスキーを削除する                                              |
-| `ownsand-agent service print`   | サービス定義を表示する。変更は行わない                                                      |
-| `ownsand-agent service install` | サービス定義をインストールする                                                              |
-| `ownsand-agent service migrate` | Windows のみ：旧バージョンのエージェントのサービスを現在の形式に移行する                    |
-| `ownsand-agent version`         | バージョンを表示する                                                                        |
+| コマンド                        | 用途                                                                                                |
+| ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `ownsand-agent enroll`          | 使い捨ての登録トークンを使用してデバイスを組織に追加します                                          |
+| `ownsand-agent run`             | エージェントを実行します。サービスはこのコマンドを使用します                                        |
+| `ownsand-agent status`          | 登録、接続、チェック、サンドボックス、スナップショット、更新の状況を表示します                      |
+| `ownsand-agent impact`          | 削除の影響を受けるサンドボックスとローカルデータの一覧を JSON 形式で表示します                      |
+| `ownsand-agent image install`   | 署名済みの Linux イメージをダウンロードします。完全なイメージがすでにある場合は、そのまま保持します |
+| `ownsand-agent image build`     | macOS または Windows のベースイメージをビルドします                                                 |
+| `ownsand-agent reset --yes`     | すべてのローカルデータとデバイスキーを削除します                                                    |
+| `ownsand-agent service print`   | 何も変更せずにサービス定義を表示します                                                              |
+| `ownsand-agent service install` | サービス定義をインストールします                                                                    |
+| `ownsand-agent service migrate` | Windows のみ：旧バージョンのエージェントのサービスを現在の形式に変更します                          |
+| `ownsand-agent version`         | バージョンを表示します                                                                              |
 
 すべてのコマンドで `--state-dir <directory>` と `--no-color` を使用できます。環境変数 `NO_COLOR` でも色付き表示を無効にできます。
 
@@ -24,21 +24,21 @@
 
 | フラグ         | デフォルト                            | 意味                           |
 | -------------- | ------------------------------------- | ------------------------------ |
-| `--token-file` | 標準入力から 1 行を読み取る           | トークンを含むファイル         |
+| `--token-file` | 標準入力から 1 行を読み取ります       | トークンを含むファイル         |
 | `--name`       | マシンのホスト名                      | OwnSand でのデバイス名         |
 | `--api-url`    | `https://ownsand-relay.api.delino.io` | コントロールプレーンのアドレス |
 
-他のローカルユーザーがプロセスの引数を読み取れるため、トークンを引数として指定することはできません。登録中にネットワーク障害が発生した場合は、同じトークンを使ってコマンドを再実行してください。1 つのトークンで追加できるデバイスは 1 台です。
+他のローカルユーザーがプロセスの引数を読み取れるため、トークンを引数として渡すことはできません。登録中にネットワーク障害が発生した場合は、同じトークンを使用してコマンドを再実行してください。1 つのトークンで追加できるデバイスは 1 台です。
 
-登録後にデバイス名は変更できません。
+登録後にデバイス名を変更することはできません。
 
 ### image build
 
-フラグについては、[macOS デバイス](/ja/guide/ownsand/macos-devices#macos-base-image)と [Windows デバイス](/ja/guide/ownsand/windows-devices#windows-base-image)を参照してください。
+フラグの一覧は、[macOS デバイス](/ja/guide/ownsand/macos-devices#macos-base-image)と [Windows デバイス](/ja/guide/ownsand/windows-devices#windows-base-image)に記載されています。
 
 ### status
 
-`status` はローカルファイルを読み取るため、サービスが実行されていないときでも使用できます。`Connection` 行には、データが記録された日時が表示されます。Linux デバイスでの出力例は次のとおりです。
+`status` はローカルファイルを読み取るため、サービスが実行されていない場合でも機能します。`Connection` 行には、接続データが記録された日時が表示されます。Linux デバイスでの出力例は次のとおりです。
 
 ```text
 Enrollment: enrolled (device <device-id>, organization <organization-id>)
@@ -60,23 +60,24 @@ Snapshots: 1
 
 ## 環境変数 {#environment-variables}
 
-`service install` を実行するときに環境変数を設定してください。このコマンドは、値が設定されている環境変数をサービス定義にコピーします。後から値を変更した場合は、`service install` を再実行し、サービスを再起動してください。Windows では、サービスがインストールされていると `service install` を再実行できないため、先にサービスを削除してください。
+`service install` を実行するときに環境変数を設定してください。このコマンドは、値が設定されている変数をすべてサービス定義にコピーします。後で変数を変更した場合は、`service install` を再実行し、サービスを再起動してください。Windows では、サービスがインストールされていると `service install` を再実行できないため、先にサービスを削除してください。
 
-| 環境変数                             | デフォルト                                                                   | 意味                                             |
-| ------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------ |
-| `OWNSAND_AGENT_STATE_DIR`            | [ファイル](#files)を参照                                                     | すべてのエージェントデータを保存するディレクトリ |
-| `OWNSAND_AGENT_LOG_LEVEL`            | `info`                                                                       | `debug`、`info`、`warn`、`error` のいずれか      |
-| `OWNSAND_AGENT_FIRECRACKER_BINARY`   | `PATH` 上の `firecracker`                                                    | Firecracker の実行ファイル（Linux）              |
-| `OWNSAND_AGENT_LINUX_KERNEL`         | 状態ディレクトリ内の `images/linux/vmlinux`                                  | Linux イメージのカーネル                         |
-| `OWNSAND_AGENT_LINUX_ROOTFS`         | 状態ディレクトリ内の `images/linux/rootfs.ext4`                              | Linux イメージのルートファイルシステム           |
-| `OWNSAND_AGENT_API_URL`              | 登録時のアドレス                                                             | コントロールプレーンのアドレス                   |
-| `OWNSAND_AGENT_RUNTIME`              | Linux では `firecracker`、macOS では `virtualization`、Windows では `hyperv` | 仮想マシンを実行するプログラム                   |
-| `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`                     | 更新用のリリース一覧                             |
-| `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | なし                                                                         | 更新用の追加の公開鍵（カンマ区切り）             |
+| 変数                                 | デフォルト                                                                   | 意味                                                                                                    |
+| ------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `OWNSAND_AGENT_STATE_DIR`            | [ファイル](#files)を参照                                                     | エージェントのすべてのデータを保存するディレクトリ                                                      |
+| `OWNSAND_AGENT_LOG_LEVEL`            | `info`                                                                       | `debug`、`info`、`warn`、`error` のいずれか                                                             |
+| `OWNSAND_AGENT_MEMORY_STATE_PAUSE`   | `false`                                                                      | [一時停止時にメモリをディスクに保存する](/ja/guide/ownsand/sandboxes#pause)ことを試みます（実験的機能） |
+| `OWNSAND_AGENT_FIRECRACKER_BINARY`   | `PATH` 上の `firecracker`                                                    | Firecracker の実行ファイル（Linux）                                                                     |
+| `OWNSAND_AGENT_LINUX_KERNEL`         | 状態ディレクトリ内の `images/linux/vmlinux`                                  | Linux イメージのカーネル                                                                                |
+| `OWNSAND_AGENT_LINUX_ROOTFS`         | 状態ディレクトリ内の `images/linux/rootfs.ext4`                              | Linux イメージのルートファイルシステム                                                                  |
+| `OWNSAND_AGENT_API_URL`              | 登録時のアドレス                                                             | コントロールプレーンのアドレス                                                                          |
+| `OWNSAND_AGENT_RUNTIME`              | Linux では `firecracker`、macOS では `virtualization`、Windows では `hyperv` | 仮想マシンを実行するプログラム                                                                          |
+| `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`                     | 更新用のリリース一覧                                                                                    |
+| `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | なし                                                                         | 更新用の追加の公開鍵（カンマ区切り）                                                                    |
 
-最後の 4 つの環境変数を変更する必要はありません。`OWNSAND_AGENT_RUNTIME` の値 `process` は、OwnSand 自体のテスト用です。
+最後の 4 つの変数は変更する必要がありません。`OWNSAND_AGENT_RUNTIME` の値 `process` は、OwnSand 自体のテスト用です。
 
-**警告：** 実際のデバイスでは、ランタイム `process` を絶対に使用しないでください。隔離されずに、コマンドがホスト上で直接実行されます。
+**警告：** 実際に使用するデバイスでは、`process` ランタイムを決して使用しないでください。このランタイムは、隔離せずにホスト上で直接コマンドを実行します。
 
 ## ファイル {#files}
 
@@ -86,15 +87,15 @@ Snapshots: 1
 | エージェントログ   | systemd ジャーナル                          | `/Library/Logs/ownsand-agent.log`                      | エージェントデータ内の `agent.log` |
 | サービス           | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | サービス `ownsand-agent`           |
 
-エージェントデータには、デバイスキー、サンドボックスのディスク、スナップショット、ベースイメージが含まれます。読み取りができるのは root のみで、Windows では `SYSTEM` と管理者のみです。2 台のマシンで 1 つのデバイス ID を共有することはできないため、`identity.json` をバックアップして別のマシンに復元しないでください。
+エージェントデータには、デバイスキー、サンドボックスのディスク、スナップショット、ベースイメージが含まれます。このデータを読み取れるのは root のみです。Windows では、`SYSTEM` と管理者のみが読み取れます。2 台のマシンで 1 つのデバイス ID を共有することはできないため、`identity.json` をバックアップして別のマシンに復元しないでください。
 
-ログは JSON 形式です。コマンド、コマンド出力、ファイルの内容、認証情報は含まれません。
+ログは JSON 形式です。コマンド、コマンドの出力、ファイルの内容、認証情報は含まれません。
 
 ## 終了コード
 
-| コード | 意味                                                               |
-| ------ | ------------------------------------------------------------------ |
-| `0`    | 成功                                                               |
-| `1`    | エラー                                                             |
-| `2`    | コマンド、フラグ、または設定が正しくない                           |
-| `3`    | デバイスが未登録。このコードで終了した場合、サービスは再起動しない |
+| コード | 意味                                                                             |
+| ------ | -------------------------------------------------------------------------------- |
+| `0`    | 成功                                                                             |
+| `1`    | エラー                                                                           |
+| `2`    | 無効なコマンド、フラグ、または設定                                               |
+| `3`    | デバイスが登録されていません。このコードで終了した場合、サービスは再起動しません |

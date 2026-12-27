@@ -1,0 +1,19 @@
+# Computer einrichten
+
+Verwenden Sie unter macOS oder Windows **Mein Computer**, um Aufgaben mit oder ohne Chat auszuführen. Wählen Sie den reinen Chatmodus nur, wenn Sie kein Linux-Gastsystem ausführen können oder dieser Computer bereits zu einer anderen Organisation gehört. Bei dieser Auswahl bleiben ein vorhandener OwnSand-Dienst und seine Aufträge unverändert.
+
+## Organisation vorbereiten
+
+1. Melden Sie sich bei der [Delino-Konsole](https://console.delino.io) an. Wählen Sie die Organisation aus, auf deren Geräten die Aufgaben ausgeführt werden sollen. Auch andere OwnSand-Mitglieder können diese Kapazität nutzen.
+2. Prüfen Sie den Zugriff auf OwnSand, SandRun und SandCrew sowie die [SandRun-Verbindung](/de/guide/sandrun/ownsand-link) mit derselben Organisation. Bei der Einrichtung wird weder ein Team noch eine Verbindung erstellt.
+3. Bitten Sie den Inhaber, [die Abrechnung zu verknüpfen](/de/guide/accounts-billing#set-up-billing). Prüfen Sie in [Delino Accounts](https://accounts.delino.io) das Abonnement und stellen Sie sicher, dass das Guthaben positiv ist. Ein OwnSand-Inhaber oder -Administrator muss das Gerät registrieren.
+
+## Computer testen
+
+Wählen Sie die Organisation ausdrücklich aus. Installieren oder reparieren Sie OwnSand, wenn Sie dazu aufgefordert werden. Prüfen Sie die Grenzwerte, bevor Sie sie akzeptieren. Die Standardwerte für ein neues Gerät sind zwei vCPUs, 4.096 MiB Arbeitsspeicher und 32 GiB Festplattenspeicher. Bei der Einrichtung wird das Linux-Image vorbereitet und eine temporäre Sandbox auf diesem Computer gestartet. Warten Sie, bis der Test abgeschlossen ist.
+
+Für die Einrichtung wird das Profil `lino-assistant` für Linux-Entwicklungssitzungen mit ausgehendem Netzwerkzugriff und unbegrenzter Laufzeit verwendet. Lassen Sie das Profil in SandCrew zu und verknüpfen Sie Ihre eigenen [Agentenzugangsdaten](/de/guide/sandcrew/setup). Wenn die Einrichtung abbricht, prüfen Sie die ausgewählte Organisation, den Gerätestatus, das Image und das Profil, bevor Sie es erneut versuchen. Ersetzen Sie keine Geräteregistrierung, die nicht zu dieser Einrichtung gehört.
+
+## Gerät pausieren oder entfernen
+
+Pausieren Sie das Gerät, um die Annahme neuer Aufgaben zu verhindern, nicht um eine [bestimmte Aufgabe](/de/guide/lino/tasks) zu stoppen. Wenn Sie Lino entfernen, läuft OwnSand standardmäßig weiter. Prüfen Sie vor der Deinstallation des Dienstes, welche Aufgaben und lokalen Daten betroffen sind, und bestätigen Sie die Deinstallation nur, wenn Sie diese tatsächlich entfernen möchten.

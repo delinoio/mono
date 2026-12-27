@@ -62,17 +62,18 @@ Snapshots: 1
 
 Set the variables when you run `service install`. The command copies every variable that has a value into the service definition. If you change a variable later, run `service install` again and restart the service. On Windows, an installed service blocks a second `service install`, so remove the service first.
 
-| Variable                             | Default                                                                | Meaning                                                 |
-| ------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------- |
-| `OWNSAND_AGENT_STATE_DIR`            | See [Files](#files)                                                    | Directory for all agent data                            |
-| `OWNSAND_AGENT_LOG_LEVEL`            | `info`                                                                 | `debug`, `info`, `warn` or `error`                      |
-| `OWNSAND_AGENT_FIRECRACKER_BINARY`   | `firecracker` on the `PATH`                                            | Firecracker executable (Linux)                          |
-| `OWNSAND_AGENT_LINUX_KERNEL`         | `images/linux/vmlinux` in the state directory                          | Kernel of the Linux image                               |
-| `OWNSAND_AGENT_LINUX_ROOTFS`         | `images/linux/rootfs.ext4` in the state directory                      | Root file system of the Linux image                     |
-| `OWNSAND_AGENT_API_URL`              | The address from the enrollment                                        | Address of the control plane                            |
-| `OWNSAND_AGENT_RUNTIME`              | `firecracker` on Linux, `virtualization` on macOS, `hyperv` on Windows | Program that runs the virtual machines                  |
-| `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`               | List of releases for updates                            |
-| `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | none                                                                   | Additional public keys for updates, separated by commas |
+| Variable                             | Default                                                                | Meaning                                                                             |
+| ------------------------------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `OWNSAND_AGENT_STATE_DIR`            | See [Files](#files)                                                    | Directory for all agent data                                                        |
+| `OWNSAND_AGENT_LOG_LEVEL`            | `info`                                                                 | `debug`, `info`, `warn` or `error`                                                  |
+| `OWNSAND_AGENT_MEMORY_STATE_PAUSE`   | `false`                                                                | Try [saving memory to disk on pause](/guide/ownsand/sandboxes#pause) (experimental) |
+| `OWNSAND_AGENT_FIRECRACKER_BINARY`   | `firecracker` on the `PATH`                                            | Firecracker executable (Linux)                                                      |
+| `OWNSAND_AGENT_LINUX_KERNEL`         | `images/linux/vmlinux` in the state directory                          | Kernel of the Linux image                                                           |
+| `OWNSAND_AGENT_LINUX_ROOTFS`         | `images/linux/rootfs.ext4` in the state directory                      | Root file system of the Linux image                                                 |
+| `OWNSAND_AGENT_API_URL`              | The address from the enrollment                                        | Address of the control plane                                                        |
+| `OWNSAND_AGENT_RUNTIME`              | `firecracker` on Linux, `virtualization` on macOS, `hyperv` on Windows | Program that runs the virtual machines                                              |
+| `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`               | List of releases for updates                                                        |
+| `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | none                                                                   | Additional public keys for updates, separated by commas                             |
 
 You do not need to change the last four variables. The value `process` for `OWNSAND_AGENT_RUNTIME` is for testing OwnSand itself.
 
