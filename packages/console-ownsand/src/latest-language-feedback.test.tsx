@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import type { Transport } from "@connectrpc/connect";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import {
   act,
   cleanup,
@@ -10,6 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
+import englishMessages from "../i18n/messages/en.json";
 import koreanMessages from "../i18n/messages/ko.json";
 import { shortIdText } from "./components/ui.tsx";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
@@ -429,4 +430,108 @@ describe("members, export and policy toast language", () => {
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
   );
+});
+
+describe("revoke and unlink toast language", () => {
+  /** One confirmation whose toast follows the request that it sends. */
+  const FLOWS = [
+    {
+      name: "Invitation revoke",
+      path: `/orgs/${MOCK_IDS.acme}/members`,
+      opener: /^Revoke Member invitation /,
+      confirm: "Revoke invitation",
+      method: "RevokeInvitation",
+      message: "invitations.revoked",
+      translated: "members.title",
+    },
+    {
+      name: "Enrollment token revoke",
+      path: `/orgs/${MOCK_IDS.acme}/enrollment-tokens`,
+      opener: /^Revoke enrollment token /,
+      confirm: "Revoke token",
+      method: "RevokeEnrollmentToken",
+      message: "enrollmentTokens.revoked",
+      translated: "enrollmentTokens.title",
+      // The seeded token of the mock is used, so add a pending one.
+      mock: { extraEnrollmentTokens: 1 },
+    },
+    {
+      name: "Unlink with a changed billing account",
+      path: `/orgs/${MOCK_IDS.acme}/settings?tab=billing`,
+      opener: "Unlink billing account",
+      confirm: "Unlink billing account",
+      method: "UnlinkBillingAccount",
+      message: "billing.unlinkDialog.accountChanged",
+      translated: "billing.title",
+      error: () =>
+        new ConnectError("the linked account changed", Code.FailedPrecondition),
+    },
+  ] as const;
+
+  async function confirmFlow(flow: (typeof FLOWS)[number]) {
+    const { transport, calls, releaseAll } = holdingTransport(
+      [flow.method],
+      () => true,
+      createMockTransport("mock" in flow ? flow.mock : undefined),
+    );
+    onFixtureTeardown(releaseAll);
+    await renderTranslatable(flow.path, transport);
+    const [opener] = await screen.findAllByRole(
+      "button",
+      { name: flow.opener },
+      WAIT,
+    );
+    await act(async () => {
+      fireEvent.click(opener!);
+    });
+    const dialog = await screen.findByRole("alertdialog", {}, WAIT);
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: flow.confirm }),
+      );
+    });
+    await waitFor(() => expect(calls[flow.method]).toHaveLength(1), WAIT);
+    return calls[flow.method]![0]!;
+  }
+
+  /** Completes the held request, with the failure of the flow if it has one. */
+  async function complete(
+    flow: (typeof FLOWS)[number],
+    call: { settle(error?: Error): void },
+  ) {
+    await act(async () => {
+      call.settle("error" in flow ? flow.error() : undefined);
+    });
+    await settle(100);
+  }
+
+  describe.each(FLOWS)("$name", (flow) => {
+    test(
+      "uses Korean when the language changes during the request",
+      async () => {
+        const call = await confirmFlow(flow);
+        await switchToKorean(koreanMessages[flow.translated]);
+        await complete(flow, call);
+
+        expect(
+          await screen.findAllByText(koreanMessages[flow.message], {}, WAIT),
+        ).toHaveLength(1);
+        expect(screen.queryByText(englishMessages[flow.message])).toBeNull();
+      },
+      5 * WAIT.timeout + TEST_SETUP_MS,
+    );
+
+    test(
+      "keeps English when the language does not change",
+      async () => {
+        const call = await confirmFlow(flow);
+        await complete(flow, call);
+
+        expect(
+          await screen.findAllByText(englishMessages[flow.message], {}, WAIT),
+        ).toHaveLength(1);
+      },
+      5 * WAIT.timeout + TEST_SETUP_MS,
+    );
+  });
 });
