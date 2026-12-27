@@ -153,7 +153,10 @@ type cleanUpSentKey struct{}
 //
 // The configuration is the first message of a channel, so the command waits
 // until the handler ended the first configuration send. The wait ends when ctx
-// ends or the channel closes. The removal event worker calls this while the
+// ends, the channel closes or Timing.InitialConfigurationWait passes. The
+// bound keeps a stalled first configuration from holding the event worker,
+// which handles events one at a time, while the lease is healthy: the
+// heartbeat watchdog starts only after that send. The removal event worker calls this while the
 // channel handler may still read the device limits, which is the only caller
 // that can arrive earlier. When the wait fails, the channel closes with
 // errDeviceRemoved (an earlier close cause stays) and no clean-up command
@@ -161,8 +164,12 @@ type cleanUpSentKey struct{}
 // configuration. The agent then reconnects and learns of the removal from
 // Authenticate.
 func (s *Service) cleanUpRemovedDevice(ctx context.Context, conn *hub.Conn) {
-	if err := conn.WaitInitialConfiguration(ctx); err != nil {
-		s.Logger.WarnContext(ctx, "device_removal_cleanup_skipped", slog.String("device_id", conn.DeviceID), slog.Uint64("generation", conn.Generation), slog.Any("error", err))
+	waitCtx, cancelWait := context.WithTimeout(ctx, s.initialConfigurationWait())
+	err := conn.WaitInitialConfiguration(waitCtx)
+	cancelWait()
+	if err != nil {
+		s.Logger.WarnContext(ctx, "device_removal_cleanup_skipped", slog.String("device_id", conn.DeviceID), slog.Uint64("generation", conn.Generation),
+			slog.Duration("wait_limit", s.initialConfigurationWait()), slog.Any("error", err))
 		conn.Close(errDeviceRemoved)
 		return
 	}

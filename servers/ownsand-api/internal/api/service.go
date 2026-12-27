@@ -308,6 +308,11 @@ type Timing struct {
 	// retry path, so one stalled lookup cannot hold back the other deletes
 	// and events.
 	DeleteLookupTimeout time.Duration
+	// InitialConfigurationWait bounds how long the clean-up of a removed
+	// device waits for the first configuration send of its channel (10
+	// seconds); zero means the default. When it ends first, the channel closes
+	// and the event worker goes on with the next event.
+	InitialConfigurationWait time.Duration
 	// SandboxWaitPoll is the fallback poll interval of the wait that
 	// PauseSandbox, ResumeSandbox and DeleteSandbox run for a terminal agent
 	// state (1 second); zero means the default. It backs up the in-process
@@ -325,6 +330,19 @@ func (s *Service) deleteLookupTimeout() time.Duration {
 		return s.Timing.DeleteLookupTimeout
 	}
 	return DefaultDeleteLookupTimeout
+}
+
+// DefaultInitialConfigurationWait is the default of
+// Timing.InitialConfigurationWait.
+const DefaultInitialConfigurationWait = 10 * time.Second
+
+// initialConfigurationWait returns the bound of the wait for the first
+// configuration send of a channel before its clean-up command.
+func (s *Service) initialConfigurationWait() time.Duration {
+	if s.Timing.InitialConfigurationWait > 0 {
+		return s.Timing.InitialConfigurationWait
+	}
+	return DefaultInitialConfigurationWait
 }
 
 // DefaultSandboxWaitPoll is the default of Timing.SandboxWaitPoll.
@@ -360,6 +378,8 @@ func DefaultTiming() Timing {
 		CreateFailTimeout:       DefaultCreateFailTimeout,
 
 		UnaryBodyReadDeadline: DefaultUnaryBodyReadDeadline,
+
+		InitialConfigurationWait: DefaultInitialConfigurationWait,
 	}
 }
 
