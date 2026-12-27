@@ -9,6 +9,14 @@ import {
   WorkflowService,
   type Workflow,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
+import {
+  AlertDialog,
+  AlertDialogActions,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "delino-ui/alert-dialog";
 import { AppShell, AppSidebar } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { useEffect, useId, useRef, useState } from "react";
@@ -28,6 +36,18 @@ import {
 const methods = WorkflowService.method;
 // SaveWorkflow limits a name to 200 UTF-8 bytes, not characters.
 const nameByteLimit = 200;
+// SaveWorkflow stores nothing when it fails with one of these codes. Any other
+// failure, such as a lost response, can follow a stored workflow.
+const storedNothing: ReadonlySet<Code> = new Set([
+  Code.Aborted,
+  Code.AlreadyExists,
+  Code.FailedPrecondition,
+  Code.InvalidArgument,
+  Code.NotFound,
+  Code.PermissionDenied,
+  Code.ResourceExhausted,
+  Code.Unauthenticated,
+]);
 enum View {
   Runs = "runs",
   Edit = "edit",
@@ -166,7 +186,13 @@ export function Workflows({
           ) : creating || list.isSuccess ? (
             <>
               <h1>{t("newWorkflow")}</h1>
-              <Editor saved={open} organizationId={organizationId} />
+              <Editor
+                saved={open}
+                // Keep this editor and its messages if a later read finds the
+                // workflow that it sent.
+                sending={() => setCreating(true)}
+                organizationId={organizationId}
+              />
             </>
           ) : list.isPending ? (
             <p role="status">{t("loading")}</p>
@@ -187,11 +213,13 @@ const sample = `export default async function workflow(input: unknown) {
 function Editor({
   initial,
   saved,
+  sending,
   organizationId,
 }: {
   initial?: Workflow;
   organizationId?: string;
   saved(workflow: Workflow): void;
+  sending?(): void;
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
@@ -226,12 +254,39 @@ function Editor({
   const nameField = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const saveError = useRef<HTMLDivElement>(null);
+  // A create without a definite answer can have stored the workflow, so another
+  // create can make a copy. Only the owner can decide that.
+  const [uncertain, setUncertain] = useState(false);
+  const [confirmCopy, setConfirmCopy] = useState(false);
   const save = useMutation(methods.saveWorkflow, {
     onSuccess: refresh,
-    // A conflict means that the cached revision is stale. Read the newer one,
-    // so that the next editor starts from it.
-    onError: (error) => (error.code === Code.Aborted ? refresh() : undefined),
+    onError: (error, request) => {
+      // A conflict means that the cached revision is stale. Read the newer one,
+      // so that the next editor starts from it.
+      if (error.code === Code.Aborted) return refresh();
+      if (request.workflow?.workflowId || storedNothing.has(error.code)) return;
+      setUncertain(true);
+      // Show the workflow if it was stored. Do not delay the warning for this.
+      void refresh();
+    },
   });
+  function send() {
+    sending?.();
+    save.mutate(
+      {
+        workflow: {
+          ...draft,
+          constraints: goal ? draft.constraints : "",
+          allowDelegation: goal && draft.allowDelegation,
+        },
+      },
+      {
+        onSuccess: ({ workflow }) => {
+          if (workflow) saved(workflow);
+        },
+      },
+    );
+  }
   // A small screen does not show the whole form. These effects run after the
   // message renders, so that it is in view together with its target.
   useEffect(() => {
@@ -252,20 +307,8 @@ function Editor({
           rejectName((count) => count + 1);
           return;
         }
-        save.mutate(
-          {
-            workflow: {
-              ...draft,
-              constraints: goal ? draft.constraints : "",
-              allowDelegation: goal && draft.allowDelegation,
-            },
-          },
-          {
-            onSuccess: ({ workflow }) => {
-              if (workflow) saved(workflow);
-            },
-          },
-        );
+        if (uncertain) setConfirmCopy(true);
+        else send();
       }}
     >
       <fieldset className="stack" disabled={save.isPending}>
@@ -414,9 +457,10 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         </div>
         <small>{t("triggerHint")}</small>
       </fieldset>
-      {save.error && (
-        <div ref={saveError} tabIndex={-1}>
+      {(save.error || uncertain) && (
+        <div ref={saveError} className="stack compact" tabIndex={-1}>
           <Problem error={save.error} />
+          {uncertain && <p role="alert">{t("saveUncertain")}</p>}
         </div>
       )}
       <div>
@@ -427,6 +471,34 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
           {t("save")}
         </Button>
       </div>
+      <AlertDialog
+        open={confirmCopy}
+        onOpenChange={(next) => {
+          if (!next) setConfirmCopy(false);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>{t("saveCopy")}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {t("saveCopyConfirm")}
+          </AlertDialogDescription>
+          <AlertDialogActions>
+            <AlertDialogClose variant={ButtonVariant.Secondary}>
+              {t("close")}
+            </AlertDialogClose>
+            <AlertDialogClose
+              value="confirm"
+              variant={ButtonVariant.Danger}
+              action={() => {
+                send();
+                setConfirmCopy(false);
+              }}
+            >
+              {t("saveAnyway")}
+            </AlertDialogClose>
+          </AlertDialogActions>
+        </AlertDialogContent>
+      </AlertDialog>
     </form>
   );
 }
