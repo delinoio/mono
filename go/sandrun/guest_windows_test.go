@@ -611,6 +611,133 @@ func TestWindowsGuestSyncKeepsFilesOutsideWorkspace(t *testing.T) {
 	}
 }
 
+// TestWindowsGuestApplyKeepsRemovalsInsideTheWorkspace runs the apply command
+// on every removal list with paths below junctions that leave the workspace,
+// including paths of MAX_PATH (260) or more characters.
+func TestWindowsGuestApplyKeepsRemovalsInsideTheWorkspace(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ws, outside, pruned := filepath.Join(root, "work"), filepath.Join(root, "outside"), filepath.Join(root, "pruned")
+	long := strings.Repeat("d", 150) + "/" + strings.Repeat("f", 150)
+	writeFiles(t, outside, map[string]string{
+		"strict": "o", "replace": "o", "alias": "o", "nested": "o", "\u00fc [x]": "o", long: "o",
+	})
+	writeFiles(t, ws, map[string]string{"real/strict": "r", "real/replace": "r", "real/alias": "r"})
+	outsideDirs := []string{"empty", "aliasDir", "replacedDir", "empty2", "aliasPrune"}
+	for _, name := range outsideDirs {
+		if err := os.Mkdir(filepath.Join(outside, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{filepath.Join(ws, "a"), filepath.Join(ws, "realEmpty"), pruned} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A junction directly below the workspace, one below a real directory, one
+	// below a linked parent and two that are themselves the removed entries.
+	createWindowsJunction(t, filepath.Join(ws, "data"), outside)
+	createWindowsJunction(t, filepath.Join(ws, "a", "nested"), outside)
+	createWindowsJunction(t, filepath.Join(outside, "sublink"), pruned)
+	createWindowsJunction(t, filepath.Join(ws, "pruneLink"), pruned)
+	createWindowsJunction(t, filepath.Join(ws, "replaceLink"), pruned)
+
+	out := applyWindowsSyncLists(t, ws, map[string][]byte{
+		guestEnvDeletes: pathList([]string{
+			"real/strict", "data/strict", "a/nested/nested", "data/\u00fc [x]", "data/" + long, "data/missing",
+		}, true),
+		guestEnvAliasReplace: pathList([]string{
+			"real/alias", "incoming", "data/alias", "data/ALIAS", "data/aliasDir", "data/ALIASDIR",
+		}, true),
+		guestEnvReplaceFiles: pathList([]string{
+			"real/replace", "replaceLink", "data/replace", "data/replacedDir", "data/sublink",
+		}, true),
+		guestEnvPrunes:      pathList([]string{"realEmpty", "pruneLink", "data/empty", "a/nested/empty2"}, true),
+		guestEnvAliasPrunes: pathList([]string{"real", "./real", "data/aliasPrune"}, true),
+	})
+
+	for _, name := range []string{"strict", "replace", "alias", "nested", "\u00fc [x]", long} {
+		checkFileContent(t, filepath.Join(outside, filepath.FromSlash(name)), "o")
+	}
+	for _, name := range append(outsideDirs, "sublink") {
+		if _, err := os.Lstat(filepath.Join(outside, name)); err != nil {
+			t.Errorf("outside entry %s: %v", name, err)
+		}
+	}
+	// Pruning keeps a junction, and replacing a junction unlinks it only.
+	if _, err := os.Lstat(filepath.Join(ws, "pruneLink")); err != nil {
+		t.Errorf("pruning should keep a junction: %v", err)
+	}
+	if _, err := os.Stat(pruned); err != nil {
+		t.Errorf("junction target: %v", err)
+	}
+	for _, name := range []string{"real/strict", "real/replace", "real/alias", "realEmpty", "replaceLink"} {
+		if _, err := os.Lstat(filepath.Join(ws, filepath.FromSlash(name))); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("in-workspace entry %s should be removed: %v", name, err)
+		}
+	}
+	var scan linkFailureScan
+	scan.write(out)
+	scan.end()
+	want := []string{
+		"data/strict", "a/nested/nested", "data/\u00fc [x]", "data/" + long,
+		"data/alias", "data/aliasDir", "data/replace", "data/sublink",
+	}
+	slices.Sort(want)
+	slices.Sort(scan.skipped)
+	if !slices.Equal(scan.skipped, want) || !scan.pruneDone || scan.lost {
+		t.Errorf("scan = skipped %q done %v lost %v, want %q", scan.skipped, scan.pruneDone, scan.lost, want)
+	}
+}
+
+// TestWindowsGuestSyncKeepsDeletionsInsideTheWorkspace replaces a guest
+// directory with a junction that leaves the workspace and then deletes the
+// files that the manifest lists below it.
+func TestWindowsGuestSyncKeepsDeletionsInsideTheWorkspace(t *testing.T) {
+	t.Parallel()
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+	ws := ds.GetWorkspacePath()
+	dir := newRepo(t, map[string]string{
+		"linked/deep/file.txt": "managed",
+		"linked/file.txt":      "managed",
+		"keep.txt":             "keep",
+	}, nil, "")
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+	if _, err := c.Sync(t.Context(), params); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	writeFiles(t, outside, map[string]string{"deep/file.txt": "outside", "file.txt": "outside"})
+	if err := os.RemoveAll(filepath.Join(ws, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	createWindowsJunction(t, filepath.Join(ws, "linked"), outside)
+	if err := os.RemoveAll(filepath.Join(dir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := c.Sync(t.Context(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFileContent(t, filepath.Join(outside, "deep", "file.txt"), "outside")
+	checkFileContent(t, filepath.Join(outside, "file.txt"), "outside")
+	if res.Deleted != 0 {
+		t.Errorf("Deleted = %d, want 0", res.Deleted)
+	}
+	if len(res.Warnings) != 2 ||
+		!strings.Contains(res.Warnings[0], `"linked/deep/file.txt": skipped deletion`) ||
+		!strings.Contains(res.Warnings[1], `"linked/file.txt": skipped deletion`) ||
+		!strings.Contains(res.Warnings[0], "junction") {
+		t.Errorf("Warnings = %q", res.Warnings)
+	}
+	m := guestManifest(t, ds)
+	if len(m.Files) != 1 || m.Files["keep.txt"] == (manifestEntry{}) {
+		t.Errorf("manifest files = %v, want only keep.txt", m.Files)
+	}
+}
+
 func writeWindowsFixtureFile(t *testing.T, path string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte("fixture"), 0o644); err != nil {

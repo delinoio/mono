@@ -114,7 +114,7 @@ type guestResult struct {
 	// stdout, also those after the captured start of stdout.
 	linkFailures []string
 	// skippedPaths lists the paths of all deleteSkippedPrefix lines of
-	// stdout: the removals that a POSIX apply command did not run.
+	// stdout: the removals that the apply command did not run.
 	skippedPaths []string
 	// outputLost is true when linkFailures and skippedPaths can be
 	// incomplete: the exec lost output, or a stdout line was longer than
