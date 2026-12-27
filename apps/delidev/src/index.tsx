@@ -8,8 +8,10 @@ import { App } from "./App.tsx";
 import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
 import { createQueryClient } from "./queries.ts";
 import { reportUnhandledErrors } from "./telemetry.ts";
+import { initTheme } from "./theme.ts";
 
 reportUnhandledErrors();
+initTheme();
 
 const root = document.getElementById("root");
 if (!root) {

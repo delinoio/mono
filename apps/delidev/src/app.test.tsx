@@ -554,3 +554,18 @@ test("shows the chosen language while its catalog still loads", async () => {
   expect(select.textContent).toContain("한국어");
   await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
 });
+
+test("applies the saved theme preference on startup without opening Settings", async () => {
+  window.localStorage.setItem("delino.theme", "dark");
+  try {
+    const backend = signedIn({
+      ListSessions: () => ({ sessions: [] }),
+    });
+    renderApp(backend, "#/sessions");
+    await screen.findByText("You have no sessions yet");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+  } finally {
+    window.localStorage.removeItem("delino.theme");
+    document.documentElement.removeAttribute("data-theme");
+  }
+});

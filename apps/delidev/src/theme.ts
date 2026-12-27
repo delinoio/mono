@@ -34,6 +34,12 @@ export function applyTheme(theme: ThemePreference) {
   }
 }
 
+export function initTheme(): ThemePreference {
+  const theme = readStoredTheme();
+  applyTheme(theme);
+  return theme;
+}
+
 export function useThemePreference() {
   const [theme, setThemeState] = useState<ThemePreference>(readStoredTheme);
 

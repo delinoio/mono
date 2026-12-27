@@ -20,6 +20,7 @@ import { SettingsScreen } from "./screens/settings.tsx";
 import { SignInCard } from "./screens/sign-in.tsx";
 import { Environments, Runs } from "./screens/work.tsx";
 import { record, useTelemetry } from "./telemetry.ts";
+import { initTheme } from "./theme.ts";
 import { ErrorBoundary } from "./ui/error-boundary.tsx";
 import { Failure } from "./ui/failure.tsx";
 import {
@@ -35,6 +36,10 @@ export function App() {
   const hash = useHash();
   const route = parseRoute(hash);
   useScreenFocus(hash);
+
+  useEffect(() => {
+    initTheme();
+  }, []);
 
   if (!hasBackend()) {
     return (
