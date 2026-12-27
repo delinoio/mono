@@ -330,38 +330,36 @@ test("deploy.yml keeps pending runs in the concurrency queue", () => {
   assert.equal(lint.match(/^ {2}\.github\/workflows\//gm)?.length, 1);
 });
 
-test("Deploy selects either pending changesets or the OwnSand Linux image", () => {
+test("Deploy always plans pending changesets and leaves Linux images to OwnSand", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
-  assert.match(
-    workflow,
-    /workflow_dispatch:\n    inputs:\n      ownsand_linux_image_only:\n        description: .+\n        type: boolean\n        default: false\n/,
-  );
+  assert.match(workflow, /^on:\n  workflow_dispatch:\n\S/m);
+  assert.doesNotMatch(workflow, /linux-image|images\/linux\//);
   for (const name of [
     "Read pending changesets",
     "Select and order deployables",
   ]) {
-    assert.ok(
-      workflowStep(workflow, "plan", name).includes(
-        "if: ${{ !inputs.ownsand_linux_image_only }}",
-      ),
-    );
+    assert.doesNotMatch(workflowStep(workflow, "plan", name), /^ +if:/m);
   }
+});
 
-  const build = deployJob(workflow, "build-ownsand-linux-image");
-  const publish = deployJob(workflow, "publish-ownsand-linux-image");
-  assert.match(
-    build,
-    /^    needs: plan\n    if: inputs\.ownsand_linux_image_only$/m,
-  );
-  assert.match(publish, /^    needs: \[plan, build-ownsand-linux-image\]$/m);
+test("OwnSand publishes Linux images from main after both native builds", () => {
+  const workflow = readYamlFixture(".github/workflows/ownsand-linux-image.yml");
+  assert.match(workflow, /^on:\n  workflow_dispatch:\n\S/m);
+  assert.ok(workflow.includes("group: ownsand-linux-image-${{ github.ref }}"));
+  assert.doesNotMatch(workflow, /changeset|deploy-plan/);
+
+  const build = deployJob(workflow, "build");
+  const publish = deployJob(workflow, "publish");
+  assert.match(build, /^    if: github\.ref == 'refs\/heads\/main'$/m);
+  assert.match(build, /- arch: amd64\n +runner: ubuntu-24\.04$/m);
+  assert.match(build, /- arch: arm64\n +runner: ubuntu-24\.04-arm$/m);
   assert.doesNotMatch(build, /environment:|secrets\./);
+  assert.match(publish, /^    needs: build$/m);
+  assert.match(publish, /^ +arch: \[amd64, arm64\]$/m);
   assert.match(publish, /^    environment: releases$/m);
   for (const job of [build, publish]) {
-    assert.ok(job.includes("ref: ${{ needs.plan.outputs.sha }}"));
     assert.ok(
-      job.includes(
-        "name: linux-image-${{ matrix.arch }}-${{ needs.plan.outputs.sha }}",
-      ),
+      job.includes("name: linux-image-${{ matrix.arch }}-${{ github.run_id }}"),
     );
   }
 });
