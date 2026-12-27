@@ -54,12 +54,25 @@ describe("the message of a billing error", () => {
     },
   );
 
-  test("an unknown reason shows the server message, or a general text", () => {
+  test("an unknown reason shows the general billing text of the language", () => {
     const unknown = 99 as BillingReason;
-    expect(errorMessage(billingError(unknown), korean)).toBe(SERVER_TEXT);
-    expect(errorMessage(billingError(unknown, ""), korean)).toBe(
-      koreanMessages["errors.billing"].replace("{url}", ACCOUNTS_URL),
-    );
+    for (const message of [SERVER_TEXT, ""]) {
+      expect(errorMessage(billingError(unknown, message), korean)).toBe(
+        koreanMessages["errors.billing"].replace("{url}", ACCOUNTS_URL),
+      );
+      expect(errorMessage(billingError(unknown, message))).not.toContain(
+        SERVER_TEXT,
+      );
+    }
+  });
+
+  test("a resource-exhausted error without a billing reason keeps its own text", () => {
+    expect(
+      errorMessage(
+        new ConnectError(SERVER_TEXT, Code.ResourceExhausted),
+        korean,
+      ),
+    ).toBe(koreanMessages["errors.resourceExhausted"]);
   });
 
   test("a validation error keeps the server message", () => {
