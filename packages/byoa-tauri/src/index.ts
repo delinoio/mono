@@ -39,17 +39,18 @@ export function createTauriTransport(): Transport {
 async function connect(
   handlers: TransportHandlers,
 ): Promise<TransportConnection> {
-  let closed = false;
+  // Set when the connection ends. A rejected send reports the same reason.
+  let endReason: TransportCloseReason | undefined;
   const finish = (reason: TransportCloseReason) => {
-    if (closed) return;
-    closed = true;
+    if (endReason !== undefined) return;
+    endReason = reason;
     handlers.onClose(reason);
   };
   // The events can arrive before `connect` returns the ID of the connection.
   // Hold them, because no handler runs before the caller has the connection.
   let waiting: PluginEvent[] | undefined = [];
   const handle = (event: PluginEvent) => {
-    if (closed) return;
+    if (endReason !== undefined) return;
     if (event.type === EventType.Closed) {
       finish(closeReason(event.reason, TransportCloseReason.UnexpectedExit));
       return;
@@ -83,7 +84,9 @@ async function connect(
   let sent: Promise<unknown> = Promise.resolve();
   return {
     async send(message: ClientMessage) {
-      if (closed) throw new TransportError(TransportCloseReason.Closed);
+      if (endReason !== undefined) {
+        throw new TransportError(TransportCloseReason.Closed);
+      }
       const line = JSON.stringify(toJson(ClientMessageSchema, message));
       const sending = sent.then(() =>
         invoke("plugin:byoa|send", { connection, line }),
@@ -92,13 +95,16 @@ async function connect(
       try {
         await sending;
       } catch (error) {
-        throw new TransportError(TransportCloseReason.UnexpectedExit, {
-          cause: error,
-        });
+        // After `close()`, the plugin refuses a pending line. That is not an
+        // unexpected exit.
+        throw new TransportError(
+          endReason ?? TransportCloseReason.UnexpectedExit,
+          { cause: error },
+        );
       }
     },
     async close() {
-      if (closed) return;
+      if (endReason !== undefined) return;
       // Report the end now: the process can need some seconds to stop its
       // agents, and nothing that it sends in this time matters.
       finish(TransportCloseReason.Closed);
