@@ -1656,39 +1656,6 @@ test("a here-document ends at its whole delimiter word", () => {
   );
 });
 
-test("a here-document terminator matches on CRLF and LF line endings", () => {
-  for (const [opener, terminator] of [
-    ["EOF", "EOF"],
-    ["-EOF", "\tEOF"],
-    ["'EOF'", "EOF"],
-  ]) {
-    for (const lineEnding of ["\n", "\r\n"]) {
-      assert.deepEqual(
-        reportedCommentLinesWith("a.sh", lineEnding, [
-          `cat <<${opener}`,
-          "# 설명",
-          terminator,
-          "# 설명",
-        ]),
-        [4],
-        JSON.stringify([opener, lineEnding]),
-      );
-    }
-  }
-  // A carriage return that is not a line ending stays in the line.
-  assert.deepEqual(
-    reportedCommentLinesWith("a.sh", "\n", [
-      "cat <<EOF",
-      "# 설명",
-      "EOF\rx",
-      "# 설명",
-      "EOF",
-      "# 설명",
-    ]),
-    [6],
-  );
-});
-
 test("a shift in a shell array subscript does not open a here-document", () => {
   for (const operand of ["shift", "2", "$shift", "${shift}", "SHIFT_2"]) {
     assert.deepEqual(
@@ -1733,6 +1700,79 @@ test("a shift in a shell array subscript does not open a here-document", () => {
       "# 설명",
     ),
     [5],
+  );
+});
+
+test("a here-document terminator matches on CRLF and LF line endings", () => {
+  for (const [opener, terminator] of [
+    ["EOF", "EOF"],
+    ["-EOF", "\tEOF"],
+    ["'EOF'", "EOF"],
+  ]) {
+    for (const lineEnding of ["\n", "\r\n"]) {
+      assert.deepEqual(
+        reportedCommentLinesWith("a.sh", lineEnding, [
+          `cat <<${opener}`,
+          "# 설명",
+          terminator,
+          "# 설명",
+        ]),
+        [4],
+        JSON.stringify([opener, lineEnding]),
+      );
+    }
+  }
+  // A carriage return that is not a line ending stays in the line.
+  assert.deepEqual(
+    reportedCommentLinesWith("a.sh", "\n", [
+      "cat <<EOF",
+      "# 설명",
+      "EOF\rx",
+      "# 설명",
+      "EOF",
+      "# 설명",
+    ]),
+    [6],
+  );
+});
+
+test("a shell case pattern does not close a command substitution", () => {
+  for (const open of ["a)", "(a)", "a|b)", "(a|b)"]) {
+    assert.deepEqual(
+      reportedCommentLines(
+        "a.sh",
+        `x="$(case a in ${open}`,
+        "# 설명",
+        'echo ok ;; esac)"',
+        "echo \"# not a comment\" '# nor this'",
+      ),
+      [2],
+      open,
+    );
+  }
+  assert.deepEqual(
+    reportedCommentLines(
+      "a.sh",
+      "x=$(case a in",
+      "  a) true # 설명",
+      "     ;;",
+      "  b) case c in c) true # 설명",
+      "     ;; esac ;;",
+      "  *) echo '# x' # 설명",
+      "esac) # 설명",
+      "echo $(echo case a in a) # 설명",
+    ),
+    [2, 4, 6, 7, 8],
+  );
+  // The last branch may omit its `;;`.
+  assert.deepEqual(
+    reportedCommentLines(
+      "a.sh",
+      "x=$(case a in a) true # 설명",
+      "esac)",
+      'echo "# x"',
+    ),
+    [1],
   );
 });
 
