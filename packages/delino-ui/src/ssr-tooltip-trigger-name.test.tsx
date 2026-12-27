@@ -20,6 +20,7 @@ import type * as React from "react";
 import { renderToString } from "react-dom/server";
 import { Button } from "./button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip.tsx";
+import { triggerUnnamedHint } from "./tooltip-trigger-name.ts";
 
 // happy-dom lacks the popover API. Stubbing it lets the UI SDK render the
 // tooltip in place, as it does on the server, where `renderToString` cannot
@@ -266,6 +267,91 @@ describe("TooltipTrigger name in server markup and after hydration", () => {
     expect(hidden.scope.getByRole("button", { name: "Hint" })).toBe(
       hidden.button,
     );
+  });
+
+  test.each([
+    ["an image with hidden", <img alt="Logo" src="data:," hidden />],
+    [
+      "an image with aria-hidden",
+      <img alt="Logo" src="data:," aria-hidden="true" />,
+    ],
+    [
+      "an image inside an aria-hidden element",
+      <span aria-hidden="true">
+        <img alt="Logo" src="data:," />
+      </span>,
+    ],
+    [
+      "an image inside a hidden element",
+      <span hidden>
+        <img alt="Logo" src="data:," />
+      </span>,
+    ],
+  ])(
+    "names a trigger whose only image is hidden: %s",
+    async (_label, children) => {
+      expect(triggerUnnamedHint({ children })).toBe(true);
+      const fixture = <Fixture>{children}</Fixture>;
+      const { container, button } = serverRender(fixture);
+      const content = container.querySelector('[role="tooltip"]');
+      expect(button.getAttribute("aria-labelledby")).toBe(content?.id);
+      expect(button.hasAttribute("aria-describedby")).toBe(false);
+
+      const { reported } = await hydrate(container, fixture);
+
+      expect(reported).toEqual([]);
+      // The SDK reads the mounted trigger after hydration and keeps the name.
+      await act(async () => {});
+      expect(button.getAttribute("aria-labelledby")).toBe(content?.id);
+      expect(button.hasAttribute("aria-describedby")).toBe(false);
+    },
+  );
+
+  test("keeps describing a trigger with a visible image", () => {
+    expect(triggerUnnamedHint({ children: <img alt="Logo" /> })).toBe(false);
+    const { button, scope } = serverRender(
+      <Fixture>
+        <img alt="Logo" src="data:," />
+      </Fixture>,
+    );
+    expect(button.hasAttribute("aria-labelledby")).toBe(false);
+    expect(
+      scope.getByRole("button", { name: "Logo", description: "Hint" }),
+    ).toBe(button);
+  });
+
+  test("ignores a hidden image when it reads the mounted trigger", async () => {
+    // A component hides the children from the hint, so only the mounted
+    // trigger decides.
+    function Inner({ hidden }: { hidden?: boolean }) {
+      return hidden ? (
+        <img alt="Logo" src="data:," hidden />
+      ) : (
+        <img alt="Logo" src="data:," />
+      );
+    }
+    const { container, rerender } = render(
+      <Fixture>
+        <Inner hidden />
+      </Fixture>,
+    );
+    const button = container.querySelector("button");
+    const content = container.querySelector('[role="tooltip"]');
+    expect(button).not.toBeNull();
+    await waitFor(() =>
+      expect(button?.getAttribute("aria-labelledby")).toBe(content?.id),
+    );
+    expect(button?.hasAttribute("aria-describedby")).toBe(false);
+
+    rerender(
+      <Fixture>
+        <Inner />
+      </Fixture>,
+    );
+    await waitFor(() =>
+      expect(button?.hasAttribute("aria-labelledby")).toBe(false),
+    );
+    expect(button?.getAttribute("aria-describedby")).toBe(content?.id);
   });
 
   test("keeps a name that only a nested component provides", async () => {
