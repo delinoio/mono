@@ -2,7 +2,7 @@
 
 ## Scope
 
-`apps/console/` is the planned browser application of [Delino Console](project-console.md). Product contracts continue to own their pages and operations.
+`apps/console/` is the browser application of [Delino Console](project-console.md). Product contracts continue to own their pages and operations. The directory layer shows access and activation at each product root. Until a product switches its API and pages, users still manage its resources at its original console.
 
 ## Runtime and Language
 
@@ -11,6 +11,10 @@ Use React, TypeScript, Rsbuild, Connect Query, Delino UI, Delino Auth and Delino
 ## Users and Operators
 
 Users sign in once. Operators register one Logto SPA with the callback at `/callback` and allow the console origin on each API. Keep personal account and billing account management at `https://accounts.delino.io`.
+
+Set `PUBLIC_LOGTO_ENDPOINT` and `PUBLIC_LOGTO_APP_ID` from `LOGTO_ENDPOINT` and `CONSOLE_LOGTO_APP_ID` for the `console` Pages project. For local development use `/apps/console` in Infisical and `pnpm --filter @apps/console dev`. Override `PUBLIC_API_ORIGIN` only with a trusted Accounts API origin. The audience stays `https://accounts.api.delino.io` with scope `accounts:organizations`. Missing configuration disables sign-in. The callback consumes a same-origin path from session storage once, never a query or fragment.
+
+On sign-in ensure the personal organization, then list all pages of current memberships. Select the personal organization at `/`. Load a fresh document on organization change. Owners can create invitations, change roles, manage grants, rename and delete teams, and transfer ownership. Administrators can invite and remove ordinary members. Non-owners can leave. Share the invitation link with the intended recipient. Opening `/invite/{id}` requires explicit acceptance. Billing settings link to Accounts and do not create a billing link.
 
 ## Interfaces and Contracts
 

@@ -80,6 +80,9 @@ const DevelopmentWebOrigins = Object.freeze([
   "http://127.0.0.1:13100",
   "https://accounts.delino.localhost",
   "http://accounts.delino.localhost",
+  "http://127.0.0.1:14100",
+  "https://console.delino.localhost",
+  "http://console.delino.localhost",
 ]);
 const ProductionWebOrigin = "https://accounts.delino.io";
 const DevelopmentInvitationOrigin = "https://accounts.delino.localhost";
@@ -105,7 +108,11 @@ export function resolveChildEnv(baseEnv, platform = process.platform) {
   applyEnvDefault(
     env,
     "CORS_ORIGINS",
-    [ProductionWebOrigin, ...DevelopmentWebOrigins].join(","),
+    [
+      ProductionWebOrigin,
+      "https://console.delino.io",
+      ...DevelopmentWebOrigins,
+    ].join(","),
     platform,
   );
   applyEnvDefault(env, "WEB_ORIGIN", DevelopmentInvitationOrigin, platform);

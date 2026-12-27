@@ -12,9 +12,13 @@ import { resolveChildEnv } from "./dev.mjs";
 // The platform-parameterized fixture tests are in dev-env.test.mjs.
 const DefaultCorsOrigins = [
   "https://accounts.delino.io",
+  "https://console.delino.io",
   "http://127.0.0.1:13100",
   "https://accounts.delino.localhost",
   "http://accounts.delino.localhost",
+  "http://127.0.0.1:14100",
+  "https://console.delino.localhost",
+  "http://console.delino.localhost",
 ].join(",");
 const defaults = {
   CORS_ORIGINS: DefaultCorsOrigins,

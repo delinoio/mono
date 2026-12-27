@@ -1828,6 +1828,7 @@ test("repository deployables use the documented targets", () => {
     result.staticSites.map((d) => [d.name, d.project, d.output]),
     [
       ["@apps/accounts", "delino-accounts", "apps/accounts/dist"],
+      ["@apps/console", "console", "apps/console/dist"],
       ["@apps/delino-docs", "delino-docs", "apps/delino-docs/dist"],
       ["@apps/delino-site", "delino-site", "apps/delino-site/dist"],
       ["@apps/gateway-cloud", "gateway-console", "apps/gateway-cloud/dist"],

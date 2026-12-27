@@ -299,6 +299,13 @@ const expectedPassThroughEnv = {
     "PUBLIC_LOGTO_APP_ID",
     "PUBLIC_LOGTO_ENDPOINT",
   ],
+  "@apps/console#dev": [
+    "PORTLESS",
+    "PORTLESS_*",
+    "PUBLIC_API_ORIGIN",
+    "PUBLIC_LOGTO_APP_ID",
+    "PUBLIC_LOGTO_ENDPOINT",
+  ],
   "@apps/sandflow#dev": [
     "PORTLESS",
     "PORTLESS_*",

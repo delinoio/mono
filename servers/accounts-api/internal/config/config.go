@@ -146,7 +146,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		LogLevel:      loglevel.Info,
 		RunMigrations: true,
 		LogtoAudience: DefaultAudience,
-		CORSOrigins:   []string{DefaultWebOrigin},
+		CORSOrigins:   []string{DefaultWebOrigin, "https://console.delino.io"},
 		WebOrigin:     DefaultWebOrigin,
 	}
 

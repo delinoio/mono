@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: Apache-2.0
+import { createRouterTransport, type ServiceImpl } from "@connectrpc/connect";
+import { TransportProvider } from "@connectrpc/connect-query";
+import {
+  OrganizationKind,
+  OrganizationRole,
+  OrganizationService,
+  Product,
+  ProductRole,
+} from "@delino/accounts-protos/v1/organization_pb";
+import { afterEach, expect, test } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import messages from "../i18n/messages/en.json";
+import { callbackTarget } from "./catalog.ts";
+import { Directory } from "./Directory.tsx";
+import { I18nProvider } from "./i18n.ts";
+
+const owner = {
+  membershipId: "owner",
+  userId: "viewer",
+  role: OrganizationRole.OWNER,
+};
+const personal = {
+  organizationId: "me",
+  name: "Personal",
+  slug: "personal-me",
+  membership: owner,
+  kind: OrganizationKind.PERSONAL,
+};
+const team = {
+  organizationId: "shared",
+  name: "Studio",
+  slug: "studio",
+  membership: owner,
+  kind: OrganizationKind.TEAM,
+};
+const client = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+});
+
+afterEach(() => {
+  cleanup();
+  client.clear();
+});
+
+function mount(
+  path: string,
+  methods: Partial<ServiceImpl<typeof OrganizationService>> = {},
+) {
+  window.history.replaceState(null, "", path);
+  const transport = createRouterTransport((router) =>
+    router.service(OrganizationService, {
+      ensurePersonalOrganization: () => ({ organization: personal }),
+      listOrganizations: ({ pageToken }) =>
+        pageToken
+          ? { organizations: [team] }
+          : { organizations: [personal], nextPageToken: "next" },
+      ...methods,
+    }),
+  );
+  render(
+    <I18nProvider initial={{ lang: "en", messages }}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={client}>
+          <Directory />
+        </QueryClientProvider>
+      </TransportProvider>
+    </I18nProvider>,
+  );
+}
+
+test("restores a local path once, never a different origin or callback", () => {
+  for (const value of [
+    "//example.com",
+    "/\\example.com",
+    "/a/..//example.com",
+    "/callback",
+    "/\t/example.com",
+    "https://example.com",
+  ]) {
+    sessionStorage.setItem("console.return", value);
+    expect(callbackTarget()).toBe("/");
+  }
+  sessionStorage.setItem("console.return", "/studio/settings/members");
+  expect(callbackTarget()).toBe("/studio/settings/members");
+  expect(callbackTarget()).toBe("/");
+});
+
+test("discards a directory response for a different identity", async () => {
+  mount("/studio/", {
+    listOrganizations: () => ({
+      organizations: [
+        { ...team, membership: { ...owner, userId: "new-user" } },
+      ],
+    }),
+  });
+  await screen.findByRole("alert");
+  expect(screen.queryByText("Studio")).toBeNull();
+});
+
+test("selects the personal organization without recording activation", async () => {
+  mount("/");
+  await screen.findByRole("heading", { name: "Personal" });
+  expect(screen.queryByText(messages.active)).toBeNull();
+  expect(
+    screen
+      .getAllByRole("link", { name: "Gateway Cloud" })[0]
+      .getAttribute("href"),
+  ).toBe("/personal-me/gateway");
+});
+
+test("resolves a later page and preserves the team on switches", async () => {
+  mount("/studio/ownsand");
+  await screen.findByRole("heading", { name: "OwnSand", level: 1 });
+  expect(
+    screen.getByRole("link", { name: "SandCrew" }).getAttribute("href"),
+  ).toBe("/studio/sandcrew");
+});
+
+test("ignores a selection outside the signed-in directory", async () => {
+  mount("/studio/");
+  const selector = await screen.findByRole("combobox", {
+    name: messages.organization,
+  });
+  const option = document.createElement("option");
+  option.value = "unknown";
+  selector.appendChild(option);
+  fireEvent.change(selector, { target: { value: option.value } });
+  expect(window.location.pathname).toBe("/studio/");
+});
+
+test("does not fall back to a personal product on an inaccessible route", async () => {
+  mount("/studio/ownsand", {
+    listOrganizations: () => ({
+      organizations: [
+        personal,
+        {
+          ...team,
+          membership: {
+            ...owner,
+            role: OrganizationRole.ADMIN,
+            grants: [{ product: Product.SANDRUN, role: ProductRole.MEMBER }],
+          },
+        },
+      ],
+    }),
+  });
+  await screen.findByRole("alert");
+  expect(screen.queryByText("OwnSand")).toBeNull();
+  expect(
+    screen.getByRole("link", { name: "SandRun" }).getAttribute("href"),
+  ).toBe("/studio/sandrun");
+});
+
+test("targets the member and product independently of organization role", async () => {
+  const grants: unknown[] = [];
+  mount("/studio/settings/permissions", {
+    listOrganizationMembers: () => ({
+      members: [
+        {
+          userId: "user",
+          membershipId: "new-member",
+          role: OrganizationRole.MEMBER,
+        },
+      ],
+    }),
+    setProductAccess: (request) => {
+      grants.push(request);
+      return {};
+    },
+  });
+  fireEvent.change(await screen.findByLabelText("SandFlow"), {
+    target: { value: String(ProductRole.ADMIN) },
+  });
+  await waitFor(() => expect(grants).toHaveLength(1));
+  expect(grants[0]).toMatchObject({
+    organizationId: "shared",
+    membershipId: "new-member",
+    grant: { product: Product.SANDFLOW, role: ProductRole.ADMIN },
+  });
+});
