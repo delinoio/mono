@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { Transport } from "@delino/byoa-protocol/transport";
 import {
   type AgentId,
   AgentSetup,
@@ -18,7 +19,7 @@ import { PageHeader } from "delino-ui/page-header";
 import { Select, SelectOption } from "delino-ui/select";
 import { Textarea } from "delino-ui/textarea";
 import { toast } from "delino-ui/toast";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n.ts";
 import { call } from "../ipc.ts";
 import { hrefOf, Link } from "../router.tsx";
@@ -50,7 +51,11 @@ export function useAllowedDirs() {
   return { list, add, remove };
 }
 
-export function AllowedFoldersCard() {
+export function AllowedFoldersCard({
+  disabled = false,
+}: {
+  disabled?: boolean;
+} = {}) {
   const { t } = useI18n();
   const { list, add, remove } = useAllowedDirs();
   const dirs = list.data ?? [];
@@ -63,8 +68,9 @@ export function AllowedFoldersCard() {
         <Button
           type="button"
           size={ButtonSize.Small}
-          disabled={add.isPending}
+          disabled={disabled || add.isPending}
           onClick={() => {
+            if (disabled) return;
             const previous = new Set(dirs);
             add.mutate(undefined, {
               onSuccess: (next) => {
@@ -91,8 +97,10 @@ export function AllowedFoldersCard() {
               <Button
                 variant={ButtonVariant.Secondary}
                 size={ButtonSize.Small}
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(dir)}
+                disabled={disabled || remove.isPending}
+                onClick={() => {
+                  if (!disabled) remove.mutate(dir);
+                }}
               >
                 {t("common.remove")}
               </Button>
@@ -104,15 +112,26 @@ export function AllowedFoldersCard() {
   );
 }
 
-export function LocalAgentsWorkspace() {
+export function LocalAgentsWorkspace({
+  transport: transportOverride,
+}: {
+  transport?: Transport;
+} = {}) {
   const { t } = useI18n();
   const workspace = useWorkspace();
   const { list } = useAllowedDirs();
   const dirs = list.data ?? [];
+  const [runActive, setRunActive] = useState(false);
   // Re-create the BYOA provider when the allowed directories list changes so
-  // the new connection picks up the updated Rust sidecar policy.
-  const providerKey = dirs.join("\n");
-  const transport = useMemo(() => createTauriTransport(), []);
+  // the new connection picks up the updated Rust sidecar policy, but defer
+  // replacement while a local run is active so it is not cancelled mid-run.
+  const desiredProviderKey = dirs.join("\n");
+  const [providerKey, setProviderKey] = useState(desiredProviderKey);
+  if (!runActive && providerKey !== desiredProviderKey) {
+    setProviderKey(desiredProviderKey);
+  }
+  const defaultTransport = useMemo(() => createTauriTransport(), []);
+  const transport = transportOverride ?? defaultTransport;
   const openLoginUrl = useCallback(
     (url: string) => {
       void call("byoa_open_login_url", { url }).catch(() =>
@@ -149,13 +168,13 @@ export function LocalAgentsWorkspace() {
         description={t("byoa.intro")}
         meta={<Badge variant={BadgeVariant.AccentSubtle}>BYOA</Badge>}
       />
-      <AllowedFoldersCard />
+      <AllowedFoldersCard disabled={runActive} />
       <ByoaProvider
         key={providerKey}
         transport={transport}
         openUrl={openLoginUrl}
       >
-        <LocalAgentRunner directories={dirs} />
+        <LocalAgentRunner directories={dirs} onBusyChange={setRunActive} />
       </ByoaProvider>
     </div>
   );
@@ -181,7 +200,13 @@ export function resumableSessionId(
     : undefined;
 }
 
-function LocalAgentRunner({ directories }: { directories: string[] }) {
+function LocalAgentRunner({
+  directories,
+  onBusyChange,
+}: {
+  directories: string[];
+  onBusyChange: (busy: boolean) => void;
+}) {
   const { t } = useI18n();
   const [agent, setAgent] = useState<AgentId>();
   const [directory, setDirectory] = useState("");
@@ -190,6 +215,12 @@ function LocalAgentRunner({ directories }: { directories: string[] }) {
 
   const activeDir = directory || directories[0] || "";
   const busy = isLocalRunBusy(run.status);
+
+  useEffect(() => {
+    onBusyChange(busy);
+  }, [busy, onBusyChange]);
+
+  useEffect(() => () => onBusyChange(false), [onBusyChange]);
 
   return (
     <div className="two-col-grid">
@@ -205,6 +236,7 @@ function LocalAgentRunner({ directories }: { directories: string[] }) {
             onSubmit={(event) => {
               event.preventDefault();
               if (!agent || !activeDir || !prompt.trim() || busy) return;
+              onBusyChange(true);
               run.start({
                 agent,
                 workingDirectory: activeDir,
