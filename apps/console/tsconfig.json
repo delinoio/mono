@@ -18,5 +18,11 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["src", "e2e", "rsbuild.config.ts", "rstest.config.ts"]
+  "include": [
+    "src",
+    "e2e",
+    "e2e.config.ts",
+    "rsbuild.config.ts",
+    "rstest.config.ts"
+  ]
 }
