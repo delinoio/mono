@@ -1,0 +1,20 @@
+{
+  "journey": {
+    "console": "Switch between the personal and Acme organizations. Check the catalog and organization context after back navigation. Do not change roles.",
+    "accounts": "Open billing accounts and try creating a local billing account with invalid then valid input. Verify navigation to the new account and back. No checkout or top-up.",
+    "ownsand": "Explore the Acme sandbox list. Test new sandbox input validation and cancellation without starting compute.",
+    "sandrun": "Inspect runner profiles. Try creating a local profile with invalid then corrected settings. Avoid GitHub setup and running jobs.",
+    "sandcrew": "Explore sessions in Acme. Check new session validation and cancellation without starting a job.",
+    "sandflow": "Create a local workflow draft, check validation and edits across navigation or reload. Do not execute it.",
+    "gateway": "Check Gateway Cloud navigation and configuration validation in Acme. Do not enter any provider keys or send requests to models."
+  },
+  "navigation": {
+    "console": "Inspect Acme membership and product permissions. Follow the billing link to Accounts and return. Check which organization is shown. Do not change roles or billing settings.",
+    "accounts": "Inspect the billing account list and its navigation. Open the creation form, cancel it and reload. Check for stale form state or broken links. Do not submit or start checkout.",
+    "ownsand": "Inspect device lists in Acme. Navigate between devices and sandboxes, then reload. Check the selected section and list or empty state. Do not register devices or start compute.",
+    "sandrun": "Explore the Acme queue and its links to other views. Check the selected view after Back and reload. Do not edit profiles, connect GitHub or run jobs.",
+    "sandcrew": "Change session filters in Acme, inspect an empty result and clear filters. Check whether the visible rows match the active filters after Back. Do not start a session.",
+    "sandflow": "Open the workflow editor and inspect the session profile selector for qa-linux-dev. Cancel without saving and check navigation back to the workflow list. Do not run workflows.",
+    "gateway": "Inspect Acme workspace lists and empty states. Follow the provider setup link, return and reload. Check the selected workspace. Do not change settings, enter keys or send model requests."
+  }
+}

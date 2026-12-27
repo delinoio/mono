@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, fork, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -12,9 +12,10 @@ import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
+import scenarios from "../../../apps/console/e2e/scenarios.json" with { type: "json" };
 import { isWorkspaceCli } from "../../ci/workspace-node.mjs";
 import { configure, products, root } from "./stack.mjs";
-import { report } from "./report.mjs";
+import { createReport } from "./report.mjs";
 
 const base = resolve(
   root,
@@ -203,27 +204,62 @@ function provision() {
 }
 export function parseBashArgs(args) {
   const {
-    values: { product, model, "reasoning-effort": reasoningEffort },
+    values: {
+      product,
+      model,
+      concurrency,
+      "reasoning-effort": reasoningEffort,
+    },
   } = parseArgs({
     args,
     options: {
       product: { type: "string" },
       model: { type: "string", default: "gpt-6-luna" },
-      "reasoning-effort": { type: "string", default: "xhigh" },
+      concurrency: { type: "string", default: "7" },
+      "reasoning-effort": { type: "string", default: "high" },
     },
   });
   if (!model.trim()) throw new Error("--model cannot be empty");
   if (!reasoningEffort.trim())
     throw new Error("--reasoning-effort cannot be empty");
+  if (
+    !/^[1-9]\d*$/.test(concurrency) ||
+    !Number.isSafeInteger(Number(concurrency))
+  )
+    throw new Error("--concurrency must be a positive integer");
   const all = ["console", "accounts", ...products];
   if (product !== undefined && !all.includes(product))
     throw new Error("Choose " + all.join(", "));
-  return { areas: product ? [product] : all, model, reasoningEffort };
+  return {
+    areas: product ? [product] : all,
+    model,
+    reasoningEffort,
+    concurrency: Number(concurrency),
+  };
+}
+export function planScenarios(areas) {
+  return Object.entries(scenarios).flatMap(([scenario, goals]) =>
+    areas.map((area) => {
+      if (!goals[area]?.trim())
+        throw new Error(`Missing goal for ${area}/${scenario}`);
+      return { area, scenario };
+    }),
+  );
+}
+export async function runScenarios(jobs, concurrency, signal, run) {
+  const todo = [...jobs];
+  async function worker() {
+    while (todo.length && !signal.aborted) await run(todo.shift());
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, jobs.length) }, worker),
+  );
 }
 async function bash() {
-  const { areas, model, reasoningEffort } = parseBashArgs(
+  const { areas, model, reasoningEffort, concurrency } = parseBashArgs(
     process.argv.slice(3),
   );
+  const jobs = planScenarios(areas);
   const env = {
     ...process.env,
     E2E_TELEMETRY_DISABLED: "1",
@@ -250,26 +286,30 @@ async function bash() {
     console.log(
       "Starting",
       areas.join(", "),
-      { model, reasoningEffort },
+      { model, reasoningEffort, concurrency, scenarios: jobs.length },
       output,
     );
-    const todo = [...areas];
-    async function worker() {
-      while (todo.length && !stop.signal.aborted) {
-        const area = todo.shift();
-        await new Promise((done) => {
-          const child = spawn(
-            process.execPath,
-            ["e2e/explore.ts", dir, area, output, model, reasoningEffort],
-            { cwd: appDir, env, stdio: "inherit", signal: stop.signal },
+    const report = createReport(output, jobs);
+    await runScenarios(
+      jobs,
+      concurrency,
+      stop.signal,
+      (job) =>
+        new Promise((done) => {
+          const child = fork(
+            "e2e/explore.ts",
+            [dir, job.area, job.scenario, output, model, reasoningEffort],
+            { cwd: appDir, env, signal: stop.signal },
           );
-          child.on("error", (error) => console.error(error.message));
+          child.on("message", (progress) => {
+            if (progress.phase === "finding")
+              report.record(job, progress.finding);
+          });
+          child.on("error", (error) => console.error(job, error.message));
           child.once("close", done);
-        });
-      }
-    }
-    await Promise.all([worker(), worker()]);
-    process.exitCode = report(output, areas);
+        }),
+    );
+    process.exitCode = report.finish();
     if (stop.signal.aborted) process.exitCode = 130;
   } finally {
     if (owned) down();

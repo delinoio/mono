@@ -13,10 +13,11 @@ pnpm qa:bash
 
 Use `codex login` to sign in with ChatGPT if needed. Exploration consumes that account's Codex usage. The launcher checks the login, clears API key overrides for the adapter and refuses CI. No Infisical login or cloud service credentials are needed. Browser observations go to Codex. Use synthetic data only.
 
-Bug Bash defaults to `gpt-6-luna` with `xhigh` reasoning effort, independent of local Codex defaults. Use `--model <model-id>` and `--reasoning-effort <effort>` together or separately to override those defaults for one run. For example, `pnpm qa:bash --product console --reasoning-effort high` keeps Luna and changes only the effort. All selected areas use the same settings. Choose a combination supported by your Codex account. If the ACP session cannot confirm both settings, exploration fails rather than falling back to a different model or effort.
+Bug Bash defaults to `gpt-6-luna` with `high` reasoning effort, independent of local Codex defaults. Use `--model <model-id>` and `--reasoning-effort <effort>` together or separately to override those defaults for one run. For example, `pnpm qa:bash --product console --reasoning-effort xhigh` keeps Luna and changes only the effort. All selected areas use the same settings. Choose a combination supported by your Codex account. If the ACP session cannot confirm both settings, exploration fails rather than falling back to a different model or effort.
 
 - `pnpm qa:bash` starts a fresh environment if one is not running, checks it, explores it and removes the environment it created. A stack already running in this checkout is reused and kept, including any changes from the exploration.
 - `pnpm qa:bash --product sandflow` selects one area. The choices are `console`, `accounts`, `ownsand`, `sandrun`, `sandcrew`, `sandflow` and `gateway`.
+- `pnpm qa:bash --concurrency 7` runs up to seven scenarios at once (the default). Set a positive integer to change the limit. Use `--concurrency 1` to run in sequence. The runner starts no more workers than there are scenarios. Lower the limit to reduce peak browser memory use and concurrent Codex requests.
 - `pnpm qa:up` creates a stack, builds the current checkout and runs deterministic browser checks without invoking Codex. `pnpm qa:status` lists its containers and checks the HTTPS endpoints.
 - `pnpm qa:reset` discards the active stack and its data, rebuilds and seeds again. Use this after source changes or to repeat the initial state.
 - `pnpm qa:down` removes this checkout's active Compose project, volumes, credentials and browser profiles. Reports survive teardown. Use it after a forced stop.
@@ -33,8 +34,16 @@ The stack tests the control plane. GitHub, email, payment, object storage and mo
 
 ## Results
 
-The runner starts up to two independent browser profiles at once. Each area runs the shared sign-in setup and restores Alice's session before Codex starts exploring. The setup supplies the generated password through an `e2e` secret. Each area gets five exploration steps and a five-minute budget. The explorations share the seeded tenant.
+Each area has two scenarios: `journey` checks a primary task and `navigation` checks a different path without saving changes. A full run starts 14 explorations and can use more Codex quota than a single pass. The runner queues all selected areas for `journey` first. Each free worker takes the next scenario without waiting for other workers to finish. With `--product`, both scenarios for that area can run at once.
 
-Output lives under `apps/console/.e2e/qa/`, or `.t3-tmp/qa/` in a T3 worktree. Keep `active/` private. Each `reports/<timestamp>/` contains `summary.md`, `summary.json` and per-area runner reports with steps and available evidence. Check the actual steps, reproduce observations and compare them with the product contract before filing. Reports are local and may include test data.
+Each scenario has its own browser profile, Codex agent, five exploration steps and a five-minute budget. The shared sign-in setup supplies the generated password through an `e2e` secret and restores Alice's session before exploration. All scenarios share the seeded tenant. Changes that one scenario saves can appear in another.
+
+Output lives under `apps/console/.e2e/qa/`, or `.t3-tmp/qa/` in a T3 worktree. Keep `active/` private. Each `reports/<timestamp>/` contains:
+
+- `findings.jsonl`: the runner prints each new finding and appends it to this file as it arrives. Use `tail -f` to watch the file during exploration.
+- `<area>/<scenario>/report.json`: the original scenario report with steps and available evidence.
+- `summary.md` and `summary.json`: final results in queue order. The runner retains live findings even if a scenario fails to write its report. It also adds findings that appear only in the completed reports.
+
+Both live and final results group findings by area, kind, path, title and observed result. The comparison ignores case and repeated or surrounding whitespace in the title and observed result. The live stream shows the first arrival. The final summary lists each group under the first matching scenario in queue order, with the highest severity and links to available screenshots. Grouping does not change scenario status. Check the actual steps, reproduce observations and compare them with the product contract before filing. Reports are local and may include test data.
 
 Exit status 0 means all selected explorations finished without an issue. Warnings remain in the report. Status 1 signals an issue or a launcher failure. Status 2 indicates missing or incomplete exploration results, including exhausted budgets. Findings are retained even if the exploration was incomplete.
