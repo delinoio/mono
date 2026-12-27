@@ -24,6 +24,8 @@ describe("preview", () => {
           rsbuildBin,
           "preview",
           "--no-env",
+          "--config",
+          "e2e-base.config.ts",
           "--dist-path",
           join(directory, "dist"),
         ],

@@ -19,7 +19,17 @@ describe("development server configuration", () => {
     test(`rejects ${JSON.stringify(value)} in ${name} before listening`, () => {
       const result = spawnSync(
         process.execPath,
-        [rsbuildBin, "dev", "--no-env", "--host", "127.0.0.1", "--port", "0"],
+        [
+          rsbuildBin,
+          "dev",
+          "--no-env",
+          "--config",
+          "e2e-base.config.ts",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "0",
+        ],
         {
           cwd: new URL("..", import.meta.url),
           env: {
@@ -55,6 +65,8 @@ describe("preview server configuration", () => {
           rsbuildBin,
           "preview",
           "--no-env",
+          "--config",
+          "e2e-base.config.ts",
           "--mode",
           "production",
           "--dist-path",

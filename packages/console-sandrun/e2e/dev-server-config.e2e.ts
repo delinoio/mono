@@ -56,7 +56,17 @@ describe("development server configuration", () => {
       test(`rejects ${scenario} in ${name} with app ID ${JSON.stringify(appId)} before listening`, () => {
         const result = spawnSync(
           process.execPath,
-          [rsbuild, "dev", "--no-env", "--host", "127.0.0.1", "--port", "0"],
+          [
+            rsbuild,
+            "dev",
+            "--no-env",
+            "--config",
+            "e2e-base.config.ts",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "0",
+          ],
           {
             cwd: new URL("..", import.meta.url),
             env: {
@@ -96,6 +106,8 @@ describe("preview server configuration", () => {
           rsbuild,
           "preview",
           "--no-env",
+          "--config",
+          "e2e-base.config.ts",
           "--mode",
           "production",
           "--dist-path",
