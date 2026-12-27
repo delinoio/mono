@@ -52,7 +52,7 @@ The console sends no logs. Never write tokens, credentials or policies to the br
 
 ## Build and Test
 
-Run `pnpm exec turbo run build lint typecheck test --filter=@apps/gateway-cloud`. The tests cover sign-in, the callback, session recovery, sign-out, configuration, the language selection and the Installations page. The `test` script also runs `delino-i18n check`. One test compares the offered actions with the API source.
+Run `pnpm exec turbo run build lint typecheck test --filter=@apps/gateway-cloud`. The tests cover sign-in, the callback, session recovery, sign-out, configuration, the language selection and the Installations page. The `test` script also runs `delino-i18n check`. One test compares the offered actions with the API source. It reads `oss-servers/gateway/managed.go`, so `turbo.json` of the package declares that file as a `test` input. Without it, Turbo restores a cached pass after a change to the API.
 
 `pnpm dev` or `pnpm --filter @apps/gateway-cloud dev` serves `https://gateway.delino.localhost`, or `http://127.0.0.1:13900` with `PORTLESS=0`. The development build calls the local API at `http://127.0.0.1:18800` by default. Set the Logto values in the Infisical folder `/apps/delino-gateway-cloud` or in the shell. Without them, the console reports that sign-in is not configured. Add the development origin and its `/callback` to the Logto application.
 

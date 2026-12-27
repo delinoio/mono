@@ -2,6 +2,19 @@
   "$schema": "https://turborepo.com/schema.json",
   "extends": ["//"],
   "tasks": {
+    "build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/delidev/third-party-licenses.mjs",
+        "$TURBO_ROOT$/apps/delidev/license-texts/*"
+      ]
+    },
+    "typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/delidev/third-party-licenses.mjs"
+      ]
+    },
     "dev": {
       "passThroughEnv": ["TAURI_DEV_HOST"]
     }

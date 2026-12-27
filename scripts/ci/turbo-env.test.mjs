@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -375,10 +375,11 @@ function copyTurboConfiguration(
 
 // Run the pinned Turbo as a dry run, which resolves task definitions without
 // running any task or needing `pnpm` on PATH.
-function dryRunDev(cwd) {
+function dryRun(cwd, tasks) {
+  const command = `turbo run ${tasks.join(" ")} --dry=json`;
   const result = spawnSync(
     process.execPath,
-    [turbo, "run", "dev", "--dry=json"],
+    [turbo, "run", ...tasks, "--dry=json"],
     {
       cwd,
       encoding: "utf8",
@@ -395,7 +396,7 @@ function dryRunDev(cwd) {
   assert.equal(
     result.status,
     0,
-    `turbo run dev --dry=json failed: ${result.stderr}${result.error ?? ""}`,
+    `${command} failed: ${result.stderr}${result.error ?? ""}`,
   );
   // Turbo may print warnings, such as a missing local installation, on stderr
   // or stdout, so the JSON document is read from the first opening brace.
@@ -405,14 +406,14 @@ function dryRunDev(cwd) {
     dry = JSON.parse(result.stdout.slice(start));
   } catch (error) {
     assert.fail(
-      `turbo run dev --dry=json did not print JSON: ${error.message}\nstdout: ${result.stdout}\nstderr: ${result.stderr}`,
+      `${command} did not print JSON: ${error.message}\nstdout: ${result.stdout}\nstderr: ${result.stderr}`,
     );
   }
   return dry;
 }
 
 function devTaskProblems(cwd) {
-  const dry = dryRunDev(cwd);
+  const dry = dryRun(cwd, ["dev"]);
   const config = JSON.parse(readFileSync(join(cwd, "turbo.json"), "utf8"));
   const problems = [];
   // Root pass-through entries apply to every task and are separate from each
@@ -607,5 +608,38 @@ test("removing a pass-through entry fails and names the dev task", async (t) => 
         `expected a problem for ${taskId}, got ${JSON.stringify(problems)}`,
       );
     });
+  }
+});
+
+// The files outside its package that a cached task reads. Without a declared
+// input, Turbo restores the earlier result of the task after they change.
+const licenseTexts = "apps/delidev/license-texts";
+const externalReads = {
+  "@apps/gateway-cloud#test": ["oss-servers/gateway/managed.go"],
+  "@apps/lino#build": [
+    "apps/delidev/third-party-licenses.mjs",
+    ...readdirSync(join(root, licenseTexts)).map(
+      (name) => `${licenseTexts}/${name}`,
+    ),
+  ],
+  "@apps/lino#typecheck": ["apps/delidev/third-party-licenses.mjs"],
+};
+
+test("cached tasks declare the files that they read outside their package", (t) => {
+  const dry = dryRun(copyTurboConfiguration(t), ["build", "typecheck", "test"]);
+  for (const [taskId, files] of Object.entries(externalReads)) {
+    const task = dry.tasks.find((entry) => entry.taskId === taskId);
+    assert.ok(task, taskId);
+    // Turbo reports each input relative to the package directory.
+    const patterns = (task.resolvedTaskDefinition.inputs ?? []).map((input) =>
+      posix.join(task.directory, input),
+    );
+    for (const file of files) {
+      assert.ok(existsSync(join(root, file)), file);
+      assert.ok(
+        patterns.some((pattern) => posix.matchesGlob(file, pattern)),
+        `${taskId} must declare ${file} as an input`,
+      );
+    }
   }
 });
