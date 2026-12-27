@@ -18,6 +18,7 @@ export async function newUser(
   });
   if (!response.ok) throw new Error(`POST ${path}: ${response.status}`);
   return (await response.json()) as {
+    accessToken: string;
     items: string[][];
     billingAccountName?: string;
     organizationId?: string;

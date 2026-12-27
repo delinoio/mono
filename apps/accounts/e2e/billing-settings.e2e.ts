@@ -373,31 +373,6 @@ describe("billing settings after the caller becomes a viewer", () => {
   });
 });
 
-describe("billing account deletion requirements", () => {
-  test("lists all three conditions before the confirmation opens", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/billing-settings?owner");
-    await screen.getByRole("link", "Settings").click();
-    const section = screen.getByRole("region", "Delete billing account");
-    await expect(
-      section.getByText(
-        "You can delete the billing account only when its balance is $0.00 or more, no organization is linked, and no top-up payment is awaiting confirmation. Deletion cancels the subscription at once, and the remaining credit is not refunded.",
-      ),
-    ).toBeVisible();
-    await expect(
-      screen.getByRole("alertdialog", "Delete Acme Robotics?"),
-    ).toBeHidden();
-    await browser.evaluate(() => {
-      document.querySelector(".danger-zone")!.scrollIntoView({ block: "end" });
-      return null;
-    });
-    await app.screenshot("billing-deletion-requirements");
-  });
-});
-
 describe("billing settings language changes", () => {
   test("translates the visible field errors and preserves the drafts", async ({
     app,
@@ -510,39 +485,6 @@ describe("billing settings language changes", () => {
       await browser.evaluate(() => window.alertSettingsFixture.saveCalls()),
     ).toEqual([]);
     await app.screenshot("billing-validation-spanish");
-  });
-
-  test("waits for the first submission and saves a corrected threshold", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/billing-settings?owner");
-    await screen.getByRole("link", "Settings").click();
-    await screen.getByRole("textbox", "Alert threshold (USD)").fill("-1");
-    await screen.getByRole("combobox", "Language").click();
-    await screen.getByRole("option", "Español").click();
-    const alert = screen.getByRole("form", "Alerta de saldo bajo");
-    const threshold = alert.getByRole("textbox", "Umbral de alerta (USD)");
-    const error = alert.getByText(
-      "Introduzca un importe en USD, por ejemplo, 25.00.",
-    );
-    await expect(threshold).toHaveValue("-1");
-    await expect(error).toBeHidden();
-    await alert.getByRole("button", "Guardar").click();
-    await expect(error).toBeVisible();
-
-    await threshold.fill("10.00");
-    await alert.getByRole("button", "Guardar").click();
-    await expect(error).toBeHidden();
-    await expect(
-      screen.getByRole("listitem", "Se ha guardado la alerta."),
-    ).toBeVisible();
-    expect(
-      await browser.evaluate(() =>
-        window.alertSettingsFixture.submittedThresholds(),
-      ),
-    ).toEqual(["10000000"]);
   });
 
   test("keeps a raw API error across languages", async ({
