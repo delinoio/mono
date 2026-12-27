@@ -50,6 +50,17 @@ func (l *Lease) Release(ctx context.Context) error {
 func (l *Lease) Run(ctx context.Context, work func(context.Context)) {
 	ticker := time.NewTicker(RenewInterval)
 	defer ticker.Stop()
+	// An attempt that returned an error has an unknown outcome: PostgreSQL can
+	// have applied it although the reply was lost. Without a shutdown the next
+	// attempt re-holds that row. A shutdown releases it instead, which deletes
+	// only a row of this instance.
+	unconfirmed := false
+	defer func() {
+		if unconfirmed {
+			l.Logger.Info("lease_unconfirmed", "instance_id", l.InstanceID)
+			l.releaseBounded()
+		}
+	}()
 	for ctx.Err() == nil {
 		start := time.Now()
 		// PostgreSQL can apply the statement although its caller was canceled.
@@ -58,6 +69,7 @@ func (l *Lease) Run(ctx context.Context, work func(context.Context)) {
 		attempt, cancel := context.WithTimeout(context.WithoutCancel(ctx), RenewInterval)
 		ok, err := l.TryAcquire(attempt)
 		cancel()
+		unconfirmed = err != nil
 		switch {
 		case err != nil:
 			l.Logger.Warn("lease_acquire_failed")
