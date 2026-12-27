@@ -132,6 +132,10 @@ func newFixtureChildren(t *testing.T, want int) *fixtureChildren {
 // record on purpose, so those tests pass want 0.
 func newFixtureChildrenIn(t *testing.T, dir string, want int) *fixtureChildren {
 	t.Helper()
+	// Teardown opens a pidfd of every child, so a host without usable pidfds
+	// must skip before any child starts. Registering the cleanup after the
+	// check leaves nothing to tear down in that case.
+	requireOrphanCleanupPrerequisites(t)
 	c := &fixtureChildren{
 		pidFile:     filepath.Join(dir, "children.pid"),
 		shellFile:   filepath.Join(dir, "shell.pid"),
@@ -414,6 +418,7 @@ func TestFixtureChildrenTeardownStopsRunningChildren(t *testing.T) {
 // risk.
 func TestFixtureChildrenTeardownLeavesUnownedProcesses(t *testing.T) {
 	t.Parallel()
+	requireOrphanCleanupPrerequisites(t)
 	c := &fixtureChildren{pidFile: filepath.Join(t.TempDir(), "children.pid")}
 	record := func(pid int) {
 		t.Helper()

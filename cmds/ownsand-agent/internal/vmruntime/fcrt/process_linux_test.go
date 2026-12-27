@@ -1039,15 +1039,52 @@ func requireOrphanCleanupPrerequisites(t *testing.T) {
 	_, err := os.ReadDir("/proc")
 	checkProcAccess("enumerate", "/proc", err)
 
-	fd, err := unix.PidfdOpen(pid, 0)
+	if reason, err := probePidfdOpen(unix.PidfdOpen, unix.Close, pid); err != nil {
+		t.Fatalf("probe: %v", err)
+	} else if reason != "" {
+		t.Skip(reason)
+	}
+}
+
+// probePidfdOpen opens and closes a pidfd of pid. It returns a skip reason
+// when the host cannot open pidfds (the syscall is missing, or a sandbox
+// such as a container seccomp profile denies it) and an error for every other
+// failure.
+func probePidfdOpen(open func(pid, flags int) (int, error), closeFd func(int) error, pid int) (string, error) {
+	fd, err := open(pid, 0)
 	if errors.Is(err, unix.ENOSYS) || errors.Is(err, os.ErrPermission) {
-		t.Skipf("pidfd_open unavailable: %v", err)
+		return fmt.Sprintf("pidfd_open unavailable: %v", err), nil
 	}
 	if err != nil {
-		t.Fatalf("probe pidfd_open: %v", err)
+		return "", fmt.Errorf("pidfd_open: %w", err)
 	}
-	if err := unix.Close(fd); err != nil {
-		t.Fatalf("close probe pidfd: %v", err)
+	if err := closeFd(fd); err != nil {
+		return "", fmt.Errorf("close probe pidfd: %w", err)
+	}
+	return "", nil
+}
+
+func TestProbePidfdOpenClassifiesErrors(t *testing.T) {
+	t.Parallel()
+	closeOK := func(int) error { return nil }
+	fail := func(err error) func(int, int) (int, error) {
+		return func(int, int) (int, error) { return -1, err }
+	}
+	for name, err := range map[string]error{"missing syscall": unix.ENOSYS, "denied": unix.EPERM, "access denied": unix.EACCES} {
+		reason, probeErr := probePidfdOpen(fail(err), closeOK, 1)
+		if reason == "" || probeErr != nil {
+			t.Errorf("%s: probe = %q, %v, want a skip reason", name, reason, probeErr)
+		}
+	}
+	if reason, err := probePidfdOpen(fail(unix.EMFILE), closeOK, 1); reason != "" || err == nil {
+		t.Errorf("unexpected error: probe = %q, %v, want a fatal error", reason, err)
+	}
+	opened := func(int, int) (int, error) { return 7, nil }
+	if reason, err := probePidfdOpen(opened, closeOK, 1); reason != "" || err != nil {
+		t.Errorf("supported host: probe = %q, %v, want neither", reason, err)
+	}
+	if reason, err := probePidfdOpen(opened, func(int) error { return unix.EBADF }, 1); reason != "" || err == nil {
+		t.Errorf("failed close: probe = %q, %v, want a fatal error", reason, err)
 	}
 }
 
@@ -1273,6 +1310,7 @@ func TestMismatchedProcessHandleIsNotVerified(t *testing.T) {
 // The kernel reports a process of a pidfd as existing until it is reaped, and
 // as gone afterwards.
 func TestPidfdReportsReapedProcess(t *testing.T) {
+	requireOrphanCleanupPrerequisites(t)
 	cmd := exec.Command("sleep", "60")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
