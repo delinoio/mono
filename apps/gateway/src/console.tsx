@@ -261,10 +261,10 @@ export function Console() {
   // that pagehide set aside. Tab storage can be unavailable, and then the ID
   // exists only in memory. The page keeps its JavaScript state when history
   // restores it, so the ID outlives pagehide in this ref and never leaves memory.
-  const current = useRef(session);
+  const shown = useRef(session);
   const kept = useRef<Session | null>(null);
   useEffect(() => {
-    current.current = session;
+    shown.current = session;
   });
 
   useEffect(() => {
@@ -272,7 +272,7 @@ export function Console() {
     function hide() {
       // A bearer token stays out of every copy. A sign-out or an authentication
       // failure has already set the session to null, so nothing is kept for it.
-      const live = current.current;
+      const live = shown.current;
       kept.current = live?.ID && !live.Token ? { ID: live.ID } : null;
       flushSync(() => {
         setHidden(true);
