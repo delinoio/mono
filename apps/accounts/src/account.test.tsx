@@ -232,6 +232,30 @@ describe("account management pages", () => {
     });
   });
 
+  test("Sessions: shows Account Center fallback without empty lists when API is unavailable", async () => {
+    const logtoAccount = createFakeLogtoAccountClient({
+      sessions: {
+        apiAvailable: false,
+        sessions: [],
+        authorizedApps: [],
+      },
+    });
+    renderApp("/account/sessions", { logtoAccount });
+
+    expect(
+      await screen.findByText(
+        "Manage passkeys, password, and two-factor verification in your Delino sign-in settings.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("No active sessions found.")).toBeNull();
+    expect(screen.queryByText("No authorized applications.")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open sign-in settings" }),
+    );
+    expect(logtoAccount.openedUrls[0]).toContain("/account/security?");
+  });
+
   test("Connected accounts: disconnects a provider and guards disconnecting the last sign-in method", async () => {
     const logtoAccount = createFakeLogtoAccountClient({
       connections: {

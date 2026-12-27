@@ -321,6 +321,51 @@ function formatSignInLocation(
   return parts.length > 0 ? parts.join(", ") : undefined;
 }
 
+function extractRawSessions(
+  data: { sessions?: RawSession[] } | RawSession[] | undefined,
+): RawSession[] | undefined {
+  if (Array.isArray(data)) {
+    return data;
+  }
+  if (data && typeof data === "object" && Array.isArray(data.sessions)) {
+    return data.sessions;
+  }
+  return undefined;
+}
+
+function extractRawGrants(
+  data: { grants?: RawGrant[] } | RawGrant[] | undefined,
+): RawGrant[] | undefined {
+  if (Array.isArray(data)) {
+    return data;
+  }
+  if (data && typeof data === "object" && Array.isArray(data.grants)) {
+    return data.grants;
+  }
+  return undefined;
+}
+
+function decodeSessions(rawSessions: RawSession[]): LogtoSession[] {
+  return rawSessions.map((item, index) => {
+    const signInContext = item.lastSubmission?.signInContext;
+    const { device, kind } = classifySessionDevice(signInContext?.userAgent);
+    return {
+      id: item.payload?.uid || item.sessionUid || item.id || `s-${index}`,
+      device,
+      kind,
+      location: formatSignInLocation(
+        signInContext?.city,
+        signInContext?.country,
+      ),
+      ip: signInContext?.ip?.trim() || undefined,
+      lastActiveAt: formatEpochTimestamp(
+        item.payload?.loginTs ?? item.payload?.iat,
+      ),
+      current: Boolean(item.isCurrent),
+    };
+  });
+}
+
 /** Creates a live Logto Account API + Account Center client. */
 export function createLogtoAccountClient(
   endpoint: string | undefined,
@@ -448,39 +493,16 @@ export function createLogtoAccountClient(
         ),
         request<{ grants?: RawGrant[] } | RawGrant[]>("/api/my-account/grants"),
       ]);
-      if (!sessionsRes.ok && !grantsRes.ok) {
+      const rawSessions = sessionsRes.ok
+        ? extractRawSessions(sessionsRes.data)
+        : undefined;
+      const rawGrants = grantsRes.ok
+        ? extractRawGrants(grantsRes.data)
+        : undefined;
+      if (rawSessions === undefined || rawGrants === undefined) {
         return { apiAvailable: false, sessions: [], authorizedApps: [] };
       }
-      const rawSessions = sessionsRes.ok
-        ? Array.isArray(sessionsRes.data)
-          ? sessionsRes.data
-          : (sessionsRes.data.sessions ?? [])
-        : [];
-      const sessions: LogtoSession[] = rawSessions.map((item, index) => {
-        const signInContext = item.lastSubmission?.signInContext;
-        const { device, kind } = classifySessionDevice(
-          signInContext?.userAgent,
-        );
-        return {
-          id: item.payload?.uid || item.sessionUid || item.id || `s-${index}`,
-          device,
-          kind,
-          location: formatSignInLocation(
-            signInContext?.city,
-            signInContext?.country,
-          ),
-          ip: signInContext?.ip?.trim() || undefined,
-          lastActiveAt: formatEpochTimestamp(
-            item.payload?.loginTs ?? item.payload?.iat,
-          ),
-          current: Boolean(item.isCurrent),
-        };
-      });
-      const rawGrants = grantsRes.ok
-        ? Array.isArray(grantsRes.data)
-          ? grantsRes.data
-          : (grantsRes.data.grants ?? [])
-        : [];
+      const sessions = decodeSessions(rawSessions);
       const authorizedApps: LogtoAuthorizedApp[] = rawGrants.map(
         (item, index) => {
           const scopes =
@@ -517,8 +539,24 @@ export function createLogtoAccountClient(
       );
     },
     async revokeOtherSessions(): Promise<void> {
-      const state = await this.getSessions();
-      const others = state.sessions.filter((s) => !s.current);
+      const sessionsRes = await request<
+        { sessions?: RawSession[] } | RawSession[]
+      >("/api/my-account/sessions");
+      if (!sessionsRes.ok) {
+        throw new LogtoAccountApiError(
+          `Logto Account API returned ${sessionsRes.status}`,
+          sessionsRes.status,
+          sessionsRes.status === 401 || sessionsRes.status === 403,
+        );
+      }
+      const rawSessions = extractRawSessions(sessionsRes.data);
+      if (rawSessions === undefined) {
+        throw new LogtoAccountApiError(
+          "Logto Account API returned an invalid sessions payload",
+          0,
+        );
+      }
+      const others = decodeSessions(rawSessions).filter((s) => !s.current);
       for (const session of others) {
         await this.revokeSession(session.id);
       }

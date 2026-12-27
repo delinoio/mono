@@ -161,21 +161,19 @@ export function SessionsSection() {
         <Loading label={t("account.sessions.loading")} />
       ) : query.error && data === undefined ? (
         <ErrorNotice error={query.error} onRetry={() => query.refetch()} />
+      ) : data && !data.apiAvailable ? (
+        <div className="notice" role="status">
+          <p>{t("account.security.fallbackNotice")}</p>
+          <Button
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
+            onClick={openSecurityCenter}
+          >
+            {t("account.security.openSignInSettings")}
+          </Button>
+        </div>
       ) : (
         <div className="stack">
-          {data && !data.apiAvailable ? (
-            <div className="notice" role="status">
-              <p>{t("account.security.fallbackNotice")}</p>
-              <Button
-                variant={ButtonVariant.Secondary}
-                size={ButtonSize.Small}
-                onClick={openSecurityCenter}
-              >
-                {t("account.security.openSignInSettings")}
-              </Button>
-            </div>
-          ) : null}
-
           <section className="section" aria-labelledby="sessions-active-title">
             <h2 id="sessions-active-title">
               {t("account.sessions.activeTitle")}

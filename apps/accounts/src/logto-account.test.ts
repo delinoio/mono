@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import {
   createLogtoAccountClient,
+  LogtoAccountApiError,
   SessionDeviceKind,
 } from "./logto-account.tsx";
 
@@ -230,6 +231,114 @@ describe("createLogtoAccountClient", () => {
       },
     ]);
   });
+
+  test.each([
+    ["sessions", 403],
+    ["sessions", 500],
+    ["grants", 403],
+    ["grants", 500],
+  ] as const)(
+    "getSessions marks apiAvailable false when only %s returns %i",
+    async (failingResource, status) => {
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/api/my-account/sessions")) {
+          if (failingResource === "sessions") {
+            return new Response(JSON.stringify({ message: "failed" }), {
+              status,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              sessions: [{ payload: { uid: "sess-1" }, isCurrent: true }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/api/my-account/grants")) {
+          if (failingResource === "grants") {
+            return new Response(JSON.stringify({ message: "failed" }), {
+              status,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              grants: [
+                {
+                  id: "grant-1",
+                  application: { id: "app-1", name: "Delino CLI" },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+      const result = await client.getSessions();
+
+      expect(result).toEqual({
+        apiAvailable: false,
+        sessions: [],
+        authorizedApps: [],
+      });
+    },
+  );
+
+  test.each([
+    [401, true],
+    [403, true],
+    [500, false],
+  ] as const)(
+    "revokeOtherSessions throws LogtoAccountApiError when sessions read returns %i",
+    async (status, requiresVerification) => {
+      const calls: string[] = [];
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.endsWith("/api/my-account/sessions")) {
+          return new Response(JSON.stringify({ message: "failed" }), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/api/my-account/grants")) {
+          return new Response(JSON.stringify({ grants: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+
+      let caught: unknown;
+      try {
+        await client.revokeOtherSessions();
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(LogtoAccountApiError);
+      const apiError = caught as LogtoAccountApiError;
+      expect(apiError.status).toBe(status);
+      expect(apiError.requiresVerification).toBe(requiresVerification);
+      expect(calls).toEqual([
+        "https://auth.delino.test/api/my-account/sessions",
+      ]);
+    },
+  );
 
   test.each([401, 403])(
     "getSecurity marks apiAvailable false when only mfa-verifications returns %i",
