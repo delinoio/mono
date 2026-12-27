@@ -24,6 +24,7 @@ import {
   RefetchNotice,
   useDialogSubmission,
 } from "../../components/ui.tsx";
+import { suiteAppUrls } from "../../config.ts";
 import { formatDate } from "../../format.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
 import { BillingSection, Link, RouteId, routePath } from "../../router.tsx";
@@ -51,6 +52,12 @@ export function DangerSection() {
   const status = query.data;
   const blockers = status?.blockingBillingAccounts ?? [];
   const canDelete = Boolean(status?.canDelete) && blockers.length === 0;
+  // The server refuses deletion for a live billing account that the caller
+  // owns, which the status lists, and for a team organization that the caller
+  // owns, which it does not list. A refusal without a listed account is
+  // therefore team ownership.
+  const ownsTeam =
+    status !== undefined && !status.canDelete && blockers.length === 0;
   const latestExport = status?.latestExport;
 
   const onRequestExport = async () => {
@@ -199,6 +206,33 @@ export function DangerSection() {
                       </Link>
                     </li>
                   ))
+                ) : ownsTeam ? (
+                  <li className="list-row checklist-row-blocked">
+                    <div className="list-row-lead">
+                      <span
+                        className="checklist-icon checklist-icon-warning"
+                        aria-hidden="true"
+                      >
+                        !
+                      </span>
+                      <div className="list-main">
+                        <span className="list-title">
+                          {t("account.danger.teamOwnershipTitle")}
+                        </span>
+                        <span className="muted">
+                          {t("account.danger.teamOwnershipBlocked")}
+                        </span>
+                      </div>
+                    </div>
+                    <a
+                      href={suiteAppUrls().console}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="service-card-link"
+                    >
+                      {t("account.danger.openConsole")} →
+                    </a>
+                  </li>
                 ) : (
                   <li className="list-row">
                     <div className="list-row-lead">
@@ -274,7 +308,9 @@ export function DangerSection() {
               </Button>
               {!canDelete ? (
                 <span className="muted">
-                  {t("account.danger.resolveBlockersHint")}
+                  {ownsTeam
+                    ? t("account.danger.resolveTeamBlockerHint")
+                    : t("account.danger.resolveBlockersHint")}
                 </span>
               ) : null}
             </div>
