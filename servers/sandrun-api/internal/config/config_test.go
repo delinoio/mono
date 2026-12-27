@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/delinoio/mono/internal/loglevel"
 	"github.com/delinoio/mono/servers/internal/clientaddr"
 )
 
@@ -67,7 +68,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Addr != "127.0.0.1:18400" || cfg.LogLevel != LogLevelInfo || !cfg.RunMigrations || cfg.ReclaimLegacyOwnSandRemovals {
+	if cfg.Addr != "127.0.0.1:18400" || cfg.LogLevel != loglevel.Info || !cfg.RunMigrations || cfg.ReclaimLegacyOwnSandRemovals {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 	if cfg.LogtoAudience != "https://sandrun.api.delino.io" || cfg.LogtoJWKSURL != "https://tenant.logto.app/oidc/jwks" {
@@ -176,7 +177,7 @@ func TestOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Addr != ":8080" || cfg.LogLevel != LogLevelDebug || cfg.RunMigrations || !cfg.ReclaimLegacyOwnSandRemovals || cfg.LogtoJWKSURL != "" || cfg.LogtoJWKSFile != "/tmp/jwks.json" {
+	if cfg.Addr != ":8080" || cfg.LogLevel != loglevel.Debug || cfg.RunMigrations || !cfg.ReclaimLegacyOwnSandRemovals || cfg.LogtoJWKSURL != "" || cfg.LogtoJWKSFile != "/tmp/jwks.json" {
 		t.Fatalf("cfg = %+v", cfg)
 	}
 	if cfg.LogtoAudience != "https://sandrun.example" || len(cfg.CORSOrigins) != 2 || cfg.MetricsAddr != "0.0.0.0:9400" {

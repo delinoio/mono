@@ -8,7 +8,6 @@ package config
 import (
 	"encoding/base64"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/url"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 
 	pionstun "github.com/pion/stun/v3"
 
+	"github.com/delinoio/mono/internal/loglevel"
 	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/weborigin"
@@ -95,48 +95,6 @@ const (
 	minNonceKeySize = 32
 )
 
-// asciiLower returns value with only the ASCII letters A-Z converted to lower
-// case. It deliberately does not use strings.ToLower, which applies Unicode
-// case mapping: U+0130 (capital I with dot above) followed by "NFO" would
-// lower-case to "info" and pass validation, although the value is not one of
-// the documented level names.
-func asciiLower(value string) string {
-	var b strings.Builder
-	b.Grow(len(value))
-	for i := 0; i < len(value); i++ {
-		c := value[i]
-		if 'A' <= c && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		b.WriteByte(c)
-	}
-	return b.String()
-}
-
-// LogLevel is the accepted set of log level values.
-type LogLevel string
-
-const (
-	LogLevelDebug LogLevel = "debug"
-	LogLevelInfo  LogLevel = "info"
-	LogLevelWarn  LogLevel = "warn"
-	LogLevelError LogLevel = "error"
-)
-
-// SlogLevel converts the configured level to a slog level.
-func (l LogLevel) SlogLevel() slog.Level {
-	switch l {
-	case LogLevelDebug:
-		return slog.LevelDebug
-	case LogLevelWarn:
-		return slog.LevelWarn
-	case LogLevelError:
-		return slog.LevelError
-	default:
-		return slog.LevelInfo
-	}
-}
-
 // R2 is the object storage configuration of snapshot exports. Enabled is
 // false when no bucket is configured; exports then fail with
 // failed_precondition.
@@ -165,7 +123,7 @@ type Accounts struct {
 // it as a whole.
 type Config struct {
 	Addr     string
-	LogLevel LogLevel
+	LogLevel loglevel.Name
 	// DatabaseURL is the Postgres URL of the request pool. It can point to a
 	// transaction pooler such as PgBouncer when DirectDatabaseURL is set.
 	DatabaseURL string
@@ -230,7 +188,7 @@ type Config struct {
 func Load(lookup func(string) (string, bool)) (Config, error) {
 	cfg := Config{
 		Addr:                  DefaultAddr,
-		LogLevel:              LogLevelInfo,
+		LogLevel:              loglevel.Info,
 		RunMigrations:         true,
 		LogtoAudience:         DefaultAudience,
 		CORSOrigins:           []string{DefaultCORSOrigin},
@@ -249,12 +207,11 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		cfg.Addr = v
 	}
 	if v := get(EnvLogLevel); v != "" {
-		switch level := LogLevel(asciiLower(v)); level {
-		case LogLevelDebug, LogLevelInfo, LogLevelWarn, LogLevelError:
-			cfg.LogLevel = level
-		default:
+		level, err := loglevel.ParseName(v)
+		if err != nil {
 			return Config{}, fmt.Errorf("%s must be one of debug, info, warn, error", EnvLogLevel)
 		}
+		cfg.LogLevel = level
 	}
 	cfg.DatabaseURL = get(EnvDatabaseURL)
 	if cfg.DatabaseURL == "" {
