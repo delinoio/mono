@@ -99,7 +99,7 @@ test("revoking the last key of the filtered provider clears the filter", async (
   expect(shown()).toEqual(["x-only"]);
 
   await revoke("x-only");
-  expect(providerSelect().value).toBe("all");
+  expect(providerSelect().value).toBe("");
   expect(shown()).toEqual(["y-only"]);
 });
 
@@ -110,6 +110,15 @@ test("a revoke that keeps the filtered provider keeps the filter", async () => {
   await revoke("x-one");
   expect(providerSelect().value).toBe("x");
   expect(shown()).toEqual(["x-two"]);
+});
+
+test("the filter can select a provider named all", async () => {
+  await openKeys([key("all-only", "all"), key("y-only", "y")]);
+  filterBy("all");
+  expect(shown()).toEqual(["all-only"]);
+
+  filterBy("");
+  expect(shown()).toEqual(["all-only", "y-only"]);
 });
 
 test("revoking the only key leaves the empty state", async () => {

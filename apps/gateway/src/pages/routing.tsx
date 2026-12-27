@@ -506,6 +506,10 @@ function keyState(row: Values, now: number): KeyState {
     : KeyState.Active;
 }
 
+// The value of the **All providers** option of a provider filter. No provider
+// name is empty, but a provider can have any other name, also "all".
+const ALL_PROVIDERS = "";
+
 export function ProviderKeysPage({
   directory,
   permissions,
@@ -513,7 +517,7 @@ export function ProviderKeysPage({
   open,
 }: PageContext) {
   const [filter, setFilter] = useState("");
-  const [providerFilter, setProviderFilter] = useState("all");
+  const [providerFilter, setProviderFilter] = useState(ALL_PROVIDERS);
   const rows = asArray<Values>(data);
   const canManageKeys = canOperate("credential.set", permissions);
 
@@ -523,8 +527,8 @@ export function ProviderKeysPage({
   // A revoke can remove the last key of the selected provider. Without its
   // option, the select would show "All providers" while the table stays
   // filtered, so the filter goes away with the option.
-  if (providerFilter !== "all" && !providers.includes(providerFilter))
-    setProviderFilter("all");
+  if (providerFilter !== ALL_PROVIDERS && !providers.includes(providerFilter))
+    setProviderFilter(ALL_PROVIDERS);
   const quotaGroups = new Set(
     rows.map((r) => String(r.QuotaGroup ?? "")).filter(Boolean),
   );
@@ -538,7 +542,7 @@ export function ProviderKeysPage({
   const query = filter.trim().toLowerCase();
   const matches = rows.filter((row) => {
     if (
-      providerFilter !== "all" &&
+      providerFilter !== ALL_PROVIDERS &&
       String(row.Provider ?? "") !== providerFilter
     )
       return false;
@@ -637,7 +641,9 @@ export function ProviderKeysPage({
                   value={providerFilter}
                   onChange={(e) => setProviderFilter(e.target.value)}
                 >
-                  <option value="all">{t("common.allProviders")}</option>
+                  <option value={ALL_PROVIDERS}>
+                    {t("common.allProviders")}
+                  </option>
                   {providers.map((p) => (
                     <option key={p} value={p}>
                       {p}
@@ -882,7 +888,7 @@ export function ModelsPage({
   refresh,
 }: PageContext) {
   const [filter, setFilter] = useState("");
-  const [providerFilter, setProviderFilter] = useState("all");
+  const [providerFilter, setProviderFilter] = useState(ALL_PROVIDERS);
   const [selected, setSelected] = useState<string[]>([]);
   const [comparing, setComparing] = useState(false);
   const [compareError, setCompareError] = useState("");
@@ -964,7 +970,7 @@ export function ModelsPage({
       const input: Values = {
         Days: Number.isSafeInteger(n) && n >= 0 ? n : 30,
       };
-      if (providerFilter !== "all") input.Provider = providerFilter;
+      if (providerFilter !== ALL_PROVIDERS) input.Provider = providerFilter;
       const res = await execute(session, "model.retirements", input);
       if (request !== retireRequest.current) return;
       setRetirements(asArray<Values>(res.data));
@@ -1027,7 +1033,7 @@ export function ModelsPage({
   const query = filter.trim().toLowerCase();
   const matches = rows.filter((row) => {
     if (
-      providerFilter !== "all" &&
+      providerFilter !== ALL_PROVIDERS &&
       String(row.Provider ?? "") !== providerFilter
     )
       return false;
@@ -1145,7 +1151,9 @@ export function ModelsPage({
                     value={providerFilter}
                     onChange={(e) => setProviderFilter(e.target.value)}
                   >
-                    <option value="all">{t("common.allProviders")}</option>
+                    <option value={ALL_PROVIDERS}>
+                      {t("common.allProviders")}
+                    </option>
                     {providers.map((p) => (
                       <option key={p} value={p}>
                         {p}
@@ -1344,7 +1352,7 @@ export function ModelsPage({
               <p className="card-subtitle">
                 {t("models.checkScheduledModelRetirementsAnd")}
               </p>
-              {providerFilter !== "all" && (
+              {providerFilter !== ALL_PROVIDERS && (
                 <p className="caption">
                   {t("models.showingOnlyProvider", {
                     provider: providerFilter,
@@ -1428,7 +1436,7 @@ export function ModelsPage({
             <EmptyState
               title={t("models.noRetirementsInThisWindow")}
               description={
-                providerFilter === "all"
+                providerFilter === ALL_PROVIDERS
                   ? t("models.noConfiguredModelsAreScheduled", { days })
                   : t("models.noProviderModelsAreScheduled", {
                       provider: providerFilter,

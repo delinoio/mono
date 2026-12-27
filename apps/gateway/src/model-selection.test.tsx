@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 /** Opens the Catalog with one model of each of two providers. */
-async function openCatalog() {
+async function openCatalog(providers = ["a", "b"]) {
   const compared: Values[] = [];
   const results: Values = {
     "identity.list": {
@@ -27,8 +27,8 @@ async function openCatalog() {
       Permissions: { w: ["view"] },
     },
     "model.list": [
-      { Provider: "a", ID: "m1" },
-      { Provider: "b", ID: "m2" },
+      { Provider: providers[0], ID: "m1" },
+      { Provider: providers[1], ID: "m2" },
     ],
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
@@ -88,7 +88,7 @@ test("clearing the header checkbox clears only the visible rows", async () => {
   fireEvent.click(header());
   selected(1);
   expect(box("Select m2 for comparison").checked).toBe(false);
-  filterProvider("all");
+  filterProvider("");
   expect(box("Select m1 for comparison").checked).toBe(true);
 });
 
@@ -112,7 +112,34 @@ test("Clear removes hidden selections and a row changes only itself", async () =
   selected(2);
 
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-  filterProvider("all");
+  filterProvider("");
   expect(box("Select m1 for comparison").checked).toBe(false);
   expect(box("Select m2 for comparison").checked).toBe(false);
+});
+
+test("the provider filter can select a provider named all", async () => {
+  await openCatalog(["all", "qa-dry"]);
+  const select = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Filter by provider",
+  });
+  // The label of an option is unique even when two values are not.
+  const choose = (label: string) =>
+    fireEvent.change(select, {
+      target: {
+        value: screen.getByRole<HTMLOptionElement>("option", { name: label })
+          .value,
+      },
+    });
+  const shown = () =>
+    Array.from(
+      document.querySelectorAll("tbody .cell-strong"),
+      (cell) => cell.textContent,
+    );
+
+  choose("all");
+  expect(shown()).toEqual(["m1"]);
+  choose("qa-dry");
+  expect(shown()).toEqual(["m2"]);
+  choose("All providers");
+  expect(shown()).toEqual(["m1", "m2"]);
 });
