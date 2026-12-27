@@ -1,6 +1,6 @@
 # 組織
 
-組織のメンバー一覧は製品間で共通です。OwnSand はデバイスとサンドボックスを、SandRun はランナープロファイルと連携を管理します。 SandRun は同じ組織の OwnSand デバイスを使用します。OwnSand の API キーを SandRun と共有する必要はありません。
+組織のメンバー一覧は製品間で共通です。OwnSand はデバイスとサンドボックスを、SandRun はランナープロファイルと連携を管理します。SandRun は同じ組織の OwnSand デバイスを使用するため、OwnSand の API キーを SandRun と共有する必要はありません。
 
 ## ロール
 

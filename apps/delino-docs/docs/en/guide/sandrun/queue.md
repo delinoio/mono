@@ -84,7 +84,7 @@ End reasons of a runner:
 | **Deleted by user** | An owner or admin deleted the runner, or a user deleted the dev session.                                                                                                                                                         |
 | **Start failed**    | The sandbox or the runner program could not start.                                                                                                                                                                               |
 | **Sandbox ended**   | OwnSand ended the sandbox. The text in parentheses is the OwnSand reason: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (the device no longer has the sandbox), `CREATE_FAILED` or `RESTORE_FAILED`. |
-| **Clean up**        | SandRun removed the runner because its profile, integration, link or request no longer exists.                                                                                                                                   |
+| **Clean up**        | SandRun removed the runner because its profile, integration or request no longer exists.                                                                                                                                         |
 
 ## Cancel a request
 

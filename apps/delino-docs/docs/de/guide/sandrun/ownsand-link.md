@@ -6,17 +6,17 @@ Melden Sie sich bei [Delino Console](https://console.delino.io) an. Ihre persön
 
 Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
 
-1. [OwnSand](/de/guide/ownsand/quickstart) → [Abrechnung](/de/guide/accounts-billing)
-2. **SandRun** → **Übersicht**. Gerätepool prüfen.
+1. Fügen Sie in OwnSand ein Gerät hinzu und verknüpfen Sie ein Abrechnungskonto. Siehe den [OwnSand-Schnellstart](/de/guide/ownsand/quickstart) und [Konten und Abrechnung](/de/guide/accounts-billing).
+2. Öffnen Sie **SandRun** → **Übersicht** und prüfen Sie den Gerätepool.
 
 ## So nutzt SandRun die Geräte
 
 - OwnSand wählt für jeden Runner das Gerät aus. SandRun kann kein Gerät anhand seines Namens auswählen.
 - SandRun berücksichtigt die Ressourcen aller Sandboxes in der OwnSand-Organisation, auch derjenigen, die von Personen oder anderen Programmen erstellt wurden. SandRun löscht niemals Sandboxes, die es nicht selbst erstellt hat.
 - Die Gerätelimits und die vCPU-Überbuchung ändern Sie in der OwnSand-Konsole. SandRun zeigt sie auf der Seite **Übersicht** unter **Gerätepool** an.
-- Die Sandboxes der Runner tragen in OwnSand die Labels `sandrun.organization-id`, `sandrun.runner-id` und `sandrun.runner-profile-id`.
+- Die Sandboxes der Runner sind von Ihren eigenen getrennt. OwnSand listet sie nicht auf, und Mitglieder und API-Schlüssel der Organisation können darin keine Befehle ausführen.
 
-**Warnung:** Mitglieder der OwnSand-Organisation können in jeder Sandbox Befehle ausführen, auch in den Sandboxes der SandRun-Runner. Gewähren Sie nur Personen Zugriff auf OwnSand, die alle Aufgaben einsehen dürfen.
+**Warnung:** Personen mit Administratorzugriff auf ein Gerät können die Sandboxes darauf auslesen, auch die der SandRun-Runner. Gewähren Sie diesen Zugriff nur Personen, die alle Aufgaben einsehen dürfen.
 
 ## Nächste Schritte
 

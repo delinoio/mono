@@ -13,7 +13,7 @@ SandRun 适合已经拥有几台机器、希望将所有机器用于各类工作
 
 ## 基本概念
 
-- SandRun 使用同一组织中的 OwnSand 设备。您无需向 SandRun 提供 OwnSand API 密钥。
+- **组织**包含成员、设置和队列。SandRun 使用同一组织中的 OwnSand 设备，因此您无需向 SandRun 提供 OwnSand API 密钥。
 - **运行器配置**描述一种运行器，包括工作类型、客户机操作系统、镜像、资源、时间限制和优先级。
 - **请求**是一个工作单元，即一个作业或一个开发会话。请求在队列中等待，直到有设备具备足够的可用资源。
 - **运行器**是 SandRun 根据运行器配置创建的一个 OwnSand 沙箱。每个运行器最多处理一个请求，且不会重复使用。
@@ -36,7 +36,7 @@ SandRun 适合已经拥有几台机器、希望将所有机器用于各类工作
 
 ## 当前限制
 
-- 运行器不能使用 Windows。控制台将 Windows 列为客户机系统选项，但您无法保存使用该系统的配置。
+- 运行器暂时不能使用 Windows。SandRun 需要出站网络，而 OwnSand 的 Windows 客户机不支持，因此运行器配置只提供 Linux 和 macOS。
 - GitHub Actions 作业需要 github.com 上的 GitHub 组织。SandRun 不支持个人账号的仓库或 GitHub Enterprise Server。
 - CLI 使用个人 API 密钥，而此类密钥仅适用于开发会话。其他所有任务请使用控制台完成。参见 [CLI 参考](/zh-Hans/guide/sandrun/cli)。
 - 开发会话不提供交互式终端，也不支持标准输入。您也无法转发端口。

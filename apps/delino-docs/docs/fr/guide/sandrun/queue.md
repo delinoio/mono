@@ -84,7 +84,7 @@ Motifs de fin d’un exécuteur :
 | **Supprimé par l’utilisateur**    | Un propriétaire ou un administrateur a supprimé l’exécuteur, ou un utilisateur a supprimé la session de développement.                                                                                                                                        |
 | **Échec du démarrage**            | Le bac à sable ou le programme de l’exécuteur n’a pas pu démarrer.                                                                                                                                                                                            |
 | **Bac à sable arrêté**            | OwnSand a arrêté le bac à sable. Le texte entre parenthèses indique le motif dans OwnSand : `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (le bac à sable ne se trouve plus sur l’appareil), `CREATE_FAILED` ou `RESTORE_FAILED`. |
-| **Nettoyage**                     | SandRun a supprimé l’exécuteur parce que son profil, son intégration, sa liaison ou sa demande n’existe plus.                                                                                                                                                 |
+| **Nettoyage**                     | SandRun a supprimé l’exécuteur parce que son profil, son intégration ou sa demande n’existe plus.                                                                                                                                                             |
 
 ## Annuler une demande
 

@@ -1,6 +1,6 @@
 # 组织
 
-组织中的所有产品共用一份成员列表。OwnSand 管理设备和沙箱，SandRun 管理运行器配置文件和集成。 SandRun 使用同一组织中的 OwnSand 设备。您无需向 SandRun 提供 OwnSand API 密钥。
+组织中的所有产品共用一份成员列表。OwnSand 管理设备和沙箱，SandRun 管理运行器配置文件和集成。SandRun 使用同一组织中的 OwnSand 设备，因此您无需向 SandRun 提供 OwnSand API 密钥。
 
 ## 角色
 

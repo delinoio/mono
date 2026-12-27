@@ -84,7 +84,7 @@ Motivos de finalización de un ejecutor:
 | **Eliminado por el usuario**         | Un propietario o administrador eliminó el ejecutor, o un usuario eliminó la sesión de desarrollo.                                                                                                                                          |
 | **Error de inicio**                  | No se pudo iniciar el sandbox o el programa del ejecutor.                                                                                                                                                                                  |
 | **Sandbox finalizado**               | OwnSand puso fin al sandbox. El texto entre paréntesis indica el motivo en OwnSand: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (el dispositivo ya no tiene el sandbox), `CREATE_FAILED` o `RESTORE_FAILED`. |
-| **Limpieza**                         | SandRun eliminó el ejecutor porque su perfil, su integración, el vínculo o la solicitud ya no existe.                                                                                                                                      |
+| **Limpieza**                         | SandRun eliminó el ejecutor porque su perfil, su integración o la solicitud ya no existe.                                                                                                                                                  |
 
 ## Cancelar una solicitud
 

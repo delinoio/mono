@@ -20,7 +20,7 @@
 
 SandRun 使用同一组织中的 OwnSand 设备。您无需向 SandRun 提供 OwnSand API 密钥。
 
-**SandRun** → **概览**. 请在 SandRun 设备池中确认 Linux 设备在线。
+打开 **SandRun** → **概览**，在**设备池**中确认 Linux 设备在线。
 
 ## 3. 创建运行器配置
 
@@ -65,7 +65,7 @@ delino version
 
 ## 6. 将密钥提供给 CLI
 
-请从设置中复制组织 ID。网址中的组织名称是短名称，并非 ID。
+请在 **OwnSand** → **设置**中复制组织 ID。SandRun 使用同一个 ID。网址中的组织名称是短名称，并非 ID。
 
 在 Bash 中：
 

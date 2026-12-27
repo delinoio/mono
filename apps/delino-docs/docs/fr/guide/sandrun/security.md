@@ -36,19 +36,20 @@ Les commandes, les sorties et les fichiers des sessions de développement transi
 
 Une session de développement ne reçoit aucun identifiant de SandRun. Elle contient uniquement ce que vous y copiez ou lui transmettez.
 
+SandRun utilise les appareils OwnSand de la même organisation : vous n’avez donc pas à lui fournir de clé API OwnSand.
+
 ## Qui peut voir quoi
 
 - Tous les membres de l’organisation SandRun peuvent voir les demandes, les noms des dépôts et des tâches, les libellés des sessions de développement et les événements d’audit.
 - Seul le propriétaire d’une session de développement peut y exécuter des commandes et y lire des fichiers. Cette règle s’applique aussi aux administrateurs.
-- Les membres et les clés API de l’organisation **OwnSand** peuvent exécuter des commandes dans tous les bacs à sable. Une personne disposant d’un accès administrateur à un appareil peut lire le contenu des bacs à sable qui s’y trouvent. N’accordez cet accès qu’aux personnes à qui vous faites confiance pour l’ensemble de vos travaux.
+- Les membres et les clés API de l’organisation ne peuvent pas exécuter de commandes dans les bacs à sable des exécuteurs via OwnSand. Une personne disposant d’un accès administrateur à un appareil peut lire le contenu des bacs à sable qui s’y trouvent. N’accordez cet accès qu’aux personnes à qui vous faites confiance pour l’ensemble de vos travaux.
 
 ## Recommandations
 
-1. SandRun utilise les appareils OwnSand de la même organisation. Vous n’avez pas à fournir de clé API OwnSand à SandRun.
-2. N’enregistrez pas d’identifiants dans les modèles. Toutes les tâches et sessions qui utilisent le modèle peuvent les lire.
-3. Choisissez des durées de validité courtes pour les clés API personnelles et utilisez une clé par programme.
-4. N’exécutez pas de tâches pour des dépôts publics, sauf si vous acceptez qu’un fork puisse exécuter du code sur vos appareils. Consultez [GitHub Actions](/fr/guide/sandrun/github-actions).
-5. Consultez régulièrement les [événements d’audit](/fr/guide/sandrun/organization).
+1. N’enregistrez pas d’identifiants dans les modèles. Toutes les tâches et sessions qui utilisent le modèle peuvent les lire.
+2. Choisissez des durées de validité courtes pour les clés API personnelles et utilisez une clé par programme.
+3. N’exécutez pas de tâches pour des dépôts publics, sauf si vous acceptez qu’un fork puisse exécuter du code sur vos appareils. Consultez [GitHub Actions](/fr/guide/sandrun/github-actions).
+4. Consultez régulièrement les [événements d’audit](/fr/guide/sandrun/organization).
 
 ## Remplacer un identifiant
 
@@ -57,7 +58,7 @@ Une session de développement ne reçoit aucun identifiant de SandRun. Elle cont
 | Clé API personnelle | Créez une clé, configurez vos programmes pour l’utiliser, puis révoquez l’ancienne clé. Consultez [Organisation](/fr/guide/sandrun/organization). |
 | Application GitHub  | Aucune action requise. SandRun crée un nouvel enregistrement pour chaque exécuteur.                                                               |
 
-Si un identifiant a fuité, révoquez-le d’abord. L’exécution des tâches et des sessions s’interrompt alors jusqu’à ce que vous saisissiez le nouvel identifiant.
+Si une clé API personnelle a fuité, révoquez-la d’abord. Les programmes qui l’utilisent cessent de fonctionner jusqu’à ce que vous leur fournissiez une nouvelle clé.
 
 ## Accès réseau
 

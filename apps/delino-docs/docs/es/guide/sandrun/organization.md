@@ -1,6 +1,6 @@
 # Organización
 
-La organización comparte una lista de miembros entre productos. OwnSand gestiona dispositivos y sandboxes. SandRun gestiona perfiles de runner e integraciones. SandRun utiliza los dispositivos de OwnSand de la misma organización. No necesita compartir una clave de API de OwnSand con SandRun.
+La organización comparte una lista de miembros entre productos. OwnSand gestiona los dispositivos y los sandboxes, y SandRun gestiona los perfiles de ejecutor y las integraciones. SandRun utiliza los dispositivos de OwnSand de la misma organización, por lo que no necesita compartir con él una clave de API de OwnSand.
 
 ## Roles
 

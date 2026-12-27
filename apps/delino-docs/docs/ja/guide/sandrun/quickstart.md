@@ -20,7 +20,7 @@
 
 SandRun は同じ組織の OwnSand デバイスを使用します。OwnSand の API キーを SandRun と共有する必要はありません。
 
-**SandRun** → **概要**. SandRun のデバイスプールで Linux デバイスがオンラインであることを確認してください。
+**SandRun** → **概要**を開き、**デバイスプール**で Linux デバイスがオンラインであることを確認してください。
 
 ## 3. ランナープロファイルを作成する
 
@@ -65,7 +65,7 @@ Windows では、`delino-windows-<architecture>.exe` の名前を `delino.exe` �
 
 ## 6. CLI にキーを設定する
 
-設定から組織 ID をコピーしてください。URL の組織名はスラッグで、ID ではありません。
+**OwnSand** → **設定**で組織 ID をコピーしてください。SandRun でも同じ ID を使用します。URL の組織名はスラッグで、ID ではありません。
 
 Bash の場合：
 
