@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -19,16 +20,25 @@ import (
 )
 
 func main() {
-	if err := lease(); err != nil {
+	if err := lease(os.Stdin, os.Stdout); err != nil {
 		slog.Error("database fixture failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func lease() error {
+// lease creates the database of one e2e run, writes its URL to out and drops
+// the database when in ends.
+func lease(in io.Reader, out io.Writer) (err error) {
 	admin := os.Getenv("DATABASE_URL")
 	name := "console_e2e_" + rand.Text()
-	child, err := dbtesturl.ChildWithPassfile(admin, name, os.TempDir())
+	// A passfile of the child URL holds the admin password, and TMPDIR can
+	// outlive this process, so the file gets a directory that ends with the lease.
+	dir, err := os.MkdirTemp("", "e2e-db-*")
+	if err != nil {
+		return fmt.Errorf("create the private temporary directory: %w", err)
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+	child, err := dbtesturl.ChildWithPassfile(admin, name, dir)
 	if err != nil {
 		return err
 	}
@@ -49,9 +59,9 @@ func lease() error {
 	if err := exec("CREATE DATABASE " + identifier); err != nil {
 		return err
 	}
-	err = json.NewEncoder(os.Stdout).Encode(child)
+	err = json.NewEncoder(out).Encode(child)
 	if err == nil {
-		_, err = io.Copy(io.Discard, os.Stdin)
+		_, err = io.Copy(io.Discard, in)
 	}
 	return errors.Join(err, exec("DROP DATABASE "+identifier+" WITH (FORCE)"))
 }
