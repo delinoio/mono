@@ -14,7 +14,10 @@ import {
   RunnerState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
-import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
+import {
+  type DevSession,
+  DevSessionService,
+} from "@delino/sandrun-protos/v1/dev_session_pb";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
@@ -115,6 +118,16 @@ function runnerStateTone(state: RunnerState): BadgeVariant {
     return BadgeVariant.AccentSubtle;
   }
   return BadgeVariant.Neutral;
+}
+
+function isTransitionalDevSessionState(state: RequestState): boolean {
+  return (
+    state === RequestState.QUEUED ||
+    state === RequestState.STARTING ||
+    state === RequestState.PAUSING ||
+    state === RequestState.RESUME_QUEUED ||
+    state === RequestState.RESUMING
+  );
 }
 
 export function ComputeWorkspace({
@@ -218,7 +231,7 @@ export function ComputeWorkspace({
     },
   });
 
-  const devSessions = useQuery({
+  const devSessions = useQuery<DevSession[]>({
     queryKey: ["compute-dev-sessions", organizationId],
     enabled: tab === ComputeTab.DevSessions,
     queryFn: ({ signal }) =>
@@ -230,6 +243,12 @@ export function ComputeWorkspace({
           );
         return { items, nextPageToken };
       }),
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((ds) =>
+        isTransitionalDevSessionState(ds.state),
+      )
+        ? 3000
+        : 15000,
   });
 
   const githubInstallations = useQuery({

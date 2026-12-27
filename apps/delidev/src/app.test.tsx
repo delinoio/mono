@@ -435,6 +435,37 @@ test("supplies a valid maxTtl when creating a GitHub job runner profile", async 
   );
 });
 
+test("polls dev sessions while an asynchronous transition is pending", async () => {
+  let polls = 0;
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    ListDevSessions: () => {
+      polls++;
+      return {
+        devSessions: [
+          {
+            devSessionId: "dev-1",
+            label: "Workspace",
+            runnerProfileId: "prof-1",
+            guestOs: "GUEST_OS_LINUX",
+            workspacePath: "/workspace",
+            state:
+              polls === 1 ? "REQUEST_STATE_PAUSING" : "REQUEST_STATE_PAUSED",
+          },
+        ],
+      };
+    },
+  });
+  renderApp(backend, "#/compute/org/dev-sessions");
+  expect(await screen.findByText("Pausing")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+  expect(
+    await screen.findByRole("button", { name: "Resume" }, { timeout: 5000 }),
+  ).toBeTruthy();
+  expect(polls).toBeGreaterThanOrEqual(2);
+});
+
 test("runs a SandFlow workflow and approves a waiting step inline", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
