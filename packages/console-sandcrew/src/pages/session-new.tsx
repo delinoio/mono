@@ -50,6 +50,10 @@ export function SessionNewPage() {
   const profiles = useRunnerProfiles(organizationId);
   const credentials = useVendorCredentials(organizationId);
   const secrets = useSessionSecrets(organizationId);
+  // These reads run even when the form does not render, so the page, not the
+  // form, watches them for a lost organization.
+  useLeaveOnOrganizationLoss(credentials.error);
+  useLeaveOnOrganizationLoss(secrets.error);
 
   const [vendor, setVendor] = useState(AgentVendor.CLAUDE_CODE);
   const [explicitProfileId, setExplicitProfileId] = useState<string>();
@@ -295,7 +299,6 @@ export function SessionNewPage() {
                 <QueryBoundary
                   query={credentials}
                   loading={t("credentials.loading")}
-                  organizationScoped
                 >
                   {() =>
                     hasCredential ? null : (
@@ -382,11 +385,7 @@ export function SessionNewPage() {
                 <fieldset className="fieldset secrets-fieldset">
                   <legend>{t("secrets.title")}</legend>
                   <p className="muted">{t("newSession.secretsHelp")}</p>
-                  <QueryBoundary
-                    query={secrets}
-                    loading={t("secrets.loading")}
-                    organizationScoped
-                  >
+                  <QueryBoundary query={secrets} loading={t("secrets.loading")}>
                     {(list) =>
                       list.length === 0 ? (
                         <p className="muted">
