@@ -22,7 +22,12 @@ import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { useMemo } from "react";
 import { MAX_PAGE_SIZE } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
-import { PageHeader, StateBadge, usableQueryData } from "../components/ui.tsx";
+import {
+  PageHeader,
+  StateBadge,
+  usableQueryData,
+  useActionSignInNotice,
+} from "../components/ui.tsx";
 import { enumLabel, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
@@ -47,19 +52,25 @@ function readIntegrationTab(search: string): IntegrationTab {
 /** Route `integrations`: the OwnSand link and GitHub installations. */
 export function IntegrationsPage() {
   const { mount } = useRouter();
+  if (!mount) return <ManualIntegrations />;
+  return <MountedIntegrations slug={mount.slug} />;
+}
+
+function MountedIntegrations({ slug }: { slug: string }) {
   const { role } = useOrg();
   const { t } = useI18n();
-  if (!mount) return <ManualIntegrations />;
+  const gitHubNotice = useActionSignInNotice();
   return (
     <>
       <PageHeader title={t("integrations.title")} />
       <section className="section">
         <h2>{t("overview.devices.title")}</h2>
-        <a href={`/${mount.slug}/ownsand/devices`}>
-          {t("overview.devices.manage")}
-        </a>
+        <a href={`/${slug}/ownsand/devices`}>{t("overview.devices.manage")}</a>
       </section>
-      <GitHubSection admin={can(role, Permission.ManageIntegrations)} />
+      <GitHubSection
+        admin={can(role, Permission.ManageIntegrations)}
+        notice={gitHubNotice}
+      />
     </>
   );
 }
@@ -71,6 +82,7 @@ function ManualIntegrations() {
   const transport = useTransport();
   const admin = can(role, Permission.ManageIntegrations);
   const tab = readIntegrationTab(search);
+  const gitHubNotice = useActionSignInNotice();
 
   const selectTab = (next: IntegrationTab) => {
     const url = new URL(window.location.href);
@@ -262,7 +274,7 @@ function ManualIntegrations() {
         <OwnSandLinkSection admin={admin} />
       ) : null}
       {tab === IntegrationTab.All || tab === IntegrationTab.GitHub ? (
-        <GitHubSection admin={admin} />
+        <GitHubSection admin={admin} notice={gitHubNotice} />
       ) : null}
     </>
   );

@@ -347,6 +347,45 @@ describe("sign-in recovery from direct actions", () => {
     });
   }
 
+  for (const failure of ["session", "permission"] as const) {
+    test(`reports a delayed GitHub ${failure} error after the tab changes on the same visit`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width: 1280, height: 900 });
+      await app.open(
+        `/direct-action-fixture.html?action=CreateGitHubInstallUrl&failure=${failure}&delay=true`,
+      );
+      await screen.getByRole("button", "Connect GitHub").tap();
+      const body = browser.locator("body");
+      await expect(body).toHaveAttribute("data-action-requests", "1");
+      await screen.getByRole("radio", "OwnSand").tap();
+      await expect(screen.getByRole("button", "Connect GitHub")).toHaveCount(0);
+
+      await browser.evaluate(releaseDirectAction);
+      await expect(body).toHaveAttribute("data-action-rejected", "true");
+      if (failure === "permission") {
+        await expect(
+          screen
+            .getByRole("region", "Notifications")
+            .getByText(PERMISSION_ERROR),
+        ).toBeVisible();
+      }
+
+      await screen.getByRole("radio", "GitHub").tap();
+      if (failure === "session") {
+        await expect(
+          screen.getByText(SESSION_ENDED, { exact: true }),
+        ).toBeVisible();
+        await expect(screen.getByRole("button", SIGN_IN)).toBeVisible();
+      }
+      await expect(screen.getByRole("button", "Connect GitHub")).toBeEnabled();
+      await expect(browser).toHaveURL(`/orgs/${ACME}/integrations?tab=github`);
+      await app.screenshot(`github-${failure}-error-after-tab-change`);
+    });
+  }
+
   test("shows a delayed GitHub permission error and can retry on the same visit", async ({
     app,
     browser,

@@ -21,7 +21,7 @@ import {
   type ListGitHubRunnerGroupsResponse,
 } from "@delino/sandrun-protos/v1/github_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   invalidateServices,
   MAX_PAGE_SIZE,
@@ -45,18 +45,24 @@ import { externalNavigation } from "../navigation.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 
-export function GitHubSection({ admin }: { admin: boolean }) {
+/**
+ * The session-ended notice state of the GitHub section. The Integrations tab
+ * filter unmounts the section while the visit goes on, so the owner of the
+ * tabs holds this state and a failure that arrives after a tab change still
+ * reaches the section when its tab comes back.
+ */
+export type GitHubSectionNotice = ReturnType<typeof useActionSignInNotice>;
+
+export function GitHubSection({
+  admin,
+  notice: { signInError, reportActionError },
+}: {
+  admin: boolean;
+  notice: GitHubSectionNotice;
+}) {
   const { lang, t } = useI18n();
   const { organizationId } = useOrg();
   const { isCurrentVisit, mount } = useRouter();
-  const { signInError, reportActionError } = useActionSignInNotice();
-  const mounted = useRef(false);
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
   const queryClient = useQueryClient();
   const transport = useTransport();
   const refresh = () => invalidateServices(queryClient, GitHubService);
@@ -130,15 +136,17 @@ export function GitHubSection({ admin }: { admin: boolean }) {
     );
 
   const connect = async () => {
+    // Only the route visit decides whether the outcome still counts. A tab
+    // change on the same visit unmounts this section but does not end it.
     try {
       const res = await installUrl.mutateAsync({ organizationId });
-      if (mounted.current && isCurrentVisit()) {
+      if (isCurrentVisit()) {
         if (mount)
           sessionStorage.setItem("console.github.organization", organizationId);
         externalNavigation.assign(res.url);
       }
     } catch (error) {
-      if (mounted.current && isCurrentVisit()) {
+      if (isCurrentVisit()) {
         reportActionError(error);
       }
     }
