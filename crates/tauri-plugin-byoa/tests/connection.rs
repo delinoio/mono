@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Starts real processes. With `serve` as its first argument, this binary acts
-//! as the `byoa` command and echoes each line.
+//! as the `byoa` command and echoes each line. The line `log` also writes to
+//! its stderr.
 
 use std::{
     env,
     io::{self, BufRead, Write},
     path::PathBuf,
     process,
-    sync::mpsc::{self, Receiver},
+    sync::mpsc::{self, Receiver, Sender},
     time::Duration,
 };
 
 use tauri_plugin_byoa::{CloseReason, Connections, Event, NotConnected, Owner, Policy};
+use tracing::{
+    Metadata, Subscriber,
+    field::{Field, Visit},
+    span,
+};
 
 fn main() {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -28,7 +34,8 @@ fn main() {
     separates_owners();
     does_not_start_for_an_ended_webview();
     reports_a_missing_command();
-    println!("test result: ok. 5 passed");
+    forwards_the_log_past_invalid_utf8();
+    println!("test result: ok. 6 passed");
 }
 
 fn fake_byoa(arguments: &[String]) -> ! {
@@ -38,6 +45,11 @@ fn fake_byoa(arguments: &[String]) -> ! {
         let line = line.unwrap();
         if line == "exit" {
             process::exit(3);
+        }
+        if line == "log" {
+            // The middle line is not valid UTF-8. A closed pipe ends this
+            // process before the echo.
+            io::stderr().write_all(b"first\n\xff\xfe\nthird\n").unwrap();
         }
         writeln!(stdout, "{line}").unwrap();
     }
@@ -155,4 +167,55 @@ fn reports_a_missing_command() {
     let policy = Policy::new().command_path(PathBuf::from("/missing/byoa"));
     let result = Connections::default().connect(owner("main"), || policy, |_| {});
     assert_eq!(result, Err(CloseReason::CommandNotFound));
+}
+
+/// Sends the message of each `tracing` event to a channel.
+struct Messages(Sender<String>);
+
+impl Visit for Messages {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            let _ = self.0.send(format!("{value:?}"));
+        }
+    }
+}
+
+impl Subscriber for Messages {
+    fn enabled(&self, _: &Metadata<'_>) -> bool {
+        true
+    }
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        event.record(&mut Messages(self.0.clone()));
+    }
+
+    // The crate has no spans.
+    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+        span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+
+    fn enter(&self, _: &span::Id) {}
+
+    fn exit(&self, _: &span::Id) {}
+}
+
+fn forwards_the_log_past_invalid_utf8() {
+    let (sender, log) = mpsc::channel();
+    tracing::subscriber::set_global_default(Messages(sender)).unwrap();
+    let connections = Connections::default();
+    let (id, events) = connect(&connections, "main");
+    // The second write succeeds only when the pipe stays open.
+    for _ in 0..2 {
+        connections.send("main", id, "log".into()).unwrap();
+        assert_eq!(next(&events), line("log"));
+        for expected in ["first", "\u{fffd}\u{fffd}", "third"] {
+            while log.recv_timeout(Duration::from_secs(30)).unwrap() != expected {}
+        }
+    }
+    connections.close("main", id);
+    assert_eq!(next(&events), closed(CloseReason::Closed));
 }
