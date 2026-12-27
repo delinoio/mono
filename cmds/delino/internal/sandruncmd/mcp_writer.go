@@ -16,9 +16,13 @@ const (
 	// sent its requests and closed standard input, but still reads the
 	// responses, keeps making progress and is unaffected.
 	inputEndStallGrace = 2 * time.Second
-	// writeChunkSize bounds one write to the underlying writer, so that the
-	// writer observes the progress of a large frame that a slow reader drains.
-	writeChunkSize = 16 << 10
+	// writeChunkSize bounds one write to the underlying writer. A blocked
+	// write reports nothing until it returns, so the writer observes progress
+	// only between these writes: a reader that keeps draining a large frame
+	// must make room for one chunk within the grace period. A larger chunk
+	// abandons readers that are still reading. A smaller one gains nothing on
+	// Linux, whose full pipe makes room one 4 KiB page at a time.
+	writeChunkSize = 4 << 10
 )
 
 // abandonableWriter writes frames on a dedicated goroutine so that the end of
@@ -64,6 +68,14 @@ type abandonableWriter struct {
 type writeRequest struct {
 	data   []byte
 	result chan writeResult
+	// written counts the bytes of data that completed underlying writes
+	// accepted, for a caller that abandons the request.
+	written *atomic.Int64
+}
+
+// abandon returns the result of a Write whose request is abandoned.
+func (r writeRequest) abandon() (int, error) {
+	return int(r.written.Load()), io.ErrClosedPipe
 }
 
 type writeResult struct {
@@ -110,11 +122,12 @@ func (a *abandonableWriter) abandoned() bool {
 	}
 }
 
-// writeChunks writes data in bounded chunks and records progress after each.
-// It starts no chunk after the writer is abandoned: the caller of Write has
-// been released by then, and only a chunk that is already being written can
-// still reach the client.
-func (a *abandonableWriter) writeChunks(data []byte) (int, error) {
+// writeChunks writes the data of req in bounded chunks and records progress
+// after each. It starts no chunk after the writer is abandoned: the caller of
+// Write has been released by then, and only a chunk that is already being
+// written can still reach the client.
+func (a *abandonableWriter) writeChunks(req writeRequest) (int, error) {
+	data := req.data
 	if len(data) == 0 {
 		return a.w.Write(data)
 	}
@@ -126,6 +139,7 @@ func (a *abandonableWriter) writeChunks(data []byte) (int, error) {
 		chunk := data[written:min(written+writeChunkSize, len(data))]
 		n, err := a.w.Write(chunk)
 		written += n
+		req.written.Store(int64(written))
 		a.markProgress()
 		if err != nil {
 			return written, err
@@ -141,7 +155,7 @@ func (a *abandonableWriter) loop() {
 	for {
 		select {
 		case req := <-a.requests:
-			n, err := a.writeChunks(req.data)
+			n, err := a.writeChunks(req)
 			req.result <- writeResult{n, err}
 		case <-a.closed:
 			return
@@ -151,14 +165,19 @@ func (a *abandonableWriter) loop() {
 	}
 }
 
-// Write returns after the frame is written or the writer is closed.
+// Write returns after the frame is written or the writer is closed. When it
+// abandons the frame, the count covers the completed underlying writes only.
 func (a *abandonableWriter) Write(p []byte) (int, error) {
 	if a.abandoned() {
 		return 0, io.ErrClosedPipe
 	}
 	a.startOnce.Do(func() { go a.loop() })
 	// The goroutine owns its copy: it can outlive an abandoned Write.
-	req := writeRequest{data: append([]byte(nil), p...), result: make(chan writeResult, 1)}
+	req := writeRequest{
+		data:    append([]byte(nil), p...),
+		result:  make(chan writeResult, 1),
+		written: new(atomic.Int64),
+	}
 	a.markProgress()
 	select {
 	case a.requests <- req:
@@ -171,9 +190,9 @@ func (a *abandonableWriter) Write(p []byte) (int, error) {
 	case res := <-req.result:
 		return res.n, res.err
 	case <-a.closed:
-		return 0, io.ErrClosedPipe
+		return req.abandon()
 	case <-a.ctx.Done():
-		return 0, io.ErrClosedPipe
+		return req.abandon()
 	case <-a.inputEnded:
 	}
 	return a.awaitAfterInputEnd(req)
@@ -189,15 +208,15 @@ func (a *abandonableWriter) awaitAfterInputEnd(req writeRequest) (int, error) {
 		case res := <-req.result:
 			return res.n, res.err
 		case <-a.closed:
-			return 0, io.ErrClosedPipe
+			return req.abandon()
 		case <-a.ctx.Done():
-			return 0, io.ErrClosedPipe
+			return req.abandon()
 		case <-timer.C:
 			idle := time.Since(a.lastProgress())
 			if idle >= a.grace {
 				// Fail the later frames at once instead of stalling again.
 				_ = a.Close()
-				return 0, io.ErrClosedPipe
+				return req.abandon()
 			}
 			timer.Reset(a.grace - idle)
 		}
