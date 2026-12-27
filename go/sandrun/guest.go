@@ -65,10 +65,24 @@ func guestCommand(os sandrunv1.GuestOs, op guestOp) ([]string, error) {
 	case sandrunv1.GuestOs_GUEST_OS_WINDOWS:
 		return []string{
 			"powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
-			"-ExecutionPolicy", "Bypass", "-EncodedCommand", encodePowerShell(windowsScripts[op]),
+			"-ExecutionPolicy", "Bypass", "-EncodedCommand", encodePowerShell(stripScriptComments(windowsScripts[op])),
 		}, nil
 	}
 	return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: unsupported guest OS %s", os))
+}
+
+// stripScriptComments drops the lines of a PowerShell script that hold only a
+// comment: "#" in PowerShell and "//" in the C# of its here-strings. The
+// comments stay next to their code without counting against the Windows
+// command line limit. No script has a string with a line of this shape.
+func stripScriptComments(script string) string {
+	var b strings.Builder
+	for line := range strings.Lines(script) {
+		if t := strings.TrimSpace(line); !strings.HasPrefix(t, "#") && !strings.HasPrefix(t, "//") {
+			b.WriteString(line)
+		}
+	}
+	return b.String()
 }
 
 // encodePowerShell returns the -EncodedCommand form of script: base64 of
@@ -100,7 +114,7 @@ type guestResult struct {
 	// stdout, also those after the captured start of stdout.
 	linkFailures []string
 	// skippedPaths lists the paths of all deleteSkippedPrefix lines of
-	// stdout: the removals that a POSIX apply command did not run.
+	// stdout: the removals that the apply command did not run.
 	skippedPaths []string
 	// outputLost is true when linkFailures and skippedPaths can be
 	// incomplete: the exec lost output, or a stdout line was longer than

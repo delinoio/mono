@@ -68,10 +68,11 @@ const linkFailedPrefix = "SANDRUN-LINK-FAILED "
 // creation) failed, and the SDK assumes the prune did.
 const pruneDoneLine = "SANDRUN-PRUNE-DONE"
 
-// deleteSkippedPrefix starts each stdout line of the POSIX apply command for
-// a path that it did not remove because a parent of the path is a symbolic
-// link. The line holds the path in hexadecimal, because a guest path can hold
-// a line break.
+// deleteSkippedPrefix starts each stdout line of the apply command for a path
+// that it did not remove because a parent of the path is a symbolic link or,
+// on Windows, another reparse point such as a junction. The line holds the
+// slash-separated path in hexadecimal, because a POSIX guest path can hold a
+// line break.
 const deleteSkippedPrefix = "SANDRUN-DELETE-SKIPPED "
 
 // downloadArchiveExclude is the tar exclusion pattern of the probe command.
@@ -267,9 +268,48 @@ $ProgressPreference = 'SilentlyContinue'
 $ws = $env:SANDRUN_SYNC_WORKSPACE
 if ($env:SANDRUN_SYNC_STALE_MANIFEST) { [System.IO.File]::Delete($env:SANDRUN_SYNC_STALE_MANIFEST) }
 [System.IO.Directory]::CreateDirectory($ws) | Out-Null
+# Writes UTF-8 bytes without a BOM to the raw stdout stream. Console.Out
+# encodes with the console code page, which can turn a non-ASCII path into
+# replacement characters that the host cannot match.
+function Write-Line($line) {
+  $b = (New-Object System.Text.UTF8Encoding($false)).GetBytes($line + [char]10)
+  $o = [Console]::OpenStandardOutput()
+  $o.Write($b, 0, $b.Length)
+  $o.Flush()
+}
+# Returns the attributes of the entry itself, or $null when it does not exist.
+# A path of 260 or more characters needs the \\?\ form, as in inspect.
+function Get-Attributes($path) {
+  if ($path.Length -ge 260 -and $path -match '^[A-Za-z]:') { $path = '\\?\' + $path.Replace('/', '\') }
+  try { return [System.IO.File]::GetAttributes($path) }
+  catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { return $null }
+}
+# Reports whether a parent of $p below the workspace is a reparse point, so
+# that $p can name an entry outside the workspace.
+function Test-Linked($p) {
+  $parts = $p.Split('\')
+  $cur = $ws
+  for ($i = 0; $i -lt $parts.Length - 1; $i++) {
+    $cur = Join-Path $cur $parts[$i]
+    if ((Get-Attributes $cur) -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
+  }
+  return $false
+}
+# Test-Linked for a removal. Reports an existing path that the link keeps.
+# Without $all, a real directory is not reported: its step never removes it.
+function Test-Kept($p, $all) {
+  if (-not (Test-Linked $p)) { return $false }
+  $a = Get-Attributes (Join-Path $ws $p)
+  # 0x410 is ReparsePoint and Directory.
+  if ($null -ne $a -and ($all -or ($a -band 0x410) -ne 0x10)) {
+    $hex = [System.BitConverter]::ToString([System.Text.Encoding]::UTF8.GetBytes($p.Replace('\', '/')))
+    Write-Line ('SANDRUN-DELETE-SKIPPED ' + $hex.Replace('-', ''))
+  }
+  return $true
+}
 if ($env:SANDRUN_SYNC_DELETE_LIST) {
   foreach ($p in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_DELETE_LIST, [System.Text.Encoding]::UTF8)) {
-    if ($p -eq '') { continue }
+    if ($p -eq '' -or (Test-Kept $p $true)) { continue }
     $t = Join-Path $ws $p
     if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force }
   }
@@ -336,6 +376,7 @@ public static class SandRunDirectoryIdentity {
 '@
 }
 function Remove-ReplacedFile($p, $incoming) {
+  if (Test-Kept $p $incoming) { return }
   $t = Join-Path $ws $p
   try {
     $item = Get-Item -LiteralPath $t -Force
@@ -372,9 +413,11 @@ if ($env:SANDRUN_SYNC_REPLACE_FILE_LIST) {
 }
 if ($env:SANDRUN_SYNC_PRUNE_LIST) {
   foreach ($p in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_PRUNE_LIST, [System.Text.Encoding]::UTF8)) {
-    if ($p -eq '') { continue }
+    if ($p -eq '' -or (Test-Linked $p)) { continue }
     $t = Join-Path $ws $p
-    if (Test-Path -LiteralPath $t -PathType Container) { [System.IO.Directory]::Delete($t) }
+    if ((Test-Path -LiteralPath $t -PathType Container) -and -not ((Get-Attributes $t) -band [System.IO.FileAttributes]::ReparsePoint)) {
+      [System.IO.Directory]::Delete($t)
+    }
   }
 }
 if ($env:SANDRUN_SYNC_PRUNE_ALIAS_LIST) {
@@ -390,12 +433,8 @@ if ($env:SANDRUN_SYNC_PRUNE_ALIAS_LIST) {
   }
 }
 # Tell the host that the prune steps passed, so that a later failure is not
-# reported as retained guest data. Write UTF-8 bytes to the raw stdout stream
-# like the link failure lines.
-$b = (New-Object System.Text.UTF8Encoding($false)).GetBytes('SANDRUN-PRUNE-DONE' + [char]10)
-$o = [Console]::OpenStandardOutput()
-$o.Write($b, 0, $b.Length)
-$o.Flush()
+# reported as retained guest data.
+Write-Line 'SANDRUN-PRUNE-DONE'
 if ($env:SANDRUN_SYNC_ARCHIVE) {
   & "$env:SystemRoot\System32\tar.exe" -x -m -f $env:SANDRUN_SYNC_ARCHIVE -C $ws
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -455,13 +494,7 @@ public static class SandRunSymbolicLink {
   $failed = New-Object System.Collections.Generic.List[string]
   function Write-LinkFailure($rel) {
     $failed.Add((Join-Path $ws $rel))
-    # Write UTF-8 bytes without a BOM to the raw stdout stream. Console.Out
-    # encodes with the console code page, which turns non-ASCII paths into
-    # replacement characters that the host cannot match to a link.
-    $b = (New-Object System.Text.UTF8Encoding($false)).GetBytes('SANDRUN-LINK-FAILED ' + $rel + [char]10)
-    $o = [Console]::OpenStandardOutput()
-    $o.Write($b, 0, $b.Length)
-    $o.Flush()
+    Write-Line ('SANDRUN-LINK-FAILED ' + $rel)
   }
   $fileLinks = New-Object System.Collections.Generic.List[object]
   foreach ($line in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_LINK_LIST, [System.Text.Encoding]::UTF8)) {
