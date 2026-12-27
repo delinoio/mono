@@ -51,7 +51,7 @@ func TestControlAdmittedDeliveryCannotAffectSuccessor(t *testing.T) {
 				h.acquire(2, nil)
 				successor := s.Hub.Register(t.Context(), "device", "org")
 				seed("successor", successor.Generation)
-				p.revocations["successor"] = revocation{deviceID: "device", gen: successor.Generation}
+				p.revocations["successor"] = revocation{deviceID: "device", gen: successor.Generation, expireAt: s.now().Add(time.Hour)}
 
 				if err := h.c.handle(ctx, e, channels); err != nil {
 					t.Fatal(err)
