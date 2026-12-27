@@ -127,5 +127,8 @@
   "sessionEnded": "セッションが終了しました。続行するにはもう一度ログインしてください。",
   "manageAccountFooter": "個人プロフィールと請求の管理:",
   "accessDeniedTitle": "アクセスが拒否されました",
-  "signOutFailed": "ログアウトできませんでした。もう一度お試しください。"
+  "signOutFailed": "ログアウトできませんでした。もう一度お試しください。",
+  "openMenu": "ナビゲーションメニューを開く",
+  "closeMenu": "ナビゲーションメニューを閉じる",
+  "accountMenu": "アカウントと言語"
 }

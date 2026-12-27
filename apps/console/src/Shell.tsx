@@ -24,6 +24,12 @@ import {
   DialogTitle,
 } from "delino-ui/dialog";
 import {
+  Drawer,
+  DrawerClose,
+  DrawerContent,
+  DrawerTitle,
+} from "delino-ui/drawer";
+import {
   Menu,
   MenuContent,
   MenuGroup,
@@ -34,7 +40,7 @@ import {
 } from "delino-ui/menu";
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { access, products, type ProductEntry } from "./catalog.ts";
 import { type MessageKey, useI18n } from "./i18n.ts";
 
@@ -412,7 +418,55 @@ export function PlusIcon() {
   );
 }
 
-export function LanguageSelect() {
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return false;
+    }
+    return window.matchMedia(query).matches;
+  });
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const list = window.matchMedia(query);
+    const update = () => setMatches(list.matches);
+    update();
+    list.addEventListener("change", update);
+    return () => list.removeEventListener("change", update);
+  }, [query]);
+
+  return matches;
+}
+
+export function MoreHorizontalIcon() {
+  return (
+    <svg
+      viewBox="0 0 18 18"
+      width="18"
+      height="18"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <circle cx="4" cy="9" r="1.4" />
+      <circle cx="9" cy="9" r="1.4" />
+      <circle cx="14" cy="9" r="1.4" />
+    </svg>
+  );
+}
+
+export function LanguageSelect({
+  showLabel = false,
+}: {
+  showLabel?: boolean;
+} = {}) {
   const { t, lang, locales, pendingLanguage, setLanguage } = useI18n();
   const [failedLanguage, setFailedLanguage] = useState<string | null>(null);
   const latestSelection = useRef(0);
@@ -420,9 +474,21 @@ export function LanguageSelect() {
     locales.find((locale) => locale.lang === failedLanguage)?.label ??
     failedLanguage;
   return (
-    <div className="topbar-language">
+    <div
+      className={
+        showLabel
+          ? "topbar-language topbar-language-labeled"
+          : "topbar-language"
+      }
+    >
       <Select
-        label={<span className="visually-hidden">{t("language")}</span>}
+        label={
+          showLabel ? (
+            t("language")
+          ) : (
+            <span className="visually-hidden">{t("language")}</span>
+          )
+        }
         value={pendingLanguage ?? lang}
         onValueChange={(next) => {
           if (next === null) return;
@@ -482,6 +548,8 @@ export function ConsoleTopBar({
   minimal = false,
 }: ConsoleTopBarProps) {
   const { t } = useI18n();
+  const isCompact = useMediaQuery("(max-width: 900px)");
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const homeHref = currentOrg
     ? `/${encodeURIComponent(currentOrg.slug)}/`
     : "/";
@@ -495,114 +563,87 @@ export function ConsoleTopBar({
     currentOrg && membership
       ? products.filter((item) => Boolean(access(membership, item.product)))
       : [];
+  const hasProductSwitcher = Boolean(!minimal && currentOrg && selectedProduct);
 
   return (
-    <AppTopBar
-      minimal={minimal}
-      left={
-        <div className="console-breadcrumb-bar">
-          <a
-            href={homeHref}
-            className="console-logo-link"
-            aria-label="Delino Console"
+    <>
+      <AppTopBar
+        minimal={minimal}
+        menuLabel={t("openMenu")}
+        closeMenuLabel={t("closeMenu")}
+        left={
+          <div
+            className={
+              hasProductSwitcher
+                ? "console-breadcrumb-bar console-breadcrumb-has-product"
+                : "console-breadcrumb-bar"
+            }
           >
-            <DelinoLogoMark product={DelinoProduct.Console} size={24} />
-          </a>
+            <a
+              href={homeHref}
+              className="console-logo-link"
+              aria-label="Delino Console"
+            >
+              <DelinoLogoMark product={DelinoProduct.Console} size={24} />
+            </a>
 
-          {!minimal && organizations && organizations.length > 0 ? (
-            <>
-              <span className="console-breadcrumb-sep" aria-hidden="true">
-                /
-              </span>
-              <Menu
-                onAction={(value) => {
-                  if (value === CREATE_ORG_VALUE) {
-                    onCreateOrganization?.();
-                    return;
-                  }
-                  const target = organizations.find(
-                    (item) => item.slug === value,
-                  );
-                  if (target && target.slug !== currentOrg?.slug) {
-                    window.location.assign(
-                      `/${encodeURIComponent(target.slug)}/`,
+            {!minimal && organizations && organizations.length > 0 ? (
+              <>
+                <span className="console-breadcrumb-sep" aria-hidden="true">
+                  /
+                </span>
+                <Menu
+                  onAction={(value) => {
+                    if (value === CREATE_ORG_VALUE) {
+                      onCreateOrganization?.();
+                      return;
+                    }
+                    const target = organizations.find(
+                      (item) => item.slug === value,
                     );
-                  }
-                }}
-              >
-                <MenuTrigger
-                  variant={ButtonVariant.Secondary}
-                  size={ButtonSize.Small}
-                  className="console-switcher-trigger"
-                  aria-label={
-                    currentOrg
-                      ? `${t("organization")}: ${currentOrg.name}`
-                      : t("switchOrganization")
-                  }
+                    if (target && target.slug !== currentOrg?.slug) {
+                      window.location.assign(
+                        `/${encodeURIComponent(target.slug)}/`,
+                      );
+                    }
+                  }}
                 >
-                  {currentOrg ? (
-                    <>
-                      <OrgKindIcon kind={currentOrg.kind} />
+                  <MenuTrigger
+                    variant={ButtonVariant.Secondary}
+                    size={ButtonSize.Small}
+                    className="console-switcher-trigger"
+                    aria-label={
+                      currentOrg
+                        ? `${t("organization")}: ${currentOrg.name}`
+                        : t("switchOrganization")
+                    }
+                  >
+                    {currentOrg ? (
+                      <>
+                        <OrgKindIcon kind={currentOrg.kind} />
+                        <span className="console-switcher-name">
+                          {currentOrg.name}
+                        </span>
+                        <span className="console-switcher-kind">
+                          {t(
+                            currentOrg.kind === OrganizationKind.PERSONAL
+                              ? "personal"
+                              : "team",
+                          )}
+                        </span>
+                      </>
+                    ) : (
                       <span className="console-switcher-name">
-                        {currentOrg.name}
+                        {t("organizations")}
                       </span>
-                      <span className="console-switcher-kind">
-                        {t(
-                          currentOrg.kind === OrganizationKind.PERSONAL
-                            ? "personal"
-                            : "team",
-                        )}
-                      </span>
-                    </>
-                  ) : (
-                    <span className="console-switcher-name">
-                      {t("organizations")}
-                    </span>
-                  )}
-                  <ChevronDownIcon />
-                </MenuTrigger>
-                <MenuContent align="start" className="console-switcher-menu">
-                  {personalOrgs.length > 0 ? (
-                    <MenuGroup>
-                      <MenuGroupLabel>{t("personal")}</MenuGroupLabel>
-                      {personalOrgs.map((item) => (
-                        <MenuItem
-                          key={item.organizationId}
-                          value={item.slug}
-                          data-current={
-                            item.slug === currentOrg?.slug ? "" : undefined
-                          }
-                          aria-current={
-                            item.slug === currentOrg?.slug ? "true" : undefined
-                          }
-                        >
-                          <span className="console-menu-org-row">
-                            <OrgKindIcon kind={item.kind} />
-                            <span className="console-menu-org-text">
-                              <span className="console-menu-org-name">
-                                {item.name}
-                              </span>
-                              <span className="console-menu-org-slug">
-                                /{item.slug}
-                              </span>
-                            </span>
-                            {item.slug === currentOrg?.slug ? (
-                              <span
-                                className="console-menu-current-dot"
-                                aria-hidden="true"
-                              />
-                            ) : null}
-                          </span>
-                        </MenuItem>
-                      ))}
-                    </MenuGroup>
-                  ) : null}
-                  {teamOrgs.length > 0 ? (
-                    <>
-                      {personalOrgs.length > 0 ? <MenuSeparator /> : null}
+                    )}
+                    <ChevronDownIcon />
+                  </MenuTrigger>
+                  <MenuContent align="start" className="console-switcher-menu">
+                    {personalOrgs.length > 0 ? (
                       <MenuGroup>
-                        <MenuGroupLabel>{t("teams")}</MenuGroupLabel>
-                        {teamOrgs.map((item) => (
+                        <MenuGroupLabel>{t("personal")}</MenuGroupLabel>
+                        {personalOrgs.map((item) => (
                           <MenuItem
                             key={item.organizationId}
                             value={item.slug}
@@ -635,144 +676,247 @@ export function ConsoleTopBar({
                           </MenuItem>
                         ))}
                       </MenuGroup>
-                    </>
-                  ) : null}
-                  {onCreateOrganization ? (
-                    <>
-                      <MenuSeparator />
-                      <MenuItem value={CREATE_ORG_VALUE}>
-                        <span className="console-menu-create-row">
-                          <PlusIcon />
-                          <span>{t("create")}</span>
-                        </span>
-                      </MenuItem>
-                    </>
-                  ) : null}
-                </MenuContent>
-              </Menu>
-            </>
-          ) : null}
-
-          {!minimal && currentOrg && selectedProduct ? (
-            <>
-              <span className="console-breadcrumb-sep" aria-hidden="true">
-                /
-              </span>
-              <Menu
-                onAction={(value) => {
-                  const base = `/${encodeURIComponent(currentOrg.slug)}`;
-                  if (value === PRODUCT_OVERVIEW_VALUE) {
-                    window.location.assign(`${base}/`);
-                    return;
-                  }
-                  if (value === PRODUCT_SETTINGS_VALUE) {
-                    window.location.assign(`${base}/settings/members`);
-                    return;
-                  }
-                  const target = grantedProducts.find(
-                    (item) => item.path === value,
-                  );
-                  if (target && target.path !== selectedProduct.path) {
-                    window.location.assign(`${base}/${target.path}`);
-                  }
-                }}
-              >
-                <MenuTrigger
-                  variant={ButtonVariant.Secondary}
-                  size={ButtonSize.Small}
-                  className="console-switcher-trigger console-product-trigger"
-                  aria-label={`${t("switchProduct")}: ${selectedProduct.name}`}
-                >
-                  <DelinoLogoMark product={selectedProduct.path} size={18} />
-                  <span className="console-switcher-name">
-                    {selectedProduct.name}
-                  </span>
-                  <ChevronDownIcon />
-                </MenuTrigger>
-                <MenuContent align="start" className="console-switcher-menu">
-                  <MenuItem value={PRODUCT_OVERVIEW_VALUE}>
-                    <span className="console-menu-product-row">
-                      <NavIcon kind="overview" />
-                      <span>{t("overview")}</span>
-                    </span>
-                  </MenuItem>
-                  <MenuSeparator />
-                  <MenuGroup>
-                    <MenuGroupLabel>{t("products")}</MenuGroupLabel>
-                    {grantedProducts.map((item) => {
-                      const active = currentOrg.activations.some(
-                        (entry) => entry.product === item.product,
-                      );
-                      return (
-                        <MenuItem
-                          key={item.path}
-                          value={item.path}
-                          data-current={
-                            item.path === selectedProduct.path ? "" : undefined
-                          }
-                          aria-current={
-                            item.path === selectedProduct.path
-                              ? "true"
-                              : undefined
-                          }
-                        >
-                          <span className="console-menu-product-row">
-                            <DelinoLogoMark product={item.path} size={18} />
-                            <span className="console-menu-product-name">
-                              {item.name}
-                            </span>
-                            {item.path === selectedProduct.path ? (
-                              <span
-                                className="console-menu-current-dot"
-                                aria-hidden="true"
-                              />
-                            ) : active ? (
-                              <span
-                                className="console-active-dot"
-                                aria-hidden="true"
-                              />
-                            ) : null}
+                    ) : null}
+                    {teamOrgs.length > 0 ? (
+                      <>
+                        {personalOrgs.length > 0 ? <MenuSeparator /> : null}
+                        <MenuGroup>
+                          <MenuGroupLabel>{t("teams")}</MenuGroupLabel>
+                          {teamOrgs.map((item) => (
+                            <MenuItem
+                              key={item.organizationId}
+                              value={item.slug}
+                              data-current={
+                                item.slug === currentOrg?.slug ? "" : undefined
+                              }
+                              aria-current={
+                                item.slug === currentOrg?.slug
+                                  ? "true"
+                                  : undefined
+                              }
+                            >
+                              <span className="console-menu-org-row">
+                                <OrgKindIcon kind={item.kind} />
+                                <span className="console-menu-org-text">
+                                  <span className="console-menu-org-name">
+                                    {item.name}
+                                  </span>
+                                  <span className="console-menu-org-slug">
+                                    /{item.slug}
+                                  </span>
+                                </span>
+                                {item.slug === currentOrg?.slug ? (
+                                  <span
+                                    className="console-menu-current-dot"
+                                    aria-hidden="true"
+                                  />
+                                ) : null}
+                              </span>
+                            </MenuItem>
+                          ))}
+                        </MenuGroup>
+                      </>
+                    ) : null}
+                    {onCreateOrganization ? (
+                      <>
+                        <MenuSeparator />
+                        <MenuItem value={CREATE_ORG_VALUE}>
+                          <span className="console-menu-create-row">
+                            <PlusIcon />
+                            <span>{t("create")}</span>
                           </span>
                         </MenuItem>
-                      );
-                    })}
-                  </MenuGroup>
-                  <MenuSeparator />
-                  <MenuItem value={PRODUCT_SETTINGS_VALUE}>
-                    <span className="console-menu-product-row">
-                      <NavIcon kind="members" />
-                      <span>{t("organizationSettings")}</span>
+                      </>
+                    ) : null}
+                  </MenuContent>
+                </Menu>
+              </>
+            ) : null}
+
+            {!minimal && currentOrg && selectedProduct ? (
+              <>
+                <span className="console-breadcrumb-sep" aria-hidden="true">
+                  /
+                </span>
+                <Menu
+                  onAction={(value) => {
+                    const base = `/${encodeURIComponent(currentOrg.slug)}`;
+                    if (value === PRODUCT_OVERVIEW_VALUE) {
+                      window.location.assign(`${base}/`);
+                      return;
+                    }
+                    if (value === PRODUCT_SETTINGS_VALUE) {
+                      window.location.assign(`${base}/settings/members`);
+                      return;
+                    }
+                    const target = grantedProducts.find(
+                      (item) => item.path === value,
+                    );
+                    if (target && target.path !== selectedProduct.path) {
+                      window.location.assign(`${base}/${target.path}`);
+                    }
+                  }}
+                >
+                  <MenuTrigger
+                    variant={ButtonVariant.Secondary}
+                    size={ButtonSize.Small}
+                    className="console-switcher-trigger console-product-trigger"
+                    aria-label={`${t("switchProduct")}: ${selectedProduct.name}`}
+                  >
+                    <DelinoLogoMark product={selectedProduct.path} size={18} />
+                    <span className="console-switcher-name">
+                      {selectedProduct.name}
                     </span>
-                  </MenuItem>
-                </MenuContent>
-              </Menu>
-            </>
-          ) : null}
-        </div>
-      }
-      right={
-        <div className="console-topbar-right">
-          <LanguageSelect />
-          {showAccountActions ? (
-            <>
-              <a href={ACCOUNTS_ORIGIN} className="console-accounts-link">
+                    <ChevronDownIcon />
+                  </MenuTrigger>
+                  <MenuContent align="start" className="console-switcher-menu">
+                    <MenuItem value={PRODUCT_OVERVIEW_VALUE}>
+                      <span className="console-menu-product-row">
+                        <NavIcon kind="overview" />
+                        <span>{t("overview")}</span>
+                      </span>
+                    </MenuItem>
+                    <MenuSeparator />
+                    <MenuGroup>
+                      <MenuGroupLabel>{t("products")}</MenuGroupLabel>
+                      {grantedProducts.map((item) => {
+                        const active = currentOrg.activations.some(
+                          (entry) => entry.product === item.product,
+                        );
+                        return (
+                          <MenuItem
+                            key={item.path}
+                            value={item.path}
+                            data-current={
+                              item.path === selectedProduct.path
+                                ? ""
+                                : undefined
+                            }
+                            aria-current={
+                              item.path === selectedProduct.path
+                                ? "true"
+                                : undefined
+                            }
+                          >
+                            <span className="console-menu-product-row">
+                              <DelinoLogoMark product={item.path} size={18} />
+                              <span className="console-menu-product-name">
+                                {item.name}
+                              </span>
+                              {item.path === selectedProduct.path ? (
+                                <span
+                                  className="console-menu-current-dot"
+                                  aria-hidden="true"
+                                />
+                              ) : active ? (
+                                <span
+                                  className="console-active-dot"
+                                  aria-hidden="true"
+                                />
+                              ) : null}
+                            </span>
+                          </MenuItem>
+                        );
+                      })}
+                    </MenuGroup>
+                    <MenuSeparator />
+                    <MenuItem value={PRODUCT_SETTINGS_VALUE}>
+                      <span className="console-menu-product-row">
+                        <NavIcon kind="members" />
+                        <span>{t("organizationSettings")}</span>
+                      </span>
+                    </MenuItem>
+                  </MenuContent>
+                </Menu>
+              </>
+            ) : null}
+          </div>
+        }
+        right={
+          <div className="console-topbar-right">
+            {isCompact && showAccountActions ? (
+              <Button
+                type="button"
+                variant={ButtonVariant.Secondary}
+                size={ButtonSize.Small}
+                className="console-mobile-account-trigger"
+                aria-label={t("accountMenu")}
+                aria-expanded={accountMenuOpen}
+                onClick={() => setAccountMenuOpen(true)}
+              >
+                <MoreHorizontalIcon />
+              </Button>
+            ) : (
+              <>
+                <LanguageSelect />
+                {showAccountActions ? (
+                  <>
+                    <a href={ACCOUNTS_ORIGIN} className="console-accounts-link">
+                      <span>Delino Accounts</span>
+                      <ExternalArrowIcon />
+                    </a>
+                    {onSignOut ? (
+                      <Button
+                        variant={ButtonVariant.Secondary}
+                        size={ButtonSize.Small}
+                        onClick={onSignOut}
+                      >
+                        {t("signOut")}
+                      </Button>
+                    ) : null}
+                  </>
+                ) : null}
+              </>
+            )}
+          </div>
+        }
+      />
+      {isCompact && showAccountActions ? (
+        <Drawer
+          side="bottom"
+          open={accountMenuOpen}
+          onOpenChange={setAccountMenuOpen}
+        >
+          <DrawerContent className="console-account-drawer">
+            <div className="console-account-drawer-header">
+              <DrawerTitle>{t("accountMenu")}</DrawerTitle>
+              <DrawerClose
+                variant={ButtonVariant.Secondary}
+                size={ButtonSize.Small}
+              >
+                {t("cancel")}
+              </DrawerClose>
+            </div>
+            <div className="console-account-drawer-body">
+              <LanguageSelect showLabel />
+              <a
+                href={ACCOUNTS_ORIGIN}
+                className="dui-button console-account-drawer-link"
+                data-variant="secondary"
+                data-size="medium"
+                data-full-width=""
+              >
                 <span>Delino Accounts</span>
                 <ExternalArrowIcon />
               </a>
               {onSignOut ? (
                 <Button
                   variant={ButtonVariant.Secondary}
-                  size={ButtonSize.Small}
-                  onClick={onSignOut}
+                  size={ButtonSize.Medium}
+                  fullWidth
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    onSignOut();
+                  }}
                 >
                   {t("signOut")}
                 </Button>
               ) : null}
-            </>
-          ) : null}
-        </div>
-      }
-    />
+            </div>
+          </DrawerContent>
+        </Drawer>
+      ) : null}
+    </>
   );
 }
 
@@ -799,6 +943,7 @@ export function ConsoleSidebar({
   return (
     <AppSidebar
       aria-label={t("consoleNavigation")}
+      closeLabel={t("closeMenu")}
       header={
         <div className="console-sidebar-org">
           <div className="console-sidebar-org-text">

@@ -40,6 +40,7 @@ import {
   formatTimestamp,
   LockIcon,
   orgRoleKey,
+  useMediaQuery,
   userInitials,
 } from "./Shell.tsx";
 
@@ -94,6 +95,7 @@ export function Settings({
   onCreateOrganization?: () => void;
 }) {
   const { t, lang } = useI18n();
+  const isCompactTable = useMediaQuery("(max-width: 760px)");
   const { organizationId, membership } = org;
   const [inviteEmail, setInviteEmail] = useState("");
   const [invitation, setInvitation] = useState<ActiveInvitation | null>(null);
@@ -280,144 +282,292 @@ export function Settings({
           {t(isOwner ? "permissionsOwnerNotice" : "permissionsReadOnlyNotice")}
         </Banner>
 
-        <DataTableRegion
-          aria-label={t("permissions")}
-          className="console-permissions-region"
-        >
-          <table className="console-permissions-table">
-            <thead>
-              <tr>
-                <th scope="col">{t("member")}</th>
-                {products.map((item) => (
-                  <th key={item.path} scope="col">
-                    <span className="console-table-product-header">
-                      <DelinoLogoMark product={item.path} size={16} />
-                      <span>{item.name}</span>
+        {isCompactTable ? (
+          <div className="console-permission-cards">
+            {members.data.map((member) => {
+              const target = {
+                organizationId,
+                membershipId: member.membershipId,
+              };
+              const isSelf = member.membershipId === membership.membershipId;
+              const isMemberOwner = member.role === OrganizationRole.OWNER;
+              const editable = isOwner && !isMemberOwner;
+              return (
+                <Card
+                  key={member.membershipId}
+                  className="console-permission-card"
+                >
+                  <div className="console-permission-card-header">
+                    <div className="console-member-identity">
+                      <Avatar
+                        alt=""
+                        fallback={userInitials(member.userId)}
+                        size={AvatarSize.Small}
+                      />
+                      <span className="console-member-id">{member.userId}</span>
+                    </div>
+                    <span className="console-member-badges">
+                      {isSelf ? (
+                        <Badge variant={BadgeVariant.AccentSubtle}>
+                          {t("you")}
+                        </Badge>
+                      ) : null}
+                      <Badge variant={BadgeVariant.Neutral}>
+                        {t(orgRoleKey(member.role))}
+                      </Badge>
                     </span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {members.data.map((member) => {
-                const target = {
-                  organizationId,
-                  membershipId: member.membershipId,
-                };
-                const isSelf = member.membershipId === membership.membershipId;
-                const isMemberOwner = member.role === OrganizationRole.OWNER;
-                const editable = isOwner && !isMemberOwner;
-                return (
-                  <tr key={member.membershipId}>
-                    <th scope="row" className="console-member-cell">
-                      <div className="console-member-identity">
-                        <Avatar
-                          alt=""
-                          fallback={userInitials(member.userId)}
-                          size={AvatarSize.Small}
-                        />
-                        <div className="console-member-meta">
-                          <span className="console-member-id">
-                            {member.userId}
-                          </span>
-                          <span className="console-member-badges">
-                            {isSelf ? (
-                              <Badge variant={BadgeVariant.AccentSubtle}>
-                                {t("you")}
-                              </Badge>
-                            ) : null}
-                            <Badge variant={BadgeVariant.Neutral}>
-                              {t(orgRoleKey(member.role))}
-                            </Badge>
-                          </span>
-                        </div>
-                      </div>
-                    </th>
-                    {products.map((item) => {
-                      const currentRole = access(member, item.product);
-                      const roleLabel = t(
-                        (["none", "admin", "member"] as const)[currentRole],
-                      );
-                      return (
-                        <td key={item.path} className="console-permission-cell">
-                          {isMemberOwner ? (
-                            <Badge
-                              variant={BadgeVariant.AccentSubtle}
-                              className="console-locked-badge"
-                            >
-                              <LockIcon />
-                              <span>{t("admin")}</span>
-                            </Badge>
-                          ) : editable ? (
-                            <div className="console-inline-select">
-                              <Select
-                                label={
-                                  <span className="visually-hidden">
-                                    {item.name}
-                                  </span>
-                                }
-                                value={String(currentRole)}
-                                disabled={change.isPending}
-                                onValueChange={(next) => {
-                                  if (next === null) return;
-                                  const nextRole = Number(next) as ProductRole;
-                                  if (nextRole === currentRole) return;
-                                  change.mutate(
-                                    () =>
-                                      nextRole === ProductRole.UNSPECIFIED
-                                        ? api.revokeProductAccess({
-                                            ...target,
-                                            product: item.product,
-                                          })
-                                        : api.setProductAccess({
-                                            ...target,
-                                            grant: {
+                  </div>
+                  {isMemberOwner ? (
+                    <div className="console-permission-owner-summary">
+                      <Badge
+                        variant={BadgeVariant.AccentSubtle}
+                        className="console-locked-badge"
+                      >
+                        <LockIcon />
+                        <span>{t("admin")}</span>
+                      </Badge>
+                      <span className="console-permission-owner-note">
+                        {t("roleOwnerDetail")}
+                      </span>
+                    </div>
+                  ) : (
+                    <ul className="console-permission-product-list" role="list">
+                      {products.map((item) => {
+                        const currentRole = access(member, item.product);
+                        const roleLabel = t(
+                          (["none", "admin", "member"] as const)[currentRole],
+                        );
+                        return (
+                          <li
+                            key={item.path}
+                            className="console-permission-product-row"
+                          >
+                            <span className="console-table-product-header">
+                              <DelinoLogoMark product={item.path} size={18} />
+                              <span>{item.name}</span>
+                            </span>
+                            {editable ? (
+                              <div className="console-inline-select">
+                                <Select
+                                  label={
+                                    <span className="visually-hidden">
+                                      {item.name}
+                                    </span>
+                                  }
+                                  value={String(currentRole)}
+                                  disabled={change.isPending}
+                                  onValueChange={(next) => {
+                                    if (next === null) return;
+                                    const nextRole = Number(
+                                      next,
+                                    ) as ProductRole;
+                                    if (nextRole === currentRole) return;
+                                    change.mutate(
+                                      () =>
+                                        nextRole === ProductRole.UNSPECIFIED
+                                          ? api.revokeProductAccess({
+                                              ...target,
                                               product: item.product,
-                                              role: nextRole,
-                                            },
-                                          }),
-                                    {
-                                      onSuccess: () => {
-                                        toast({
-                                          title: t("permissionUpdated"),
-                                        });
+                                            })
+                                          : api.setProductAccess({
+                                              ...target,
+                                              grant: {
+                                                product: item.product,
+                                                role: nextRole,
+                                              },
+                                            }),
+                                      {
+                                        onSuccess: () => {
+                                          toast({
+                                            title: t("permissionUpdated"),
+                                          });
+                                        },
                                       },
-                                    },
-                                  );
-                                }}
-                              >
-                                <SelectOption
-                                  value={String(ProductRole.UNSPECIFIED)}
+                                    );
+                                  }}
                                 >
-                                  {t("none")}
-                                </SelectOption>
-                                <SelectOption
-                                  value={String(ProductRole.MEMBER)}
-                                >
-                                  {t("member")}
-                                </SelectOption>
-                                <SelectOption value={String(ProductRole.ADMIN)}>
-                                  {t("admin")}
-                                </SelectOption>
-                              </Select>
-                            </div>
-                          ) : (
-                            <Badge variant={productRoleVariant(currentRole)}>
-                              {roleLabel}
-                            </Badge>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <div className="console-table-footer">
-            {t("permissionsFooter", { count: String(members.data.length) })}
+                                  <SelectOption
+                                    value={String(ProductRole.UNSPECIFIED)}
+                                  >
+                                    {t("none")}
+                                  </SelectOption>
+                                  <SelectOption
+                                    value={String(ProductRole.MEMBER)}
+                                  >
+                                    {t("member")}
+                                  </SelectOption>
+                                  <SelectOption
+                                    value={String(ProductRole.ADMIN)}
+                                  >
+                                    {t("admin")}
+                                  </SelectOption>
+                                </Select>
+                              </div>
+                            ) : (
+                              <Badge variant={productRoleVariant(currentRole)}>
+                                {roleLabel}
+                              </Badge>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </Card>
+              );
+            })}
+            <p className="console-permission-cards-footer">
+              {t("permissionsFooter", { count: String(members.data.length) })}
+            </p>
           </div>
-        </DataTableRegion>
+        ) : (
+          <DataTableRegion
+            aria-label={t("permissions")}
+            className="console-permissions-region"
+          >
+            <table className="console-permissions-table">
+              <thead>
+                <tr>
+                  <th scope="col">{t("member")}</th>
+                  {products.map((item) => (
+                    <th key={item.path} scope="col">
+                      <span className="console-table-product-header">
+                        <DelinoLogoMark product={item.path} size={16} />
+                        <span>{item.name}</span>
+                      </span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {members.data.map((member) => {
+                  const target = {
+                    organizationId,
+                    membershipId: member.membershipId,
+                  };
+                  const isSelf =
+                    member.membershipId === membership.membershipId;
+                  const isMemberOwner = member.role === OrganizationRole.OWNER;
+                  const editable = isOwner && !isMemberOwner;
+                  return (
+                    <tr key={member.membershipId}>
+                      <th scope="row" className="console-member-cell">
+                        <div className="console-member-identity">
+                          <Avatar
+                            alt=""
+                            fallback={userInitials(member.userId)}
+                            size={AvatarSize.Small}
+                          />
+                          <div className="console-member-meta">
+                            <span className="console-member-id">
+                              {member.userId}
+                            </span>
+                            <span className="console-member-badges">
+                              {isSelf ? (
+                                <Badge variant={BadgeVariant.AccentSubtle}>
+                                  {t("you")}
+                                </Badge>
+                              ) : null}
+                              <Badge variant={BadgeVariant.Neutral}>
+                                {t(orgRoleKey(member.role))}
+                              </Badge>
+                            </span>
+                          </div>
+                        </div>
+                      </th>
+                      {products.map((item) => {
+                        const currentRole = access(member, item.product);
+                        const roleLabel = t(
+                          (["none", "admin", "member"] as const)[currentRole],
+                        );
+                        return (
+                          <td
+                            key={item.path}
+                            className="console-permission-cell"
+                          >
+                            {isMemberOwner ? (
+                              <Badge
+                                variant={BadgeVariant.AccentSubtle}
+                                className="console-locked-badge"
+                              >
+                                <LockIcon />
+                                <span>{t("admin")}</span>
+                              </Badge>
+                            ) : editable ? (
+                              <div className="console-inline-select">
+                                <Select
+                                  label={
+                                    <span className="visually-hidden">
+                                      {item.name}
+                                    </span>
+                                  }
+                                  value={String(currentRole)}
+                                  disabled={change.isPending}
+                                  onValueChange={(next) => {
+                                    if (next === null) return;
+                                    const nextRole = Number(
+                                      next,
+                                    ) as ProductRole;
+                                    if (nextRole === currentRole) return;
+                                    change.mutate(
+                                      () =>
+                                        nextRole === ProductRole.UNSPECIFIED
+                                          ? api.revokeProductAccess({
+                                              ...target,
+                                              product: item.product,
+                                            })
+                                          : api.setProductAccess({
+                                              ...target,
+                                              grant: {
+                                                product: item.product,
+                                                role: nextRole,
+                                              },
+                                            }),
+                                      {
+                                        onSuccess: () => {
+                                          toast({
+                                            title: t("permissionUpdated"),
+                                          });
+                                        },
+                                      },
+                                    );
+                                  }}
+                                >
+                                  <SelectOption
+                                    value={String(ProductRole.UNSPECIFIED)}
+                                  >
+                                    {t("none")}
+                                  </SelectOption>
+                                  <SelectOption
+                                    value={String(ProductRole.MEMBER)}
+                                  >
+                                    {t("member")}
+                                  </SelectOption>
+                                  <SelectOption
+                                    value={String(ProductRole.ADMIN)}
+                                  >
+                                    {t("admin")}
+                                  </SelectOption>
+                                </Select>
+                              </div>
+                            ) : (
+                              <Badge variant={productRoleVariant(currentRole)}>
+                                {roleLabel}
+                              </Badge>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <div className="console-table-footer">
+              {t("permissionsFooter", { count: String(members.data.length) })}
+            </div>
+          </DataTableRegion>
+        )}
       </div>
     );
   }

@@ -127,5 +127,8 @@
   "sessionEnded": "Your session ended. Please sign in again to continue.",
   "manageAccountFooter": "Manage your personal profile and billing at",
   "accessDeniedTitle": "Access denied",
-  "signOutFailed": "Could not sign out. Please try again."
+  "signOutFailed": "Could not sign out. Please try again.",
+  "openMenu": "Open navigation menu",
+  "closeMenu": "Close navigation menu",
+  "accountMenu": "Account and language"
 }

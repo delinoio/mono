@@ -454,3 +454,122 @@ test("shows the Console logo in the home link and sign-in configuration notice",
   ).toBeTruthy();
   expect(screen.queryByText("Console")).toBeNull();
 });
+
+test("uses compact single-row top bar, navigation drawer, and account drawer at <= 900px", async () => {
+  using _matchMedia = rs
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query: string) => ({
+      matches: query === "(max-width: 900px)" || query === "(max-width: 760px)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+
+  const signedOut: number[] = [];
+  window.history.replaceState(null, "", "/studio/");
+  const transport = createRouterTransport((router) =>
+    router.service(OrganizationService, {
+      ensurePersonalOrganization: () => ({ organization: personal }),
+      listOrganizations: ({ pageToken }) =>
+        pageToken
+          ? { organizations: [team] }
+          : { organizations: [personal], nextPageToken: "next" },
+    }),
+  );
+  render(
+    <I18nProvider initial={{ lang: "en", messages }}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={client}>
+          <Directory
+            onSignOut={() => {
+              signedOut.push(1);
+            }}
+          />
+        </QueryClientProvider>
+      </TransportProvider>
+    </I18nProvider>,
+  );
+
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  // Account controls collapse into the compact overflow drawer on mobile.
+  expect(screen.queryByRole("button", { name: messages.signOut })).toBeNull();
+  const accountButton = screen.getByRole("button", {
+    name: messages.accountMenu,
+  });
+  fireEvent.click(accountButton);
+
+  const signOutButton = await screen.findByRole("button", {
+    name: messages.signOut,
+  });
+  expect(
+    screen.getByRole("combobox", { name: messages.language }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: /Delino Accounts/ }).getAttribute("href"),
+  ).toBe("https://accounts.delino.io");
+  fireEvent.click(signOutButton);
+  expect(signedOut).toHaveLength(1);
+
+  // Navigation menu button opens the grouped Console sidebar drawer.
+  const navButton = screen.getByRole("button", { name: messages.openMenu });
+  fireEvent.click(navButton);
+  expect(
+    await screen.findByRole("link", { name: messages.permissions }),
+  ).toBeTruthy();
+});
+
+test("renders stacked member permission cards instead of a matrix table at <= 760px", async () => {
+  using _matchMedia = rs
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query: string) => ({
+      matches: query === "(max-width: 760px)" || query === "(max-width: 900px)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+
+  const grants: unknown[] = [];
+  mount("/studio/settings/permissions", {
+    listOrganizationMembers: () => ({
+      members: [
+        owner,
+        {
+          userId: "bob",
+          membershipId: "member-bob",
+          role: OrganizationRole.MEMBER,
+        },
+      ],
+    }),
+    setProductAccess: (request) => {
+      grants.push(request);
+      return {};
+    },
+  });
+
+  const ownSandSelect = await screen.findByRole("combobox", {
+    name: "OwnSand",
+  });
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByText(messages.roleOwnerDetail)).toBeTruthy();
+
+  fireEvent.click(ownSandSelect);
+  const listbox = await screen.findByRole("listbox", { name: "OwnSand" });
+  fireEvent.click(
+    within(listbox).getByRole("option", { name: messages.admin }),
+  );
+  await waitFor(() => expect(grants).toHaveLength(1));
+  expect(grants[0]).toMatchObject({
+    organizationId: "shared",
+    membershipId: "member-bob",
+    grant: { product: Product.OWNSAND, role: ProductRole.ADMIN },
+  });
+});

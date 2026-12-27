@@ -127,5 +127,8 @@
   "sessionEnded": "Ihre Sitzung wurde beendet. Melden Sie sich erneut an, um fortzufahren.",
   "manageAccountFooter": "Verwalten Sie Ihr persönliches Profil und Ihre Abrechnung unter",
   "accessDeniedTitle": "Zugriff verweigert",
-  "signOutFailed": "Abmeldung fehlgeschlagen. Versuchen Sie es erneut."
+  "signOutFailed": "Abmeldung fehlgeschlagen. Versuchen Sie es erneut.",
+  "openMenu": "Navigationsmenü öffnen",
+  "closeMenu": "Navigationsmenü schließen",
+  "accountMenu": "Konto und Sprache"
 }
