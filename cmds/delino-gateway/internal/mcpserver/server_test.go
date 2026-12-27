@@ -669,6 +669,116 @@ func TestConnectSessions(t *testing.T) {
 	}
 }
 
+// savingGateway holds account.connect until the test releases it. Like the RPC
+// client, it fails a call whose context ended, which fakeGateway ignores.
+type savingGateway struct {
+	connect.Caller
+	saving, release chan struct{}
+}
+
+func (g savingGateway) Call(ctx context.Context, action string, input, result any) error {
+	if action == "account.connect" {
+		g.saving <- struct{}{}
+		select {
+		case <-g.release:
+		case <-ctx.Done():
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return g.Caller.Call(ctx, action, input, result)
+}
+
+func TestCancelAfterSubmission(t *testing.T) {
+	gate := savingGateway{saving: make(chan struct{}, 1), release: make(chan struct{})}
+	f := start(t, Manage, nil, "", func(c *Config) {
+		gate.Caller = c.Caller
+		c.Caller = gate
+	})
+	saved := time.Date(2030, 1, 10, 0, 0, 0, 0, time.UTC)
+	f.g.set("account.connect", object{"Account": object{"Provider": "p", "Status": object{"LastAttempt": saved}}})
+	f.g.set("account.usage", object{"Accounts": []object{{"Key": "new", "Providers": []string{"p"}, "Pools": []string{"plans"}, "Status": "active", "Details": object{"Windows": []object{{"Kind": "weekly", "Source": "official", "ObservedAt": saved.Add(time.Second)}}}}}})
+	begin := func() connection {
+		var c connection
+		f.decode("connect_account", object{"service": "svc", "name": "new", "pool": "plans"}, &c)
+		return c
+	}
+
+	c := begin()
+	address := c.URL
+	f.decode("cancel_account_connection", object{"session": c.Session}, &c)
+	for c.State == waitingForPerson {
+		f.decode("get_account_connection", object{"session": c.Session}, &c)
+	}
+	if _, err := http.Get(address); c.State != cancelled || err == nil || len(f.g.called("account.connect")) != 0 {
+		t.Fatalf("a cancel before the submission must close the page and save nothing: %+v %v", c, err)
+	}
+
+	c = begin()
+	// The page answers only after the save.
+	body := make(chan string, 1)
+	go func(address string) { body <- submit(t, address, secretKey) }(c.URL)
+	select {
+	case <-gate.saving:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the gateway did not start to save")
+	}
+	f.decode("cancel_account_connection", object{"session": c.Session}, &c)
+	if c.State != checking || c.URL != "" || !strings.Contains(c.Instructions, "saves the key") || c.Result != nil {
+		t.Fatalf("state during the save: %+v", c)
+	}
+	close(gate.release)
+	if got := <-body; !strings.Contains(got, "The gateway saved the key") {
+		t.Fatal(got)
+	}
+	for c.State == checking {
+		f.decode("get_account_connection", object{"session": c.Session}, &c)
+	}
+	if c.State != completed || c.Result == nil || c.Result.Status != connect.Connected || c.Result.CheckedBy != connect.ByUsageReport {
+		t.Fatalf("%+v %+v", c, c.Result)
+	}
+}
+
+// A cancellation can end the context of the session after the page accepted the
+// submission and before the state changes, for example during the exchange of an
+// OpenRouter code.
+func TestCancelBeforeStateChange(t *testing.T) {
+	f := start(t, Manage, nil, "", nil)
+	saved := time.Date(2030, 1, 10, 0, 0, 0, 0, time.UTC)
+	f.g.set("account.connect", object{"Account": object{"Provider": "p", "Status": object{"LastAttempt": saved}}})
+	f.g.set("account.usage", object{"Accounts": []object{{"Key": "new", "Providers": []string{"p"}, "Pools": []string{"plans"}, "Status": "active", "Details": object{"Windows": []object{{"Kind": "weekly", "Source": "official", "ObservedAt": saved.Add(time.Second)}}}}}})
+	var c connection
+	f.decode("connect_account", object{"service": "svc", "name": "new", "pool": "plans"}, &c)
+
+	f.server.mu.Lock() // Hold the change of the state.
+	body := make(chan string, 1)
+	go func(address string) { body <- submit(t, address, secretKey) }(c.URL)
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		res, err := http.Get(c.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode == http.StatusGone {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the page did not accept the submission")
+		}
+	}
+	f.server.sessions[c.Session].cancel()
+	f.server.mu.Unlock()
+
+	<-body
+	for c.State == waitingForPerson || c.State == checking {
+		f.decode("get_account_connection", object{"session": c.Session}, &c)
+	}
+	if c.State != completed || c.Result == nil || c.Result.Status != connect.Connected || c.Result.CheckedBy != connect.ByUsageReport {
+		t.Fatalf("%+v %+v", c, c.Result)
+	}
+}
+
 func TestDiagnose(t *testing.T) {
 	f := start(t, Read, nil, "", nil)
 	recent, old := f.now.Add(-time.Hour), f.now.Add(-48*time.Hour)

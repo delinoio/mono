@@ -377,6 +377,36 @@ func TestProbeOfARejectedKey(t *testing.T) {
 	}
 }
 
+// Without a test request, the usage report is the evidence of a rejection. A
+// sent test request names itself.
+func TestTestAccountEvidenceOfARejection(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		priced bool
+		by     Evidence
+	}{
+		{"usage report", false, ByUsageReport},
+		{"test request", true, ByTestRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, k := newFake(t)
+			g.answers["account.usage"] = always(object{"Accounts": []object{{"Key": "a", "Providers": []string{"mine"}, "Pools": []string{}, "Status": "reconnect_needed", "Details": object{}}}})
+			g.answers["provider.list"] = always([]object{{"Name": "mine", "BaseURL": "https://a.example/go"}})
+			if tc.priced {
+				g.answers["model.list"] = always([]object{{"ID": "m", "Provider": "mine", "InputUSD": "1", "OutputUSD": "1"}})
+				g.answers["alias.set"], g.answers["alias.delete"], g.answers["key.revoke"] = always(true), always(true), always(true)
+				g.answers["key.issue"] = always(object{"KeyID": "k", "Token": "dgv_t"})
+				g.answers["playground"] = always([]object{{"Status": 401}})
+			}
+			r, err := k.TestAccount(t.Context(), "a", "")
+			if err != nil || r.Status != Rejected || r.CheckedBy != tc.by || (g.count("playground") == 1) != tc.priced ||
+				strings.Count(fmt.Sprint(codes(r.NextSteps)), string(StepReconnect)) != 1 {
+				t.Fatalf("%+v %v", r, err)
+			}
+		})
+	}
+}
+
 func TestCheapestModel(t *testing.T) {
 	text := []string{"streaming", "tools"}
 	past := time.Now().Add(-time.Hour)
