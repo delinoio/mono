@@ -581,7 +581,7 @@
   "apiKeys.filter": "API 키 필터",
   "apiKeys.filter.all": "전체 키",
   "apiKeys.filter.active": "활성",
-  "settings.description": "조직 정보, 에이전트 버전 정책, 결제, 소유권을 관리합니다.",
+  "settings.description": "조직 정보, 에이전트 버전 정책, 결제를 관리합니다.",
   "settings.tabs.label": "설정 섹션",
   "settings.tabs.general": "일반 및 정책",
   "settings.tabs.billing": "결제 및 사용량",

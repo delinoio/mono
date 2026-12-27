@@ -581,7 +581,7 @@
   "apiKeys.filter": "API-Schlüssel filtern",
   "apiKeys.filter.all": "Alle Schlüssel",
   "apiKeys.filter.active": "Aktiv",
-  "settings.description": "Verwalten Sie Organisationsdetails, die Richtlinie für die Agent-Version, die Abrechnung und die Inhaberschaft.",
+  "settings.description": "Verwalten Sie Organisationsdetails, die Richtlinie für die Agent-Version und die Abrechnung.",
   "settings.tabs.label": "Einstellungsbereiche",
   "settings.tabs.general": "Allgemein & Richtlinie",
   "settings.tabs.billing": "Abrechnung & Nutzung",

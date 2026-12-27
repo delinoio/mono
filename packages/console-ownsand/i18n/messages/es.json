@@ -581,7 +581,7 @@
   "apiKeys.filter": "Filtrar claves de API",
   "apiKeys.filter.all": "Todas las claves",
   "apiKeys.filter.active": "Activas",
-  "settings.description": "Gestione los detalles de la organización, la política de versión del agente, la facturación y la propiedad.",
+  "settings.description": "Gestione los detalles de la organización, la política de versión del agente y la facturación.",
   "settings.tabs.label": "Secciones de configuración",
   "settings.tabs.general": "General y política",
   "settings.tabs.billing": "Facturación y uso",
