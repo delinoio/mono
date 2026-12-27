@@ -1,5 +1,20 @@
 # @apps/console
 
+## 0.1.4
+
+### Patch Changes
+
+- ddba003: Correct the product descriptions and billing text: OwnSand sandboxes are not only Linux, SandRun runs on your own devices rather than cloud runners, and SandCrew chats are private to their owner. Reword the invitation, sign-in and organization deletion text.
+- ddba003: Correct OwnSand, SandRun and SandCrew text that still described the former standalone consoles: ownership controls in OwnSand settings, linked OwnSand organizations in SandRun, and members managed in the SandRun console. Reword some SandCrew settings text.
+- 1c03f5e: Use singular and plural forms for the counts in the Gateway console, so that one item no longer reads as "1 credentials" or "All 1 models healthy".
+- 1c03f5e: Correct Gateway console texts that did not match the forms (simulator, statement comparison, sync status, service account and Playground help) and make several English and Korean texts read more naturally.
+- 568bac1: Scope SandFlow console CSS under `.sandflow-root`, move the workflow library into `AppSidebar` inside `AppShell`, replace mobile run carousels with a run selector `<select>` at `<= 900px`, replace native confirm dialogs with `AlertDialog`, suppress mobile/touch `autoFocus`, and improve code block horizontal scrolling, step summary alignment, and inline validation layouts.
+- 24f81aa: Show the Delino Console logo in the top bar and on the sign-in, loading and authentication error cards.
+- Updated dependencies [568bac1]
+  - @console/sandflow@0.1.3
+  - @console/sandcrew@0.1.9
+  - @console/gateway-cloud@0.3.5
+
 ## 0.1.3
 
 ### Patch Changes

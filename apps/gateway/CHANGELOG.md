@@ -1,5 +1,12 @@
 # @apps/gateway
 
+## 0.4.4
+
+### Patch Changes
+
+- 1c03f5e: Use singular and plural forms for the counts in the Gateway console, so that one item no longer reads as "1 credentials" or "All 1 models healthy".
+- 1c03f5e: Correct Gateway console texts that did not match the forms (simulator, statement comparison, sync status, service account and Playground help) and make several English and Korean texts read more naturally.
+
 ## 0.4.3
 
 ### Patch Changes

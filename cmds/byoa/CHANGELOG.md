@@ -1,5 +1,11 @@
 # byoa
 
+## 0.2.4
+
+### Patch Changes
+
+- 81d6742: Show `INFO` as the default log level in `byoa serve --help`, which showed `WARN`, and describe `--agent-path` more clearly.
+
 ## 0.2.3
 
 ### Patch Changes

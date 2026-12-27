@@ -1,5 +1,12 @@
 # @delino/byoa-react
 
+## 0.1.4
+
+### Patch Changes
+
+- 81d6742: Clarify the doc comments of the public components, hooks and provider properties.
+- @delino/byoa-protocol@0.1.4
+
 ## 0.1.3
 
 ### Patch Changes

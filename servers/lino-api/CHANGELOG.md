@@ -1,5 +1,11 @@
 # @servers/lino-api
 
+## 0.0.4
+
+### Patch Changes
+
+- ddba003: Correct the computer setup and attachment text, point a too-long message to "Save only", and reword the phone share instructions.
+
 ## 0.0.3
 
 ### Patch Changes
