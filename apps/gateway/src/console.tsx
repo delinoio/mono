@@ -21,6 +21,13 @@ import { Workspace } from "./workspace";
 
 const exampleEmail = "owner@example.org";
 
+// The gateway accepts a new password of 12 to 1024 UTF-8 bytes. The
+// `minlength` attribute counts UTF-16 code units, so it cannot state this rule.
+function fitsPasswordBytes(password: string) {
+  const bytes = new TextEncoder().encode(password).length;
+  return bytes >= 12 && bytes <= 1024;
+}
+
 const modes = {
   login: [
     "signIn.signInTitle",
@@ -84,6 +91,12 @@ function SignIn({
     event.preventDefault();
     if (pending) return;
     const fields = Object.fromEntries(new FormData(event.currentTarget));
+    const newPassword = mode === "accept" || mode === "reset";
+    if (newPassword && !fitsPasswordBytes(String(fields.Password))) {
+      setNotice(t("signIn.passwordLength"));
+      password.current?.focus();
+      return;
+    }
     const controller = new AbortController();
     request.current = controller;
     setPending(true);
@@ -183,10 +196,9 @@ function SignIn({
                       placeholder={
                         login
                           ? t("signIn.enterYourPassword")
-                          : t("signIn.atLeast12Characters")
+                          : t("signIn.12To1024Bytes")
                       }
                       autoComplete={login ? "current-password" : "new-password"}
-                      minLength={login ? 1 : 12}
                       required
                     />
                     <button
