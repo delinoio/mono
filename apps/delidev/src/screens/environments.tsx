@@ -20,7 +20,10 @@ import {
   DeviceService,
 } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
-import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
+import {
+  type Snapshot,
+  SnapshotService,
+} from "@delino/ownsand-protos/v1/snapshot_pb";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
@@ -92,6 +95,17 @@ function sandboxStateTone(state: SandboxState): BadgeVariant {
 function enrollmentCommand(token: string): string {
   // ownsand-agent enroll reads the token from stdin or --token-file, never as a flag.
   return `printf '%s\\n' '${token.replaceAll("'", "'\\''")}' | ownsand-agent enroll`;
+}
+
+function isSnapshotPending(snapshot: {
+  state: SnapshotState;
+  exportState: SnapshotExportState;
+}): boolean {
+  return (
+    snapshot.state === SnapshotState.CREATING ||
+    snapshot.state === SnapshotState.DELETING ||
+    snapshot.exportState === SnapshotExportState.EXPORTING
+  );
 }
 
 export function EnvironmentsWorkspace({
@@ -182,8 +196,10 @@ export function EnvironmentsWorkspace({
       }),
   });
 
-  const snapshots = useQuery({
+  const snapshots = useQuery<Snapshot[]>({
     queryKey: ["snapshots", organizationId],
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some(isSnapshotPending) ? 3000 : false,
     queryFn: async ({ signal }) => {
       try {
         return await pages(signal, async (pageToken) => {

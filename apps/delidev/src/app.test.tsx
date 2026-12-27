@@ -350,6 +350,40 @@ test("offers the Export action to retry a failed snapshot export", async () => {
   );
 });
 
+test("polls snapshots until creating and exporting operations finish", async () => {
+  let polls = 0;
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListDevices: () => ({ devices: [] }),
+    ListSandboxes: () => ({ sandboxes: [] }),
+    ListSnapshots: () => {
+      polls++;
+      return {
+        snapshots: [
+          {
+            snapshotId: "snap-async",
+            guestOs: "GUEST_OS_LINUX",
+            state:
+              polls === 1 ? "SNAPSHOT_STATE_CREATING" : "SNAPSHOT_STATE_READY",
+            exportState:
+              polls === 1
+                ? "SNAPSHOT_EXPORT_STATE_EXPORTING"
+                : "SNAPSHOT_EXPORT_STATE_EXPORT_FAILED",
+          },
+        ],
+      };
+    },
+  });
+  renderApp(backend, "#/environments/org/snapshots");
+  expect(await screen.findByText(/CREATING/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
+  expect(
+    await screen.findByRole("button", { name: "Export" }, { timeout: 5000 }),
+  ).toBeTruthy();
+  expect(screen.getByText(/READY/)).toBeTruthy();
+  expect(polls).toBeGreaterThanOrEqual(2);
+});
+
 test("displays an enrollment command that passes the token over stdin", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
