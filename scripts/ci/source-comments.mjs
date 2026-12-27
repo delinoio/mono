@@ -170,6 +170,9 @@ function skipHeredoc(text, start, { stripTabs, delimiter }) {
   while (index < text.length) {
     const end = lineEnd(text, index);
     let line = text.slice(index, end);
+    // A CRLF ending leaves its carriage return on the line. A terminator
+    // never contains one, so only that one is removed.
+    if (line.endsWith("\r")) line = line.slice(0, -1);
     if (stripTabs) line = line.replace(/^\t+/, "");
     index = end + 1;
     if (line === delimiter) break;

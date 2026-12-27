@@ -1436,7 +1436,11 @@ test("the command reports problems and exits with 1", (t) => {
 // after code, and never the content of a literal.
 // The reported line numbers of one file with the given lines.
 function reportedCommentLines(path, ...lines) {
-  const text = lines.join("\n");
+  return reportedCommentLinesWith(path, "\n", lines);
+}
+
+function reportedCommentLinesWith(path, lineEnding, lines) {
+  const text = lines.join(lineEnding);
   return checkNonEnglishComments({ files: [path], read: () => text }).map(
     (problem) => Number(problem.path.slice(path.length + 1)),
   );
@@ -1649,6 +1653,39 @@ test("a here-document ends at its whole delimiter word", () => {
   assert.deepEqual(
     reportedCommentLines("a.sh", "values[1<<2]=x", "# 설명"),
     [2],
+  );
+});
+
+test("a here-document terminator matches on CRLF and LF line endings", () => {
+  for (const [opener, terminator] of [
+    ["EOF", "EOF"],
+    ["-EOF", "\tEOF"],
+    ["'EOF'", "EOF"],
+  ]) {
+    for (const lineEnding of ["\n", "\r\n"]) {
+      assert.deepEqual(
+        reportedCommentLinesWith("a.sh", lineEnding, [
+          `cat <<${opener}`,
+          "# 설명",
+          terminator,
+          "# 설명",
+        ]),
+        [4],
+        JSON.stringify([opener, lineEnding]),
+      );
+    }
+  }
+  // A carriage return that is not a line ending stays in the line.
+  assert.deepEqual(
+    reportedCommentLinesWith("a.sh", "\n", [
+      "cat <<EOF",
+      "# 설명",
+      "EOF\rx",
+      "# 설명",
+      "EOF",
+      "# 설명",
+    ]),
+    [6],
   );
 });
 
