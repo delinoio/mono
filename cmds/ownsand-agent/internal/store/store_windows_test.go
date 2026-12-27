@@ -179,6 +179,16 @@ func hasSID(aces []aceInfo, sid *windows.SID) bool {
 	return false
 }
 
+// hasInheritedSID reports whether aces holds an inherited entry for sid.
+func hasInheritedSID(aces []aceInfo, sid *windows.SID) bool {
+	for _, a := range aces {
+		if a.inherited && a.sid != nil && a.sid.Equals(sid) {
+			return true
+		}
+	}
+	return false
+}
+
 // A fresh state directory is protected, and the files that the store
 // creates later inherit the two entries.
 func TestOpenRestrictsStateDirACL(t *testing.T) {
@@ -231,7 +241,13 @@ func TestOpenRestrictsStateDirACL(t *testing.T) {
 // removed, and a service log that another process holds open stays deletable.
 func TestOpenCorrectsExistingStateDirACL(t *testing.T) {
 	requireTrustedProcess(t)
-	dir := filepath.Join(t.TempDir(), "state")
+	// The ACL of the temporary directory differs between machines, so the
+	// parent gets an unwanted inheritable grant that the state directory
+	// receives when it is created.
+	parent := t.TempDir()
+	users := wellKnown(t, windows.WinBuiltinUsersSid)
+	addExplicitACE(t, parent, users, 0x001200A9, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT)
+	dir := filepath.Join(parent, "state")
 	if err := os.MkdirAll(filepath.Join(dir, VMsDir, "sb1"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -277,11 +293,8 @@ func TestOpenCorrectsExistingStateDirACL(t *testing.T) {
 	}
 	defer logFile.Close()
 
-	// The parent chain grants Users and more: the state directory is a
-	// child of the test temporary directory, which inherits user entries.
-	before, _ := dacl(t, dir)
-	if len(before) == 0 {
-		t.Fatal("the test directory has no ACL entries")
+	if before, _ := dacl(t, dir); !hasInheritedSID(before, users) {
+		t.Fatal("the state directory has no inherited Users grant before Open")
 	}
 
 	for i := 0; i < 2; i++ { // the second Open leaves the corrected ACL alone
@@ -293,6 +306,9 @@ func TestOpenCorrectsExistingStateDirACL(t *testing.T) {
 			t.Fatalf("Open %d: root protected %v with %d ACEs", i, protected, len(aces))
 		}
 		assertOnlyTrusted(t, dir, aces)
+		if hasSID(aces, users) {
+			t.Errorf("Open %d: the state directory still grants Users", i)
+		}
 
 		idAces, _ := dacl(t, identity)
 		assertOnlyTrusted(t, identity, idAces)
