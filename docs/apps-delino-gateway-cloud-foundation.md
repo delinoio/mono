@@ -18,13 +18,13 @@ People with a Delino account who route model requests through Gateway Cloud or m
 
 ## Interfaces and Contracts
 
-The `./embed` entry loads the same hosted pages in [Console](apps-console-foundation.md) with its session, language and selected organization. Send the organization ID on both management actions and Hybrid user requests.
+The `./embed` entry loads the same hosted pages in [Console](apps-console-foundation.md) with its session, language and selected organization. Send the organization ID on both management actions and Hybrid user requests. In `./embed`, Console owns the top bar, account link, language menu and sign-out; the embedded Gateway workspace omits its own top bar, renders a non-sticky workspace utility strip, and on compact viewports (900 px or less) opens its grouped navigation in a modal drawer via the [hosted mobile-navigation bridge](apps-delino-gateway-contract.md#hosted-use), keeping a local navigation trigger in the utility strip until Console signals host readiness.
 
 Before automatic sign-in, run the [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers). Sign-in callbacks stay in the original browser.
 
 The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at its absolute origin. `PUBLIC_GATEWAY_API_ORIGIN` replaces the default `https://gateway.api.delino.io`. The API must allow the console origin in `CORS_ORIGINS`.
 
-Offer only the management actions in `src/actions.ts`. The API must permit each of them. Agent runs, Health, Configuration, invitations, member roles, service accounts and local sessions are unavailable. The top bar shows `Cloud` and links to [Delino Accounts](https://accounts.delino.io).
+Offer only the management actions in `src/actions.ts`. The API must permit each of them. Agent runs, Health, Configuration, invitations, member roles, service accounts and local sessions are unavailable. In the standalone test fixture (without an organization ID), the top bar shows `Cloud` and links to [Delino Accounts](https://accounts.delino.io).
 
 On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in once if the SDK finds no session. `/callback` completes it and restores the page and tab that the user opened. A callback without a pending redirect opens the start page. The sign-in screen appears after a failed attempt, a failed callback, a sign-out, an ended session on any page or denied browser storage, and offers the matching retry. A temporary failure to refresh the token keeps the console open and reports a connection problem.
 
@@ -38,7 +38,7 @@ On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in
 
 ## Localization
 
-The console follows the [localization contract](repository-localization-contract.md#react-apps). One language state holds the catalogs of this app in `i18n/` and the [catalogs of the self-hosted console](apps-delino-gateway-contract.md#localization), so one menu translates the complete page. The keys of this app start with `cloud.`. The menu is in the top bar, also on the sign-in screen.
+The console follows the [localization contract](repository-localization-contract.md#react-apps). One language state holds the catalogs of this app in `i18n/` and the [catalogs of the self-hosted console](apps-delino-gateway-contract.md#localization), so one menu translates the complete page. The keys of this app start with `cloud.`. In `./embed`, Console provides the language menu; in the standalone fixture, the menu is in the top bar and on the sign-in screen.
 
 ## Storage
 
