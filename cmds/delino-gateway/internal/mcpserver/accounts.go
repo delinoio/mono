@@ -22,7 +22,8 @@ type sessionState string
 const (
 	// waitingForPerson means that the page is open.
 	waitingForPerson sessionState = "waiting_for_person"
-	// checking means that the gateway saved the key and checks it.
+	// checking means that the person submitted the page. The gateway saves the
+	// key and then checks it.
 	checking  sessionState = "checking"
 	completed sessionState = "completed"
 	failed    sessionState = "failed"
@@ -147,19 +148,24 @@ func (s *Server) begin(form connect.Page, service connect.Service, options conne
 			})
 			return
 		}
-		// The person finished. A cancellation from here on must not leave an
-		// unknown outcome, so only the end of the server stops the call.
+		// The person finished. A cancellation from here on has no effect: the
+		// state leaves waiting_for_person before the save starts, and the calls
+		// below use s.ctx, because a cancellation can arrive before this update.
+		// Only the end of the server stops them, so that no outcome stays unknown.
+		s.update(c, func(c *connection) {
+			c.State, c.URL, c.Instructions = checking, "", "The person submitted the page. The gateway saves the key and checks it. Call get_account_connection again."
+		})
 		result := save(s.ctx, connect.Account{Name: form.Account, Key: entry.Key, Issued: oauth})
 		if result.Status == connect.Failed {
 			entry.Reply(false, result.Failure())
 		} else {
 			entry.Reply(true, "The gateway saved the key encrypted. Your assistant can now see the status of the account.")
 			s.update(c, func(c *connection) {
-				c.State, c.URL, c.Instructions = checking, "", "The gateway saved the key and checks it. Call get_account_connection again."
+				c.Instructions = "The gateway saved the key and checks it. Call get_account_connection again."
 			})
 		}
 		results := []connect.Result{result}
-		s.connector.Check(ctx, results, true)
+		s.connector.Check(s.ctx, results, true)
 		results[0].NextSteps = s.steps(results[0].NextSteps)
 		s.update(c, func(c *connection) {
 			c.State, c.URL, c.Result, c.Instructions = completed, "", &results[0], "See Result.Status and Result.NextSteps."

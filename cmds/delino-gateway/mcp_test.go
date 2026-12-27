@@ -127,6 +127,7 @@ type gatedResult struct {
 
 type connectionResult struct {
 	Session, State, URL, Error string
+	Instructions               string
 	Result                     *connect.Result
 }
 
@@ -141,7 +142,9 @@ func (p *mcpClientProcess) connectByForm(tool string, args map[string]any, key s
 	if status, body := fillForm(p.t, c.URL, url.Values{"key": {key}, "own": {"yes"}}); status != 200 {
 		p.t.Fatal(status, body)
 	}
-	for end := time.Now().Add(time.Minute); c.State == "waiting_for_person" || check && c.State == "checking"; {
+	// Without the check, wait only until the gateway saved the key.
+	saved := func() bool { return strings.HasPrefix(c.Instructions, "The gateway saved the key") }
+	for end := time.Now().Add(time.Minute); c.State == "waiting_for_person" || c.State == "checking" && (check || !saved()); {
 		if time.Now().After(end) {
 			p.t.Fatalf("%+v", c)
 		}
