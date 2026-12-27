@@ -362,6 +362,20 @@ describe("account management pages", () => {
     delete document.documentElement.dataset.theme;
   });
 
+  test("Preferences and data export describe only what they change and contain", async () => {
+    renderApp("/account/preferences");
+    expect(
+      await screen.findByText(/Invitation emails are always sent\./),
+    ).toBeTruthy();
+    cleanup();
+
+    renderApp("/account/danger");
+    const description = await screen.findByText(
+      /^Request your profile, preferences, and billing account memberships/,
+    );
+    expect(description.textContent).not.toMatch(/session/i);
+  });
+
   test("Preferences: applies loaded server appearance and language without requiring save", async () => {
     const api = createFakeApi();
     api.accountPreferences = {
