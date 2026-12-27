@@ -443,10 +443,10 @@ index 8deee978c47d8024880d9ebd6eccdddc93b0494e..7e7acca5f423a410497161c1a4f8e1e2
      shortcut: string | undefined;
      apple: boolean;
 diff --git a/dist/components/tooltip/tooltip.js b/dist/components/tooltip/tooltip.js
-index 9df2d7441d75ae35189ae86b111a30b9da35566b..6542baf3eae9d4114c923e9084502ca33d0ebdb6 100644
+index 9df2d7441d75ae35189ae86b111a30b9da35566b..7e55b0c8b113d4dbdd99fb3b0a6ac362bc897c79 100644
 --- a/dist/components/tooltip/tooltip.js
 +++ b/dist/components/tooltip/tooltip.js
-@@ -33,7 +33,17 @@ import {
+@@ -33,10 +33,30 @@ import {
  function createTooltipController() {
    return createPopupController();
  }
@@ -462,10 +462,24 @@ index 9df2d7441d75ae35189ae86b111a30b9da35566b..6542baf3eae9d4114c923e9084502ca3
 +// the name again. Scope: the tooltip trigger. Remove it when UI SDK picks the
 +// relationship from the rendered trigger and follows its name itself.
 +var labels = (state, unnamed) => (state.type ?? ((unnamed === false ? false : state.unnamed ?? unnamed === true) ? "label" : "description")) === "label";
++// Workaround: the beta counted every `img` with an `alt` as a name, also one
++// that `hidden` or `aria-hidden` removes from the accessible name. This skips
++// them the way `textOf` skips hidden text. Scope: the tooltip trigger name.
++// Remove it when UI SDK skips hidden images in its own trigger name check.
++function hasNamingImage(el) {
++  return Array.from(el.querySelectorAll("img[alt]:not([alt=''])")).some((img) => {
++    const hidden = img.closest('[aria-hidden="true"], [hidden]');
++    return !(hidden && el.contains(hidden) && (hidden !== el || hidden.getAttribute("aria-hidden") === "true"));
++  });
++}
  function hasOwnName(el, contentId) {
    const labelledby = el.getAttribute("aria-labelledby");
-   return !!el.getAttribute("aria-label")?.trim() || !!labelledby && labelledby !== contentId || !!el.getAttribute("title")?.trim() || !!textOf(el).trim() || !!el.querySelector("img[alt]:not([alt=''])");
-@@ -168,7 +178,8 @@ var tooltipPrimitive = /* @__PURE__ */ definePrimitive({
+-  return !!el.getAttribute("aria-label")?.trim() || !!labelledby && labelledby !== contentId || !!el.getAttribute("title")?.trim() || !!textOf(el).trim() || !!el.querySelector("img[alt]:not([alt=''])");
++  return !!el.getAttribute("aria-label")?.trim() || !!labelledby && labelledby !== contentId || !!el.getAttribute("title")?.trim() || !!textOf(el).trim() || hasNamingImage(el);
+ }
+ var spokenText = (content) => textOf(content).replace(/\s+/g, " ").trim();
+ function labelContent(el) {
+@@ -168,7 +188,8 @@ var tooltipPrimitive = /* @__PURE__ */ definePrimitive({
    state: (options) => ({
      ...popupState(options),
      instant: false,
@@ -475,7 +489,7 @@ index 9df2d7441d75ae35189ae86b111a30b9da35566b..6542baf3eae9d4114c923e9084502ca3
      type: options.type,
      shortcut: options.shortcut,
      apple: initialApple()
-@@ -190,13 +201,13 @@ var tooltipPrimitive = /* @__PURE__ */ definePrimitive({
+@@ -190,13 +211,13 @@ var tooltipPrimitive = /* @__PURE__ */ definePrimitive({
        // trigger too, like a menu's, and those are its own.
        trigger: slot({
          ...trigger,
@@ -492,7 +506,7 @@ index 9df2d7441d75ae35189ae86b111a30b9da35566b..6542baf3eae9d4114c923e9084502ca3
            return {
              type: "button",
              "aria-labelledby": label ? `${id}-content` : void 0,
-@@ -212,19 +223,34 @@ var tooltipPrimitive = /* @__PURE__ */ definePrimitive({
+@@ -212,19 +233,34 @@ var tooltipPrimitive = /* @__PURE__ */ definePrimitive({
          press: ({ api, key, props }, event) => api.internal.tooltipPress(key, props.payload, event),
          // Asleep too, since the trigger is named or described before it's hovered or focused.
          bind: void 0,
@@ -531,7 +545,7 @@ index 9df2d7441d75ae35189ae86b111a30b9da35566b..6542baf3eae9d4114c923e9084502ca3
            if (el.matches(":disabled")) {
              warn(
                "The trigger is a disabled button, which keyboard users can't reach, so they never see its tooltip. Use aria-disabled and ignore its presses instead, as the Tooltip docs show under Disabled buttons.",
-@@ -232,6 +258,7 @@ var tooltipPrimitive = /* @__PURE__ */ definePrimitive({
+@@ -232,6 +268,7 @@ var tooltipPrimitive = /* @__PURE__ */ definePrimitive({
              );
            }
            return () => {

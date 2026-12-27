@@ -32,8 +32,8 @@ function combine(names: ContentName[]): ContentName {
 
 /**
  * Reads what a React node gives to a name, the way the UI SDK reads the
- * mounted trigger: text counts unless an `aria-hidden` or `hidden` element
- * holds it, and an image with a non-empty `alt` counts anywhere.
+ * mounted trigger: text and an image with a non-empty `alt` count unless an
+ * `aria-hidden` or `hidden` element holds them or is the image itself.
  */
 function contentName(node: React.ReactNode, hidden: boolean): ContentName {
   if (typeof node === "string" || typeof node === "number") {
@@ -60,7 +60,12 @@ function contentName(node: React.ReactNode, hidden: boolean): ContentName {
   if (node.props.dangerouslySetInnerHTML !== undefined) {
     return ContentName.Unknown;
   }
-  if (node.type === "img" && isNonblank(node.props.alt)) {
+  if (
+    node.type === "img" &&
+    isNonblank(node.props.alt) &&
+    !hidden &&
+    !isHiddenFromNames(node.props)
+  ) {
     return ContentName.Named;
   }
   return contentName(
