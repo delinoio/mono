@@ -44,6 +44,22 @@ func (directory) RecordProductActivation(_ context.Context, req *connect.Request
 	return connect.NewResponse(&v1.RecordProductActivationResponse{Activation: &v1.ProductActivation{Product: req.Msg.Product, ActivateTime: timestamppb.Now()}}), nil
 }
 
+func (directory) GetMembershipState(_ context.Context, req *connect.Request[v1.GetMembershipStateRequest]) (*connect.Response[v1.GetMembershipStateResponse], error) {
+	if req.Header().Get("Authorization") != "Bearer test-token" || req.Msg.Product != v1.Product_PRODUCT_SANDFLOW || req.Msg.OrganizationId != "team" {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("unknown organization"))
+	}
+	out := new(v1.GetMembershipStateResponse)
+	switch req.Msg.UserId {
+	case "user":
+		out.State, out.MembershipId = v1.MembershipState_MEMBERSHIP_STATE_CURRENT, testMember
+	case "former":
+		out.State = v1.MembershipState_MEMBERSHIP_STATE_ABSENT
+	case "deleted":
+		out.State = v1.MembershipState_MEMBERSHIP_STATE_ORGANIZATION_DELETED
+	}
+	return connect.NewResponse(out), nil
+}
+
 func TestMachineAccess(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
@@ -58,6 +74,16 @@ func TestMachineAccess(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	client := New(server.URL, server.URL+"/token", "client", "secret", v1.Product_PRODUCT_SANDFLOW)
+	for user, want := range map[string]Membership{"user": {ID: testMember}, "former": {}, "deleted": {OrganizationDeleted: true}} {
+		if got, err := client.Membership(t.Context(), user, "team"); err != nil || got != want {
+			t.Fatalf("membership %s: %+v %v", user, got, err)
+		}
+	}
+	for _, org := range []string{"team", "unknown"} {
+		if _, err := client.Membership(t.Context(), "invalid", org); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("expected unavailable: %v", err)
+		}
+	}
 	items, next, err := client.List(t.Context(), "user", 12, "page")
 	if err != nil || next != "next" || len(items) != 1 || items[0].Name != "Studio" || !items[0].Owner || items[0].MembershipID != testMember {
 		t.Fatalf("list: %v %v %v", items, next, err)

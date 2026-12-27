@@ -58,6 +58,34 @@ type Grant struct {
 	Owner          bool
 }
 
+type Membership struct {
+	ID                  string
+	OrganizationDeleted bool
+}
+
+func (client *Client) Membership(ctx context.Context, user, organization string) (Membership, error) {
+	response, err := client.service.GetMembershipState(ctx, connect.NewRequest(&v1.GetMembershipStateRequest{Product: client.product, UserId: user, OrganizationId: organization}))
+	if err != nil {
+		return Membership{}, ErrUnavailable
+	}
+	member := response.Msg.MembershipId
+	switch response.Msg.State {
+	case v1.MembershipState_MEMBERSHIP_STATE_CURRENT:
+		if uuidv7.Valid(member) {
+			return Membership{ID: member}, nil
+		}
+	case v1.MembershipState_MEMBERSHIP_STATE_ABSENT:
+		if member == "" {
+			return Membership{}, nil
+		}
+	case v1.MembershipState_MEMBERSHIP_STATE_ORGANIZATION_DELETED:
+		if member == "" {
+			return Membership{OrganizationDeleted: true}, nil
+		}
+	}
+	return Membership{}, ErrUnavailable
+}
+
 func (client *Client) Check(ctx context.Context, user, organization string) (Grant, error) {
 	return client.check(ctx, user, organization, "")
 }

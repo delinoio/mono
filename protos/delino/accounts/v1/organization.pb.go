@@ -232,6 +232,58 @@ func (ProductRole) EnumDescriptor() ([]byte, []int) {
 	return file_delino_accounts_v1_organization_proto_rawDescGZIP(), []int{3}
 }
 
+type MembershipState int32
+
+const (
+	MembershipState_MEMBERSHIP_STATE_UNSPECIFIED          MembershipState = 0
+	MembershipState_MEMBERSHIP_STATE_CURRENT              MembershipState = 1
+	MembershipState_MEMBERSHIP_STATE_ABSENT               MembershipState = 2
+	MembershipState_MEMBERSHIP_STATE_ORGANIZATION_DELETED MembershipState = 3
+)
+
+// Enum value maps for MembershipState.
+var (
+	MembershipState_name = map[int32]string{
+		0: "MEMBERSHIP_STATE_UNSPECIFIED",
+		1: "MEMBERSHIP_STATE_CURRENT",
+		2: "MEMBERSHIP_STATE_ABSENT",
+		3: "MEMBERSHIP_STATE_ORGANIZATION_DELETED",
+	}
+	MembershipState_value = map[string]int32{
+		"MEMBERSHIP_STATE_UNSPECIFIED":          0,
+		"MEMBERSHIP_STATE_CURRENT":              1,
+		"MEMBERSHIP_STATE_ABSENT":               2,
+		"MEMBERSHIP_STATE_ORGANIZATION_DELETED": 3,
+	}
+)
+
+func (x MembershipState) Enum() *MembershipState {
+	p := new(MembershipState)
+	*p = x
+	return p
+}
+
+func (x MembershipState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MembershipState) Descriptor() protoreflect.EnumDescriptor {
+	return file_delino_accounts_v1_organization_proto_enumTypes[4].Descriptor()
+}
+
+func (MembershipState) Type() protoreflect.EnumType {
+	return &file_delino_accounts_v1_organization_proto_enumTypes[4]
+}
+
+func (x MembershipState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MembershipState.Descriptor instead.
+func (MembershipState) EnumDescriptor() ([]byte, []int) {
+	return file_delino_accounts_v1_organization_proto_rawDescGZIP(), []int{4}
+}
+
 type ProductGrant struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Product       Product                `protobuf:"varint,1,opt,name=product,proto3,enum=delino.accounts.v1.Product" json:"product,omitempty"`
@@ -2130,6 +2182,118 @@ func (x *ListProductOrganizationsResponse) GetNextPageToken() string {
 	return ""
 }
 
+type GetMembershipStateRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
+	UserId         string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	Product        Product                `protobuf:"varint,3,opt,name=product,proto3,enum=delino.accounts.v1.Product" json:"product,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *GetMembershipStateRequest) Reset() {
+	*x = GetMembershipStateRequest{}
+	mi := &file_delino_accounts_v1_organization_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetMembershipStateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetMembershipStateRequest) ProtoMessage() {}
+
+func (x *GetMembershipStateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_accounts_v1_organization_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetMembershipStateRequest.ProtoReflect.Descriptor instead.
+func (*GetMembershipStateRequest) Descriptor() ([]byte, []int) {
+	return file_delino_accounts_v1_organization_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *GetMembershipStateRequest) GetOrganizationId() string {
+	if x != nil {
+		return x.OrganizationId
+	}
+	return ""
+}
+
+func (x *GetMembershipStateRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *GetMembershipStateRequest) GetProduct() Product {
+	if x != nil {
+		return x.Product
+	}
+	return Product_PRODUCT_UNSPECIFIED
+}
+
+type GetMembershipStateResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	State         MembershipState        `protobuf:"varint,1,opt,name=state,proto3,enum=delino.accounts.v1.MembershipState" json:"state,omitempty"`
+	MembershipId  string                 `protobuf:"bytes,2,opt,name=membership_id,json=membershipId,proto3" json:"membership_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetMembershipStateResponse) Reset() {
+	*x = GetMembershipStateResponse{}
+	mi := &file_delino_accounts_v1_organization_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetMembershipStateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetMembershipStateResponse) ProtoMessage() {}
+
+func (x *GetMembershipStateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_accounts_v1_organization_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetMembershipStateResponse.ProtoReflect.Descriptor instead.
+func (*GetMembershipStateResponse) Descriptor() ([]byte, []int) {
+	return file_delino_accounts_v1_organization_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *GetMembershipStateResponse) GetState() MembershipState {
+	if x != nil {
+		return x.State
+	}
+	return MembershipState_MEMBERSHIP_STATE_UNSPECIFIED
+}
+
+func (x *GetMembershipStateResponse) GetMembershipId() string {
+	if x != nil {
+		return x.MembershipId
+	}
+	return ""
+}
+
 type CheckProductAccessRequest struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	OrganizationId     string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
@@ -2142,7 +2306,7 @@ type CheckProductAccessRequest struct {
 
 func (x *CheckProductAccessRequest) Reset() {
 	*x = CheckProductAccessRequest{}
-	mi := &file_delino_accounts_v1_organization_proto_msgTypes[37]
+	mi := &file_delino_accounts_v1_organization_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2154,7 +2318,7 @@ func (x *CheckProductAccessRequest) String() string {
 func (*CheckProductAccessRequest) ProtoMessage() {}
 
 func (x *CheckProductAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_organization_proto_msgTypes[37]
+	mi := &file_delino_accounts_v1_organization_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2167,7 +2331,7 @@ func (x *CheckProductAccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckProductAccessRequest.ProtoReflect.Descriptor instead.
 func (*CheckProductAccessRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_organization_proto_rawDescGZIP(), []int{37}
+	return file_delino_accounts_v1_organization_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *CheckProductAccessRequest) GetOrganizationId() string {
@@ -2211,7 +2375,7 @@ type CheckProductAccessResponse struct {
 
 func (x *CheckProductAccessResponse) Reset() {
 	*x = CheckProductAccessResponse{}
-	mi := &file_delino_accounts_v1_organization_proto_msgTypes[38]
+	mi := &file_delino_accounts_v1_organization_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2223,7 +2387,7 @@ func (x *CheckProductAccessResponse) String() string {
 func (*CheckProductAccessResponse) ProtoMessage() {}
 
 func (x *CheckProductAccessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_organization_proto_msgTypes[38]
+	mi := &file_delino_accounts_v1_organization_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2236,7 +2400,7 @@ func (x *CheckProductAccessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckProductAccessResponse.ProtoReflect.Descriptor instead.
 func (*CheckProductAccessResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_organization_proto_rawDescGZIP(), []int{38}
+	return file_delino_accounts_v1_organization_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *CheckProductAccessResponse) GetMembershipId() string {
@@ -2285,7 +2449,7 @@ type RecordProductActivationRequest struct {
 
 func (x *RecordProductActivationRequest) Reset() {
 	*x = RecordProductActivationRequest{}
-	mi := &file_delino_accounts_v1_organization_proto_msgTypes[39]
+	mi := &file_delino_accounts_v1_organization_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2297,7 +2461,7 @@ func (x *RecordProductActivationRequest) String() string {
 func (*RecordProductActivationRequest) ProtoMessage() {}
 
 func (x *RecordProductActivationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_organization_proto_msgTypes[39]
+	mi := &file_delino_accounts_v1_organization_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2310,7 +2474,7 @@ func (x *RecordProductActivationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordProductActivationRequest.ProtoReflect.Descriptor instead.
 func (*RecordProductActivationRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_organization_proto_rawDescGZIP(), []int{39}
+	return file_delino_accounts_v1_organization_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *RecordProductActivationRequest) GetOrganizationId() string {
@@ -2343,7 +2507,7 @@ type RecordProductActivationResponse struct {
 
 func (x *RecordProductActivationResponse) Reset() {
 	*x = RecordProductActivationResponse{}
-	mi := &file_delino_accounts_v1_organization_proto_msgTypes[40]
+	mi := &file_delino_accounts_v1_organization_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2355,7 +2519,7 @@ func (x *RecordProductActivationResponse) String() string {
 func (*RecordProductActivationResponse) ProtoMessage() {}
 
 func (x *RecordProductActivationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_organization_proto_msgTypes[40]
+	mi := &file_delino_accounts_v1_organization_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2368,7 +2532,7 @@ func (x *RecordProductActivationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordProductActivationResponse.ProtoReflect.Descriptor instead.
 func (*RecordProductActivationResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_organization_proto_rawDescGZIP(), []int{40}
+	return file_delino_accounts_v1_organization_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *RecordProductActivationResponse) GetActivation() *ProductActivation {
@@ -2495,7 +2659,14 @@ const file_delino_accounts_v1_organization_proto_rawDesc = "" +
 	"\x05owner\x18\x06 \x01(\bR\x05owner\"\x99\x01\n" +
 	" ListProductOrganizationsResponse\x12M\n" +
 	"\rorganizations\x18\x01 \x03(\v2'.delino.accounts.v1.ProductOrganizationR\rorganizations\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xc6\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x94\x01\n" +
+	"\x19GetMembershipStateRequest\x12'\n" +
+	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x17\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\x125\n" +
+	"\aproduct\x18\x03 \x01(\x0e2\x1b.delino.accounts.v1.ProductR\aproduct\"|\n" +
+	"\x1aGetMembershipStateResponse\x129\n" +
+	"\x05state\x18\x01 \x01(\x0e2#.delino.accounts.v1.MembershipStateR\x05state\x12#\n" +
+	"\rmembership_id\x18\x02 \x01(\tR\fmembershipId\"\xc6\x01\n" +
 	"\x19CheckProductAccessRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x125\n" +
@@ -2535,7 +2706,12 @@ const file_delino_accounts_v1_organization_proto_rawDesc = "" +
 	"\vProductRole\x12\x1c\n" +
 	"\x18PRODUCT_ROLE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12PRODUCT_ROLE_ADMIN\x10\x01\x12\x17\n" +
-	"\x13PRODUCT_ROLE_MEMBER\x10\x022\x93\x0f\n" +
+	"\x13PRODUCT_ROLE_MEMBER\x10\x02*\x99\x01\n" +
+	"\x0fMembershipState\x12 \n" +
+	"\x1cMEMBERSHIP_STATE_UNSPECIFIED\x10\x00\x12\x1c\n" +
+	"\x18MEMBERSHIP_STATE_CURRENT\x10\x01\x12\x1b\n" +
+	"\x17MEMBERSHIP_STATE_ABSENT\x10\x02\x12)\n" +
+	"%MEMBERSHIP_STATE_ORGANIZATION_DELETED\x10\x032\x93\x0f\n" +
 	"\x13OrganizationService\x12\x8b\x01\n" +
 	"\x1aEnsurePersonalOrganization\x125.delino.accounts.v1.EnsurePersonalOrganizationRequest\x1a6.delino.accounts.v1.EnsurePersonalOrganizationResponse\x12s\n" +
 	"\x12CreateOrganization\x12-.delino.accounts.v1.CreateOrganizationRequest\x1a..delino.accounts.v1.CreateOrganizationResponse\x12p\n" +
@@ -2551,8 +2727,9 @@ const file_delino_accounts_v1_organization_proto_rawDesc = "" +
 	"\x18RemoveOrganizationMember\x123.delino.accounts.v1.RemoveOrganizationMemberRequest\x1a4.delino.accounts.v1.RemoveOrganizationMemberResponse\x12\x94\x01\n" +
 	"\x1dTransferOrganizationOwnership\x128.delino.accounts.v1.TransferOrganizationOwnershipRequest\x1a9.delino.accounts.v1.TransferOrganizationOwnershipResponse\x12m\n" +
 	"\x10SetProductAccess\x12+.delino.accounts.v1.SetProductAccessRequest\x1a,.delino.accounts.v1.SetProductAccessResponse\x12v\n" +
-	"\x13RevokeProductAccess\x12..delino.accounts.v1.RevokeProductAccessRequest\x1a/.delino.accounts.v1.RevokeProductAccessResponse2\x98\x03\n" +
-	"\x14ProductAccessService\x12\x85\x01\n" +
+	"\x13RevokeProductAccess\x12..delino.accounts.v1.RevokeProductAccessRequest\x1a/.delino.accounts.v1.RevokeProductAccessResponse2\x8d\x04\n" +
+	"\x14ProductAccessService\x12s\n" +
+	"\x12GetMembershipState\x12-.delino.accounts.v1.GetMembershipStateRequest\x1a..delino.accounts.v1.GetMembershipStateResponse\x12\x85\x01\n" +
 	"\x18ListProductOrganizations\x123.delino.accounts.v1.ListProductOrganizationsRequest\x1a4.delino.accounts.v1.ListProductOrganizationsResponse\x12s\n" +
 	"\x12CheckProductAccess\x12-.delino.accounts.v1.CheckProductAccessRequest\x1a..delino.accounts.v1.CheckProductAccessResponse\x12\x82\x01\n" +
 	"\x17RecordProductActivation\x122.delino.accounts.v1.RecordProductActivationRequest\x1a3.delino.accounts.v1.RecordProductActivationResponseB?Z=github.com/delinoio/mono/protos/delino/accounts/v1;accountsv1b\x06proto3"
@@ -2569,127 +2746,134 @@ func file_delino_accounts_v1_organization_proto_rawDescGZIP() []byte {
 	return file_delino_accounts_v1_organization_proto_rawDescData
 }
 
-var file_delino_accounts_v1_organization_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_delino_accounts_v1_organization_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
+var file_delino_accounts_v1_organization_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_delino_accounts_v1_organization_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
 var file_delino_accounts_v1_organization_proto_goTypes = []any{
 	(OrganizationKind)(0),                         // 0: delino.accounts.v1.OrganizationKind
 	(OrganizationRole)(0),                         // 1: delino.accounts.v1.OrganizationRole
 	(Product)(0),                                  // 2: delino.accounts.v1.Product
 	(ProductRole)(0),                              // 3: delino.accounts.v1.ProductRole
-	(*ProductGrant)(nil),                          // 4: delino.accounts.v1.ProductGrant
-	(*ProductActivation)(nil),                     // 5: delino.accounts.v1.ProductActivation
-	(*OrganizationMember)(nil),                    // 6: delino.accounts.v1.OrganizationMember
-	(*Organization)(nil),                          // 7: delino.accounts.v1.Organization
-	(*EnsurePersonalOrganizationRequest)(nil),     // 8: delino.accounts.v1.EnsurePersonalOrganizationRequest
-	(*EnsurePersonalOrganizationResponse)(nil),    // 9: delino.accounts.v1.EnsurePersonalOrganizationResponse
-	(*CreateOrganizationRequest)(nil),             // 10: delino.accounts.v1.CreateOrganizationRequest
-	(*CreateOrganizationResponse)(nil),            // 11: delino.accounts.v1.CreateOrganizationResponse
-	(*ListOrganizationsRequest)(nil),              // 12: delino.accounts.v1.ListOrganizationsRequest
-	(*ListOrganizationsResponse)(nil),             // 13: delino.accounts.v1.ListOrganizationsResponse
-	(*GetOrganizationRequest)(nil),                // 14: delino.accounts.v1.GetOrganizationRequest
-	(*GetOrganizationResponse)(nil),               // 15: delino.accounts.v1.GetOrganizationResponse
-	(*RenameOrganizationRequest)(nil),             // 16: delino.accounts.v1.RenameOrganizationRequest
-	(*RenameOrganizationResponse)(nil),            // 17: delino.accounts.v1.RenameOrganizationResponse
-	(*DeleteOrganizationRequest)(nil),             // 18: delino.accounts.v1.DeleteOrganizationRequest
-	(*DeleteOrganizationResponse)(nil),            // 19: delino.accounts.v1.DeleteOrganizationResponse
-	(*ListOrganizationMembersRequest)(nil),        // 20: delino.accounts.v1.ListOrganizationMembersRequest
-	(*ListOrganizationMembersResponse)(nil),       // 21: delino.accounts.v1.ListOrganizationMembersResponse
-	(*InviteOrganizationMemberRequest)(nil),       // 22: delino.accounts.v1.InviteOrganizationMemberRequest
-	(*InviteOrganizationMemberResponse)(nil),      // 23: delino.accounts.v1.InviteOrganizationMemberResponse
-	(*RevokeOrganizationInvitationRequest)(nil),   // 24: delino.accounts.v1.RevokeOrganizationInvitationRequest
-	(*RevokeOrganizationInvitationResponse)(nil),  // 25: delino.accounts.v1.RevokeOrganizationInvitationResponse
-	(*AcceptOrganizationInvitationRequest)(nil),   // 26: delino.accounts.v1.AcceptOrganizationInvitationRequest
-	(*AcceptOrganizationInvitationResponse)(nil),  // 27: delino.accounts.v1.AcceptOrganizationInvitationResponse
-	(*SetOrganizationRoleRequest)(nil),            // 28: delino.accounts.v1.SetOrganizationRoleRequest
-	(*SetOrganizationRoleResponse)(nil),           // 29: delino.accounts.v1.SetOrganizationRoleResponse
-	(*RemoveOrganizationMemberRequest)(nil),       // 30: delino.accounts.v1.RemoveOrganizationMemberRequest
-	(*RemoveOrganizationMemberResponse)(nil),      // 31: delino.accounts.v1.RemoveOrganizationMemberResponse
-	(*TransferOrganizationOwnershipRequest)(nil),  // 32: delino.accounts.v1.TransferOrganizationOwnershipRequest
-	(*TransferOrganizationOwnershipResponse)(nil), // 33: delino.accounts.v1.TransferOrganizationOwnershipResponse
-	(*SetProductAccessRequest)(nil),               // 34: delino.accounts.v1.SetProductAccessRequest
-	(*SetProductAccessResponse)(nil),              // 35: delino.accounts.v1.SetProductAccessResponse
-	(*RevokeProductAccessRequest)(nil),            // 36: delino.accounts.v1.RevokeProductAccessRequest
-	(*RevokeProductAccessResponse)(nil),           // 37: delino.accounts.v1.RevokeProductAccessResponse
-	(*ListProductOrganizationsRequest)(nil),       // 38: delino.accounts.v1.ListProductOrganizationsRequest
-	(*ProductOrganization)(nil),                   // 39: delino.accounts.v1.ProductOrganization
-	(*ListProductOrganizationsResponse)(nil),      // 40: delino.accounts.v1.ListProductOrganizationsResponse
-	(*CheckProductAccessRequest)(nil),             // 41: delino.accounts.v1.CheckProductAccessRequest
-	(*CheckProductAccessResponse)(nil),            // 42: delino.accounts.v1.CheckProductAccessResponse
-	(*RecordProductActivationRequest)(nil),        // 43: delino.accounts.v1.RecordProductActivationRequest
-	(*RecordProductActivationResponse)(nil),       // 44: delino.accounts.v1.RecordProductActivationResponse
-	(*timestamppb.Timestamp)(nil),                 // 45: google.protobuf.Timestamp
+	(MembershipState)(0),                          // 4: delino.accounts.v1.MembershipState
+	(*ProductGrant)(nil),                          // 5: delino.accounts.v1.ProductGrant
+	(*ProductActivation)(nil),                     // 6: delino.accounts.v1.ProductActivation
+	(*OrganizationMember)(nil),                    // 7: delino.accounts.v1.OrganizationMember
+	(*Organization)(nil),                          // 8: delino.accounts.v1.Organization
+	(*EnsurePersonalOrganizationRequest)(nil),     // 9: delino.accounts.v1.EnsurePersonalOrganizationRequest
+	(*EnsurePersonalOrganizationResponse)(nil),    // 10: delino.accounts.v1.EnsurePersonalOrganizationResponse
+	(*CreateOrganizationRequest)(nil),             // 11: delino.accounts.v1.CreateOrganizationRequest
+	(*CreateOrganizationResponse)(nil),            // 12: delino.accounts.v1.CreateOrganizationResponse
+	(*ListOrganizationsRequest)(nil),              // 13: delino.accounts.v1.ListOrganizationsRequest
+	(*ListOrganizationsResponse)(nil),             // 14: delino.accounts.v1.ListOrganizationsResponse
+	(*GetOrganizationRequest)(nil),                // 15: delino.accounts.v1.GetOrganizationRequest
+	(*GetOrganizationResponse)(nil),               // 16: delino.accounts.v1.GetOrganizationResponse
+	(*RenameOrganizationRequest)(nil),             // 17: delino.accounts.v1.RenameOrganizationRequest
+	(*RenameOrganizationResponse)(nil),            // 18: delino.accounts.v1.RenameOrganizationResponse
+	(*DeleteOrganizationRequest)(nil),             // 19: delino.accounts.v1.DeleteOrganizationRequest
+	(*DeleteOrganizationResponse)(nil),            // 20: delino.accounts.v1.DeleteOrganizationResponse
+	(*ListOrganizationMembersRequest)(nil),        // 21: delino.accounts.v1.ListOrganizationMembersRequest
+	(*ListOrganizationMembersResponse)(nil),       // 22: delino.accounts.v1.ListOrganizationMembersResponse
+	(*InviteOrganizationMemberRequest)(nil),       // 23: delino.accounts.v1.InviteOrganizationMemberRequest
+	(*InviteOrganizationMemberResponse)(nil),      // 24: delino.accounts.v1.InviteOrganizationMemberResponse
+	(*RevokeOrganizationInvitationRequest)(nil),   // 25: delino.accounts.v1.RevokeOrganizationInvitationRequest
+	(*RevokeOrganizationInvitationResponse)(nil),  // 26: delino.accounts.v1.RevokeOrganizationInvitationResponse
+	(*AcceptOrganizationInvitationRequest)(nil),   // 27: delino.accounts.v1.AcceptOrganizationInvitationRequest
+	(*AcceptOrganizationInvitationResponse)(nil),  // 28: delino.accounts.v1.AcceptOrganizationInvitationResponse
+	(*SetOrganizationRoleRequest)(nil),            // 29: delino.accounts.v1.SetOrganizationRoleRequest
+	(*SetOrganizationRoleResponse)(nil),           // 30: delino.accounts.v1.SetOrganizationRoleResponse
+	(*RemoveOrganizationMemberRequest)(nil),       // 31: delino.accounts.v1.RemoveOrganizationMemberRequest
+	(*RemoveOrganizationMemberResponse)(nil),      // 32: delino.accounts.v1.RemoveOrganizationMemberResponse
+	(*TransferOrganizationOwnershipRequest)(nil),  // 33: delino.accounts.v1.TransferOrganizationOwnershipRequest
+	(*TransferOrganizationOwnershipResponse)(nil), // 34: delino.accounts.v1.TransferOrganizationOwnershipResponse
+	(*SetProductAccessRequest)(nil),               // 35: delino.accounts.v1.SetProductAccessRequest
+	(*SetProductAccessResponse)(nil),              // 36: delino.accounts.v1.SetProductAccessResponse
+	(*RevokeProductAccessRequest)(nil),            // 37: delino.accounts.v1.RevokeProductAccessRequest
+	(*RevokeProductAccessResponse)(nil),           // 38: delino.accounts.v1.RevokeProductAccessResponse
+	(*ListProductOrganizationsRequest)(nil),       // 39: delino.accounts.v1.ListProductOrganizationsRequest
+	(*ProductOrganization)(nil),                   // 40: delino.accounts.v1.ProductOrganization
+	(*ListProductOrganizationsResponse)(nil),      // 41: delino.accounts.v1.ListProductOrganizationsResponse
+	(*GetMembershipStateRequest)(nil),             // 42: delino.accounts.v1.GetMembershipStateRequest
+	(*GetMembershipStateResponse)(nil),            // 43: delino.accounts.v1.GetMembershipStateResponse
+	(*CheckProductAccessRequest)(nil),             // 44: delino.accounts.v1.CheckProductAccessRequest
+	(*CheckProductAccessResponse)(nil),            // 45: delino.accounts.v1.CheckProductAccessResponse
+	(*RecordProductActivationRequest)(nil),        // 46: delino.accounts.v1.RecordProductActivationRequest
+	(*RecordProductActivationResponse)(nil),       // 47: delino.accounts.v1.RecordProductActivationResponse
+	(*timestamppb.Timestamp)(nil),                 // 48: google.protobuf.Timestamp
 }
 var file_delino_accounts_v1_organization_proto_depIdxs = []int32{
 	2,  // 0: delino.accounts.v1.ProductGrant.product:type_name -> delino.accounts.v1.Product
 	3,  // 1: delino.accounts.v1.ProductGrant.role:type_name -> delino.accounts.v1.ProductRole
 	2,  // 2: delino.accounts.v1.ProductActivation.product:type_name -> delino.accounts.v1.Product
-	45, // 3: delino.accounts.v1.ProductActivation.activate_time:type_name -> google.protobuf.Timestamp
+	48, // 3: delino.accounts.v1.ProductActivation.activate_time:type_name -> google.protobuf.Timestamp
 	1,  // 4: delino.accounts.v1.OrganizationMember.role:type_name -> delino.accounts.v1.OrganizationRole
-	4,  // 5: delino.accounts.v1.OrganizationMember.grants:type_name -> delino.accounts.v1.ProductGrant
+	5,  // 5: delino.accounts.v1.OrganizationMember.grants:type_name -> delino.accounts.v1.ProductGrant
 	0,  // 6: delino.accounts.v1.Organization.kind:type_name -> delino.accounts.v1.OrganizationKind
-	6,  // 7: delino.accounts.v1.Organization.membership:type_name -> delino.accounts.v1.OrganizationMember
-	5,  // 8: delino.accounts.v1.Organization.activations:type_name -> delino.accounts.v1.ProductActivation
-	45, // 9: delino.accounts.v1.Organization.create_time:type_name -> google.protobuf.Timestamp
-	7,  // 10: delino.accounts.v1.EnsurePersonalOrganizationResponse.organization:type_name -> delino.accounts.v1.Organization
-	7,  // 11: delino.accounts.v1.CreateOrganizationResponse.organization:type_name -> delino.accounts.v1.Organization
-	7,  // 12: delino.accounts.v1.ListOrganizationsResponse.organizations:type_name -> delino.accounts.v1.Organization
-	7,  // 13: delino.accounts.v1.GetOrganizationResponse.organization:type_name -> delino.accounts.v1.Organization
-	6,  // 14: delino.accounts.v1.ListOrganizationMembersResponse.members:type_name -> delino.accounts.v1.OrganizationMember
-	45, // 15: delino.accounts.v1.InviteOrganizationMemberResponse.expire_time:type_name -> google.protobuf.Timestamp
-	7,  // 16: delino.accounts.v1.AcceptOrganizationInvitationResponse.organization:type_name -> delino.accounts.v1.Organization
+	7,  // 7: delino.accounts.v1.Organization.membership:type_name -> delino.accounts.v1.OrganizationMember
+	6,  // 8: delino.accounts.v1.Organization.activations:type_name -> delino.accounts.v1.ProductActivation
+	48, // 9: delino.accounts.v1.Organization.create_time:type_name -> google.protobuf.Timestamp
+	8,  // 10: delino.accounts.v1.EnsurePersonalOrganizationResponse.organization:type_name -> delino.accounts.v1.Organization
+	8,  // 11: delino.accounts.v1.CreateOrganizationResponse.organization:type_name -> delino.accounts.v1.Organization
+	8,  // 12: delino.accounts.v1.ListOrganizationsResponse.organizations:type_name -> delino.accounts.v1.Organization
+	8,  // 13: delino.accounts.v1.GetOrganizationResponse.organization:type_name -> delino.accounts.v1.Organization
+	7,  // 14: delino.accounts.v1.ListOrganizationMembersResponse.members:type_name -> delino.accounts.v1.OrganizationMember
+	48, // 15: delino.accounts.v1.InviteOrganizationMemberResponse.expire_time:type_name -> google.protobuf.Timestamp
+	8,  // 16: delino.accounts.v1.AcceptOrganizationInvitationResponse.organization:type_name -> delino.accounts.v1.Organization
 	1,  // 17: delino.accounts.v1.SetOrganizationRoleRequest.role:type_name -> delino.accounts.v1.OrganizationRole
-	4,  // 18: delino.accounts.v1.SetProductAccessRequest.grant:type_name -> delino.accounts.v1.ProductGrant
+	5,  // 18: delino.accounts.v1.SetProductAccessRequest.grant:type_name -> delino.accounts.v1.ProductGrant
 	2,  // 19: delino.accounts.v1.RevokeProductAccessRequest.product:type_name -> delino.accounts.v1.Product
 	2,  // 20: delino.accounts.v1.ListProductOrganizationsRequest.product:type_name -> delino.accounts.v1.Product
-	45, // 21: delino.accounts.v1.ProductOrganization.create_time:type_name -> google.protobuf.Timestamp
+	48, // 21: delino.accounts.v1.ProductOrganization.create_time:type_name -> google.protobuf.Timestamp
 	3,  // 22: delino.accounts.v1.ProductOrganization.role:type_name -> delino.accounts.v1.ProductRole
-	39, // 23: delino.accounts.v1.ListProductOrganizationsResponse.organizations:type_name -> delino.accounts.v1.ProductOrganization
-	2,  // 24: delino.accounts.v1.CheckProductAccessRequest.product:type_name -> delino.accounts.v1.Product
-	3,  // 25: delino.accounts.v1.CheckProductAccessResponse.role:type_name -> delino.accounts.v1.ProductRole
-	45, // 26: delino.accounts.v1.CheckProductAccessResponse.create_time:type_name -> google.protobuf.Timestamp
-	2,  // 27: delino.accounts.v1.RecordProductActivationRequest.product:type_name -> delino.accounts.v1.Product
-	5,  // 28: delino.accounts.v1.RecordProductActivationResponse.activation:type_name -> delino.accounts.v1.ProductActivation
-	8,  // 29: delino.accounts.v1.OrganizationService.EnsurePersonalOrganization:input_type -> delino.accounts.v1.EnsurePersonalOrganizationRequest
-	10, // 30: delino.accounts.v1.OrganizationService.CreateOrganization:input_type -> delino.accounts.v1.CreateOrganizationRequest
-	12, // 31: delino.accounts.v1.OrganizationService.ListOrganizations:input_type -> delino.accounts.v1.ListOrganizationsRequest
-	14, // 32: delino.accounts.v1.OrganizationService.GetOrganization:input_type -> delino.accounts.v1.GetOrganizationRequest
-	16, // 33: delino.accounts.v1.OrganizationService.RenameOrganization:input_type -> delino.accounts.v1.RenameOrganizationRequest
-	18, // 34: delino.accounts.v1.OrganizationService.DeleteOrganization:input_type -> delino.accounts.v1.DeleteOrganizationRequest
-	20, // 35: delino.accounts.v1.OrganizationService.ListOrganizationMembers:input_type -> delino.accounts.v1.ListOrganizationMembersRequest
-	22, // 36: delino.accounts.v1.OrganizationService.InviteOrganizationMember:input_type -> delino.accounts.v1.InviteOrganizationMemberRequest
-	24, // 37: delino.accounts.v1.OrganizationService.RevokeOrganizationInvitation:input_type -> delino.accounts.v1.RevokeOrganizationInvitationRequest
-	26, // 38: delino.accounts.v1.OrganizationService.AcceptOrganizationInvitation:input_type -> delino.accounts.v1.AcceptOrganizationInvitationRequest
-	28, // 39: delino.accounts.v1.OrganizationService.SetOrganizationRole:input_type -> delino.accounts.v1.SetOrganizationRoleRequest
-	30, // 40: delino.accounts.v1.OrganizationService.RemoveOrganizationMember:input_type -> delino.accounts.v1.RemoveOrganizationMemberRequest
-	32, // 41: delino.accounts.v1.OrganizationService.TransferOrganizationOwnership:input_type -> delino.accounts.v1.TransferOrganizationOwnershipRequest
-	34, // 42: delino.accounts.v1.OrganizationService.SetProductAccess:input_type -> delino.accounts.v1.SetProductAccessRequest
-	36, // 43: delino.accounts.v1.OrganizationService.RevokeProductAccess:input_type -> delino.accounts.v1.RevokeProductAccessRequest
-	38, // 44: delino.accounts.v1.ProductAccessService.ListProductOrganizations:input_type -> delino.accounts.v1.ListProductOrganizationsRequest
-	41, // 45: delino.accounts.v1.ProductAccessService.CheckProductAccess:input_type -> delino.accounts.v1.CheckProductAccessRequest
-	43, // 46: delino.accounts.v1.ProductAccessService.RecordProductActivation:input_type -> delino.accounts.v1.RecordProductActivationRequest
-	9,  // 47: delino.accounts.v1.OrganizationService.EnsurePersonalOrganization:output_type -> delino.accounts.v1.EnsurePersonalOrganizationResponse
-	11, // 48: delino.accounts.v1.OrganizationService.CreateOrganization:output_type -> delino.accounts.v1.CreateOrganizationResponse
-	13, // 49: delino.accounts.v1.OrganizationService.ListOrganizations:output_type -> delino.accounts.v1.ListOrganizationsResponse
-	15, // 50: delino.accounts.v1.OrganizationService.GetOrganization:output_type -> delino.accounts.v1.GetOrganizationResponse
-	17, // 51: delino.accounts.v1.OrganizationService.RenameOrganization:output_type -> delino.accounts.v1.RenameOrganizationResponse
-	19, // 52: delino.accounts.v1.OrganizationService.DeleteOrganization:output_type -> delino.accounts.v1.DeleteOrganizationResponse
-	21, // 53: delino.accounts.v1.OrganizationService.ListOrganizationMembers:output_type -> delino.accounts.v1.ListOrganizationMembersResponse
-	23, // 54: delino.accounts.v1.OrganizationService.InviteOrganizationMember:output_type -> delino.accounts.v1.InviteOrganizationMemberResponse
-	25, // 55: delino.accounts.v1.OrganizationService.RevokeOrganizationInvitation:output_type -> delino.accounts.v1.RevokeOrganizationInvitationResponse
-	27, // 56: delino.accounts.v1.OrganizationService.AcceptOrganizationInvitation:output_type -> delino.accounts.v1.AcceptOrganizationInvitationResponse
-	29, // 57: delino.accounts.v1.OrganizationService.SetOrganizationRole:output_type -> delino.accounts.v1.SetOrganizationRoleResponse
-	31, // 58: delino.accounts.v1.OrganizationService.RemoveOrganizationMember:output_type -> delino.accounts.v1.RemoveOrganizationMemberResponse
-	33, // 59: delino.accounts.v1.OrganizationService.TransferOrganizationOwnership:output_type -> delino.accounts.v1.TransferOrganizationOwnershipResponse
-	35, // 60: delino.accounts.v1.OrganizationService.SetProductAccess:output_type -> delino.accounts.v1.SetProductAccessResponse
-	37, // 61: delino.accounts.v1.OrganizationService.RevokeProductAccess:output_type -> delino.accounts.v1.RevokeProductAccessResponse
-	40, // 62: delino.accounts.v1.ProductAccessService.ListProductOrganizations:output_type -> delino.accounts.v1.ListProductOrganizationsResponse
-	42, // 63: delino.accounts.v1.ProductAccessService.CheckProductAccess:output_type -> delino.accounts.v1.CheckProductAccessResponse
-	44, // 64: delino.accounts.v1.ProductAccessService.RecordProductActivation:output_type -> delino.accounts.v1.RecordProductActivationResponse
-	47, // [47:65] is the sub-list for method output_type
-	29, // [29:47] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	40, // 23: delino.accounts.v1.ListProductOrganizationsResponse.organizations:type_name -> delino.accounts.v1.ProductOrganization
+	2,  // 24: delino.accounts.v1.GetMembershipStateRequest.product:type_name -> delino.accounts.v1.Product
+	4,  // 25: delino.accounts.v1.GetMembershipStateResponse.state:type_name -> delino.accounts.v1.MembershipState
+	2,  // 26: delino.accounts.v1.CheckProductAccessRequest.product:type_name -> delino.accounts.v1.Product
+	3,  // 27: delino.accounts.v1.CheckProductAccessResponse.role:type_name -> delino.accounts.v1.ProductRole
+	48, // 28: delino.accounts.v1.CheckProductAccessResponse.create_time:type_name -> google.protobuf.Timestamp
+	2,  // 29: delino.accounts.v1.RecordProductActivationRequest.product:type_name -> delino.accounts.v1.Product
+	6,  // 30: delino.accounts.v1.RecordProductActivationResponse.activation:type_name -> delino.accounts.v1.ProductActivation
+	9,  // 31: delino.accounts.v1.OrganizationService.EnsurePersonalOrganization:input_type -> delino.accounts.v1.EnsurePersonalOrganizationRequest
+	11, // 32: delino.accounts.v1.OrganizationService.CreateOrganization:input_type -> delino.accounts.v1.CreateOrganizationRequest
+	13, // 33: delino.accounts.v1.OrganizationService.ListOrganizations:input_type -> delino.accounts.v1.ListOrganizationsRequest
+	15, // 34: delino.accounts.v1.OrganizationService.GetOrganization:input_type -> delino.accounts.v1.GetOrganizationRequest
+	17, // 35: delino.accounts.v1.OrganizationService.RenameOrganization:input_type -> delino.accounts.v1.RenameOrganizationRequest
+	19, // 36: delino.accounts.v1.OrganizationService.DeleteOrganization:input_type -> delino.accounts.v1.DeleteOrganizationRequest
+	21, // 37: delino.accounts.v1.OrganizationService.ListOrganizationMembers:input_type -> delino.accounts.v1.ListOrganizationMembersRequest
+	23, // 38: delino.accounts.v1.OrganizationService.InviteOrganizationMember:input_type -> delino.accounts.v1.InviteOrganizationMemberRequest
+	25, // 39: delino.accounts.v1.OrganizationService.RevokeOrganizationInvitation:input_type -> delino.accounts.v1.RevokeOrganizationInvitationRequest
+	27, // 40: delino.accounts.v1.OrganizationService.AcceptOrganizationInvitation:input_type -> delino.accounts.v1.AcceptOrganizationInvitationRequest
+	29, // 41: delino.accounts.v1.OrganizationService.SetOrganizationRole:input_type -> delino.accounts.v1.SetOrganizationRoleRequest
+	31, // 42: delino.accounts.v1.OrganizationService.RemoveOrganizationMember:input_type -> delino.accounts.v1.RemoveOrganizationMemberRequest
+	33, // 43: delino.accounts.v1.OrganizationService.TransferOrganizationOwnership:input_type -> delino.accounts.v1.TransferOrganizationOwnershipRequest
+	35, // 44: delino.accounts.v1.OrganizationService.SetProductAccess:input_type -> delino.accounts.v1.SetProductAccessRequest
+	37, // 45: delino.accounts.v1.OrganizationService.RevokeProductAccess:input_type -> delino.accounts.v1.RevokeProductAccessRequest
+	42, // 46: delino.accounts.v1.ProductAccessService.GetMembershipState:input_type -> delino.accounts.v1.GetMembershipStateRequest
+	39, // 47: delino.accounts.v1.ProductAccessService.ListProductOrganizations:input_type -> delino.accounts.v1.ListProductOrganizationsRequest
+	44, // 48: delino.accounts.v1.ProductAccessService.CheckProductAccess:input_type -> delino.accounts.v1.CheckProductAccessRequest
+	46, // 49: delino.accounts.v1.ProductAccessService.RecordProductActivation:input_type -> delino.accounts.v1.RecordProductActivationRequest
+	10, // 50: delino.accounts.v1.OrganizationService.EnsurePersonalOrganization:output_type -> delino.accounts.v1.EnsurePersonalOrganizationResponse
+	12, // 51: delino.accounts.v1.OrganizationService.CreateOrganization:output_type -> delino.accounts.v1.CreateOrganizationResponse
+	14, // 52: delino.accounts.v1.OrganizationService.ListOrganizations:output_type -> delino.accounts.v1.ListOrganizationsResponse
+	16, // 53: delino.accounts.v1.OrganizationService.GetOrganization:output_type -> delino.accounts.v1.GetOrganizationResponse
+	18, // 54: delino.accounts.v1.OrganizationService.RenameOrganization:output_type -> delino.accounts.v1.RenameOrganizationResponse
+	20, // 55: delino.accounts.v1.OrganizationService.DeleteOrganization:output_type -> delino.accounts.v1.DeleteOrganizationResponse
+	22, // 56: delino.accounts.v1.OrganizationService.ListOrganizationMembers:output_type -> delino.accounts.v1.ListOrganizationMembersResponse
+	24, // 57: delino.accounts.v1.OrganizationService.InviteOrganizationMember:output_type -> delino.accounts.v1.InviteOrganizationMemberResponse
+	26, // 58: delino.accounts.v1.OrganizationService.RevokeOrganizationInvitation:output_type -> delino.accounts.v1.RevokeOrganizationInvitationResponse
+	28, // 59: delino.accounts.v1.OrganizationService.AcceptOrganizationInvitation:output_type -> delino.accounts.v1.AcceptOrganizationInvitationResponse
+	30, // 60: delino.accounts.v1.OrganizationService.SetOrganizationRole:output_type -> delino.accounts.v1.SetOrganizationRoleResponse
+	32, // 61: delino.accounts.v1.OrganizationService.RemoveOrganizationMember:output_type -> delino.accounts.v1.RemoveOrganizationMemberResponse
+	34, // 62: delino.accounts.v1.OrganizationService.TransferOrganizationOwnership:output_type -> delino.accounts.v1.TransferOrganizationOwnershipResponse
+	36, // 63: delino.accounts.v1.OrganizationService.SetProductAccess:output_type -> delino.accounts.v1.SetProductAccessResponse
+	38, // 64: delino.accounts.v1.OrganizationService.RevokeProductAccess:output_type -> delino.accounts.v1.RevokeProductAccessResponse
+	43, // 65: delino.accounts.v1.ProductAccessService.GetMembershipState:output_type -> delino.accounts.v1.GetMembershipStateResponse
+	41, // 66: delino.accounts.v1.ProductAccessService.ListProductOrganizations:output_type -> delino.accounts.v1.ListProductOrganizationsResponse
+	45, // 67: delino.accounts.v1.ProductAccessService.CheckProductAccess:output_type -> delino.accounts.v1.CheckProductAccessResponse
+	47, // 68: delino.accounts.v1.ProductAccessService.RecordProductActivation:output_type -> delino.accounts.v1.RecordProductActivationResponse
+	50, // [50:69] is the sub-list for method output_type
+	31, // [31:50] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_delino_accounts_v1_organization_proto_init() }
@@ -2706,8 +2890,8 @@ func file_delino_accounts_v1_organization_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_accounts_v1_organization_proto_rawDesc), len(file_delino_accounts_v1_organization_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   41,
+			NumEnums:      5,
+			NumMessages:   43,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
