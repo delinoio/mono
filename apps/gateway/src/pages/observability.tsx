@@ -1863,16 +1863,24 @@ export function HealthPage({
   }, [session, permissions]);
 
   useEffect(() => {
+    // A return to a sub-tab can start a second load, so a success also clears
+    // the error that an earlier load reported in the meantime.
     if (tab === "budgets" && budgetAlerts === null) {
       setBudgetError("");
       execute(session, "budget.alerts", {})
-        .then((res) => setBudgetAlerts(asArray<Values>(res.data)))
+        .then((res) => {
+          setBudgetAlerts(asArray<Values>(res.data));
+          setBudgetError("");
+        })
         .catch((err) => setBudgetError(friendly(err)));
     }
     if (tab === "audit" && auditLogs === null && canAudit) {
       setAuditError("");
       execute(session, "audit.list", {})
-        .then((res) => setAuditLogs(asArray<Values>(res.data)))
+        .then((res) => {
+          setAuditLogs(asArray<Values>(res.data));
+          setAuditError("");
+        })
         .catch((err) => setAuditError(friendly(err)));
     }
   }, [tab]);
@@ -2299,11 +2307,14 @@ export function HealthPage({
       {tab === "budgets" && (
         <article className="surface-card">
           <h2>{t("monitoring.budgetAlerts")}</h2>
-          {budgetAlerts === null && !budgetError ? (
-            <p className="caption mt-sm" role="status">
-              {t("monitoring.loadingBudgetAlerts")}
-            </p>
-          ) : budgetAlerts && budgetAlerts.length > 0 ? (
+          {budgetAlerts === null ? (
+            // Only a successful load can report that no alerts exist.
+            !budgetError && (
+              <p className="caption mt-sm" role="status">
+                {t("monitoring.loadingBudgetAlerts")}
+              </p>
+            )
+          ) : budgetAlerts.length > 0 ? (
             <div className="inset-list mt-md">
               {budgetAlerts.map((alert, idx) => (
                 <BudgetAlertRow alert={alert} key={idx} />
@@ -2330,14 +2341,19 @@ export function HealthPage({
               value={auditFilter}
               onChange={setAuditFilter}
             />
-            <Badge>{plural("monitoring.events", filteredAudit.length)}</Badge>
+            {auditLogs !== null && (
+              <Badge>{plural("monitoring.events", filteredAudit.length)}</Badge>
+            )}
           </div>
-          {auditLogs === null && !auditError ? (
-            <div className="surface-pad">
-              <p className="caption" role="status">
-                {t("monitoring.loadingAuditLog")}
-              </p>
-            </div>
+          {auditLogs === null ? (
+            // Only a successful load can report that no entries exist.
+            !auditError && (
+              <div className="surface-pad">
+                <p className="caption" role="status">
+                  {t("monitoring.loadingAuditLog")}
+                </p>
+              </div>
+            )
           ) : filteredAudit.length === 0 ? (
             <EmptyState
               title={t("monitoring.noAuditEntries")}

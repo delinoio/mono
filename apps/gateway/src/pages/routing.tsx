@@ -444,7 +444,10 @@ export function ProvidersPage({
               })}
             </div>
           ) : (
-            !presetBusy && (
+            // Only a successful search can report that no presets match.
+            presets &&
+            !presetBusy &&
+            !presetError && (
               <p className="caption">
                 {t("providers.noMatchingProviderPresetsFound")}
               </p>
