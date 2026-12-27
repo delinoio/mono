@@ -164,6 +164,22 @@ func (handler *OrganizationHandler) CheckProductAccess(ctx context.Context, req 
 	if err != nil {
 		return nil, err
 	}
+	// Jobs, warm runners and cleanup have no acting user. Return only proof
+	// of a live organization, never a user's membership or product grant.
+	if req.Msg.UserId == "" && req.Msg.DelegatingClientId != "" {
+		if req.Msg.Product != v1.Product_PRODUCT_OWNSAND || handler.productClients[req.Msg.DelegatingClientId] != v1.Product_PRODUCT_SANDRUN {
+			return nil, permissionDenied("unsupported service delegation")
+		}
+		var created time.Time
+		err := handler.db.Pool.QueryRow(ctx, `SELECT create_time FROM organizations WHERE organization_id=$1 AND delete_time IS NULL`, id).Scan(&created)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, notFound("organization not found")
+		}
+		if err != nil {
+			return nil, handler.internal(ctx, "check_service_access", err)
+		}
+		return connect.NewResponse(&v1.CheckProductAccessResponse{CreateTime: timestamppb.New(created)}), nil
+	}
 	user, err := userIDField(req.Msg.UserId)
 	if err != nil {
 		return nil, err

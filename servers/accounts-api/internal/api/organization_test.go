@@ -101,6 +101,21 @@ func TestOrganizationGrantLifecycle(t *testing.T) {
 	assertCode(t, err, connect.CodeNotFound)
 	const product = v1.Product_PRODUCT_OWNSAND
 	service := env.ProductAccess(testenv.UsageClientID)
+	managed := connect.NewRequest(&v1.CheckProductAccessRequest{OrganizationId: id, Product: product, DelegatingClientId: "sandrun-test"})
+	proof, err := service.CheckProductAccess(ctx, managed)
+	if err != nil || !proof.Msg.CreateTime.IsValid() || proof.Msg.MembershipId != "" || proof.Msg.Owner || proof.Msg.Role != 0 {
+		t.Fatalf("service authority: %v %v", proof, err)
+	}
+	_, err = env.ProductAccess("sandrun-test").CheckProductAccess(ctx, managed)
+	assertCode(t, err, connect.CodePermissionDenied)
+	managed.Msg.DelegatingClientId = "sandcrew-test"
+	_, err = service.CheckProductAccess(ctx, managed)
+	assertCode(t, err, connect.CodePermissionDenied)
+	managed.Msg.DelegatingClientId = "sandrun-test"
+	managed.Msg.UserId = "alice"
+	_, err = service.CheckProductAccess(ctx, managed)
+	assertCode(t, err, connect.CodePermissionDenied)
+	managed.Msg.UserId = ""
 	state := connect.NewRequest(&v1.GetMembershipStateRequest{OrganizationId: id, Product: product, UserId: "bob"})
 	assertState := func(want v1.MembershipState, memberID string) {
 		t.Helper()
@@ -214,6 +229,8 @@ func TestOrganizationGrantLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertState(v1.MembershipState_MEMBERSHIP_STATE_ORGANIZATION_DELETED, "")
+	_, err = service.CheckProductAccess(ctx, managed)
+	assertCode(t, err, connect.CodeNotFound)
 	_, err = service.CheckProductAccess(ctx, access)
 	assertCode(t, err, connect.CodeNotFound)
 }

@@ -31,6 +31,9 @@ func (directory) ListProductOrganizations(_ context.Context, req *connect.Reques
 }
 
 func (directory) CheckProductAccess(_ context.Context, req *connect.Request[v1.CheckProductAccessRequest]) (*connect.Response[v1.CheckProductAccessResponse], error) {
+	if req.Header().Get("Authorization") == "Bearer test-token" && req.Msg.Product == v1.Product_PRODUCT_OWNSAND && req.Msg.UserId == "" && req.Msg.DelegatingClientId == "run" {
+		return connect.NewResponse(&v1.CheckProductAccessResponse{CreateTime: timestamppb.Now()}), nil
+	}
 	if req.Header().Get("Authorization") != "Bearer test-token" || req.Msg.Product != v1.Product_PRODUCT_SANDFLOW || req.Msg.OrganizationId != "team" || req.Msg.UserId != "user" {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("no grant"))
 	}
@@ -74,6 +77,16 @@ func TestMachineAccess(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	client := New(server.URL, server.URL+"/token", "client", "secret", v1.Product_PRODUCT_SANDFLOW)
+	own := New(server.URL, server.URL+"/token", "client", "secret", v1.Product_PRODUCT_OWNSAND)
+	if err := own.CheckService(t.Context(), "team", "run"); err != nil {
+		t.Fatal(err)
+	}
+	if err := own.CheckService(t.Context(), "team", "other"); !errors.Is(err, ErrDenied) {
+		t.Fatalf("unknown service: %v", err)
+	}
+	if _, err := own.CheckDelegated(t.Context(), "", "team", "run"); err == nil {
+		t.Fatal("service check returned user grant")
+	}
 	for user, want := range map[string]Membership{"user": {ID: testMember}, "former": {}, "deleted": {OrganizationDeleted: true}} {
 		if got, err := client.Membership(t.Context(), user, "team"); err != nil || got != want {
 			t.Fatalf("membership %s: %+v %v", user, got, err)
