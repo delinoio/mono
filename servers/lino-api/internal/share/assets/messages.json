@@ -37,7 +37,7 @@
     "en": {
       "language": "Language",
       "install": "Share from your phone",
-      "instructions": "On supported phones, install Lino from the browser menu. Then choose Share and select Lino in another app.",
+      "instructions": "On supported phones, install Lino from the browser menu. Then, in another app, choose Share and select Lino.",
       "review": "Save to Lino?",
       "note": "Check the original before you save it. Saving does not start a task. This draft expires after 15 minutes.",
       "signIn": "Sign in with Delino",
