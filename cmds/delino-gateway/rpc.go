@@ -24,6 +24,14 @@ import (
 
 const executePath = gatewayv1connect.ManagementServiceExecuteProcedure
 
+const (
+	// inputLimit equals the largest management request that a gateway
+	// accepts, which is the one of backup.restore.
+	inputLimit = 64 << 20
+	// responseLimit holds the largest archive that backup.create returns.
+	responseLimit = 64 << 20
+)
+
 func endpoint(raw string) (string, error) {
 	base, err := login.BaseURL(raw)
 	if err != nil {
@@ -96,6 +104,16 @@ func failure(header http.Header, b []byte) error {
 	return e
 }
 
+// responseTooLarge is the failure of an answer above responseLimit. The gateway
+// can have run the action, so the code is not one of a refusal.
+func responseTooLarge(header http.Header) error {
+	var e *rpcFailure
+	errors.As(failure(header, nil), &e)
+	e.code = "out_of_range"
+	e.reason = "the response is larger than the 64 MiB response limit of this client. Check the action outcome before retrying"
+	return e
+}
+
 func (o options) execute(ctx context.Context, out io.Writer, action string, input []byte) error {
 	token := ""
 	switch action {
@@ -154,9 +172,11 @@ func (o options) call(ctx context.Context, action string, input []byte, token st
 		return "", nil, errors.New("gateway connection failed. Check the URL and action outcome before retrying")
 	}
 	defer res.Body.Close()
-	const limit = 64 << 20
-	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || len(body) > limit {
+	body, err := io.ReadAll(io.LimitReader(res.Body, responseLimit+1))
+	if len(body) > responseLimit {
+		return "", nil, responseTooLarge(res.Header)
+	}
+	if err != nil {
 		return "", nil, failure(res.Header, nil)
 	}
 	if res.StatusCode != http.StatusOK {
