@@ -146,6 +146,7 @@ Las siguientes limitaciones se aplican a las políticas con reglas de contenido 
 - La puerta de enlace rechaza las cargas multiparte, la generación de voz, las descargas de archivos y vídeos y las conexiones de Realtime porque no puede examinarlas.
 - La puerta de enlace retiene partes de una transmisión hasta que puede comprobarlas, por lo que el primer texto puede llegar más tarde.
 - Si una regla bloquea una respuesta, el proveedor ya ha realizado el trabajo. La solicitud pasa al estado `uncertain` y usted debe [liquidar su coste](/es/guide/gateway/usage#settle).
+- Si hay reglas de contenido, en las versiones posteriores a la 0.6.4, una solicitud de salida de audio recibe el estado 403 y la puerta de enlace bloquea las respuestas que contienen audio, porque no puede inspeccionarlo. Una política que solo tiene reglas de herramientas mantiene la salida de audio.
 
 La puerta de enlace nunca ejecuta herramientas. El programa que ejecuta la herramienta debe realizar su propia comprobación de autorización. El registro de solicitudes guarda el ID de la regla y el resultado, pero no el texto coincidente.
 

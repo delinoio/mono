@@ -113,6 +113,8 @@ La puerta de enlace envía una solicitud HTTPS `POST` con un cuerpo en formato J
 
 Si una entrega falla, la puerta de enlace vuelve a intentarlo al cabo de 1 segundo, luego de 2, después de 4, y así sucesivamente. Tras agotar `MaxAttempts`, retiene el evento. Para volver a enviarlo con el mismo ID, abra **Reglas de alerta y webhooks** en **Estado** y seleccione **Reintentar por ID de evento**, o use `monitor.replay` con el `ID`.
 
+En las versiones posteriores a la 0.6.4, la puerta de enlace conserva un evento retenido durante 30 días. Después lo descarta y ya no puede volver a enviarlo. El campo `Discarded` de `monitor.get` cuenta estos eventos.
+
 ### Registrar alertas sin un webhook {#recorded-alerts}
 
 Omita `Destination` y `MaxAttempts` para conservar las alertas de una regla en la puerta de enlace. En ese caso, la puerta de enlace no realiza ninguna llamada saliente para esa regla. Se requiere la versión 0.3.0 o posterior.
@@ -138,6 +140,8 @@ Consulte las alertas en el campo `Alerts` de `monitor.get`. La puerta de enlace 
 ```
 
 La respuesta contiene la etiqueta y los campos seleccionados. No use nombres internos en las etiquetas.
+
+En las versiones posteriores a la 0.6.4, `monitor.configure` rechaza un `Label` nuevo que otro espacio de trabajo ya publica.
 
 ## Recopilar métricas y trazas {#metrics}
 
