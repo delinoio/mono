@@ -30,8 +30,16 @@ var ErrUserNotFound = errors.New("logto user not found")
 type User struct {
 	// PrimaryEmail is empty when the user has no primary email.
 	PrimaryEmail string
+	// EmailVerified is true when Logto holds a verified primary email address.
+	EmailVerified bool
 	// Name is the display name; empty when the user has none.
 	Name string
+	// Username is the Logto username; empty when the user has none.
+	Username string
+	// Avatar is the Logto avatar URL; empty when the user has none.
+	Avatar string
+	// CreatedAt is the Logto account creation time when reported.
+	CreatedAt time.Time
 }
 
 // Directory reads Logto users.
@@ -40,6 +48,12 @@ type Directory interface {
 	// ErrUserNotFound for an unknown user and another error when Logto is
 	// unavailable.
 	User(ctx context.Context, userID string) (User, error)
+}
+
+// UserDeleter deletes a user from the Logto tenant. It is a separate
+// interface so test stubs that only read profiles stay compatible.
+type UserDeleter interface {
+	DeleteUser(ctx context.Context, userID string) error
 }
 
 // LogtoConfig configures the Management API client.
@@ -358,6 +372,9 @@ func (l *Logto) invalidate(token string) {
 type userResponse struct {
 	PrimaryEmail *string `json:"primaryEmail"`
 	Name         *string `json:"name"`
+	Username     *string `json:"username"`
+	Avatar       *string `json:"avatar"`
+	CreatedAt    *int64  `json:"createdAt"`
 }
 
 // User implements Directory. It evicts rejected tokens and retries once.
@@ -407,26 +424,122 @@ func (l *Logto) getUser(ctx context.Context, token, userID string) (User, int, e
 	var user User
 	if body.PrimaryEmail != nil {
 		user.PrimaryEmail = *body.PrimaryEmail
+		user.EmailVerified = user.PrimaryEmail != ""
 	}
 	if body.Name != nil {
 		user.Name = *body.Name
 	}
+	if body.Username != nil {
+		user.Username = *body.Username
+	}
+	if body.Avatar != nil {
+		user.Avatar = *body.Avatar
+	}
+	if body.CreatedAt != nil && *body.CreatedAt > 0 {
+		user.CreatedAt = time.UnixMilli(*body.CreatedAt).UTC()
+	}
 	return user, resp.StatusCode, nil
+}
+
+// DeleteUser implements UserDeleter. A 404 counts as deleted so retries after
+// a local rollback complete idempotently.
+func (l *Logto) DeleteUser(ctx context.Context, userID string) error {
+	if userID == "" {
+		return nil
+	}
+	for attempt := 0; ; attempt++ {
+		token, err := l.token(ctx)
+		if err != nil {
+			return err
+		}
+		status, err := l.deleteUser(ctx, token, userID)
+		if status == http.StatusUnauthorized {
+			l.invalidate(token)
+			if attempt == 0 {
+				continue
+			}
+		}
+		return err
+	}
+}
+
+func (l *Logto) deleteUser(ctx context.Context, token, userID string) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, l.cfg.Endpoint+"/api/users/"+url.PathEscape(userID), nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := l.cfg.Client.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("logto delete user request: %w", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusNoContent, http.StatusNotFound:
+		return resp.StatusCode, nil
+	default:
+		return resp.StatusCode, fmt.Errorf("logto delete user status %d", resp.StatusCode)
+	}
 }
 
 // Fake is an in-memory Directory for tests.
 type Fake struct {
-	mu    sync.Mutex
-	users map[string]User
+	mu      sync.Mutex
+	users   map[string]User
+	deleted map[string]bool
 	// Err, when set, is returned by every call.
 	Err error
+	// DeleteErr, when set, is returned by DeleteUser.
+	DeleteErr error
 	// onUser, when set, runs at the start of every User call, outside the
 	// lock. Tests use it to move time or hold locks during a lookup.
 	onUser func()
+	// onDeleteUser, when set, runs at the start of every DeleteUser call,
+	// outside the lock. If it returns an error, DeleteUser returns that error.
+	onDeleteUser func(context.Context, string) error
 }
 
 // NewFake returns an empty fake directory.
-func NewFake() *Fake { return &Fake{users: map[string]User{}} }
+func NewFake() *Fake { return &Fake{users: map[string]User{}, deleted: map[string]bool{}} }
+
+// SetOnDeleteUser registers fn to run at the start of every DeleteUser call;
+// nil removes it.
+func (f *Fake) SetOnDeleteUser(fn func(context.Context, string) error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onDeleteUser = fn
+}
+
+// DeleteUser implements UserDeleter.
+func (f *Fake) DeleteUser(ctx context.Context, userID string) error {
+	f.mu.Lock()
+	hook := f.onDeleteUser
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, userID); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.DeleteErr != nil {
+		return f.DeleteErr
+	}
+	if f.Err != nil {
+		return f.Err
+	}
+	delete(f.users, userID)
+	f.deleted[userID] = true
+	return nil
+}
+
+// Deleted reports whether DeleteUser deleted userID.
+func (f *Fake) Deleted(userID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.deleted[userID]
+}
 
 // Set stores the profile of a user.
 func (f *Fake) Set(userID string, user User) {

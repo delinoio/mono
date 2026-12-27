@@ -133,6 +133,16 @@ func (h *BillingAccountHandler) CreateBillingAccount(ctx context.Context, req *c
 		if err := lockBillingAccountCreate(ctx, tx, id); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('account_delete:' || $1, 0))`, userID); err != nil {
+			return err
+		}
+		var deleting bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = $1)`, userID).Scan(&deleting); err != nil {
+			return err
+		}
+		if deleting {
+			return failedPrecondition("cannot create a billing account while your account is being deleted")
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO billing_accounts (billing_account_id, name, create_time, update_time)
 			VALUES ($1, $2, $3, $3)`, id, name, now); err != nil {
 			return err
