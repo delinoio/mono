@@ -26,7 +26,11 @@ Use hashbang routes for console pages and tabs, such as `#!/provider-keys` and `
 
 On Overview, the Workspace health card reports that all models are healthy only when every `status.get` row is `healthy`. A `degraded` row shows the degraded and healthy counts. Without a degraded row, a `stale` or `unknown` row shows the stale, unknown and healthy counts in a non-success tone: warning when any row is stale, otherwise neutral. An empty result shows that no probe data exists yet.
 
+A failed Overview request never reads as incomplete setup. A setup step with an earlier result of the same workspace keeps it and says that it was not refreshed. A step without one shows an unknown status, and the readiness badge counts the unknown steps. The setup card warns until every check succeeds. When `status.get` fails, the Workspace health card says so. It marks an earlier result as the last known one, without a success tone, or shows an unknown health status.
+
 Keep Access available without a workspace. Use the signed-in account and current organization and team grants from `identity.list` for personal and scope actions. After a successful `session.revoke` from Access, remove that session from **Active sessions** without a manual refresh. A failed revoke leaves the list unchanged.
+
+On Policies, the **Effective limits** card shows the token cap and the request cap separately, in both the workspace and the virtual key scope. Each cap shows the smallest positive value of the returned `Limits` layers with its unit, or `Unlimited`.
 
 On Policies, the virtual key scope shows only the reply for the selected key. A new selection removes the policy of the previous key, and a late reply or error for an earlier selection changes nothing.
 
