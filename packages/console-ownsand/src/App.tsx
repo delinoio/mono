@@ -35,7 +35,7 @@ import {
   SignInStorageNotice,
 } from "./components/ui.tsx";
 import { AuthMode, type ConsoleConfig } from "./config.ts";
-import { LatestTranslateProvider, useI18n } from "./i18n.ts";
+import { useI18n } from "./i18n.ts";
 import { pendingInvitation } from "./invitation.ts";
 import { ApiKeysPage } from "./pages/api-keys.tsx";
 import { LogtoCallbackPage, MockCallbackPage } from "./pages/callback.tsx";
@@ -130,13 +130,11 @@ export function Console({
     <ApiProviders config={config} transport={transport} queryClient={client}>
       <RouterProvider mount={mount} onNavigate={clearInvitationOnLeave}>
         <Toasts />
-        <LatestTranslateProvider>
-          <LanguageSelectionProvider>
-            <CreateAttemptProvider>
-              <Routes config={config} />
-            </CreateAttemptProvider>
-          </LanguageSelectionProvider>
-        </LatestTranslateProvider>
+        <LanguageSelectionProvider>
+          <CreateAttemptProvider>
+            <Routes config={config} />
+          </CreateAttemptProvider>
+        </LanguageSelectionProvider>
       </RouterProvider>
     </ApiProviders>
   );
