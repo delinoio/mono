@@ -1,7 +1,53 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { summarize } from "./report.mjs";
+import { summarize } from "./qa/report.mjs";
+import { parseBashArgs } from "./qa/run.mjs";
+
+test("Bug Bash defaults to Luna with xhigh effort for every area", () => {
+  assert.deepEqual(parseBashArgs([]), {
+    areas: [
+      "console",
+      "accounts",
+      "ownsand",
+      "sandrun",
+      "sandcrew",
+      "sandflow",
+      "gateway",
+    ],
+    model: "gpt-6-luna",
+    reasoningEffort: "xhigh",
+  });
+});
+
+test("Bug Bash overrides model and effort independently for the selected areas", () => {
+  const defaults = parseBashArgs([]);
+  assert.deepEqual(parseBashArgs(["--model", "another-model"]), {
+    ...defaults,
+    model: "another-model",
+  });
+  assert.deepEqual(parseBashArgs(["--reasoning-effort=high"]), {
+    ...defaults,
+    reasoningEffort: "high",
+  });
+  assert.deepEqual(
+    parseBashArgs([
+      "--product",
+      "console",
+      "--model=another-model",
+      "--reasoning-effort",
+      "low",
+    ]),
+    { areas: ["console"], model: "another-model", reasoningEffort: "low" },
+  );
+});
+
+test("Bug Bash rejects empty overrides before launching the stack", () => {
+  for (const flag of ["--model", "--reasoning-effort"]) {
+    assert.throws(() => parseBashArgs([`${flag}=`]), /cannot be empty/);
+    assert.throws(() => parseBashArgs([flag, "   "]), /cannot be empty/);
+  }
+});
 
 function result(overrides = {}, exitCode = 0) {
   return summarize("console", {
