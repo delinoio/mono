@@ -724,3 +724,33 @@ test("discarding a rejected memory draft clears its error and restores the saved
   await screen.findByDisplayValue("beta");
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
+
+test("discarding a conflicting memory draft shows the newer revision and saves against it", async () => {
+  let head = { revision: 1, markdown: "revision A" };
+  const revisions: number[] = [];
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [head] }),
+    saveMemory: ({ revision, markdown }) => {
+      revisions.push(revision);
+      if (revision !== head.revision)
+        throw new ConnectError("memory changed", Code.Aborted);
+      head = { revision: revision + 1, markdown };
+      return { memory: head };
+    },
+  });
+  await screen.findByDisplayValue("revision A");
+  enter("Markdown", "stale draft");
+  head = { revision: 2, markdown: "revision C" };
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  // The conflict loads the newer revision but keeps the draft for copying.
+  await screen.findByText(messages.changed);
+  expect(screen.getByDisplayValue("stale draft")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: messages.discard }));
+  await screen.findByDisplayValue("revision C");
+  expect(screen.queryByRole("alert")).toBeNull();
+  enter("Markdown", "revision D");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await waitFor(() => expect(revisions).toEqual([1, 2]));
+  await screen.findByDisplayValue("revision D");
+  expect(screen.queryByRole("alert")).toBeNull();
+});

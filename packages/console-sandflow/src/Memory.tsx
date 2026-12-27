@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code } from "@connectrpc/connect";
 import { useMutation, useInfiniteQuery } from "@connectrpc/connect-query";
 import {
   AlertDialog,
@@ -52,7 +53,11 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
   const text = draft?.markdown ?? latest?.markdown ?? "";
   const revision = draft?.revision ?? latest?.revision ?? 0;
   const refresh = useRefresh();
-  const save = useMutation(methods.saveMemory, { onSuccess: refresh });
+  const save = useMutation(methods.saveMemory, {
+    onSuccess: refresh,
+    // A conflict means the cached head is stale. Read the newer revision.
+    onError: (error) => (error.code === Code.Aborted ? refresh() : undefined),
+  });
   function submit(markdown: string) {
     if (!save.isPending)
       save.mutate(
@@ -64,6 +69,8 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
     edit(undefined);
     // Only a rejected save has an error that belongs to the discarded draft.
     if (save.isError) save.reset();
+    // The draft can hide a revision that another client saved.
+    void current.refetch();
   }
   return (
     <div className="stack">
