@@ -81,6 +81,9 @@ type fakeRuntime struct {
 	// capture started and wait until snapBlock is closed.
 	snapStarted chan struct{}
 	snapBlock   chan struct{}
+	// snapReturnsOnCancel makes a blocked Snapshot return the context error
+	// as soon as its context ends, like a runtime that honors cancellation.
+	snapReturnsOnCancel bool
 	// snapshotErr, when set, makes Snapshot fail after it wrote its content,
 	// like a runtime whose resume failed after a completed capture.
 	snapshotErr error
@@ -229,7 +232,15 @@ func (r *fakeRuntime) Snapshot(ctx context.Context, vm vmruntime.VM, dir string)
 	r.mu.Unlock()
 	if r.snapStarted != nil {
 		close(r.snapStarted)
-		<-r.snapBlock
+		if r.snapReturnsOnCancel {
+			select {
+			case <-r.snapBlock:
+			case <-ctx.Done():
+				return vmruntime.SnapshotInfo{}, ctx.Err()
+			}
+		} else {
+			<-r.snapBlock
+		}
 	}
 	capture := func() (vmruntime.SnapshotInfo, error) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {

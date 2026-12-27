@@ -113,6 +113,15 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 	}
 	execs := m.execs
 	for _, sb := range m.sandboxes {
+		// The maximum TTL is a hard limit: an unpublished capture, a save or
+		// a restore must not delay the end or publish after the deadline.
+		// Cancel it whenever the maximum deadline has passed, whichever end
+		// reason Tick selects below and also once an idle expiry has set
+		// ending. An idle-TTL expiry before the maximum deadline leaves the
+		// capture running.
+		if sb.captureCancel != nil && m.pastMaxDeadlineLocked(sb) {
+			sb.captureCancel()
+		}
 		if sb.ending {
 			// endLocked leaves ending set after a successful end, so a
 			// terminal record that the control plane has not acknowledged
@@ -136,12 +145,6 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 				sb.createExpiryClaimed = sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING
 				if sb.createCancel != nil {
 					sb.createCancel()
-				}
-				// The maximum TTL is a hard limit: an unpublished capture, a
-				// save or a restore must not delay the end or publish after
-				// the deadline. An idle-TTL expiry leaves the capture running.
-				if reason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED && sb.captureCancel != nil {
-					sb.captureCancel()
 				}
 				expired = append(expired, expiry{sb: sb, reason: reason})
 				continue
