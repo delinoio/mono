@@ -864,6 +864,71 @@ test("--write-manifest creates an absent manifest and leaves the lock file alone
   assert.deepEqual(verifyImportedSkills(f.root), []);
 });
 
+// A file size limit makes the kernel accept only a part of a write and then
+// refuse the rest, so a caller that ignores the written byte count leaves a
+// truncated file. `ulimit -f` counts 512-byte blocks.
+symlinkTest(
+  "--write-manifest exits with status 2 and no success line when the write stops short",
+  (t) => {
+    const f = fixture(t);
+    const original = f.read(ManifestFile);
+    // Larger than the limit below, with multibyte text at the cut.
+    f.write(`${SkillsDirectory}/${"가".repeat(60)}/SKILL.md`, "# Long\n");
+    const lock = JSON.parse(f.read(LockFile));
+    lock.skills["가".repeat(60)] = lockEntry({
+      skillPath: `skills/${"가".repeat(60)}/SKILL.md`,
+      computedHash: "d".repeat(64),
+    });
+    f.write(LockFile, `${JSON.stringify(lock, null, 2)}\n`);
+    f.write(`${SkillsDirectory}/${"가".repeat(60)}/LICENSE`, "MIT License\n");
+    const expected = `${JSON.stringify(buildManifest(f.root), null, 2)}\n`;
+    assert.ok(Buffer.byteLength(expected) > 512);
+
+    const result = spawnSync(
+      "/bin/sh",
+      [
+        "-c",
+        'ulimit -f 1 && exec "$0" "$@"',
+        process.execPath,
+        script,
+        "--root",
+        f.root,
+        "--write-manifest",
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /^imported_skills_error cannot write /mu);
+    assert.doesNotMatch(result.stdout, /imported_skills_manifest_written/u);
+    assert.notEqual(f.read(ManifestFile), original);
+    assert.ok(Buffer.byteLength(f.read(ManifestFile)) <= 512);
+  },
+);
+
+symlinkTest(
+  "--write-manifest writes every byte of a manifest with multibyte text",
+  (t) => {
+    const f = fixture(t);
+    f.write(`${SkillsDirectory}/한글/SKILL.md`, "# 설명\n");
+    f.write(`${SkillsDirectory}/한글/LICENSE`, "MIT License\n");
+    const lock = JSON.parse(f.read(LockFile));
+    lock.skills["한글"] = lockEntry({
+      skillPath: "skills/한글/SKILL.md",
+      computedHash: "d".repeat(64),
+    });
+    f.write(LockFile, `${JSON.stringify(lock, null, 2)}\n`);
+    const expected = `${JSON.stringify(buildManifest(f.root), null, 2)}\n`;
+    f.remove(ManifestFile);
+    const result = runWriteManifest(f.root);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+      readFileSync(join(f.root, ManifestFile)),
+      Buffer.from(expected, "utf8"),
+    );
+    assert.match(result.stdout, /^imported_skills_manifest_written /u);
+  },
+);
+
 for (const [targetKind, target] of [
   ["directory", "rules"],
   ["dangling", "missing-target"],
