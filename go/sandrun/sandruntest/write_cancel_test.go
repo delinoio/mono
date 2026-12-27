@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -227,6 +228,116 @@ func TestWriteDevSessionFileEndedRequestBindsNothing(t *testing.T) {
 		t.Fatalf("retry = %v, %v", res, err)
 	}
 	f.requireDestination(t, "ab")
+}
+
+// endsWhileWaitingContext is live until the handler checks it once. The test
+// then ends it with end, so the request ends while the handler waits for
+// guest.mu and not before the handler's first check.
+type endsWhileWaitingContext struct {
+	context.Context
+	checked chan struct{}
+	once    sync.Once
+	mu      sync.Mutex
+	err     error
+}
+
+func newEndsWhileWaitingContext(parent context.Context) *endsWhileWaitingContext {
+	return &endsWhileWaitingContext{Context: parent, checked: make(chan struct{})}
+}
+
+func (c *endsWhileWaitingContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err == nil {
+		c.once.Do(func() { close(c.checked) })
+	}
+	return c.err
+}
+
+func (c *endsWhileWaitingContext) end(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.err = err
+}
+
+func TestWriteDevSessionFileEndedWhileWaitingForGuestBindsNothing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		code connect.Code
+	}{
+		{name: "canceled", err: context.Canceled, code: connect.CodeCanceled},
+		{name: "deadline", err: context.DeadlineExceeded, code: connect.CodeDeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newWriteCancelFixture(t)
+			ctx := newEndsWhileWaitingContext(t.Context())
+
+			// Another call holds guest.mu while the first chunk of a new write
+			// waits for it.
+			f.s.guest.mu.Lock()
+			type result struct {
+				res *sandrunv1.WriteDevSessionFileResponse
+				err error
+			}
+			done := make(chan result, 1)
+			go func() {
+				res, err := f.write(ctx, 0, "ab", true)
+				done <- result{res, err}
+			}()
+			<-ctx.checked
+			ctx.end(tc.err)
+			f.s.guest.mu.Unlock()
+
+			r := <-done
+			if got := connect.CodeOf(r.err); got != tc.code || r.res != nil {
+				t.Fatalf("waiting first chunk = %v, %v, want code %v", r.res, r.err, tc.code)
+			}
+			if f.pending() != nil {
+				t.Fatal("a first chunk that ended while it waited bound the write ID")
+			}
+			f.requireNoDestination(t)
+
+			// The same write ID still works with a path that differs from the
+			// ended request.
+			retry, err := (&devSessionService{s: f.s}).WriteDevSessionFile(t.Context(), connect.NewRequest(&sandrunv1.WriteDevSessionFileRequest{
+				OrganizationId: f.ds.GetOrganizationId(),
+				DevSessionId:   f.ds.GetDevSessionId(),
+				WriteId:        f.writeID,
+				Path:           "other.txt",
+				Data:           []byte("cd"),
+				Final:          true,
+			}))
+			if err != nil || !retry.Msg.GetFinished() {
+				t.Fatalf("retry with another path = %v, %v", retry, err)
+			}
+		})
+	}
+}
+
+func TestWriteDevSessionFileEndedWhileWaitingKeepsBoundPathCheck(t *testing.T) {
+	t.Parallel()
+	f := newWriteCancelFixture(t)
+	if _, err := f.write(t.Context(), 0, "ab", false); err != nil {
+		t.Fatal(err)
+	}
+	// A bound ID still rejects a different path.
+	_, err := (&devSessionService{s: f.s}).WriteDevSessionFile(t.Context(), connect.NewRequest(&sandrunv1.WriteDevSessionFileRequest{
+		OrganizationId: f.ds.GetOrganizationId(),
+		DevSessionId:   f.ds.GetDevSessionId(),
+		WriteId:        f.writeID,
+		Path:           "other.txt",
+		Offset:         2,
+		Data:           []byte("cd"),
+	}))
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("bound ID with another path = %v, want invalid_argument", err)
+	}
+	if f.pending() == nil {
+		t.Fatal("the bound write ID was lost")
+	}
 }
 
 func TestWriteDevSessionFileUncanceledChunksCompleteAndReplay(t *testing.T) {
