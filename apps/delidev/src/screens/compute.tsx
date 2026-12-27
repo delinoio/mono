@@ -1065,8 +1065,8 @@ function OwnSandLinkCard({
     mutationFn: () =>
       linkService.removeOwnSandLink({
         organizationId,
-        expectedOwnSandLinkId: currentLink?.ownsandLinkId,
-      } as { organizationId: string }),
+        expectedOwnsandLinkId: currentLink?.ownsandLinkId,
+      }),
     onSuccess: () => {
       toast.success(t("compute.linkRemoved"));
       onChanged();

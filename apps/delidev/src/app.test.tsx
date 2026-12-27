@@ -605,6 +605,35 @@ test("creates a SandRun runner profile from the Compute workspace", async () => 
   );
 });
 
+test("passes expectedOwnsandLinkId when removing a standalone OwnSand link", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    GetOwnSandLink: () => ({
+      link: {
+        ownsandLinkId: "link-42",
+        organizationId: "org",
+        ownsandOrganizationId: "ownsand-org-1",
+        state: "OWN_SAND_LINK_STATE_ACTIVE",
+        credentialSet: true,
+      },
+    }),
+    RemoveOwnSandLink: () => ({}),
+  });
+  renderApp(backend, "#/compute/org/integrations");
+  fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      path: "/delino.sandrun.v1.OwnSandLinkService/RemoveOwnSandLink",
+      body: {
+        organizationId: "org",
+        expectedOwnsandLinkId: "link-42",
+      },
+    }),
+  );
+});
+
 test("renders managed OwnSand links as read-only without manual save or remove controls", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
