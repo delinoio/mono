@@ -378,8 +378,8 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 		t.Fatal(err)
 	}
 	t.Logf("pause and resume took %v", time.Since(start))
-	if out, _ := e.exec(sb.GetSandboxId(), "/bin/cat", "/root/marker"); out != "state\n" {
-		t.Fatalf("after resume %q", out)
+	if out, ex := e.exec(sb.GetSandboxId(), "/bin/cat", "/root/marker"); !execSucceeded(ex) || out != "state\n" {
+		t.Fatalf("after resume: marker %q, terminal event %v", out, ex)
 	}
 	snapID, _ := uuidv7.NewString()
 	start = time.Now()
@@ -392,8 +392,8 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 		t.Fatal("Hyper-V snapshots are disk-only in this version")
 	}
 	// The source sandbox still runs after the snapshot.
-	if out, _ := e.exec(sb.GetSandboxId(), "/bin/cat", "/root/marker"); out != "state\n" {
-		t.Fatalf("after snapshot %q", out)
+	if out, ex := e.exec(sb.GetSandboxId(), "/bin/cat", "/root/marker"); !execSucceeded(ex) || out != "state\n" {
+		t.Fatalf("after snapshot: marker %q, terminal event %v", out, ex)
 	}
 	start = time.Now()
 	cold := e.create(snapID, 1024, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
@@ -405,8 +405,8 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 	if got := checkSandboxDiskACL(t, filepath.Join(vmsDir, cold.GetSandboxId()), "disk.vhd"); got == worker {
 		t.Fatalf("source and restored disk grant the same worker SID %s", got)
 	}
-	if out, _ := e.exec(cold.GetSandboxId(), "/bin/cat", "/root/marker"); out != "state\n" {
-		t.Fatalf("sandbox from snapshot %q", out)
+	if out, ex := e.exec(cold.GetSandboxId(), "/bin/cat", "/root/marker"); !execSucceeded(ex) || out != "state\n" {
+		t.Fatalf("sandbox from snapshot: marker %q, terminal event %v", out, ex)
 	}
 	ids := []string{sb.GetSandboxId(), cold.GetSandboxId()}
 
