@@ -203,6 +203,7 @@ export function Directory({
   if (!directory.data)
     return (
       <AppShell
+        mobileNavDrawer
         topBar={
           <ConsoleTopBar
             minimal
@@ -531,6 +532,7 @@ export function Directory({
     <>
       <ToastRegion aria-label={t("notifications")} />
       <AppShell
+        mobileNavDrawer
         topBar={
           <ConsoleTopBar
             organizations={directory.data}

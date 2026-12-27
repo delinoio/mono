@@ -568,6 +568,7 @@ export function ConsoleTopBar({
   return (
     <>
       <AppTopBar
+        compactSingleRow
         minimal={minimal}
         menuLabel={t("openMenu")}
         closeMenuLabel={t("closeMenu")}
