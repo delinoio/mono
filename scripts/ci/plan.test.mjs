@@ -354,6 +354,7 @@ test("files that tooling tests read select those tests", async (t) => {
   const workspaceNode = "scripts/ci/workspace-node.test.mjs";
   for (const [path, expected] of [
     [".github/workflows/lino-macos.yml", ["scripts/ci/lino-release.test.mjs"]],
+    [".github/workflows/lino-ios.yml", ["scripts/ci/lino-release.test.mjs"]],
     [".github/workflows/nightly-tests.yml", [workflows]],
     [
       ".github/workflows/ci-e2e.yml",

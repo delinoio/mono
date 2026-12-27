@@ -1,8 +1,8 @@
-# Lino Desktop interface
+# Lino desktop and mobile interface
 
 ## Scope
 
-This contract owns the Lino Desktop frontend in `apps/lino/`, including the `@apps/lino` workspace package, language catalogs, Rsbuild configuration and React source. The [native shell](apps-lino-desktop.md) owns `src-tauri/`. [Computer setup](apps-lino-onboarding.md) owns `src/onboarding/`.
+This contract owns the Lino desktop and mobile frontend in `apps/lino/`, including the `@apps/lino` workspace package, language catalogs, Rsbuild configuration and React source. The [native shell](apps-lino-desktop.md) owns `src-tauri/`. [Computer setup](apps-lino-onboarding.md) owns `src/onboarding/`.
 
 ## Runtime and Language
 
@@ -21,6 +21,10 @@ A person signs in with Delino, chooses how this computer will help and talks to 
 - Briefing shows findings and evidence and lets the user mark them read. The settings control research, topics, quiet hours, concurrency and daily budgets. Polling and manual refresh keep unsaved fields and update the rest, including previously saved edits. Saving applies the edits to the latest settings shown. The app keeps the confirmed settings if the next refresh fails. The desktop sends a generic system notification for each unread urgent finding. While delivery is pending, refreshes suppress duplicates. A failed notification retries on the next successful refresh if the finding is still urgent and unread. Successful delivery stores a marker per owner and briefing on this computer to suppress duplicates on restart. Reading a finding grants no permission to act.
 - My computer explains the installation and access boundaries before setup, shows progress, provides recovery, and keeps pausing new work separate from stopping an individual task. Removal requires a new confirmation after a review of affected local data. Removing Lino from My computer keeps OwnSand and its work by default. Account and billing links open Delino Accounts.
 - Refresh assistant data while signed in. A failed refresh keeps the last successful view and offers a retry. Signing out, or losing the session, discards the in-memory query cache and drafts for that session.
+
+### Native mobile app
+
+The native platform, not the screen width, determines whether to offer computer setup. On iOS and Android, open Chat even when the user has no execution settings. Show Chat, Memories, Tasks, Briefing and Settings in a bottom bar on phones and a sidebar on wider displays. Respect the screen's safe areas. Keep language selection and sign-out in Settings. Do not show My computer, setup prompts, the desktop save dialog or local recognition. Refresh in the foreground without tray events or desktop notifications.
 
 ### Share from a phone
 
@@ -43,6 +47,8 @@ The session handle selects the signed-in session in the native process. Only tha
 Log failures by operation and machine-readable code. Exclude request bodies, messages, addresses, filenames, credentials and other personal data.
 
 ## Build and Test
+
+For a physical device, run `pnpm --filter @apps/lino tauri ios dev` or `pnpm --filter @apps/lino tauri android dev`. Rsbuild binds to the LAN address the Tauri CLI supplies in `TAURI_DEV_HOST`. The Turbo `dev` task passes this variable through. If it is unset or empty, Rsbuild binds to `localhost`. In both cases the server requires port 1420.
 
 Use `pnpm --filter @apps/lino dev` for the webview frontend and `pnpm --filter @apps/lino tauri dev` for the native app. The development origin matches the shell's dev URL. Run the package's `typecheck`, `test` and `build` scripts. Unit tests use Rstest and Happy DOM. Run `pnpm --filter @servers/lino-api test:launcher` for the phone share client. On a supported phone, install the share target, send a file and a link, check the owner after sign-in and test cancellation before saving. Validate the native browser sign-in, tray, file picker, installation and removal on each supported platform before distribution.
 

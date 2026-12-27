@@ -444,12 +444,16 @@ export async function signMacOs(input, out, { env }) {
 
 // Checks that a decoded profile can sign this app for App Store Connect, and
 // returns the values that the export needs.
-export function readProfile(profile, now = Date.now()) {
+export function readProfile(
+  profile,
+  now = Date.now(),
+  identifier = IDENTIFIER,
+) {
   const [team] = profile.TeamIdentifier ?? [];
   if (!team || !profile.UUID) fail("the provisioning profile is not valid");
   const application = profile.Entitlements?.["application-identifier"];
-  if (application !== `${team}.${IDENTIFIER}`)
-    fail(`the provisioning profile is for ${application}, not ${IDENTIFIER}`);
+  if (application !== `${team}.${identifier}`)
+    fail(`the provisioning profile is for ${application}, not ${identifier}`);
   if (profile.ProvisionedDevices || profile.ProvisionsAllDevices)
     fail("the provisioning profile must be an App Store Connect profile");
   if (!(Date.parse(profile.ExpirationDate) > now))
@@ -485,8 +489,18 @@ function appStoreConnect(env, work) {
     );
 }
 
-export async function signIos(input, out, { env }) {
-  requireVersion(env);
+export async function signIos(
+  input,
+  out,
+  {
+    env,
+    product = PRODUCT,
+    identifier = IDENTIFIER,
+    archive = archiveName,
+    checkArchive,
+  },
+) {
+  const version = requireVersion(env);
   const [certificate, password, profileText] = requireSecrets(
     env,
     "APPLE_DISTRIBUTION_CERTIFICATE_P12",
@@ -494,12 +508,21 @@ export async function signIos(input, out, { env }) {
     "APPLE_APP_STORE_PROVISIONING_PROFILE",
   );
   mkdirSync(out, { recursive: true });
-  await withWorkDirectory(env, (work) =>
-    withIdentity(
+  await withWorkDirectory(env, (work) => {
+    const unpacked = join(work, "unsigned");
+    mkdirSync(unpacked);
+    run("tar", [
+      "-xf",
+      requireFile(input, `${product}.xcarchive.tar`),
+      "-C",
+      unpacked,
+    ]);
+    const archivePath = join(unpacked, archive);
+    checkArchive?.(archivePath, version);
+    return withIdentity(
       { certificate, password, kind: "Apple Distribution", work },
       ({ identity }) => {
         const altool = appStoreConnect(env, work);
-        run("tar", ["-xf", requireFile(input, iosArtifact), "-C", work]);
         const profileFile = join(work, "profile.mobileprovision");
         writeFileSync(profileFile, Buffer.from(profileText, "base64"));
         const decoded = join(work, "profile.plist");
@@ -513,18 +536,22 @@ export async function signIos(input, out, { env }) {
           );
           return result.status === 0 ? result.stdout.trim() : undefined;
         };
-        const profile = readProfile({
-          UUID: value("UUID"),
-          TeamIdentifier: [value("TeamIdentifier.0")],
-          Entitlements: {
-            "application-identifier": value(
-              "Entitlements.application-identifier",
-            ),
+        const profile = readProfile(
+          {
+            UUID: value("UUID"),
+            TeamIdentifier: [value("TeamIdentifier.0")],
+            Entitlements: {
+              "application-identifier": value(
+                "Entitlements.application-identifier",
+              ),
+            },
+            ProvisionedDevices: value("ProvisionedDevices"),
+            ProvisionsAllDevices: value("ProvisionsAllDevices"),
+            ExpirationDate: value("ExpirationDate"),
           },
-          ProvisionedDevices: value("ProvisionedDevices"),
-          ProvisionsAllDevices: value("ProvisionsAllDevices"),
-          ExpirationDate: value("ExpirationDate"),
-        });
+          Date.now(),
+          identifier,
+        );
         const installed = join(
           homedir(),
           "Library/Developer/Xcode/UserData/Provisioning Profiles",
@@ -543,14 +570,14 @@ export async function signIos(input, out, { env }) {
             signingStyle: "manual",
             signingCertificate: identity,
             teamID: profile.team,
-            provisioningProfiles: { [IDENTIFIER]: profile.uuid },
+            provisioningProfiles: { [identifier]: profile.uuid },
             // The version of the app is the version of the release.
             manageAppVersionAndBuildNumber: false,
           });
           const exported = join(work, "export");
           // prettier-ignore
-          run("xcodebuild", ["-exportArchive", "-archivePath", join(work, archiveName), "-exportPath", exported, "-exportOptionsPlist", options], { stdio: ["ignore", "inherit", "inherit"] });
-          const ipa = join(out, `${PRODUCT}.ipa`);
+          run("xcodebuild", ["-exportArchive", "-archivePath", archivePath, "-exportPath", exported, "-exportOptionsPlist", options], { stdio: ["ignore", "inherit", "inherit"] });
+          const ipa = join(out, `${product}.ipa`);
           copyFileSync(onlyFile(exported, ".ipa"), ipa);
           const validation = altool(["--validate-app", "-f", ipa, "-t", "ios"]);
           if (validation.status !== 0)
@@ -562,8 +589,8 @@ export async function signIos(input, out, { env }) {
           rmSync(installedProfile, { force: true });
         }
       },
-    ),
-  );
+    );
+  });
 }
 
 // Whether a failed upload means that App Store Connect already has the build
@@ -576,9 +603,9 @@ export function hasUploadedBuild(output, version) {
     : /redundant binary upload/i.test(output);
 }
 
-export async function uploadTestFlight(input, { env }) {
+export async function uploadTestFlight(input, { env, product = PRODUCT }) {
   const version = requireVersion(env);
-  const ipa = requireFile(input, `${PRODUCT}.ipa`);
+  const ipa = requireFile(input, `${product}.ipa`);
   await withWorkDirectory(env, (work) => {
     const upload = appStoreConnect(
       env,
