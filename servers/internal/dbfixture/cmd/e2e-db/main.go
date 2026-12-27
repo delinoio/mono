@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -11,9 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/internal/dbtesturl"
@@ -42,26 +38,13 @@ func lease(in io.Reader, out io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	exec := func(statement string) error {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		conn, err := dbfixture.Connect(ctx, admin)
-		if err != nil {
-			return errors.New("cannot connect to the Postgres admin database")
-		}
-		defer conn.Close(ctx)
-		if _, err := conn.Exec(ctx, statement); err != nil {
-			return errors.New("Postgres failed to execute " + statement)
-		}
-		return nil
-	}
-	identifier := pgx.Identifier{name}.Sanitize()
-	if err := exec("CREATE DATABASE " + identifier); err != nil {
+	release, err := dbfixture.Lease(admin, name)
+	if err != nil {
 		return err
 	}
 	err = json.NewEncoder(out).Encode(child)
 	if err == nil {
 		_, err = io.Copy(io.Discard, in)
 	}
-	return errors.Join(err, exec("DROP DATABASE "+identifier+" WITH (FORCE)"))
+	return errors.Join(err, release())
 }
