@@ -352,21 +352,26 @@ func (p *DataPlane) channelClosed(c *hub.Conn) {
 
 // ReceiveSignalingAnswer implements DataPathHooks.
 func (p *DataPlane) ReceiveSignalingAnswer(conn *hub.Conn, answer *ownsandv1.SignalingAnswer) {
-	p.deliverSignalingAnswer(conn, answer)
-	p.revokeEndedSession(conn, answer)
+	// An agent may spell the offered session ID in either hex case. The
+	// waiters and the session records use the lowercase text, so both steps
+	// below must compare by value. Comparing the raw text in only one of
+	// them would revoke the session that the answer opens.
+	sessionID := canonicalUUID(answer.GetSessionId())
+	p.deliverSignalingAnswer(conn, sessionID, answer)
+	p.revokeEndedSession(conn, sessionID, answer)
 }
 
-func (p *DataPlane) deliverSignalingAnswer(conn *hub.Conn, answer *ownsandv1.SignalingAnswer) {
+func (p *DataPlane) deliverSignalingAnswer(conn *hub.Conn, sessionID string, answer *ownsandv1.SignalingAnswer) {
 	p.signalingMu.Lock()
 	defer p.signalingMu.Unlock()
 	receivedAt, observedAt := time.Now(), p.S.Now()
 	if conn.Context().Err() != nil {
 		return
 	}
-	key := signalingKey{sessionID: answer.GetSessionId(), generation: conn.Generation}
+	key := signalingKey{sessionID: sessionID, generation: conn.Generation}
 	p.signals.Deliver(key, signalingResult{answer: answer, receivedAt: receivedAt, observedAt: observedAt})
 	if hook := p.afterSignalingReceipt.Load(); hook != nil {
-		(*hook)(answer.GetSessionId(), receivedAt)
+		(*hook)(sessionID, receivedAt)
 	}
 }
 
@@ -376,8 +381,7 @@ func (p *DataPlane) deliverSignalingAnswer(conn *hub.Conn, answer *ownsandv1.Sig
 // keeps only a bounded record of such revocations. The answer proves that the
 // agent holds the session now, so this revocation ends it. A session that is
 // still registered here gets its revocation after this answer, if it ends.
-func (p *DataPlane) revokeEndedSession(conn *hub.Conn, answer *ownsandv1.SignalingAnswer) {
-	id := answer.GetSessionId()
+func (p *DataPlane) revokeEndedSession(conn *hub.Conn, id string, answer *ownsandv1.SignalingAnswer) {
 	if id == "" || answer.GetError() != nil || conn.Context().Err() != nil {
 		return
 	}
@@ -466,9 +470,10 @@ func (p *DataPlane) HandleEnvelope(ctx context.Context, conn *hub.Conn, env *own
 				attrs = append(attrs, slog.Int64("duration_ms", elapsed.Milliseconds()))
 				// Ack settles the grant, so its outcome is published. An
 				// accepted grant that ends as a limit rejection found no slot
-				// for itself beside its predecessor.
+				// of the device or the principal for itself beside its
+				// predecessor.
 				if a.GetResult() == ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED && g.Outcome() == grants.OutcomeRejectedLimit {
-					attrs = append(attrs, slog.Bool("principal_limit_reached", true))
+					attrs = append(attrs, slog.Bool("grant_limit_reached", true))
 				}
 			}
 		}

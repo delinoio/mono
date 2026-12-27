@@ -72,6 +72,18 @@ const states: MessageKey[] = [
   "enum.sessionState.ended",
 ];
 
+/** The label of a session's permission policy. */
+function permissionModeKey(mode: PermissionMode): MessageKey {
+  switch (mode) {
+    case PermissionMode.ASK:
+      return "enum.permissionMode.ask";
+    case PermissionMode.READ_ONLY:
+      return "enum.permissionMode.readOnly";
+    default:
+      return "enum.permissionMode.autoApprove";
+  }
+}
+
 export const vendors: Record<number, string> = {
   [AgentVendor.CLAUDE_CODE]: "Claude Code",
   [AgentVendor.OPENAI_CODEX]: "OpenAI Codex",
@@ -919,11 +931,7 @@ export function Chat({
             {session ? (
               <p className="chat-meta">
                 Cloud · {vendors[session.vendor] ?? t("enum.unknown")} ·{" "}
-                {t(
-                  session.permissionMode === PermissionMode.ASK
-                    ? "enum.permissionMode.ask"
-                    : "enum.permissionMode.autoApprove",
-                )}
+                {t(permissionModeKey(session.permissionMode))}
               </p>
             ) : null}
           </div>
@@ -1093,13 +1101,7 @@ function SessionInspector({
         </p>
         <p className="inspector-kv">
           <span className="muted">{t("chat.options.permissions")}</span>
-          <span>
-            {t(
-              session.permissionMode === PermissionMode.ASK
-                ? "enum.permissionMode.ask"
-                : "enum.permissionMode.autoApprove",
-            )}
-          </span>
+          <span>{t(permissionModeKey(session.permissionMode))}</span>
         </p>
         {session.runnerProfileId ? (
           <p className="inspector-kv">

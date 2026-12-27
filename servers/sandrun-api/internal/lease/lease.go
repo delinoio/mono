@@ -251,9 +251,10 @@ func (l *Lease) renewExisting(ctx context.Context) (bool, error) {
 // transitionMu and mu and has checked that the instance owns the lease. It
 // clears the ownership, releases mu and returns the callbacks of the loss, which
 // the caller runs with after, once it released transitionMu. The callbacks start
-// the cancelation through OnLoseBegin, log the loss and run OnLose, unless a
-// drain already started the cleanup. done closes when they have returned; it
-// is nil when a drain owns the cleanup.
+// the cancelation through OnLoseBegin, log the loss and run OnLose. done closes
+// when they have returned. When a drain already started the cleanup, the
+// callbacks only log the loss, without waiting for the log sink, and done is
+// nil.
 func (l *Lease) beginLossLocked(reason string) (after func(), done <-chan struct{}) {
 	draining := l.draining
 	l.held = false
@@ -263,44 +264,38 @@ func (l *Lease) beginLossLocked(reason string) (after func(), done <-chan struct
 	l.acquired = make(chan struct{})
 	l.signalChangeLocked()
 	l.completeExpiryRequestLocked()
-	var cleanup chan struct{}
-	if !draining {
-		cleanup = make(chan struct{})
-		l.cleanup = cleanup
+	attrs := []any{slog.String("instance_id", l.InstanceID), slog.String("reason", reason)}
+	if draining {
+		l.mu.Unlock()
+		// The loss is part of the shutdown: its log must not hold the drain
+		// loop, the expiry watcher or the release.
+		return func() { l.warnDetached("lease_lost", attrs...) }, nil
 	}
+	cleanup := make(chan struct{})
+	l.cleanup = cleanup
 	l.mu.Unlock()
 	return func() {
-		if cleanup != nil {
-			defer func() {
-				l.mu.Lock()
-				l.cleanup = nil
-				l.mu.Unlock()
-				close(cleanup)
-			}()
-		}
+		defer func() {
+			l.mu.Lock()
+			l.cleanup = nil
+			l.mu.Unlock()
+			close(cleanup)
+		}()
 		// Cancel the workers before the log: the log call can block on its sink.
-		if !draining && l.OnLoseBegin != nil {
+		if l.OnLoseBegin != nil {
 			l.OnLoseBegin()
 		}
-		l.Logger.Warn("lease_lost", slog.String("instance_id", l.InstanceID), slog.String("reason", reason))
-		if !draining && l.OnLose != nil {
+		l.Logger.Warn("lease_lost", attrs...)
+		if l.OnLose != nil {
 			l.OnLose()
 		}
 	}, cleanup
 }
 
 // lose ends the ownership period when there is one and reports whether it did.
+// A loss that still owes the cleanup runs its callbacks in the caller, because
+// OnLose must finish before the caller goes on.
 func (l *Lease) lose(reason string) bool {
-	return l.loseWith(reason, false)
-}
-
-// loseWith is lose with a choice for the loss log of a drain. When a drain
-// already owns the cleanup, the callbacks of the loss only write the lease_lost
-// log. With detachDrainLog the log runs in its own goroutine, so a blocked log
-// sink cannot hold the caller. A loss that still owes the cleanup always runs
-// its callbacks in the caller, because OnLose must finish before the caller
-// goes on.
-func (l *Lease) loseWith(reason string, detachDrainLog bool) bool {
 	l.init()
 	l.transitionMu.Lock()
 	l.mu.Lock()
@@ -309,17 +304,8 @@ func (l *Lease) loseWith(reason string, detachDrainLog bool) bool {
 		l.transitionMu.Unlock()
 		return false
 	}
-	after, cleanup := l.beginLossLocked(reason)
+	after, _ := l.beginLossLocked(reason)
 	l.transitionMu.Unlock()
-	if detachDrainLog && cleanup == nil {
-		// Workaround for a log sink that blocks (a full stdout pipe). The
-		// goroutine is abandoned when the sink never returns. It holds no lock
-		// and owns no cleanup, so the only cost is the lost record. Scope: the
-		// loss during a drain. Remove it when the logger can no longer block
-		// its caller.
-		go after()
-		return true
-	}
 	after()
 	return true
 }
@@ -545,10 +531,13 @@ func (l *Lease) renewOnceWithin(ctx, callParent context.Context) {
 	if renew == nil {
 		renew = l.TryAcquire
 	}
-	l.confirmRenewal(ctx, callCtx, renew, epoch, start)
+	l.confirmRenewal(ctx, callCtx, renew, epoch, start, false)
 }
 
-func (l *Lease) confirmRenewal(ctx, callCtx context.Context, renew func(context.Context) (bool, error), epoch uint64, start time.Time) {
+// confirmRenewal runs one renewal call and applies its result. draining
+// reports a renewal of the shutdown drain, whose caller a log sink must not
+// hold.
+func (l *Lease) confirmRenewal(ctx, callCtx context.Context, renew func(context.Context) (bool, error), epoch uint64, start time.Time, draining bool) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -562,7 +551,11 @@ func (l *Lease) confirmRenewal(ctx, callCtx context.Context, renew func(context.
 		// expiry, which the watcher enforces, and a later successful
 		// renewal moves that expiry. Only a definitive refusal ends
 		// ownership at once.
-		l.Logger.Warn("lease_renew_failed", slog.Any("error", err))
+		if draining {
+			l.warnDetached("lease_renew_failed", slog.Any("error", err))
+		} else {
+			l.Logger.Warn("lease_renew_failed", slog.Any("error", err))
+		}
 		return
 	}
 	l.applyRenewal(ctx, epoch, ok, reasonNotHolder, start.Add(TTL))
@@ -657,10 +650,11 @@ func (l *Lease) RunAfterStartup(startup, ctx context.Context) {
 //
 // Workaround for a log sink that blocks (a full stdout pipe). The handler
 // also holds every later record behind the blocked one, so no record that the
-// shutdown writes around or after the drain deadline may hold its caller. The
+// shutdown writes, during the drain or after it, may hold its caller. The
 // goroutine is abandoned when the sink never returns. It holds no lock of the
 // lease, so the only cost is the lost record. Scope: the warnings of Run and
-// Release. Remove it when the logger can no longer block its caller.
+// Release, including the failed renewals and the lease loss of the drain.
+// Remove it when the logger can no longer block its caller.
 func (l *Lease) warnDetached(msg string, attrs ...any) {
 	go l.Logger.Warn(msg, attrs...)
 }
@@ -768,7 +762,7 @@ func (l *Lease) renewWhileDraining(ctx context.Context) {
 	}
 	callCtx, cancel := context.WithTimeout(ctx, expireAt.Sub(start))
 	defer cancel()
-	l.confirmRenewal(ctx, callCtx, l.renewExisting, epoch, start)
+	l.confirmRenewal(ctx, callCtx, l.renewExisting, epoch, start, true)
 }
 
 // afterEnd returns a context that ends grace after ctx ends, or when the
@@ -800,15 +794,16 @@ func afterEnd(ctx context.Context, grace time.Duration) (context.Context, contex
 // ownership, and its row would otherwise block the replacement until the
 // TTL ends. The delete is scoped to this holder, so the row of another
 // instance stays. The lease_lost log of a release during a drain runs in the
-// background and does not delay the delete or the shutdown that waits for the
-// release, so a blocked log sink cannot hold either. The delete ends after
+// background (see beginLossLocked) and does not delay the delete or the
+// shutdown that waits for the release, so a blocked log sink cannot hold
+// either. The delete ends after
 // releaseTimeout. A row that the delete could not remove expires with the TTL.
 func (l *Lease) Release() { l.release(context.Background()) }
 
 // release is Release with the delete also bounded by ctx, which carries the
 // shutdown deadline of Run.
 func (l *Lease) release(ctx context.Context) {
-	l.loseWith(reasonReleased, true)
+	l.lose(reasonReleased)
 	ctx, cancel := context.WithTimeout(ctx, releaseTimeout)
 	defer cancel()
 	if _, err := l.DB.Pool.Exec(ctx, "DELETE FROM instance_leases WHERE lease_name = $1 AND holder = $2", Name, l.InstanceID); err != nil {

@@ -51,6 +51,7 @@
   "enum.sessionState.ended": "Finalizada",
   "enum.permissionMode.autoApprove": "Aprobar automáticamente",
   "enum.permissionMode.ask": "Pedir permiso antes de ejecutar herramientas",
+  "enum.permissionMode.readOnly": "Solo lectura",
   "errors.permissionDenied": "No tiene permiso para realizar esta acción.",
   "session.untitled": "Sesión sin título",
   "auth.signIn": "Iniciar sesión con Delino",

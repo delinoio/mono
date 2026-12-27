@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 
@@ -70,6 +71,53 @@ func TestReadOnlyFirstTurn(t *testing.T) {
 			}
 			if !reflect.DeepEqual(session["_meta"], want) {
 				t.Fatal(session)
+			}
+			h.checkLog()
+		})
+	}
+}
+
+// An input without a known case is UNSUPPORTED in every permission mode; the
+// READ_ONLY rejection covers only the known input kinds.
+func TestInputWithoutKnownCaseIsUnsupportedInEveryMode(t *testing.T) {
+	for _, permissionMode := range []pb.PermissionMode{
+		pb.PermissionMode_PERMISSION_MODE_READ_ONLY,
+		pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE,
+		pb.PermissionMode_PERMISSION_MODE_ASK,
+	} {
+		t.Run(permissionMode.String(), func(t *testing.T) {
+			h := newHarness(t, func(_ *harness, start *pb.BridgeStartConfig) { start.PermissionMode = permissionMode })
+			h.run()
+			idle := h.waitIdle()
+			methods, _, _, _, _ := h.agent.snapshot()
+
+			bare := h.write(&pb.BridgeInput{})
+			h.waitRejected(idle, bare, pb.InputRejectionReason_INPUT_REJECTION_REASON_UNSUPPORTED)
+			// The reader discards the field of a later protocol version.
+			future, err := uuidv7.NewString()
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.writeRaw(future+".json", []byte(`{"inputId":"`+future+`","futureCase":{}}`))
+			h.waitRejected(idle, future, pb.InputRejectionReason_INPUT_REJECTION_REASON_UNSUPPORTED)
+
+			mismatched, err := uuidv7.NewString()
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.writeRaw(mismatched+".json", []byte(`{"inputId":"`+bare+`"}`))
+			h.waitRejected(idle, mismatched, pb.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED)
+			h.waitRejected(idle, h.write(prompt("")), pb.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED)
+			cancel := &pb.BridgeInput{Input: &pb.BridgeInput_CancelTurn{CancelTurn: &pb.CancelTurnInput{}}}
+			h.waitRejected(idle, h.write(cancel), pb.InputRejectionReason_INPUT_REJECTION_REASON_NO_ACTIVE_TURN)
+
+			for _, event := range h.events() {
+				if event.GetInputAccepted() != nil {
+					t.Fatal(event)
+				}
+			}
+			if after, _, _, _, _ := h.agent.snapshot(); !slices.Equal(after, methods) {
+				t.Fatal(methods, after)
 			}
 			h.checkLog()
 		})

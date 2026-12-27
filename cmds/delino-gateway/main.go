@@ -183,6 +183,9 @@ func main() {
 			if refused.RequestID != "" {
 				attrs = append(attrs, "request_id", refused.RequestID)
 			}
+			if refused.Field != "" {
+				attrs = append(attrs, "field", refused.Field)
+			}
 		}
 		var handler slog.Handler = slog.NewTextHandler(os.Stderr, nil)
 		if o.json {
