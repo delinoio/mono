@@ -277,10 +277,11 @@ export class OwnSandClient {
    * network mode and placement filters before the request, generates one
    * idempotency key for this create and reuses it for every retry after a lost
    * response. Normally the sandbox starts in
-   * `CREATING`. A replay of the same idempotency key, or a create whose
-   * reservation reconciliation ended before dispatch, returns the sandbox in
-   * its current state, which can be `RUNNING`, `PAUSED`, `FAILED` or
-   * `DELETED`. Use `waitUntilStable` on the handle and check for `RUNNING`
+   * `CREATING`. A replay of the same idempotency key returns the sandbox in its
+   * current state, which can be `RUNNING`, `PAUSED`, `FAILED` or `DELETED`.
+   * So does a create that the control plane ended during reconciliation,
+   * before it sent the create to the device. Use `waitUntilStable` on the
+   * handle and check for `RUNNING`
    * before you use the sandbox. A forced `PEER_TO_PEER` transport
    * without a WebRTC implementation fails with an `OwnSandConfigError`
    * before any request, because the handle could not be built after it.

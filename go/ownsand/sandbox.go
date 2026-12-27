@@ -112,10 +112,11 @@ func (p *CreateSandboxParams) request(org, key string) *ownsandv1.CreateSandboxR
 // sends CreateSandbox. It retries a lost response (a transport
 // interruption, unavailable or deadline_exceeded) with the same key for up
 // to 60 seconds. Normally the returned handle holds the sandbox in CREATING.
-// A replay of the same idempotency key, or a create whose reservation
-// reconciliation ended before dispatch, returns the sandbox in its current
-// state, which can be RUNNING, PAUSED, FAILED or DELETED. Call WaitStable
-// and check for RUNNING before you use the sandbox.
+// A replay of the same idempotency key returns the sandbox in its current
+// state, which can be RUNNING, PAUSED, FAILED or DELETED. So does a create
+// that the control plane ended during reconciliation, before it sent the
+// create to the device. Call WaitStable and check for RUNNING before you use
+// the sandbox.
 func (c *Client) CreateSandbox(ctx context.Context, p CreateSandboxParams) (*Sandbox, error) {
 	org, err := c.organization(p.OrganizationID)
 	if err != nil {

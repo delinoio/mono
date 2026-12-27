@@ -599,9 +599,10 @@ export const GetSandboxByCreateRequestResponseSchema: GenMessage<GetSandboxByCre
 export const SandboxService: GenService<{
   /**
    * Create a sandbox. Normally returns the sandbox in CREATING without
-   * waiting. A valid replay of the same idempotency key, or a create whose
-   * reservation reconciliation ended before dispatch, returns the same
+   * waiting. A valid replay of the same idempotency key returns the same
    * sandbox in its current state, such as RUNNING, PAUSED, FAILED or DELETED.
+   * So does a create that the control plane ended during reconciliation,
+   * before it sent the create to the device.
    *
    * @generated from rpc delino.ownsand.v1.SandboxService.CreateSandbox
    */
