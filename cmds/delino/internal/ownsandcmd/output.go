@@ -323,7 +323,7 @@ func (a *app) printSecret(meta proto.Message, secretField, secret string) error 
 	// must neither delay it nor stop it. The fields and the warning follow on
 	// standard error. A failure to write standard output is returned first;
 	// otherwise the first error of the standard error writes is returned.
-	_, outErr := fmt.Fprintln(a.env.Stdout, secret)
+	outErr := writeAll(a.env.Stdout, []byte(secret+"\n"))
 	metaErr := a.printFields(a.env.Stderr, meta)
 	if metaErr == nil {
 		_, metaErr = fmt.Fprintln(a.env.Stderr, a.paint(term.Yellow, "The secret is shown once; store it now."))

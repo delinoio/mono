@@ -766,6 +766,36 @@ func TestPrintSecretWritesSecretWhenStderrFails(t *testing.T) {
 	}
 }
 
+// TestSecretShortWriteFailsCommand checks that every command that issues a
+// one-time secret reports a short write of it, and still writes the fields and
+// the warning to standard error.
+func TestSecretShortWriteFailsCommand(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		field string // a field line of the response on standard error
+	}{
+		{[]string{"api-key", "create", "--name", "ci"}, "name: ci"},
+		{[]string{"member", "invite", "--role", "admin"}, "secret_prefix: osi_abc"},
+		{[]string{"enrollment-token", "create"}, "token_prefix: ose_abc"},
+	} {
+		for _, format := range []string{"text", "json"} {
+			t.Run(tc.args[0]+" "+format, func(t *testing.T) {
+				r := newRunner(t)
+				stdout := outputWriterFunc(func(p []byte) (int, error) { return len(p) - 1, nil })
+				var stderr bytes.Buffer
+				code := r.runWriters(stdout, &stderr, append(tc.args, "--no-color", "--output", format)...)
+				got := stderr.String()
+				if code != ExitError || !strings.Contains(got, io.ErrShortWrite.Error()) {
+					t.Fatalf("exit %d, stderr %q, want %d with %q", code, got, ExitError, io.ErrShortWrite)
+				}
+				if format == "text" && (!strings.Contains(got, tc.field) || !strings.Contains(got, "The secret is shown once; store it now.")) {
+					t.Errorf("stderr misses the fields or the warning: %q", got)
+				}
+			})
+		}
+	}
+}
+
 // gatedStderr is a standard error writer that blocks every write until the
 // test releases the gate, like a pipe whose reader has stopped reading.
 type gatedStderr struct {
