@@ -600,6 +600,29 @@ test("tells an event delivery apart from a manual start when the event has the m
   ]);
 });
 
+test("says that a runner profile is required until the draft has one", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+  });
+  await screen.findByText("Linux dev");
+  enter(messages.name, "Release check");
+  enter(messages.goal, "Check the branch");
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  const hint = screen.getByText(messages.profileRequired);
+  expect(save.disabled).toBe(true);
+  expect(save.getAttribute("aria-describedby")).toBe(hint.id);
+
+  enter(messages.profile, "linux");
+  expect(screen.queryByText(messages.profileRequired)).toBeNull();
+  expect(save.disabled).toBe(false);
+  expect(save.getAttribute("aria-describedby")).toBeNull();
+});
+
 test("labels each workflow in the list with every configured trigger", async () => {
   mount(<Workflows />, {
     listWorkflows: () => ({

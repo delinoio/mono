@@ -19,6 +19,7 @@
   "runtime": "実行環境",
   "organization": "組織",
   "profile": "Linux ランナープロファイル",
+  "profileRequired": "保存するには、Linux ランナープロファイルを選択してください。",
   "vendor": "エージェント",
   "profileHint": "エージェントを使うには、SandCrew でプロファイルを有効にしてください。TypeScript にはサンドボックス内の SJE が必要です。",
   "triggers": "トリガー",

@@ -19,6 +19,7 @@
   "runtime": "Environnement d’exécution",
   "organization": "Organisation",
   "profile": "Profil d’exécuteur Linux",
+  "profileRequired": "Sélectionnez un profil d’exécuteur Linux pour enregistrer.",
   "vendor": "Agent",
   "profileHint": "Activez le profil dans SandCrew pour utiliser des agents. TypeScript nécessite SJE dans le bac à sable.",
   "triggers": "Déclencheurs",

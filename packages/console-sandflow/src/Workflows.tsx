@@ -295,6 +295,9 @@ function Editor({
       ? t("nameRequired")
       : undefined;
   const nameErrorId = useId();
+  const profileRequiredId = useId();
+  // Save stays disabled without a profile, so the form says why.
+  const profileMissing = !draft.runnerProfileId;
   const nameField = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const saveError = useRef<HTMLDivElement>(null);
@@ -518,13 +521,19 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
           {uncertain && <p role="alert">{t("saveUncertain")}</p>}
         </div>
       )}
-      <div>
-        <Button
-          type="submit"
-          disabled={save.isPending || !draft.runnerProfileId}
-        >
-          {t("save")}
-        </Button>
+      <div className="stack compact">
+        {profileMissing && (
+          <small id={profileRequiredId}>{t("profileRequired")}</small>
+        )}
+        <div>
+          <Button
+            type="submit"
+            disabled={save.isPending || profileMissing}
+            aria-describedby={profileMissing ? profileRequiredId : undefined}
+          >
+            {t("save")}
+          </Button>
+        </div>
       </div>
       <AlertDialog
         open={confirmCopy}
