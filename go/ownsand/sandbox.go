@@ -466,10 +466,18 @@ func (s *Sandbox) waitFor(ctx context.Context, handleDone <-chan struct{}, cond 
 }
 
 // waitForResume waits until the sandbox is RUNNING. It returns
-// ErrSandboxEnded when the sandbox ends first.
-func (s *Sandbox) waitForResume(ctx context.Context, handleDone <-chan struct{}) error {
+// ErrSandboxEnded when the sandbox ends first. It calls onPaused, when set,
+// once at the first poll that observes the sandbox PAUSED. The control plane
+// can still report RUNNING for a moment after the agent reported the pause;
+// such a poll ends the wait at once and must not report a pause, because the
+// exec then waits again for the same pause.
+func (s *Sandbox) waitForResume(ctx context.Context, handleDone <-chan struct{}, onPaused func()) error {
 	s.c.logger.DebugContext(ctx, "ownsand waiting for sandbox resume", "sandbox_id", s.id)
 	sb, err := s.waitFor(ctx, handleDone, func(st ownsandv1.SandboxState) bool {
+		if st == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && onPaused != nil {
+			onPaused()
+			onPaused = nil
+		}
 		return st == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING || IsTerminal(st)
 	})
 	if err != nil {
