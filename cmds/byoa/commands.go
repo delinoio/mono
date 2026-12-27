@@ -187,6 +187,8 @@ func (a *app) serve(ctx context.Context, arguments []string) error {
 	set.Var(&allowed, "allow-dir", "permit runs in this `directory` and its subdirectories; can be repeated")
 	autoApprove := set.Bool("allow-auto-approve", false, "permit runs that act without asking")
 	a.logLevel = slog.LevelInfo
+	// The help shows the default of this command, not the one of the others.
+	set.Lookup("log-level").DefValue = a.logLevel.String()
 	positional, err := a.parse(set, arguments)
 	if err != nil {
 		return err

@@ -116,7 +116,7 @@ func (a *app) flags(name, arguments string) *flag.FlagSet {
 		set.PrintDefaults()
 	}
 	a.agentPaths = agentPaths{}
-	set.Var(a.agentPaths, "agent-path", "use this executable, as `agent=path`; can be repeated")
+	set.Var(a.agentPaths, "agent-path", "select the executable of an agent, as `agent=path`; can be repeated")
 	a.logLevel = slog.LevelWarn
 	set.TextVar(&a.logLevel, "log-level", a.logLevel, "log `level` on stderr: debug, info, warn or error")
 	return set
