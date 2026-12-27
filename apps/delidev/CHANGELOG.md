@@ -1,5 +1,11 @@
 # @apps/delidev
 
+## 0.3.7
+
+### Patch Changes
+
+- 024eb56: Redesign the DeliDev shell with a global Accounts organization switcher, command palette, theme switcher, 3-pane Cloud and local BYOA Sessions cockpit, and unified Action Center Inbox.
+
 ## 0.3.6
 
 ### Patch Changes

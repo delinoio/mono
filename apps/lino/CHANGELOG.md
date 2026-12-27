@@ -1,5 +1,11 @@
 # @apps/lino
 
+## 0.1.9
+
+### Patch Changes
+
+- 86c42c6: Fix TestFlight uploads and macOS release preparation when the deployment record wraps the Lino tag in backticks.
+
 ## 0.1.8
 
 ### Patch Changes

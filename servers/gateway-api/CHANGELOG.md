@@ -1,5 +1,11 @@
 # @servers/gateway-api
 
+## 0.7.6
+
+### Patch Changes
+
+- c00438c: Build managed video links from a configured public origin. Set `PUBLIC_ORIGIN` so that `polling_url`, `urls` and `unsigned_urls` are absolute links. The hosted API defaults to `https://gateway.api.delino.io`.
+
 ## 0.7.5
 
 ### Patch Changes

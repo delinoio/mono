@@ -1,5 +1,12 @@
 # delino-gateway
 
+## 0.7.3
+
+### Patch Changes
+
+- c00438c: Build managed video links from a configured public origin. Set `PUBLIC_ORIGIN` so that `polling_url`, `urls` and `unsigned_urls` are absolute links. The hosted API defaults to `https://gateway.api.delino.io`.
+- 32b9a8a: Hide the workspace policy on Policies while the policy of a selected virtual key loads or fails to load.
+
 ## 0.7.2
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @apps/gateway-cloud
 
+## 0.3.7
+
+### Patch Changes
+
+- Updated dependencies [32b9a8a]
+  - @apps/gateway@0.4.6
+
 ## 0.3.6
 
 ### Patch Changes
