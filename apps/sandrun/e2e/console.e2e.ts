@@ -2147,7 +2147,7 @@ describe("overview", () => {
     await app.open(`/orgs/${NORTHWIND}/requests`);
 
     await expect(screen.getByRole("alert", "OwnSand link")).toContainText(
-      "Dispatch has stopped",
+      "Runners are not starting",
     );
     await expect(
       screen.getByRole("link", "Go to integrations"),
@@ -4617,7 +4617,7 @@ describe("integrations", () => {
       "Removing the link ends every queued, starting and running request of this organization, including requests without a runner.",
     );
     await expect(dialog).toContainText(
-      "SandRun also stops dispatch, deletes every runner of this organization and deletes the stored API key.",
+      "SandRun also stops starting runners, deletes every runner of this organization and deletes the stored API key.",
     );
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();

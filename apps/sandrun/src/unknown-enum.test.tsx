@@ -71,7 +71,7 @@ import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
 const NEWER = 99;
 
 const LANGUAGES = [
-  ["en", "Unknown", "Ended", "Completed", "priority unknown"],
+  ["en", "Unknown", "Ended", "Completed", "unknown priority"],
   ["ko", "알 수 없음", "종료됨", "완료", "우선순위: 알 수 없음"],
 ] as const;
 

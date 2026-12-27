@@ -37,7 +37,7 @@ Une tâche ne s’exécute dans SandRun que si les deux conditions suivantes son
 - L’application GitHub est installée sur le dépôt. Sinon, SandRun ne voit pas la tâche. Vous pouvez modifier la sélection des dépôts dans les paramètres de l’application dans GitHub.
 - Le groupe d’exécuteurs autorise le dépôt. SandRun enregistre ses exécuteurs dans le groupe **Default**, sauf si vous en sélectionnez un autre.
 
-Pour utiliser un autre groupe d’exécuteurs, créez-le d’abord dans GitHub. GitHub n’autorise les groupes supplémentaires qu’avec les offres Team et Enterprise. Ouvrez ensuite **Intégrations**, sélectionnez **Changer le groupe de runners**, puis sélectionnez le groupe. Les exécuteurs qui démarrent après la modification utilisent le nouveau groupe.
+Pour utiliser un autre groupe d’exécuteurs, créez-le d’abord dans GitHub. GitHub n’autorise les groupes supplémentaires qu’avec les offres Team et Enterprise. Ouvrez ensuite **Intégrations**, sélectionnez **Changer le groupe d’exécuteurs**, puis sélectionnez le groupe. Les exécuteurs qui démarrent après la modification utilisent le nouveau groupe.
 
 ## Créer un profil d’exécuteur
 
