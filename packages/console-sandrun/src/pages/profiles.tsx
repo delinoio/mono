@@ -467,6 +467,10 @@ function ProfileDialog({
     set("workloadKind", workloadKind);
     setErrors((e) => recheckedTtlErrors(e, { ...values, workloadKind }));
   };
+  const submittedValues = (): ProfileFormValues =>
+    warmCountDraft.current?.isInvalid()
+      ? { ...values, warmCount: null }
+      : values;
   const creating = profile === undefined;
   // Translate at render so the errors follow the selected language.
   const errorText = localizeProfileErrors(errors, i18n);
@@ -489,17 +493,16 @@ function ProfileDialog({
       submitLabel={
         creating ? t("profiles.dialog.createSubmit") : t("common.saveChanges")
       }
+      validate={() => {
+        const found = profileErrors(submittedValues());
+        if (Object.keys(found).length === 0) return true;
+        setErrors(found);
+        return false;
+      }}
       onSubmit={async (opening) => {
         if (!can(role, Permission.ManageRunnerProfiles)) return;
         if (profile !== undefined && !canSubmitProfile(profile)) return;
-        const submitted = warmCountDraft.current?.isInvalid()
-          ? { ...values, warmCount: null }
-          : values;
-        const found = profileErrors(submitted);
-        if (Object.keys(found).length > 0) {
-          setErrors(found);
-          return;
-        }
+        const submitted = submittedValues();
         if (creating) {
           await createProfile.mutateAsync({
             organizationId,

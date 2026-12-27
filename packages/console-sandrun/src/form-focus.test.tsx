@@ -188,6 +188,25 @@ describe.each(PAGES)("$page form focus", (form) => {
     expect(document.activeElement).toBe(opener);
   });
 
+  test("moves focus to the first invalid field on each failed submit", async () => {
+    renderPage(form.page);
+    await press(await screen.findByRole("button", { name: form.createButton }));
+    const dialog = screen.getByRole("dialog", { name: form.createTitle });
+    const name = within(dialog).getByRole("textbox", { name: form.nameLabel });
+    const submit = within(dialog).getByRole("button", {
+      name: form.createSubmit,
+    });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await press(submit);
+      expect(name.getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(name);
+    }
+    await act(async () => {
+      fireEvent.input(name, { target: { value: "corrected" } });
+    });
+    expect(name.getAttribute("aria-invalid")).toBeNull();
+  });
+
   test("focuses the page heading when a refresh removes the edited record", async () => {
     const { client, transport } = renderPage(form.page);
     const opener = await firstEditButton(form.list);
