@@ -50,7 +50,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -291,7 +291,9 @@ function writeFileWithoutFollowing(path, content) {
     (fsConstants.O_NOFOLLOW ?? 0);
   const descriptor = openSync(path, flags, 0o666);
   try {
-    writeSync(descriptor, content);
+    // `writeSync` may write fewer bytes than it was given without an error, so
+    // `writeFileSync` repeats the write until all of the UTF-8 bytes are out.
+    writeFileSync(descriptor, content);
   } finally {
     closeSync(descriptor);
   }
