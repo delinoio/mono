@@ -1,0 +1,561 @@
+[
+  {
+    "id": "sandbox",
+    "en": "sandbox",
+    "match": "\\bsandbox",
+    "terms": {
+      "ko": "샌드박스",
+      "ja": "サンドボックス",
+      "zh-Hans": "沙箱",
+      "es": "sandbox",
+      "fr": "bac à sable",
+      "de": "Sandbox",
+      "pt-BR": "sandbox"
+    },
+    "avoid": {
+      "zh-Hans": ["沙盒"],
+      "es": ["entorno aislado", "entornos aislados"],
+      "fr": ["sandbox"]
+    }
+  },
+  {
+    "id": "snapshot",
+    "en": "snapshot",
+    "match": "\\bsnapshot",
+    "terms": {
+      "ko": "스냅샷",
+      "ja": "スナップショット",
+      "zh-Hans": "快照",
+      "es": "instantánea",
+      "fr": "instantané",
+      "de": "Snapshot",
+      "pt-BR": "snapshot"
+    },
+    "avoid": {
+      "es": ["snapshot"],
+      "fr": ["snapshot"]
+    }
+  },
+  {
+    "id": "template",
+    "en": "template",
+    "match": "\\btemplate",
+    "terms": {
+      "ko": "템플릿",
+      "ja": "テンプレート",
+      "zh-Hans": "模板",
+      "es": "plantilla",
+      "fr": "modèle",
+      "de": "Vorlage",
+      "pt-BR": "modelo"
+    }
+  },
+  {
+    "id": "runner",
+    "en": "runner",
+    "match": "\\brunner",
+    "terms": {
+      "ko": "러너",
+      "ja": "ランナー",
+      "zh-Hans": "运行器",
+      "es": "ejecutor",
+      "fr": "exécuteur",
+      "de": "Runner",
+      "pt-BR": "executor"
+    }
+  },
+  {
+    "id": "device",
+    "en": "device",
+    "match": "\\bdevice",
+    "terms": {
+      "ko": "기기",
+      "ja": "デバイス",
+      "zh-Hans": "设备",
+      "es": "dispositivo",
+      "fr": "appareil",
+      "de": "Gerät",
+      "pt-BR": "dispositivo"
+    }
+  },
+  {
+    "id": "device-pool",
+    "en": "device pool",
+    "match": "\\bdevice pool",
+    "terms": {
+      "ko": "기기 풀",
+      "ja": "デバイスプール",
+      "zh-Hans": "设备池",
+      "es": "grupo de dispositivos",
+      "fr": "parc d’appareils",
+      "de": "Gerätepool",
+      "pt-BR": "pool de dispositivos"
+    }
+  },
+  {
+    "id": "coding-agent",
+    "en": "agent",
+    "note": "An AI or coding agent.",
+    "match": "\\bagents?\\b",
+    "terms": {
+      "ko": "에이전트",
+      "ja": "エージェント",
+      "zh-Hans": "智能体",
+      "es": "agente",
+      "fr": "agent",
+      "de": "Agent",
+      "pt-BR": "agente"
+    }
+  },
+  {
+    "id": "device-agent",
+    "en": "agent",
+    "note": "The OwnSand software that runs on a device, not an AI agent.",
+    "match": "\\bagents?\\b",
+    "terms": {
+      "ko": "에이전트",
+      "ja": "エージェント",
+      "zh-Hans": "代理程序",
+      "es": "agente",
+      "fr": "agent",
+      "de": "Agent",
+      "pt-BR": "agente"
+    }
+  },
+  {
+    "id": "workspace",
+    "en": "workspace",
+    "match": "\\bworkspace",
+    "terms": {
+      "ko": "워크스페이스",
+      "ja": "ワークスペース",
+      "zh-Hans": "工作区",
+      "es": "espacio de trabajo",
+      "fr": "espace de travail",
+      "de": "Arbeitsbereich",
+      "pt-BR": "espaço de trabalho"
+    },
+    "avoid": {
+      "ko": ["작업 공간", "작업공간"]
+    }
+  },
+  {
+    "id": "organization",
+    "en": "organization",
+    "match": "\\borganization",
+    "terms": {
+      "ko": "조직",
+      "ja": "組織",
+      "zh-Hans": "组织",
+      "es": "organización",
+      "fr": "organisation",
+      "de": "Organisation",
+      "pt-BR": "organização"
+    }
+  },
+  {
+    "id": "billing-account",
+    "en": "billing account",
+    "match": "\\bbilling accounts?\\b",
+    "terms": {
+      "ko": "결제 계정",
+      "ja": "請求先アカウント",
+      "zh-Hans": "结算账户",
+      "es": "cuenta de facturación",
+      "fr": "compte de facturation",
+      "de": "Abrechnungskonto",
+      "pt-BR": "conta de faturamento"
+    },
+    "avoid": {
+      "zh-Hans": ["计费账户", "计费账号", "账单账户", "账单账号", "结算账号"]
+    }
+  },
+  {
+    "id": "subscription",
+    "en": "subscription",
+    "match": "\\bsubscription",
+    "terms": {
+      "ko": "구독",
+      "ja": "サブスクリプション",
+      "zh-Hans": "订阅",
+      "es": "suscripción",
+      "fr": "abonnement",
+      "de": "Abonnement",
+      "pt-BR": "assinatura"
+    }
+  },
+  {
+    "id": "top-up",
+    "en": "top-up",
+    "match": "\\btop[- ]?ups?\\b",
+    "terms": {
+      "ko": "충전",
+      "ja": "チャージ",
+      "zh-Hans": "充值",
+      "es": "recarga",
+      "fr": "recharge",
+      "de": "Aufladung",
+      "pt-BR": "recarga"
+    }
+  },
+  {
+    "id": "invoice",
+    "en": "invoice",
+    "match": "\\binvoice",
+    "terms": {
+      "ko": "청구서",
+      "ja": "請求書",
+      "zh-Hans": "发票",
+      "es": "factura",
+      "fr": "facture",
+      "de": "Rechnung",
+      "pt-BR": "fatura"
+    }
+  },
+  {
+    "id": "enrollment-token",
+    "en": "enrollment token",
+    "match": "\\benrollment tokens?\\b",
+    "terms": {
+      "ko": "등록 토큰",
+      "ja": "登録トークン",
+      "zh-Hans": "注册令牌",
+      "es": "token de registro",
+      "fr": "jeton d’inscription",
+      "de": "Registrierungstoken",
+      "pt-BR": "token de registro"
+    }
+  },
+  {
+    "id": "access-token",
+    "en": "token",
+    "note": "A credential that signs in a user, device or client.",
+    "match": "\\btokens?\\b",
+    "terms": {
+      "ko": "토큰",
+      "ja": "トークン",
+      "zh-Hans": "令牌",
+      "es": "token",
+      "fr": "jeton",
+      "de": "Token",
+      "pt-BR": "token"
+    }
+  },
+  {
+    "id": "model-token",
+    "en": "token",
+    "note": "A unit of model input or output that is counted and billed.",
+    "match": "\\btokens?\\b",
+    "terms": {
+      "ko": "토큰",
+      "ja": "トークン",
+      "zh-Hans": "Token",
+      "es": "token",
+      "fr": "jeton",
+      "de": "Token",
+      "pt-BR": "token"
+    }
+  },
+  {
+    "id": "api-key",
+    "en": "API key",
+    "match": "\\bAPI keys?\\b",
+    "terms": {
+      "ko": "API 키",
+      "ja": "API キー",
+      "zh-Hans": "API 密钥",
+      "es": "clave de API",
+      "fr": "clé API",
+      "de": "API-Schlüssel",
+      "pt-BR": "chave de API"
+    },
+    "avoid": {
+      "ja": ["APIキー"]
+    }
+  },
+  {
+    "id": "virtual-key",
+    "en": "virtual key",
+    "match": "\\bvirtual keys?\\b",
+    "terms": {
+      "ko": "가상 키",
+      "ja": "仮想キー",
+      "zh-Hans": "虚拟密钥",
+      "es": "clave virtual",
+      "fr": "clé virtuelle",
+      "de": "virtueller Schlüssel",
+      "pt-BR": "chave virtual"
+    }
+  },
+  {
+    "id": "provider",
+    "en": "provider",
+    "note": "A service that serves models.",
+    "match": "\\bproviders?\\b",
+    "terms": {
+      "ko": "제공업체",
+      "ja": "プロバイダー",
+      "zh-Hans": "提供商",
+      "es": "proveedor",
+      "fr": "fournisseur",
+      "de": "Anbieter",
+      "pt-BR": "provedor"
+    },
+    "avoid": {
+      "ko": ["공급자", "제공자"]
+    }
+  },
+  {
+    "id": "vendor",
+    "en": "vendor",
+    "note": "The company that makes a coding agent or another product.",
+    "match": "\\bvendors?\\b",
+    "terms": {
+      "ko": "공급업체",
+      "ja": "ベンダー",
+      "zh-Hans": "供应商",
+      "es": "proveedor",
+      "fr": "fournisseur",
+      "de": "Anbieter",
+      "pt-BR": "fornecedor"
+    }
+  },
+  {
+    "id": "gateway",
+    "en": "gateway",
+    "note": "The common noun. The product names Delino Gateway and Gateway Cloud stay unchanged.",
+    "match": "\\bgateway",
+    "terms": {
+      "ko": "게이트웨이",
+      "ja": "ゲートウェイ",
+      "zh-Hans": "网关",
+      "es": "puerta de enlace",
+      "fr": "passerelle",
+      "de": "Gateway",
+      "pt-BR": "gateway"
+    },
+    "avoid": {
+      "es": ["gateway"],
+      "fr": ["gateway"]
+    }
+  },
+  {
+    "id": "installation",
+    "en": "installation",
+    "note": "One running self-hosted Gateway. The act of installing and a GitHub App installation use ordinary words.",
+    "match": "\\binstallations?\\b",
+    "terms": {
+      "ko": "설치 환경",
+      "ja": "インストール環境",
+      "zh-Hans": "安装实例",
+      "es": "instalación",
+      "fr": "installation",
+      "de": "Installation",
+      "pt-BR": "instalação"
+    }
+  },
+  {
+    "id": "endpoint",
+    "en": "endpoint",
+    "match": "\\bendpoint",
+    "terms": {
+      "ko": "엔드포인트",
+      "ja": "エンドポイント",
+      "zh-Hans": "端点",
+      "es": "endpoint",
+      "fr": "point de terminaison",
+      "de": "Endpunkt",
+      "pt-BR": "endpoint"
+    }
+  },
+  {
+    "id": "session",
+    "en": "session",
+    "match": "\\bsessions?\\b",
+    "terms": {
+      "ko": "세션",
+      "ja": "セッション",
+      "zh-Hans": "会话",
+      "es": "sesión",
+      "fr": "session",
+      "de": "Sitzung",
+      "pt-BR": "sessão"
+    }
+  },
+  {
+    "id": "member",
+    "en": "member",
+    "match": "\\bmembers?\\b",
+    "terms": {
+      "ko": "멤버",
+      "ja": "メンバー",
+      "zh-Hans": "成员",
+      "es": "miembro",
+      "fr": "membre",
+      "de": "Mitglied",
+      "pt-BR": "membro"
+    },
+    "avoid": {
+      "ko": ["구성원"]
+    }
+  },
+  {
+    "id": "owner",
+    "en": "owner",
+    "match": "\\bowners?\\b",
+    "terms": {
+      "ko": "소유자",
+      "ja": "オーナー",
+      "zh-Hans": "所有者",
+      "es": "propietario",
+      "fr": "propriétaire",
+      "de": "Inhaber",
+      "pt-BR": "proprietário"
+    },
+    "avoid": {
+      "de": ["Eigentümer"]
+    }
+  },
+  {
+    "id": "admin",
+    "en": "admin",
+    "match": "\\badmins?\\b|\\badministrators?\\b",
+    "terms": {
+      "ko": "관리자",
+      "ja": "管理者",
+      "zh-Hans": "管理员",
+      "es": "administrador",
+      "fr": "administrateur",
+      "de": "Administrator",
+      "pt-BR": "administrador"
+    }
+  },
+  {
+    "id": "invitation",
+    "en": "invitation",
+    "match": "\\binvitation",
+    "terms": {
+      "ko": "초대",
+      "ja": "招待",
+      "zh-Hans": "邀请",
+      "es": "invitación",
+      "fr": "invitation",
+      "de": "Einladung",
+      "pt-BR": "convite"
+    }
+  },
+  {
+    "id": "secret",
+    "en": "secret",
+    "note": "A stored confidential value. A signing secret and a secret manager can use the standard compound of the language.",
+    "match": "\\bsecrets?\\b",
+    "terms": {
+      "ko": "시크릿",
+      "ja": "シークレット",
+      "zh-Hans": "机密",
+      "es": "secreto",
+      "fr": "secret",
+      "de": "Secret",
+      "pt-BR": "segredo"
+    },
+    "avoid": {
+      "de": ["Geheimnis"]
+    }
+  },
+  {
+    "id": "credential",
+    "en": "credential",
+    "match": "\\bcredential",
+    "terms": {
+      "ko": "자격 증명",
+      "ja": "認証情報",
+      "zh-Hans": "凭据",
+      "es": "credencial",
+      "fr": "identifiant",
+      "de": "Zugangsdaten",
+      "pt-BR": "credencial"
+    },
+    "avoid": {
+      "ko": ["인증 정보"],
+      "de": ["Anmeldedaten", "Anmeldeinformationen"]
+    }
+  },
+  {
+    "id": "sign-in",
+    "en": "sign in",
+    "note": "The noun in Brazilian Portuguese is login.",
+    "match": "\\bsign(?:s|ed|ing)?[- ]in\\b|\\blog[- ]?in\\b",
+    "terms": {
+      "ko": "로그인",
+      "ja": "ログイン",
+      "zh-Hans": "登录",
+      "es": "iniciar sesión",
+      "fr": "se connecter",
+      "de": "anmelden",
+      "pt-BR": "entrar"
+    },
+    "avoid": {
+      "ja": ["サインイン"]
+    }
+  },
+  {
+    "id": "queue",
+    "en": "queue",
+    "match": "\\bqueue",
+    "terms": {
+      "ko": "대기열",
+      "ja": "キュー",
+      "zh-Hans": "队列",
+      "es": "cola",
+      "fr": "file d’attente",
+      "de": "Warteschlange",
+      "pt-BR": "fila"
+    }
+  },
+  {
+    "id": "budget",
+    "en": "budget",
+    "match": "\\bbudgets?\\b",
+    "terms": {
+      "ko": "예산",
+      "ja": "予算",
+      "zh-Hans": "预算",
+      "es": "presupuesto",
+      "fr": "budget",
+      "de": "Budget",
+      "pt-BR": "orçamento"
+    }
+  },
+  {
+    "id": "console",
+    "en": "console",
+    "match": "\\bconsole\\b",
+    "terms": {
+      "ko": "콘솔",
+      "ja": "コンソール",
+      "zh-Hans": "控制台",
+      "es": "consola",
+      "fr": "console",
+      "de": "Konsole",
+      "pt-BR": "console"
+    }
+  },
+  {
+    "id": "computer",
+    "en": "computer",
+    "match": "\\bcomputers?\\b",
+    "terms": {
+      "ko": "컴퓨터",
+      "ja": "コンピューター",
+      "zh-Hans": "计算机",
+      "es": "equipo",
+      "fr": "ordinateur",
+      "de": "Computer",
+      "pt-BR": "computador"
+    },
+    "avoid": {
+      "zh-Hans": ["电脑"],
+      "es": ["ordenador", "computadora"]
+    }
+  }
+]
