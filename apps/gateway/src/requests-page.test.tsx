@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, test, rs } from "@rstest/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { Console } from "./console";
 import { rememberSession, type Values } from "./operations";
 
@@ -64,4 +70,61 @@ test("a failed shadow comparison removes the earlier report", async () => {
   submit();
   await screen.findByRole("alert");
   expect(screen.queryByText(/"Requests": 41/)).toBeNull();
+});
+
+function tab(name: string) {
+  return screen.getByRole("tab", { name });
+}
+
+function press(key: string) {
+  fireEvent.keyDown(document.activeElement!, { key });
+}
+
+function tabStops() {
+  return screen
+    .getAllByRole("tab")
+    .filter((item) => item.tabIndex === 0)
+    .map((item) => item.textContent);
+}
+
+test("arrow, Home and End keys move focus between tabs without selecting", async () => {
+  openRequests("#!/requests");
+  await screen.findByRole("tab", { name: "Request log", selected: true });
+  expect(tabStops()).toEqual(["Request log"]);
+
+  act(() => tab("Request log").focus());
+  press("ArrowRight");
+  expect(document.activeElement).toBe(tab("Playground"));
+  expect(tabStops()).toEqual(["Playground"]);
+  press("End");
+  expect(document.activeElement).toBe(tab("Shadow comparison"));
+  press("ArrowRight");
+  expect(document.activeElement).toBe(tab("Request log"));
+  press("ArrowLeft");
+  expect(document.activeElement).toBe(tab("Shadow comparison"));
+  press("Home");
+  expect(document.activeElement).toBe(tab("Request log"));
+  press("End");
+  expect(tab("Request log").getAttribute("aria-selected")).toBe("true");
+  expect(location.hash).toBe("#!/requests");
+
+  // Leaving the list returns the tab stop to the selected tab.
+  act(() => screen.getByRole("tabpanel").focus());
+  expect(tabStops()).toEqual(["Request log"]);
+});
+
+test("every tab controls the panel that shows the selected tab", async () => {
+  openRequests("#!/requests");
+  await screen.findByRole("tab", { name: "Request log", selected: true });
+  const panel = screen.getByRole("tabpanel", { name: "Request log" });
+  for (const item of screen.getAllByRole("tab")) {
+    expect(item.getAttribute("aria-controls")).toBe(panel.id);
+  }
+
+  fireEvent.click(tab("Shadow comparison"));
+  expect(screen.getByRole("tabpanel", { name: "Shadow comparison" })).toBe(
+    panel,
+  );
+  expect(tabStops()).toEqual(["Shadow comparison"]);
+  expect(panel.textContent).toContain("Compare shadow traffic");
 });

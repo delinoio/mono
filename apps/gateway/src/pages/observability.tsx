@@ -359,164 +359,262 @@ export function UsagePage({
         active={tab}
         onChange={setTab}
         tabs={tabs}
-      />
-
-      {tab !== "billing" && (
-        <article className="filter-bar">
-          <label className="compact-field">
-            <span>{t("usage.from")}</span>
-            <input
-              type="datetime-local"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-            />
-          </label>
-          <label className="compact-field">
-            <span>{t("usage.until")}</span>
-            <input
-              type="datetime-local"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-            />
-          </label>
-          <label className="compact-field">
-            <span>{t("common.provider")}</span>
-            <input
-              placeholder={t("common.allProviders")}
-              spellCheck={false}
-              value={provider}
-              onChange={(e) => setProvider(e.target.value)}
-            />
-          </label>
-          {tab === "breakdown" && (
+      >
+        {tab !== "billing" && (
+          <article className="filter-bar">
             <label className="compact-field">
-              <span>{t("usage.groupBy")}</span>
-              <select
-                value={groupBy}
-                onChange={(e) => setGroupBy(e.target.value as UsageDimension)}
-              >
-                {Object.entries(dimensionLabels).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {t(label)}
-                  </option>
-                ))}
-              </select>
+              <span>{t("usage.from")}</span>
+              <input
+                type="datetime-local"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+              />
             </label>
-          )}
-          <div className="filter-bar-actions">
-            <button
-              type="button"
-              className="small"
-              disabled={busy}
-              onClick={() => void applyFilters()}
-            >
-              {busy ? t("usage.loading") : t("usage.apply")}
-            </button>
-            <button
-              type="button"
-              className="ghost small"
-              onClick={() => open({ action: "usage.get" })}
-            >
-              {t("usage.advanced")}
-            </button>
-          </div>
-        </article>
-      )}
+            <label className="compact-field">
+              <span>{t("usage.until")}</span>
+              <input
+                type="datetime-local"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+              />
+            </label>
+            <label className="compact-field">
+              <span>{t("common.provider")}</span>
+              <input
+                placeholder={t("common.allProviders")}
+                spellCheck={false}
+                value={provider}
+                onChange={(e) => setProvider(e.target.value)}
+              />
+            </label>
+            {tab === "breakdown" && (
+              <label className="compact-field">
+                <span>{t("usage.groupBy")}</span>
+                <select
+                  value={groupBy}
+                  onChange={(e) => setGroupBy(e.target.value as UsageDimension)}
+                >
+                  {Object.entries(dimensionLabels).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {t(label)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="filter-bar-actions">
+              <button
+                type="button"
+                className="small"
+                disabled={busy}
+                onClick={() => void applyFilters()}
+              >
+                {busy ? t("usage.loading") : t("usage.apply")}
+              </button>
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => open({ action: "usage.get" })}
+              >
+                {t("usage.advanced")}
+              </button>
+            </div>
+          </article>
+        )}
 
-      {error && (
-        <p className="notice" role="alert">
-          {error}
-        </p>
-      )}
+        {error && (
+          <p className="notice" role="alert">
+            {error}
+          </p>
+        )}
 
-      {tab === "breakdown" && (
-        <>
-          <div className="kpi-grid">
-            <KpiCard
-              label={t("usage.totalSpend")}
-              value={formatMicroUSD(summarySpend)}
-              caption={t("usage.usdSettledAndEstimated")}
-              icon="M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 3 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"
-            />
-            <KpiCard
-              label={t("usage.totalTokens")}
-              value={formatNumber(summaryTokens)}
-              caption={plural(dimensionCounts[groupBy], breakdownRows.length)}
-              icon="M12 3 3 7.5 12 12l9-4.5zM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5"
-            />
-            <KpiCard
-              label={t("common.requests")}
-              value={formatNumber(summaryRequests)}
-              caption={
-                unsettledCount > 0
-                  ? t("usage.estimatedUnsettled", { unsettledCount })
-                  : t("usage.allSettled")
-              }
-              icon="M2 12h4l3-7 4 14 3-7h6"
-            />
-          </div>
+        {tab === "breakdown" && (
+          <>
+            <div className="kpi-grid">
+              <KpiCard
+                label={t("usage.totalSpend")}
+                value={formatMicroUSD(summarySpend)}
+                caption={t("usage.usdSettledAndEstimated")}
+                icon="M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 3 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"
+              />
+              <KpiCard
+                label={t("usage.totalTokens")}
+                value={formatNumber(summaryTokens)}
+                caption={plural(dimensionCounts[groupBy], breakdownRows.length)}
+                icon="M12 3 3 7.5 12 12l9-4.5zM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5"
+              />
+              <KpiCard
+                label={t("common.requests")}
+                value={formatNumber(summaryRequests)}
+                caption={
+                  unsettledCount > 0
+                    ? t("usage.estimatedUnsettled", { unsettledCount })
+                    : t("usage.allSettled")
+                }
+                icon="M2 12h4l3-7 4 14 3-7h6"
+              />
+            </div>
 
-          {breakdownRows.length === 0 ? (
+            {breakdownRows.length === 0 ? (
+              <EmptyState
+                title={t("usage.noUsageRecordedYet")}
+                description={t("usage.usageBreakdownsAppearHereOnce")}
+              />
+            ) : (
+              <article className="table-card">
+                <div className="table-toolbar">
+                  <h2>{t(dimensionTitles[groupBy])}</h2>
+                  <Badge>{plural("usage.groups", breakdownRows.length)}</Badge>
+                </div>
+                <div
+                  className="scroll"
+                  tabIndex={0}
+                  role="region"
+                  aria-label={t("usage.usageBreakdownTable")}
+                >
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t(dimensionLabels[groupBy])}</th>
+                        <th className="cell-numeric">{t("common.requests")}</th>
+                        <th className="cell-numeric">{t("common.tokens")}</th>
+                        <th>{t("usage.share")}</th>
+                        <th className="cell-numeric">{t("usage.cost")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {breakdownRows.map((row) => {
+                        const pct =
+                          summarySpend > 0
+                            ? Math.min(100, (row.microUsd / summarySpend) * 100)
+                            : 0;
+                        return (
+                          <tr key={row.key}>
+                            <td className="cell-mono cell-strong">{row.key}</td>
+                            <td className="cell-numeric">
+                              {formatNumber(row.requests)}
+                            </td>
+                            <td className="cell-numeric">
+                              {formatNumber(row.tokens)}
+                            </td>
+                            <td>
+                              <div className="share-cell">
+                                <meter
+                                  className="share-meter"
+                                  min={0}
+                                  max={100}
+                                  value={pct}
+                                  aria-label={t("usage.shareValue", {
+                                    key: row.key,
+                                    value: formatDecimal(pct, 1),
+                                  })}
+                                />
+                                <span className="caption tabular">
+                                  {formatDecimal(pct, 1)}%
+                                </span>
+                              </div>
+                            </td>
+                            <td className="cell-numeric cell-strong">
+                              {formatMicroUSD(row.microUsd)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </article>
+            )}
+          </>
+        )}
+
+        {tab === "records" &&
+          (records.length === 0 ? (
             <EmptyState
-              title={t("usage.noUsageRecordedYet")}
-              description={t("usage.usageBreakdownsAppearHereOnce")}
+              title={t("usage.noUsageRecords")}
+              description={t("usage.adjustYourFiltersOrRefresh")}
             />
           ) : (
             <article className="table-card">
               <div className="table-toolbar">
-                <h2>{t(dimensionTitles[groupBy])}</h2>
-                <Badge>{plural("usage.groups", breakdownRows.length)}</Badge>
+                <h2>{t("usage.usageLedger")}</h2>
+                <div className="row">
+                  <Badge>
+                    {plural("usage.matchingRecords", records.length)}
+                  </Badge>
+                  <button
+                    type="button"
+                    className="ghost small"
+                    onClick={() => open({ action: "usage.list" })}
+                  >
+                    {t("usage.filterDialog")}
+                  </button>
+                </div>
               </div>
               <div
                 className="scroll"
                 tabIndex={0}
                 role="region"
-                aria-label={t("usage.usageBreakdownTable")}
+                aria-label={t("usage.usageRecordsTable")}
               >
                 <table>
                   <thead>
                     <tr>
-                      <th>{t(dimensionLabels[groupBy])}</th>
-                      <th className="cell-numeric">{t("common.requests")}</th>
-                      <th className="cell-numeric">{t("common.tokens")}</th>
-                      <th>{t("usage.share")}</th>
+                      <th>{t("usage.time")}</th>
+                      <th>{t("common.provider")}</th>
+                      <th>{t("common.account")}</th>
+                      <th>{t("common.model")}</th>
+                      <th>{t("usage.basis")}</th>
                       <th className="cell-numeric">{t("usage.cost")}</th>
+                      <th className="cell-actions">{t("common.actions")}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {breakdownRows.map((row) => {
-                      const pct =
-                        summarySpend > 0
-                          ? Math.min(100, (row.microUsd / summarySpend) * 100)
-                          : 0;
+                    {records.map((row, index) => {
+                      const basis = String(row.Basis ?? "—");
+                      const reqId = String(row.ID ?? row.RequestID ?? "");
                       return (
-                        <tr key={row.key}>
-                          <td className="cell-mono cell-strong">{row.key}</td>
-                          <td className="cell-numeric">
-                            {formatNumber(row.requests)}
+                        <tr key={reqId || index}>
+                          <td className="tabular">{formatDateTime(row.At)}</td>
+                          <td className="cell-strong">
+                            {String(row.Provider ?? "—")}
                           </td>
-                          <td className="cell-numeric">
-                            {formatNumber(row.tokens)}
+                          <td className="cell-mono">
+                            {String(row.Account ?? "—")}
+                          </td>
+                          <td className="cell-mono">
+                            {String(row.Model ?? "—")}
                           </td>
                           <td>
-                            <div className="share-cell">
-                              <meter
-                                className="share-meter"
-                                min={0}
-                                max={100}
-                                value={pct}
-                                aria-label={t("usage.shareValue", {
-                                  key: row.key,
-                                  value: formatDecimal(pct, 1),
-                                })}
-                              />
-                              <span className="caption tabular">
-                                {formatDecimal(pct, 1)}%
-                              </span>
-                            </div>
+                            <Badge tone={statusTone(basis)}>{basis}</Badge>
                           </td>
                           <td className="cell-numeric cell-strong">
-                            {formatMicroUSD(row.microUsd)}
+                            {formatMicroUSD(row.MicroUSD)}
+                          </td>
+                          <td className="cell-actions">
+                            <div className="row row-end">
+                              {canReconcile && reqId && (
+                                <button
+                                  type="button"
+                                  className="link"
+                                  onClick={() =>
+                                    open({
+                                      action: "usage.reconcile",
+                                      initial: { ID: reqId },
+                                    })
+                                  }
+                                >
+                                  {t("usage.settle")}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="link"
+                                onClick={() => open({ row, page: "Usage" })}
+                              >
+                                {t("common.inspect")}
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -525,233 +623,139 @@ export function UsagePage({
                 </table>
               </div>
             </article>
-          )}
-        </>
-      )}
+          ))}
 
-      {tab === "records" &&
-        (records.length === 0 ? (
-          <EmptyState
-            title={t("usage.noUsageRecords")}
-            description={t("usage.adjustYourFiltersOrRefresh")}
-          />
-        ) : (
-          <article className="table-card">
-            <div className="table-toolbar">
-              <h2>{t("usage.usageLedger")}</h2>
-              <div className="row">
-                <Badge>{plural("usage.matchingRecords", records.length)}</Badge>
-                <button
-                  type="button"
-                  className="ghost small"
-                  onClick={() => open({ action: "usage.list" })}
-                >
-                  {t("usage.filterDialog")}
-                </button>
-              </div>
-            </div>
-            <div
-              className="scroll"
-              tabIndex={0}
-              role="region"
-              aria-label={t("usage.usageRecordsTable")}
-            >
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t("usage.time")}</th>
-                    <th>{t("common.provider")}</th>
-                    <th>{t("common.account")}</th>
-                    <th>{t("common.model")}</th>
-                    <th>{t("usage.basis")}</th>
-                    <th className="cell-numeric">{t("usage.cost")}</th>
-                    <th className="cell-actions">{t("common.actions")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {records.map((row, index) => {
-                    const basis = String(row.Basis ?? "—");
-                    const reqId = String(row.ID ?? row.RequestID ?? "");
-                    return (
-                      <tr key={reqId || index}>
-                        <td className="tabular">{formatDateTime(row.At)}</td>
-                        <td className="cell-strong">
-                          {String(row.Provider ?? "—")}
-                        </td>
-                        <td className="cell-mono">
-                          {String(row.Account ?? "—")}
-                        </td>
-                        <td className="cell-mono">
-                          {String(row.Model ?? "—")}
-                        </td>
-                        <td>
-                          <Badge tone={statusTone(basis)}>{basis}</Badge>
-                        </td>
-                        <td className="cell-numeric cell-strong">
-                          {formatMicroUSD(row.MicroUSD)}
-                        </td>
-                        <td className="cell-actions">
-                          <div className="row row-end">
-                            {canReconcile && reqId && (
-                              <button
-                                type="button"
-                                className="link"
-                                onClick={() =>
-                                  open({
-                                    action: "usage.reconcile",
-                                    initial: { ID: reqId },
-                                  })
-                                }
-                              >
-                                {t("usage.settle")}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="link"
-                              onClick={() => open({ row, page: "Usage" })}
-                            >
-                              {t("common.inspect")}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </article>
-        ))}
-
-      {tab === "billing" && (
-        <div className="split-2">
-          <article className="surface-card">
-            <div className="card-header">
-              <div>
-                <h2>{t("usage.compareProviderStatement")}</h2>
-                <p className="card-subtitle">
-                  {t("usage.reconcileGatewayRecordedTotalsAgainst")}
-                </p>
-              </div>
-              {canSetBilling && (
-                <button
-                  type="button"
-                  className="small"
-                  onClick={() => open({ action: "billing.set" })}
-                >
-                  {t("usage.enterStatement")}
-                </button>
-              )}
-            </div>
-            <form onSubmit={compareStatement}>
-              <label>
-                <span>{t("usage.accountAsShownInUsage")}</span>
-                <input
-                  required
-                  spellCheck={false}
-                  placeholder="openai/org-prod"
-                  value={stmtAccount}
-                  onChange={(e) => setStmtAccount(e.target.value)}
-                />
-              </label>
-              <label>
-                <span>{t("usage.providerNameOptional")}</span>
-                <input
-                  spellCheck={false}
-                  placeholder="openai"
-                  value={stmtProvider}
-                  onChange={(e) => setStmtProvider(e.target.value)}
-                />
-              </label>
-              <div className="form-grid-2">
-                <label>
-                  <span>{t("usage.from")}</span>
-                  <input
-                    type="datetime-local"
-                    required
-                    value={stmtFrom}
-                    onChange={(e) => setStmtFrom(e.target.value)}
-                  />
-                </label>
-                <label>
-                  <span>{t("usage.untilExclusive")}</span>
-                  <input
-                    type="datetime-local"
-                    required
-                    value={stmtTo}
-                    onChange={(e) => setStmtTo(e.target.value)}
-                  />
-                </label>
-              </div>
-              {stmtError && (
-                <p className="notice" role="alert">
-                  {stmtError}
-                </p>
-              )}
-              <div className="row">
-                <button type="submit" className="primary" disabled={stmtBusy}>
-                  {stmtBusy
-                    ? t("common.comparing")
-                    : t("usage.compareStatement")}
-                </button>
-              </div>
-            </form>
-          </article>
-
-          <article className="surface-card">
-            <h2>{t("usage.reconciliationSummary")}</h2>
-            {stmtResult ? (
-              <div className="section-stack mt-md">
-                <div className="stat-tile-grid">
-                  <div className="stat-tile">
-                    <span className="stat-tile-label">
-                      {t("usage.gatewayRecorded")}
-                    </span>
-                    <strong className="stat-tile-value">
-                      {formatMicroUSD(stmtResult.MicroUSD)}
-                    </strong>
-                  </div>
-                  <div className="stat-tile">
-                    <span className="stat-tile-label">
-                      {t("usage.providerStatement")}
-                    </span>
-                    <strong className="stat-tile-value">
-                      {stmtResult.Statement
-                        ? formatMicroUSD(
-                            asRecord(stmtResult.Statement).MicroUSD,
-                          )
-                        : t("usage.notEntered")}
-                    </strong>
-                  </div>
-                  <div className="stat-tile">
-                    <span className="stat-tile-label">{t("usage.delta")}</span>
-                    <strong className="stat-tile-value">
-                      {typeof stmtResult.DeltaMicroUSD === "number"
-                        ? formatMicroUSD(stmtResult.DeltaMicroUSD)
-                        : "—"}
-                    </strong>
-                  </div>
-                  <div className="stat-tile">
-                    <span className="stat-tile-label">
-                      {t("common.requests")}
-                    </span>
-                    <strong className="stat-tile-value">
-                      {formatNumber(stmtResult.Requests)}
-                    </strong>
-                  </div>
+        {tab === "billing" && (
+          <div className="split-2">
+            <article className="surface-card">
+              <div className="card-header">
+                <div>
+                  <h2>{t("usage.compareProviderStatement")}</h2>
+                  <p className="card-subtitle">
+                    {t("usage.reconcileGatewayRecordedTotalsAgainst")}
+                  </p>
                 </div>
-                <RawJsonDetails value={stmtResult} />
+                {canSetBilling && (
+                  <button
+                    type="button"
+                    className="small"
+                    onClick={() => open({ action: "billing.set" })}
+                  >
+                    {t("usage.enterStatement")}
+                  </button>
+                )}
               </div>
-            ) : (
-              <EmptyState
-                title={t("usage.noStatementLoaded")}
-                description={t("usage.selectAnAccountAndTime")}
-              />
-            )}
-          </article>
-        </div>
-      )}
+              <form onSubmit={compareStatement}>
+                <label>
+                  <span>{t("usage.accountAsShownInUsage")}</span>
+                  <input
+                    required
+                    spellCheck={false}
+                    placeholder="openai/org-prod"
+                    value={stmtAccount}
+                    onChange={(e) => setStmtAccount(e.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>{t("usage.providerNameOptional")}</span>
+                  <input
+                    spellCheck={false}
+                    placeholder="openai"
+                    value={stmtProvider}
+                    onChange={(e) => setStmtProvider(e.target.value)}
+                  />
+                </label>
+                <div className="form-grid-2">
+                  <label>
+                    <span>{t("usage.from")}</span>
+                    <input
+                      type="datetime-local"
+                      required
+                      value={stmtFrom}
+                      onChange={(e) => setStmtFrom(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>{t("usage.untilExclusive")}</span>
+                    <input
+                      type="datetime-local"
+                      required
+                      value={stmtTo}
+                      onChange={(e) => setStmtTo(e.target.value)}
+                    />
+                  </label>
+                </div>
+                {stmtError && (
+                  <p className="notice" role="alert">
+                    {stmtError}
+                  </p>
+                )}
+                <div className="row">
+                  <button type="submit" className="primary" disabled={stmtBusy}>
+                    {stmtBusy
+                      ? t("common.comparing")
+                      : t("usage.compareStatement")}
+                  </button>
+                </div>
+              </form>
+            </article>
+
+            <article className="surface-card">
+              <h2>{t("usage.reconciliationSummary")}</h2>
+              {stmtResult ? (
+                <div className="section-stack mt-md">
+                  <div className="stat-tile-grid">
+                    <div className="stat-tile">
+                      <span className="stat-tile-label">
+                        {t("usage.gatewayRecorded")}
+                      </span>
+                      <strong className="stat-tile-value">
+                        {formatMicroUSD(stmtResult.MicroUSD)}
+                      </strong>
+                    </div>
+                    <div className="stat-tile">
+                      <span className="stat-tile-label">
+                        {t("usage.providerStatement")}
+                      </span>
+                      <strong className="stat-tile-value">
+                        {stmtResult.Statement
+                          ? formatMicroUSD(
+                              asRecord(stmtResult.Statement).MicroUSD,
+                            )
+                          : t("usage.notEntered")}
+                      </strong>
+                    </div>
+                    <div className="stat-tile">
+                      <span className="stat-tile-label">
+                        {t("usage.delta")}
+                      </span>
+                      <strong className="stat-tile-value">
+                        {typeof stmtResult.DeltaMicroUSD === "number"
+                          ? formatMicroUSD(stmtResult.DeltaMicroUSD)
+                          : "—"}
+                      </strong>
+                    </div>
+                    <div className="stat-tile">
+                      <span className="stat-tile-label">
+                        {t("common.requests")}
+                      </span>
+                      <strong className="stat-tile-value">
+                        {formatNumber(stmtResult.Requests)}
+                      </strong>
+                    </div>
+                  </div>
+                  <RawJsonDetails value={stmtResult} />
+                </div>
+              ) : (
+                <EmptyState
+                  title={t("usage.noStatementLoaded")}
+                  description={t("usage.selectAnAccountAndTime")}
+                />
+              )}
+            </article>
+          </div>
+        )}
+      </SubTabs>
     </>
   );
 }
@@ -932,429 +936,438 @@ export function RequestsPage({
         active={tab}
         onChange={setTab}
         tabs={tabs}
-      />
-
-      {tab === "log" &&
-        (rows.length === 0 ? (
-          <EmptyState
-            title={t("common.noRecordsYet")}
-            description={t("requests.sendAnInferenceRequestTo")}
-          />
-        ) : (
-          <div className="master-detail">
-            <article className="table-card">
-              <div className="table-toolbar">
-                <SearchInput
-                  id="filter-requests"
-                  label={t("requests.filterRequests")}
-                  placeholder={t("requests.filterRequestsPlaceholder")}
-                  value={filter}
-                  onChange={setFilter}
-                />
-                <FilterPills
-                  label={t("requests.requestFilter")}
-                  value={statusFilter}
-                  onChange={setStatusFilter}
-                  options={[
-                    { value: "all", label: t("common.all") },
-                    { value: "failed", label: t("common.failed") },
-                    { value: "unsettled", label: t("requests.unsettled") },
-                    { value: "cached", label: t("requests.cached") },
-                  ]}
-                />
-              </div>
-              <div
-                className="scroll"
-                tabIndex={0}
-                role="region"
-                aria-label={t("requests.requestsTable")}
-              >
-                <table>
-                  <thead>
-                    <tr>
-                      <th>{t("requests.request")}</th>
-                      <th>{t("requests.route")}</th>
-                      <th>{t("common.status")}</th>
-                      <th className="cell-numeric">{t("requests.latency")}</th>
-                      <th className="cell-numeric">{t("requests.cost")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {matches.map((row) => {
-                      const id = String(row.ID ?? "");
-                      const isSelected = id === String(activeRow?.ID ?? "");
-                      const status = String(row.Status ?? "—");
-                      const rowAttempts = asArray(row.Attempts);
-                      const hadFallback = rowAttempts.length > 1;
-                      return (
-                        <tr
-                          key={id}
-                          className={
-                            isSelected
-                              ? "row-clickable row-selected"
-                              : "row-clickable"
-                          }
-                          onClick={() => loadTrace(id)}
-                        >
-                          <td className="cell-mono">
-                            <button
-                              type="button"
-                              className="row-select-btn mono"
-                              aria-label={t("requests.inspect", { id })}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                loadTrace(id);
-                              }}
-                            >
-                              {id}
-                            </button>
-                          </td>
-                          <td className="cell-mono">
-                            {row.Alias
-                              ? `${String(row.Alias)} → ${String(row.Model || row.Provider || "—")}`
-                              : String(row.Model || row.Provider || "—")}
-                          </td>
-                          <td>
-                            <div className="pill-list">
-                              <Badge tone={statusTone(status)}>{status}</Badge>
-                              {hadFallback && (
-                                <Badge tone={BadgeTone.Warning}>
-                                  {t("requests.fallback")}
+      >
+        {tab === "log" &&
+          (rows.length === 0 ? (
+            <EmptyState
+              title={t("common.noRecordsYet")}
+              description={t("requests.sendAnInferenceRequestTo")}
+            />
+          ) : (
+            <div className="master-detail">
+              <article className="table-card">
+                <div className="table-toolbar">
+                  <SearchInput
+                    id="filter-requests"
+                    label={t("requests.filterRequests")}
+                    placeholder={t("requests.filterRequestsPlaceholder")}
+                    value={filter}
+                    onChange={setFilter}
+                  />
+                  <FilterPills
+                    label={t("requests.requestFilter")}
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    options={[
+                      { value: "all", label: t("common.all") },
+                      { value: "failed", label: t("common.failed") },
+                      { value: "unsettled", label: t("requests.unsettled") },
+                      { value: "cached", label: t("requests.cached") },
+                    ]}
+                  />
+                </div>
+                <div
+                  className="scroll"
+                  tabIndex={0}
+                  role="region"
+                  aria-label={t("requests.requestsTable")}
+                >
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t("requests.request")}</th>
+                        <th>{t("requests.route")}</th>
+                        <th>{t("common.status")}</th>
+                        <th className="cell-numeric">
+                          {t("requests.latency")}
+                        </th>
+                        <th className="cell-numeric">{t("requests.cost")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {matches.map((row) => {
+                        const id = String(row.ID ?? "");
+                        const isSelected = id === String(activeRow?.ID ?? "");
+                        const status = String(row.Status ?? "—");
+                        const rowAttempts = asArray(row.Attempts);
+                        const hadFallback = rowAttempts.length > 1;
+                        return (
+                          <tr
+                            key={id}
+                            className={
+                              isSelected
+                                ? "row-clickable row-selected"
+                                : "row-clickable"
+                            }
+                            onClick={() => loadTrace(id)}
+                          >
+                            <td className="cell-mono">
+                              <button
+                                type="button"
+                                className="row-select-btn mono"
+                                aria-label={t("requests.inspect", { id })}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  loadTrace(id);
+                                }}
+                              >
+                                {id}
+                              </button>
+                            </td>
+                            <td className="cell-mono">
+                              {row.Alias
+                                ? `${String(row.Alias)} → ${String(row.Model || row.Provider || "—")}`
+                                : String(row.Model || row.Provider || "—")}
+                            </td>
+                            <td>
+                              <div className="pill-list">
+                                <Badge tone={statusTone(status)}>
+                                  {status}
                                 </Badge>
-                              )}
-                              {Boolean(row.Hit) && (
-                                <Badge tone={BadgeTone.Accent}>
-                                  {t("requests.cacheHit")}
-                                </Badge>
-                              )}
-                              {Boolean(row.Unsettled) && (
-                                <Badge tone={BadgeTone.Warning}>
-                                  {t("requests.unsettled")}
-                                </Badge>
-                              )}
-                            </div>
-                          </td>
-                          <td className="cell-numeric">
-                            {formatDuration(row.DurationMS)}
-                          </td>
-                          <td className="cell-numeric">
-                            {formatMicroUSD(row.MicroUSD)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </article>
-
-            <article className="surface-card inspector-panel">
-              {traceBusy ? (
-                <p className="caption" role="status">
-                  {t("requests.loadingRequestTrace")}
-                </p>
-              ) : traceError ? (
-                <p className="notice" role="alert">
-                  {traceError}
-                </p>
-              ) : activeRow ? (
-                <div className="section-stack">
-                  <div className="card-header-compact">
-                    <h2 className="mono">
-                      {t("requests.requestTrace", {
-                        id: String(activeRow.ID ?? ""),
+                                {hadFallback && (
+                                  <Badge tone={BadgeTone.Warning}>
+                                    {t("requests.fallback")}
+                                  </Badge>
+                                )}
+                                {Boolean(row.Hit) && (
+                                  <Badge tone={BadgeTone.Accent}>
+                                    {t("requests.cacheHit")}
+                                  </Badge>
+                                )}
+                                {Boolean(row.Unsettled) && (
+                                  <Badge tone={BadgeTone.Warning}>
+                                    {t("requests.unsettled")}
+                                  </Badge>
+                                )}
+                              </div>
+                            </td>
+                            <td className="cell-numeric">
+                              {formatDuration(row.DurationMS)}
+                            </td>
+                            <td className="cell-numeric">
+                              {formatMicroUSD(row.MicroUSD)}
+                            </td>
+                          </tr>
+                        );
                       })}
-                    </h2>
-                    <strong className="tabular">
-                      {formatMicroUSD(activeRow.MicroUSD)}
-                    </strong>
-                  </div>
-                  <div className="row">
-                    <Badge tone={statusTone(String(activeRow.Status ?? ""))}>
-                      {String(activeRow.Status ?? "—")}
-                    </Badge>
-                    {typeof activeRow.FirstMS === "number" &&
-                      activeRow.FirstMS > 0 && (
+                    </tbody>
+                  </table>
+                </div>
+              </article>
+
+              <article className="surface-card inspector-panel">
+                {traceBusy ? (
+                  <p className="caption" role="status">
+                    {t("requests.loadingRequestTrace")}
+                  </p>
+                ) : traceError ? (
+                  <p className="notice" role="alert">
+                    {traceError}
+                  </p>
+                ) : activeRow ? (
+                  <div className="section-stack">
+                    <div className="card-header-compact">
+                      <h2 className="mono">
+                        {t("requests.requestTrace", {
+                          id: String(activeRow.ID ?? ""),
+                        })}
+                      </h2>
+                      <strong className="tabular">
+                        {formatMicroUSD(activeRow.MicroUSD)}
+                      </strong>
+                    </div>
+                    <div className="row">
+                      <Badge tone={statusTone(String(activeRow.Status ?? ""))}>
+                        {String(activeRow.Status ?? "—")}
+                      </Badge>
+                      {typeof activeRow.FirstMS === "number" &&
+                        activeRow.FirstMS > 0 && (
+                          <Badge mono>
+                            {t("requests.ttft", {
+                              firstMS: formatDuration(activeRow.FirstMS),
+                            })}
+                          </Badge>
+                        )}
+                      {typeof activeRow.DurationMS === "number" && (
                         <Badge mono>
-                          {t("requests.ttft", {
-                            firstMS: formatDuration(activeRow.FirstMS),
+                          {t("requests.total", {
+                            durationMS: formatDuration(activeRow.DurationMS),
                           })}
                         </Badge>
                       )}
-                    {typeof activeRow.DurationMS === "number" && (
-                      <Badge mono>
-                        {t("requests.total", {
-                          durationMS: formatDuration(activeRow.DurationMS),
-                        })}
-                      </Badge>
-                    )}
-                    {Boolean(activeRow.Hit) && (
-                      <Badge tone={BadgeTone.Accent}>
-                        {t("requests.cacheHit")}
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="caption">
-                    {[
-                      activeRow.Key
-                        ? t("requests.key", { key: String(activeRow.Key) })
-                        : null,
-                      activeRow.Tokens != null
-                        ? t("requests.tokens", {
-                            tokens: formatNumber(activeRow.Tokens),
-                          })
-                        : null,
-                      activeRow.Alias
-                        ? t("requests.alias", {
-                            alias: String(activeRow.Alias),
-                          })
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </p>
+                      {Boolean(activeRow.Hit) && (
+                        <Badge tone={BadgeTone.Accent}>
+                          {t("requests.cacheHit")}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="caption">
+                      {[
+                        activeRow.Key
+                          ? t("requests.key", { key: String(activeRow.Key) })
+                          : null,
+                        activeRow.Tokens != null
+                          ? t("requests.tokens", {
+                              tokens: formatNumber(activeRow.Tokens),
+                            })
+                          : null,
+                        activeRow.Alias
+                          ? t("requests.alias", {
+                              alias: String(activeRow.Alias),
+                            })
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
 
-                  {attempts.length > 0 && (
-                    <div className="section-stack">
-                      <h3>
-                        {t("requests.attempts", { count: attempts.length })}
-                      </h3>
-                      {attempts.map((att, idx) => {
-                        const code = Number(att.Status ?? 0);
-                        const ok = code >= 200 && code < 300;
-                        return (
-                          <div
-                            key={idx}
-                            className={
-                              ok
-                                ? "attempt-box attempt-ok"
-                                : "attempt-box attempt-warn"
+                    {attempts.length > 0 && (
+                      <div className="section-stack">
+                        <h3>
+                          {t("requests.attempts", { count: attempts.length })}
+                        </h3>
+                        {attempts.map((att, idx) => {
+                          const code = Number(att.Status ?? 0);
+                          const ok = code >= 200 && code < 300;
+                          return (
+                            <div
+                              key={idx}
+                              className={
+                                ok
+                                  ? "attempt-box attempt-ok"
+                                  : "attempt-box attempt-warn"
+                              }
+                            >
+                              <div className="timeline-head">
+                                <span className="cell-strong cell-mono">
+                                  {idx + 1}. {String(att.Provider ?? "")} /{" "}
+                                  {String(att.Model ?? "")}
+                                </span>
+                                <div className="row">
+                                  {code > 0 && (
+                                    <Badge
+                                      tone={
+                                        ok
+                                          ? BadgeTone.Success
+                                          : BadgeTone.Danger
+                                      }
+                                    >
+                                      {code}
+                                    </Badge>
+                                  )}
+                                  <span className="caption tabular">
+                                    {formatDuration(att.DurationMS)}
+                                  </span>
+                                </div>
+                              </div>
+                              <span className="caption">
+                                {[
+                                  att.Reason ? String(att.Reason) : null,
+                                  att.Key
+                                    ? t("requests.keyValue", {
+                                        key: String(att.Key),
+                                      })
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ") || t("requests.completed")}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="card-footer-row">
+                      <div className="row">
+                        {canOperate("usage.reconcile", permissions) && (
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() =>
+                              open({
+                                action: "usage.reconcile",
+                                initial: { ID: String(activeRow.ID ?? "") },
+                              })
                             }
                           >
-                            <div className="timeline-head">
-                              <span className="cell-strong cell-mono">
-                                {idx + 1}. {String(att.Provider ?? "")} /{" "}
-                                {String(att.Model ?? "")}
-                              </span>
-                              <div className="row">
-                                {code > 0 && (
-                                  <Badge
-                                    tone={
-                                      ok ? BadgeTone.Success : BadgeTone.Danger
-                                    }
-                                  >
-                                    {code}
-                                  </Badge>
-                                )}
-                                <span className="caption tabular">
-                                  {formatDuration(att.DurationMS)}
-                                </span>
-                              </div>
-                            </div>
-                            <span className="caption">
-                              {[
-                                att.Reason ? String(att.Reason) : null,
-                                att.Key
-                                  ? t("requests.keyValue", {
-                                      key: String(att.Key),
-                                    })
-                                  : null,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ") || t("requests.completed")}
-                            </span>
-                          </div>
-                        );
-                      })}
+                            {t("requests.settleCharge")}
+                          </button>
+                        )}
+                        {canOperate("video.cancel", permissions) && (
+                          <button
+                            type="button"
+                            className="ghost small"
+                            onClick={() =>
+                              open({
+                                action: "video.cancel",
+                                initial: {
+                                  Key: String(activeRow.Key ?? ""),
+                                },
+                              })
+                            }
+                          >
+                            {t("requests.cancelVideo")}
+                          </button>
+                        )}
+                      </div>
+                      <RawJsonDetails value={activeRow} />
                     </div>
-                  )}
-
-                  <div className="card-footer-row">
-                    <div className="row">
-                      {canOperate("usage.reconcile", permissions) && (
-                        <button
-                          type="button"
-                          className="small"
-                          onClick={() =>
-                            open({
-                              action: "usage.reconcile",
-                              initial: { ID: String(activeRow.ID ?? "") },
-                            })
-                          }
-                        >
-                          {t("requests.settleCharge")}
-                        </button>
-                      )}
-                      {canOperate("video.cancel", permissions) && (
-                        <button
-                          type="button"
-                          className="ghost small"
-                          onClick={() =>
-                            open({
-                              action: "video.cancel",
-                              initial: {
-                                Key: String(activeRow.Key ?? ""),
-                              },
-                            })
-                          }
-                        >
-                          {t("requests.cancelVideo")}
-                        </button>
-                      )}
-                    </div>
-                    <RawJsonDetails value={activeRow} />
                   </div>
-                </div>
-              ) : (
-                <p className="caption">
-                  {t("requests.selectARequestToInspect")}
-                </p>
-              )}
-            </article>
-          </div>
-        ))}
-
-      {tab === "playground" && (
-        <div className="section-stack">
-          <article className="surface-card">
-            <div className="card-header">
-              <div>
-                <h2>{t("requests.sideBySidePlayground")}</h2>
-                <p className="card-subtitle">
-                  {t("requests.eachSelectedAliasReceivesThe")}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="small"
-                onClick={() => open({ action: "estimate" })}
-              >
-                {t("common.estimateCost")}
-              </button>
+                ) : (
+                  <p className="caption">
+                    {t("requests.selectARequestToInspect")}
+                  </p>
+                )}
+              </article>
             </div>
-            <form onSubmit={runPlayground}>
-              <div className="form-grid-2">
-                <label>
-                  <span>{t("requests.virtualApiKey")}</span>
-                  <input
-                    type="password"
-                    required
-                    autoComplete="off"
-                    placeholder={t("requests.pasteAVirtualKeyToken")}
-                    value={pgToken}
-                    onChange={(e) => setPgToken(e.target.value)}
-                  />
-                </label>
-                <label>
-                  <span>{t("requests.modelAliasesCommaSeparated")}</span>
-                  <input
-                    required
-                    spellCheck={false}
-                    placeholder="coding-primary, fast-triage"
-                    value={pgModels}
-                    onChange={(e) => setPgModels(e.target.value)}
-                  />
-                </label>
-              </div>
-              <label>
-                <span>{t("common.input")}</span>
-                <textarea
-                  required
-                  placeholder={t("requests.enterAPromptToCompare")}
-                  value={pgText}
-                  onChange={(e) => setPgText(e.target.value)}
-                />
-              </label>
-              <label className="field-check">
-                <span>{t("requests.iAuthorizeTheseCallsAnd")}</span>
-                <input
-                  type="checkbox"
-                  checked={pgConfirm}
-                  onChange={(e) => setPgConfirm(e.target.checked)}
-                />
-              </label>
-              {pgError && (
-                <p className="notice" role="alert">
-                  {pgError}
-                </p>
-              )}
-              <div className="row">
-                <button type="submit" className="primary" disabled={pgBusy}>
-                  {pgBusy
-                    ? t("requests.runningModels")
-                    : t("requests.compareModels")}
-                </button>
-              </div>
-            </form>
-          </article>
+          ))}
 
-          {pgResult && (
+        {tab === "playground" && (
+          <div className="section-stack">
             <article className="surface-card">
               <div className="card-header">
-                <h2>{t("requests.comparisonResults")}</h2>
-                {pgResult.id && (
-                  <Badge mono>
-                    {t("requests.requestId", { id: pgResult.id })}
-                  </Badge>
-                )}
+                <div>
+                  <h2>{t("requests.sideBySidePlayground")}</h2>
+                  <p className="card-subtitle">
+                    {t("requests.eachSelectedAliasReceivesThe")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => open({ action: "estimate" })}
+                >
+                  {t("common.estimateCost")}
+                </button>
               </div>
-              <ResultContent
-                method="playground"
-                data={pgResult.data}
-                oneTime={false}
-              />
+              <form onSubmit={runPlayground}>
+                <div className="form-grid-2">
+                  <label>
+                    <span>{t("requests.virtualApiKey")}</span>
+                    <input
+                      type="password"
+                      required
+                      autoComplete="off"
+                      placeholder={t("requests.pasteAVirtualKeyToken")}
+                      value={pgToken}
+                      onChange={(e) => setPgToken(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>{t("requests.modelAliasesCommaSeparated")}</span>
+                    <input
+                      required
+                      spellCheck={false}
+                      placeholder="coding-primary, fast-triage"
+                      value={pgModels}
+                      onChange={(e) => setPgModels(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <label>
+                  <span>{t("common.input")}</span>
+                  <textarea
+                    required
+                    placeholder={t("requests.enterAPromptToCompare")}
+                    value={pgText}
+                    onChange={(e) => setPgText(e.target.value)}
+                  />
+                </label>
+                <label className="field-check">
+                  <span>{t("requests.iAuthorizeTheseCallsAnd")}</span>
+                  <input
+                    type="checkbox"
+                    checked={pgConfirm}
+                    onChange={(e) => setPgConfirm(e.target.checked)}
+                  />
+                </label>
+                {pgError && (
+                  <p className="notice" role="alert">
+                    {pgError}
+                  </p>
+                )}
+                <div className="row">
+                  <button type="submit" className="primary" disabled={pgBusy}>
+                    {pgBusy
+                      ? t("requests.runningModels")
+                      : t("requests.compareModels")}
+                  </button>
+                </div>
+              </form>
             </article>
-          )}
-        </div>
-      )}
 
-      {tab === "shadow" && (
-        <article className="surface-card">
-          <h2>{t("requests.compareShadowTraffic")}</h2>
-          <p className="card-subtitle">
-            {t("requests.comparePrimaryAliasLatencyError")}
-          </p>
-          <form className="filter-bar-plain mt-md" onSubmit={runShadowCompare}>
-            <label className="compact-field">
-              <span>{t("requests.fromOptional")}</span>
-              <input
-                type="datetime-local"
-                value={shadowFrom}
-                onChange={(e) => setShadowFrom(e.target.value)}
-              />
-            </label>
-            <label className="compact-field">
-              <span>{t("requests.untilOptional")}</span>
-              <input
-                type="datetime-local"
-                value={shadowTo}
-                onChange={(e) => setShadowTo(e.target.value)}
-              />
-            </label>
-            <button
-              type="submit"
-              className="primary small"
-              disabled={shadowBusy}
-            >
-              {shadowBusy
-                ? t("common.comparing")
-                : t("requests.compareShadowTraffic")}
-            </button>
-          </form>
-          {shadowError && (
-            <p className="notice mt-md" role="alert">
-              {shadowError}
+            {pgResult && (
+              <article className="surface-card">
+                <div className="card-header">
+                  <h2>{t("requests.comparisonResults")}</h2>
+                  {pgResult.id && (
+                    <Badge mono>
+                      {t("requests.requestId", { id: pgResult.id })}
+                    </Badge>
+                  )}
+                </div>
+                <ResultContent
+                  method="playground"
+                  data={pgResult.data}
+                  oneTime={false}
+                />
+              </article>
+            )}
+          </div>
+        )}
+
+        {tab === "shadow" && (
+          <article className="surface-card">
+            <h2>{t("requests.compareShadowTraffic")}</h2>
+            <p className="card-subtitle">
+              {t("requests.comparePrimaryAliasLatencyError")}
             </p>
-          )}
-          {shadowResult !== null && (
-            <div className="mt-md">
-              <pre className="code-block">
-                {JSON.stringify(redactValue(shadowResult), null, 2)}
-              </pre>
-            </div>
-          )}
-        </article>
-      )}
+            <form
+              className="filter-bar-plain mt-md"
+              onSubmit={runShadowCompare}
+            >
+              <label className="compact-field">
+                <span>{t("requests.fromOptional")}</span>
+                <input
+                  type="datetime-local"
+                  value={shadowFrom}
+                  onChange={(e) => setShadowFrom(e.target.value)}
+                />
+              </label>
+              <label className="compact-field">
+                <span>{t("requests.untilOptional")}</span>
+                <input
+                  type="datetime-local"
+                  value={shadowTo}
+                  onChange={(e) => setShadowTo(e.target.value)}
+                />
+              </label>
+              <button
+                type="submit"
+                className="primary small"
+                disabled={shadowBusy}
+              >
+                {shadowBusy
+                  ? t("common.comparing")
+                  : t("requests.compareShadowTraffic")}
+              </button>
+            </form>
+            {shadowError && (
+              <p className="notice mt-md" role="alert">
+                {shadowError}
+              </p>
+            )}
+            {shadowResult !== null && (
+              <div className="mt-md">
+                <pre className="code-block">
+                  {JSON.stringify(redactValue(shadowResult), null, 2)}
+                </pre>
+              </div>
+            )}
+          </article>
+        )}
+      </SubTabs>
     </>
   );
 }
@@ -1939,453 +1952,462 @@ export function HealthPage({
         active={tab}
         onChange={setTab}
         tabs={tabs}
-      />
+      >
+        {subError && (
+          <p className="notice" role="alert">
+            {subError}
+          </p>
+        )}
 
-      {subError && (
-        <p className="notice" role="alert">
-          {subError}
-        </p>
-      )}
+        {tab === "services" && (
+          <>
+            <div className="kpi-grid">
+              <KpiCard
+                label={t("monitoring.healthyServices")}
+                value={`${healthyCount} / ${services.length}`}
+                caption={
+                  degradedServices.length > 0
+                    ? t("monitoring.degraded", {
+                        count: degradedServices.length,
+                      })
+                    : t("monitoring.noDegradedServices")
+                }
+              />
+              <KpiCard
+                label={t("monitoring.activeIncidents")}
+                value={formatNumber(activeIncidents)}
+                caption={
+                  incidentService
+                    ? `${String(incidentService.Provider)} / ${String(incidentService.Model)}`
+                    : t("monitoring.allClear")
+                }
+              />
+              <KpiCard
+                label={t("monitoring.heldWebhooks")}
+                value={heldUnknown ? "—" : formatNumber(heldDeliveries.length)}
+                caption={
+                  monitorError
+                    ? t("monitoring.detailsNotLoaded")
+                    : !monitorLoaded
+                      ? t("monitoring.loadingDetails")
+                      : heldDeliveries.length > 0
+                        ? t("monitoring.readyForReplay")
+                        : t("monitoring.noFailedDeliveries")
+                }
+              />
+            </div>
 
-      {tab === "services" && (
-        <>
-          <div className="kpi-grid">
-            <KpiCard
-              label={t("monitoring.healthyServices")}
-              value={`${healthyCount} / ${services.length}`}
-              caption={
-                degradedServices.length > 0
-                  ? t("monitoring.degraded", { count: degradedServices.length })
-                  : t("monitoring.noDegradedServices")
-              }
-            />
-            <KpiCard
-              label={t("monitoring.activeIncidents")}
-              value={formatNumber(activeIncidents)}
-              caption={
-                incidentService
-                  ? `${String(incidentService.Provider)} / ${String(incidentService.Model)}`
-                  : t("monitoring.allClear")
-              }
-            />
-            <KpiCard
-              label={t("monitoring.heldWebhooks")}
-              value={heldUnknown ? "—" : formatNumber(heldDeliveries.length)}
-              caption={
-                monitorError
-                  ? t("monitoring.detailsNotLoaded")
-                  : !monitorLoaded
-                    ? t("monitoring.loadingDetails")
-                    : heldDeliveries.length > 0
-                      ? t("monitoring.readyForReplay")
-                      : t("monitoring.noFailedDeliveries")
-              }
-            />
-          </div>
+            {services.length === 0 ? (
+              <EmptyState
+                title={t("monitoring.noHealthObservationsYet")}
+                description={t(
+                  "monitoring.serviceAvailabilityAndIncidentTracking",
+                )}
+              />
+            ) : (
+              <div className="section-stack">
+                {services.map((svc) => {
+                  const provider = String(svc.Provider ?? "");
+                  const model = String(svc.Model ?? "");
+                  const health = String(svc.Health ?? "unknown");
+                  const availability = asRecord(svc.Availability);
+                  const availValues = Object.values(availability).filter(
+                    (v): v is number => typeof v === "number",
+                  );
+                  const avgAvail =
+                    availValues.length > 0
+                      ? availValues.reduce((a, b) => a + b, 0) /
+                        availValues.length
+                      : null;
+                  const incidents = asArray<Values>(svc.Incidents);
+                  const ongoing = incidents.find((i) =>
+                    isZeroTime(i.Recovered),
+                  );
+                  const failures =
+                    typeof svc.Failures === "number" ? svc.Failures : 0;
 
-          {services.length === 0 ? (
-            <EmptyState
-              title={t("monitoring.noHealthObservationsYet")}
-              description={t(
-                "monitoring.serviceAvailabilityAndIncidentTracking",
-              )}
-            />
-          ) : (
-            <div className="section-stack">
-              {services.map((svc) => {
-                const provider = String(svc.Provider ?? "");
-                const model = String(svc.Model ?? "");
-                const health = String(svc.Health ?? "unknown");
-                const availability = asRecord(svc.Availability);
-                const availValues = Object.values(availability).filter(
-                  (v): v is number => typeof v === "number",
-                );
-                const avgAvail =
-                  availValues.length > 0
-                    ? availValues.reduce((a, b) => a + b, 0) /
-                      availValues.length
-                    : null;
-                const incidents = asArray<Values>(svc.Incidents);
-                const ongoing = incidents.find((i) => isZeroTime(i.Recovered));
-                const failures =
-                  typeof svc.Failures === "number" ? svc.Failures : 0;
-
-                return (
-                  <article className="entity-card" key={`${provider}/${model}`}>
-                    <div className="entity-card-head">
-                      <div className="row">
-                        <h2 className="entity-name mono">
-                          {provider} / {model}
-                        </h2>
-                        <Badge tone={statusTone(health)} dot>
-                          {healthLabel(health)}
-                        </Badge>
-                      </div>
-                      <span className="caption tabular">
-                        {[
-                          avgAvail !== null
-                            ? t("monitoring.availability", {
-                                value: formatDecimal(avgAvail, 2),
-                              })
-                            : t("monitoring.noDailySamples"),
-                          t("monitoring.updated", {
-                            updated: formatRelativeTime(svc.Updated),
-                          }),
-                        ].join(" · ")}
-                      </span>
-                    </div>
-
-                    <div
-                      className="uptime-strip"
-                      aria-label={t("monitoring.n14DayAvailabilityFor", {
-                        provider,
-                        model,
-                      })}
+                  return (
+                    <article
+                      className="entity-card"
+                      key={`${provider}/${model}`}
                     >
-                      {last14Days.map((day) => {
-                        const pct = availability[day];
-                        const cls =
-                          typeof pct !== "number"
-                            ? "uptime-bar uptime-bar-empty"
-                            : pct >= 99
-                              ? "uptime-bar uptime-bar-ok"
-                              : pct >= 90
-                                ? "uptime-bar uptime-bar-warn"
-                                : "uptime-bar uptime-bar-bad";
-                        const label =
-                          typeof pct === "number"
-                            ? `${day}: ${formatDecimal(pct, 2)}%`
-                            : t("monitoring.noData", { day });
-                        return (
-                          <span
-                            key={day}
-                            className={cls}
-                            title={label}
-                            aria-label={label}
-                          />
-                        );
-                      })}
-                    </div>
-                    <div className="uptime-axis">
-                      <span className="caption">
-                        {t("monitoring.n14DaysAgo")}
-                      </span>
-                      <span className="caption">{t("monitoring.today")}</span>
-                    </div>
-
-                    {ongoing && (
-                      <div className="banner-warning" role="status">
-                        <span>
+                      <div className="entity-card-head">
+                        <div className="row">
+                          <h2 className="entity-name mono">
+                            {provider} / {model}
+                          </h2>
+                          <Badge tone={statusTone(health)} dot>
+                            {healthLabel(health)}
+                          </Badge>
+                        </div>
+                        <span className="caption tabular">
                           {[
-                            t("health.incident", {
-                              time: formatDateTime(ongoing.Started),
-                              impact: String(
-                                ongoing.Impact || t("health.requestsFailed"),
-                              ),
+                            avgAvail !== null
+                              ? t("monitoring.availability", {
+                                  value: formatDecimal(avgAvail, 2),
+                                })
+                              : t("monitoring.noDailySamples"),
+                            t("monitoring.updated", {
+                              updated: formatRelativeTime(svc.Updated),
                             }),
-                            failures > 0 &&
-                              plural("health.consecutiveFailures", failures),
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
+                          ].join(" · ")}
                         </span>
                       </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </>
-      )}
 
-      {tab === "monitoring" && (
-        <div className="section-stack">
-          {monitorError ? (
-            <p className="notice" role="alert">
-              {t("monitoring.couldNotLoadDetails", { reason: monitorError })}
-            </p>
-          ) : (
-            !monitorLoaded && (
-              <p className="caption" role="status">
-                {t("monitoring.loadingDetails")}
-              </p>
-            )
-          )}
-          <article className="surface-card">
-            <div className="card-header">
-              <div>
-                <h2>
-                  {monitorLoaded || rules.length > 0
-                    ? t("monitoring.alertRules", { count: rules.length })
-                    : t("monitoring.alertRulesHeading")}
-                </h2>
-                <p className="card-subtitle">
-                  {t("monitoring.anomalyIncidentBudgetAndRetirement")}
-                </p>
+                      <div
+                        className="uptime-strip"
+                        aria-label={t("monitoring.n14DayAvailabilityFor", {
+                          provider,
+                          model,
+                        })}
+                      >
+                        {last14Days.map((day) => {
+                          const pct = availability[day];
+                          const cls =
+                            typeof pct !== "number"
+                              ? "uptime-bar uptime-bar-empty"
+                              : pct >= 99
+                                ? "uptime-bar uptime-bar-ok"
+                                : pct >= 90
+                                  ? "uptime-bar uptime-bar-warn"
+                                  : "uptime-bar uptime-bar-bad";
+                          const label =
+                            typeof pct === "number"
+                              ? `${day}: ${formatDecimal(pct, 2)}%`
+                              : t("monitoring.noData", { day });
+                          return (
+                            <span
+                              key={day}
+                              className={cls}
+                              title={label}
+                              aria-label={label}
+                            />
+                          );
+                        })}
+                      </div>
+                      <div className="uptime-axis">
+                        <span className="caption">
+                          {t("monitoring.n14DaysAgo")}
+                        </span>
+                        <span className="caption">{t("monitoring.today")}</span>
+                      </div>
+
+                      {ongoing && (
+                        <div className="banner-warning" role="status">
+                          <span>
+                            {[
+                              t("health.incident", {
+                                time: formatDateTime(ongoing.Started),
+                                impact: String(
+                                  ongoing.Impact || t("health.requestsFailed"),
+                                ),
+                              }),
+                              failures > 0 &&
+                                plural("health.consecutiveFailures", failures),
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
-              {canManage && (
-                <button
-                  type="button"
-                  className="small"
-                  onClick={() => open({ action: "monitor.configure" })}
-                >
-                  {t("monitoring.replaceRules")}
-                </button>
-              )}
-            </div>
-            {rules.length === 0 ? (
-              monitorLoaded && (
-                <p className="caption">
-                  {t("monitoring.noMonitoringAlertRulesConfigured")}
+            )}
+          </>
+        )}
+
+        {tab === "monitoring" && (
+          <div className="section-stack">
+            {monitorError ? (
+              <p className="notice" role="alert">
+                {t("monitoring.couldNotLoadDetails", { reason: monitorError })}
+              </p>
+            ) : (
+              !monitorLoaded && (
+                <p className="caption" role="status">
+                  {t("monitoring.loadingDetails")}
                 </p>
               )
+            )}
+            <article className="surface-card">
+              <div className="card-header">
+                <div>
+                  <h2>
+                    {monitorLoaded || rules.length > 0
+                      ? t("monitoring.alertRules", { count: rules.length })
+                      : t("monitoring.alertRulesHeading")}
+                  </h2>
+                  <p className="card-subtitle">
+                    {t("monitoring.anomalyIncidentBudgetAndRetirement")}
+                  </p>
+                </div>
+                {canManage && (
+                  <button
+                    type="button"
+                    className="small"
+                    onClick={() => open({ action: "monitor.configure" })}
+                  >
+                    {t("monitoring.replaceRules")}
+                  </button>
+                )}
+              </div>
+              {rules.length === 0 ? (
+                monitorLoaded && (
+                  <p className="caption">
+                    {t("monitoring.noMonitoringAlertRulesConfigured")}
+                  </p>
+                )
+              ) : (
+                <div className="scroll" tabIndex={0}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t("common.name")}</th>
+                        <th>{t("monitoring.kind")}</th>
+                        <th>{t("monitoring.target")}</th>
+                        <th className="cell-numeric">
+                          {t("monitoring.thresholdValue")}
+                        </th>
+                        <th>{t("monitoring.destination")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rules.map((r, idx) => (
+                        <tr key={String(r.Name ?? idx)}>
+                          <td className="cell-strong">
+                            {String(r.Name ?? "—")}
+                          </td>
+                          <td>
+                            <Badge>{String(r.Kind ?? "—")}</Badge>
+                          </td>
+                          <td className="cell-mono">
+                            {[r.Dimension, r.Metric]
+                              .filter(Boolean)
+                              .join(" · ") || "—"}
+                          </td>
+                          <td className="cell-numeric">
+                            {String(r.Threshold ?? "—")}
+                          </td>
+                          <td className="cell-mono">
+                            {String(r.Destination ?? "—")}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {publications.length > 0 && (
+                <div className="mt-md">
+                  <h3>
+                    {t("monitoring.publicStatusPublications", {
+                      count: publications.length,
+                    })}
+                  </h3>
+                  <div className="pill-list mt-sm">
+                    {publications.map((pub, idx) => (
+                      <Badge key={idx} tone={BadgeTone.Accent}>
+                        {String(pub.Label ?? "")}: {String(pub.Provider ?? "")}/
+                        {String(pub.Model ?? "")}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </article>
+
+            <article className="surface-card">
+              <div className="card-header">
+                <div>
+                  <h2>
+                    {monitorLoaded || deliveries.length > 0
+                      ? t("monitoring.webhookDeliveries", {
+                          count: deliveries.length,
+                        })
+                      : t("monitoring.webhookDeliveriesHeading")}
+                  </h2>
+                  <p className="card-subtitle">
+                    {t("monitoring.heldDeliveriesPreserveTheirOriginal")}
+                  </p>
+                </div>
+                {canOperate("monitor.replay", permissions) && (
+                  <button
+                    type="button"
+                    className="small"
+                    onClick={() => open({ action: "monitor.replay" })}
+                  >
+                    {t("monitoring.retryByEventId")}
+                  </button>
+                )}
+              </div>
+              {deliveries.length === 0 ? (
+                monitorLoaded && (
+                  <p className="caption">
+                    {t("monitoring.noWebhookDeliveriesRecorded")}
+                  </p>
+                )
+              ) : (
+                <div className="scroll" tabIndex={0}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t("monitoring.eventId")}</th>
+                        <th>{t("common.scope")}</th>
+                        <th>{t("common.status")}</th>
+                        <th className="cell-numeric">
+                          {t("monitoring.attempts")}
+                        </th>
+                        <th className="cell-actions">{t("common.actions")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {deliveries.map((del, idx) => {
+                        const ev = asRecord(del.Event);
+                        const evId = String(ev.ID ?? idx);
+                        const held = Boolean(del.Held);
+                        return (
+                          <tr key={evId}>
+                            <td className="cell-mono">{evId}</td>
+                            <td className="cell-mono">
+                              {String(ev.Scope ?? "—")}
+                            </td>
+                            <td>
+                              <Badge
+                                tone={
+                                  held ? BadgeTone.Warning : BadgeTone.Success
+                                }
+                              >
+                                {held
+                                  ? t("monitoring.held")
+                                  : t("monitoring.activeSent")}
+                              </Badge>
+                            </td>
+                            <td className="cell-numeric">
+                              {formatNumber(del.Attempts ?? 0)}
+                            </td>
+                            <td className="cell-actions">
+                              {held &&
+                                canOperate("monitor.replay", permissions) && (
+                                  <button
+                                    type="button"
+                                    className="link"
+                                    onClick={() =>
+                                      open({
+                                        action: "monitor.replay",
+                                        initial: { ID: evId },
+                                      })
+                                    }
+                                  >
+                                    {t("monitoring.retryWebhook")}
+                                  </button>
+                                )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </article>
+          </div>
+        )}
+
+        {tab === "budgets" && (
+          <article className="surface-card">
+            <h2>{t("monitoring.budgetAlerts")}</h2>
+            {subBusy ? (
+              <p className="caption mt-sm" role="status">
+                {t("monitoring.loadingBudgetAlerts")}
+              </p>
+            ) : budgetAlerts && budgetAlerts.length > 0 ? (
+              <div className="inset-list mt-md">
+                {budgetAlerts.map((alert, idx) => (
+                  <BudgetAlertRow alert={alert} key={idx} />
+                ))}
+              </div>
             ) : (
-              <div className="scroll" tabIndex={0}>
+              <EmptyState
+                title={t("monitoring.noBudgetAlertsTriggered")}
+                description={t(
+                  "monitoring.budgetThresholdNotificationsAppearHere",
+                )}
+              />
+            )}
+          </article>
+        )}
+
+        {tab === "audit" && (
+          <article className="table-card">
+            <div className="table-toolbar">
+              <SearchInput
+                id="filter-audit"
+                label={t("monitoring.filterAuditLog")}
+                placeholder={t("monitoring.filterActorActionTarget")}
+                value={auditFilter}
+                onChange={setAuditFilter}
+              />
+              <Badge>{plural("monitoring.events", filteredAudit.length)}</Badge>
+            </div>
+            {subBusy ? (
+              <div className="surface-pad">
+                <p className="caption" role="status">
+                  {t("monitoring.loadingAuditLog")}
+                </p>
+              </div>
+            ) : filteredAudit.length === 0 ? (
+              <EmptyState
+                title={t("monitoring.noAuditEntries")}
+                description={t("monitoring.managementActionsInThisWorkspace")}
+              />
+            ) : (
+              <div
+                className="scroll"
+                tabIndex={0}
+                role="region"
+                aria-label={t("monitoring.auditLogTable")}
+              >
                 <table>
                   <thead>
                     <tr>
-                      <th>{t("common.name")}</th>
-                      <th>{t("monitoring.kind")}</th>
+                      <th>{t("monitoring.time")}</th>
+                      <th>{t("common.actor")}</th>
+                      <th>{t("monitoring.action")}</th>
                       <th>{t("monitoring.target")}</th>
-                      <th className="cell-numeric">
-                        {t("monitoring.thresholdValue")}
-                      </th>
-                      <th>{t("monitoring.destination")}</th>
+                      <th>{t("monitoring.outcome")}</th>
+                      <th>{t("monitoring.requestId")}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {rules.map((r, idx) => (
-                      <tr key={String(r.Name ?? idx)}>
-                        <td className="cell-strong">{String(r.Name ?? "—")}</td>
+                    {filteredAudit.map((entry, idx) => (
+                      <tr key={String(entry.ID ?? idx)}>
+                        <td className="tabular">{formatDateTime(entry.At)}</td>
+                        <td className="cell-mono">
+                          {String(entry.Actor ?? "—")}
+                        </td>
+                        <td className="cell-mono cell-strong">
+                          {String(entry.Action ?? "—")}
+                        </td>
+                        <td className="cell-mono">
+                          {String(entry.Target ?? "—")}
+                        </td>
                         <td>
-                          <Badge>{String(r.Kind ?? "—")}</Badge>
+                          <Badge tone={statusTone(String(entry.Outcome ?? ""))}>
+                            {String(entry.Outcome ?? "—")}
+                          </Badge>
                         </td>
-                        <td className="cell-mono">
-                          {[r.Dimension, r.Metric]
-                            .filter(Boolean)
-                            .join(" · ") || "—"}
-                        </td>
-                        <td className="cell-numeric">
-                          {String(r.Threshold ?? "—")}
-                        </td>
-                        <td className="cell-mono">
-                          {String(r.Destination ?? "—")}
-                        </td>
+                        <td className="cell-mono">{String(entry.ID ?? "—")}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
-            {publications.length > 0 && (
-              <div className="mt-md">
-                <h3>
-                  {t("monitoring.publicStatusPublications", {
-                    count: publications.length,
-                  })}
-                </h3>
-                <div className="pill-list mt-sm">
-                  {publications.map((pub, idx) => (
-                    <Badge key={idx} tone={BadgeTone.Accent}>
-                      {String(pub.Label ?? "")}: {String(pub.Provider ?? "")}/
-                      {String(pub.Model ?? "")}
-                    </Badge>
-                  ))}
-                </div>
-              </div>
-            )}
           </article>
-
-          <article className="surface-card">
-            <div className="card-header">
-              <div>
-                <h2>
-                  {monitorLoaded || deliveries.length > 0
-                    ? t("monitoring.webhookDeliveries", {
-                        count: deliveries.length,
-                      })
-                    : t("monitoring.webhookDeliveriesHeading")}
-                </h2>
-                <p className="card-subtitle">
-                  {t("monitoring.heldDeliveriesPreserveTheirOriginal")}
-                </p>
-              </div>
-              {canOperate("monitor.replay", permissions) && (
-                <button
-                  type="button"
-                  className="small"
-                  onClick={() => open({ action: "monitor.replay" })}
-                >
-                  {t("monitoring.retryByEventId")}
-                </button>
-              )}
-            </div>
-            {deliveries.length === 0 ? (
-              monitorLoaded && (
-                <p className="caption">
-                  {t("monitoring.noWebhookDeliveriesRecorded")}
-                </p>
-              )
-            ) : (
-              <div className="scroll" tabIndex={0}>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>{t("monitoring.eventId")}</th>
-                      <th>{t("common.scope")}</th>
-                      <th>{t("common.status")}</th>
-                      <th className="cell-numeric">
-                        {t("monitoring.attempts")}
-                      </th>
-                      <th className="cell-actions">{t("common.actions")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {deliveries.map((del, idx) => {
-                      const ev = asRecord(del.Event);
-                      const evId = String(ev.ID ?? idx);
-                      const held = Boolean(del.Held);
-                      return (
-                        <tr key={evId}>
-                          <td className="cell-mono">{evId}</td>
-                          <td className="cell-mono">
-                            {String(ev.Scope ?? "—")}
-                          </td>
-                          <td>
-                            <Badge
-                              tone={
-                                held ? BadgeTone.Warning : BadgeTone.Success
-                              }
-                            >
-                              {held
-                                ? t("monitoring.held")
-                                : t("monitoring.activeSent")}
-                            </Badge>
-                          </td>
-                          <td className="cell-numeric">
-                            {formatNumber(del.Attempts ?? 0)}
-                          </td>
-                          <td className="cell-actions">
-                            {held &&
-                              canOperate("monitor.replay", permissions) && (
-                                <button
-                                  type="button"
-                                  className="link"
-                                  onClick={() =>
-                                    open({
-                                      action: "monitor.replay",
-                                      initial: { ID: evId },
-                                    })
-                                  }
-                                >
-                                  {t("monitoring.retryWebhook")}
-                                </button>
-                              )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </article>
-        </div>
-      )}
-
-      {tab === "budgets" && (
-        <article className="surface-card">
-          <h2>{t("monitoring.budgetAlerts")}</h2>
-          {subBusy ? (
-            <p className="caption mt-sm" role="status">
-              {t("monitoring.loadingBudgetAlerts")}
-            </p>
-          ) : budgetAlerts && budgetAlerts.length > 0 ? (
-            <div className="inset-list mt-md">
-              {budgetAlerts.map((alert, idx) => (
-                <BudgetAlertRow alert={alert} key={idx} />
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              title={t("monitoring.noBudgetAlertsTriggered")}
-              description={t(
-                "monitoring.budgetThresholdNotificationsAppearHere",
-              )}
-            />
-          )}
-        </article>
-      )}
-
-      {tab === "audit" && (
-        <article className="table-card">
-          <div className="table-toolbar">
-            <SearchInput
-              id="filter-audit"
-              label={t("monitoring.filterAuditLog")}
-              placeholder={t("monitoring.filterActorActionTarget")}
-              value={auditFilter}
-              onChange={setAuditFilter}
-            />
-            <Badge>{plural("monitoring.events", filteredAudit.length)}</Badge>
-          </div>
-          {subBusy ? (
-            <div className="surface-pad">
-              <p className="caption" role="status">
-                {t("monitoring.loadingAuditLog")}
-              </p>
-            </div>
-          ) : filteredAudit.length === 0 ? (
-            <EmptyState
-              title={t("monitoring.noAuditEntries")}
-              description={t("monitoring.managementActionsInThisWorkspace")}
-            />
-          ) : (
-            <div
-              className="scroll"
-              tabIndex={0}
-              role="region"
-              aria-label={t("monitoring.auditLogTable")}
-            >
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t("monitoring.time")}</th>
-                    <th>{t("common.actor")}</th>
-                    <th>{t("monitoring.action")}</th>
-                    <th>{t("monitoring.target")}</th>
-                    <th>{t("monitoring.outcome")}</th>
-                    <th>{t("monitoring.requestId")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredAudit.map((entry, idx) => (
-                    <tr key={String(entry.ID ?? idx)}>
-                      <td className="tabular">{formatDateTime(entry.At)}</td>
-                      <td className="cell-mono">
-                        {String(entry.Actor ?? "—")}
-                      </td>
-                      <td className="cell-mono cell-strong">
-                        {String(entry.Action ?? "—")}
-                      </td>
-                      <td className="cell-mono">
-                        {String(entry.Target ?? "—")}
-                      </td>
-                      <td>
-                        <Badge tone={statusTone(String(entry.Outcome ?? ""))}>
-                          {String(entry.Outcome ?? "—")}
-                        </Badge>
-                      </td>
-                      <td className="cell-mono">{String(entry.ID ?? "—")}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </article>
-      )}
+        )}
+      </SubTabs>
     </>
   );
 }
