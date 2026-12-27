@@ -7,6 +7,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { type Host, setHost, Workspace } from "./embed";
@@ -277,6 +278,11 @@ test("closing the drawer returns focus to the trigger of the host", async () => 
       />,
     );
     await screen.findByText("https://api.example/v1");
+    // The page focuses its title in an effect that can still be pending when
+    // the data shows. Let it run first, or it takes the focus back later.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.getElementById("title")),
+    );
     hostTrigger.focus();
     act(() => {
       window.dispatchEvent(new CustomEvent("delino:mobile-nav-toggle"));
