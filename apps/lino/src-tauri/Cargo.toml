@@ -15,6 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "=3.0.0-alpha.5", features = [] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "android", target_os = "ios"))'.dependencies]
+native-session = { path = "../../../crates/native-session" }
 reqwest = { version = "0.13", default-features = false, features = ["http2", "system-proxy", "form", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "=1.0.157"

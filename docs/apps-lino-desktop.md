@@ -35,7 +35,7 @@ The iOS share extension has no account credentials. Stage each batch under compl
 
 ## Storage
 
-Keep Logto credentials in process memory. Keep one pending OwnSand enrollment in macOS Keychain or Windows Credential Manager for retries across restarts. Clear it on success or rejection of an expired or revoked token. A timeout keeps the same token for retry. The agent also binds the pending enrollment to its original organization. The operating system protects the service state. Lino reads only the local management response.
+On desktop, keep Logto credentials in process memory. On iOS and Android, follow the [native mobile session rules](repository-auth-contract.md#native-mobile-sessions) to restore sign-in after a restart. Fetch the owner again from `GetHome` before showing any shared items. Keep one pending OwnSand enrollment in macOS Keychain or Windows Credential Manager for retries across restarts. Clear it on success or rejection of an expired or revoked token. A timeout keeps the same token for retry. The agent also binds the pending enrollment to its original organization. The operating system protects the service state. Lino reads only the local management response.
 
 ## Security
 

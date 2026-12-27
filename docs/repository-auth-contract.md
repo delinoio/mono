@@ -25,6 +25,10 @@ Every service uses [Delino Accounts](project-accounts.md) for account management
 - Services read shared account data from the Delino Accounts API at `https://accounts.api.delino.io`. Record each consuming service in the [API server contract](servers-accounts-api-foundation.md) before it calls the API.
 - Sign-in, sign-up and sign-in method management stay in Logto, according to the identity provider rules above.
 
+## Native mobile sessions
+
+DeliDev and Lino share `crates/native-session/`. On iOS and Android, store only the latest Logto refresh token for the app, tenant and client ID. Use the app's private iOS Keychain or Android Keystore-backed encrypted storage. Never return tokens to the webview. When the app restarts, create a new local session ID and request fresh access tokens on demand. Keep the saved grant on temporary network failures. Clear it on sign-out, `invalid_grant` or an API authentication rejection for that session. Desktop sessions stay in memory.
+
 ## Browser sign-in sessions
 
 The hosted apps use [delino-auth](packages-delino-auth-foundation.md) to start Logto sign-in on ordinary entry routes after session restoration finds no session. Callback pages, invitation handoffs and SandRun's GitHub setup keep their own recovery flows. Mock builds and builds without a Logto registration keep their existing entry screens.

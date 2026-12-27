@@ -3202,6 +3202,7 @@ test("DeliDev bundle inputs select the app builds except on a main push", (t) =>
     "apps/delidev/tauri.mjs",
     "apps/delidev/src/index.tsx",
     "cmds/byoa/main.go",
+    "crates/native-session/src/lib.rs",
     "crates/tauri-plugin-byoa/src/lib.rs",
     "crates/tauri-plugin-byoa/permissions/default.toml",
     "go/byoa/agent/find.go",

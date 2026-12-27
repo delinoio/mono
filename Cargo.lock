@@ -58,6 +58,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "android-native-keyring-store"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e7549eeb03c580838eb31a569a6784b55e81411c04e33de4e2756369c04f8f9"
+dependencies = [
+ "base64 0.22.1",
+ "jni 0.21.1",
+ "keyring-core",
+ "log",
+ "ndk-context",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "android-properties"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -988,6 +1006,7 @@ version = "0.3.6"
 dependencies = [
  "getrandom 0.4.3",
  "gtk4",
+ "native-session",
  "reqwest",
  "rfd",
  "rustix",
@@ -2693,6 +2712,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyring-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b62474079ee378452204a211fd13a2ba8fe769f6e57505bdf6265cc60aa951a2"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2773,6 +2801,7 @@ version = "0.1.8"
 dependencies = [
  "base64 0.22.1",
  "cc",
+ "native-session",
  "objc2-foundation",
  "reqwest",
  "rfd",
@@ -3017,6 +3046,19 @@ name = "multimap"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d87ecb2933e8aeadb3e3a02b828fed80a7528047e68b4f424523a0981a3a084"
+
+[[package]]
+name = "native-session"
+version = "0.1.0"
+dependencies = [
+ "android-native-keyring-store",
+ "keyring-core",
+ "security-framework",
+ "security-framework-sys",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
 
 [[package]]
 name = "native-tls"

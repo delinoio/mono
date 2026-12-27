@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use native_session::{Sessions, TokenLifetime};
 use reqwest::{Client, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -118,19 +119,18 @@ struct Token {
     expires_in: u64,
 }
 
-struct Session {
-    id: Uuid,
+#[derive(Default)]
+struct SessionData {
     #[cfg(target_os = "ios")]
     owner: Option<String>,
-    refresh: Secret,
-    tokens: HashMap<&'static str, (Instant, Secret)>,
+    tokens: HashMap<&'static str, (TokenLifetime, Secret)>,
 }
 
 pub struct Auth {
     client: Client,
     config: Option<Config>,
     attempt: Mutex<Option<Uuid>>,
-    session: Mutex<Option<Session>>,
+    session: Mutex<Sessions<SessionData>>,
 }
 
 pub async fn read_bytes(mut response: Response, max: usize) -> Result<Vec<u8>> {
@@ -156,6 +156,11 @@ impl Auth {
                 .map(|root| reqwest::Certificate::from_der(root))
                 .collect::<reqwest::Result<Vec<_>>>()?,
         );
+        let config = Config::from_build();
+        let session = Sessions::new(
+            "io.delino.lino.logto",
+            config.as_ref().map(|c| (c.tenant.as_str(), c.client_id)),
+        );
         Ok(Self {
             client: builder
                 .https_only(true)
@@ -163,9 +168,9 @@ impl Auth {
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(90))
                 .build()?,
-            config: Config::from_build(),
+            config,
             attempt: Mutex::default(),
-            session: Mutex::default(),
+            session: Mutex::new(session),
         })
     }
 
@@ -288,13 +293,11 @@ impl Auth {
                 return Err(CANCELED);
             }
             *attempt = None;
-            *self.session.lock().await = Some(Session {
-                id,
-                #[cfg(target_os = "ios")]
-                owner: None,
-                refresh,
-                tokens: HashMap::new(),
-            });
+            self.session
+                .lock()
+                .await
+                .start(id, refresh)
+                .map_err(|_| UNAVAILABLE)?;
             return Ok(id);
         }
         Err("sign_in_expired")
@@ -304,10 +307,10 @@ impl Auth {
         // Logto rotates the refresh token. Only one resource can refresh at a
         // time.
         let mut current = self.session.lock().await;
-        let session = current.as_mut().filter(|s| s.id == id).ok_or(EXPIRED)?;
-        let now = Instant::now();
-        if let Some((expiry, access)) = session.tokens.get(audience)
-            && *expiry > now
+        let session = current.get(id).ok_or(EXPIRED)?;
+        let issued = TokenLifetime::start();
+        if let Some((expiry, access)) = session.data.tokens.get(audience)
+            && expiry.valid()
         {
             return Ok(access.clone());
         }
@@ -316,27 +319,30 @@ impl Auth {
                 "oidc/token",
                 &[
                     ("client_id", self.config()?.client_id),
-                    ("refresh_token", &session.refresh),
+                    ("refresh_token", session.refresh()),
                     ("grant_type", "refresh_token"),
                     ("resource", audience),
                 ],
             )
             .await?;
         if data["error"] == "invalid_grant" {
-            *current = None;
+            current.expire(id);
             return Err(EXPIRED);
         }
         let token: Token = serde_json::from_value(data).map_err(|_| UNAVAILABLE)?;
-        if let Some(refresh) = token.refresh_token {
-            session.refresh = refresh
+        if token.refresh_token.as_ref().is_some_and(|r| r.is_empty()) {
+            return Err(UNAVAILABLE);
         }
+        current
+            .rotate(token.refresh_token)
+            .map_err(|_| UNAVAILABLE)?;
         if token.access_token.is_empty() || token.expires_in == 0 {
             return Err(UNAVAILABLE);
         }
-        session.tokens.insert(
+        current.get(id).ok_or(EXPIRED)?.data.tokens.insert(
             audience,
             (
-                now + Duration::from_secs(token.expires_in.min(86400).saturating_sub(30)),
+                issued.with_lifetime(token.expires_in),
                 token.access_token.clone(),
             ),
         );
@@ -346,9 +352,17 @@ impl Auth {
 
 #[tauri::command]
 pub async fn lino_status(auth: State<'_, Auth>) -> Result<Value> {
-    Ok(
-        json!({"platform":std::env::consts::OS,"configured":auth.config.is_some(),"sessionId":auth.session.lock().await.as_ref().map(|s|s.id)}),
-    )
+    let session_id = auth
+        .session
+        .lock()
+        .await
+        .status()
+        .map_err(|_| UNAVAILABLE)?;
+    Ok(json!({
+        "platform": std::env::consts::OS,
+        "configured": auth.config.is_some(),
+        "sessionId": session_id,
+    }))
 }
 #[tauri::command]
 pub async fn lino_sign_in(
@@ -366,9 +380,9 @@ pub async fn lino_sign_in(
 }
 #[tauri::command]
 pub async fn lino_sign_out(auth: State<'_, Auth>) -> Result<()> {
-    *auth.attempt.lock().await = None;
-    *auth.session.lock().await = None;
-    Ok(())
+    let mut attempt = auth.attempt.lock().await;
+    *attempt = None;
+    auth.session.lock().await.clear().map_err(|_| UNAVAILABLE)
 }
 
 #[tauri::command]
@@ -406,11 +420,11 @@ pub async fn lino_rpc(
     let status = response.status();
     tracing::info!(procedure, status = status.as_u16(), "lino_rpc");
     let mut current = auth.session.lock().await;
-    if current.as_ref().is_none_or(|s| s.id != session_id) {
+    if current.get(session_id).is_none() {
         return Err(rpc_error(EXPIRED));
     }
     if status.as_u16() == 401 {
-        *current = None;
+        current.expire(session_id);
         return Err(rpc_error(EXPIRED));
     }
     drop(current);
@@ -422,11 +436,8 @@ pub async fn lino_rpc(
         #[cfg(target_os = "ios")]
         if procedure == "/delino.lino.v1.LinoService/GetHome" {
             let mut current = auth.session.lock().await;
-            let session = current
-                .as_mut()
-                .filter(|session| session.id == session_id)
-                .ok_or_else(|| rpc_error(EXPIRED))?;
-            session.owner = value["userId"].as_str().map(String::from);
+            let session = current.get(session_id).ok_or_else(|| rpc_error(EXPIRED))?;
+            session.data.owner = value["userId"].as_str().map(String::from);
         }
         Ok(value)
     } else if value["code"].is_string() {
@@ -442,9 +453,8 @@ impl Auth {
         self.session
             .lock()
             .await
-            .as_ref()
-            .filter(|session| session.id == id)
-            .and_then(|session| session.owner.clone())
+            .get(id)
+            .and_then(|session| session.data.owner.clone())
             .filter(|owner| !owner.is_empty())
             .ok_or_else(|| rpc_error(EXPIRED))
     }

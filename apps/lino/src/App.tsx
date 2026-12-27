@@ -64,7 +64,10 @@ export function App() {
         .catch(() => console.warn("lino_tray_unavailable"));
   }, [session?.platform, t]);
 
-  async function run(operation: (current: number) => Promise<Session>) {
+  async function run(
+    operation: (current: number) => Promise<Session>,
+    failure: MessageKey = "auth.failed",
+  ) {
     const current = ++generation.current;
     setBusy(true);
     setError(undefined);
@@ -74,7 +77,7 @@ export function App() {
       if (current === generation.current) setSession(result);
     } catch (e) {
       if (current === generation.current && e !== "sign_in_canceled")
-        setError("auth.failed");
+        setError(failure);
     } finally {
       if (current === generation.current) {
         setBusy(false);
@@ -107,10 +110,12 @@ export function App() {
 
   const signOut = () =>
     run(async () => {
-      setSession((previous) => previous && { ...previous, sessionId: null });
+      // Discard the workspace immediately. If storage is unavailable, retry
+      // status (which retries deletion) before offering another sign-in.
+      setSession(undefined);
       await native.signOut();
       return native.status();
-    });
+    }, "common.failed");
   const signIn = (currentSession: Session) =>
     run(async (current) => {
       const sessionId = await native.signIn((next) => {

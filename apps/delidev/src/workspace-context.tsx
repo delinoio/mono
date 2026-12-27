@@ -117,9 +117,10 @@ export function WorkspaceProvider({
 }) {
   const { t } = useI18n();
   const rootClient = useQueryClient();
-  const status = useQuery({
+  const status = useQuery<AuthStatus | null>({
     queryKey: STATUS_KEY,
     queryFn: () => call<AuthStatus>("sand_status"),
+    refetchOnWindowFocus: (query) => query.state.data !== null,
     staleTime: 0,
   });
   const appInfo = useQuery({
@@ -135,7 +136,7 @@ export function WorkspaceProvider({
   const attempt = useRef(0);
 
   const expireSession = useCallback(() => {
-    rootClient.setQueryData<AuthStatus>(STATUS_KEY, (old) =>
+    rootClient.setQueryData<AuthStatus | null>(STATUS_KEY, (old) =>
       old?.session === session ? { ...old, session: null } : old,
     );
   }, [rootClient, session]);
@@ -178,22 +179,27 @@ export function WorkspaceProvider({
 
   const signOut = useCallback(async () => {
     ++attempt.current;
+    workspaceCache.clear();
+    void rootClient.cancelQueries({ queryKey: STATUS_KEY });
+    // Hide the workspace and sign-in until native storage settles.
+    rootClient.setQueryData(STATUS_KEY, null);
+    const [section] = parseRoute(window.location.hash);
+    if (section) navigate(hrefOf(section), { replace: true });
     try {
       await call("sand_sign_out");
-      workspaceCache.clear();
       rootClient.setQueryData(STATUS_KEY, { configured: true, session: null });
     } catch {
-      toast.error(t("error.internal"));
-      void status.refetch();
+      // Native status retries pending deletion. A failure shows Try again.
+      await status.refetch();
     } finally {
       setSigningIn(false);
       setDeviceCode("");
     }
-  }, [rootClient, status, t, workspaceCache]);
+  }, [rootClient, status, workspaceCache]);
 
   const inner = (
     <WorkspaceInner
-      status={status.data}
+      status={status.data ?? undefined}
       statusLoading={status.isLoading}
       statusError={status.isError ? status.error : undefined}
       retryStatus={() => void status.refetch()}

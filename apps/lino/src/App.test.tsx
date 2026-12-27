@@ -114,6 +114,27 @@ test.each(["ios", "android"])(
   },
 );
 
+test("failed mobile sign-out offers a storage retry before another sign-in", async () => {
+  mount(
+    () => home,
+    (name) => {
+      if (name === "lino_sign_out") throw "unavailable";
+    },
+    "android",
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: source["nav.settings"] }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: source["auth.signOut"] }),
+  );
+  await screen.findByText(source["common.failed"]);
+  await screen.findByRole("button", { name: source["common.retry"] });
+  expect(
+    screen.queryByRole("button", { name: source["auth.signIn"] }),
+  ).toBeNull();
+});
+
 test("iOS reviews the account and shared originals before saving and retries the same draft", async () => {
   let pending = true;
   const actions: unknown[] = [];
