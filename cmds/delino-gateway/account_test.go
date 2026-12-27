@@ -161,6 +161,16 @@ func TestReadBatch(t *testing.T) {
 			t.Errorf("%q: %v", text, err)
 		}
 	}
+	// A closing bracket after the object must not hide the rest of the line.
+	object := `{"Name":"a","Secret":"` + vendorKey + `"}`
+	for _, rest := range []string{"}", "]", `}{"Name":"b","Secret":"` + vendorKey + `"}`} {
+		if _, err := batch(object+rest, true); err == nil || !strings.Contains(err.Error(), "line 1 ") || strings.Contains(err.Error(), vendorKey) {
+			t.Errorf("%q: %v", rest, err)
+		}
+	}
+	if got, err := batch(object+" \t\r\n", true); err != nil || len(got) != 1 || got[0].Name != "a" {
+		t.Fatal(got, err)
+	}
 	// The error names the line and the field, but not the value.
 	for field, value := range map[string]string{
 		"/Name":                    `"Name":" b"`,
