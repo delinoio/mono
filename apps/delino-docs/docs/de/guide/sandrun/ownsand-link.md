@@ -30,7 +30,7 @@ Sobald die Verknüpfung **Aktiv** ist, startet SandRun Runner für wartende Anfr
 | **Aktiv**    | SandRun kann Sandboxes erstellen.                                                                               |
 | **Ungültig** | OwnSand hat den gespeicherten Schlüssel abgelehnt, etwa weil er widerrufen wurde. SandRun startet keine Runner. |
 
-Wenn die Verknüpfung **Ungültig** ist, wird auf allen Seiten die Meldung **Auftragsverteilung gestoppt** angezeigt. Neue und wartende Anfragen bleiben in der Warteschlange, bis ihre maximale Wartezeit abgelaufen ist. Ersetzen Sie den Schlüssel, um fortzufahren.
+Wenn die Verknüpfung **Ungültig** ist, wird auf allen Seiten die Meldung **Runner werden nicht gestartet** angezeigt. Neue und wartende Anfragen bleiben in der Warteschlange, bis ihre maximale Wartezeit abgelaufen ist. Ersetzen Sie den Schlüssel, um fortzufahren.
 
 ## API-Schlüssel ersetzen
 

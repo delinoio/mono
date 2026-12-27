@@ -165,7 +165,7 @@ Mit Hybrid verarbeitet Ihre Installation weiterhin alle Anfragen und behält die
    delino-gateway rpc hybrid.status
    ```
 
-   Die Konsole zeigt dieselben Daten unter **Zugriff** auf der Registerkarte **Hybrid** an. Nur der Eigentümer der Installation kann sie sehen.
+   Die Konsole zeigt dieselben Daten unter **Zugriff** auf der Registerkarte **Hybrid** an. Nur der Inhaber der Installation kann sie sehen.
 
 ### Richtlinie ändern
 

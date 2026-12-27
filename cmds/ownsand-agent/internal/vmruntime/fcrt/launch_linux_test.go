@@ -3,12 +3,14 @@
 package fcrt
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,8 +18,139 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/launcher"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
+
+func TestPrivilegedFirecrackerJail(t *testing.T) {
+	if os.Args[0] == "/firecracker" {
+		groups, err := os.Getgroups()
+		if err != nil || len(groups) != 0 || os.Getuid() != firstJailID || os.Getgid() != firstJailID || len(os.Environ()) != 0 {
+			t.Fatalf("unexpected child identity or environment: %d:%d, %v, %v", os.Getuid(), os.Getgid(), groups, err)
+		}
+		for _, path := range []string{"/proc", "/dev/net/tun", "../launch.json"} {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected path %s: %v", path, err)
+			}
+		}
+		if err := os.WriteFile("/outside-run", nil, 0o600); !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("jail root write: %v", err)
+		}
+		for _, path := range []string{diskFile, "run/probe"} {
+			if err := os.WriteFile(path, []byte("jailed"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return
+	}
+	if os.Getenv("OWNSAND_FC_TEST_JAIL") != "1" {
+		t.Skip("set OWNSAND_FC_TEST_JAIL=1 and CGO_ENABLED=0 on a privileged Linux host")
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, err := New(Options{Binary: binary})
+	if err != nil || !instance.jail {
+		t.Fatalf("expected a privileged runtime: %v", err)
+	}
+	machine := &vm{id: "probe", dir: t.TempDir(), network: ownsandv1.NetworkMode_NETWORK_MODE_NONE}
+	if err := instance.register(machine); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{diskFile, "launch.json"} {
+		if err := os.WriteFile(filepath.Join(machine.dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := machine.prepareJail(t.Context(), binary); err != nil {
+		t.Fatal(err)
+	}
+	cmd := machine.jailCommand()
+	cmd.Args = []string{cmd.Path, "-test.run=^TestPrivilegedFirecrackerJail$"}
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := launcher.StartContext(t.Context(), cmd); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("jailed child: %v: %s", err, output.String())
+	}
+	if data, err := os.ReadFile(filepath.Join(machine.dir, diskFile)); err != nil || string(data) != "jailed" {
+		t.Fatalf("disk: %q, %v", data, err)
+	}
+}
+
+func TestJailLaunchIsolation(t *testing.T) {
+	instance := bareRuntime(Options{})
+	instance.jail = true
+	first := &vm{id: "one", dir: t.TempDir(), network: ownsandv1.NetworkMode_NETWORK_MODE_NONE}
+	second := &vm{id: "two", dir: t.TempDir(), network: ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND}
+	for _, machine := range []*vm{first, second} {
+		instance.nextJailID = 0
+		if err := instance.register(machine); err != nil {
+			t.Fatal(err)
+		}
+		cmd := machine.jailCommand()
+		attr := cmd.SysProcAttr
+		if cmd.Dir != "/" || attr.Chroot != filepath.Join(machine.dir, jailDir) || !attr.Setpgid || cmd.Env == nil || len(cmd.Env) != 0 {
+			t.Fatalf("unsafe launch: dir=%s, attributes=%+v, env entries=%d", cmd.Dir, attr, len(cmd.Env))
+		}
+		if !slices.Equal(cmd.Args, []string{"/firecracker", "--api-sock", "run/api.sock", "--id", idPrefix + machine.id}) {
+			t.Fatalf("arguments: %q", cmd.Args)
+		}
+		cred := attr.Credential
+		if cred == nil || cred.Uid == 0 || cred.Uid != uint32(machine.uid) || cred.Gid != cred.Uid || cred.NoSetGroups || len(cred.Groups) != 0 {
+			t.Fatalf("credentials: %+v", cred)
+		}
+		flags := uintptr(unix.CLONE_NEWNS | unix.CLONE_NEWIPC | unix.CLONE_NEWUTS)
+		if machine == first {
+			flags |= unix.CLONE_NEWNET
+		}
+		if attr.Cloneflags != flags {
+			t.Fatalf("namespace flags: %x, want %x", attr.Cloneflags, flags)
+		}
+	}
+	if first.uid == second.uid {
+		t.Fatal("concurrent VMs share credentials")
+	}
+}
+
+func TestJailSetupFailureNeverStartsDirectly(t *testing.T) {
+	instance := bareRuntime(Options{Binary: "unresolved"})
+	instance.jail = true
+	instance.launchProcess = func(context.Context, *exec.Cmd) error {
+		t.Fatal("launched despite jail failure")
+		return nil
+	}
+	machine := &vm{id: "failed", dir: t.TempDir()}
+	if err := instance.register(machine); err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.startProcess(t.Context(), machine); err == nil || !strings.Contains(err.Error(), "prepare Firecracker jail") {
+		t.Fatalf("start error: %v", err)
+	}
+	instance.jailErr = errors.New("missing privileges")
+	if err := instance.register(&vm{id: "blocked"}); !errors.Is(err, instance.jailErr) {
+		t.Fatalf("registration: %v", err)
+	}
+}
+
+func TestJailSocketRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, apiSocket)
+	if err := os.Symlink("/nonexistent", socket); err != nil {
+		t.Fatal(err)
+	}
+	if conn, err := dialSocket(t.Context(), socket); err == nil {
+		conn.Close()
+		t.Fatal("accepted link")
+	} else if !strings.Contains(err.Error(), "not a socket") {
+		t.Fatalf("did not reject the link itself: %v", err)
+	}
+}
 
 // barrierWait bounds every wait of a fake-driven ordering test.
 const barrierWait = 5 * time.Second

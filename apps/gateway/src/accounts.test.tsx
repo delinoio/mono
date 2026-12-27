@@ -146,6 +146,9 @@ const row = (name: string) =>
 const sent = (calls: { action: string; input: Values }[], action: string) =>
   calls.filter((call) => call.action === action).map((call) => call.input);
 
+// The plan cycle dates of these accounts must stay in the future. The console
+// shows "now" for a past reset and a weekday for one in the next six days, so
+// a near date makes the page test fail when the real clock reaches it.
 const four = [
   account("glm-1", {
     Providers: ["kimi-code"],
@@ -157,12 +160,12 @@ const four = [
   account("go-1", {
     Details: details({
       FeeUSD: "10",
-      RenewsAt: "2027-01-04T12:00:00Z",
+      RenewsAt: "2099-01-04T12:00:00Z",
       ListValueUSD: "61.5",
       Windows: [
         plan("weekly", 29, after(3 * 24 * 60)),
         plan("five_hour", 62, after(220)),
-        plan("monthly", null, "2027-01-04T12:00:00Z", "estimated"),
+        plan("monthly", null, "2099-01-04T12:00:00Z", "estimated"),
       ],
     }),
   }),
@@ -171,7 +174,7 @@ const four = [
     Until: after(72),
     Details: details({
       FeeUSD: "10",
-      RenewsAt: "2027-01-11T12:00:00Z",
+      RenewsAt: "2099-01-11T12:00:00Z",
       ListValueUSD: "12.5",
       Windows: [plan("five_hour", 100, after(72))],
     }),

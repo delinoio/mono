@@ -43,4 +43,4 @@ Lino Desktop fonctionne sous macOS et Windows. Lorsque vous vous connectez avec 
 2. Installez Lino Desktop sous macOS ou Windows et connectez-vous via votre navigateur.
 3. Choisissez **Chat uniquement** pour enregistrer et rechercher des souvenirs immédiatement, ou configurez votre ordinateur pour exécuter des tâches privées en arrière-plan dans un bac à sable.
 
-Vous souhaitez savoir comment Delino gère vos fichiers, vos appareils et vos autorisations ? Consultez la page [Confidentialité et matériel](/fr/privacy) ou explorez les [Outils de développement](/fr/developers) si vous recherchez des passerelles, des bacs à sable et des agents d’exécution CI.
+Vous souhaitez savoir comment Delino gère vos fichiers, vos appareils et vos autorisations ? Consultez la page [Confidentialité et matériel](/fr/privacy) ou explorez les [Outils de développement](/fr/developers) si vous recherchez des passerelles, des bacs à sable et des exécuteurs CI.

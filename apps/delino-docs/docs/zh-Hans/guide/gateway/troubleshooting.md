@@ -12,7 +12,7 @@
 对于所有问题，`serve` 都会输出同一条消息：`gateway failed. Check the installation settings, database and listener`。请按以下顺序排查原因：
 
 1. **数据库：** 在同一台主机或同一个容器中，使用 `psql "$DATABASE_URL"` 连接数据库。数据库角色必须有权创建表。在容器中，`127.0.0.1` 指向的不是宿主机。
-2. **安装密钥：** 以下命令必须输出 `32`：
+2. **安装实例密钥：** 以下命令必须输出 `32`：
 
    ```sh
    printf '%s' "$MASTER_KEY" | openssl base64 -d -A | wc -c
@@ -69,7 +69,7 @@
 
 ### 401 或 403 `upstream_failure`
 
-提供商拒绝了提供商密钥或请求，且没有其他路由可以处理该请求。请在提供商处检查密钥，并[保存新的密钥值](/zh-Hans/guide/gateway/providers#rotate)。`credential.list` 会显示密钥是否[已被封禁](/zh-Hans/guide/gateway/routing#blocked-keys)。
+提供商拒绝了提供商密钥或请求，且没有其他路由可以处理该请求。请在提供商处检查密钥，并[保存新机密](/zh-Hans/guide/gateway/providers#rotate)。`credential.list` 会显示密钥是否[已被封禁](/zh-Hans/guide/gateway/routing#blocked-keys)。
 
 ### `credential_exhausted`
 

@@ -4,22 +4,22 @@ Eine Organisation umfasst Geräte, Sandboxes, Snapshots, Mitglieder und API-Schl
 
 ## Rollen {#roles}
 
-| Aktion                                                                  | Inhaber | Admin | Mitglied | API-Schlüssel |
-| ----------------------------------------------------------------------- | ------- | ----- | -------- | ------------- |
-| Sandboxes erstellen, verwenden, pausieren und löschen                   | Ja      | Ja    | Ja       | Ja            |
-| Snapshots und Vorlagen erstellen, exportieren und löschen               | Ja      | Ja    | Ja       | Ja            |
-| Geräte und die Versionsrichtlinie für den Agenten einsehen              | Ja      | Ja    | Ja       | Ja            |
-| Abrechnungsstatus einsehen                                              | Ja      | Ja    | Ja       | Ja            |
-| Organisation und ihre Mitglieder einsehen                               | Ja      | Ja    | Ja       | Nein          |
-| Registrierungstoken erstellen, Gerätelimits festlegen, Geräte entfernen | Ja      | Ja    | Nein     | Nein          |
-| Versionsrichtlinie für den Agenten ändern                               | Ja      | Ja    | Nein     | Nein          |
-| API-Schlüssel erstellen und widerrufen                                  | Ja      | Ja    | Nein     | Nein          |
-| Mitglieder einladen und entfernen, Rollen ändern                        | Ja      | Ja    | Nein     | Nein          |
-| Kontostand und Nutzung einsehen                                         | Ja      | Ja    | Nein     | Nein          |
-| Abrechnungskonto verknüpfen und Verknüpfung aufheben                    | Ja      | Nein  | Nein     | Nein          |
-| Inhaberschaft übertragen, Organisation löschen                          | Ja      | Nein  | Nein     | Nein          |
+| Aktion                                                                  | Inhaber | Administrator | Mitglied | API-Schlüssel |
+| ----------------------------------------------------------------------- | ------- | ------------- | -------- | ------------- |
+| Sandboxes erstellen, verwenden, pausieren und löschen                   | Ja      | Ja            | Ja       | Ja            |
+| Snapshots und Vorlagen erstellen, exportieren und löschen               | Ja      | Ja            | Ja       | Ja            |
+| Geräte und die Versionsrichtlinie für den Agenten einsehen              | Ja      | Ja            | Ja       | Ja            |
+| Abrechnungsstatus einsehen                                              | Ja      | Ja            | Ja       | Ja            |
+| Organisation und ihre Mitglieder einsehen                               | Ja      | Ja            | Ja       | Nein          |
+| Registrierungstoken erstellen, Gerätelimits festlegen, Geräte entfernen | Ja      | Ja            | Nein     | Nein          |
+| Versionsrichtlinie für den Agenten ändern                               | Ja      | Ja            | Nein     | Nein          |
+| API-Schlüssel erstellen und widerrufen                                  | Ja      | Ja            | Nein     | Nein          |
+| Mitglieder einladen und entfernen, Rollen ändern                        | Ja      | Ja            | Nein     | Nein          |
+| Kontostand und Nutzung einsehen                                         | Ja      | Ja            | Nein     | Nein          |
+| Abrechnungskonto verknüpfen und Verknüpfung aufheben                    | Ja      | Nein          | Nein     | Nein          |
+| Inhaberschaft übertragen, Organisation löschen                          | Ja      | Nein          | Nein     | Nein          |
 
-Eine Organisation hat genau einen Inhaber. Ein Admin kann den Inhaber weder entfernen noch dessen Rolle ändern.
+Eine Organisation hat genau einen Inhaber. Ein Administrator kann den Inhaber weder entfernen noch dessen Rolle ändern.
 
 Sandboxes, Snapshots und Vorlagen gehören der Organisation, nicht der Person, die sie erstellt hat. Jedes Mitglied kann sie verwenden und löschen. Wenn Personen die Sandboxes der anderen nicht sehen dürfen, verwenden Sie separate Organisationen.
 
@@ -34,7 +34,7 @@ Ein Link ist 7 Tage lang gültig und kann nur einmal verwendet werden. OwnSand v
 
 ## Rolle eines Mitglieds ändern oder Mitglied entfernen {#members}
 
-Unter **Mitglieder** kann ein Inhaber oder Admin die Rolle in der Liste ändern oder **Entfernen** wählen. Mit **Organisation verlassen** können Sie eine Organisation verlassen. Der Inhaber muss zuvor die Inhaberschaft übertragen.
+Unter **Mitglieder** kann ein Inhaber oder Administrator die Rolle in der Liste ändern oder **Entfernen** wählen. Mit **Organisation verlassen** können Sie eine Organisation verlassen. Der Inhaber muss zuvor die Inhaberschaft übertragen.
 
 Wenn Sie ein Mitglied entfernen:
 
@@ -50,7 +50,7 @@ Programme, CI-Jobs und die CLI verwenden einen API-Schlüssel. Ein Schlüssel ge
 1. Öffnen Sie in der Konsole **API-Schlüssel** und wählen Sie **API-Schlüssel erstellen**.
 2. Geben Sie einen Namen ein, der erkennen lässt, welches Programm den Schlüssel verwendet, und wählen Sie **Schlüssel erstellen**.
 3. Kopieren Sie den Schlüssel. Er beginnt mit `osk_`. Die Konsole zeigt ihn nur einmal an.
-4. Speichern Sie ihn im Geheimnisspeicher des Programms und stellen Sie ihn als `OWNSAND_API_KEY` bereit.
+4. Speichern Sie ihn im Secret-Store des Programms und stellen Sie ihn als `OWNSAND_API_KEY` bereit.
 
 Ein Schlüssel läuft nicht ab, und seine Berechtigungen lassen sich nicht einschränken. Verwenden Sie für jedes Programm einen eigenen Schlüssel, damit Sie einen ersetzen können, ohne die anderen zu beeinträchtigen.
 
@@ -67,12 +67,12 @@ Sie können einen widerrufenen Schlüssel nicht wiederherstellen.
 | Registerkarte unter **Einstellungen** | Inhalt                                                                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | **Allgemein & Richtlinie**            | Organisations-ID, Ihre Rolle und die [Versionsrichtlinie für den Agenten](/de/guide/ownsand/manage-devices#updates) |
-| **Abrechnung & Nutzung**              | Abrechnungskonto, Kontostand und Nutzung im laufenden Monat. Für Inhaber und Admins                                 |
+| **Abrechnung & Nutzung**              | Abrechnungskonto, Kontostand und Nutzung im laufenden Monat. Für Inhaber und Administratoren                        |
 | **Gefahrenbereich**                   | Inhaberschaft übertragen und Organisation löschen. Für den Inhaber                                                  |
 
 ### Inhaberschaft übertragen
 
-Der neue Inhaber muss bereits Mitglied sein. Wählen Sie im **Gefahrenbereich** unter **Neuer Inhaber** das Mitglied und dann **Übertragen**. Sie werden zum Admin.
+Der neue Inhaber muss bereits Mitglied sein. Wählen Sie im **Gefahrenbereich** unter **Neuer Inhaber** das Mitglied und dann **Übertragen**. Sie werden zum Administrator.
 
 **Warnung:** Beim Übertragen der Inhaberschaft wird die Verknüpfung mit dem Abrechnungskonto aufgehoben. Die Organisation bleibt gesperrt, bis der neue Inhaber ein Abrechnungskonto verknüpft. Wenn nach 3 Tagen noch keine Verknüpfung besteht, pausiert OwnSand die laufenden Sandboxes.
 
@@ -86,5 +86,5 @@ OwnSand protokolliert Änderungen an Mitgliedern, Einladungen, Geräten, Registr
 
 ## Nächste Schritte
 
-- [Sicherheit und Daten](/de/guide/ownsand/security): So speichert OwnSand Anmeldedaten.
+- [Sicherheit und Daten](/de/guide/ownsand/security): So speichert OwnSand Zugangsdaten.
 - [Konten und Abrechnung](/de/guide/accounts-billing): Abrechnungskonten und Preise.

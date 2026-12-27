@@ -50,7 +50,7 @@ Bei der [gehosteten Inferenz](/de/guide/gateway/cloud#hosted) laufen Anfragen ü
 - Virtuelle Schlüssel und Verwaltungstokens sind voneinander getrennt. Eine Anwendung mit einem virtuellen Schlüssel kann die Konfiguration weder lesen noch ändern.
 - Bei einem unbekannten Preis, einer unbekannten Funktion, einem veralteten Modell oder einer fehlenden Berechtigung lehnt das Gateway die Anfrage ab, statt den Anbieter aufzurufen.
 - Das Gateway sendet einen Anbieterschlüssel nur an die registrierte Basis-URL und folgt keinen Weiterleitungen.
-- Ein [eigenes Konto](/de/guide/gateway/account-pools#rules) antwortet nur für die virtuellen Schlüssel seines Eigentümers. Ein Administrator kann es nicht nutzen.
+- Ein [eigenes Konto](/de/guide/gateway/account-pools#rules) antwortet nur für die virtuellen Schlüssel seines Inhabers. Ein Administrator kann es nicht nutzen.
 - Ein KI-Agent, der den [MCP-Server](/de/guide/gateway/ai-agents) verwendet, erhält nie einen Anbieterschlüssel.
 - Die Konsole speichert die Sitzung in einem Cookie, das Skripte nicht lesen können (`HttpOnly`, `SameSite=Strict` und bei HTTPS `Secure`). Sie verwendet keine externen Server.
 - Ein blockierter oder zugelassener Tool-Aufruf ist nur eine Entscheidung über die Modellanfrage. Das Programm, das das Tool ausführt, muss die Berechtigung erneut prüfen.
@@ -67,7 +67,7 @@ Sie sind für TLS, die Zugriffsbeschränkung für `/metrics`, den Datenbankzugri
 | Anbieterschlüssel eines eigenen Kontos | Vom Anbieter | `delino-gateway account reconnect`. Siehe [Pools aus eigenen Konten](/de/guide/gateway/account-pools#manage).                                        |
 | Dienstkontotoken                       | `dgsa_`      | Erstellen Sie ein neues Dienstkonto und widerrufen Sie das alte.                                                                                     |
 | Persönliche Sitzung                    | `dgs_`       | Widerrufen Sie sie unter **Meine Sitzungen** und melden Sie sich erneut an.                                                                          |
-| Passwort                               | Keines       | Der Eigentümer der Installation [erstellt ein Wiederherstellungstoken](/de/guide/gateway/access).                                                    |
+| Passwort                               | Keines       | Der Inhaber der Installation [erstellt ein Wiederherstellungstoken](/de/guide/gateway/access).                                                       |
 | Hybrid-Token und Signaturschlüssel     | `dgh_`       | `delino-gateway cloud rotate`. Siehe [Gateway Cloud](/de/guide/gateway/cloud#hybrid).                                                                |
 | Webhook-Secret, Secret-Store-Token     | Keines       | Ändern Sie die Einstellung für jeden Prozess und starten Sie das Gateway neu.                                                                        |
 | Datenbankpasswort                      | Keines       | Ändern Sie es in PostgreSQL und in `DATABASE_URL` und starten Sie das Gateway neu.                                                                   |

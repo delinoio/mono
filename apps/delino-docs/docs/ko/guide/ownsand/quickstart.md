@@ -154,4 +154,4 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 - [더 큰 Linux 이미지](/ko/guide/ownsand/larger-linux-image): 패키지 관리자와 필요한 도구가 포함된 샌드박스.
 - [샌드박스](/ko/guide/ownsand/sandboxes): 모든 생성 옵션과 시간 제한.
-- [조직 및 접근 권한](/ko/guide/ownsand/organizations): 팀원 초대.
+- [조직 및 접근 권한](/ko/guide/ownsand/organizations): 팀 멤버 초대.

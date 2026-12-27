@@ -1,6 +1,6 @@
 # Sesiones de desarrollo
 
-Una sesión de desarrollo es un entorno aislado para un solo usuario. Usted puede copiar en él sus archivos de trabajo, ejecutar compilaciones y pruebas en otro sistema y descargar los resultados. Por ejemplo, puede probar una compilación para macOS desde un equipo con Linux.
+Una sesión de desarrollo es un sandbox para un solo usuario. Usted puede copiar en él sus archivos de trabajo, ejecutar compilaciones y pruebas en otro sistema y descargar los resultados. Por ejemplo, puede probar una compilación para macOS desde un equipo con Linux.
 
 Las sesiones de desarrollo se usan con la [CLI](/es/guide/sandrun/cli), el [servidor MCP](/es/guide/sandrun/mcp) para agentes de programación o el [SDK de Go](/es/guide/sandrun/go-sdk). En la consola puede ver la lista de sesiones, pausarlas, reanudarlas y eliminarlas, pero no puede ver los comandos, la salida ni los archivos.
 
@@ -27,19 +27,19 @@ delino sandrun session create --label "fix login" --wait 10m macos-dev
 
 Una sesión puede tener los siguientes estados:
 
-| Estado          | Significado                                                                                                                                                 |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `queued`        | La sesión está esperando a que haya capacidad disponible en un dispositivo.                                                                                 |
-| `starting`      | SandRun está preparando el entorno aislado.                                                                                                                 |
-| `running`       | Usted puede ejecutar comandos y copiar archivos.                                                                                                            |
-| `pausing`       | SandRun está pausando la sesión.                                                                                                                            |
-| `paused`        | La sesión está en pausa. Conserva sus archivos y procesos, pero no puede ejecutar comandos ni copiar archivos.                                              |
-| `resume-queued` | Usted ha reanudado la sesión y esta espera a que el dispositivo que la contiene pueda continuarla.                                                          |
-| `resuming`      | La sesión se está reanudando.                                                                                                                               |
-| `ended`         | Usted eliminó la sesión o esta alcanzó un límite de tiempo.                                                                                                 |
-| `canceled`      | La sesión se eliminó antes de iniciarse o se eliminó su perfil o el vínculo con OwnSand.                                                                    |
-| `expired`       | La sesión superó el tiempo máximo de espera en cola.                                                                                                        |
-| `failed`        | El entorno aislado no pudo iniciarse, ningún dispositivo puede ejecutar el perfil, no se pudo restaurar una sesión en pausa o se perdió el entorno aislado. |
+| Estado          | Significado                                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `queued`        | La sesión está esperando a que haya capacidad disponible en un dispositivo.                                                                 |
+| `starting`      | SandRun está preparando el sandbox.                                                                                                         |
+| `running`       | Usted puede ejecutar comandos y copiar archivos.                                                                                            |
+| `pausing`       | SandRun está pausando la sesión.                                                                                                            |
+| `paused`        | La sesión está en pausa. Conserva sus archivos y procesos, pero no puede ejecutar comandos ni copiar archivos.                              |
+| `resume-queued` | Usted ha reanudado la sesión y esta espera a que el dispositivo que la contiene pueda continuarla.                                          |
+| `resuming`      | La sesión se está reanudando.                                                                                                               |
+| `ended`         | Usted eliminó la sesión o esta alcanzó un límite de tiempo.                                                                                 |
+| `canceled`      | La sesión se eliminó antes de iniciarse o se eliminó su perfil o el vínculo con OwnSand.                                                    |
+| `expired`       | La sesión superó el tiempo máximo de espera en cola.                                                                                        |
+| `failed`        | El sandbox no pudo iniciarse, ningún dispositivo puede ejecutar el perfil, no se pudo restaurar una sesión en pausa o se perdió el sandbox. |
 
 `delino sandrun session get <session-id>` muestra el estado en el formato `REQUEST_STATE_RUNNING`. Si la sesión ha finalizado, `end_reason` indica la causa. En [Cola y ejecutores](/es/guide/sandrun/queue) se explican todas las causas.
 
@@ -104,13 +104,13 @@ Notas:
 
 ### Comandos de larga duración
 
-La ejecución de un comando no depende de la terminal. Si pulsa Ctrl-C o se interrumpe la conexión, el comando sigue ejecutándose en el entorno aislado. Después de pulsar Ctrl-C, la CLI muestra el comando para volver a conectarse a la salida:
+La ejecución de un comando no depende de la terminal. Si pulsa Ctrl-C o se interrumpe la conexión, el comando sigue ejecutándose en el sandbox. Después de pulsar Ctrl-C, la CLI muestra el comando para volver a conectarse a la salida:
 
 ```text
 error: interrupted. Detached from the output stream after the command started. Continue with: delino sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
 ```
 
-`attach` muestra la salida a partir de las posiciones indicadas y termina con el código de salida del comando. El entorno aislado conserva los últimos 8 MiB de la salida estándar y los últimos 8 MiB de la salida de error estándar hasta 10 minutos después de que termine el comando. Si alguna parte ya no está disponible, la CLI muestra una advertencia y termina con el código `255`.
+`attach` muestra la salida a partir de las posiciones indicadas y termina con el código de salida del comando. El sandbox conserva los últimos 8 MiB de la salida estándar y los últimos 8 MiB de la salida de error estándar hasta 10 minutos después de que termine el comando. Si alguna parte ya no está disponible, la CLI muestra una advertencia y termina con el código `255`.
 
 Para detener un comando, use `--timeout`, detenga el proceso con otro `exec` o elimine la sesión.
 
@@ -142,7 +142,7 @@ delino sandrun session wait --timeout 10m <session-id>
 En la consola, seleccione **Pausar** o **Reanudar** en la página **Sesiones de desarrollo**. Solo el propietario de una sesión puede pausarla y reanudarla.
 
 - Ambos comandos terminan de inmediato. Puede reanudar la sesión cuando su estado es `paused`.
-- Una sesión reanudada espera en la cola con la prioridad y el tiempo máximo de espera en cola de su perfil. Solo puede continuar en el dispositivo que contiene su entorno aislado.
+- Una sesión reanudada espera en la cola con la prioridad y el tiempo máximo de espera en cola de su perfil. Solo puede continuar en el dispositivo que contiene su sandbox.
 - Si antes se agota el tiempo máximo de espera en cola, la sesión vuelve a `paused` y puede ejecutar `resume` de nuevo. `wait` no termina mientras la sesión está en `paused`, así que indique `--timeout`.
 - El **TTL de inactividad** no corre mientras la sesión está en pausa, pero el **TTL máximo** sí.
 - Una sesión en pausa sigue contando para el límite de sesiones por usuario. Con la configuración predeterminada del agente del dispositivo, también conserva sus vCPU y su memoria en el dispositivo y se pierde si se reinicia el dispositivo o el agente. Consulte [Pausar y reanudar en OwnSand](/es/guide/ownsand/sandboxes#pause).
@@ -158,7 +158,7 @@ Esto elimina todos los archivos de la sesión y detiene todos los comandos en ej
 Si no elimina la sesión, OwnSand la elimina cuando se alcanza uno de los límites del perfil:
 
 - el **TTL de inactividad**, si no se ejecuta ningún comando ni nadie copia archivos durante ese tiempo
-- el **TTL máximo** desde la creación del entorno aislado, incluso si hay un comando en ejecución o la sesión está en pausa. Un perfil puede no tener TTL máximo.
+- el **TTL máximo** desde la creación del sandbox, incluso si hay un comando en ejecución o la sesión está en pausa. Un perfil puede no tener TTL máximo.
 
 La sesión no finaliza cuando usted cierra la terminal. Para ver sus sesiones, ejecute `delino sandrun session list`. No es posible ampliar los límites de tiempo de una sesión.
 

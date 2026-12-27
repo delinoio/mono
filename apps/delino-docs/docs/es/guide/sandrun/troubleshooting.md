@@ -10,7 +10,7 @@ Busque el estado o el mensaje que ve. Las páginas **Solicitudes** y **Ejecutore
 | `invalid ownsand_api_key: OwnSand rejected the key`                                             | La clave es incorrecta o se revocó. Cree una clave nueva.                                                                                                                                        |
 | `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | El ID de la organización y la clave pertenecen a organizaciones distintas.                                                                                                                       |
 | `this OwnSand organization is already linked to another SandRun organization`                   | Una organización de OwnSand solo puede vincularse a una organización de SandRun. Elimine primero el otro vínculo.                                                                                |
-| **Se ha detenido la asignación de solicitudes**                                                 | OwnSand rechazó la clave de API guardada. [Sustituya la clave](/es/guide/sandrun/ownsand-link).                                                                                                  |
+| **Los ejecutores no se inician**                                                                | OwnSand rechazó la clave de API guardada. [Sustituya la clave](/es/guide/sandrun/ownsand-link).                                                                                                  |
 | **No hay dispositivos** en **Grupo de dispositivos**                                            | La organización de OwnSand no tiene ningún dispositivo. [Añada un dispositivo](/es/guide/ownsand/quickstart).                                                                                    |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | El enlace de instalación de GitHub tiene más de 10 minutos o ya se utilizó. Vuelva a seleccionar **Conectar GitHub**.                                                                            |
 | **No tiene permiso para realizar esta acción.** después de que GitHub le devuelva a la consola  | Su cuenta de GitHub no tiene acceso de administrador a la organización de GitHub. Una persona con ese acceso debe desinstalar la aplicación en GitHub y después seleccionar **Conectar GitHub**. |
@@ -20,10 +20,10 @@ Busque el estado o el mensaje que ve. Las páginas **Solicitudes** y **Ejecutore
 
 ## Una solicitud permanece en la cola
 
-1. Si la consola muestra **Se ha detenido la asignación de solicitudes**, sustituya la clave de API de OwnSand.
-2. En la página **Vista general**, revise el **Grupo de dispositivos**. Debe haber un dispositivo **En línea** con suficientes vCPU, memoria y espacio en disco disponibles para el perfil. Los entornos aislados que no creó SandRun también consumen recursos.
-3. Para macOS, cuente los entornos aislados de macOS que hay en el Mac. El límite es de dos. Con una plantilla de macOS, solo puede ejecutarse un entorno aislado de ese origen, y el entorno a partir del cual usted creó la plantilla también cuenta. Consulte [Imágenes de ejecutor](/es/guide/sandrun/images).
-4. Si un ejecutor permanece en el estado **Creando**, revise el estado de facturación en OwnSand. Si no tiene saldo ni una suscripción activa, OwnSand rechaza la creación de nuevos entornos aislados. La solicitud continúa cuando usted soluciona el problema de [facturación](/es/guide/accounts-billing/non-payment).
+1. Si la consola muestra **Los ejecutores no se inician**, sustituya la clave de API de OwnSand.
+2. En la página **Vista general**, revise el **Grupo de dispositivos**. Debe haber un dispositivo **En línea** con suficientes vCPU, memoria y espacio en disco disponibles para el perfil. Los sandboxes que no creó SandRun también consumen recursos.
+3. Para macOS, cuente los sandboxes de macOS que hay en el Mac. El límite es de dos. Con una plantilla de macOS, solo puede ejecutarse un sandbox de ese origen, y el sandbox a partir del cual usted creó la plantilla también cuenta. Consulte [Imágenes de ejecutor](/es/guide/sandrun/images).
+4. Si un ejecutor permanece en el estado **Creando**, revise el estado de facturación en OwnSand. Si no tiene saldo ni una suscripción activa, OwnSand rechaza la creación de nuevos sandboxes. La solicitud continúa cuando usted soluciona el problema de [facturación](/es/guide/accounts-billing/non-payment).
 5. Si otras solicitudes tienen mayor prioridad, espere o cambie la prioridad en el perfil. El cambio solo se aplica a las solicitudes nuevas.
 
 ## Ningún dispositivo cumple los requisitos
@@ -31,17 +31,17 @@ Busque el estado o el mensaje que ve. Las páginas **Solicitudes** y **Ejecutore
 Ningún dispositivo puede ejecutar el perfil, ni siquiera cuando está inactivo. Las causas habituales son:
 
 - El perfil necesita más vCPU, memoria o espacio en disco de lo que permiten los límites de cada dispositivo.
-- Usted no ha establecido límites para el dispositivo en OwnSand. Un dispositivo nuevo no ejecuta ningún entorno aislado hasta que un administrador establece los límites.
+- Usted no ha establecido límites para el dispositivo en OwnSand. Un dispositivo nuevo no ejecuta ningún sandbox hasta que un administrador establece los límites.
 - El sistema operativo invitado es macOS, pero ningún Mac con chip de Apple tiene la imagen base de macOS.
 - La plantilla procede de una instantánea que no se exportó y el dispositivo que contiene la instantánea ya no está disponible en la organización.
 - La arquitectura de la plantilla es distinta de la de los dispositivos.
 
 ## Error al iniciar el ejecutor
 
-SandRun lo intentó tres veces. La consola no muestra la causa detallada. Cree un entorno aislado a partir del mismo origen en OwnSand y compruebe lo siguiente:
+SandRun lo intentó tres veces. La consola no muestra la causa detallada. Cree un sandbox a partir del mismo origen en OwnSand y compruebe lo siguiente:
 
 1. La imagen tiene todas las [herramientas para este tipo de trabajo](/es/guide/sandrun/images).
-2. El entorno aislado puede conectarse a internet y descargar archivos de `github.com`.
+2. El sandbox puede conectarse a internet y descargar archivos de `github.com`.
 3. El disco del perfil es al menos tan grande como el de la plantilla y tiene espacio para el programa del ejecutor.
 4. En las sesiones de desarrollo, la ruta del espacio de trabajo no corresponde a un archivo existente.
 5. Si usa una plantilla de OwnSand, la plantilla sigue existiendo.

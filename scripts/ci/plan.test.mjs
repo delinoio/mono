@@ -380,6 +380,8 @@ test("files that tooling tests read select those tests", async (t) => {
     ["servers/accounts-api/scripts/dev.mjs", [workspaceNode]],
     ["servers/lino-api/scripts/dev.mjs", [workspaceNode]],
     ["servers/sandflow-api/scripts/dev.mjs", [workspaceNode]],
+    ["servers/sandflow-api/scripts/worker.mjs", [workspaceNode]],
+    ["apps/delidev/third-party-licenses.mjs", [workspaceNode]],
     ["servers/ownsand-api/scripts/dev.mjs", [workspaceNode]],
     ["servers/sandrun-api/scripts/dev.mjs", [workspaceNode]],
     ["oss-servers/gateway/dev/dev.mjs", [workspaceNode]],
@@ -455,6 +457,8 @@ test("files that package tasks read outside their package select workspace tasks
     "scripts/ci/workspace-packages.mjs",
     "scripts/ci/nested-license-files.sh",
     "scripts/ci/server-notices.sh",
+    "scripts/dev/e2e-api/config.ts",
+    "scripts/dev/e2e-api/session.ts",
     "LICENSE-APACHE",
     "NOTICE",
   ]) {
@@ -1708,6 +1712,12 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
     "rust-toolchain",
     ".rustfmt.toml",
     ".github/workflows/ci-rust.yml",
+    "servers/sandflow-api/internal/sje/runtime.ts",
+    "servers/sandflow-api/worker/src/manager.txt",
+    "servers/sandflow-api/worker/testdata/continuation.txt",
+    "protos/delino/sandflow/v1/sandflow.proto",
+    "protos/delino/sandrun/v1/dev_session.proto",
+    "protos/delino/sandcrew/v1/bridge.proto",
   ]) {
     await t.test(path, (t) => {
       const f = fixture(t);

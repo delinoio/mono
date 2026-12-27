@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-package executor
+package api
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -21,12 +23,22 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	crew "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	"github.com/delinoio/mono/protos/delino/sandcrew/v1/sandcrewv1connect"
+	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
 	run "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/engine"
 )
 
-var actor = Actor{
+const (
+	crewResource = "https://sandcrew.api.delino.io"
+	scriptPath   = "/tmp/workflow.ts"
+	maxOutput    = 512 << 10
+)
+
+var actor = struct {
+	OwnerUserID, OrganizationID, RunnerProfileID string
+	Vendor                                       crew.AgentVendor
+}{
 	OwnerUserID: "owner", OrganizationID: "0191baab-7179-75ec-a104-9cc1645730bf",
 	RunnerProfileID: "0191baab-7179-75ec-a104-9cc1645730cd",
 	Vendor:          crew.AgentVendor_AGENT_VENDOR_OPENAI_CODEX,
@@ -41,12 +53,12 @@ type fixture struct {
 	created, submitted, execID, program string
 	deleted, starts                     int
 	badMode, deny, script, duplicate    bool
-	worker                              bool
+	worker, handoff                     bool
 	failureOutput                       string
 	exit                                int64
 }
 
-func (f *fixture) client() *Client {
+func (f *fixture) origin() string {
 	mux := http.NewServeMux()
 	mux.Handle(sandcrewv1connect.NewSessionServiceHandler(f))
 	mux.Handle(sandrunv1connect.NewDevSessionServiceHandler(f))
@@ -70,11 +82,7 @@ func (f *fixture) client() *Client {
 		mux.ServeHTTP(w, r)
 	}))
 	f.t.Cleanup(srv.Close)
-	c, err := New(Config{TokenEndpoint: srv.URL + "/token", SandRunURL: srv.URL, SandCrewURL: srv.URL, ClientID: "client", ClientSecret: "fixture"})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return c
+	return srv.URL
 }
 
 func (f *fixture) session() *crew.Session {
@@ -181,6 +189,9 @@ func (f *fixture) WriteDevSessionFile(_ context.Context, r *connect.Request[run.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	m := r.Msg
+	if m.Offset == 0 {
+		f.program = ""
+	}
 	if !f.script || m.Path != scriptPath || m.Mode != 0600 || int64(len(f.program)) != m.Offset || len(m.Data) > 1<<20 {
 		f.t.Error("unexpected script upload")
 	}
@@ -207,6 +218,14 @@ func (f *fixture) ExecDevSession(_ context.Context, r *connect.Request[run.ExecD
 			f.t.Error("missing workflow upload or deadline")
 		}
 		output = `sandflow:{"output":"checked"}`
+		if f.worker {
+			line := `sandflow:{"step":{"ordinal":1,"kind":"agent","name":"Review","payload":{"prompt":"do the work"}}}`
+			if f.starts == 1 {
+				output = line
+			} else {
+				output = line + "\n" + output
+			}
+		}
 	}
 	if !slices.Equal(r.Msg.GetCommand(), want) {
 		f.t.Error("wrong guest command")
@@ -232,19 +251,96 @@ func (f *fixture) AttachDevSessionExec(_ context.Context, r *connect.Request[run
 	return s.Send(&run.AttachDevSessionExecResponse{Event: &run.DevSessionExecEvent{Event: &run.DevSessionExecEvent_Exited{Exited: &run.DevSessionExecExited{Status: &run.DevSessionExecExited_ExitCode{ExitCode: f.exit}}}}})
 }
 
-// Recreate the run and binding between polls. Only the database snapshot
-// and upstream sessions should be needed after worker loss.
+// Exercise the compiled Rust worker against Go Connect handlers and the real
+// store. Restart it after the first saved poll to force durable recovery.
 func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Run {
 	t.Helper()
-	c := f.client()
-	now := time.Now()
-	flow, err := engine.NewRun("run", "workflow", engine.Definition{Mode: mode, Source: source}, nil, "old note", now)
+	d := database(t)
+	worker := os.Getenv("SANDFLOW_TEST_WORKER")
+	if worker == "" {
+		t.Skip("set SANDFLOW_TEST_WORKER to the built worker")
+	}
+	origin := f.origin()
+	ctx := t.Context()
+	c := client(t, &Service{DB: d})
+	w := validDefinition(t)
+	w.Source, w.OrganizationId, w.RunnerProfileId = source, actor.OrganizationID, actor.RunnerProfileID
+	if mode == engine.ModeTypeScript {
+		w.Mode = v1.Mode_MODE_TYPESCRIPT
+	}
+	saved, err := c.SaveWorkflow(ctx, request(&v1.SaveWorkflowRequest{Workflow: w}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 25 {
+	wid := saved.Msg.Workflow.WorkflowId
+	if _, err = c.SaveMemory(ctx, request(&v1.SaveMemoryRequest{WorkflowId: wid, Markdown: "old note"})); err != nil {
+		t.Fatal(err)
+	}
+	old := legacyWorker{Service: &Service{DB: d}}
+	var lost claim
+	if f.handoff {
+		if _, err = c.StartRun(ctx, request(&v1.StartRunRequest{WorkflowId: wid, RequestId: id(t)})); err != nil {
+			t.Fatal(err)
+		}
+		lost, err = old.claim(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = d.Pool.Exec(ctx, "UPDATE runs SET lease_until=now()-interval '1 second'"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = c.SaveMemory(ctx, request(&v1.SaveMemoryRequest{WorkflowId: wid, Revision: 1, Markdown: "concurrent edit"})); err != nil {
+			t.Fatal(err)
+		}
+	} else if _, err = d.Pool.Exec(ctx, "UPDATE workflows SET next_trigger=now()-interval '5 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	startWorker := func() func() {
+		cmd := exec.CommandContext(ctx, worker)
+		cmd.Env = []string{"DATABASE_URL=" + d.Pool.Config().ConnConfig.ConnString(), "LOGTO_M2M_CLIENT_ID=client", "LOGTO_M2M_CLIENT_SECRET=fixture", "LOGTO_TOKEN_ENDPOINT=" + origin + "/token", "SANDRUN_API_URL=" + origin, "SANDCREW_API_URL=" + origin}
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		stop := sync.OnceFunc(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		t.Cleanup(stop)
+		return stop
+	}
+	stop := startWorker()
+	restarted := false
+	for deadline := time.Now().Add(45 * time.Second); time.Now().Before(deadline); {
+		time.Sleep(50 * time.Millisecond)
+		var data []byte
+		if err := d.Pool.QueryRow(ctx, "SELECT state FROM runs WHERE lease_id IS NULL").Scan(&data); err != nil {
+			continue
+		}
+		var e execution
+		if err := json.Unmarshal(data, &e); err != nil {
+			t.Fatal(err)
+		}
+		flow := e.Run
 		switch flow.Status {
 		case engine.StatusSucceeded, engine.StatusPaused:
+			var count int
+			if err := d.Pool.QueryRow(ctx, "SELECT count(*) FROM runs").Scan(&count); err != nil || count != 1 {
+				t.Fatal("unexpected scheduled runs")
+			}
+			if flow.Status == engine.StatusSucceeded && mode == engine.ModeGoal {
+				want := "new note"
+				if f.handoff {
+					want = "concurrent edit"
+					if flow.Steps[0].Attempts[0].ID != lost.state.Run.Steps[0].Attempts[0].ID {
+						t.Fatal("replaced a pending attempt")
+					}
+					if err := old.commitTurn(ctx, lost); !errors.Is(err, errLeaseLost) {
+						t.Fatal("accepted a stale lease")
+					}
+				}
+				var doc string
+				if err := d.Pool.QueryRow(ctx, "SELECT markdown FROM memory WHERE revision=2").Scan(&doc); err != nil || doc != want {
+					t.Fatal("missing memory")
+				}
+			}
 			return flow
 		case engine.StatusWaiting:
 			if flow.WakeAt == nil {
@@ -253,23 +349,15 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 					t.Error("ran before approval")
 				}
 				f.mu.Unlock()
-				if err := flow.Intervene(engine.ActionApprove, flow.Steps[len(flow.Steps)-1].ID, nil, now); err != nil {
+				_, err := c.Intervene(ctx, request(&v1.InterveneRequest{RunId: flow.ID, StepId: flow.Steps[len(flow.Steps)-1].ID, Action: v1.Action_ACTION_APPROVE}))
+				if err != nil {
 					t.Fatal(err)
 				}
-			} else {
-				now = *flow.WakeAt
+			} else if !restarted {
+				stop()
+				startWorker()
+				restarted = true
 			}
-		}
-		if err := flow.Advance(t.Context(), c.For(actor), now); err != nil {
-			t.Fatal(err)
-		}
-		raw, err := json.Marshal(flow)
-		if err != nil {
-			t.Fatal(err)
-		}
-		flow = new(engine.Run)
-		if err := json.Unmarshal(raw, flow); err != nil {
-			t.Fatal(err)
 		}
 	}
 	t.Fatal("workflow did not finish")
@@ -277,7 +365,8 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 }
 
 func TestManagerDelegatesAfterApprovalAndReceivesResult(t *testing.T) {
-	f := &fixture{t: t}
+	t.Parallel()
+	f := &fixture{t: t, handoff: true}
 	flow := drive(t, f, engine.ModeGoal, "Collect evidence")
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -295,6 +384,7 @@ func TestManagerDelegatesAfterApprovalAndReceivesResult(t *testing.T) {
 }
 
 func TestWorkflowModuleUsesDisposableGuest(t *testing.T) {
+	t.Parallel()
 	f := &fixture{t: t, script: true}
 	flow := drive(t, f, engine.ModeTypeScript, `export default async function workflow(){return "checked"}`)
 	f.mu.Lock()
@@ -305,6 +395,7 @@ func TestWorkflowModuleUsesDisposableGuest(t *testing.T) {
 }
 
 func TestManagerRejectsPermissionDowngradeAndRedactsRPCError(t *testing.T) {
+	t.Parallel()
 	for _, denied := range []bool{true, false} {
 		f := &fixture{t: t, badMode: !denied, deny: denied}
 		flow := drive(t, f, engine.ModeGoal, "Collect evidence")
@@ -315,6 +406,7 @@ func TestManagerRejectsPermissionDowngradeAndRedactsRPCError(t *testing.T) {
 }
 
 func TestRecoveryAfterStartAndNonzeroExit(t *testing.T) {
+	t.Parallel()
 	f := &fixture{t: t, duplicate: true, exit: 17}
 	flow := drive(t, f, engine.ModeGoal, "Collect evidence")
 	f.mu.Lock()
@@ -328,13 +420,15 @@ func TestRecoveryAfterStartAndNonzeroExit(t *testing.T) {
 }
 
 func TestCommandKeepsPartialOutputAfterCleanup(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, stderr, wantError string
 	}{
-		{"stream failure", "diagnostic", "could not confirm"},
+		{"stream failure", "diagnostic", "request failed"},
 		{"output limit", strings.Repeat("x", maxOutput), "exceeded its limit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := &fixture{t: t, failureOutput: tc.stderr}
 			flow := drive(t, f, engine.ModeGoal, "Collect evidence")
 			f.mu.Lock()
@@ -360,38 +454,10 @@ func TestCommandKeepsPartialOutputAfterCleanup(t *testing.T) {
 }
 
 func TestWorkerCollectsAgentOutputAcrossPages(t *testing.T) {
-	f := &fixture{t: t, worker: true}
-	exec := f.client().For(actor)
-	req := engine.Request{
-		AttemptID: "0191baab-7179-75ec-a104-9cc1645730cf", Kind: engine.KindAgent,
-		Payload: json.RawMessage(`{"prompt":"do the work"}`),
-	}
-	for poll := range 3 {
-		res, err := exec.Execute(t.Context(), req)
-		if err != nil || res.Error != "" || res.Pending != (poll < 2) {
-			t.Fatalf("poll %d: %v %s", poll, err, res.Error)
-		}
-		if !res.Pending && string(res.Output) != `{"sessionId":"manager","text":"worker evidence"}` {
-			t.Error("missing transcript evidence")
-		}
-		req.SessionID, req.State = res.SessionID, res.State
-	}
-}
-
-func TestOutputGapAndLimit(t *testing.T) {
-	x := execution{}
-	capture := x.capture(3)
-	if capture(sandrun.ExecEvent{Kind: sandrun.ExecEventStdout, Data: []byte("abc")}) != nil ||
-		capture(sandrun.ExecEvent{Kind: sandrun.ExecEventStderr, Data: []byte("x")}) == nil ||
-		capture(sandrun.ExecEvent{Kind: sandrun.ExecEventOutputTruncated}) == nil {
-		t.Error("incorrect output bounds")
-	}
-}
-
-func TestRejectInvalidTargets(t *testing.T) {
-	for _, origin := range []string{"http://outside.example", "https://x?token=1", "https://a@x", "https://x/path", ""} {
-		if validEndpoint(origin, false) {
-			t.Errorf("accepted %q", origin)
-		}
+	t.Parallel()
+	f := &fixture{t: t, script: true, worker: true}
+	flow := drive(t, f, engine.ModeTypeScript, `export default async function workflow(){await agent("Review","do the work");return "checked"}`)
+	if flow.Status != engine.StatusSucceeded || len(flow.Steps) != 3 || string(flow.Steps[1].Result) != `{"sessionId":"manager","text":"worker evidence"}` {
+		t.Fatalf("missing transcript evidence: %s %s", flow.Status, flow.Error)
 	}
 }

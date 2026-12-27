@@ -2,6 +2,12 @@
   "$schema": "https://turborepo.com/schema.json",
   "extends": ["//"],
   "tasks": {
+    "lint": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/dev/e2e-api/*"]
+    },
+    "typecheck": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/dev/e2e-api/*"]
+    },
     "dev": {
       "passThroughEnv": [
         "PUBLIC_API_ORIGIN",

@@ -314,6 +314,20 @@ func startGatedWorker(t *testing.T, open func(), worker string, run func() error
 
 // A normal attach configures the tap and serves DNS on the gateway of the
 // lowest free link.
+func TestAttachForUserSetsTapOwner(t *testing.T) {
+	manager, host := newFakeManager(t)
+	_, tap, err := manager.AttachForUser(t.Context(), "jailed", 2000000000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Detach("jailed")
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if !slices.Contains(host.cmds, "ip tuntap add dev "+tap+" mode tap user 2000000000") {
+		t.Fatalf("tap owner missing: %v", host.cmds)
+	}
+}
+
 func TestAttachConfiguresTapAndDNS(t *testing.T) {
 	m, h := newFakeManager(t)
 	link := mustAttach(t, m, "sandbox-a")

@@ -15,7 +15,7 @@
 | `USAGE_TTL`                                    | `8760h`                       | 使用量レコード、明細書、予算アラートの保持期間。                                                                                                        |
 | `AUDIT_TTL`                                    | `8760h`                       | 監査ログの保持期間。                                                                                                                                    |
 | `IDEMPOTENCY_TTL`                              | `24h`                         | リクエスト終了後の [`Idempotency-Key`](/ja/guide/gateway/inference-api#idempotency) の保持期間。                                                        |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | 無効                          | [OpenID Connect によるサインイン](/ja/guide/gateway/access#oidc)。両方を設定します。発行者は HTTPS を使用し、起動時にアクセス可能である必要があります。 |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | 無効                          | [OpenID Connect によるログイン](/ja/guide/gateway/access#oidc)。両方を設定します。発行者は HTTPS を使用し、起動時にアクセス可能である必要があります。   |
 | `SECRET_STORES`                                | なし                          | [シークレットストア](#secret-stores)の JSON 配列。                                                                                                      |
 | `WEBHOOKS`                                     | なし                          | [Webhook の送信先](#webhooks)の JSON 配列。                                                                                                             |
 | `STOP_ATTEMPTS`                                | `1`                           | [エージェント実行](/ja/guide/gateway/agent-runs#stop)の停止通知の配信試行回数。1～20 の範囲で指定します。                                               |

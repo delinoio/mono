@@ -115,4 +115,4 @@ Não é possível alterar um modelo nem seu nome. Em vez disso, crie um sandbox 
 ## Próximas etapas
 
 - [Sandboxes](/pt-BR/guide/ownsand/sandboxes): todas as opções de criação.
-- [SandRun](/pt-BR/guide/sandrun): use um modelo para runners.
+- [SandRun](/pt-BR/guide/sandrun): use um modelo para executores.

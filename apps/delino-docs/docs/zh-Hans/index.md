@@ -26,7 +26,7 @@ features:
     details: 在 OwnSand 组织的设备上运行 GitHub Actions 作业和开发会话。
     link: /zh-Hans/guide/sandrun
   - title: BYOA
-    details: 为您的 Tauri 应用添加编程智能体。用户使用自己的账户和订阅方案运行智能体。
+    details: 为您的 Tauri 应用添加编程智能体。用户使用自己的登录状态和订阅方案运行智能体。
     link: /zh-Hans/guide/byoa
   - title: 账户与计费
     details: 管理您的 Delino 账户、结算账户、成员、额度和发票，查看价格和用量。

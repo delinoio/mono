@@ -48,7 +48,7 @@ Une équipe dispose d’un serveur Linux et de deux Mac. Elle souhaite les utili
 3. L’administrateur crée des profils d’exécuteur, par exemple `linux-build` avec une priorité élevée et `mac-test` avec une priorité plus faible.
 4. Un développeur pousse un commit. Le workflow utilise l’étiquette `sandrun-linux-build`. SandRun crée donc un bac à sable sur le serveur Linux et y exécute la tâche.
 5. Un agent de programmation sur un ordinateur portable doit tester une modification sous macOS. Il crée une session de développement, copie le projet dans le bac à sable et exécute les tests sur l’un des Mac.
-6. Les Mac sont occupés : les demandes suivantes attendent donc dans la même file. SandRun lance d’abord celle dont la priorité est la plus élevée.
+6. Les Mac sont occupés : les demandes suivantes attendent donc dans la même file d’attente. SandRun lance d’abord celle dont la priorité est la plus élevée.
 7. L’équipe exécute également Delino Gateway sur son propre serveur. Les agents de programmation appellent un même alias de modèle et l’administrateur leur attribue un budget. SandRun et OwnSand n’ont pas besoin de la passerelle, et la passerelle n’a pas besoin d’eux.
 
 À la fin du mois, le compte de facturation indique l’utilisation d’OwnSand pour l’ensemble de ces travaux. OwnSand ne facture ni les appareils, ni les membres, ni la durée d’exécution des bacs à sable. Consultez la page [Tarifs et utilisation](/fr/guide/accounts-billing/prices).

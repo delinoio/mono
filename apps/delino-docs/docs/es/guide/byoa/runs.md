@@ -86,7 +86,7 @@ Sin la primera parte, la ejecución falla con `AUTO_APPROVE_NOT_ALLOWED`. En una
 
 El modo es válido para una sola ejecución. En una ejecución posterior de la misma sesión, el agente vuelve a preguntar, a menos que usted vuelva a configurar el modo.
 
-**Advertencia:** Un agente con aprobación automática puede ejecutar cualquier comando, modificar cualquier archivo y usar la red con los permisos del usuario. En este modo, Codex también funciona sin su entorno aislado. Ofrezca este modo solo cuando el usuario comprenda lo que implica.
+**Advertencia:** Un agente con aprobación automática puede ejecutar cualquier comando, modificar cualquier archivo y usar la red con los permisos del usuario. En este modo, Codex también funciona sin su sandbox. Ofrezca este modo solo cuando el usuario comprenda lo que implica.
 
 ## Cancelar una ejecución
 

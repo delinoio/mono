@@ -9,7 +9,7 @@
 | 变量                                           | 默认值                        | 含义                                                                                                                       |
 | ---------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `DATABASE_URL`                                 | 必填                          | PostgreSQL 连接 URL。对于远程服务器，请添加 `sslmode=verify-full`。                                                        |
-| `MASTER_KEY`                                   | 必填                          | [安装密钥](/zh-Hans/guide/gateway/installation#master-key)：以 Base64 编码的 32 个随机字节。                               |
+| `MASTER_KEY`                                   | 必填                          | [安装实例密钥](/zh-Hans/guide/gateway/installation#master-key)：以 Base64 编码的 32 个随机字节。                           |
 | `ADDR`                                         | `127.0.0.1:8080`              | 监听地址。容器镜像将其设为 `:8080`。                                                                                       |
 | `REQUEST_TTL`                                  | `720h`                        | 请求详情和运行跟踪的保留时间。                                                                                             |
 | `USAGE_TTL`                                    | `8760h`                       | 用量记录、账单和预算告警的保留时间。                                                                                       |
@@ -38,7 +38,7 @@
 
 ## 密钥存储 {#secret-stores}
 
-`SECRET_STORES` 用于注册网关可以读取或写入的密钥。管理 API 仅接受条目名称，不接受地址或路径。
+`SECRET_STORES` 用于注册网关可以读取或写入的机密。管理 API 仅接受条目名称，不接受地址或路径。
 
 ```json
 [
@@ -64,7 +64,7 @@
 | `Purpose`   | `provider`：网关读取[提供商密钥](/zh-Hans/guide/gateway/providers#secret-reference)。`delivery`：网关写入[轮换后的虚拟密钥](/zh-Hans/guide/gateway/virtual-keys#schedule)。 |
 | `Origin`    | `provider` 必填：可以接收该密钥的提供商源，例如 `https://api.openai.com`。请参阅[已批准的源](#secret-origin)。                                                              |
 | `Backend`   | `vault`、`infisical`、`aws`、`google` 或 `azure`。                                                                                                                          |
-| `Secret`    | 密钥在存储中的名称或路径。                                                                                                                                                  |
+| `Secret`    | 机密在存储中的名称或路径。                                                                                                                                                  |
 | `TokenEnv`  | 存放密钥存储访问令牌的环境变量名称。仅在使用 `aws` 时为可选项，此时令牌为会话令牌。                                                                                         |
 
 | 后端        | 其他字段                                                                                        |
@@ -85,7 +85,7 @@
 
 只能将该引用用于此源上的提供商。网关会在保存密钥时检查源，并在读取密钥存储之前再次检查。`delivery` 条目不使用 `Origin`。
 
-如果从没有 `Origin` 的版本升级，请为每个 `provider` 条目添加该字段并重启网关。在此之前，网关不会读取密钥值。无需重新保存密钥。
+如果从没有 `Origin` 的版本升级，请为每个 `provider` 条目添加该字段并重启网关。在此之前，网关不会读取该机密。无需重新保存机密。
 
 ## Webhook 目标 {#webhooks}
 
@@ -104,7 +104,7 @@
 
 - `URL` 必须使用 HTTPS。`Name` 在工作区内唯一。
 - `Secret` 用于对事件进行签名，长度至少为 32 字节。使用 `openssl rand -hex 32` 生成。
-- 此变量包含密钥，因此请通过密钥管理器提供。
+- 此变量包含机密，因此请通过密钥管理器提供。
 
 值不正确不会导致服务器停止。错误会在您保存使用该目标的告警规则时显示。
 

@@ -152,7 +152,7 @@ Um componente não renderiza nada quando não tem função no estado atual. Por 
 | `Login.LoginError`                                              | O erro do último login ou logout.                                                                                       |
 | `Login.Logout`, `Login.LogoutHint`                              | O logout. Mostre a dica antes que o usuário possa selecionar o botão.                                                   |
 | `Login.CopyButton`                                              | Copia o valor da propriedade `text`.                                                                                    |
-| `Setup.InstallGuide`                                            | Contém o próximo comando a executar no terminal: instalar, atualizar ou fazer login.                                    |
+| `Setup.InstallGuide`                                            | Contém o próximo comando a executar no terminal: instalar, atualizar ou entrar.                                         |
 | `Setup.Hint`, `Setup.Command`, `Setup.CopyCommand`              | As partes do guia.                                                                                                      |
 | `Setup.Refresh`                                                 | Lê os agentes novamente.                                                                                                |
 | `Setup.useCommandProblem()`                                     | O título, o texto e o comando referentes a um problema com o próprio `byoa`.                                            |

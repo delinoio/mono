@@ -28,7 +28,7 @@ Dans la console, ouvrez **Accès** pour consulter les membres, les périmètres,
 
 ## Créer une équipe ou un espace de travail
 
-Dans **Accès**, ouvrez l’onglet **Organisation et espaces**, puis sélectionnez **+ Créer une organisation**, **+ Créer une équipe** ou **+ Créer un espace de travail**. Avec la CLI :
+Dans **Accès**, ouvrez l’onglet **Organisation et espaces de travail**, puis sélectionnez **+ Créer une organisation**, **+ Créer une équipe** ou **+ Créer un espace de travail**. Avec la CLI :
 
 ```bash
 printf '%s\n' '{"Name":"Research","Organization":"<organization-id>"}' |

@@ -7,7 +7,7 @@
 | Befehl                                                                 | Funktion                                                                                                      |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `delino-gateway serve`                                                 | Startet den Server. Liest die [Einstellungen](/de/guide/gateway/settings).                                    |
-| `delino-gateway bootstrap <email>`                                     | Legt einmalig den Eigentümer einer neuen Installation an. Der Befehl verbindet sich direkt mit der Datenbank. |
+| `delino-gateway bootstrap <email>`                                     | Legt einmalig den Inhaber einer neuen Installation an. Der Befehl verbindet sich direkt mit der Datenbank.    |
 | `delino-gateway init [<directory>]`                                    | Erstellt eine [Docker-Compose-Installation](/de/guide/gateway/docker-compose).                                |
 | `delino-gateway login <email>`                                         | Meldet Sie an und gibt eine persönliche Sitzung aus.                                                          |
 | `delino-gateway whoami`                                                | Prüft die [gespeicherte Anmeldung](#saved-login) und zeigt das zugehörige Konto und den Arbeitsbereich an.    |
@@ -219,7 +219,7 @@ Mit `--json` zeigt die Beschreibung auch, welche Felder ein Secret enthalten und
 | `budget.alerts`, `status.get`, `monitor.get` | `view`       | Keine                                                               |
 | `monitor.configure`                          | `manage`     | `Rules`, `Publish`                                                  |
 | `monitor.replay`                             | `manage`     | `ID`                                                                |
-| `audit.list`                                 | `manage`     | Keine. Ohne Arbeitsbereich nur für den Eigentümer der Installation. |
+| `audit.list`                                 | `manage`     | Keine. Ohne Arbeitsbereich nur für den Inhaber der Installation.    |
 
 ### Konten und Zugriff
 
@@ -234,7 +234,7 @@ Diese Aktionen erfordern keinen Arbeitsbereich. Das Gateway prüft Ihre Rolle in
 | `identity.list`, `session.list` | Ihr Konto                                  | Keine                                               |
 | `action.describe`               | Jede angemeldete Person                    | `Action`                                            |
 | `session.revoke`                | Ihr Konto                                  | `ID`                                                |
-| `organization.create`           | Eigentümer der Installation                | `Name`                                              |
+| `organization.create`           | Inhaber der Installation                   | `Name`                                              |
 | `team.create`                   | `manage` für die Organisation              | `Name`, `Organization`                              |
 | `workspace.create`              | `manage` für das Team                      | `Name`, `Team`                                      |
 | `invite`                        | `manage_roles` für den Geltungsbereich     | `Email`, `Scope`, `Role`                            |
@@ -243,9 +243,9 @@ Diese Aktionen erfordern keinen Arbeitsbereich. Das Gateway prüft Ihre Rolle in
 | `team.transfer`                 | `manage_roles` für beide Teams             | `User`, `Scope`, `Team`, `Role`                     |
 | `service.create`                | `manage_roles` für den Geltungsbereich     | `Name`, `Scope`, `Role`, `Permissions`, `ExpiresAt` |
 | `service.revoke`                | Ersteller oder Personen mit `manage_roles` | `ID`                                                |
-| `recover`                       | Eigentümer der Installation                | `User`                                              |
-| `hybrid.status`                 | Eigentümer der Installation                | Keine                                               |
-| `hybrid.replay`                 | Eigentümer der Installation                | `ID`                                                |
+| `recover`                       | Inhaber der Installation                   | `User`                                              |
+| `hybrid.status`                 | Inhaber der Installation                   | Keine                                               |
+| `hybrid.replay`                 | Inhaber der Installation                   | `ID`                                                |
 
 Ein Dienstkonto kann `identity.list` und `action.describe` verwenden, aber keine der anderen Aktionen in dieser Tabelle.
 

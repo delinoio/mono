@@ -18,7 +18,7 @@ Delino 面向普通用户和工程团队，打造可在您拥有并掌控的硬�
 
 ## 开源代码与源码可用代码
 
-Delino 在 [github.com/delinoio/mono](https://github.com/delinoio/mono) 公开其单体代码仓库。客户端应用、Delino CLI、SDK、BYOA、Web 控制台和 Delino Gateway 采用 **Apache 许可证 2.0**。托管式控制平面和 OwnSand 设备代理采用 **Functional Source License（`FSL-1.1-ALv2`）**，每个版本在发布两年后转为采用 Apache 许可证 2.0。
+Delino 在 [github.com/delinoio/mono](https://github.com/delinoio/mono) 公开其单体代码仓库。客户端应用、Delino CLI、SDK、BYOA、Web 控制台和 Delino Gateway 采用 **Apache 许可证 2.0**。托管式控制平面和 OwnSand 设备代理程序采用 **Functional Source License（`FSL-1.1-ALv2`）**，每个版本在发布两年后转为采用 Apache 许可证 2.0。
 
 ## 相关链接
 

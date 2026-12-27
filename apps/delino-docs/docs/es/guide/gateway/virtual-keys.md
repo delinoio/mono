@@ -24,7 +24,7 @@ El resultado contiene `KeyID`, `VersionID` y `Token`. La puerta de enlace solo a
 | Campo       | Etiqueta de la consola               | Significado                                                                       |
 | ----------- | ------------------------------------ | --------------------------------------------------------------------------------- |
 | `Name`      | **Nombre**                           | Un nombre para reconocerla.                                                       |
-| `Owner`     | **ID de cuenta de servicio**         | Usuario o cuenta de servicio titular de la clave. Por defecto, usted.             |
+| `Owner`     | **ID de cuenta de servicio**         | Usuario o cuenta de servicio propietaria de la clave. Por defecto, usted.         |
 | `ExpiresAt` | **Caducidad**                        | Fin del periodo de validez, en formato RFC 3339. Por defecto, la clave no caduca. |
 | `Models`    | **Modelos, separados por comas**     | Modelos permitidos.                                                               |
 | `Providers` | **Proveedores, separados por comas** | Proveedores permitidos.                                                           |
@@ -36,7 +36,7 @@ El resultado contiene `KeyID`, `VersionID` y `Token`. La puerta de enlace solo a
 - Si omite `Models` o `Providers`, la clave no añade ninguna restricción. Una lista vacía no permite nada.
 - Un límite de cero indica que no hay límite. Los límites nunca se restablecen. Para establecer un presupuesto diario, semanal o mensual, use una [política](/es/guide/gateway/policies#budgets).
 
-Una clave solo funciona mientras su titular tenga el permiso `use` en el espacio de trabajo. Si el titular deja el equipo, las solicitudes realizadas con la clave reciben el código de estado 403. Para las aplicaciones, use una [cuenta de servicio](/es/guide/gateway/access#service-accounts) como titular. La cuenta de servicio necesita el permiso `use`.
+Una clave solo funciona mientras su propietario tenga el permiso `use` en el espacio de trabajo. Si el propietario deja el equipo, las solicitudes realizadas con la clave reciben el código de estado 403. Para las aplicaciones, use una [cuenta de servicio](/es/guide/gateway/access#service-accounts) como propietario. La cuenta de servicio necesita el permiso `use`.
 
 Para usar sus [propias cuentas](/es/guide/gateway/account-pools), emita y rote la clave usted mismo. Si otra persona emitió, rotó o derivó la clave para usted, la clave no puede usarlas.
 

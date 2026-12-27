@@ -6,7 +6,7 @@ OwnSand cobra por cuatro tipos de uso. En esta página encontrará los precios, 
 
 | Uso                            | Precio                               | Qué se contabiliza                                                                          |
 | ------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------- |
-| Tráfico saliente del relé      | 90 créditos por GiB                  | Datos que el relé de Delino envía a su ordenador o a un dispositivo                         |
+| Tráfico saliente del relé      | 90 créditos por GiB                  | Datos que el relé de Delino envía a su equipo o a un dispositivo                            |
 | Almacenamiento de instantáneas | 30 créditos por GiB al mes           | Instantáneas exportadas, durante el tiempo que permanecen almacenadas                       |
 | Llamadas a la API de clase A   | 4500 créditos por millón de llamadas | Llamadas que inician un comando, leen o escriben un archivo, o crean o modifican un recurso |
 | Llamadas a la API de clase B   | 360 créditos por millón de llamadas  | Llamadas que solo obtienen o enumeran recursos, como dispositivos y sandboxes               |
@@ -16,7 +16,7 @@ Un GiB equivale a 1.073.741.824 bytes. Un mes de almacenamiento equivale a 730 h
 Los siguientes conceptos no tienen coste:
 
 - Los dispositivos, los miembros y el tiempo de ejecución de los sandboxes
-- Los datos que se transfieren directamente entre su ordenador y un dispositivo
+- Los datos que se transfieren directamente entre su equipo y un dispositivo
 - Los discos de los sandboxes y las instantáneas que permanecen en un dispositivo
 - La conexión entre el agente de un dispositivo y OwnSand
 
@@ -28,9 +28,9 @@ La cuenta de facturación también necesita la [suscripción de $10 al mes](/es/
 
 ### Tráfico saliente del relé
 
-OwnSand conecta su ordenador directamente al dispositivo cuando la red lo permite. En caso contrario, los datos pasan por el relé, que contabiliza los datos que envía:
+OwnSand conecta su equipo directamente al dispositivo cuando la red lo permite. En caso contrario, los datos pasan por el relé, que contabiliza los datos que envía:
 
-- A su ordenador: la salida de los comandos y los archivos que usted lee.
+- A su equipo: la salida de los comandos y los archivos que usted lee.
 - Al dispositivo: los archivos que usted escribe.
 
 La entrada de los comandos no se contabiliza. Una pequeña parte de lo contabilizado son datos de protocolo. Si usted selecciona el relé con `--transport relay` u `OWNSAND_TRANSPORT=relay`, se contabilizan todos estos datos.
@@ -112,16 +112,16 @@ Todavía no se incluye el uso de los últimos 10 minutos aproximadamente. El sal
 
 Los mismos tipos de uso reciben nombres distintos en las herramientas:
 
-| Delino Accounts                    | Consola de OwnSand                    | `delino ownsand billing status` |
-| ---------------------------------- | ------------------------------------- | ------------------------------- |
-| **Tráfico saliente del relé**      | **Tráfico saliente del relé**         | `relay egress`                  |
-| **Almacenamiento de instantáneas** | **Almacenamiento de snapshots en R2** | `R2 storage`                    |
-| **Llamadas a la API de clase A**   | **RPC de clase A**                    | `Class A RPCs`                  |
-| **Llamadas a la API de clase B**   | **RPC de clase B**                    | `Class B RPCs`                  |
+| Delino Accounts                    | Consola de OwnSand                       | `delino ownsand billing status` |
+| ---------------------------------- | ---------------------------------------- | ------------------------------- |
+| **Tráfico saliente del relé**      | **Tráfico saliente del relé**            | `relay egress`                  |
+| **Almacenamiento de instantáneas** | **Almacenamiento de instantáneas en R2** | `R2 storage`                    |
+| **Llamadas a la API de clase A**   | **RPC de clase A**                       | `Class A RPCs`                  |
+| **Llamadas a la API de clase B**   | **RPC de clase B**                       | `Class B RPCs`                  |
 
 ## Reducir el coste
 
-- Permita las conexiones directas entre sus ordenadores y los dispositivos. La [guía de OwnSand](/es/guide/ownsand) describe la red.
+- Permita las conexiones directas entre sus equipos y los dispositivos. La [guía de OwnSand](/es/guide/ownsand) describe la red.
 - Elimine las instantáneas exportadas que no necesite. Las instantáneas que permanecen en un dispositivo no tienen coste.
 - En sus programas, use una misma conexión para muchos comandos y evite listar recursos en un bucle rápido.
 

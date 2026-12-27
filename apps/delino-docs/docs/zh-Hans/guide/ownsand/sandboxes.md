@@ -82,15 +82,15 @@ OwnSand 会从中选择限额使用率最低的设备。如果指定了 `--devic
 
 沙箱被删除或失败的原因有以下几种：
 
-| 控制台              | CLI                    | 原因                                   |
-| ------------------- | ---------------------- | -------------------------------------- |
-| **由调用方删除**    | `deleted-by-caller`    | 用户或程序删除了沙箱                   |
-| **空闲 TTL 已到期** | `idle-ttl-expired`     | 沙箱在整个空闲 TTL 期间都没有活动      |
-| **最大 TTL 已到期** | `max-ttl-expired`      | 沙箱已达到最长生存时间                 |
-| **设备已移除**      | `device-removed`       | 设备已从组织中移除                     |
-| **组织已删除**      | `organization-deleted` | 组织已被删除                           |
-| **创建失败**        | `create-failed`        | 设备无法启动沙箱                       |
-| **在设备上丢失**    | `lost-on-device`       | 代理或计算机已重启，或虚拟机已停止运行 |
+| 控制台              | CLI                    | 原因                                       |
+| ------------------- | ---------------------- | ------------------------------------------ |
+| **由调用方删除**    | `deleted-by-caller`    | 用户或程序删除了沙箱                       |
+| **空闲 TTL 已到期** | `idle-ttl-expired`     | 沙箱在整个空闲 TTL 期间都没有活动          |
+| **最大 TTL 已到期** | `max-ttl-expired`      | 沙箱已达到最长生存时间                     |
+| **设备已移除**      | `device-removed`       | 设备已从组织中移除                         |
+| **组织已删除**      | `organization-deleted` | 组织已被删除                               |
+| **创建失败**        | `create-failed`        | 设备无法启动沙箱                           |
+| **在设备上丢失**    | `lost-on-device`       | 代理程序或计算机已重启，或虚拟机已停止运行 |
 
 `sandbox list` 显示表中的简称。`sandbox get` 和 JSON 输出显示完整名称，例如 `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`。
 
@@ -112,8 +112,8 @@ OwnSand 会从中选择限额使用率最低的设备。如果指定了 `--devic
 
 - 必须设置空闲 TTL，最长为 7 天。
 - CLI 会拒绝空的或为零的 `--max-ttl`，因此漏设 shell 变量不会取消限制。
-- 设备上的代理必须支持此类沙箱。OwnSand 不会选择代理版本过旧的设备。如果没有设备支持此类沙箱，命令将失败并显示 `the device agent does not support sandboxes without max_ttl; update the agent`。
-- 此类沙箱可能会延迟[代理更新](/zh-Hans/guide/ownsand/manage-devices#updates)，因为代理只会在设备上没有沙箱时安装更新。
+- 设备上的代理程序必须支持此类沙箱。OwnSand 不会选择代理程序版本过旧的设备。如果没有设备支持此类沙箱，命令将失败并显示 `the device agent does not support sandboxes without max_ttl; update the agent`。
+- 此类沙箱可能会延迟[代理程序更新](/zh-Hans/guide/ownsand/manage-devices#updates)，因为代理程序只会在设备上没有沙箱时安装更新。
 
 即使未连接到 OwnSand，设备也会执行所有时间限制。您无法延长这些时限。如需更长时间地保留工作成果，请在沙箱结束前将文件复制到沙箱外，或创建[快照](/zh-Hans/guide/ownsand/snapshots-and-templates)。
 
@@ -130,7 +130,7 @@ delino ownsand sandbox resume <sandbox-id>
 
 - 已暂停的沙箱的 vCPU、内存和磁盘仍计入设备限额。暂停不会释放容量。
 - 沙箱暂停期间，命令和文件操作都会失败。
-- 代理或设备重启后，已暂停的沙箱会丢失。
+- 代理程序或设备重启后，已暂停的沙箱会丢失。
 - 暂停或恢复操作最多等待设备响应 60 秒。如果出现 `unavailable` 错误，请先查看沙箱状态再重试，因为设备仍可能完成该操作。
 
 ## 删除沙箱 {#delete}

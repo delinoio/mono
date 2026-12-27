@@ -81,7 +81,7 @@ Sie können ein Archiv in einem anderen Arbeitsbereich wiederherstellen, auch in
 1. Stoppen Sie den Datenverkehr zum alten Arbeitsbereich und [rechnen Sie alle Anfragen mit ungewissen Kosten ab](/de/guide/gateway/usage#settle). Ein Archiv mit offenen Reservierungen oder Anfragen ohne Preis lässt sich nicht verschieben.
 2. Erstellen Sie das Archiv.
 3. Erstellen Sie einen neuen Arbeitsbereich. Er darf keine Anbieter, Aliasse, Anbieterschlüssel oder Nutzungsdaten enthalten.
-4. Stellen Sie das Archiv im neuen Arbeitsbereich wieder her. Fügen Sie in beiden Schritten `SourceWorkspace` mit der ID des alten Arbeitsbereichs hinzu. In der Konsole gibt es dafür das Feld **ID des Quell-Workspace für ein leeres Ziel**.
+4. Stellen Sie das Archiv im neuen Arbeitsbereich wieder her. Fügen Sie in beiden Schritten `SourceWorkspace` mit der ID des alten Arbeitsbereichs hinzu. In der Konsole gibt es dafür das Feld **ID des Quellarbeitsbereichs für ein leeres Ziel**.
 5. Fügen Sie die Anbieterschlüssel hinzu, binden Sie die Routen und stellen Sie neue virtuelle Schlüssel aus. Das Archiv enthält diese nicht.
 
 Bei der Wiederherstellung werden auch die abgerechneten Kosten der Budgets übertragen. Rollen werden standardmäßig nicht übertragen. Um Rollen zu kopieren, verwenden Sie ein neues Team, das nur seinen Standardarbeitsbereich hat, und fügen Sie in beiden Schritten `GrantMappings` hinzu:

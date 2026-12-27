@@ -1,6 +1,6 @@
 # GitHub Actions
 
-SandRun ejecuta trabajos de GitHub Actions en sus dispositivos. Cuando GitHub pone en cola un trabajo con una etiqueta de SandRun, SandRun inicia un nuevo entorno aislado, lo registra como ejecutor autohospedado para un solo trabajo y lo elimina cuando termina el trabajo.
+SandRun ejecuta trabajos de GitHub Actions en sus dispositivos. Cuando GitHub pone en cola un trabajo con una etiqueta de SandRun, SandRun inicia un nuevo sandbox, lo registra como ejecutor autohospedado para un solo trabajo y lo elimina cuando termina el trabajo.
 
 ## Antes de empezar
 
@@ -45,7 +45,7 @@ Para usar otro grupo de ejecutores, créelo primero en GitHub. GitHub solo permi
 2. En **Tipo de carga de trabajo**, seleccione **Trabajo de GitHub** y complete los demás campos. Encontrará una explicación de cada uno en [Perfiles de ejecutor](/es/guide/sandrun/profiles).
 3. Guarde el perfil. La lista muestra la etiqueta para `runs-on` con un botón para copiarla.
 
-La etiqueta se compone del prefijo `sandrun-` y el nombre del perfil. Configure un **TTL máximo** superior a la duración de su trabajo más largo, porque un entorno aislado que alcanza ese límite se detiene en mitad del trabajo.
+La etiqueta se compone del prefijo `sandrun-` y el nombre del perfil. Configure un **TTL máximo** superior a la duración de su trabajo más largo, porque un sandbox que alcanza ese límite se detiene en mitad del trabajo.
 
 ## Usar la etiqueta en un flujo de trabajo
 
@@ -92,7 +92,7 @@ jobs:
 ## Qué verá cuando se ejecute un trabajo
 
 1. GitHub muestra el trabajo en cola. Las páginas **Vista general** y **Solicitudes** de SandRun muestran una solicitud con el estado **En cola**, el repositorio y el nombre del trabajo.
-2. SandRun crea un entorno aislado e inicia el programa del ejecutor. La página **Ejecutores** muestra los estados **Creando**, **Preparando** y **A la espera de tareas**. El primer inicio de una imagen que no incluye el programa del ejecutor tarda más porque SandRun lo instala.
+2. SandRun crea un sandbox e inicia el programa del ejecutor. La página **Ejecutores** muestra los estados **Creando**, **Preparando** y **A la espera de tareas**. El primer inicio de una imagen que no incluye el programa del ejecutor tarda más porque SandRun lo instala.
 3. GitHub asigna el trabajo a un ejecutor. La solicitud pasa al estado **En ejecución** y el ejecutor al estado **Ocupado**. El nombre del ejecutor en GitHub se compone del prefijo `sandrun-` y su ID de ejecutor.
 4. El trabajo termina. La solicitud pasa al estado **Finalizada** con el motivo **Completada**, tanto si el trabajo se completó correctamente como si falló. Los registros y el resultado del trabajo están disponibles en GitHub.
 
@@ -103,16 +103,16 @@ Es GitHub, no SandRun, quien selecciona el ejecutor de cada trabajo. Cuando hay 
 | Evento                                                                  | Resultado                                                                                                                                                                                                                                 |
 | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Usted cancela el flujo de trabajo mientras el trabajo está en espera    | La solicitud finaliza con el motivo **Cancelada**. SandRun elimina el ejecutor que ya no se necesita.                                                                                                                                     |
-| Usted cancela el flujo de trabajo mientras el trabajo está en ejecución | GitHub detiene el trabajo en el ejecutor. SandRun elimina el entorno aislado.                                                                                                                                                             |
+| Usted cancela el flujo de trabajo mientras el trabajo está en ejecución | GitHub detiene el trabajo en el ejecutor. SandRun elimina el sandbox.                                                                                                                                                                     |
 | El trabajo alcanza el límite de `timeout-minutes`                       | GitHub cancela el trabajo. El valor predeterminado de GitHub es de 360 minutos.                                                                                                                                                           |
 | La solicitud supera el **Tiempo máximo de espera en cola**              | La solicitud finaliza con el motivo **Caducada**. SandRun no inicia ningún ejecutor para ella, pero el trabajo permanece en la cola de GitHub hasta que un ejecutor se hace cargo de él o GitHub lo da por terminado al cabo de 24 horas. |
 | Un administrador selecciona **Cancelar** en una solicitud en espera     | Ocurre lo mismo que en el caso anterior: el trabajo permanece en la cola de GitHub. Cancele también el flujo de trabajo en GitHub.                                                                                                        |
-| El entorno aislado alcanza el **TTL máximo** o se pierde un dispositivo | El ejecutor desaparece. GitHub marca el trabajo como fallido tras perder la conexión.                                                                                                                                                     |
-| Usted vuelve a ejecutar el trabajo                                      | GitHub crea un nuevo trabajo, por lo que SandRun crea una nueva solicitud y un nuevo entorno aislado.                                                                                                                                     |
+| El sandbox alcanza el **TTL máximo** o se pierde un dispositivo         | El ejecutor desaparece. GitHub marca el trabajo como fallido tras perder la conexión.                                                                                                                                                     |
+| Usted vuelve a ejecutar el trabajo                                      | GitHub crea un nuevo trabajo, por lo que SandRun crea una nueva solicitud y un nuevo sandbox.                                                                                                                                             |
 
 ## Datos entre trabajos
 
-Cada trabajo se inicia en un nuevo entorno aislado. Los archivos, los contenedores y las cachés de herramientas del trabajo anterior no están disponibles. Para conservar datos entre trabajos, use estos métodos:
+Cada trabajo se inicia en un nuevo sandbox. Los archivos, los contenedores y las cachés de herramientas del trabajo anterior no están disponibles. Para conservar datos entre trabajos, use estos métodos:
 
 - `actions/cache` y `actions/upload-artifact` guardan los datos en GitHub.
 - Una [plantilla](/es/guide/sandrun/images) contiene las herramientas y dependencias que necesitan todos los trabajos.

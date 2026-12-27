@@ -33,14 +33,14 @@ Instale en su teléfono la página de Lino para compartir desde dispositivos mó
 
 Lino Desktop funciona en macOS y Windows. Cuando inicia sesión con su cuenta de Delino, usted elige cómo le ayuda cada equipo: solo chat, solo tareas en segundo plano o ambas opciones.
 
-- **Entorno aislado de solo lectura:** Las tareas en segundo plano se ejecutan en un entorno aislado de su equipo y utilizan únicamente los archivos y el contexto que usted comparte. Lino no puede controlar su escritorio, hacer clic en sus aplicaciones, enviar mensajes, realizar pagos ni efectuar cambios externos en su nombre.
-- **Horas de silencio y límites diarios:** Configure las horas de silencio según su zona horaria local, controle cuántas tareas se ejecutan a la vez y establezca límites diarios de turnos. Fije cualquier límite diario en cero para pausar de inmediato ese tipo de actividad.
+- **Sandbox de solo lectura:** Las tareas en segundo plano se ejecutan en un sandbox de su equipo y utilizan únicamente los archivos y el contexto que usted comparte. Lino no puede controlar su escritorio, hacer clic en sus aplicaciones, enviar mensajes, realizar pagos ni efectuar cambios externos en su nombre.
+- **Horas de silencio y límites diarios:** Configure las horas de silencio según su zona horaria local, controle cuántas tareas se ejecutan a la vez y establezca presupuestos diarios de turnos. Fije cualquier límite diario en cero para pausar de inmediato ese tipo de actividad.
 - **Los originales le pertenecen:** Edite sus notas, vincule o desvincule recuerdos relacionados, descargue archivos originales de hasta 16 MiB o elimine permanentemente un recuerdo y su archivo original en cualquier momento.
 
 ## Primeros pasos con Lino
 
 1. Cree o gestione su cuenta y consulte o gestione su saldo en [Delino Accounts](https://accounts.delino.io).
 2. Instale Lino Desktop en macOS o Windows e inicie sesión a través de su navegador.
-3. Elija **Solo chat** para guardar y buscar recuerdos de inmediato, o configure su equipo para ejecutar tareas privadas en segundo plano en un entorno aislado.
+3. Elija **Solo chat** para guardar y buscar recuerdos de inmediato, o configure su equipo para ejecutar tareas privadas en segundo plano en un sandbox.
 
-¿Quiere saber cómo gestiona Delino sus archivos, dispositivos y permisos? Lea [Privacidad y hardware](/es/privacy) o explore las [Herramientas para desarrolladores](/es/developers) si busca puertas de enlace, entornos aislados y ejecutores de CI.
+¿Quiere saber cómo gestiona Delino sus archivos, dispositivos y permisos? Lea [Privacidad y hardware](/es/privacy) o explore las [Herramientas para desarrolladores](/es/developers) si busca puertas de enlace, sandboxes y ejecutores de CI.

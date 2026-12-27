@@ -19,7 +19,7 @@
 
 ## 启动网关
 
-1. 在第一个终端中，设置数据库 URL 和新的安装密钥：
+1. 在第一个终端中，设置数据库 URL 和新的安装实例密钥：
 
    ```bash
    export DATABASE_URL='postgres://gateway@127.0.0.1:5432/gateway?sslmode=disable'

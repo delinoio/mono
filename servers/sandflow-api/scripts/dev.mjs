@@ -2,7 +2,9 @@
 import { buildAndServe } from "../../../oss-servers/gateway/dev/dev.mjs";
 import { isWorkspaceCli } from "../../../scripts/ci/workspace-node.mjs";
 
-export async function start(env, serve) {
+import { buildWorker } from "./worker.mjs";
+
+export async function start(env, serve, build = buildWorker) {
   if (!env.DATABASE_URL?.trim()) {
     console.error(JSON.stringify({ event: "sandflow_api_dev_skipped" }));
     return 0;
@@ -15,7 +17,7 @@ export async function start(env, serve) {
       "http://sandflow.delino.localhost",
     ].join(",");
   }
-  return serve("./servers/sandflow-api/cmd/sandflow-api", []);
+  return serve("./servers/sandflow-api/cmd/sandflow-api", ["-worker", build()]);
 }
 
 if (isWorkspaceCli(import.meta)) {

@@ -103,6 +103,8 @@ const fixtureTestInputs = new Map([
   ["servers/accounts-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/lino-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/sandflow-api/scripts/dev.mjs", [workspaceNodeTest]],
+  ["servers/sandflow-api/scripts/worker.mjs", [workspaceNodeTest]],
+  ["apps/delidev/third-party-licenses.mjs", [workspaceNodeTest]],
   ["servers/ownsand-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/sandrun-api/scripts/dev.mjs", [workspaceNodeTest]],
   // The environment module that the Go server entry points import.
@@ -337,6 +339,9 @@ export function isWorkspaceInput(path) {
     path === relayDigestVectors ||
     siteLogo.test(path) ||
     workspaceExternalInputs.has(path) ||
+    // The real API suites of the consoles import the shared runner, so the app
+    // TypeScript tasks compile it.
+    path.startsWith("scripts/dev/e2e-api/") ||
     isWorkspaceManifest(path) ||
     new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||
     workspacePackageDirs.some(
@@ -523,6 +528,9 @@ export function isGoInput(path) {
 // defines the Rust job's packages, toolchain installation and caches.
 const rustInputs = new Set([
   ".github/workflows/ci-rust.yml",
+  sandflowRuntime,
+  "servers/sandflow-api/worker/src/manager.txt",
+  "servers/sandflow-api/worker/testdata/continuation.txt",
   "rust-toolchain",
   ".rustfmt.toml",
 ]);
@@ -534,6 +542,8 @@ const rustInputs = new Set([
 export function isRustInput(path) {
   return (
     rustInputs.has(path) ||
+    // The SandFlow worker builds its RPC types from these schemas.
+    /^protos\/delino\/(sandflow|sandrun|sandcrew)\/v1\/.*\.proto$/.test(path) ||
     path.endsWith(".rs") ||
     /(^|\/)Cargo\.(toml|lock)$/.test(path) ||
     /(^|\/)src-tauri\/|^crates\/tauri-plugin-[^/]+\//.test(path)

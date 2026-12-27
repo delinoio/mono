@@ -1,6 +1,6 @@
 # MCP 服务器
 
-Delino CLI 内置了一个模型上下文协议（MCP）服务器。借助它，您电脑上的编程智能体可以创建[开发会话](/zh-Hans/guide/sandrun/dev-sessions)、复制您的文件，并在另一个系统上构建和测试项目。例如，Linux 上的智能体可以运行 macOS 测试。
+Delino CLI 内置了一个模型上下文协议（MCP）服务器。借助它，您计算机上的编程智能体可以创建[开发会话](/zh-Hans/guide/sandrun/dev-sessions)、复制您的文件，并在另一个系统上构建和测试项目。例如，Linux 上的智能体可以运行 macOS 测试。
 
 `delino sandrun mcp` 作为智能体的本地进程运行，使用标准输入和输出。它不会打开任何网络端口。
 
@@ -83,7 +83,7 @@ env_vars = ["SANDRUN_API_KEY"]
 | `--pass-env <name>` | 将服务器的一个环境变量传递给会话中的每条命令。可以多次使用此选项。 |
 | `--verbose`         | 向标准错误输出写入更多日志。                                       |
 
-对于构建所需的密钥等敏感信息，请使用 `--pass-env`，例如 `--pass-env NPM_TOKEN`。该变量也必须存在于服务器的环境中，因此请将其添加到配置中的 `env` 或 `env_vars`。智能体无法选择其他变量，工具结果中也不包含变量值。但如果命令打印了变量值，智能体就会看到它。
+对于构建所需的密钥等机密信息，请使用 `--pass-env`，例如 `--pass-env NPM_TOKEN`。该变量也必须存在于服务器的环境中，因此请将其添加到配置中的 `env` 或 `env_vars`。智能体无法选择其他变量，工具结果中也不包含变量值。但如果命令打印了变量值，智能体就会看到它。
 
 ## 工具
 
@@ -113,7 +113,7 @@ env_vars = ["SANDRUN_API_KEY"]
 
 ## 示例：在 Linux 上修复 macOS 测试
 
-您向 Linux 电脑上的智能体提出以下要求：
+您向 Linux 计算机上的智能体提出以下要求：
 
 ```text
 The test "keychain" fails on macOS. Use the sandrun tools with the profile macos-dev.
@@ -138,7 +138,7 @@ Fix the test, run it there until it passes, and delete the session at the end.
    }
    ```
 
-4. 智能体在您的电脑上修改代码，再次调用 `sync`，然后重新运行测试。`sync` 仅发送发生变化的文件。
+4. 智能体在您的计算机上修改代码，再次调用 `sync`，然后重新运行测试。`sync` 仅发送发生变化的文件。
 5. 如果您需要某个结果，智能体会调用 `download` 复制它。
 6. 测试通过后，调用 `delete_session`。
 
@@ -154,7 +154,7 @@ Fix the test, run it there until it passes, and delete the session at the end.
 
 - 智能体在组织中以您的身份执行操作，但仅限于开发会话。它无法更改配置、成员或集成。
 - 智能体可以上传 `sync` 选中的所有文件，也可以将下载的文件写入您的用户账号有权写入的任意本地路径。
-- 为每台电脑或每个智能体创建单独的 API 密钥，并设置到期日期。这样您就可以撤销某个密钥，而不影响其他密钥。
+- 为每台计算机或每个智能体创建单独的 API 密钥，并设置到期日期。这样您就可以撤销某个密钥，而不影响其他密钥。
 
 ## 后续步骤
 

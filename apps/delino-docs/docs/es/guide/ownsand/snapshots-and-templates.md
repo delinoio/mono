@@ -44,11 +44,11 @@ Para este ejemplo necesita una [imagen de Linux con un gestor de paquetes](/es/g
 
 Después puede eliminar el primer sandbox. La instantánea se conserva.
 
-En la consola, abra el sandbox y seleccione **Crear snapshot**. Luego abra **Snapshots**. Cada instantánea lista ofrece las acciones **Exportar**, **Crear plantilla** y **Eliminar**. La plantilla aparece en la lista **Plantillas** y está disponible como origen en el formulario **Crear un sandbox**.
+En la consola, abra el sandbox y seleccione **Crear instantánea**. Luego abra **Instantáneas**. Cada instantánea lista ofrece las acciones **Exportar**, **Crear plantilla** y **Eliminar**. La plantilla aparece en la lista **Plantillas** y está disponible como origen en el formulario **Crear un sandbox**.
 
 ## Qué contiene una instantánea {#contents}
 
-- Una instantánea contiene el disco completo. Un sandbox nuevo creado a partir de ella arranca desde el disco, como cuando se enciende un ordenador, así que al principio no hay ningún programa en ejecución.
+- Una instantánea contiene el disco completo. Un sandbox nuevo creado a partir de ella arranca desde el disco, como cuando se enciende un equipo, así que al principio no hay ningún programa en ejecución.
 - En un sandbox de Linux, `/tmp`, `/run` y `/dev/shm` se almacenan en la memoria, por lo que sus archivos desaparecen al volver a arrancar.
 - Un sandbox en ejecución se pausa brevemente mientras el dispositivo copia el disco y luego reanuda su actividad. Pueden faltar archivos que un programa aún no haya escrito en el disco. En el caso de las bases de datos, detenga primero el programa.
 - Puede crear una instantánea de un sandbox en ejecución o en pausa.
@@ -69,7 +69,7 @@ Si no se cumple alguna de estas condiciones, OwnSand inicia el sandbox desde el 
 
 Una instantánea nueva permanece en el dispositivo que la creó. Solo este dispositivo puede crear sandboxes a partir de ella. Si usted la necesita en otros dispositivos, expórtela. OwnSand guardará una copia en el almacenamiento en la nube de Delino.
 
-1. En la consola, abra **Snapshots** y seleccione **Exportar**. En la CLI:
+1. En la consola, abra **Instantáneas** y seleccione **Exportar**. En la CLI:
 
    ```sh
    delino ownsand snapshot export <snapshot-id>

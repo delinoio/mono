@@ -108,7 +108,7 @@ Um sandbox macOS executa comandos como root e não tem uma conta de usuário par
 | Ler o log              | `sudo tail -f /Library/Logs/ownsand-agent.log`                                         |
 | Ler o estado do agente | `sudo ownsand-agent status`                                                            |
 
-O serviço é iniciado quando o Mac é ligado, antes que um usuário faça login. Configure o Mac para não entrar em repouso. Um Mac em repouso fica offline.
+O serviço é iniciado quando o Mac é ligado, antes que um usuário entre no Mac. Configure o Mac para não entrar em repouso. Um Mac em repouso fica offline.
 
 **Aviso:** Parar ou reiniciar o serviço encerra todos os sandboxes no Mac. Antes de uma manutenção programada, [drene o dispositivo](/pt-BR/guide/ownsand/manage-devices#drain).
 

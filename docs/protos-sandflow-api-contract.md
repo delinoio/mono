@@ -6,7 +6,7 @@
 
 ## Runtime and Language
 
-The Go service and TypeScript application use protobuf v3 and the shared buf generation toolchain.
+The Go service and TypeScript application use protobuf v3 and the shared buf generation toolchain. The Rust worker generates prost messages at build time from the same schema to read definitions and write run summaries.
 
 ## Users and Operators
 

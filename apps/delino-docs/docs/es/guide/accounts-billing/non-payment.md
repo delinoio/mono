@@ -15,7 +15,7 @@ Esta tabla muestra lo que usted puede hacer en cada fase:
 | --------------------------------------------------------------------------------- | --------- | ---------- |
 | Crear o reanudar un sandbox                                                       | No        | No         |
 | Crear o exportar una instantánea, crear una plantilla                             | No        | No         |
-| Crear un token de inscripción, inscribir un dispositivo                           | No        | No         |
+| Crear un token de registro, registrar un dispositivo                              | No        | No         |
 | Ejecutar un comando, leer o escribir un archivo                                   | Sí        | No         |
 | Pausar un sandbox                                                                 | Sí        | Sí         |
 | Listar y consultar recursos                                                       | Sí        | Sí         |

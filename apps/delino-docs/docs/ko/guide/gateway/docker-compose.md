@@ -1,6 +1,6 @@
 # Docker Compose
 
-`delino-gateway init`은 호스트 한 대에 필요한 설치 구성을 모두 만들어 줍니다. PostgreSQL, 게이트웨이, 무작위로 생성한 설치 키가 들어 있습니다. PostgreSQL 서버가 없을 때 사용하세요.
+`delino-gateway init`은 호스트 한 대에 필요한 설치 환경을 모두 만들어 줍니다. PostgreSQL, 게이트웨이, 무작위로 생성한 설치 키가 들어 있습니다. PostgreSQL 서버가 없을 때 사용하세요.
 
 ## 시작하기 전에
 

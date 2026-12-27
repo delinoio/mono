@@ -17,11 +17,15 @@ test("skip the server without a database before building", () => {
 
 test("run the SandFlow command and propagate its exit status", async () => {
   const env = { DATABASE_URL: "database" };
-  const status = await start(env, (target, args) => {
-    assert.equal(target, "./servers/sandflow-api/cmd/sandflow-api");
-    assert.deepEqual(args, []);
-    return 42;
-  });
+  const status = await start(
+    env,
+    (target, args) => {
+      assert.equal(target, "./servers/sandflow-api/cmd/sandflow-api");
+      assert.deepEqual(args, ["-worker", "fixture-worker"]);
+      return 42;
+    },
+    () => "fixture-worker",
+  );
   assert.equal(status, 42);
   assert.deepEqual(env.CORS_ORIGINS.split(","), [
     "https://sandflow.delino.io",
@@ -33,6 +37,10 @@ test("run the SandFlow command and propagate its exit status", async () => {
 
 test("respect explicit browser origins", async () => {
   const env = { DATABASE_URL: "database", CORS_ORIGINS: "https://example.org" };
-  await start(env, () => 0);
+  await start(
+    env,
+    () => 0,
+    () => "fixture-worker",
+  );
   assert.equal(env.CORS_ORIGINS, "https://example.org");
 });

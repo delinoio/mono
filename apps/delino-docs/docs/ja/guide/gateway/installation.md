@@ -129,7 +129,7 @@ docker run --rm -p 127.0.0.1:8080:8080 -e DATABASE_URL -e MASTER_KEY \
   ghcr.io/delinoio/mono/delino-gateway:v<version>
 ```
 
-サーバーが標準エラー出力に `gateway started` と出力したら、`http://127.0.0.1:8080` を開きます。**Delino Gatewayにサインイン**のページが表示されます。
+サーバーが標準エラー出力に `gateway started` と出力したら、`http://127.0.0.1:8080` を開きます。**Delino Gatewayにログイン**のページが表示されます。
 
 コンテナ内では、`localhost` はコンテナ自体を指します。コンテナから接続できるデータベースアドレスを使用してください。
 

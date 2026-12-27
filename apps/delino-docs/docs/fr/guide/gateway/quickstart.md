@@ -55,7 +55,7 @@ Les commandes de cette page s’utilisent avec Bash.
    | **Nom de l’alias**               | `coding`  |
    | **Nom du fournisseur**           | `demo`    |
    | **Modèle en amont**              | `demo-v1` |
-   | **Limite de contexte en tokens** | `8192`    |
+   | **Limite de contexte en jetons** | `8192`    |
    | **Ce modèle est gratuit**        | Coché     |
 
 4. Ouvrez **Clés virtuelles**, puis sélectionnez **Émettre une clé virtuelle**. Saisissez le nom `local-demo`, puis sélectionnez **Émettre une clé virtuelle**.
@@ -151,7 +151,7 @@ La réponse contient désormais `"model":"demo-v2"`.
 ## Nettoyage
 
 1. Dans le deuxième terminal, révoquez vos sessions si vous souhaitez y mettre fin avant leur expiration. Dans la console, sélectionnez **Se déconnecter**. Une session expire au bout de 12 heures.
-2. Effacez les informations d’identification du terminal :
+2. Effacez les identifiants du terminal :
 
    ```bash
    unset DELINO_GATEWAY_TOKEN DELINO_GATEWAY_WORKSPACE virtual_key

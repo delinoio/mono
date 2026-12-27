@@ -22,7 +22,7 @@
 
 ## 1. 构建客户机辅助程序 {#build-the-guest-helper}
 
-使用与设备上运行的代理版本相对应的源代码。运行 `ownsand-agent version` 可查看该版本。
+使用与设备上运行的代理程序版本相对应的源代码。运行 `ownsand-agent version` 可查看该版本。
 
 ```sh
 git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source
@@ -93,7 +93,7 @@ sudo install -m 0600 rootfs.ext4 /var/lib/ownsand-agent/images/linux/rootfs.ext4
 sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-agent/images/linux/rootfs.ext4
 ```
 
-无需重启代理。新建的沙箱会使用新镜像。
+无需重启代理程序。新建的沙箱会使用新镜像。
 
 ## 5. 测试镜像 {#test-the-image}
 

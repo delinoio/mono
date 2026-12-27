@@ -68,7 +68,7 @@ Los administradores y los miembros de solo lectura pueden seleccionar **Salir de
 ## Transferir la propiedad {#transfer}
 
 1. Si el nuevo propietario aún no es miembro, invítelo.
-2. En **Miembros**, seleccione **Asignar la titularidad** junto a la persona y luego **Transferir titularidad**.
+2. En **Miembros**, seleccione **Nombrar propietario** junto a la persona y luego **Transferir propiedad**.
 
 La persona se convierte en propietaria de inmediato y usted pasa a ser administrador. Solo el nuevo propietario puede devolverle la propiedad.
 

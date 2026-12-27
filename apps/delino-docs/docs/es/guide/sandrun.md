@@ -1,29 +1,29 @@
 # SandRun
 
-SandRun ejecuta trabajos de GitHub Actions y sesiones de desarrollo en los dispositivos de una organización de OwnSand. Cada trabajo o sesión recibe un nuevo entorno aislado y SandRun lo elimina cuando termina el trabajo.
+SandRun ejecuta trabajos de GitHub Actions y sesiones de desarrollo en los dispositivos de una organización de OwnSand. Cada trabajo o sesión recibe un nuevo sandbox y SandRun lo elimina cuando termina el trabajo.
 
 SandRun está pensado para equipos que ya tienen varias máquinas y quieren usarlas todas para cualquier tipo de trabajo. Los trabajos de CI y las compilaciones esperan en una misma cola, así que ningún dispositivo queda inactivo a la espera de un tipo de trabajo mientras otro sigue en la cola.
 
 ## Tipos de trabajo
 
-| Trabajo                    | Cómo se inicia                                                                                         |
-| -------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Trabajos de GitHub Actions | Un trabajo de un flujo de trabajo usa la etiqueta de un perfil de ejecutor.                            |
-| Sesiones de desarrollo     | Un miembro o un agente de programación crea un entorno aislado para compilar y probar en otro sistema. |
+| Trabajo                    | Cómo se inicia                                                                                 |
+| -------------------------- | ---------------------------------------------------------------------------------------------- |
+| Trabajos de GitHub Actions | Un trabajo de un flujo de trabajo usa la etiqueta de un perfil de ejecutor.                    |
+| Sesiones de desarrollo     | Un miembro o un agente de programación crea un sandbox para compilar y probar en otro sistema. |
 
 ## Conceptos
 
 - Una **organización** reúne a los miembros, la configuración y la cola. Se vincula a una organización de OwnSand, que es la propietaria de los dispositivos.
 - Un **perfil de ejecutor** describe un tipo de ejecutor: el tipo de trabajo, el sistema operativo invitado, la imagen, los recursos, los límites de tiempo y la prioridad.
 - Una **solicitud** es una unidad de trabajo: un trabajo o una sesión de desarrollo. Espera en la cola hasta que un dispositivo tenga capacidad disponible.
-- Un **ejecutor** es un entorno aislado de OwnSand que SandRun crea a partir de un perfil de ejecutor. Atiende como máximo una solicitud y nunca se reutiliza.
+- Un **ejecutor** es un sandbox de OwnSand que SandRun crea a partir de un perfil de ejecutor. Atiende como máximo una solicitud y nunca se reutiliza.
 
 Todos los tipos de trabajo siguen estos pasos:
 
 1. Un evento crea una solicitud para un perfil de ejecutor y la solicitud entra en la cola.
-2. SandRun solicita un entorno aislado a OwnSand. OwnSand selecciona un dispositivo que tenga suficientes recursos disponibles.
-3. SandRun prepara el entorno aislado e inicia el trabajo.
-4. El trabajo termina y SandRun elimina el entorno aislado junto con todos sus archivos.
+2. SandRun solicita un sandbox a OwnSand. OwnSand selecciona un dispositivo que tenga suficientes recursos disponibles.
+3. SandRun prepara el sandbox e inicia el trabajo.
+4. El trabajo termina y SandRun elimina el sandbox junto con todos sus archivos.
 
 ## Plataformas compatibles
 
@@ -45,7 +45,7 @@ Todos los tipos de trabajo siguen estos pasos:
 
 ## Costes
 
-SandRun no cobra por su uso en esta versión. OwnSand aplica sus [tarifas de uso](/es/guide/accounts-billing/prices) habituales a los entornos aislados que crea SandRun. SandRun accede a los entornos aislados a través del servicio de retransmisión de Delino, por lo que la salida de los comandos y las transferencias de archivos de las sesiones de desarrollo se contabilizan como datos retransmitidos.
+SandRun no cobra por su uso en esta versión. OwnSand aplica sus [tarifas de uso](/es/guide/accounts-billing/prices) habituales a los sandboxes que crea SandRun. SandRun accede a los sandboxes a través del servicio de retransmisión de Delino, por lo que la salida de los comandos y las transferencias de archivos de las sesiones de desarrollo se contabilizan como datos retransmitidos.
 
 ## Buscar una página
 

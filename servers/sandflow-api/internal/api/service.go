@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Package api serves owner-scoped SandFlow requests and advances durable work.
+// Package api serves owner-scoped SandFlow requests.
 package api
 
 import (
@@ -15,11 +15,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/uuidv7"
-	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
 	rpc "github.com/delinoio/mono/protos/delino/sandflow/v1/sandflowv1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/db"
-	"github.com/delinoio/mono/servers/sandflow-api/internal/engine"
 )
 
 const Audience = "https://sandflow.api.delino.io"
@@ -27,7 +25,6 @@ const Audience = "https://sandflow.api.delino.io"
 type Service struct {
 	DB       *db.DB
 	Profiles *Profiles
-	Executor func(owner string, definition *v1.Workflow) engine.Executor
 }
 
 type ownerKey struct{}

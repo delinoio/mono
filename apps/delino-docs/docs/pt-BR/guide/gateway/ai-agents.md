@@ -93,7 +93,7 @@ Para alterar uma política, o agente usa a ferramenta `set_policy`, que mostra a
 Estas tarefas sempre ficam com você:
 
 - Declarar que uma conta é sua e que os termos do provedor permitem o uso dela por meio de um gateway.
-- Fazer login, comprar um plano e aceitar termos.
+- Entrar, comprar um plano e aceitar termos.
 - Decidir sobre limites mais altos e sobre solicitações que geram custos.
 
 ## Como manter a chave fora da conversa {#keys}

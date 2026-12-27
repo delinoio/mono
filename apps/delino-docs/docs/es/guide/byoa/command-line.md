@@ -169,7 +169,7 @@ Una ejecución puede terminar con el código de salida 0 incluso después de que
 
 Para permitir que el agente actúe sin hacer preguntas, añada `--auto-approve`.
 
-**Advertencia:** Con `--auto-approve`, el agente puede ejecutar cualquier comando y modificar cualquier archivo que su cuenta de usuario le permita. En el caso de Codex, esto también desactiva su entorno aislado. Use esta opción solo en una máquina virtual o un contenedor que no contenga datos importantes.
+**Advertencia:** Con `--auto-approve`, el agente puede ejecutar cualquier comando y modificar cualquier archivo que su cuenta de usuario le permita. En el caso de Codex, esto también desactiva su sandbox. Use esta opción solo en una máquina virtual o un contenedor que no contenga datos importantes.
 
 Una ejecución termina con el código de salida 1 si falla, si el modelo rechaza la solicitud o si el agente se detiene al alcanzar su propio límite. Consulte [todos los códigos de salida](/es/guide/byoa/command-reference#exit-codes).
 

@@ -66,7 +66,7 @@ Quando um executor não consegue iniciar, o SandRun exclui o sandbox e recoloca 
 | Estado                  | Significado                                                                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | **Criando**             | O OwnSand está criando o sandbox. O SandRun aguarda no máximo 30 minutos.                                                 |
-| **Preparando**          | O SandRun está instalando o programa do executor ou criando a área de trabalho de uma sessão de desenvolvimento.          |
+| **Preparando**          | O SandRun está instalando o programa do executor ou criando o espaço de trabalho de uma sessão de desenvolvimento.        |
 | **Pré-aquecido**        | O executor está pronto e sem tarefas.                                                                                     |
 | **Aguardando trabalho** | O programa do executor está conectado e aguarda seu job ou sua sessão.                                                    |
 | **Ocupado**             | O executor está atendendo a uma solicitação.                                                                              |

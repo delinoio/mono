@@ -2,7 +2,7 @@
 
 只需安装一个可执行文件，其中包含服务器、Web 控制台和命令行工具。您可以使用 Linux 压缩包、容器镜像或源代码进行安装。
 
-如果您有 Docker 但没有 PostgreSQL 服务器，请改用 [Docker Compose](/zh-Hans/guide/gateway/docker-compose)。它会为您创建数据库并生成安装密钥。
+如果您有 Docker 但没有 PostgreSQL 服务器，请改用 [Docker Compose](/zh-Hans/guide/gateway/docker-compose)。它会为您创建数据库并生成安装实例密钥。
 
 ## 开始之前
 
@@ -10,7 +10,7 @@
 
 - 一台配备 `amd64` 或 `arm64` 处理器的 Linux 主机，或一个能运行 Linux 容器的系统。
 - 一个仅供网关使用的 PostgreSQL 数据库，以及一个能在该数据库中创建表的数据库角色。
-- 用于生成安装密钥的 `openssl`。
+- 用于生成安装实例密钥的 `openssl`。
 
 您不需要 Delino 账号。
 
@@ -70,9 +70,9 @@ go install -tags=gateway_console ./cmds/delino-gateway
 
 如果不指定 `-tags=gateway_console`，可执行文件将仅包含 API 和命令行工具。访问其网页时，服务器会返回状态码 503 和文本 `This Gateway build includes the API and CLI only.`。从源代码构建的可执行文件显示的版本为 `dev`。
 
-## 生成安装密钥 {#master-key}
+## 生成安装实例密钥 {#master-key}
 
-网关使用一个密钥（即安装密钥）加密其存储的状态。每个安装实例只需生成一次：
+网关使用一个密钥（即安装实例密钥）加密其存储的状态。每个安装实例只需生成一次：
 
 ```sh
 openssl rand -base64 32
@@ -80,11 +80,11 @@ openssl rand -base64 32
 
 将生成的值保存在密钥管理器中，并通过 `MASTER_KEY` 将其提供给每个网关进程。
 
-**警告：** 如果丢失安装密钥，任何人都无法读取已存储的状态。网关无法为现有安装实例更换密钥。
+**警告：** 如果丢失安装实例密钥，任何人都无法读取已存储的状态。网关无法为现有安装实例更换密钥。
 
 ## 创建所有者账号 {#bootstrap}
 
-1. 从密钥管理器中获取数据库 URL 和安装密钥，并设置为环境变量。要在 Bash 中手动输入，请运行：
+1. 从密钥管理器中获取数据库 URL 和安装实例密钥，并设置为环境变量。要在 Bash 中手动输入，请运行：
 
    ```bash
    read -rs -p 'Database URL: ' DATABASE_URL

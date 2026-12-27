@@ -3,7 +3,7 @@
 Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 가지 모드가 있습니다.
 
 - **호스팅 추론:** Delino가 게이트웨이를 운영합니다. 애플리케이션은 `https://gateway.api.delino.io`로 요청을 보내며, 제공업체 키는 직접 등록합니다.
-- **Hybrid:** 직접 설치한 게이트웨이가 요청을 처리합니다. Gateway Cloud에 정책을 게시하면 Gateway Cloud가 상태와 총사용량을 받습니다.
+- **Hybrid:** 자체 설치 환경이 요청을 처리합니다. Gateway Cloud에 정책을 게시하면 Gateway Cloud가 상태와 총사용량을 받습니다.
 
 모델 제공업체 요금은 직접 지불합니다. 프리뷰 기간에는 Gateway Cloud가 추가 요금을 부과하지 않으며 결제 계정도 필요하지 않습니다.
 
@@ -12,7 +12,7 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 ## 웹 콘솔 사용 {#console}
 
 1. [Gateway Cloud 콘솔](https://gateway.delino.io)을 열고 Delino 계정으로 로그인합니다. 처음 방문하면 개인 워크스페이스가 바로 준비됩니다.
-2. 제공업체, 제공업체 키, 별칭을 추가합니다. [Gateway Cloud에서 지원하지 않는 기능](#differences)을 제외하면 직접 설치한 게이트웨이의 콘솔과 같은 페이지입니다.
+2. 제공업체, 제공업체 키, 별칭을 추가합니다. [Gateway Cloud에서 지원하지 않는 기능](#differences)을 제외하면 자체 설치 환경의 콘솔과 같은 페이지입니다.
 3. 가상 키를 발급합니다. **개요**에 SDK용 기본 URL이 표시됩니다.
 4. 본인 구독을 여러 개 사용하려면 **계정**을 엽니다. **모델**에는 결정을 기다리는 큰 가격 변경이 표시됩니다.
 
@@ -90,7 +90,7 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 CLI는 `cloud` 명령어에 `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN`, `DELINO_GATEWAY_URL`을 사용하지 않습니다. `--workspace`로 워크스페이스를 지정하거나 저장된 로그인 정보의 워크스페이스를 사용합니다.
 
-### 직접 설치한 게이트웨이와의 차이점 {#differences}
+### 자체 설치 환경과의 차이점 {#differences}
 
 - 실제 제공업체는 키를 요구해야 하며, 기본 URL의 출처는 Delino가 승인한 HTTPS 출처여야 합니다. 다른 출처를 사용하면 `provider.set`이 `permission_denied` 오류와 함께 실패합니다. 기본적으로 공개 기본 URL이 있는 모든 프리셋의 출처가 승인되어 있습니다. 자체 네트워크에 있는 제공업체는 사용할 수 없습니다.
 - `Secret`에 제공업체 키를 입력합니다. 시크릿 저장소 참조는 사용할 수 없습니다.
@@ -123,9 +123,9 @@ macOS에서는 첫 번째 줄에 `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ`를 사용�
 - 이 토큰은 `cloud rpc`에서 작동하며, `--cloud` 옵션을 지정한 `account`, `setup`, `mcp` 명령어에서도 작동합니다. 추론을 실행하거나 Hybrid 설치 환경을 변경하거나 팀, 워크스페이스 또는 다른 서비스 토큰을 생성할 수 없습니다.
 - `identity.list`는 `Services`에 활성 서비스 계정을 표시합니다. 서비스 계정을 폐기하려면 그 `ID`를 지정해 `service.revoke`를 사용합니다. 이 계정이 자신에게 발급한 가상 키도 동시에 작동을 멈춥니다.
 
-## Hybrid로 직접 설치한 게이트웨이 관리 {#hybrid}
+## Hybrid로 자체 설치 환경 관리 {#hybrid}
 
-Hybrid에서도 직접 설치한 게이트웨이가 모든 요청을 처리하고 제공업체 키를 보관합니다. 게이트웨이 쪽에서 Gateway Cloud로 연결을 시작하므로 인바운드 접근을 허용할 필요가 없습니다.
+Hybrid에서도 자체 설치 환경이 모든 요청을 처리하고 제공업체 키를 보관합니다. 게이트웨이 쪽에서 Gateway Cloud로 연결을 시작하므로 인바운드 접근을 허용할 필요가 없습니다.
 
 ### 설치 환경 연결
 

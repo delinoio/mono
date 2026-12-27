@@ -135,7 +135,7 @@ export function LoginButton({
 
 - Nach einer An- oder Abmeldung enthält `useAgents` den neuen Zustand des Agenten.
 - Bei einer Anmeldung im Browser ist `step.value.openedByAgent` true, wenn der Agent die Seite selbst geöffnet hat. Zeigen Sie den Link in diesem Fall nur als Alternative an.
-- Eine Anmelde-URL kann einmalig verwendbare Anmeldedaten enthalten. Protokollieren Sie sie nicht. Öffnen Sie nur `https`-URLs, da die URL aus einem anderen Programm stammt.
+- Eine Anmelde-URL kann einmalig verwendbare Zugangsdaten enthalten. Protokollieren Sie sie nicht. Öffnen Sie nur `https`-URLs, da die URL aus einem anderen Programm stammt.
 
 ## useRun {#use-run}
 

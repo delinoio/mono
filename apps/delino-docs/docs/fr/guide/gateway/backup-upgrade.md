@@ -81,7 +81,7 @@ Vous pouvez restaurer une archive dans un autre espace de travail, y compris dan
 1. Arrêtez le trafic vers l’ancien espace de travail et [régularisez](/fr/guide/gateway/usage#settle) toutes les requêtes dont l’issue est incertaine. Une archive contenant des réservations en cours ou des requêtes sans prix ne peut pas être déplacée.
 2. Créez l’archive.
 3. Créez un espace de travail. Il ne doit contenir aucun fournisseur, alias, clé de fournisseur ni donnée d’utilisation.
-4. Restaurez l’archive dans le nouvel espace de travail. Ajoutez `SourceWorkspace` aux deux étapes en lui attribuant l’ID de l’ancien espace de travail. La console propose le champ **ID de l’espace source (destination vide)**.
+4. Restaurez l’archive dans le nouvel espace de travail. Ajoutez `SourceWorkspace` aux deux étapes en lui attribuant l’ID de l’ancien espace de travail. La console propose le champ **ID de l’espace de travail source (destination vide)**.
 5. Ajoutez les clés de fournisseur, associez les routes et émettez de nouvelles clés virtuelles. L’archive ne contient pas ces éléments.
 
 La restauration transfère également les coûts régularisés des budgets. Par défaut, elle ne transfère aucun rôle. Pour copier les rôles, utilisez une nouvelle équipe qui ne possède que son espace de travail par défaut et ajoutez `GrantMappings` aux deux étapes :

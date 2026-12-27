@@ -111,18 +111,10 @@ func (h *heldUnlink) finish(wantRows int) {
 	}
 }
 
-func newPendingRemovalFixture(t *testing.T) *uncertainRemovalFixture {
-	t.Helper()
-	f := newUncertainRemovalFixture(t)
-	// A background lookup could change the cache that the unlink left.
-	f.env.StopBackground()
-	return f
-}
-
 // The delete is still pending when the reconciliation starts. It must wait for
 // the outcome, because a plain read still sees the link row.
 func TestUnlinkEvictsOwnSandClientWhileCommitIsPending(t *testing.T) {
-	h := startHeldUnlink(newPendingRemovalFixture(t), false)
+	h := startHeldUnlink(newUncertainRemovalFixture(t), false)
 	h.waitForBlockedLinkStatement()
 	h.release()
 	h.finish(0)
@@ -134,7 +126,7 @@ func TestUnlinkEvictsOwnSandClientWhileCommitIsPending(t *testing.T) {
 // A lookup during the pending delete still reads the link row and caches its
 // client. The reconciliation must evict that client too.
 func TestUnlinkEvictsOwnSandClientCachedWhileCommitIsPending(t *testing.T) {
-	f := newPendingRemovalFixture(t)
+	f := newUncertainRemovalFixture(t)
 	revision, _ := f.wired.Links.CachedRevisionForTest(f.org.ID)
 	f.wired.Links.EvictObservedForTest(f.org.ID, revision)
 	h := startHeldUnlink(f, false)
@@ -154,7 +146,7 @@ func TestUnlinkEvictsOwnSandClientCachedWhileCommitIsPending(t *testing.T) {
 
 // Control: the pending delete rolls back, so the link keeps its cached client.
 func TestUnlinkKeepsOwnSandClientWhenPendingCommitRollsBack(t *testing.T) {
-	f := newPendingRemovalFixture(t)
+	f := newUncertainRemovalFixture(t)
 	before := f.wired.Links.CachedClientForTest(f.org.ID)
 	h := startHeldUnlink(f, true)
 	h.waitForBlockedLinkStatement()
@@ -168,7 +160,7 @@ func TestUnlinkKeepsOwnSandClientWhenPendingCommitRollsBack(t *testing.T) {
 // The delete stays pending past the reconciliation budget. The unlink can
 // still commit, so the instance cannot keep the client.
 func TestUnlinkEvictsOwnSandClientWhenCommitStaysPending(t *testing.T) {
-	h := startHeldUnlink(newPendingRemovalFixture(t), false)
+	h := startHeldUnlink(newUncertainRemovalFixture(t), false)
 	h.waitFor("the eviction while the delete is pending", func() bool {
 		_, ok := h.wired.Links.CachedRevisionForTest(h.org.ID)
 		return !ok
@@ -182,7 +174,7 @@ func TestUnlinkEvictsOwnSandClientWhenCommitStaysPending(t *testing.T) {
 
 // Control: a link that replaced the removed one keeps its cached client.
 func TestUnlinkReconciliationKeepsOwnSandClientOfReplacementLink(t *testing.T) {
-	f := newPendingRemovalFixture(t)
+	f := newUncertainRemovalFixture(t)
 	removed, _ := f.wired.Links.CachedRevisionForTest(f.org.ID)
 	if _, err := f.env.DB.Pool.Exec(f.ctx, "DELETE FROM ownsand_links WHERE organization_id = $1", f.org.ID); err != nil {
 		t.Fatal(err)

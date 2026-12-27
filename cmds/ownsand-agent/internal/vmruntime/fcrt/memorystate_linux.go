@@ -108,11 +108,7 @@ func (r *Runtime) PauseToMemoryState(ctx context.Context, m vmruntime.VM, stateD
 // the guest memory holds.
 func (r *Runtime) writeMemoryState(ctx context.Context, v *vm, stateDir string) error {
 	timeout := savedStateTimeout(v.memMiB)
-	if err := v.api.withTimeout(timeout).call(context.WithoutCancel(ctx), http.MethodPut, "/snapshot/create", snapshotCreate{
-		SnapshotType: "Full",
-		SnapshotPath: filepath.Join(stateDir, snapState),
-		MemFilePath:  filepath.Join(stateDir, snapMemory),
-	}); err != nil {
+	if err := v.captureSnapshot(context.WithoutCancel(ctx), v.api.withTimeout(timeout), stateDir); err != nil {
 		return err
 	}
 	if v.network == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
@@ -242,9 +238,10 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	v := &vm{id: spec.SandboxID, dir: spec.Dir, dirFile: dirFile, network: spec.NetworkMode,
 		vcpu: spec.Resources.GetVcpuCount(), memMiB: spec.Resources.GetMemoryMib(),
 		restore: ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE}
-	r.mu.Lock()
-	r.vms[v.id] = v
-	r.mu.Unlock()
+	if err := r.register(v); err != nil {
+		dirFile.Close()
+		return nil, err
+	}
 	if err := r.loadMemoryState(ctx, v, stateDir, link); err != nil {
 		err = fmt.Errorf("fcrt: restore the memory state of sandbox %s: %w", v.id, err)
 		if serr := r.stop(v); serr != nil {
@@ -275,7 +272,7 @@ func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, stateDir string, l
 	}
 	if link != 0 {
 		// The state names the tap device, whose name follows from the link.
-		got, _, err := r.opts.Network.Attach(ctx, v.id)
+		got, _, err := r.opts.Network.AttachForUser(ctx, v.id, v.uid)
 		if err != nil {
 			return err
 		}
@@ -284,19 +281,7 @@ func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, stateDir string, l
 			return fmt.Errorf("the sandbox got network link %d in place of its link %d", got.Index, link)
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := vmruntime.InvalidateSavedState(stateDir); err != nil {
-		return err
-	}
-	if err := v.api.withTimeout(savedStateTimeout(v.memMiB)).call(ctx, http.MethodPut, "/snapshot/load", snapshotLoad{
-		SnapshotPath:  filepath.Join(stateDir, snapState),
-		MemBackend:    memBackend{BackendType: "File", BackendPath: filepath.Join(stateDir, snapMemory)},
-		ResumeVM:      true,
-		VsockOverride: &vsockOverride{UDSPath: vsockSocket},
-		ClockRealtime: true,
-	}); err != nil {
+	if err := v.loadSnapshot(ctx, v.api.withTimeout(savedStateTimeout(v.memMiB)), stateDir, true); err != nil {
 		return err
 	}
 	if err := r.waitGuest(ctx, v); err != nil {
@@ -313,6 +298,85 @@ func (r *Runtime) loadMemoryState(ctx context.Context, v *vm, stateDir string, l
 	}
 	if clockErr != nil {
 		r.logger.Warn("set guest clock after memory restore failed", "sandbox_id", v.id, "error", clockErr)
+	}
+	return nil
+}
+
+func (v *vm) loadSnapshot(ctx context.Context, api *apiClient, dir string, invalidate bool) error {
+	base, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if v.uid != 0 {
+		for _, name := range []string{snapState, snapMemory} {
+			defer os.Remove(filepath.Join(v.dir, jailDir, name))
+			if err := v.stageReadOnly(ctx, filepath.Join(base, name), name, 0o444); err != nil {
+				return fmt.Errorf("fcrt: stage jail restore: %w", err)
+			}
+		}
+		base = ""
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if invalidate {
+		if err := vmruntime.InvalidateSavedState(dir); err != nil {
+			return err
+		}
+	}
+	return api.call(ctx, http.MethodPut, "/snapshot/load", snapshotLoad{
+		SnapshotPath:  filepath.Join(base, snapState),
+		MemBackend:    memBackend{BackendType: "File", BackendPath: filepath.Join(base, snapMemory)},
+		ResumeVM:      true,
+		VsockOverride: &vsockOverride{UDSPath: v.socketName(vsockSocket)},
+		ClockRealtime: true,
+	})
+}
+
+func (v *vm) captureSnapshot(ctx context.Context, api *apiClient, dir string) error {
+	base, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	names := []string{snapState, snapMemory}
+	if v.uid != 0 {
+		for _, name := range names {
+			path := filepath.Join(v.dir, jailDir, name)
+			file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			if err != nil {
+				return err
+			}
+			defer os.Remove(path)
+			if err := errors.Join(file.Chown(-1, v.uid), file.Chmod(0o660), file.Close()); err != nil {
+				return err
+			}
+		}
+		base = ""
+	}
+	if err := api.call(ctx, http.MethodPut, "/snapshot/create", snapshotCreate{
+		SnapshotType: "Full",
+		SnapshotPath: filepath.Join(base, snapState),
+		MemFilePath:  filepath.Join(base, snapMemory),
+	}); err != nil {
+		return err
+	}
+	if v.uid != 0 {
+		for _, name := range names {
+			path := filepath.Join(v.dir, jailDir, name)
+			if err := os.Chmod(path, 0o600); err != nil {
+				return err
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				return err
+			}
+			if info.Size() == 0 {
+				return fmt.Errorf("fcrt: empty jail snapshot file %s", name)
+			}
+			if err := os.Rename(path, filepath.Join(dir, name)); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

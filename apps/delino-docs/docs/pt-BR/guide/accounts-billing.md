@@ -5,7 +5,7 @@ Você usa uma única conta Delino para todos os serviços hospedados da Delino e
 ## Conceitos
 
 - Uma **conta Delino** identifica uma pessoa. Você a usa para entrar no Delino Accounts, no console do OwnSand e no console do SandRun.
-- Uma **organização** pertence a um serviço. Uma organização do OwnSand contém dispositivos e sandboxes. Uma organização do SandRun contém perfis de runners e integrações.
+- Uma **organização** pertence a um serviço. Uma organização do OwnSand contém dispositivos e sandboxes. Uma organização do SandRun contém perfis de executor e integrações.
 - Uma **conta de faturamento** mantém créditos pré-pagos e tem seus próprios membros. Ela paga pelo uso das organizações do OwnSand vinculadas a ela. 1 USD antes dos impostos equivale a 1.000 créditos.
 - **Crédito** é o valor que você paga antecipadamente. O uso das organizações vinculadas reduz esse valor.
 

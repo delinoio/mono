@@ -24,7 +24,7 @@
 
 同じファイルに [SandRun コマンド](/ja/guide/sandrun/cli)も含まれています。`delino version` を実行するとバージョンが表示されます。CLI は自動更新されません。更新するには、新しいバージョンのファイルをインストールしてください。
 
-## サインイン {#sign-in}
+## ログイン {#sign-in}
 
 CLI では組織の [API キー](/ja/guide/ownsand/organizations#api-keys)を使用します。
 
@@ -43,7 +43,7 @@ $env:OWNSAND_ORG = '<organization-id>'
 delino ownsand device list
 ```
 
-一部のコマンドはサインインしたユーザーだけが実行でき、API キーを使用すると `permission_denied` エラーで拒否されます。以下の表では、これらのコマンドに **ユーザー** と記載しています。CLI にはユーザーとしてサインインするための `delino login` コマンドがありますが、`DELINO_LOGTO_ENDPOINT` と `DELINO_LOGTO_APP_ID` の設定が必要で、このバージョンでは Delino はこれらの設定値を公開していません。これらの操作にはコンソールを使用してください。
+一部のコマンドはログインしたユーザーだけが実行でき、API キーを使用すると `permission_denied` エラーで拒否されます。以下の表では、これらのコマンドに **ユーザー** と記載しています。CLI にはユーザーとしてログインするための `delino login` コマンドがありますが、`DELINO_LOGTO_ENDPOINT` と `DELINO_LOGTO_APP_ID` の設定が必要で、このバージョンでは Delino はこれらの設定値を公開していません。これらの操作にはコンソールを使用してください。
 
 ## コマンド {#commands}
 
@@ -114,7 +114,7 @@ delino ownsand device list
 | `delino ownsand api-key create`                           | ユーザー | `--name`（必須）                                           |
 | `delino ownsand api-key list`                             | ユーザー | `--page-size`、`--page-token`                              |
 | `delino ownsand api-key revoke <api-key-id>`              | ユーザー |                                                            |
-| `delino login`、`delino logout`                           |          | [サインイン](#sign-in)を参照                               |
+| `delino login`、`delino logout`                           |          | [ログイン](#sign-in)を参照                                 |
 
 **警告:** `delete`、`remove`、`revoke` コマンドは、確認を求めずに実行されます。
 

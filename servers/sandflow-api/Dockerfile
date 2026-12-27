@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 #
 # Runtime image for the VPS deployment. The deploy workflow builds
-# `dist/sandflow-api` for linux/amd64 with CGO disabled before it uploads the
+# the Go API and static Rust worker for linux/amd64 before it uploads the
 # image, so this image only copies the binary and the licenses. The workflow
 # also stages `THIRD-PARTY-LICENSES.txt` (scripts/ci/server-notices.sh), the
 # license files of the third-party Go modules that the binary links.
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY dist/sandflow-api /usr/local/bin/sandflow-api
+COPY dist/sandflow-worker /usr/local/bin/sandflow-worker
+COPY dist/LICENSES.txt dist/STANDARD-LIBRARY.html /usr/share/licenses/sandflow-api/rust/
 # FSL-1.1-ALv2 terms and copyright notice (servers/LICENSE).
 COPY LICENSE /usr/share/licenses/sandflow-api/LICENSE
 # BSD-3-Clause notice of the statically linked Go standard library and runtime.

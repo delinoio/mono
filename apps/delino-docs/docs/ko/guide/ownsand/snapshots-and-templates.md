@@ -15,7 +15,7 @@
    delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
    ```
 
-2. 나중에 사용할 사람에게 넘어가면 안 되는 인증 정보와 데이터를 삭제합니다. 스냅샷에는 디스크의 모든 파일이 포함됩니다.
+2. 나중에 사용할 사람에게 넘어가면 안 되는 자격 증명과 데이터를 삭제합니다. 스냅샷에는 디스크의 모든 파일이 포함됩니다.
 3. 스냅샷을 생성합니다.
 
    ```sh
@@ -63,7 +63,7 @@ Linux 기기나 Mac에서 네트워크 모드가 `none`인 샌드박스라면 �
 
 조건 중 하나라도 충족하지 않으면 OwnSand는 디스크에서 일반적인 방식으로 샌드박스를 시작합니다. 샌드박스의 `restore_path` 필드에 복원 방식이 `SANDBOX_RESTORE_PATH_MEMORY_STATE` 또는 `SANDBOX_RESTORE_PATH_DISK_COLD_BOOT`로 표시됩니다.
 
-**경고:** 메모리에는 실행 중이던 프로그램의 비밀번호와 키가 포함될 수 있습니다. 이런 스냅샷은 비밀 정보처럼 다루세요.
+**경고:** 메모리에는 실행 중이던 프로그램의 비밀번호와 키가 포함될 수 있습니다. 이런 스냅샷은 시크릿처럼 다루세요.
 
 ## 로컬 스냅샷과 내보낸 스냅샷 {#export}
 

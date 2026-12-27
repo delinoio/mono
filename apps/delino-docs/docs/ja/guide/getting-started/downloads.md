@@ -152,7 +152,7 @@ read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-CLI には、すべてのサービスに一度にサインインする `delino login` コマンドもあります。ただし、現在リリースされているファイルではまだ動作せず、`logto: the tenant endpoint and the application ID are required` で始まるエラーが表示されて停止します。API キーを使用するか、コンソールで操作を行ってください。
+CLI には、すべてのサービスに一度にログインする `delino login` コマンドもあります。ただし、現在リリースされているファイルではまだ動作せず、`logto: the tenant endpoint and the application ID are required` で始まるエラーが表示されて停止します。API キーを使用するか、コンソールで操作を行ってください。
 
 ## 更新する {#update}
 

@@ -88,7 +88,7 @@ Verwenden Sie für Skripte `byoa status --json`. Der Befehl gibt ein einzelnes J
 
 ## Anmelden
 
-`byoa` startet den Anmeldevorgang des Agenten. Der Agent speichert die Anmeldedaten und `byoa` liest sie niemals aus.
+`byoa` startet den Anmeldevorgang des Agenten. Der Agent speichert die Zugangsdaten und `byoa` liest sie niemals aus.
 
 ```sh
 byoa login codex

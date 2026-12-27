@@ -23,7 +23,7 @@ Les propriétaires et les administrateurs peuvent créer, modifier et supprimer 
 | **Disque (Gio)**                                  | `32`                                           | De 1 à 1 048 576, avec une taille au moins égale à celle du disque de l’image ou du modèle                                                                                                                                         |
 | **Délai d’expiration après inactivité (minutes)** | `30`                                           | Supérieur à zéro et au plus égal à la durée de vie maximale. Sans durée de vie maximale, 10080 minutes (7 jours) au maximum                                                                                                        |
 | **Durée de vie maximale (heures)**                | `6`                                            | Supérieure à zéro, 168 heures (7 jours) au maximum. Pour des sessions de développement sans durée de vie maximale, laissez le champ vide                                                                                           |
-| **Temps d’attente maximal en file (minutes)**     | `60`                                           | Supérieur à zéro, 1 440 minutes (24 heures) au maximum                                                                                                                                                                             |
+| **Durée maximale en file d’attente (minutes)**    | `60`                                           | Supérieur à zéro, 1 440 minutes (24 heures) au maximum                                                                                                                                                                             |
 | **Priorité**                                      | Valeur par défaut du type de charge de travail | **Élevée**, **Normale** ou **Faible**. La valeur par défaut est **Élevée** pour les tâches GitHub et **Normale** pour les sessions de développement.                                                                               |
 | **Nombre de bacs à sable préactivés**             | `0`                                            | De 0 à 10 exécuteurs en attente de travail                                                                                                                                                                                         |
 
@@ -35,7 +35,7 @@ Les ressources doivent également respecter les limites d’au moins un appareil
 
 - Le **TTL maximal** est la durée pendant laquelle un bac à sable peut exister. Il commence à la création du bac à sable et comprend le temps de préparation ainsi que le temps d’attente d’un exécuteur préchauffé. À son terme, OwnSand supprime le bac à sable et le travail en cours s’arrête. Définissez une durée supérieure à celle de votre tâche ou session la plus longue. Seul un profil de session de développement peut ne pas avoir de TTL maximal. Ses sessions se poursuivent jusqu’à ce que quelqu’un les supprime, que leur TTL d’inactivité expire ou qu’elles échouent.
 - Le **TTL d’inactivité** entraîne la suppression d’un bac à sable dans lequel rien ne s’exécute. Une tâche ou une commande en cours d’exécution maintient le bac à sable actif. Pour une session de développement, chaque commande et chaque transfert de fichiers réinitialise le délai. Le délai ne s’écoule pas lorsqu’une session de développement est en pause.
-- Le **Temps d’attente maximal en file** correspond à la durée maximale pendant laquelle une demande attend un exécuteur. Passé ce délai, la demande se termine avec le statut **Expirée**.
+- La **Durée maximale en file d’attente** correspond au temps maximal pendant lequel une demande attend un exécuteur. Passé ce délai, la demande se termine avec le statut **Expirée**.
 
 ## Priorité
 
@@ -55,11 +55,11 @@ Si un exécuteur préchauffé ne peut pas démarrer, SandRun attend avant de ré
 
 ## Exemples
 
-| Utilisation                                   | Type de charge de travail | Source             | Ressources                 | Durée d’inactivité autorisée | Durée de vie maximale | Attente en file | Priorité | Nombre de bacs à sable préactivés |
-| --------------------------------------------- | ------------------------- | ------------------ | -------------------------- | ---------------------------- | --------------------- | --------------- | -------- | --------------------------------- |
-| Vérifications des pull requests               | Tâche GitHub              | Modèle `linux-ci`  | 4 vCPU, 8 192 Mio, 40 Gio  | 30 min                       | 12 h                  | 60 min          | Élevée   | 1                                 |
-| Compilations nocturnes pouvant attendre       | Tâche GitHub              | Modèle `linux-ci`  | 8 vCPU, 16 384 Mio, 80 Gio | 30 min                       | 12 h                  | 1 440 min       | Faible   | 0                                 |
-| Compilations macOS depuis un ordinateur Linux | Session de développement  | Modèle `macos-dev` | 4 vCPU, 8 192 Mio, 80 Gio  | 60 min                       | 8 h                   | 30 min          | Normale  | 0                                 |
+| Utilisation                                   | Type de charge de travail | Source             | Ressources                 | Durée d’inactivité autorisée | Durée de vie maximale | Durée en file d’attente | Priorité | Nombre de bacs à sable préactivés |
+| --------------------------------------------- | ------------------------- | ------------------ | -------------------------- | ---------------------------- | --------------------- | ----------------------- | -------- | --------------------------------- |
+| Vérifications des pull requests               | Tâche GitHub              | Modèle `linux-ci`  | 4 vCPU, 8 192 Mio, 40 Gio  | 30 min                       | 12 h                  | 60 min                  | Élevée   | 1                                 |
+| Compilations nocturnes pouvant attendre       | Tâche GitHub              | Modèle `linux-ci`  | 8 vCPU, 16 384 Mio, 80 Gio | 30 min                       | 12 h                  | 1 440 min               | Faible   | 0                                 |
+| Compilations macOS depuis un ordinateur Linux | Session de développement  | Modèle `macos-dev` | 4 vCPU, 8 192 Mio, 80 Gio  | 60 min                       | 8 h                   | 30 min                  | Normale  | 0                                 |
 
 ## Modifier un profil
 

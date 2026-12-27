@@ -28,7 +28,7 @@
   "runs": "Ausführungen",
   "edit": "Bearbeiten",
   "memory": "Gedächtnis",
-  "memoryHint": "Der Manager liest dieses Dokument bei jedem Start. Geben Sie keine Geheimnisse ein.",
+  "memoryHint": "Der Manager liest dieses Dokument bei jedem Start. Geben Sie keine Secrets ein.",
   "history": "Versionsverlauf",
   "search": "Versionen suchen",
   "empty": "Keine Versionen gefunden.",
