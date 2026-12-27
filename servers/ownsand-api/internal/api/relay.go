@@ -485,6 +485,9 @@ func (p *DataPlane) open(ctx context.Context, procedure string, header http.Head
 	if errors.Is(err, relay.ErrTooManyStreams) {
 		return nil, errRateLimited(time.Second)
 	}
+	if errors.Is(err, relay.ErrRevoked) {
+		return nil, errRelayRevoked()
+	}
 	if ae := new(relay.AdmissionError); errors.As(err, &ae) {
 		// The check's error is already a Connect error (billing, not found,
 		// internal, or the RPC context ending).
@@ -689,6 +692,15 @@ func uploadStreamClosed(err error) bool {
 	return errors.Is(err, errRelayStreamClosed)
 }
 
+// errRelayRevoked is the status of a call whose stream the control plane
+// closed for a revoked grant. It has the code and the session-end reason of an
+// agent REVOKED session end, which cannot reach the caller any more because
+// the closed stream drops the agent's frames.
+func errRelayRevoked() error {
+	return errorFromDetail(&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: "the relay grant was revoked",
+		SessionEndReason: ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED})
+}
+
 // endFromAgent maps an agent session-end or error frame to the RPC error.
 func endFromAgent(f *ownsandv1.DataFrame) (error, bool) {
 	switch pl := f.GetPayload().(type) {
@@ -813,6 +825,9 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 				// The relay already ended the stream with an error frame.
 				sendClose = false
 				return connect.NewError(connect.CodeUnimplemented, nerr)
+			}
+			if errors.Is(nerr, relay.ErrRevoked) {
+				return errRelayRevoked()
 			}
 			return errUnavailable("the relay connection closed")
 		}
@@ -1080,6 +1095,9 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 				// The relay already ended the stream with an error frame.
 				sendClose = false
 				return nil, connect.NewError(connect.CodeUnimplemented, nerr)
+			}
+			if errors.Is(nerr, relay.ErrRevoked) {
+				return nil, errRelayRevoked()
 			}
 			return nil, errUnavailable("the relay connection closed")
 		}
