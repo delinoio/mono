@@ -152,7 +152,7 @@ func TestMacOSImageProbeReadsStableGeneration(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			return ctx
-		}, want: "the macOS base image was not sampled", state: images.ProbeDeferred},
+		}, want: "the macOS base image was not checked", state: images.ProbeDeferred},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

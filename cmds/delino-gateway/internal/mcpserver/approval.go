@@ -161,7 +161,7 @@ func approve[T any](ctx context.Context, s *Server, req *mcp.CallToolRequest, in
 			return nil, out, true, nil
 		}
 		out.Status = statusChanged
-		out.Instructions = "This confirmation does not belong to this input and the present state, or it was used or is too old. Nothing changed. "
+		out.Instructions = "This confirmation does not belong to this input and the current state, or it was used or is too old. Nothing changed. "
 	} else {
 		out.Status = statusConfirm
 	}

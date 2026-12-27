@@ -2421,7 +2421,7 @@ export function createMockTransport(
           req.expectedStartAttempts !== r.startAttempts
         )
           throw new ConnectError(
-            "the request start attempts changed since the confirmation",
+            "the request was requeued after you confirmed this action",
             Code.FailedPrecondition,
           );
         endRequest(

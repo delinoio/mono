@@ -399,7 +399,7 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 				stderrOffset = w.stderr.resumeOffset(stderrOffset)
 			}
 			hint := a.attachCommand(session, se.ExecID, stdoutOffset, stderrOffset)
-			msg := "interrupted. Command start is unconfirmed. Check with: "
+			msg := "interrupted. The command start was not confirmed. Check with: "
 			if se.Started {
 				msg = "interrupted. Detached from the output stream after the command started. Continue with: "
 			}

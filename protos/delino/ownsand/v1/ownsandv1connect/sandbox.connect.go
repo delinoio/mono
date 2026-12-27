@@ -61,9 +61,10 @@ const (
 // SandboxServiceClient is a client for the delino.ownsand.v1.SandboxService service.
 type SandboxServiceClient interface {
 	// Create a sandbox. Normally returns the sandbox in CREATING without
-	// waiting. A valid replay of the same idempotency key, or a create whose
-	// reservation reconciliation ended before dispatch, returns the same
+	// waiting. A valid replay of the same idempotency key returns the same
 	// sandbox in its current state, such as RUNNING, PAUSED, FAILED or DELETED.
+	// So does a create that the control plane ended during reconciliation,
+	// before it sent the create to the device.
 	CreateSandbox(context.Context, *connect.Request[v1.CreateSandboxRequest]) (*connect.Response[v1.CreateSandboxResponse], error)
 	// Read one sandbox.
 	GetSandbox(context.Context, *connect.Request[v1.GetSandboxRequest]) (*connect.Response[v1.GetSandboxResponse], error)
@@ -184,9 +185,10 @@ func (c *sandboxServiceClient) GetSandboxByCreateRequest(ctx context.Context, re
 // SandboxServiceHandler is an implementation of the delino.ownsand.v1.SandboxService service.
 type SandboxServiceHandler interface {
 	// Create a sandbox. Normally returns the sandbox in CREATING without
-	// waiting. A valid replay of the same idempotency key, or a create whose
-	// reservation reconciliation ended before dispatch, returns the same
+	// waiting. A valid replay of the same idempotency key returns the same
 	// sandbox in its current state, such as RUNNING, PAUSED, FAILED or DELETED.
+	// So does a create that the control plane ended during reconciliation,
+	// before it sent the create to the device.
 	CreateSandbox(context.Context, *connect.Request[v1.CreateSandboxRequest]) (*connect.Response[v1.CreateSandboxResponse], error)
 	// Read one sandbox.
 	GetSandbox(context.Context, *connect.Request[v1.GetSandboxRequest]) (*connect.Response[v1.GetSandboxResponse], error)

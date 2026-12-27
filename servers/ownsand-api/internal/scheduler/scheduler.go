@@ -325,7 +325,7 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 	}
 	if req.GuestOS == ownsandv1.GuestOs_GUEST_OS_MACOS {
 		if alloc.GetMacosGuestCount() >= MaxMacOSGuests {
-			return Transient, "the device runs two macOS guests"
+			return Transient, "the device already runs two macOS guests"
 		}
 		if d.MachineIdentifierReserved {
 			return Transient, "a running sandbox uses the macOS machine identifier of the snapshot"

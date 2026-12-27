@@ -34,7 +34,7 @@
 | `OTEL_EXPORTER_OTLP_ENDPOINT`        | OTLP/HTTP 수집기의 기본 URL입니다.                  |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | 트레이스용 전체 URL입니다. 기본 URL보다 우선합니다. |
 
-게이트웨이는 트레이스만, 그것도 이 변수 중 하나가 설정된 경우에만 내보냅니다. URL에는 사용자 이름, 쿼리, 프래그먼트를 포함할 수 없습니다. 메트릭은 [`/metrics`](/ko/guide/gateway/monitoring#metrics)에서 스크레이핑하세요.
+게이트웨이는 이 변수 중 하나가 설정된 경우에만 데이터를 내보내며, 내보내는 데이터는 트레이스뿐입니다. URL에는 사용자 이름, 쿼리, 프래그먼트를 포함할 수 없습니다. 메트릭은 [`/metrics`](/ko/guide/gateway/monitoring#metrics)에서 스크레이핑하세요.
 
 ## 시크릿 저장소 {#secret-stores}
 

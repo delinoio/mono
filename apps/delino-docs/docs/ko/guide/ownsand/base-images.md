@@ -66,7 +66,7 @@ sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-age
 
 macOS 또는 Windows 이미지를 교체하려면 `ownsand-agent image build`를 다시 실행하세요. 에이전트는 새 이미지가 한 번 부팅되고 빌드가 완료될 때까지 기존 이미지를 유지합니다. 빌드에 실패하면 기존 이미지를 계속 사용합니다.
 
-어떤 유형의 이미지를 처음 추가하면 에이전트가 다시 시작하지 않고도 OwnSand에 보고합니다. 보고가 도착하기 전까지는 샌드박스 생성이 `the device has not built the base image` 오류와 함께 실패합니다.
+특정 유형의 이미지를 처음 추가하면 에이전트를 다시 시작하지 않아도 에이전트가 OwnSand에 이를 보고합니다. 보고가 도착하기 전까지는 샌드박스 생성이 `the device has not built the base image` 오류와 함께 실패합니다.
 
 ## 여러 기기에서 동일한 이미지 사용
 

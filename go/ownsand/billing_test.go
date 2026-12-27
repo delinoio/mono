@@ -81,7 +81,7 @@ const genericBillingMessage = "the organization is blocked for billing; manage b
 func billingMessageFor(reason ownsandv1.BillingReason) string {
 	switch reason {
 	case ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED:
-		return "billing account required: the organization has no linked billing account; the organization owner links one in the organization settings, and billing is managed at " + billingAccountsURL
+		return "billing account required: the organization has no linked billing account; the organization owner can link one in the organization settings; manage billing at " + billingAccountsURL
 	case ownsandv1.BillingReason_BILLING_REASON_BLOCKED:
 		return "billing blocked: the linked billing account has no active subscription or a balance of 0 or less; manage billing at " + billingAccountsURL
 	case ownsandv1.BillingReason_BILLING_REASON_SUSPENDED:

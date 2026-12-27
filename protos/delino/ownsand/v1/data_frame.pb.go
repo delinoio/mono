@@ -135,7 +135,7 @@ const (
 	ExecFailureReason_EXEC_FAILURE_REASON_PERMISSION_DENIED ExecFailureReason = 2
 	// The working directory does not exist or is not a directory.
 	ExecFailureReason_EXEC_FAILURE_REASON_WORKING_DIRECTORY_INVALID ExecFailureReason = 3
-	// The guest has no resources to start the process.
+	// The guest does not have enough resources to start the process.
 	ExecFailureReason_EXEC_FAILURE_REASON_RESOURCE_EXHAUSTED ExecFailureReason = 4
 	// Any other start failure; the message has the detail.
 	ExecFailureReason_EXEC_FAILURE_REASON_OTHER ExecFailureReason = 5

@@ -5,11 +5,18 @@ import {
   LinoService,
   TaskAction,
   TaskStatus,
-  type Task,
-  type GetHomeResponse,
   type Briefing as Finding,
+  type GetHomeResponse,
   type Settings as Preferences,
+  type Task,
 } from "@delino/lino-protos/v1/lino_pb";
+import { Badge, BadgeVariant } from "delino-ui/badge";
+import { Banner, BannerVariant } from "delino-ui/banner";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { Card } from "delino-ui/card";
+import { EmptyState } from "delino-ui/empty-state";
+import { Meter } from "delino-ui/meter";
+import { StatCard, StatGrid, StatTone } from "delino-ui/stat-card";
 import { type ChangeEvent, useState } from "react";
 import { useI18n, type MessageKey } from "./i18n.ts";
 import { Sources } from "./Memories.tsx";
@@ -18,8 +25,12 @@ import {
   DateTime,
   External,
   Failure,
+  Icon,
+  IconName,
   LanguageMenu,
   RichText,
+  StepperInput,
+  SwitchRow,
   useAction,
   useLino,
 } from "./shared.tsx";
@@ -30,6 +41,14 @@ const taskLabels: Record<TaskStatus, MessageKey> = {
   [TaskStatus.PAUSED]: "task.paused",
   [TaskStatus.STOPPED]: "task.stopped",
   [TaskStatus.COMPLETED]: "task.completed",
+};
+
+const taskBadgeVariants: Record<TaskStatus, BadgeVariant> = {
+  [TaskStatus.UNSPECIFIED]: BadgeVariant.Neutral,
+  [TaskStatus.ACTIVE]: BadgeVariant.Success,
+  [TaskStatus.PAUSED]: BadgeVariant.Warning,
+  [TaskStatus.STOPPED]: BadgeVariant.Neutral,
+  [TaskStatus.COMPLETED]: BadgeVariant.AccentSubtle,
 };
 
 interface OpenMemory {
@@ -48,38 +67,84 @@ export function Tasks({
     .sort(
       (a, b) => Number(b.taskId === selected) - Number(a.taskId === selected),
     );
+  const modelLimit = data.settings?.dailyModelTurns ?? 0;
+  const researchLimit = data.settings?.dailyResearchTurns ?? 0;
+
   return (
-    <section className="page">
-      <details open={data.pendingCount > 0}>
-        <summary>
-          {t("task.pending")} · {data.pendingCount.toLocaleString(lang)}
-        </summary>
-        {data.blockedReason && <p className="notice">{data.blockedReason}</p>}
-        <dl>
-          <dt>{t("task.running")}</dt>
-          <dd>{data.runningCount.toLocaleString(lang)}</dd>
-          <dt>{t("task.modelUsage")}</dt>
-          <dd>
-            {data.modelTurns.toLocaleString(lang)} /{" "}
-            {data.settings?.dailyModelTurns.toLocaleString(lang)}
-          </dd>
-          <dt>{t("task.researchUsage")}</dt>
-          <dd>
-            {data.researchTurns.toLocaleString(lang)} /{" "}
-            {data.settings?.dailyResearchTurns.toLocaleString(lang)}
-          </dd>
-        </dl>
-        <small>{t("settings.utc")}</small>
-      </details>
-      {!tasks.length && <p className="empty">{t("task.empty")}</p>}
+    <section className="lino-page">
+      <div className="lino-summary-block">
+        <StatGrid className="lino-stat-grid">
+          <StatCard
+            label={t("task.pending")}
+            value={data.pendingCount.toLocaleString(lang)}
+            tone={data.pendingCount > 0 ? StatTone.Accent : StatTone.Default}
+          />
+          <StatCard
+            label={t("task.running")}
+            value={data.runningCount.toLocaleString(lang)}
+            tone={data.runningCount > 0 ? StatTone.Success : StatTone.Default}
+          />
+          <StatCard
+            label={t("task.modelUsage")}
+            value={`${data.modelTurns.toLocaleString(lang)} / ${modelLimit.toLocaleString(lang)}`}
+            meter={
+              modelLimit > 0 ? (
+                <Meter
+                  label={t("task.modelUsage")}
+                  className="lino-stat-meter"
+                  value={Math.min(data.modelTurns, modelLimit)}
+                  min={0}
+                  max={modelLimit}
+                />
+              ) : undefined
+            }
+          />
+          <StatCard
+            label={t("task.researchUsage")}
+            value={`${data.researchTurns.toLocaleString(lang)} / ${researchLimit.toLocaleString(lang)}`}
+            meter={
+              researchLimit > 0 ? (
+                <Meter
+                  label={t("task.researchUsage")}
+                  className="lino-stat-meter"
+                  value={Math.min(data.researchTurns, researchLimit)}
+                  min={0}
+                  max={researchLimit}
+                />
+              ) : undefined
+            }
+          />
+        </StatGrid>
+        <small className="lino-muted">{t("settings.utc")}</small>
+        {data.blockedReason && (
+          <Banner variant={BannerVariant.Warning}>{data.blockedReason}</Banner>
+        )}
+      </div>
+
+      {!tasks.length && (
+        <EmptyState
+          icon={<Icon name={IconName.Tasks} size={32} />}
+          title={t("nav.tasks")}
+          description={t("task.empty")}
+        />
+      )}
       {ordered.map((task) => (
-        <TaskDetail key={task.taskId} task={task} openMemory={openMemory} />
+        <TaskDetail
+          key={task.taskId}
+          task={task}
+          highlighted={task.taskId === selected}
+          openMemory={openMemory}
+        />
       ))}
     </section>
   );
 }
 
-function TaskDetail({ task, openMemory }: OpenMemory & { task: Task }) {
+function TaskDetail({
+  task,
+  highlighted,
+  openMemory,
+}: OpenMemory & { task: Task; highlighted: boolean }) {
   const { t, lang } = useI18n();
   const [editing, setEditing] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -97,17 +162,58 @@ function TaskDetail({ task, openMemory }: OpenMemory & { task: Task }) {
         }),
       { onSuccess: () => setEditing(false) },
     );
+
   return (
-    <article className="record">
-      <div className="line">
-        <span className="status">
-          {t(taskLabels[task.status] ?? "common.unavailable")}
-        </span>
-        <DateTime at={task.createdAt} />
+    <Card
+      className={
+        highlighted ? "lino-section-card lino-highlighted" : "lino-section-card"
+      }
+      aria-label={task.condition}
+    >
+      <div className="lino-card-header">
+        <div className="lino-line">
+          <Badge
+            variant={taskBadgeVariants[task.status] ?? BadgeVariant.Neutral}
+          >
+            {t(taskLabels[task.status] ?? "common.unavailable")}
+          </Badge>
+          <DateTime at={task.createdAt} />
+        </div>
+        {ongoing && !editing && (
+          <fieldset disabled={action.isPending} className="lino-card-tools">
+            <Button
+              type="button"
+              variant={ButtonVariant.Secondary}
+              size={ButtonSize.Small}
+              onClick={() => setEditing(true)}
+            >
+              {t("common.edit")}
+            </Button>
+            <Button
+              type="button"
+              variant={ButtonVariant.Secondary}
+              size={ButtonSize.Small}
+              onClick={() =>
+                change(paused ? TaskAction.RESUME : TaskAction.PAUSE)
+              }
+            >
+              {t(paused ? "common.resume" : "common.pause")}
+            </Button>
+            <Button
+              type="button"
+              variant={ButtonVariant.Danger}
+              size={ButtonSize.Small}
+              onClick={() => setStopping(true)}
+            >
+              {t("common.stop")}
+            </Button>
+          </fieldset>
+        )}
       </div>
+
       {editing && ongoing ? (
         <form
-          className="stack"
+          className="lino-stack"
           onSubmit={(e) => {
             e.preventDefault();
             change(
@@ -116,9 +222,10 @@ function TaskDetail({ task, openMemory }: OpenMemory & { task: Task }) {
             );
           }}
         >
-          <label>
-            {t("task.condition")}
+          <label className="lino-field">
+            <span className="lino-field-label">{t("task.condition")}</span>
             <textarea
+              className="lino-textarea"
               name="condition"
               rows={3}
               required
@@ -126,91 +233,111 @@ function TaskDetail({ task, openMemory }: OpenMemory & { task: Task }) {
               defaultValue={task.condition}
             />
           </label>
-          <div className="line">
-            <button className="primary" disabled={action.isPending}>
+          <div className="lino-line">
+            <Button
+              type="submit"
+              variant={ButtonVariant.Primary}
+              size={ButtonSize.Small}
+              disabled={action.isPending}
+            >
               {t("common.save")}
-            </button>
-            <button type="button" onClick={() => setEditing(false)}>
+            </Button>
+            <Button
+              type="button"
+              variant={ButtonVariant.Secondary}
+              size={ButtonSize.Small}
+              onClick={() => setEditing(false)}
+            >
               {t("common.cancel")}
-            </button>
+            </Button>
           </div>
         </form>
       ) : (
-        <h2>{task.condition}</h2>
+        <h2 className="lino-card-headline">{task.condition}</h2>
       )}
+
       {task.blockedReason && (
-        <div className="notice">
-          <strong>{t("task.blocked")}</strong>
+        <Banner variant={BannerVariant.Warning} title={t("task.blocked")}>
           <RichText text={task.blockedReason} />
-        </div>
+        </Banner>
       )}
+
       {task.lastResult && (
-        <div>
-          <strong>{t("task.result")}</strong>
+        <div className="lino-inset">
+          <span className="lino-eyebrow">{t("task.result")}</span>
           <RichText text={task.lastResult} />
         </div>
       )}
-      <dl>
-        <dt>{t("task.lastCheck")}</dt>
-        <dd>
-          {task.lastCheck ? <DateTime at={task.lastCheck} /> : t("task.never")}
-        </dd>
-        <dt>{t("task.lastSuccess")}</dt>
-        <dd>
-          {task.lastSuccess ? (
-            <DateTime at={task.lastSuccess} />
-          ) : (
-            t("task.never")
-          )}
-        </dd>
+
+      <dl className="lino-meta-grid">
+        <div>
+          <dt>{t("task.lastCheck")}</dt>
+          <dd>
+            {task.lastCheck ? (
+              <DateTime at={task.lastCheck} />
+            ) : (
+              t("task.never")
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>{t("task.lastSuccess")}</dt>
+          <dd>
+            {task.lastSuccess ? (
+              <DateTime at={task.lastSuccess} />
+            ) : (
+              t("task.never")
+            )}
+          </dd>
+        </div>
         {task.nextCheck && ongoing && !paused && (
-          <>
+          <div>
             <dt>{t("task.next")}</dt>
             <dd>
               <DateTime at={task.nextCheck} />
             </dd>
-          </>
+          </div>
         )}
         {task.deadline && (
-          <>
+          <div>
             <dt>{t("task.deadline")}</dt>
             <dd>
               <DateTime at={task.deadline} />
             </dd>
-          </>
+          </div>
         )}
-        <dt>{t("task.checks")}</dt>
-        <dd>{task.checkCount.toLocaleString(lang)}</dd>
+        <div>
+          <dt>{t("task.checks")}</dt>
+          <dd>{task.checkCount.toLocaleString(lang)}</dd>
+        </div>
       </dl>
+
       <Sources ids={task.memoryIds} onOpen={openMemory} />
+
       {task.history.length > 0 && (
-        <details>
+        <details className="lino-disclosure">
           <summary>{t("task.history")}</summary>
-          {task.history.toReversed().map((event, i) => (
-            <div className="history" key={i}>
-              <DateTime at={event.at} /> · {event.event}
-              {event.detail && <RichText text={event.detail} />}
-              {event.sessionId && <small>SandCrew · {event.sessionId}</small>}
-            </div>
-          ))}
+          <div className="lino-timeline">
+            {task.history.toReversed().map((event, i) => (
+              <div className="lino-timeline-item" key={i}>
+                <div className="lino-line">
+                  <DateTime at={event.at} />
+                  <strong className="lino-timeline-event">{event.event}</strong>
+                  {event.sessionId && (
+                    <code className="lino-mono-tag">
+                      SandCrew · {event.sessionId}
+                    </code>
+                  )}
+                </div>
+                {event.detail && <RichText text={event.detail} />}
+              </div>
+            ))}
+          </div>
         </details>
       )}
+
       {action.isError && <Failure />}
-      {ongoing && !editing && (
-        <fieldset disabled={action.isPending} className="line">
-          <button onClick={() => setEditing(true)}>{t("common.edit")}</button>
-          <button
-            onClick={() =>
-              change(paused ? TaskAction.RESUME : TaskAction.PAUSE)
-            }
-          >
-            {t(paused ? "common.resume" : "common.pause")}
-          </button>
-          <button className="danger" onClick={() => setStopping(true)}>
-            {t("common.stop")}
-          </button>
-        </fieldset>
-      )}
+
       {stopping && (
         <Confirm
           title={t("task.stop")}
@@ -219,7 +346,7 @@ function TaskDetail({ task, openMemory }: OpenMemory & { task: Task }) {
           confirm={() => change(TaskAction.STOP)}
         />
       )}
-    </article>
+    </Card>
   );
 }
 
@@ -232,51 +359,85 @@ export function Briefing({
   const client = useLino();
   const action = useAction();
   const score = (b: Finding) => (b.read ? 0 : b.urgent ? 2 : 1);
+
   return (
-    <section className="page">
-      {!items.length && <p className="empty">{t("brief.empty")}</p>}
+    <section className="lino-page">
+      {!items.length && (
+        <EmptyState
+          icon={<Icon name={IconName.Briefing} size={32} />}
+          title={t("nav.briefing")}
+          description={t("brief.empty")}
+        />
+      )}
       {action.isError && <Failure />}
       {items
         .toReversed()
         .sort((a, b) => score(b) - score(a))
-        .map((item) => (
-          <article className="record" key={item.briefingId}>
-            <div className="line">
-              {!item.read && <span className="dot" />}
-              {item.urgent && (
-                <strong className="danger">{t("brief.urgent")}</strong>
-              )}
-              <DateTime at={item.createdAt} />
-            </div>
-            <RichText text={item.text} />
-            {item.evidence && (
-              <div className="original">
-                <strong>{t("brief.evidence")}</strong>
-                <RichText text={item.evidence} />
+        .map((item) => {
+          const classes = [
+            "lino-section-card",
+            "lino-briefing-card",
+            item.urgent && !item.read ? "urgent" : "",
+            item.read ? "read" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          return (
+            <Card className={classes} key={item.briefingId}>
+              <div className="lino-line">
+                {!item.read && (
+                  <span className="lino-unread-dot" aria-hidden="true" />
+                )}
+                {item.urgent && (
+                  <Badge variant={BadgeVariant.DangerSubtle}>
+                    {t("brief.urgent")}
+                  </Badge>
+                )}
+                <DateTime at={item.createdAt} />
               </div>
-            )}
-            <Sources ids={item.memoryIds} onOpen={openMemory} />
-            <div className="line">
-              {item.taskId && (
-                <button onClick={() => openTask(item.taskId)}>
-                  {t("brief.task")}
-                </button>
+              <RichText text={item.text} />
+              {item.evidence && (
+                <div className="lino-inset">
+                  <span className="lino-eyebrow">{t("brief.evidence")}</span>
+                  <RichText text={item.evidence} />
+                </div>
               )}
-              {!item.read && (
-                <button
-                  disabled={action.isPending}
-                  onClick={() =>
-                    action.mutate(() =>
-                      client.markRead({ briefingId: item.briefingId }),
-                    )
-                  }
-                >
-                  {t("brief.read")}
-                </button>
+              <Sources ids={item.memoryIds} onOpen={openMemory} />
+              {(item.taskId || !item.read) && (
+                <div className="lino-card-footer">
+                  <div>
+                    {item.taskId && (
+                      <Button
+                        type="button"
+                        variant={ButtonVariant.Secondary}
+                        size={ButtonSize.Small}
+                        onClick={() => openTask(item.taskId)}
+                      >
+                        {t("brief.task")}
+                      </Button>
+                    )}
+                  </div>
+                  {!item.read && (
+                    <Button
+                      type="button"
+                      variant={ButtonVariant.Secondary}
+                      size={ButtonSize.Small}
+                      disabled={action.isPending}
+                      onClick={() =>
+                        action.mutate(() =>
+                          client.markRead({ briefingId: item.briefingId }),
+                        )
+                      }
+                    >
+                      <Icon name={IconName.Check} size={14} />
+                      {t("brief.read")}
+                    </Button>
+                  )}
+                </div>
               )}
-            </div>
-          </article>
-        ))}
+            </Card>
+          );
+        })}
     </section>
   );
 }
@@ -304,6 +465,7 @@ export function Settings({
   const action = useAction();
   const cache = useQueryClient();
   const [edits, setEdits] = useState<Edits>({});
+
   function saved(name: keyof Edits) {
     if (name === "proactive") return settings.proactive;
     if (name === "topics") return settings.topics.join("\n");
@@ -319,6 +481,7 @@ export function Settings({
     for (const name of synced) delete remaining[name];
     setEdits(remaining);
   }
+
   async function save(form: FormData) {
     const value = (key: keyof typeof numeric) => Number(form.get(key));
     const response = await client.updateSettings({
@@ -349,6 +512,7 @@ export function Settings({
       );
     }
   }
+
   function input(name: TextSetting) {
     return {
       name,
@@ -357,19 +521,24 @@ export function Settings({
         setEdits({ ...edits, [name]: e.target.value }),
     };
   }
+
   function field(name: keyof typeof numeric) {
     const [label, min, max] = numeric[name];
     return (
-      <label>
-        {t(label)}
-        <input type="number" {...input(name)} min={min} max={max} required />
-      </label>
+      <StepperInput
+        label={t(label)}
+        min={min}
+        max={max}
+        disabled={action.isPending}
+        {...input(name)}
+      />
     );
   }
+
   return (
-    <section className="page">
+    <section className="lino-page">
       <form
-        className="stack"
+        className="lino-stack"
         onChange={() => {
           if (!action.isPending) action.reset();
         }}
@@ -379,53 +548,89 @@ export function Settings({
           action.mutate(() => save(form), { onSuccess: () => setEdits({}) });
         }}
       >
-        <fieldset disabled={action.isPending} className="stack">
-          <label className="line">
-            <input
-              type="checkbox"
+        <fieldset disabled={action.isPending} className="lino-stack">
+          <Card className="lino-section-card">
+            <SwitchRow
               name="proactive"
+              label={t("settings.proactive")}
               checked={edits.proactive ?? settings.proactive}
-              onChange={(e) =>
-                setEdits({ ...edits, proactive: e.target.checked })
-              }
+              disabled={action.isPending}
+              onChange={(checked) => setEdits({ ...edits, proactive: checked })}
             />
-            {t("settings.proactive")}
-          </label>
-          <label>
-            {t("settings.topics")}
-            <textarea {...input("topics")} rows={3} />
-          </label>
-          <p>{t("settings.modelHelp")}</p>
-          <div className="columns">
-            {field("dailyModelTurns")}
-            {field("dailyResearchTurns")}
-            {field("maxConcurrent")}
-          </div>
-          <h2>{t("settings.quiet")}</h2>
-          <p>{t("settings.quietHelp")}</p>
-          <div className="columns">
-            {field("quietStart")}
-            {field("quietEnd")}
-          </div>
-          <label>
-            {t("settings.zone")}
-            <input required {...input("timeZone")} />
-            <small>{t("settings.zoneHelp")}</small>
-          </label>
-          <div className="line">
-            <button type="submit" className="primary">
-              {t("common.save")}
-            </button>
-            {action.isSuccess && <span role="status">{t("common.saved")}</span>}
-          </div>
+            <label className="lino-field">
+              <span className="lino-field-label">{t("settings.topics")}</span>
+              <textarea
+                className="lino-textarea"
+                {...input("topics")}
+                rows={3}
+              />
+            </label>
+          </Card>
+
+          <Card className="lino-section-card">
+            <p className="lino-muted">
+              {t("settings.modelHelp")} {t("settings.utc")}
+            </p>
+            <div className="lino-columns">
+              {field("dailyModelTurns")}
+              {field("dailyResearchTurns")}
+              {field("maxConcurrent")}
+            </div>
+          </Card>
+
+          <Card className="lino-section-card">
+            <div className="lino-card-intro">
+              <h2>{t("settings.quiet")}</h2>
+              <p className="lino-muted">{t("settings.quietHelp")}</p>
+            </div>
+            <div className="lino-columns">
+              {field("quietStart")}
+              {field("quietEnd")}
+              <label className="lino-field">
+                <span className="lino-field-label">{t("settings.zone")}</span>
+                <input className="lino-input" required {...input("timeZone")} />
+                <small className="lino-muted">{t("settings.zoneHelp")}</small>
+              </label>
+            </div>
+            <div className="lino-line">
+              <Button
+                type="submit"
+                variant={ButtonVariant.Primary}
+                disabled={action.isPending}
+              >
+                {t("common.save")}
+              </Button>
+              {action.isSuccess && (
+                <Badge variant={BadgeVariant.Success} role="status">
+                  {t("common.saved")}
+                </Badge>
+              )}
+            </div>
+          </Card>
         </fieldset>
         {action.isError && <Failure />}
       </form>
-      <div className="line">
-        <LanguageMenu />
-        <External url="https://accounts.delino.io" label={t("auth.account")} />
-        <button onClick={signOut}>{t("auth.signOut")}</button>
-      </div>
+
+      <Card className="lino-section-card">
+        <div className="lino-card-footer">
+          <div className="lino-line">
+            <LanguageMenu compact />
+            <External
+              url="https://accounts.delino.io"
+              label={t("auth.account")}
+              button
+            />
+          </div>
+          <Button
+            type="button"
+            variant={ButtonVariant.Secondary}
+            size={ButtonSize.Small}
+            onClick={signOut}
+          >
+            {t("auth.signOut")}
+          </Button>
+        </div>
+      </Card>
     </section>
   );
 }

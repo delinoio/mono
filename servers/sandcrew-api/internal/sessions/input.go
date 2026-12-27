@@ -183,7 +183,7 @@ func (t *Tx) accept(ctx context.Context, in Input, encoded []byte) error {
 		keep = true
 		p, ok := t.Runtime.Permissions[answer.PermissionRequestId]
 		if !ok || p.Answer != "" {
-			return precondition("The permission request has already been answered or settled.")
+			return precondition("The permission request has already been answered or closed.")
 		}
 		offered := false
 		for _, id := range p.Options {

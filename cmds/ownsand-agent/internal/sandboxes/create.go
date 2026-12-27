@@ -38,7 +38,7 @@ func (m *Manager) checkLimitsLocked(cmd *ownsandv1.CreateSandboxCommand) error {
 	case !diskFits(usage.diskGiB, res.GetDiskGib(), min(commandLimits.GetDiskGib(), currentLimits.GetDiskGib())):
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device disk limit reached")
 	case cmd.GetGuestOs() == ownsandv1.GuestOs_GUEST_OS_MACOS && usage.macOSGuests >= MaxMacOSGuests:
-		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "two macOS guests already run")
+		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "two macOS guests are already running")
 	}
 	if free, err := m.freeDisk(); err == nil && free < res.GetDiskGib()<<30 {
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "the state directory does not have enough free disk space for the sandbox disk")

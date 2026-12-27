@@ -45,7 +45,7 @@ Un token de inferencia y un token de administración son distintos. Una clave vi
 ## Plataformas compatibles
 
 - Las versiones publicadas incluyen ejecutables de Linux para `amd64` y `arm64`, y una imagen de contenedor para ambas arquitecturas.
-- Para otros sistemas, [compila la puerta de enlace a partir del código fuente](/es/guide/gateway/installation#build).
+- Para otros sistemas, [compile la puerta de enlace a partir del código fuente](/es/guide/gateway/installation#build).
 - La puerta de enlace necesita una base de datos PostgreSQL.
 
 ## Limitaciones actuales
