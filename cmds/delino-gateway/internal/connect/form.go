@@ -330,7 +330,7 @@ func (f *Form) deliver(w http.ResponseWriter, r *http.Request, e Entry) {
 		}
 		f.outcome(w, http.StatusOK, a.ok, title, a.text)
 	case <-time.After(replyTimeout):
-		f.outcome(w, http.StatusOK, false, "The key was received", "The gateway did not answer yet. Check the result in the command.")
+		f.outcome(w, http.StatusOK, false, "The key was received", "The gateway has not answered yet. Check the result in the command.")
 	case <-r.Context().Done():
 	}
 }

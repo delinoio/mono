@@ -257,3 +257,15 @@ func TestCLIProcess(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpAndInputDiagnostics(t *testing.T) {
+	// Cloud rejects a personal sign-in without the organization.
+	output, err := command(t, "", nil, "help")
+	if err != nil || !strings.Contains(output, "DELINO_GATEWAY_CLOUD_ORGANIZATION_ID") {
+		t.Fatalf("help %q, error %v", output, err)
+	}
+	_, err = command(t, "", nil, "version", "--input", "-")
+	if err == nil || err.Error() != "--input works only with rpc and cloud publish" {
+		t.Fatalf("error %v", err)
+	}
+}

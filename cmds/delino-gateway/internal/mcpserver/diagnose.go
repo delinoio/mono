@@ -164,7 +164,7 @@ func (d *diagnosis) finish() {
 		}
 	}
 	d.Healthy = problems == 0 && !slices.ContainsFunc(d.Findings, func(f finding) bool { return f.Code == findNotReadable })
-	d.Summary = fmt.Sprintf("%d problems and %d warnings.", problems, warnings)
+	d.Summary = fmt.Sprintf("Problems: %d. Warnings: %d.", problems, warnings)
 	if len(d.Findings) > maxFindings {
 		d.Findings, d.Truncated = d.Findings[:maxFindings], true
 	}
@@ -429,7 +429,7 @@ func (s *Server) diagnoseRequest(ctx context.Context, d *diagnosis, id string) e
 			return err
 		}
 		if len(plan.Routes) > 0 && plan.Denial == "" {
-			d.add(finding{Severity: notice, Code: findDenial, Subject: alias, Text: fmt.Sprintf("Now %d routes can serve this alias with the same key, first %s with the account %s. A denial of the request can come from its size, its features, the client address or a limit.", len(plan.Routes), plan.Routes[0].Provider, cmp.Or(plan.Routes[0].Key, "none"))})
+			d.add(finding{Severity: notice, Code: findDenial, Subject: alias, Text: fmt.Sprintf("Routes that can serve this alias with the same key now: %d. The first is %s with the account %s. A denial of the request can come from its size, its features, the client address or a limit.", len(plan.Routes), plan.Routes[0].Provider, cmp.Or(plan.Routes[0].Key, "none"))})
 		} else if plan.Denial != "" {
 			d.add(finding{Severity: severe, Code: findDenial, Subject: alias, Text: explain(plan.Denial)})
 		}

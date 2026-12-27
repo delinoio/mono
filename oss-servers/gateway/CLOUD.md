@@ -4,11 +4,17 @@ Choose **hosted inference** to send requests through Delino with your own provid
 
 ## Web console
 
-Open [gateway.delino.io](https://gateway.delino.io) and sign in with your Delino account. Your private workspace is ready on the first visit. Add a provider, a provider key and an alias, then issue a virtual key. **Overview** shows the SDK base URL. Use **Accounts** to pool your own subscriptions and see what is left in each one. Use **Installations** to manage Hybrid. The sections below describe the same tasks with the command.
+Sign in to [Delino Console](https://console.delino.io) with your Delino account and open [Gateway Cloud](https://console.delino.io/products/gateway). The link opens your personal organization. To work in a team organization, select it in Delino Console first.
+
+Opening Gateway Cloud creates no workspace. A Gateway admin creates the first team and workspace under **Access**. Then add a provider, a provider key and an alias, and issue a virtual key. **Overview** shows the SDK base URL. Use **Accounts** to pool your own subscriptions and see what is left in each one. Use **Installations** to manage Hybrid.
+
+The console has no **Health** or **Configuration** page and cannot create service tokens. Use the command for those tasks. The sections below describe how to work with the command.
 
 ## Sign in with the command
 
 Set `DELINO_GATEWAY_LOGTO_ENDPOINT` to the shared Logto tenant origin and `DELINO_GATEWAY_LOGTO_APP_ID` to the Gateway native application ID supplied by your administrator. The application needs device authorization, offline access and the `gateway:manage` permission for `https://gateway.api.delino.io`.
+
+Also set `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` to the UUID of your organization before you sign in. The command sends it with the requests that use your own sign-in, including Hybrid management. A [service token](#give-an-agent-its-own-access) does not need it.
 
 To stay signed in, save the login. Later `cloud` commands use it and refresh the access token automatically.
 
@@ -52,7 +58,7 @@ The CLI checks the token with Cloud and saves its workspace as the default for `
 
 ## Hosted inference
 
-The first directory request creates your private workspace. Use the workspace ID on subsequent calls. This example sets up a free Mock route and sends one native request.
+First create a team and a workspace in the [web console](#web-console). The following example reads the ID of your first workspace, sets up a free Mock route and sends one native request.
 
 ```bash
 workspace="$(delino-gateway cloud rpc identity.list --json | jq -er '.Workspaces[0].ID')"
@@ -81,7 +87,7 @@ unset issued
 
 Install the OpenAI Python SDK before running this example. For a paid route, follow the [provider setup](README.md#connect-an-authorized-provider) with `cloud rpc` and `--workspace`. Use an approved HTTPS origin and set `RequiresKey` to true. Send your provider credential in the `Secret` field of `credential.set` through stdin. Local secret references are unavailable. Check model prices and limits before issuing keys. Use `cloud rpc usage.get` and `cloud rpc request.list` with the workspace ID to review costs and request IDs.
 
-An AI agent can operate your workspace with the [MCP server](../../cmds/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway). Run `delino-gateway mcp install claude-code --cloud` after `cloud login --save`. To connect your own subscriptions, run [`delino-gateway account connect SERVICE --name NAME --pool POOL --cloud`](../../cmds/delino-gateway/README.md#connect-your-own-ai-accounts).
+An AI agent can operate your workspace with the [MCP server](../../cmds/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway). Run `delino-gateway mcp install claude-code --cloud` after `cloud login --save`. With your own sign-in, the client must pass `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID` on to the server. To connect your own subscriptions, run [`delino-gateway account connect SERVICE --name NAME --pool POOL --cloud`](../../cmds/delino-gateway/README.md#connect-your-own-ai-accounts).
 
 Run `cloud rpc action.describe` to list the actions with their input schemas. `Available` shows whether the hosted service supports an action. Send `{"Action":"alias.set"}` as input to see one action.
 

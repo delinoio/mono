@@ -70,6 +70,7 @@ RPC reads DELINO_GATEWAY_TOKEN, DELINO_GATEWAY_WORKSPACE and DELINO_GATEWAY_URL.
 These variables take precedence over a saved login.
 Cloud uses DELINO_GATEWAY_CLOUD_TOKEN and https://gateway.api.delino.io.
 Set DELINO_GATEWAY_LOGTO_ENDPOINT and DELINO_GATEWAY_LOGTO_APP_ID for cloud login.
+Set DELINO_GATEWAY_CLOUD_ORGANIZATION_ID to your organization UUID to use Cloud with your own sign-in.
 Input defaults to {}. Use --input - for a JSON object on stdin.
 `
 
@@ -208,7 +209,7 @@ func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap 
 		return errSaveUsage
 	}
 	if command != "rpc" && o.input != "" {
-		return errors.New("use --input with rpc")
+		return errors.New("--input works only with rpc and cloud publish")
 	}
 	var result any
 	switch {

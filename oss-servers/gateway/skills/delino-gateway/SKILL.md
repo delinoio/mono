@@ -25,7 +25,7 @@ A gateway joins several AI accounts of one person behind model aliases. Clients 
 ## Install
 
 1. Check the command with `delino-gateway version`. If it is missing, follow <https://docs.delino.io/guide/gateway/installation> for a self-hosted gateway or <https://docs.delino.io/guide/gateway/cloud> for Gateway Cloud. `delino-gateway init` writes a Docker Compose installation.
-2. Check the login with `delino-gateway whoami`, or `delino-gateway cloud whoami` for Cloud. Without a login, ask the person to run `delino-gateway login EMAIL --save` or `delino-gateway cloud login --save` in their own terminal.
+2. Check the login with `delino-gateway whoami`, or `delino-gateway cloud whoami` for Cloud. Without a login, ask the person to run `delino-gateway login EMAIL --save` or `delino-gateway cloud login --save` in their own terminal. With their own Cloud sign-in, the commands and the MCP server also need `DELINO_GATEWAY_CLOUD_ORGANIZATION_ID`, the UUID of their organization, in the environment.
 3. Register the MCP server, and ask the person to restart the client:
 
    ```sh
