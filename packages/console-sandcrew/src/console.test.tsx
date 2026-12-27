@@ -573,20 +573,23 @@ describe("organization loss on organization-scoped reads", () => {
   const lossNotice =
     "You no longer have access to that organization. Select another one.";
 
-  /** Fails the named RPC with NotFound; everything else uses the mock. */
-  function notFoundOn(methodName: string) {
+  /** Fails each named RPC with its code; everything else uses the mock. */
+  function failingOn(failures: Record<string, Code>) {
     const mock = createMockTransport({ agentStepMs: 5 });
     const transport: Transport = {
       ...mock,
       async unary(method, ...args) {
-        if (method.name === methodName) {
-          throw new ConnectError("not found", Code.NotFound);
-        }
+        const code = failures[method.name];
+        if (code !== undefined) throw new ConnectError("failed", code);
         return mock.unary(method, ...args);
       },
     };
     return transport;
   }
+
+  /** Fails the named RPC with NotFound; everything else uses the mock. */
+  const notFoundOn = (methodName: string) =>
+    failingOn({ [methodName]: Code.NotFound });
 
   test.each([
     ["ListRunnerProfiles", `/orgs/${ACME}/sessions/new`],
@@ -607,6 +610,59 @@ describe("organization loss on organization-scoped reads", () => {
       expect(storedText()).not.toContain(ACME);
     },
   );
+
+  // Northwind has no allowed runner profile, so the form, and with it the
+  // credential and secret boundaries, never renders.
+  test.each(["ListVendorCredentials", "ListSessionSecrets"])(
+    "returns to the picker when %s reports NotFound without a selectable runner profile",
+    async (methodName) => {
+      renderConsole(`/orgs/${MOCK_IDS.northwind}/sessions/new`, {
+        transport: notFoundOn(methodName),
+      });
+      expect(await screen.findByText(lossNotice)).toBeTruthy();
+      expect(window.location.pathname).toBe("/");
+      expect(storedText()).not.toContain(MOCK_IDS.northwind);
+    },
+  );
+
+  test.each(["ListVendorCredentials", "ListSessionSecrets"])(
+    "returns to the picker when %s reports NotFound and the runner profiles read fails",
+    async (methodName) => {
+      renderConsole(`/orgs/${ACME}/sessions/new`, {
+        transport: failingOn({
+          ListRunnerProfiles: Code.Unavailable,
+          [methodName]: Code.NotFound,
+        }),
+      });
+      expect(await screen.findByText(lossNotice)).toBeTruthy();
+      expect(window.location.pathname).toBe("/");
+      expect(storedText()).not.toContain(ACME);
+    },
+  );
+
+  test("stays on the new session page for other credential and secret errors without a selectable runner profile", async () => {
+    const { transport, calls } = recording(
+      failingOn({
+        ListVendorCredentials: Code.Unavailable,
+        ListSessionSecrets: Code.PermissionDenied,
+      }),
+    );
+    renderConsole(`/orgs/${MOCK_IDS.northwind}/sessions/new`, { transport });
+    expect(
+      await screen.findByText(
+        /Ask an organization owner or admin to allow a runner profile/,
+      ),
+    ).toBeTruthy();
+    await settle(200);
+    for (const name of ["ListVendorCredentials", "ListSessionSecrets"]) {
+      expect(calls.some((call) => call.method === name)).toBe(true);
+    }
+    expect(screen.queryByText(lossNotice)).toBeNull();
+    expect(window.location.pathname).toBe(
+      `/orgs/${MOCK_IDS.northwind}/sessions/new`,
+    );
+    expect(storedText()).toContain(MOCK_IDS.northwind);
+  });
 
   test("keeps a deleted session local and the organization selected", async () => {
     renderConsole(`/orgs/${ACME}/sessions/deleted-session`, {

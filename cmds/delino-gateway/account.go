@@ -17,6 +17,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
@@ -885,15 +886,21 @@ func printSteps(b *strings.Builder, steps []connect.Step) {
 	}
 }
 
-// escapedText removes control characters and keeps quotes and backslashes, so
-// that a person can copy a command.
+// escapedText writes each control or format character as a \u escape sequence
+// and removes nothing, so that the text still identifies the stored value. The
+// escape is the one of JSON, so a command with a JSON input keeps its value.
+// Every other character stays, also quotes and backslashes, so that a person
+// can copy a command.
 func escapedText(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r < ' ' || r >= 0x7f && r < 0xa0 {
-			return -1
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			writeUnicodeEscape(&b, r)
+		} else {
+			b.WriteRune(r)
 		}
-		return r
-	}, s)
+	}
+	return b.String()
 }
 
 func writeOverview(b *strings.Builder, o connect.Overview) {

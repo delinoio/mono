@@ -77,6 +77,17 @@ var ErrTooLarge = errors.New("webhook body too large")
 
 // ReadBody reads the raw body, at most MaxBodyBytes.
 func ReadBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	// http.MaxBytesReader makes the server close the connection after an
+	// oversized body through an unexported method of the writer that net/http
+	// created. A wrapper, such as the one of the request trace, does not
+	// promote that method, so give the reader the innermost writer.
+	for {
+		wrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			break
+		}
+		w = wrapper.Unwrap()
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {

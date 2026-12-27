@@ -34,9 +34,11 @@ import (
 
 	"connectrpc.com/connect"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/internal/clientaddr"
+	"github.com/delinoio/mono/servers/internal/requesttrace"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/jobs"
@@ -70,6 +72,9 @@ type Options struct {
 	Limits *api.Limits
 	// Metrics provides the meters of the SandRun metrics; nil records none.
 	Metrics metric.MeterProvider
+	// TracerProvider creates the server span of each request; nil records
+	// none.
+	TracerProvider trace.TracerProvider
 
 	// InstanceID names this instance in the lease; empty selects a new
 	// UUID v7.
@@ -228,9 +233,10 @@ func New(opts Options) (*App, error) {
 		Service: svc,
 		Lease:   l,
 		// WithReadMaxBytes runs before the interceptors, so an oversized
-		// request ends with resource_exhausted before authentication.
+		// request ends with resource_exhausted before authentication. The
+		// trace interceptor is first, so that it sees the result of the others.
 		handlerOptions: []connect.HandlerOption{
-			connect.WithInterceptors(svc.Interceptors(authn, opts.ClientAddressMode)...),
+			connect.WithInterceptors(append([]connect.Interceptor{requesttrace.Interceptor()}, svc.Interceptors(authn, opts.ClientAddressMode)...)...),
 			connect.WithReadMaxBytes(api.MaxRequestBytes),
 		},
 		patterns:   map[string]bool{},
@@ -252,7 +258,8 @@ func New(opts Options) (*App, error) {
 	return &App{
 		Service: svc,
 		Lease:   l,
-		handler: server.NewHandler(server.Options{Logger: opts.Logger, CORSOrigins: opts.CORSOrigins, Mounts: r.mounts}),
+		handler: requesttrace.Handler(opts.TracerProvider,
+			server.NewHandler(server.Options{Logger: opts.Logger, CORSOrigins: opts.CORSOrigins, Mounts: r.mounts})),
 	}, nil
 }
 

@@ -21,11 +21,31 @@ type memoryStore struct {
 	objects    map[string][]byte
 	duringPut  func(context.Context)
 	failDelete bool
+	// lose ends a request without its reply. The request stays pending until
+	// commitLate, like an upload that R2 applies after the client gave up.
+	lose    bool
+	pending map[string][]byte
+	puts    int
+}
+
+func (s *memoryStore) commitLate() {
+	for key, data := range s.pending {
+		s.objects[key] = data
+		delete(s.pending, key)
+	}
 }
 
 func (s *memoryStore) PutObject(ctx context.Context, key string, data []byte) error {
 	if s.duringPut != nil {
 		s.duringPut(ctx)
+	}
+	s.puts++
+	if s.lose {
+		if s.pending == nil {
+			s.pending = map[string][]byte{}
+		}
+		s.pending[key] = bytes.Clone(data)
+		return context.DeadlineExceeded
 	}
 	s.objects[key] = bytes.Clone(data)
 	return nil
@@ -95,12 +115,12 @@ func TestUploadRecovery(t *testing.T) {
 				}
 			}
 			if strings.HasPrefix(scenario, "crash") {
-				attempt, cancel := context.WithCancel(ctx)
-				original := store.duringPut
-				store.duringPut = func(ctx context.Context) { original(ctx); cancel() }
-				if _, err := u.Flush(attempt, id); err == nil {
+				store.lose = true
+				if _, err := u.Flush(ctx, id); err == nil {
 					t.Fatal("commit after simulated exit")
 				}
+				store.commitLate()
+				store.lose = false
 				counts(2, 1, 0, 0)
 				if ids, err := u.Interrupted(ctx); err != nil || len(ids) != 1 || ids[0] != id {
 					t.Fatal(ids, err)
@@ -160,9 +180,120 @@ func TestUploadRecovery(t *testing.T) {
 			counts(0, 0, 0, 1)
 			store.failDelete = false
 			sweep()
-			counts(0, 0, 0, 0)
+			// Only a confirmed upload ends the tracking of its key.
+			retained := 0
+			if strings.HasPrefix(scenario, "crash") {
+				retained = 1
+			}
+			counts(0, 0, 0, retained)
 			if len(store.objects) != 0 {
 				t.Fatal("leaked object")
+			}
+		})
+	}
+}
+
+// The outcomes of one upload decide whether a deletion ends the tracking of its
+// key: a lost reply does not, a confirmed or never sent upload does.
+func TestUploadCertainty(t *testing.T) {
+	for _, scenario := range []string{"late commit", "confirmed", "never sent", "commit failed"} {
+		t.Run(scenario, func(t *testing.T) {
+			d := dbtest.New(t)
+			ctx := t.Context()
+			_, id := dbtest.Session(t, d)
+			store := &memoryStore{objects: map[string][]byte{}}
+			u := &ChunkUploader{DB: d, Store: store}
+			exec := func(sql string, args ...any) {
+				t.Helper()
+				if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			line := []byte(`{"sequence":"1","inputAccepted":{"inputId":"abc"}}`)
+			exec("insert into transcript_tail values($1,1,$2,$3)", id, line, len(line))
+			// pass moves the recorded times into the past.
+			pass := func(age time.Duration) {
+				t.Helper()
+				exec("update transcript_uploads set attempted_at=attempted_at-make_interval(secs=>$1)", age.Seconds())
+				exec("update pending_object_deletions set created_at=created_at-make_interval(secs=>$1),not_before=not_before-make_interval(secs=>$1)", age.Seconds())
+			}
+			// restart runs one sweep of a new process.
+			restart := func() {
+				t.Helper()
+				u = &ChunkUploader{DB: d, Store: store}
+				if err := u.Sweep(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// next returns the rows and the seconds until the next deletion.
+			next := func() (rows int, seconds float64) {
+				t.Helper()
+				if err := d.Pool.QueryRow(ctx, "select count(*),coalesce(max(extract(epoch from not_before-now())),0) from pending_object_deletions").Scan(&rows, &seconds); err != nil {
+					t.Fatal(err)
+				}
+				return rows, seconds
+			}
+			switch scenario {
+			case "late commit":
+				store.lose = true
+				if _, err := u.Flush(ctx, id); err == nil {
+					t.Fatal("lost reply accepted")
+				}
+			case "confirmed":
+				// The session ends during the upload, so no chunk row takes the key.
+				store.duringPut = func(context.Context) { exec("delete from sessions where session_id=$1", id) }
+				if _, err := u.Flush(ctx, id); err != nil {
+					t.Fatal(err)
+				}
+			case "never sent":
+				a, err := u.record(ctx, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				expired, cancel := context.WithCancel(ctx)
+				cancel()
+				if err := u.send(expired, id, a); err == nil || store.puts != 0 {
+					t.Fatal("sent", err)
+				}
+			case "commit failed":
+				exec(`create function refuse() returns trigger language plpgsql as $$ begin raise 'refused'; end $$`)
+				exec(`create trigger refuse before insert on transcript_chunks for each row execute function refuse()`)
+				if _, err := u.Flush(ctx, id); err == nil {
+					t.Fatal("commit accepted")
+				}
+			}
+			exec("delete from sessions where session_id=$1", id)
+			pass(61 * time.Second)
+			restart()
+			rows, seconds := next()
+			if scenario != "late commit" {
+				if rows != 0 || len(store.objects) != 0 {
+					t.Fatal("settled key kept", rows, len(store.objects))
+				}
+				return
+			}
+			// The deletion at 61 seconds found no object. The upload succeeds
+			// after it, and the next deletion still finds the key.
+			if rows != 1 || len(store.objects) != 0 || seconds < 50 || seconds > 70 {
+				t.Fatal("lost key", rows, seconds)
+			}
+			store.commitLate()
+			if len(store.objects) != 1 {
+				t.Fatal("no late object")
+			}
+			pass(time.Duration(seconds+1) * time.Second)
+			restart()
+			if rows, _ := next(); rows != 1 || len(store.objects) != 0 {
+				t.Fatal("late object kept", rows, len(store.objects))
+			}
+			// The delay grows with the age of the key and stops at one day.
+			for age, want := range map[time.Duration]time.Duration{time.Hour: time.Hour, 30 * 24 * time.Hour: 24 * time.Hour} {
+				exec("update pending_object_deletions set created_at=now()-make_interval(secs=>$1),not_before=now()", age.Seconds())
+				restart()
+				rows, seconds := next()
+				if got := time.Duration(seconds * float64(time.Second)); rows != 1 || got > want+time.Second || got < want-time.Minute {
+					t.Fatal("delay", age, rows, got)
+				}
 			}
 		})
 	}

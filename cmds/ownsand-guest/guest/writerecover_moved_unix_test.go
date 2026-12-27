@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -92,6 +93,126 @@ func TestWriteRecoveryRemovesStagingLinkOfMovedDirectory(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestWriteRecoveryResolvesParentAfterSymlink checks that the search for a
+// moved destination directory starts where the operating system resolves the
+// recorded path. A ".." after a symbolic link names the parent of the link
+// target, which can be on another file system than the link.
+func TestWriteRecoveryResolvesParentAfterSymlink(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// volume returns a directory for the link target.
+		volume func(t *testing.T, root string) string
+	}{
+		{name: "one device", volume: func(t *testing.T, root string) string {
+			t.Helper()
+			volume := filepath.Join(root, "volume")
+			if err := os.Mkdir(volume, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return volume
+		}},
+		{name: "two devices", volume: otherDeviceDir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			volume := tc.volume(t, root)
+			h := newHarness(t, nil)
+			releaseOnCleanup(t, h)
+			dir, moved := filepath.Join(volume, "dest"), filepath.Join(volume, "moved")
+			for _, path := range []string{filepath.Join(volume, "subdir"), dir} {
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			alias := filepath.Join(root, "alias")
+			if err := os.Symlink(filepath.Join(volume, "subdir"), alias); err != nil {
+				t.Fatal(err)
+			}
+			// filepath.Join would clean the ".." away.
+			req := writePartialTo(t, h, alias+"/../dest/target")
+			stage := filepath.Base(tempPath(req.GetPath(), req.GetWriteId()))
+			record, err := readWriteRecord(h.srv.writes.recordPath(req.GetWriteId()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A reservation beside the target, which the helper uses when the
+			// state directory is on another file system, moves with the
+			// destination directory.
+			reservation := record.Reservation.Dir
+			if strings.HasPrefix(reservation, alias) {
+				reservation = filepath.Join(moved, h.srv.writes.reservationName, filepath.Base(reservation))
+			}
+			if err := os.Rename(dir, moved); err != nil {
+				t.Fatal(err)
+			}
+			// Replacements at the recorded path and at its lexically cleaned
+			// form, which the helper must not touch.
+			var bystanders []string
+			for _, replacement := range []string{dir, filepath.Join(root, "dest")} {
+				if err := os.MkdirAll(replacement, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				bystander := filepath.Join(replacement, stage)
+				if err := os.WriteFile(bystander, []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				bystanders = append(bystanders, bystander)
+			}
+
+			h = restart(t, h, nil)
+			if !exists(t, filepath.Join(moved, stage)) || len(recordFiles(t, h)) != 1 {
+				t.Fatal("the restart did not keep the staging link and its record until the expiry")
+			}
+			h.clock.Advance(OperationRetention)
+			h.srv.Sweep()
+
+			if exists(t, filepath.Join(moved, stage)) {
+				t.Fatal("staging link stayed in the destination directory")
+			}
+			if exists(t, reservation) {
+				t.Fatal("reservation stayed")
+			}
+			if got, err := os.ReadFile(filepath.Join(moved, "target")); err != nil || string(got) != "old" {
+				t.Fatalf("destination = %q, %v", got, err)
+			}
+			for _, bystander := range bystanders {
+				if got, err := os.ReadFile(bystander); err != nil || string(got) != "keep" {
+					t.Fatalf("replacement entry = %q, %v", got, err)
+				}
+			}
+			if names := recordFiles(t, h); len(names) != 0 {
+				t.Fatalf("write records after cleanup = %v", names)
+			}
+		})
+	}
+}
+
+// otherDeviceDir returns a directory on a file system other than the one of
+// root. It skips the test on a host that has none without privileges.
+func otherDeviceDir(t *testing.T, root string) string {
+	t.Helper()
+	const shared = "/dev/shm"
+	rootID, err := identityOfPath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := identityOfPath(shared); err != nil || id.Device == rootID.Device {
+		t.Skipf("%s is not a second file system on this host", shared)
+	}
+	dir, err := os.MkdirTemp(shared, "ownsand-guest-test-")
+	if err != nil {
+		t.Skipf("%s is not writable: %v", shared, err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
 }
 
 // A staging link that no longer exists needs no search: the restarted helper

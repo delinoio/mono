@@ -66,6 +66,52 @@ export interface Directory {
   InstallationOwner?: boolean;
 }
 
+/**
+ * Names the team of a workspace, with its organization when another team has
+ * the same name. The directory lists only teams that the person can view, so
+ * an unlisted team shows its ID.
+ */
+export function teamLabel(directory: Directory, teamID = "") {
+  const teams = directory.Teams ?? [];
+  const team = teams.find((item) => item.ID === teamID);
+  const name = team?.Name || teamID;
+  if (!teams.some((item) => item.ID !== teamID && item.Name === name))
+    return name;
+  const organization = directory.Organizations?.find(
+    (item) => item.ID === team?.Organization,
+  );
+  return `${name} · ${organization?.Name || team?.Organization || teamID}`;
+}
+
+/**
+ * The picker label of each workspace. Workspaces that share a name, such as the
+ * `Default` workspace of every team, also name their team, and their ID if the
+ * team does not tell them apart.
+ */
+export function workspaceLabels(directory: Directory) {
+  const workspaces = directory.Workspaces ?? [];
+  const count = (values: string[]) =>
+    values.reduce(
+      (counts, value) => counts.set(value, (counts.get(value) ?? 0) + 1),
+      new Map<string, number>(),
+    );
+  const names = count(workspaces.map((item) => item.Name));
+  const named = workspaces.map((item) => ({
+    ID: item.ID,
+    label:
+      names.get(item.Name)! > 1
+        ? `${item.Name} · ${teamLabel(directory, item.Team)}`
+        : item.Name,
+  }));
+  const labels = count(named.map((item) => item.label));
+  return new Map(
+    named.map(({ ID, label }) => [
+      ID,
+      labels.get(label)! > 1 ? `${label} · ${ID}` : label,
+    ]),
+  );
+}
+
 export type Values = Record<string, unknown>;
 type Kind =
   | "text"
@@ -843,6 +889,28 @@ export function restoreSession(
   } catch {
     return null;
   }
+}
+
+const workspaceStateKey = "delinoGatewayWorkspace";
+
+/**
+ * Keeps the selected workspace in the current history entry, so that a reload
+ * and Back or Forward restore it. The ID stays out of the route and out of tab
+ * storage, and other state of the entry stays.
+ */
+export function rememberWorkspace(
+  browser: Pick<Window, "history">,
+  ID: string,
+) {
+  const state = browser.history.state;
+  if ((state?.[workspaceStateKey] ?? "") === ID) return;
+  browser.history.replaceState({ ...state, [workspaceStateKey]: ID }, "");
+}
+
+/** The workspace that the current history entry keeps, or an empty string. */
+export function restoreWorkspace(browser: Pick<Window, "history">): string {
+  const ID = browser.history.state?.[workspaceStateKey];
+  return typeof ID === "string" ? ID : "";
 }
 
 export interface Result<T = unknown> {

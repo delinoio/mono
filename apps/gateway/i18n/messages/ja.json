@@ -126,6 +126,8 @@
   "workspace.selectOrCreateAWorkspace": "ワークスペースを選択または作成してください",
   "workspace.openAccessToViewYour": "「アクセス」を開くと、組織、チーム、個人セッションの確認やワークスペースの作成ができます。",
   "workspace.openAccess": "アクセスを開く",
+  "workspace.selectAWorkspace": "ワークスペースを選択してください",
+  "workspace.selectedWorkspaceUnavailable": "選択していたワークスペースは利用できなくなりました。続行するには、別のワークスペースを選択してください。",
   "signIn.signInTitle": "ログイン",
   "signIn.signInHint": "会話を収集せずに、プロバイダー間のルーティング、予算の適用、リクエストの追跡をローカルで行えます。",
   "signIn.signInField": "メールアドレス",
