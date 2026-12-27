@@ -2,7 +2,7 @@
 
 작은 Linux 기본 이미지에는 패키지 관리자와 공유 라이브러리가 없습니다. 이 페이지에서는 Linux 배포판을 기반으로 원하는 패키지가 포함된 루트 파일 시스템을 만들고 기기에 설치하는 방법을 설명합니다. [SandRun](/ko/guide/sandrun)에는 이런 이미지가 필요합니다.
 
-`rootfs.ext4` 파일만 만들면 됩니다. 커널은 작은 이미지의 `vmlinux`를 그대로 사용합니다.
+`rootfs.ext4` 파일만 만들면 됩니다. 커널은 기기에 이미 있는 `vmlinux`를 그대로 사용합니다.
 
 ## 이미지 요구 사항
 
@@ -16,7 +16,7 @@
 
 ## 시작하기 전에
 
-Git, Docker, Go 1.26 이상이 필요합니다. 기기에 아직 Linux 이미지가 없다면 먼저 [작은 이미지를 빌드](/ko/guide/ownsand/base-images#linux-image)하고 설치하세요. 이 이미지의 `vmlinux`가 필요합니다.
+Git, Docker, Go 1.26 이상이 필요합니다. 기기에 아직 Linux 이미지가 없다면 먼저 [이미지를 내려받거나 빌드](/ko/guide/ownsand/base-images#linux-image)하세요. 그 이미지의 `vmlinux`가 필요합니다.
 
 예제 명령에서는 `amd64`를 사용합니다. `arm64` 기기에서는 각 명령의 `amd64`를 `arm64`로 바꾸세요.
 
@@ -117,7 +117,7 @@ delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-
 - `systemd`가 실행되지 않습니다. `systemctl`과 같은 명령은 실패하며, 패키지가 자체 서비스를 시작하지 않습니다. 서비스는 해당 실행 명령으로 직접 시작하세요.
 - `HOME`은 `/`입니다. 프로그램에 루트 사용자의 홈 디렉터리가 필요하면 `--env HOME=/root`를 사용하세요.
 - 명령은 `root` 사용자로 실행됩니다. 다른 사용자로 프로그램을 실행하려면 Dockerfile에서 사용자를 만들고 `runuser`와 같은 명령을 사용하세요.
-- 커널은 작은 이미지의 것이며 모듈이 없습니다. Docker, FUSE 파일 시스템, 커널 모듈이 필요한 VPN 프로그램은 작동하지 않습니다.
+- 커널은 이전과 같으며 모듈이 없습니다. Docker, FUSE 파일 시스템, 커널 모듈이 필요한 VPN 프로그램은 작동하지 않습니다.
 - `/tmp`는 메모리에 있으며 최대 용량은 샌드박스 메모리의 절반입니다. 대용량 임시 파일을 사용하려면 `TMPDIR`을 `/var/tmp`와 같이 디스크에 있는 디렉터리로 설정하세요.
 
 ## 나중에 도구 추가하기

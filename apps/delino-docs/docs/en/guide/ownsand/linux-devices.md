@@ -4,19 +4,21 @@ A Linux device runs each sandbox as a Firecracker microVM on KVM. This page list
 
 ## Requirements
 
-| Item            | Requirement                                                                       |
-| --------------- | --------------------------------------------------------------------------------- |
-| Processor       | `amd64` or `arm64` with hardware virtualization                                   |
-| KVM             | Read and write access to `/dev/kvm`                                               |
-| Firecracker     | `v1.17.0`, on the `PATH` of the service                                           |
-| Network tools   | `ip` and `nft`, for sandboxes with outbound network access                        |
-| Permissions     | The service runs as root. It needs KVM, network devices and firewall rules        |
-| Service manager | `systemd`, for the supplied service definition                                    |
-| Disk            | Space for the base image and for the full disks of all sandboxes at the same time |
+| Item            | Requirement                                                                         |
+| --------------- | ----------------------------------------------------------------------------------- |
+| Processor       | `amd64` or `arm64` with hardware virtualization                                     |
+| KVM             | Read and write access to `/dev/kvm`                                                 |
+| Firecracker     | `v1.17.0`, on the `PATH` of the service. A static executable, like the release file |
+| Network tools   | `ip` and `nft`, for sandboxes with outbound network access                          |
+| Permissions     | The service runs as root. A user with only Linux capabilities is not enough         |
+| User IDs        | User and group IDs `2000000000` to `2000016383` are free, for sandboxes only        |
+| State directory | A file system that allows programs, hard links and device files                     |
+| Service manager | `systemd`, for the supplied service definition                                      |
+| Disk            | Space for the base image and for the full disks of all sandboxes at the same time   |
 
 The agent also starts with other Firecracker versions, but its status then tells you that it is tested with `v1.17.0`.
 
-The disk of each sandbox is a copy of the base image. A file system with copy-on-write files, such as XFS with reflinks or Btrfs, makes this copy fast. On other file systems, the agent copies the data.
+The disk of each sandbox is a copy of the base image. A file system with copy-on-write files, such as XFS with reflinks or Btrfs, makes this copy fast. On other file systems, the agent copies the data. There, restoring a snapshot with [memory state](/guide/ownsand/snapshots-and-templates#contents) also needs free space for a copy of the memory.
 
 ## Prepare the installation
 
@@ -25,6 +27,18 @@ Before you follow the quickstart, make sure that:
 1. The device can open connections to the hosts in the [firewall table](/guide/ownsand/networking#firewall). It needs no open inbound port.
 2. No network interface on the device uses an address in `172.30.0.0/16`. The agent reserves this range for the links to its sandboxes. If an address is in use, sandboxes with outbound access fail to start. Sandboxes without a network are not affected.
 3. The device's clock is correct. OwnSand rejects commands when the device's clock and the caller's clock differ by several minutes.
+
+## Firecracker jail {#jail}
+
+The agent runs the Firecracker process of each sandbox in its own jail:
+
+- The process runs as a separate user and group from the reserved IDs, not as root.
+- A `chroot` limits it to a private directory with the files of its sandbox.
+- For a sandbox with the network mode `none`, the process also has no network.
+
+The agent sets up the jail itself, so you do not need the `jailer` program of Firecracker. If the agent cannot set up the jail, the sandbox does not start.
+
+Agent version 0.4.0 or later uses jails. If you changed the service to run as another user with Linux capabilities, change it back to root before the update.
 
 ## Service {#service}
 
@@ -44,7 +58,7 @@ Before you follow the quickstart, make sure that:
 
 ## Use other paths
 
-The agent reads its settings from environment variables. Set them when you run `service install`, which copies them into the service definition. This example keeps all agent data on another disk:
+The agent reads its settings from environment variables. Set them when you run `service install`, which copies them into the service definition. This example keeps all agent data on another disk. Do not mount that disk with `noexec` or `nodev`.
 
 ```sh
 sudo OWNSAND_AGENT_STATE_DIR=/srv/ownsand-agent ownsand-agent enroll

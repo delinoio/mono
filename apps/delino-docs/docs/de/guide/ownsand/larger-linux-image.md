@@ -2,7 +2,7 @@
 
 Das kleine Linux-Basis-Image enthält weder einen Paketmanager noch gemeinsam genutzte Bibliotheken. Diese Seite zeigt, wie Sie aus einer Linux-Distribution ein Root-Dateisystem mit den Paketen Ihrer Wahl erstellen und auf einem Gerät installieren. [SandRun](/de/guide/sandrun) benötigt ein solches Image.
 
-Sie erstellen nur die Datei `rootfs.ext4`. Als Kernel dient weiterhin die Datei `vmlinux` aus dem kleinen Image.
+Sie erstellen nur die Datei `rootfs.ext4`. Als Kernel dient weiterhin die Datei `vmlinux`, die das Gerät bereits hat.
 
 ## Anforderungen an das Image
 
@@ -16,7 +16,7 @@ Das Beispiel auf dieser Seite erfüllt alle diese Anforderungen und benötigt ke
 
 ## Bevor Sie beginnen
 
-Sie benötigen Git, Docker und Go 1.26 oder höher. Wenn auf dem Gerät noch kein Linux-Image vorhanden ist, [erstellen Sie zuerst das kleine Image](/de/guide/ownsand/base-images#linux-image) und installieren Sie es. Sie benötigen die darin enthaltene Datei `vmlinux`.
+Sie benötigen Git, Docker und Go 1.26 oder höher. Wenn auf dem Gerät noch kein Linux-Image vorhanden ist, [laden Sie zuerst eines herunter oder erstellen Sie eines](/de/guide/ownsand/base-images#linux-image). Sie benötigen die darin enthaltene Datei `vmlinux`.
 
 Die Befehle verwenden `amd64`. Für ein Gerät mit der Architektur `arm64` ersetzen Sie `amd64` in jedem Befehl durch `arm64`.
 
@@ -117,7 +117,7 @@ Wenn die Sandbox im Zustand `failed` endet, lesen Sie die Seite [Fehlerbehebung]
 - `systemd` läuft nicht. Befehle wie `systemctl` schlagen fehl, und Pakete starten ihre Dienste nicht. Starten Sie einen Dienst mit seinem eigenen Befehl.
 - `HOME` ist auf `/` gesetzt. Wenn ein Programm das Home-Verzeichnis von root benötigt, verwenden Sie `--env HOME=/root`.
 - Befehle werden als `root` ausgeführt. Um ein Programm als anderer Benutzer auszuführen, legen Sie den Benutzer im Dockerfile an und verwenden Sie einen Befehl wie `runuser`.
-- Der Kernel stammt aus dem kleinen Image und hat keine Module. Docker, FUSE-Dateisysteme und VPN-Programme, die ein Kernelmodul benötigen, funktionieren nicht.
+- Der Kernel bleibt derselbe wie zuvor und hat keine Module. Docker, FUSE-Dateisysteme und VPN-Programme, die ein Kernelmodul benötigen, funktionieren nicht.
 - `/tmp` liegt im Arbeitsspeicher und kann höchstens die Hälfte des Arbeitsspeichers der Sandbox belegen. Setzen Sie für große temporäre Dateien `TMPDIR` auf ein Verzeichnis auf der Festplatte, etwa `/var/tmp`.
 
 ## Später weitere Tools hinzufügen

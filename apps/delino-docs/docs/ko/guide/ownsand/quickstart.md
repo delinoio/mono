@@ -7,7 +7,7 @@
 다음 항목이 필요합니다.
 
 - `amd64` 또는 `arm64` 프로세서, `systemd`, 루트 권한, 하드웨어 가상화 기능을 갖춘 Linux 머신. 클라우드 가상 머신은 중첩 가상화를 지원하는 경우에만 사용할 수 있습니다.
-- 기본 이미지를 빌드하기 위한 Git, Docker, Go 1.26 이상. 다른 컴퓨터에서 이미지를 빌드한 후 복사해도 됩니다.
+- 기본 이미지를 빌드하기 위한 Git, Docker, Go 1.26 이상. 다른 컴퓨터에서 이미지를 빌드한 후 복사해도 됩니다. Delino가 제공하는 [이미지를 내려받는](/ko/guide/ownsand/base-images#download-the-linux-image) 경우에는 이 도구들이 필요하지 않습니다.
 - Delino 계정. 로그인할 때 만들 수 있습니다.
 
 머신에서 KVM에 접근할 수 있는지 확인하세요.
@@ -59,6 +59,8 @@ Linux 머신에서 다음 단계를 진행하세요.
 
 ## 4. 기본 이미지 빌드하기 {#build-the-base-image}
 
+Delino는 Debian, `apt-get`, Git, `curl`이 포함된 서명된 Linux 이미지도 제공합니다. 이 이미지를 사용하려면 이 단계를 건너뛰세요. 5단계에서 이미지 디렉터리를 만들고 파일을 복사하는 두 명령 대신 `sudo ownsand-agent image install`을 실행하세요.
+
 빌드 과정에서 Linux 커널을 다운로드하고 컴파일하므로 사양이 낮은 머신에서는 시간이 오래 걸릴 수 있습니다.
 
 ```sh
@@ -97,7 +99,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
    sudo ownsand-agent status
    ```
 
-   연결 상태는 `connected`이고, `base images`에는 `BASE_IMAGE_LINUX`가 표시되며, 각 검사 결과는 `passed`입니다. 검사에 실패하면 [문제 해결](/ko/guide/ownsand/troubleshooting#device-checks)을 참고하세요.
+   연결 상태는 `connected`이고, `base images`에는 `linux`가 표시되며, 각 검사 결과는 `passed`입니다. 검사에 실패하면 [문제 해결](/ko/guide/ownsand/troubleshooting#device-checks)을 참고하세요.
 
 ## 6. 기기 한도 설정하기 {#set-the-limits}
 

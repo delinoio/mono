@@ -35,17 +35,18 @@
 
 `ownsand-agent status`는 기기의 검사 항목을 나열합니다. 검사 결과가 `failed`인 항목이 있으면 기기에서 실행할 수 있는 샌드박스가 제한됩니다.
 
-| 검사 항목                    | 기기    | 해결 방법                                                                                                                                                      |
-| ---------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kvm-access`                 | Linux   | `/dev/kvm`이 없거나 접근할 수 없습니다. 펌웨어에서 가상화를 활성화하거나 클라우드 환경에서 중첩 가상화를 활성화하세요. KVM 커널 모듈이 로드되었는지 확인하세요 |
-| `firecracker-binary`         | Linux   | `/usr/local/bin`과 같이 서비스의 `PATH`에 포함된 디렉터리에 Firecracker `v1.17.0`을 설치하세요                                                                 |
-| `outbound-network`           | Linux   | 세부 정보에 표시된 프로그램(`ip` 또는 `nft`)을 설치하고 루트 권한으로 서비스를 실행하세요. 네트워크 모드가 `none`인 샌드박스는 여전히 작동합니다               |
-| `linux-base-image`           | 전체    | `vmlinux`와 `rootfs.ext4`를 [이미지 디렉터리](/ko/guide/ownsand/base-images#linux-image)에 복사하세요                                                          |
-| `virtualization-framework`   | macOS   | Mac에서 가상 머신을 시작할 수 없습니다. 예를 들어 Mac 자체가 가상 머신인 경우입니다                                                                            |
-| `virtualization-entitlement` | macOS   | 에이전트의 서명이 없거나 변경되었습니다. 릴리스의 원본 파일을 다시 설치하세요                                                                                  |
-| `macos-base-image`           | macOS   | macOS 샌드박스에만 필요합니다. [이미지를 빌드](/ko/guide/ownsand/macos-devices#macos-base-image)하세요                                                         |
-| `hyper-v`                    | Windows | Hyper-V를 활성화하고 컴퓨터를 다시 시작하세요. 에이전트를 서비스로 실행하거나 관리자 권한으로 연 명령 프롬프트에서 실행하세요                                  |
-| `windows-base-image`         | Windows | Windows 샌드박스에만 필요합니다. [이미지를 빌드](/ko/guide/ownsand/windows-devices#windows-base-image)하세요                                                   |
+| 검사 항목                    | 기기    | 해결 방법                                                                                                                                                        |
+| ---------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kvm-access`                 | Linux   | `/dev/kvm`이 없거나 접근할 수 없습니다. 펌웨어에서 가상화를 활성화하거나 클라우드 환경에서 중첩 가상화를 활성화하세요. KVM 커널 모듈이 로드되었는지 확인하세요   |
+| `firecracker-binary`         | Linux   | `/usr/local/bin`과 같이 서비스의 `PATH`에 포함된 디렉터리에 Firecracker `v1.17.0`을 설치하세요                                                                   |
+| `firecracker-jail`           | Linux   | 에이전트가 Firecracker를 격리할 수 없습니다. [제공된 서비스 정의](/ko/guide/ownsand/linux-devices#service)처럼 모든 capability를 가진 루트로 서비스를 실행하세요 |
+| `outbound-network`           | Linux   | 세부 정보에 표시된 프로그램(`ip` 또는 `nft`)을 설치하고 루트 권한으로 서비스를 실행하세요. 네트워크 모드가 `none`인 샌드박스는 여전히 작동합니다                 |
+| `linux-base-image`           | 전체    | `ownsand-agent image install`을 실행하거나 직접 준비한 `vmlinux`와 `rootfs.ext4`를 [이미지 디렉터리](/ko/guide/ownsand/base-images#linux-image)에 복사하세요     |
+| `virtualization-framework`   | macOS   | Mac에서 가상 머신을 시작할 수 없습니다. 예를 들어 Mac 자체가 가상 머신인 경우입니다                                                                              |
+| `virtualization-entitlement` | macOS   | 에이전트의 서명이 없거나 변경되었습니다. 릴리스의 원본 파일을 다시 설치하세요                                                                                    |
+| `macos-base-image`           | macOS   | macOS 샌드박스에만 필요합니다. [이미지를 빌드](/ko/guide/ownsand/macos-devices#macos-base-image)하세요                                                           |
+| `hyper-v`                    | Windows | Hyper-V를 활성화하고 컴퓨터를 다시 시작하세요. 에이전트를 서비스로 실행하거나 관리자 권한으로 연 명령 프롬프트에서 실행하세요                                    |
+| `windows-base-image`         | Windows | Windows 샌드박스에만 필요합니다. [이미지를 빌드](/ko/guide/ownsand/windows-devices#windows-base-image)하세요                                                     |
 
 상태에 `Capabilities: unknown`이 표시되면 실행 중인 에이전트가 아직 연결되지 않은 것입니다.
 
@@ -72,15 +73,16 @@
 
 다음 사유의 오류 코드는 `unavailable`입니다. 나중에 다시 시도하세요.
 
-| 사유                                                                                                                                | 해결 방법                                                                                                      |
-| ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `the device is offline`                                                                                                             | [기기가 오프라인 상태임](#offline)을 참조하세요                                                                |
-| `running sandboxes hold the vCPU capacity` 및 메모리와 디스크에 관한 같은 형식의 메시지                                             | 기다리거나 샌드박스를 삭제하세요. 일시 중지된 샌드박스도 용량을 사용합니다                                     |
-| `the device does not have enough free disk space`                                                                                   | 스냅샷을 삭제하거나 기기의 디스크 공간을 확보하세요                                                            |
-| `the device already runs two macOS guests`                                                                                          | 기다리거나 macOS 샌드박스를 삭제하세요                                                                         |
-| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 동일한 원본에서 만든 macOS 샌드박스는 한 번에 하나만 실행할 수 있습니다. 기다리거나 다른 샌드박스를 삭제하세요 |
-| `the device has not reported its capabilities`                                                                                      | 에이전트가 연결된 지 얼마 되지 않았습니다. 1분 후에 다시 시도하세요                                            |
-| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | 실행 중인 샌드박스가 종료되고 [업데이트](/ko/guide/ownsand/manage-devices#updates)가 설치될 때까지 기다리세요  |
+| 사유                                                                                                                                | 해결 방법                                                                                                          |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `the device is offline`                                                                                                             | [기기가 오프라인 상태임](#offline)을 참조하세요                                                                    |
+| `running sandboxes hold the vCPU capacity` 및 메모리와 디스크에 관한 같은 형식의 메시지                                             | 기다리거나 샌드박스를 삭제하세요. 일시 중지된 샌드박스도 용량을 사용합니다                                         |
+| `the device does not have enough free disk space`                                                                                   | 스냅샷을 삭제하거나 기기의 디스크 공간을 확보하세요                                                                |
+| `the host has insufficient available memory`                                                                                        | 컴퓨터의 여유 메모리가 샌드박스에 필요한 양보다 적습니다. 기기의 프로그램을 종료하거나 메모리를 더 적게 요청하세요 |
+| `the device already runs two macOS guests`                                                                                          | 기다리거나 macOS 샌드박스를 삭제하세요                                                                             |
+| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 동일한 원본에서 만든 macOS 샌드박스는 한 번에 하나만 실행할 수 있습니다. 기다리거나 다른 샌드박스를 삭제하세요     |
+| `the device has not reported its capabilities`                                                                                      | 에이전트가 연결된 지 얼마 되지 않았습니다. 1분 후에 다시 시도하세요                                                |
+| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | 실행 중인 샌드박스가 종료되고 [업데이트](/ko/guide/ownsand/manage-devices#updates)가 설치될 때까지 기다리세요      |
 
 `device not found` 오류는 `--device`로 지정한 기기가 이 조직에 없다는 뜻입니다.
 
@@ -96,6 +98,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 - **디스크가 너무 작습니다.** 로그에 `the Linux base image needs at least` 또는 `the snapshot disk needs at least`와 함께 크기가 표시됩니다. 더 큰 디스크를 요청하세요. macOS 또는 Windows 샌드박스의 경우 디스크 크기와 이미지 크기를 비교하세요.
 - **게스트가 응답하지 않습니다.** 샌드박스가 한동안 생성 중 상태에 머물다가 실패합니다. 직접 만든 Linux 이미지에서는 `/sbin/init`이 게스트 도우미인지, 도우미가 기기 아키텍처에 맞는 정적 실행 파일인지, 이미지에 파티션 테이블이 없는지 확인하세요.
+- **jail을 구성할 수 없습니다.** Linux에서 상태 디렉터리가 `noexec`나 `nodev`로 마운트된 파일 시스템에 있거나 Firecracker가 정적 실행 파일이 아닌 경우입니다. [Firecracker jail](/ko/guide/ownsand/linux-devices#jail)을 참조하세요.
 - **네트워크를 시작할 수 없습니다.** Linux에서는 기기의 인터페이스가 `172.30.0.0/16` 범위의 주소를 사용 중이거나 `nft`가 오류를 보고한 경우입니다. `--network none`으로 테스트하세요.
 - **기기에 여유 디스크 공간이 없거나** 같은 시점에 한도가 변경되었습니다.
 - **내보낸 스냅샷을 다운로드하지 못했습니다.** 기기가 `*.r2.cloudflarestorage.com`에 연결할 수 있는지 확인하세요.
@@ -113,7 +116,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 | 메시지                                                                                                        | 원인 및 해결 방법                                                                                                                            |
 | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `the command could not start (program-not-found)`                                                             | 프로그램이 샌드박스에 없거나 `PATH`에 포함되어 있지 않습니다. 소형 Linux 이미지에는 BusyBox만 있습니다                                       |
+| `the command could not start (program-not-found)`                                                             | 프로그램이 샌드박스에 없거나 `PATH`에 포함되어 있지 않습니다. 작은 Linux 이미지에는 BusyBox만 있습니다                                       |
 | `program interpreter is not available`                                                                        | 프로그램에 필요한 공유 라이브러리나 인터프리터가 이미지에 없습니다. [더 큰 이미지](/ko/guide/ownsand/larger-linux-image)를 사용하세요        |
 | `the command could not start (permission-denied)`                                                             | 파일에 실행 권한이 없습니다. `file write --mode 0755`로 권한을 설정하세요                                                                    |
 | `sandbox is not in a state that allows this request`                                                          | 샌드박스가 일시 중지되었거나 종료 중입니다. 일시 중지되었다면 재개하세요                                                                     |

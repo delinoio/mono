@@ -2,7 +2,7 @@
 
 The small Linux base image has no package manager and no shared libraries. This page shows how to build a root file system from a Linux distribution, with the packages that you choose, and install it on a device. [SandRun](/guide/sandrun) needs an image like this.
 
-You build only the file `rootfs.ext4`. The kernel is still the `vmlinux` from the small image.
+You build only the file `rootfs.ext4`. The kernel is still the `vmlinux` that the device already has.
 
 ## What the image needs
 
@@ -16,7 +16,7 @@ The example on this page does all of this, and it does not need root access on y
 
 ## Before you start
 
-You need Git, Docker, and Go 1.26 or later. If the device has no Linux image yet, first [build the small image](/guide/ownsand/base-images#linux-image) and install it. You need its `vmlinux`.
+You need Git, Docker, and Go 1.26 or later. If the device has no Linux image yet, first [download or build one](/guide/ownsand/base-images#linux-image). You need its `vmlinux`.
 
 The commands use `amd64`. For an `arm64` device, replace `amd64` with `arm64` in each command.
 
@@ -117,7 +117,7 @@ If the sandbox ends in the state `failed`, see [Troubleshooting](/guide/ownsand/
 - `systemd` does not run. Commands such as `systemctl` fail, and packages do not start their services. Start a service with its own command.
 - `HOME` is `/`. If a program needs the home directory of root, use `--env HOME=/root`.
 - Commands run as `root`. To run a program as another user, create the user in the Dockerfile and use a command such as `runuser`.
-- The kernel comes from the small image and has no modules. Docker, FUSE file systems and VPN programs that need a kernel module do not work.
+- The kernel stays the same as before and has no modules. Docker, FUSE file systems and VPN programs that need a kernel module do not work.
 - `/tmp` is in memory and can use at most half of the sandbox's memory. For large temporary files, set `TMPDIR` to a directory on the disk, such as `/var/tmp`.
 
 ## Add tools later

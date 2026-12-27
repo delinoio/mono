@@ -8,10 +8,11 @@ This page explains how OwnSand isolates sandboxes, where it stores data, and how
 - Commands have full rights in the sandbox, but no rights on the device.
 - A sandbox cannot reach the device, other sandboxes or your private networks. See [Networking](/guide/ownsand/networking#blocked).
 - A sandbox does not receive any device or OwnSand credentials.
+- On Linux, the Firecracker process of each sandbox runs as a separate user without root rights, in a [jail](/guide/ownsand/linux-devices#jail). This needs agent version 0.4.0 or later. Earlier versions run Firecracker as root.
 
 These limits apply:
 
-- The agent runs with administrator rights, because it starts virtual machines and sets network rules. On Linux, the Firecracker processes also run as root in this version. If you run untrusted code, use devices that do nothing else and hold no important data.
+- The agent runs with administrator rights, because it starts virtual machines and sets network rules. If you run untrusted code, use devices that do nothing else and hold no important data.
 - A sandbox with outbound access can send any data that it has to the internet. Give it only the data that it needs, or use the network mode `none`.
 - Each member and each API key can run commands in every sandbox of the organization. Use separate organizations for teams that must not see each other's work.
 

@@ -27,7 +27,19 @@ Linux 이미지는 두 파일로 구성됩니다.
 | macOS   | `/Library/Application Support/ownsand-agent/images/linux/` |
 | Windows | `C:\ProgramData\ownsand-agent\images\linux\`               |
 
-### 소형 이미지 빌드
+### 이미지 내려받기 {#download-the-linux-image}
+
+기기에서 다음 명령을 실행하세요. Windows에서는 관리자 권한으로 실행한 PowerShell에서 `.\ownsand-agent.exe image install`을 실행합니다.
+
+```sh
+sudo ownsand-agent image install
+```
+
+에이전트는 기기의 프로세서에 맞는 이미지를 내려받아 검증한 후 `Linux base image ready`를 출력합니다. 기기에 이미 Linux 이미지가 있으면 그대로 둡니다.
+
+이 이미지는 Bash, `apt-get`, Git, `curl`, TLS 인증서가 포함된 Debian 시스템입니다. 이 이미지로 샌드박스를 만들려면 디스크가 1GiB 이상이어야 합니다.
+
+### 작은 이미지 빌드
 
 `build-image.sh` 스크립트는 Docker를 사용하여 두 파일을 모두 빌드합니다. Linux, macOS, WSL에서 실행할 수 있습니다.
 
@@ -41,11 +53,11 @@ cmds/ownsand-agent/images/linux/build-image.sh <amd64|arm64> <output-directory> 
 - 기기의 아키텍처를 사용하세요. 다른 아키텍처용으로도 빌드할 수 있지만, Docker에 에뮬레이션이 필요하며 빌드 속도가 느려집니다.
 - 커널 소스는 `~/.cache/ownsand-kernel`에 보관되며 이후 빌드에서 다시 사용됩니다. 다른 디렉터리를 사용하려면 `OWNSAND_KERNEL_CACHE`를 설정하세요.
 
-소형 이미지에는 BusyBox만 들어 있습니다. Bash, 패키지 관리자, 공유 라이브러리, TLS 인증서가 없습니다. 공유 라이브러리가 필요한 프로그램은 실행되지 않습니다. 대부분의 작업에는 [더 큰 Linux 이미지](/ko/guide/ownsand/larger-linux-image)를 사용하세요.
+작은 이미지에는 BusyBox만 들어 있습니다. Bash, 패키지 관리자, 공유 라이브러리, TLS 인증서가 없습니다. 공유 라이브러리가 필요한 프로그램은 실행되지 않습니다. 대부분의 작업에는 [더 큰 Linux 이미지](/ko/guide/ownsand/larger-linux-image)를 사용하세요.
 
 ### Linux 샌드박스의 특징
 
-다음 사항은 소형 이미지와 더 큰 이미지에 모두 적용됩니다.
+다음 사항은 모든 Linux 이미지에 적용됩니다.
 
 - 명령은 `root` 권한으로 실행됩니다. 게스트 도우미가 init 프로세스이므로 `systemd`와 해당 서비스는 실행되지 않습니다. 필요한 서비스는 직접 명령을 실행하여 시작하세요.
 - 호스트 이름은 `sandbox`입니다.

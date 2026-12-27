@@ -2,7 +2,7 @@
 
 A imagem base pequena do Linux não tem gerenciador de pacotes nem bibliotecas compartilhadas. Esta página mostra como criar um sistema de arquivos raiz a partir de uma distribuição Linux, com os pacotes que você selecionar, e instalá-lo em um dispositivo. O [SandRun](/pt-BR/guide/sandrun) precisa de uma imagem desse tipo.
 
-Você cria apenas o arquivo `rootfs.ext4`. O kernel continua sendo o `vmlinux` da imagem pequena.
+Você cria apenas o arquivo `rootfs.ext4`. O kernel continua sendo o `vmlinux` que o dispositivo já tem.
 
 ## Requisitos da imagem
 
@@ -16,7 +16,7 @@ O exemplo desta página atende a todos esses requisitos e não precisa de acesso
 
 ## Antes de começar
 
-Você precisa do Git, do Docker e do Go 1.26 ou posterior. Se o dispositivo ainda não tiver uma imagem Linux, primeiro [crie a imagem pequena](/pt-BR/guide/ownsand/base-images#linux-image) e instale-a. Você precisa do arquivo `vmlinux` dessa imagem.
+Você precisa do Git, do Docker e do Go 1.26 ou posterior. Se o dispositivo ainda não tiver uma imagem Linux, primeiro [baixe ou crie uma](/pt-BR/guide/ownsand/base-images#linux-image). Você precisa do arquivo `vmlinux` dessa imagem.
 
 Os comandos usam `amd64`. Para um dispositivo `arm64`, substitua `amd64` por `arm64` em cada comando.
 
@@ -117,7 +117,7 @@ Se o sandbox terminar no estado `failed`, consulte [Solução de problemas](/pt-
 - O `systemd` não é executado. Comandos como `systemctl` falham, e os pacotes não iniciam seus serviços. Para iniciar um serviço, use o comando próprio dele.
 - O valor de `HOME` é `/`. Se um programa precisar do diretório pessoal do usuário root, use `--env HOME=/root`.
 - Os comandos são executados como `root`. Para executar um programa como outro usuário, crie o usuário no Dockerfile e use um comando como `runuser`.
-- O kernel vem da imagem pequena e não tem módulos. O Docker, os sistemas de arquivos FUSE e os programas de VPN que precisam de um módulo do kernel não funcionam.
+- O kernel continua o mesmo de antes e não tem módulos. O Docker, os sistemas de arquivos FUSE e os programas de VPN que precisam de um módulo do kernel não funcionam.
 - O diretório `/tmp` fica na memória e pode ocupar no máximo metade da memória do sandbox. Para arquivos temporários grandes, defina `TMPDIR` como um diretório no disco, por exemplo, `/var/tmp`.
 
 ## Adicione ferramentas posteriormente

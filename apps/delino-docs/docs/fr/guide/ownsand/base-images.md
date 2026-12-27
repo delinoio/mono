@@ -27,6 +27,18 @@ L’agent lit ces fichiers dans les répertoires suivants. Pour utiliser d’aut
 | macOS    | `/Library/Application Support/ownsand-agent/images/linux/` |
 | Windows  | `C:\ProgramData\ownsand-agent\images\linux\`               |
 
+### Télécharger l’image {#download-the-linux-image}
+
+Sur l’appareil, exécutez cette commande. Sous Windows, exécutez `.\ownsand-agent.exe image install` dans PowerShell en tant qu’administrateur.
+
+```sh
+sudo ownsand-agent image install
+```
+
+L’agent télécharge l’image adaptée au processeur de l’appareil, la vérifie, puis affiche `Linux base image ready`. Si l’appareil possède déjà une image Linux, la commande la conserve.
+
+Cette image est un système Debian avec Bash, `apt-get`, Git, `curl` et des certificats TLS. Un bac à sable créé à partir d’elle a besoin d’au moins 1 Gio de disque.
+
 ### Créer l’image minimale
 
 Le script `build-image.sh` crée les deux fichiers à l’aide de Docker. Il fonctionne sous Linux, sous macOS et dans WSL.
@@ -45,7 +57,7 @@ L’image minimale contient uniquement BusyBox. Elle ne contient ni Bash, ni ges
 
 ### Caractéristiques des bacs à sable Linux
 
-Les caractéristiques suivantes s’appliquent aussi bien à l’image minimale qu’aux images plus volumineuses :
+Les points suivants s’appliquent à toutes les images Linux :
 
 - Les commandes s’exécutent en tant que `root`. L’utilitaire invité est le processus init, donc `systemd` et ses services ne s’exécutent pas. Lancez vous-même les services dont vous avez besoin avec une commande.
 - Le nom d’hôte est `sandbox`.

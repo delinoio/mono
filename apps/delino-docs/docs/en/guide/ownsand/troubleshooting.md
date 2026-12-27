@@ -39,8 +39,9 @@ Find your message or symptom, and apply the fix. Start with these commands:
 | ---------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `kvm-access`                 | Linux   | `/dev/kvm` does not exist or is not accessible. Enable virtualization in the firmware, or nested virtualization in a cloud. Make sure that the KVM kernel module is loaded |
 | `firecracker-binary`         | Linux   | Install Firecracker `v1.17.0` in a directory on the `PATH` of the service, such as `/usr/local/bin`                                                                        |
+| `firecracker-jail`           | Linux   | The agent cannot isolate Firecracker. Run the service as root with all its capabilities, as the [supplied service definition](/guide/ownsand/linux-devices#service) does   |
 | `outbound-network`           | Linux   | Install the programs named in the check's detail (`ip` or `nft`), and run the service as root. Sandboxes with the network mode `none` still work                           |
-| `linux-base-image`           | All     | Copy `vmlinux` and `rootfs.ext4` into the [image directory](/guide/ownsand/base-images#linux-image)                                                                        |
+| `linux-base-image`           | All     | Run `ownsand-agent image install`, or copy your own `vmlinux` and `rootfs.ext4` into the [image directory](/guide/ownsand/base-images#linux-image)                         |
 | `virtualization-framework`   | macOS   | The Mac cannot start virtual machines, for example because it is a virtual machine itself                                                                                  |
 | `virtualization-entitlement` | macOS   | The signature of the agent is missing or changed. Install the original file from the release again                                                                         |
 | `macos-base-image`           | macOS   | Needed only for macOS sandboxes. [Build the image](/guide/ownsand/macos-devices#macos-base-image)                                                                          |
@@ -72,15 +73,16 @@ These reasons have the code `failed_precondition`. Change the request or the dev
 
 These reasons have the code `unavailable`. Try again later:
 
-| Reason                                                                                                                              | Fix                                                                                                       |
-| ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `the device is offline`                                                                                                             | See [Device is offline](#offline)                                                                         |
-| `running sandboxes hold the vCPU capacity`, and the same for memory and disk                                                        | Wait, or delete sandboxes. Paused sandboxes also use capacity                                             |
-| `the device does not have enough free disk space`                                                                                   | Delete snapshots, or free up space on the device's disk                                                   |
-| `the device already runs two macOS guests`                                                                                          | Wait, or delete a macOS sandbox                                                                           |
-| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | Only one macOS sandbox from the same original can run at a time. Wait, or delete the other one            |
-| `the device has not reported its capabilities`                                                                                      | The agent has only just connected. Try again in a minute                                                  |
-| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | Wait until the current sandboxes end and the [update](/guide/ownsand/manage-devices#updates) is installed |
+| Reason                                                                                                                              | Fix                                                                                                            |
+| ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `the device is offline`                                                                                                             | See [Device is offline](#offline)                                                                              |
+| `running sandboxes hold the vCPU capacity`, and the same for memory and disk                                                        | Wait, or delete sandboxes. Paused sandboxes also use capacity                                                  |
+| `the device does not have enough free disk space`                                                                                   | Delete snapshots, or free up space on the device's disk                                                        |
+| `the host has insufficient available memory`                                                                                        | The computer has less free memory than the sandbox needs. Close programs on the device, or request less memory |
+| `the device already runs two macOS guests`                                                                                          | Wait, or delete a macOS sandbox                                                                                |
+| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | Only one macOS sandbox from the same original can run at a time. Wait, or delete the other one                 |
+| `the device has not reported its capabilities`                                                                                      | The agent has only just connected. Try again in a minute                                                       |
+| `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | Wait until the current sandboxes end and the [update](/guide/ownsand/manage-devices#updates) is installed      |
 
 The error `device not found` means that `--device` names a device that does not exist in this organization.
 
@@ -96,6 +98,7 @@ Common causes:
 
 - **The disk is too small.** The log contains `the Linux base image needs at least` or `the snapshot disk needs at least`, and the size. Request a larger disk. For a macOS or Windows sandbox, compare the disk size with the size of the image.
 - **The guest does not answer.** The sandbox stays in the creating state for a while, then fails. In your own Linux image, check that `/sbin/init` is the guest helper, that the helper is a static executable for the device's architecture, and that the image has no partition table.
+- **The jail cannot be set up.** On Linux, the state directory is on a file system mounted with `noexec` or `nodev`, or Firecracker is not a static executable. See [Firecracker jail](/guide/ownsand/linux-devices#jail).
 - **The network cannot start.** On Linux, an interface on the device uses an address in `172.30.0.0/16`, or `nft` reported an error. Test with `--network none`.
 - **The device has no free disk space**, or a limit changed at the same time.
 - **The download of an exported snapshot failed.** Check that the device can reach `*.r2.cloudflarestorage.com`.

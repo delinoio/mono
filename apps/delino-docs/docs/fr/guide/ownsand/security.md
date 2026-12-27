@@ -8,10 +8,11 @@ Cette page explique comment OwnSand isole les bacs à sable, où il stocke les d
 - Les commandes ont tous les droits dans le bac à sable, mais aucun sur l’appareil.
 - Un bac à sable ne peut accéder ni à l’appareil, ni aux autres bacs à sable, ni à vos réseaux privés. Consultez la page [Réseau](/fr/guide/ownsand/networking#blocked).
 - Un bac à sable ne reçoit aucun identifiant de l’appareil ou d’OwnSand.
+- Sous Linux, le processus Firecracker de chaque bac à sable s’exécute sous un utilisateur distinct sans droits root, dans une [jail](/fr/guide/ownsand/linux-devices#jail). Cela nécessite la version 0.4.0 de l’agent ou une version ultérieure. Les versions antérieures exécutent Firecracker en tant que root.
 
 Les limites suivantes s’appliquent :
 
-- L’agent s’exécute avec les droits d’administrateur, car il démarre des machines virtuelles et définit des règles réseau. Sous Linux, les processus Firecracker s’exécutent également en tant que root dans cette version. Si vous exécutez du code non fiable, utilisez des appareils qui ne servent à rien d’autre et ne contiennent aucune donnée importante.
+- L’agent s’exécute avec les droits d’administrateur, car il démarre des machines virtuelles et définit des règles réseau. Si vous exécutez du code non fiable, utilisez des appareils qui ne servent à rien d’autre et ne contiennent aucune donnée importante.
 - Un bac à sable disposant d’un accès réseau sortant peut envoyer toutes les données qu’il contient sur Internet. Ne lui fournissez que les données dont il a besoin ou utilisez le mode réseau `none`.
 - Chaque membre et chaque clé API permettent d’exécuter des commandes dans tous les bacs à sable de l’organisation. Utilisez des organisations distinctes pour les équipes qui ne doivent pas avoir accès au travail des autres.
 

@@ -7,7 +7,7 @@ En esta guía, añadirá un dispositivo Linux, creará un sandbox en él y ejecu
 Necesita:
 
 - Un equipo Linux con un procesador `amd64` o `arm64`, `systemd`, acceso de administrador (root) y virtualización por hardware. Una máquina virtual en la nube solo funciona si admite la virtualización anidada.
-- Git, Docker y Go 1.26 o posterior para compilar la imagen base. Puede compilar la imagen en otro equipo y copiarla.
+- Git, Docker y Go 1.26 o posterior para compilar la imagen base. Puede compilar la imagen en otro equipo y copiarla. No necesita estas herramientas si [descarga la imagen](/es/guide/ownsand/base-images#download-the-linux-image) que proporciona Delino.
 - Una cuenta de Delino. Puede crearla al iniciar sesión.
 
 Compruebe que el equipo tiene acceso a KVM:
@@ -59,6 +59,8 @@ Siga estos pasos en el equipo Linux.
 
 ## 4. Compilar la imagen base {#build-the-base-image}
 
+Delino también proporciona una imagen de Linux firmada con Debian, `apt-get`, Git y `curl`. Para usarla, omita este paso. En el paso 5, ejecute `sudo ownsand-agent image install` en lugar de los dos comandos que crean el directorio de imágenes y copian los archivos.
+
 El proceso de compilación descarga y compila un kernel de Linux, por lo que puede tardar bastante en un equipo con pocos recursos.
 
 ```sh
@@ -97,7 +99,7 @@ Esta imagen pequeña incluye un intérprete de comandos y los comandos básicos 
    sudo ownsand-agent status
    ```
 
-   El estado de la conexión es `connected`, el campo `base images` muestra `BASE_IMAGE_LINUX` y el resultado de cada comprobación es `passed`. Si falla alguna comprobación, consulte [Solución de problemas](/es/guide/ownsand/troubleshooting#device-checks).
+   El estado de la conexión es `connected`, el campo `base images` muestra `linux` y el resultado de cada comprobación es `passed`. Si falla alguna comprobación, consulte [Solución de problemas](/es/guide/ownsand/troubleshooting#device-checks).
 
 ## 6. Establecer los límites del dispositivo {#set-the-limits}
 

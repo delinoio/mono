@@ -60,9 +60,9 @@ Ohne `--device` berücksichtigt OwnSand jedes Gerät, das:
 - online ist und den Filtern entspricht,
 - das Betriebssystem der Sandbox ausführen kann und über die Quelle verfügt,
 - ausgehenden Netzwerkzugriff unterstützt, falls die Sandbox ihn benötigt,
-- innerhalb seiner Limits genügend vCPUs, Arbeitsspeicher und Festplattenspeicher frei hat und auf dessen Festplatte genügend Platz ist.
+- innerhalb seiner Limits genügend vCPUs, Arbeitsspeicher und Festplattenspeicher frei hat und auf dessen Computer genügend Festplattenplatz und Arbeitsspeicher verfügbar sind.
 
-Von diesen Geräten wählt OwnSand dasjenige aus, dessen Limits am wenigsten ausgeschöpft sind. Mit `--device` prüft OwnSand dieselben Regeln nur für dieses Gerät.
+Von diesen Geräten wählt OwnSand das am wenigsten ausgelastete aus. Für jedes Gerät nimmt es den höchsten dieser Werte: den genutzten Anteil jedes Limits sowie die CPU- und Arbeitsspeicherauslastung des Computers. Es wählt das Gerät, bei dem dieser Wert am niedrigsten ist. Bei einem Snapshot mit Speicherzustand hat das Gerät Vorrang, das den Arbeitsspeicher wiederherstellen kann. Mit `--device` prüft OwnSand dieselben Regeln nur für dieses Gerät.
 
 Wenn derzeit kein Gerät passt, später aber eines passen könnte, lautet der Fehlercode `unavailable`. Wenn nie ein Gerät passen kann, lautet der Code `failed_precondition`. Die Meldung nennt den Grund, und unter [Fehlerbehebung](/de/guide/ownsand/troubleshooting#placement-errors) finden Sie alle Gründe. OwnSand stellt Anfragen nicht in eine Warteschlange. Versuchen Sie es daher später erneut.
 

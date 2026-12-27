@@ -39,8 +39,9 @@
 | ---------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `kvm-access`                 | Linux    | `/dev/kvm` が存在しないか、アクセスできません。ファームウェアで仮想化を有効にするか、クラウドの場合はネストされた仮想化を有効にしてください。KVM カーネルモジュールが読み込まれていることを確認してください |
 | `firecracker-binary`         | Linux    | `/usr/local/bin` など、サービスの `PATH` に含まれるディレクトリに Firecracker `v1.17.0` をインストールしてください                                                                                          |
+| `firecracker-jail`           | Linux    | エージェントが Firecracker を隔離できません。[付属のサービス定義](/ja/guide/ownsand/linux-devices#service)のように、すべてのケーパビリティを持つ root としてサービスを実行してください                      |
 | `outbound-network`           | Linux    | 詳細に記載されているプログラム（`ip` または `nft`）をインストールし、root としてサービスを実行してください。ネットワークモードが `none` のサンドボックスは引き続き動作します                                |
-| `linux-base-image`           | すべて   | `vmlinux` と `rootfs.ext4` を[イメージディレクトリ](/ja/guide/ownsand/base-images#linux-image)にコピーしてください                                                                                          |
+| `linux-base-image`           | すべて   | `ownsand-agent image install` を実行するか、自分で用意した `vmlinux` と `rootfs.ext4` を[イメージディレクトリ](/ja/guide/ownsand/base-images#linux-image)にコピーしてください                               |
 | `virtualization-framework`   | macOS    | Mac が仮想マシンを起動できません。Mac 自体が仮想マシンである場合などに発生します                                                                                                                            |
 | `virtualization-entitlement` | macOS    | エージェントの署名がないか、変更されています。リリースに含まれる元のファイルを再インストールしてください                                                                                                    |
 | `macos-base-image`           | macOS    | macOS サンドボックスにのみ必要です。[イメージをビルド](/ja/guide/ownsand/macos-devices#macos-base-image)してください                                                                                        |
@@ -72,15 +73,16 @@
 
 次の理由にはコード `unavailable` が付いています。しばらくしてから再試行してください。
 
-| 理由                                                                                                                                | 対処方法                                                                                                                                     |
-| ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `the device is offline`                                                                                                             | [デバイスがオフライン](#offline)を参照してください                                                                                           |
-| `running sandboxes hold the vCPU capacity`、およびメモリとディスクに関する同様のメッセージ                                          | しばらく待つか、サンドボックスを削除してください。一時停止中のサンドボックスもリソースを消費します                                           |
-| `the device does not have enough free disk space`                                                                                   | スナップショットを削除するか、デバイスのディスクに空き容量を確保してください                                                                 |
-| `the device already runs two macOS guests`                                                                                          | しばらく待つか、macOS サンドボックスを削除してください                                                                                       |
-| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 同じ元の環境から作成された macOS サンドボックスは、一度に 1 つしか実行できません。しばらく待つか、もう一方のサンドボックスを削除してください |
-| `the device has not reported its capabilities`                                                                                      | エージェントが接続したばかりです。1 分後に再試行してください                                                                                 |
-| `the device is draining for an agent update`、`the device is installing an agent update`、`the device runs a revoked agent version` | 現在のサンドボックスが終了し、[更新](/ja/guide/ownsand/manage-devices#updates)がインストールされるまで待ってください                         |
+| 理由                                                                                                                                | 対処方法                                                                                                                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the device is offline`                                                                                                             | [デバイスがオフライン](#offline)を参照してください                                                                                                 |
+| `running sandboxes hold the vCPU capacity`、およびメモリとディスクに関する同様のメッセージ                                          | しばらく待つか、サンドボックスを削除してください。一時停止中のサンドボックスもリソースを消費します                                                 |
+| `the device does not have enough free disk space`                                                                                   | スナップショットを削除するか、デバイスのディスクに空き容量を確保してください                                                                       |
+| `the host has insufficient available memory`                                                                                        | コンピューターの空きメモリが、サンドボックスに必要な量より少なくなっています。デバイス上のプログラムを終了するか、要求するメモリを減らしてください |
+| `the device already runs two macOS guests`                                                                                          | しばらく待つか、macOS サンドボックスを削除してください                                                                                             |
+| `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 同じ元の環境から作成された macOS サンドボックスは、一度に 1 つしか実行できません。しばらく待つか、もう一方のサンドボックスを削除してください       |
+| `the device has not reported its capabilities`                                                                                      | エージェントが接続したばかりです。1 分後に再試行してください                                                                                       |
+| `the device is draining for an agent update`、`the device is installing an agent update`、`the device runs a revoked agent version` | 現在のサンドボックスが終了し、[更新](/ja/guide/ownsand/manage-devices#updates)がインストールされるまで待ってください                               |
 
 エラー `device not found` は、`--device` で指定したデバイスがこの組織に存在しないことを意味します。
 
@@ -96,6 +98,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 - **ディスクが小さすぎる。** ログに `the Linux base image needs at least` または `the snapshot disk needs at least` と、必要なサイズが記録されます。ディスクサイズを大きくしてください。macOS または Windows サンドボックスの場合は、ディスクサイズとイメージサイズを比較してください。
 - **ゲストが応答しない。** サンドボックスがしばらく作成中のままになり、その後失敗します。独自の Linux イメージを使用している場合は、`/sbin/init` がゲストヘルパーであること、ヘルパーがデバイスのアーキテクチャに対応した静的リンクの実行ファイルであること、イメージにパーティションテーブルがないことを確認してください。
+- **jail を構成できない。** Linux で、状態ディレクトリが `noexec` または `nodev` でマウントされたファイルシステムにあるか、Firecracker が静的実行ファイルではありません。[Firecracker の jail](/ja/guide/ownsand/linux-devices#jail) を参照してください。
 - **ネットワークを起動できない。** Linux では、デバイスのインターフェースが `172.30.0.0/16` の範囲内のアドレスを使用しているか、`nft` がエラーを報告しています。`--network none` でテストしてください。
 - **デバイスのディスクに空き容量がない**か、同じタイミングで上限が変更されました。
 - **エクスポートされたスナップショットのダウンロードに失敗した。** デバイスから `*.r2.cloudflarestorage.com` に接続できることを確認してください。

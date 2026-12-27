@@ -8,10 +8,11 @@ Esta página explica como o OwnSand isola os sandboxes, onde armazena os dados e
 - Os comandos têm todos os privilégios no sandbox, mas nenhum no dispositivo.
 - Um sandbox não consegue acessar o dispositivo, outros sandboxes nem suas redes privadas. Consulte [Rede](/pt-BR/guide/ownsand/networking#blocked).
 - Um sandbox não recebe nenhuma credencial do dispositivo nem do OwnSand.
+- No Linux, o processo do Firecracker de cada sandbox é executado como um usuário separado, sem privilégios de root, em uma [jail](/pt-BR/guide/ownsand/linux-devices#jail). Isso requer a versão 0.4.0 do agente ou posterior. As versões anteriores executam o Firecracker como root.
 
 Aplicam-se as seguintes limitações:
 
-- O agente é executado com privilégios de administrador porque inicia máquinas virtuais e define regras de rede. No Linux, os processos do Firecracker também são executados como root nesta versão. Se você executar código não confiável, use dispositivos que não façam mais nada e não contenham dados importantes.
+- O agente é executado com privilégios de administrador porque inicia máquinas virtuais e define regras de rede. Se você executar código não confiável, use dispositivos que não façam mais nada e não contenham dados importantes.
 - Um sandbox com acesso de saída pode enviar à internet todos os dados que contém. Forneça a ele apenas os dados necessários ou use o modo de rede `none`.
 - Cada membro e cada chave de API podem executar comandos em todos os sandboxes da organização. Use organizações separadas para equipes que não devem ver o trabalho umas das outras.
 
