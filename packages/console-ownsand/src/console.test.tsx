@@ -831,6 +831,55 @@ describe("API keys", () => {
     expect(screen.queryByRole("button", { name: /Revoke API key/ })).toBeNull();
   });
 
+  test("a dismissed personal key creation refreshes the list after leaving and returning", async () => {
+    const mock = createMockTransport();
+    const staleReads: Array<() => void> = [];
+    const { transport, calls, seen } = holdMockTransport(
+      ["CreateApiKey"],
+      undefined,
+      {
+        ...mock,
+        async unary(method, ...args) {
+          const response = await mock.unary(method, ...args);
+          // Both visits start without cached data. Hold the empty responses
+          // even after cancellation so they arrive after the fresh list.
+          if (method.name === "ListApiKeys" && staleReads.length < 2) {
+            await new Promise<void>((resolve) => staleReads.push(resolve));
+          }
+          return response;
+        },
+      },
+    );
+    renderConsole("/studio/ownsand/api-keys", {
+      mount: { slug: "studio", organizationId: MOCK_IDS.northwind },
+      transport,
+    });
+    await waitFor(() => expect(staleReads).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Create API key" }));
+    fireEvent.input(await screen.findByRole("textbox", { name: "Name" }), {
+      target: { value: "my-runner" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+    await waitFor(() => expect(calls.CreateApiKey).toHaveLength(1));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("link", { name: "Sandboxes" }));
+    await screen.findByRole("heading", { name: "Sandboxes" });
+    fireEvent.click(screen.getByRole("link", { name: "API keys" }));
+    await waitFor(() => expect(staleReads).toHaveLength(2));
+
+    await act(async () => calls.CreateApiKey![0]!.settle());
+    const revoke = { name: /Revoke API key my-runner/ };
+    expect(await screen.findByRole("button", revoke)).toBeTruthy();
+    expect(seen.ListApiKeys).toBe(3);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => staleReads.forEach((release) => release()));
+    expect(screen.getByText("my-runner")).toBeTruthy();
+    expect(screen.getByRole("button", revoke)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/osk_[0-9a-f]{32}/);
+  });
+
   test("an owner switches scopes without reusing the other key list", async () => {
     const transport = createMockTransport();
     const organizationId = MOCK_IDS.acme;

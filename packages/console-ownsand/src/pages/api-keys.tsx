@@ -65,10 +65,15 @@ enum KeyScope {
   Organization = "organization",
 }
 
-// Connect Query includes the transport in the cache key. Keep the header
-// and the cache separate from organization keys, including during paging.
+// Connect Query keys lists by transport. Reuse the personal wrapper across
+// visits so a pending creation can cancel a later visit's uncached read.
+const personalKeyTransports = new WeakMap<Transport, Transport>();
+
 function personalKeyTransport(base: Transport): Transport {
-  return {
+  const cached = personalKeyTransports.get(base);
+  if (cached) return cached;
+
+  const personal: Transport = {
     unary(method, signal, timeout, headers, input, context) {
       const requestHeaders = new Headers(headers);
       if (method.parent === ApiKeyService) {
@@ -85,6 +90,8 @@ function personalKeyTransport(base: Transport): Transport {
     },
     stream: (method, ...args) => base.stream(method, ...args),
   };
+  personalKeyTransports.set(base, personal);
+  return personal;
 }
 
 export function ApiKeysPage() {
@@ -92,7 +99,6 @@ export function ApiKeysPage() {
   const { role } = useOrg();
   const { t } = useI18n();
   const base = useTransport();
-  const personal = useMemo(() => personalKeyTransport(base), [base]);
   const [selection, setSelection] = useState(KeyScope.Organization);
   const admin = can(role, Permission.ManageApiKeys);
   const scope = admin ? selection : KeyScope.Personal;
@@ -123,7 +129,9 @@ export function ApiKeysPage() {
         </div>
       )}
       <TransportProvider
-        transport={scope === KeyScope.Personal ? personal : base}
+        transport={
+          scope === KeyScope.Personal ? personalKeyTransport(base) : base
+        }
       >
         <KeyList key={scope} scope={scope} />
       </TransportProvider>
