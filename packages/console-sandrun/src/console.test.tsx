@@ -3845,6 +3845,118 @@ describe("integrations", () => {
     },
   );
 
+  describe("Connect GitHub when the Integrations tab changes before the response", () => {
+    const integrationsPath = `/orgs/${MOCK_IDS.acme}/integrations`;
+    const selectTab = (name: string) =>
+      click(
+        within(
+          screen.getByRole("radiogroup", { name: "Integration category" }),
+        ).getByRole("radio", { name }),
+      );
+
+    async function startConnect() {
+      const assigned: string[] = [];
+      const original = externalNavigation.assign;
+      externalNavigation.assign = (url) => assigned.push(url);
+      const { transport, calls } = gatedTransport("CreateGitHubInstallUrl");
+      renderConsole(integrationsPath, { transport });
+      await click(
+        await screen.findByRole("button", { name: "Connect GitHub" }),
+      );
+      expect(calls).toHaveLength(1);
+      return {
+        assigned,
+        calls,
+        restore: () => {
+          externalNavigation.assign = original;
+        },
+      };
+    }
+
+    test.each(["OwnSand"])(
+      "opens the installation URL once after the tab changes to %s",
+      async (tab) => {
+        const { assigned, calls, restore } = await startConnect();
+        try {
+          await selectTab(tab);
+          expect(screen.queryByRole("button", { name: "Connect GitHub" })).toBe(
+            null,
+          );
+          expect(window.location.pathname).toBe(integrationsPath);
+          await act(async () => calls[0].settle());
+
+          expect(assigned).toHaveLength(1);
+          expect(assigned[0]).toMatch(
+            /^https:\/\/github\.com\/apps\/sandrun\/installations\/new\?state=/,
+          );
+          expect(calls).toHaveLength(1);
+          expect(window.location.pathname).toBe(integrationsPath);
+        } finally {
+          restore();
+        }
+      },
+    );
+
+    test("opens the installation URL once after the tab changes and returns", async () => {
+      const { assigned, calls, restore } = await startConnect();
+      try {
+        await selectTab("OwnSand");
+        await selectTab("GitHub");
+        await act(async () => calls[0].settle());
+
+        expect(assigned).toHaveLength(1);
+        expect(calls).toHaveLength(1);
+      } finally {
+        restore();
+      }
+    });
+
+    test("shows the action toast for a failure after the tab changes", async () => {
+      const notify = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");
+      const { assigned, calls, restore } = await startConnect();
+      try {
+        await selectTab("OwnSand");
+        await act(async () =>
+          calls[0].settle(new ConnectError("Denied", Code.PermissionDenied)),
+        );
+
+        expect(notify).toHaveBeenCalledTimes(1);
+        expect(assigned).toHaveLength(0);
+        await selectTab("GitHub");
+        expect(
+          screen
+            .getByRole("button", { name: "Connect GitHub" })
+            .hasAttribute("disabled"),
+        ).toBe(false);
+      } finally {
+        restore();
+        notify.mockRestore();
+      }
+    });
+
+    test("keeps the session-ended notice for a failure after the tab changes", async () => {
+      const { assigned, calls, restore } = await startConnect();
+      try {
+        await selectTab("OwnSand");
+        await act(async () =>
+          calls[0].settle(
+            new ConnectError("Request failed", Code.Unauthenticated),
+          ),
+        );
+        await selectTab("GitHub");
+
+        expect(
+          await screen.findByText("Your session ended. Sign in again.", {
+            selector: '[role="alert"]',
+          }),
+        ).toBeTruthy();
+        expect(assigned).toHaveLength(0);
+      } finally {
+        restore();
+      }
+    });
+  });
+
   for (const empty of [false, true]) {
     test(`retries a failed GitHub continuation with ${empty ? "an empty" : "an overlapping"} final page`, async () => {
       const mock = createMockTransport();
