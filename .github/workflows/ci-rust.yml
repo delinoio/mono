@@ -132,7 +132,35 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          # The go-test job owns the Go cache under the `go.sum` key. setup-go
+          # cannot restore without saving, so its cache would save an entry
+          # from every pull request under a key of its own.
           cache: false
+      - name: Resolve Go cache paths and key
+        id: go-cache-key
+        shell: bash
+        env:
+          CACHE_INPUTS_HASH: ${{ hashFiles('go.sum') }}
+        run: |
+          set -euo pipefail
+          # The go-test job's key: this job only restores that cache.
+          prefix="go-test-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$(go env GOVERSION)-"
+          {
+            echo "prefix=$prefix"
+            echo "key=$prefix$CACHE_INPUTS_HASH"
+            echo 'paths<<EOF'
+            go env GOCACHE GOMODCACHE
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore the go-test module and build caches
+        # Restore only: the go-test job saves this cache on main. Without it
+        # the SandFlow Go tests download every module and compile every
+        # dependency from scratch.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache-key.outputs.paths }}
+          key: ${{ steps.go-cache-key.outputs.key }}
+          restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
       - name: Test SandFlow worker recovery with the Go API
         env:
           SANDFLOW_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
