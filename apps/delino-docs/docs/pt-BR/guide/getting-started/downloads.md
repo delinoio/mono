@@ -114,7 +114,7 @@ O comando `delino help` exibe a lista de comandos e serviços.
 
 ### macOS e Gatekeeper {#gatekeeper}
 
-Os arquivos para macOS são assinados com um Apple Developer ID e autenticados pela Apple. Quando um navegador baixa um arquivo, o macOS o marca como proveniente de um download, e o Gatekeeper o verifica na primeira vez que você o executa. Os arquivos passam nessa verificação, portanto, você não precisa remover a marca nem alterar nenhuma configuração de segurança. A primeira execução pode exigir uma conexão com a internet, pois o macOS solicita à Apple o registro de autenticação.
+Os arquivos para macOS são assinados com um Apple Developer ID e notarizados pela Apple. Quando um navegador baixa um arquivo, o macOS o marca como proveniente de um download, e o Gatekeeper o verifica na primeira vez que você o executa. Os arquivos passam nessa verificação, portanto, você não precisa remover a marca nem alterar nenhuma configuração de segurança. A primeira execução pode exigir uma conexão com a internet, pois o macOS solicita à Apple o registro de notarização.
 
 Se o macOS informar que não consegue verificar o arquivo, não selecione **Abrir Mesmo Assim**. Compare a soma de verificação novamente e confirme que o arquivo veio da página do lançamento.
 
