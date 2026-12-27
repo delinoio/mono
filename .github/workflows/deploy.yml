@@ -17,8 +17,6 @@ on:
         default: false
 permissions:
   contents: read
-  # The stale-plan check lists the runs of this workflow.
-  actions: read
 concurrency:
   # One production deployment at a time. A dispatch from another ref fails
   # in `plan`; give it its own group so that it cannot replace a pending
@@ -329,7 +327,8 @@ jobs:
     timeout-minutes: 60
     environment: servers
     # Job permissions replace the workflow permissions, so repeat
-    # `actions: read` for the stale-plan check. `packages: write` lets
+    # `contents: read`. The stale-plan check lists the runs of this workflow,
+    # which needs `actions: read`. `packages: write` lets
     # `GITHUB_TOKEN` push the server images to GitHub Container Registry.
     # `id-token: write` lets the job request the GitHub OIDC token that signs
     # it in to Infisical for the server configuration.
@@ -537,6 +536,12 @@ jobs:
     # scripts/ci/deploy-pages-budget.test.mjs checks the minimum.
     timeout-minutes: 105
     environment: static-sites
+    # The stale-plan check lists the runs of this workflow, and the artifact
+    # steps read the artifacts of this run with `GITHUB_TOKEN`; both need
+    # `actions: read`.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -645,7 +650,8 @@ jobs:
     # Only the release bot credentials of this environment reach this job.
     environment: releases
     # Job permissions replace the workflow permissions, so repeat
-    # `actions: read` for the stale-plan check. `GITHUB_TOKEN` pushes
+    # `contents: read`. The stale-plan check lists the runs of this workflow,
+    # which needs `actions: read`. `GITHUB_TOKEN` pushes
     # nothing: the `main` rulesets let only the release bot push without a
     # pull request.
     permissions:
