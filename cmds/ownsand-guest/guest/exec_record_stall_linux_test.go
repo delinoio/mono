@@ -5,6 +5,8 @@
 package guest
 
 import (
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -58,6 +60,11 @@ func (s *stalledRecordFS) waitEntered(t *testing.T, what string) {
 
 const ignoreTermScript = `trap "" TERM; exec sleep 60`
 
+// gatedExitScript ends once the file named by its first argument exists. The
+// test creates it after the record reached the disk: a command that ends
+// before the write retires the record unwritten, and no removal follows.
+const gatedExitScript = `while [ ! -e "$1" ]; do sleep 0.02; done`
+
 // A stalled record rename, unlink or write delays neither the timeout, nor its
 // escalation, nor the terminal event of the command. Once the disk answers,
 // the record is retired and no late write recreates it.
@@ -69,25 +76,31 @@ func TestExecTimeoutIsIndependentOfRecordFilesystem(t *testing.T) {
 		script   string
 		timeout  time.Duration
 		timedOut bool
-		// wantEntered is false when the operation cannot be reached before
-		// the terminal event.
-		sawBefore bool
+		// gated holds the command until the armed record exists on disk.
+		gated bool
 	}{
-		{name: "rename of the fired timeout", stall: "rename", script: ignoreTermScript, timeout: 500 * time.Millisecond, timedOut: true, sawBefore: true},
-		{name: "unlink after completion", stall: "remove", script: "exit 0", timeout: time.Minute, sawBefore: true},
-		{name: "write of the record", stall: "write", script: ignoreTermScript, timeout: 500 * time.Millisecond, timedOut: true, sawBefore: true},
+		{name: "rename of the fired timeout", stall: "rename", script: ignoreTermScript, timeout: 500 * time.Millisecond, timedOut: true},
+		{name: "unlink after completion", stall: "remove", script: gatedExitScript, timeout: time.Minute, gated: true},
+		{name: "write of the record", stall: "write", script: ignoreTermScript, timeout: 500 * time.Millisecond, timedOut: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t, func(cfg *Config) { cfg.execKillGrace = 300 * time.Millisecond })
 			stall := stallRecordFS(t, &h.srv.execs.records.fs, tc.stall)
+			gate := filepath.Join(t.TempDir(), "gate")
 			req := &ownsandv1.ExecRequest{
 				SandboxId: testSandbox, ExecId: newID(t),
-				Command: []string{"/bin/sh", "-c", tc.script},
+				Command: []string{"/bin/sh", "-c", tc.script, "sh", gate},
 				Timeout: durationpb.New(tc.timeout),
 			}
 			collect := h.startExecWithin(req)
+			if tc.gated {
+				eventually(t, "the armed record", func() bool { return hasExecRecord(t, h.srv.cfg.StateDir, execPhaseArmed) })
+				if err := os.WriteFile(gate, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.stall != "rename" {
 				stall.waitEntered(t, tc.stall)
 			}
