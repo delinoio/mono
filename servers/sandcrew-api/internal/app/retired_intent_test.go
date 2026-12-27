@@ -26,7 +26,6 @@ func TestReconcileKeepsCleanupOfAttemptedCreation(t *testing.T) {
 		t.Fatal("the create call did not leave an intent and a dev session")
 	}
 	e.stop()
-	e.settle()
 	// Only the membership check says that carol left. SandRun still serves the
 	// user, as it does after an Accounts membership change that it has not seen.
 	e.fake.Before("GetOrganization", func(_ context.Context, c sandrunfake.Call) error {
@@ -43,12 +42,18 @@ func TestReconcileKeepsCleanupOfAttemptedCreation(t *testing.T) {
 		}
 		return nil
 	})
+	// The intent is not settled yet, so the first recovery run leaves it alone
+	// and only the reconciliation retires it. A settled intent would let the
+	// recovery adopt the dev session before the reconciliation runs.
 	reconciling(e)
 	e.start()
-	e.eventually("a failed cleanup", func() bool { return len(e.fake.Calls("DeleteDevSession")) > 0 })
 	e.eventually("the retired intent", func() bool {
 		return scalar[int](e, `SELECT count(*) FROM session_creation_intents WHERE retired AND octet_length(first_input)=1`) == 1
 	})
+	e.stop()
+	e.settle()
+	e.start()
+	e.eventually("a failed cleanup", func() bool { return len(e.fake.Calls("DeleteDevSession")) > 0 })
 	if e.count("session_creation_intents") != 1 || e.fake.Guests()[0].State() == sandrunv1.RequestState_REQUEST_STATE_ENDED {
 		t.Fatal("a failed deletion dropped the cleanup record")
 	}
