@@ -60,6 +60,19 @@ func rawLookup(values map[string]string) func(string) (string, bool) {
 	}
 }
 
+func TestProductAccessClients(t *testing.T) {
+	t.Parallel()
+	for _, mapping := range []string{"=ownsand", "client=unspecified", "client=unknown", "client=sandcrew,client=sandrun"} {
+		if _, err := Load(lookupFrom(map[string]string{EnvProductAccessClients: mapping})); err == nil {
+			t.Errorf("accepted invalid mapping %q", mapping)
+		}
+	}
+	cfg, err := Load(lookupFrom(map[string]string{EnvProductAccessClients: "one=ownsand, two=gateway"}))
+	if err != nil || len(cfg.ProductAccessClients) != 2 || cfg.ProductAccessClients["one"].String() != "PRODUCT_OWNSAND" || cfg.ProductAccessClients["two"].String() != "PRODUCT_GATEWAY" {
+		t.Fatalf("unexpected mappings: %v, %v", cfg.ProductAccessClients, err)
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
 	cfg, err := Load(lookupFrom(map[string]string{EnvAddr: "  ", EnvLogLevel: ""}))
 	if err != nil {

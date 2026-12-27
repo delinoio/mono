@@ -610,8 +610,12 @@ func (h *AccountHandler) GetAccountDeletionStatus(ctx context.Context, _ *connec
 		}
 	}
 
+	teamOwner, err := ownsTeam(ctx, tx, userID)
+	if err != nil {
+		return nil, h.internal(ctx, "get_deletion_status.teams", err)
+	}
 	return connect.NewResponse(&accountsv1.GetAccountDeletionStatusResponse{
-		CanDelete:               len(blockers) == 0,
+		CanDelete:               len(blockers) == 0 && !teamOwner,
 		BlockingBillingAccounts: blockers,
 		LatestExport:            latest,
 	}), nil
@@ -961,6 +965,10 @@ func (h *AccountHandler) DeleteAccount(ctx context.Context, _ *connect.Request[a
 			return nil, h.internal(ctx, "delete_account.commit_completed", err)
 		}
 		return connect.NewResponse(&accountsv1.DeleteAccountResponse{}), nil
+	}
+
+	if err := removeAccountOrganizations(ctx, tx, userID, h.timestamp()); err != nil {
+		return nil, h.internal(ctx, "delete_account.organizations", err)
 	}
 
 	// Lock all live billing accounts the caller belongs to in deterministic ID

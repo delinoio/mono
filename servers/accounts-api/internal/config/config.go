@@ -46,6 +46,7 @@ const (
 	EnvPolarSubscriptionProductID = "POLAR_SUBSCRIPTION_PRODUCT_ID"
 	EnvPolarTopUpProductID        = "POLAR_TOP_UP_PRODUCT_ID"
 	EnvUsageServiceClients        = "USAGE_SERVICE_CLIENTS"
+	EnvProductAccessClients       = "PRODUCT_ACCESS_CLIENTS"
 )
 
 // DefaultAudience is the Logto API resource indicator of accounts-api.
@@ -179,7 +180,8 @@ type Config struct {
 	// UsageServiceClients maps the Logto application ID of each
 	// machine-to-machine client of UsageService to the services that it may
 	// use. A client without an entry may call no UsageService RPC.
-	UsageServiceClients map[string][]accountsv1.ServiceId
+	UsageServiceClients  map[string][]accountsv1.ServiceId
+	ProductAccessClients map[string]accountsv1.Product
 }
 
 // polarID is the format of a Polar ID: a lowercase UUID.
@@ -375,6 +377,17 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 
+	if value := lookupNonEmpty(lookup, EnvProductAccessClients); value != "" {
+		cfg.ProductAccessClients = make(map[string]accountsv1.Product)
+		for entry := range strings.SplitSeq(value, ",") {
+			client, product, ok := strings.Cut(strings.TrimSpace(entry), "=")
+			id := accountsv1.Product(accountsv1.Product_value["PRODUCT_"+strings.ToUpper(product)])
+			if !ok || !clientID(client) || id == 0 || cfg.ProductAccessClients[client] != 0 {
+				return Config{}, fmt.Errorf("invalid or duplicate mapping in %s", EnvProductAccessClients)
+			}
+			cfg.ProductAccessClients[client] = id
+		}
+	}
 	return cfg, nil
 }
 

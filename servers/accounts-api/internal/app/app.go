@@ -39,7 +39,8 @@ type Options struct {
 	WebOrigin   string
 	// UsageClients maps machine-to-machine client IDs to the services that
 	// they may use on UsageService.
-	UsageClients map[string][]accountsv1.ServiceId
+	UsageClients   map[string][]accountsv1.ServiceId
+	ProductClients map[string]accountsv1.Product
 }
 
 // Handler returns the root HTTP handler. Interceptor order: the RPC log
@@ -56,7 +57,8 @@ func Handler(opts Options) http.Handler {
 		Now:       opts.Now,
 		WebOrigin: opts.WebOrigin,
 
-		UsageClients: opts.UsageClients,
+		UsageClients:   opts.UsageClients,
+		ProductClients: opts.ProductClients,
 	})
 	mounts := svc.Mounts(
 		api.NewLogInterceptor(opts.Logger),
