@@ -38,6 +38,7 @@ export default defineConfig(({ command }) => {
     html: {
       template: "./index.html",
       title: "Delino Console",
+      favicon: "./public/icon.svg",
     },
     server: {
       host: "127.0.0.1",

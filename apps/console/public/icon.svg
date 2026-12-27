@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="cn-cool" x1="88" y1="360" x2="360" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E28E0"/>
+      <stop offset="44%" stop-color="#1462F2"/>
+      <stop offset="76%" stop-color="#06B8E8"/>
+      <stop offset="100%" stop-color="#00EEB6"/>
+    </linearGradient>
+    <linearGradient id="cn-warm" x1="360" y1="88" x2="88" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F1387B"/>
+      <stop offset="48%" stop-color="#FA8266"/>
+      <stop offset="100%" stop-color="#F9C862"/>
+    </linearGradient>
+    <linearGradient id="cn-core" x1="202" y1="310" x2="310" y2="202" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1456F0"/>
+      <stop offset="52%" stop-color="#08B4EC"/>
+      <stop offset="100%" stop-color="#00EEB6"/>
+    </linearGradient>
+    <clipPath id="cn-arm-clip">
+      <path d="M164 84H344C362.8 84 378 99.2 378 118C378 136.8 362.8 152 344 152H184C166.3 152 152 166.3 152 184V344C152 362.8 136.8 378 118 378C99.2 378 84 362.8 84 344V164C84 119.8 119.8 84 164 84Z"/>
+    </clipPath>
+    <clipPath id="cn-core-clip">
+      <rect x="200" y="200" width="112" height="112" rx="34"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#cn-arm-clip)">
+    <rect x="80" y="80" width="304" height="304" fill="url(#cn-cool)"/>
+    <path d="M84 196C84 134 128 88 192 84H244C184 98 152 142 152 196V248C120 228 96 212 84 196Z" fill="#0722A8" opacity="0.34"/>
+    <path d="M84 260C106 244 130 238 152 246V380H84V260Z" fill="#06149E" opacity="0.28"/>
+  </g>
+  <g transform="rotate(180 256 256)" clip-path="url(#cn-arm-clip)">
+    <rect x="80" y="80" width="304" height="304" fill="url(#cn-warm)"/>
+    <path d="M84 196C84 134 128 88 192 84H244C184 98 152 142 152 196V248C120 228 96 212 84 196Z" fill="#B81E54" opacity="0.34"/>
+    <path d="M84 260C106 244 130 238 152 246V380H84V260Z" fill="#A6184C" opacity="0.22"/>
+  </g>
+  <g clip-path="url(#cn-core-clip)">
+    <rect x="200" y="200" width="112" height="112" fill="url(#cn-core)"/>
+    <path d="M200 264C226 238 268 232 312 248V312H200V264Z" fill="#071CA8" opacity="0.30"/>
+  </g>
+</svg>
