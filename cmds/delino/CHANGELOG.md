@@ -1,5 +1,13 @@
 # delino-cli
 
+## 0.1.6
+
+### Patch Changes
+
+- d059129: Keep `login` polling when the TLS handshake with the Logto token endpoint times out. The poll interval doubles, as for a TCP connection timeout, instead of ending the sign-in.
+- c11e14b: Accept a transfer_status result that was ready before the caller deadline when the poll resumes after it.
+- fe331c7: Print the help of `delino ownsand sandbox exec --help <sandbox-id> <command> ...` and exit with 0 when the guest arguments after the first command word look like a flag, such as `--output yaml` or `--env`. Before, the CLI applied them to its own flags and exited with 2.
+
 ## 0.1.5
 
 ### Patch Changes

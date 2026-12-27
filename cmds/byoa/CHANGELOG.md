@@ -1,5 +1,12 @@
 # byoa
 
+## 0.2.5
+
+### Patch Changes
+
+- e621fb7: Reject an approval request of a Codex subagent whose run already ended, instead of showing it to, or auto-approving it in, an unrelated active run.
+- ec424ec: Exit with code 2 instead of 1 when `byoa run --agent`, `byoa login` or `byoa logout` names an unknown agent. The error text does not change.
+
 ## 0.2.4
 
 ### Patch Changes

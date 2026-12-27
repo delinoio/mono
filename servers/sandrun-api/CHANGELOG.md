@@ -1,5 +1,11 @@
 # @servers/sandrun-api
 
+## 0.5.5
+
+### Patch Changes
+
+- f987dc9: Keep error-level log calls from panicking when `SENTRY_DSN` is set and the first error attribute is a value whose `Error` method panics, such as a nil pointer. The error report now uses the same text as standard output.
+
 ## 0.5.4
 
 ### Patch Changes

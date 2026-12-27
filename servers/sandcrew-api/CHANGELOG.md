@@ -1,5 +1,15 @@
 # @servers/sandcrew-api
 
+## 0.1.6
+
+### Patch Changes
+
+- 68ffdca: Include the original line size in the `sandcrew-bridge` warning for an event that it drops because no string cap brings its line under the event line limit.
+- eae705c: Make `sandcrew-bridge` write `CREDENTIAL_WATCH_FAILED` when the credential check before `agent_exited` is the first failed read of a failing period.
+- 5ece5f0: Keep the cleanup of an attempted session creation after the membership of its user ends, so a dev session that a lost create reply left behind is deleted and never adopted.
+- 55fdd49: The SandCrew and SandFlow APIs now share the code of their health check and listeners. The behavior does not change.
+- f987dc9: Keep error-level log calls from panicking when `SENTRY_DSN` is set and the first error attribute is a value whose `Error` method panics, such as a nil pointer. The error report now uses the same text as standard output.
+
 ## 0.1.5
 
 ### Patch Changes

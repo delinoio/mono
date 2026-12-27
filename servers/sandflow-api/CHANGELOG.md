@@ -1,5 +1,13 @@
 # @servers/sandflow-api
 
+## 0.0.4
+
+### Patch Changes
+
+- c4b7a0a: Update the SandFlow worker to SQLx 0.9.1. This removes rsa 0.9.10 (RUSTSEC-2023-0071) from `Cargo.lock` and updates libsqlite3-sys to 0.39.0 (RUSTSEC-2026-0459).
+- 55fdd49: The SandCrew and SandFlow APIs now share the code of their health check and listeners. The behavior does not change.
+- f987dc9: Keep error-level log calls from panicking when `SENTRY_DSN` is set and the first error attribute is a value whose `Error` method panics, such as a nil pointer. The error report now uses the same text as standard output.
+
 ## 0.0.3
 
 ### Patch Changes

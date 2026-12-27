@@ -1,5 +1,21 @@
 # @apps/sandcrew
 
+## 0.1.10
+
+### Patch Changes
+
+- e512024: Improve the mobile layout and chat experience in SandCrew: isolate link styles from `.dui-button`, remove nested `100vh` shell height when embedded, wrap list rows up to 900 px, guard grid columns and settings tabs on narrow screens, collapse the mobile chat header into a single-line context bar with an actions menu, suppress mobile `autoFocus`, follow `visualViewport` height in transcripts, cap mobile code and diff block heights, and enlarge permission button touch targets.
+- 6a23d44: Add `useLatestTranslate` to `delino-i18n/react` and use it in the OwnSand, SandCrew and SandRun console modules instead of three local copies. The pages behave as before.
+- Updated dependencies [a1601d9]
+- Updated dependencies [4b0908c]
+- Updated dependencies [b5c8378]
+- Updated dependencies [605bf9a]
+- Updated dependencies [6a23d44]
+- Updated dependencies [81fd9c9]
+- Updated dependencies [6d1e2a8]
+  - delino-i18n@0.1.7
+  - delino-ui@0.0.6
+
 ## 0.1.9
 
 ### Patch Changes

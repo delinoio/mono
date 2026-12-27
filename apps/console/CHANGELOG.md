@@ -1,5 +1,41 @@
 # @apps/console
 
+## 0.1.5
+
+### Patch Changes
+
+- 77048ea: End the cached SandRun dev session when deleting a runner that the control plane returns as failed.
+- fd9af7c: Keep the console session when the browser restores the page from its history cache while tab storage is unavailable, instead of returning to the sign-in form.
+- c177188: Keep the Connect GitHub response of the SandRun Integrations page when the selected tab changes before it arrives.
+- 97d642e: Fix mobile and tablet layouts for Gateway and embedded Gateway Cloud: remove the duplicate sticky top bar when embedded in Delino Console, bridge the grouped slide-in mobile navigation drawer with the host top bar, scope `console.css` rules to Gateway shells, and adapt installation tables, secrets, and forms for narrow viewports.
+- 90ad9a6: Improve mobile and tablet responsive layout in the OwnSand console: render sandbox and device tables as stacked cards on narrow viewports, align compact breakpoints and filter grids, fix API keys heading order above the scope switcher, wrap the billing usage table in a focusable scroll region, and pad callback error notices.
+- e512024: Improve the mobile layout and chat experience in SandCrew: isolate link styles from `.dui-button`, remove nested `100vh` shell height when embedded, wrap list rows up to 900 px, guard grid columns and settings tabs on narrow screens, collapse the mobile chat header into a single-line context bar with an actions menu, suppress mobile `autoFocus`, follow `visualViewport` height in transcripts, cap mobile code and diff block heights, and enlarge permission button touch targets.
+- b9d49e9: Improve mobile layout across the SandRun console: isolate link styles from button controls, fix narrow dialog/grid/filter/topbar layouts, add pagination spacing, wrap callback errors in a padded container, and render wide tables as mobile cards at 760 px and below.
+- d92ebac: Make Delino Console mobile-first with a single-row sticky top bar, slide-in navigation drawer across Console and embedded products, compact account and language drawer, and mobile permission cards.
+- b5c8378: Replace the cramped mobile sidebar strip with a slide-in left navigation Drawer at 900px and below, add compact 2-column mobile StatGrid layout, 100dvh Dialog bounds, and touch-friendly mobile controls.
+- 7b410c9: Return to the sign-in form when any console request finds that the session ended, such as a Health sub-tab, Access or Provider presets, and not only the page loader or a dialog.
+- 6a23d44: Add `useLatestTranslate` to `delino-i18n/react` and use it in the OwnSand, SandCrew and SandRun console modules instead of three local copies. The pages behave as before.
+- Updated dependencies [a1601d9]
+- Updated dependencies [5b1ea98]
+- Updated dependencies [4b0908c]
+- Updated dependencies [97d642e]
+- Updated dependencies [90ad9a6]
+- Updated dependencies [e512024]
+- Updated dependencies [b9d49e9]
+- Updated dependencies [b5c8378]
+- Updated dependencies [59d0cd6]
+- Updated dependencies [605bf9a]
+- Updated dependencies [6a23d44]
+- Updated dependencies [81fd9c9]
+- Updated dependencies [6d1e2a8]
+  - delino-i18n@0.1.7
+  - @console/gateway-cloud@0.3.6
+  - @console/ownsand@0.3.7
+  - @console/sandcrew@0.1.10
+  - @console/sandrun@0.4.3
+  - delino-ui@0.0.6
+  - @console/sandflow@0.1.4
+
 ## 0.1.4
 
 ### Patch Changes

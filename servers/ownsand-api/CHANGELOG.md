@@ -1,5 +1,17 @@
 # @servers/ownsand-api
 
+## 0.6.6
+
+### Patch Changes
+
+- bfbe76a: Complete a relay grant replacement acknowledgement once when the admission deadline passes during the acknowledgement. Before, the second completion could panic the grant registry.
+- 3dcc57c: Bound to 10 seconds the wait of a device removal for the first configuration of the device channel. A stalled configuration no longer holds back the control events that follow while the lease is healthy: the channel closes without a clean-up command and the agent learns of the removal at its next connection.
+- f16a2f3: Count a `ReportUsage` request that `accounts-api` rejected for the balance minimum in `ownsand_billing_usage_report_failures_total` even when the update that acknowledges the rows before the rejected row fails.
+- 8b0a870: Document in `.env.example` that a blank `NONCE_KEY` or `NONCE_KEY_PREVIOUS` counts as unset, while a nonblank invalid value stops startup.
+- 2a79c73: Return the lowercase `snapshot_id` in every `SignedUrlGrant`, granted or denied, when the agent sends a valid snapshot ID with uppercase hex digits.
+- 13d114b: Delete and log the expired pending revocations when a revocation event (revoked API key, ended membership, deleted sandbox or organization) sends new revocations, instead of leaving them for the next periodic sweep or `OpenSession`.
+- f987dc9: Keep error-level log calls from panicking when `SENTRY_DSN` is set and the first error attribute is a value whose `Error` method panics, such as a nil pointer. The error report now uses the same text as standard output.
+
 ## 0.6.5
 
 ### Patch Changes

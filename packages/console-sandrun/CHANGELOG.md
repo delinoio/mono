@@ -1,5 +1,21 @@
 # @apps/sandrun
 
+## 0.4.3
+
+### Patch Changes
+
+- b9d49e9: Improve mobile layout across the SandRun console: isolate link styles from button controls, fix narrow dialog/grid/filter/topbar layouts, add pagination spacing, wrap callback errors in a padded container, and render wide tables as mobile cards at 760 px and below.
+- 6a23d44: Add `useLatestTranslate` to `delino-i18n/react` and use it in the OwnSand, SandCrew and SandRun console modules instead of three local copies. The pages behave as before.
+- Updated dependencies [a1601d9]
+- Updated dependencies [4b0908c]
+- Updated dependencies [b5c8378]
+- Updated dependencies [605bf9a]
+- Updated dependencies [6a23d44]
+- Updated dependencies [81fd9c9]
+- Updated dependencies [6d1e2a8]
+  - delino-i18n@0.1.7
+  - delino-ui@0.0.6
+
 ## 0.4.2
 
 ### Patch Changes

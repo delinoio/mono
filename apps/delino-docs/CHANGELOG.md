@@ -1,5 +1,15 @@
 # @apps/delino-docs
 
+## 0.5.8
+
+### Patch Changes
+
+- 5ce70c9: Write the home page Features heading of the Markdown and LLM outputs in the page language.
+- Updated dependencies [b5c8378]
+- Updated dependencies [81fd9c9]
+- Updated dependencies [6d1e2a8]
+  - delino-ui@0.0.6
+
 ## 0.5.7
 
 ### Patch Changes
