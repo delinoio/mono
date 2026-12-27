@@ -22,7 +22,14 @@ import {
   MenuItem,
   MenuTrigger,
 } from "delino-ui/menu";
-import { createContext, type ReactNode, useContext, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useAuth } from "../auth.tsx";
 import { suiteAppUrls } from "../config.ts";
 import { errorMessage } from "../format.ts";
@@ -600,11 +607,29 @@ function AccountsSidebar({
   };
 }) {
   const { route } = useRouter();
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
+  const homeItem = useRef<HTMLLIElement>(null);
+  // On a narrow viewport the sidebar is a horizontally scrolling strip that a
+  // page load leaves at its start, so bring the selected item into view. Only
+  // the strip moves: `scrollIntoView` could also scroll the page. The billing
+  // account items appear after the role loads, and a language switch changes
+  // the item widths.
+  useLayoutEffect(() => {
+    const strip = homeItem.current?.closest(".dui-sidebar-groups");
+    const selected = strip?.querySelector('a[aria-current="page"]');
+    if (!strip || !selected) return;
+    const visible = strip.getBoundingClientRect();
+    const item = selected.getBoundingClientRect();
+    if (item.left < visible.left) {
+      strip.scrollLeft -= visible.left - item.left;
+    } else if (item.right > visible.right) {
+      strip.scrollLeft += item.right - visible.right;
+    }
+  }, [route, billingAccount?.role, billingAccount?.section, lang]);
   return (
     <AppSidebar aria-label={t("billingAccount.sections")}>
       <AppSidebarGroup>
-        <li>
+        <li ref={homeItem}>
           <Link
             to={routePath({ id: RouteId.Home })}
             aria-current={route.id === RouteId.Home ? "page" : undefined}
