@@ -321,7 +321,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
               <span>{activity}</span>
             </div>
           )}
-          <LanguageSelect />
+          {!host?.organizationId && <LanguageSelect />}
           <button
             id="refresh"
             type="button"

@@ -4,24 +4,28 @@
   "tasks": {
     "dev": {
       "passThroughEnv": [
+        "PORTLESS",
+        "PORTLESS_*",
         "PUBLIC_API_ORIGIN",
         "PUBLIC_GATEWAY_API_ORIGIN",
+        "PUBLIC_LOGTO_APP_ID",
+        "PUBLIC_LOGTO_ENDPOINT",
+        "PUBLIC_OWNSAND_API_ORIGIN",
         "PUBLIC_SANDCREW_API_ORIGIN",
         "PUBLIC_SANDFLOW_API_ORIGIN",
-        "PUBLIC_LOGTO_ENDPOINT",
-        "PUBLIC_LOGTO_APP_ID",
-        "PORTLESS",
-        "PORTLESS_*"
+        "PUBLIC_SANDRUN_API_ORIGIN"
       ]
     },
     "build": {
       "env": [
         "PUBLIC_API_ORIGIN",
         "PUBLIC_GATEWAY_API_ORIGIN",
+        "PUBLIC_LOGTO_APP_ID",
+        "PUBLIC_LOGTO_ENDPOINT",
+        "PUBLIC_OWNSAND_API_ORIGIN",
         "PUBLIC_SANDCREW_API_ORIGIN",
         "PUBLIC_SANDFLOW_API_ORIGIN",
-        "PUBLIC_LOGTO_ENDPOINT",
-        "PUBLIC_LOGTO_APP_ID"
+        "PUBLIC_SANDRUN_API_ORIGIN"
       ],
       "inputs": ["$TURBO_DEFAULT$", ".env", ".env.*"]
     }

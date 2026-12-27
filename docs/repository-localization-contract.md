@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the languages and the language selection behavior of the web console of the self-hosted [Gateway](apps-delino-gateway-contract.md) (`apps/gateway/`) and of every app under `apps/`: `delino-site`, `delino-docs`, `accounts` (`apps/accounts/`), `console` (`apps/console/`), `ownsand-console` (`apps/ownsand/`), `sandrun-console` (`apps/sandrun/`), `sandcrew-console` (`apps/sandcrew/`), `sandflow-console` (`apps/sandflow/`) and `delidev` (`apps/delidev/`). The [Gateway Cloud console](apps-delino-gateway-cloud-foundation.md) uses the registry and the catalogs of the self-hosted Gateway console together with its own catalogs. The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format, the translation tool, the ChatGPT integration and the browser runtime.
+This contract owns the languages and the language selection behavior of the web console of the self-hosted [Gateway](apps-delino-gateway-contract.md) (`apps/gateway/`) and of all web apps and their product modules: `delino-site`, `delino-docs`, `accounts` (`apps/accounts/`), `console` (`apps/console/`), `ownsand-console` (`packages/console-ownsand/`), `sandrun-console` (`packages/console-sandrun/`), `sandcrew-console` (`packages/console-sandcrew/`), `sandflow-console` (`packages/console-sandflow/`) and `delidev` (`apps/delidev/`). The [Gateway Cloud console](apps-delino-gateway-cloud-foundation.md) uses the registry and the catalogs of the self-hosted Gateway console together with its own catalogs. The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format, the translation tool, the ChatGPT integration and the browser runtime.
 
 ## Languages
 

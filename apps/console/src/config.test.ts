@@ -9,6 +9,12 @@ test("requests a separate SandFlow audience even with a local Accounts API", () 
     PUBLIC_LOGTO_APP_ID: "console",
   });
   expect(config.logto?.resources).toContain(resource);
+  for (const product of ["ownsand", "sandrun"]) {
+    expect(config.logto?.resources).toContain(
+      "https://" + product + ".api.delino.io",
+    );
+    expect(config.logto?.scopes).toContain(product + ":use");
+  }
   expect(config.logto?.resources).toContain(sandflowResource);
   expect(config.logto?.scopes).toContain("sandflow:use");
   expect(config.logto?.resources).not.toContain(config.apiOrigin);

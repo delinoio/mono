@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { requiredEnv } from "./session.ts";
 
-export function consoleApp(configUrl: string) {
+export function consoleApp(configUrl: string, config?: string) {
   const manifestPath = createRequire(configUrl).resolve(
     "@rsbuild/core/package.json",
   );
@@ -17,6 +17,7 @@ export function consoleApp(configUrl: string) {
       args: [
         rsbuildBin,
         "dev",
+        ...(config ? ["--config", config] : []),
         "--env-dir",
         "e2e-api",
         "--host",

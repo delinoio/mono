@@ -36,5 +36,8 @@
   "products": "製品",
   "missing": "このページへのアクセス権がありません。",
   "slug": "組織の URL",
-  "confirm": "確認"
+  "confirm": "確認",
+  "browser.open": "ブラウザで開く",
+  "browser.continue": "ここで続ける",
+  "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。"
 }

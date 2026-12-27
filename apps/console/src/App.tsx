@@ -12,6 +12,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   canReadLogtoSession,
   isTransientTokenError,
+  TokenRefreshError,
   signOutToOrigin,
   useSignInOnEntry,
   logtoSignInSessionState,
@@ -32,17 +33,25 @@ import {
   type Config,
   resource,
   sandcrewResource,
+  sandrunResource,
+  ownsandResource,
   sandflowResource,
   gatewayResource,
   origin as apiOrigin,
 } from "./config.ts";
 import { useI18n } from "./i18n.ts";
+import { blocksProduct } from "./access.ts";
 import { Directory } from "./Directory.tsx";
 import { callbackTarget } from "./catalog.ts";
 
-const SandFlow = lazy(() => import("@apps/sandflow/embed"));
-const SandCrew = lazy(() => import("@apps/sandcrew/embed"));
-const Gateway = lazy(() => import("@apps/gateway-cloud/embed"));
+import type { Organization } from "@delino/accounts-protos/v1/organization_pb";
+import type { Installation } from "./installation.ts";
+
+const OwnSand = lazy(() => import("@console/ownsand/embed"));
+const SandRun = lazy(() => import("@console/sandrun/embed"));
+const SandFlow = lazy(() => import("@console/sandflow/embed"));
+const SandCrew = lazy(() => import("@console/sandcrew/embed"));
+const Gateway = lazy(() => import("@console/gateway-cloud/embed"));
 
 function Header({ children }: { children?: ReactNode }) {
   const { t, lang, locales, switching, setLanguage } = useI18n();
@@ -81,7 +90,13 @@ function Notice({ children }: { children: ReactNode }) {
 
 type Settings = NonNullable<Config["logto"]>;
 
-export function App({ config }: { config: Config }) {
+export function App({
+  config,
+  installation,
+}: {
+  config: Config;
+  installation?: Installation;
+}) {
   const { t } = useI18n();
   if (!config.logto)
     return (
@@ -103,7 +118,11 @@ export function App({ config }: { config: Config }) {
     );
   return (
     <LogtoProvider config={config.logto}>
-      <Session settings={config.logto} apiOrigin={config.apiOrigin} />
+      <Session
+        installation={installation}
+        settings={config.logto}
+        apiOrigin={config.apiOrigin}
+      />
     </LogtoProvider>
   );
 }
@@ -117,9 +136,11 @@ function Callback({ retry }: { retry: ReactNode }) {
 }
 
 function Session({
+  installation,
   settings,
   apiOrigin,
 }: {
+  installation?: Installation;
   settings: Settings;
   apiOrigin: string;
 }) {
@@ -214,6 +235,21 @@ function Session({
       <Button onClick={signIn}>{t("signIn")}</Button>
     </>
   );
+  function renderPage(product: ProductPath) {
+    return (organization: Organization) =>
+      organization.membership && (
+        <ProductPage
+          key={product + ":" + organization.membership.membershipId}
+          organizationId={organization.organizationId}
+          slug={organization.slug}
+          userId={organization.membership.userId}
+          product={product}
+          installation={installation}
+          signOut={signOut}
+          expire={() => setExpired(true)}
+        />
+      );
+  }
   const active =
     callback === undefined &&
     !starting &&
@@ -241,36 +277,13 @@ function Session({
           expire={() => setExpired(true)}
         >
           <Directory
+            installationOrganization={installation?.organizationId}
             modules={{
-              sandcrew: (org) =>
-                org.membership && (
-                  <ProductPage
-                    key={org.membership.membershipId}
-                    organizationId={org.organizationId}
-                    product="sandcrew"
-                    identity={{ slug: org.slug, userId: org.membership.userId }}
-                    signOut={signOut}
-                    expire={() => setExpired(true)}
-                  />
-                ),
-              gateway: (org) => (
-                <ProductPage
-                  key={org.membership?.membershipId}
-                  organizationId={org.organizationId}
-                  product="gateway"
-                  signOut={signOut}
-                  expire={() => setExpired(true)}
-                />
-              ),
-              sandflow: (org) => (
-                <ProductPage
-                  product="sandflow"
-                  signOut={signOut}
-                  key={org.membership?.membershipId}
-                  organizationId={org.organizationId}
-                  expire={() => setExpired(true)}
-                />
-              ),
+              ownsand: renderPage("ownsand"),
+              sandrun: renderPage("sandrun"),
+              sandcrew: renderPage("sandcrew"),
+              gateway: renderPage("gateway"),
+              sandflow: renderPage("sandflow"),
             }}
           />
         </ApiProvider>
@@ -354,12 +367,7 @@ function ApiProvider({
           try {
             return await next(request);
           } catch (error) {
-            if (
-              organizationId &&
-              error instanceof ConnectError &&
-              (error.code === Code.PermissionDenied ||
-                error.code === Code.Unavailable)
-            )
+            if (organizationId && blocksProduct(audience, error))
               setDenied(true);
             if (
               error instanceof ConnectError &&
@@ -386,15 +394,21 @@ function ApiProvider({
   );
 }
 
+type ProductPath = "sandflow" | "gateway" | "sandcrew" | "ownsand" | "sandrun";
+
 function ProductPage({
   product,
-  identity,
+  slug,
+  userId,
+  installation,
   signOut,
   organizationId,
   expire,
 }: {
-  product: "sandflow" | "gateway" | "sandcrew";
-  identity?: { slug: string; userId: string };
+  product: ProductPath;
+  slug: string;
+  userId: string;
+  installation: Installation;
   signOut(): Promise<void>;
   organizationId: string;
   expire(): void;
@@ -405,43 +419,62 @@ function ProductPage({
     gateway: [gatewayResource, import.meta.env.PUBLIC_GATEWAY_API_ORIGIN],
     sandflow: [sandflowResource, import.meta.env.PUBLIC_SANDFLOW_API_ORIGIN],
     sandcrew: [sandcrewResource, import.meta.env.PUBLIC_SANDCREW_API_ORIGIN],
+    ownsand: [ownsandResource, import.meta.env.PUBLIC_OWNSAND_API_ORIGIN],
+    sandrun: [sandrunResource, import.meta.env.PUBLIC_SANDRUN_API_ORIGIN],
   } as const satisfies Record<
-    typeof product,
+    ProductPath,
     readonly [string, string | undefined]
   >;
   const [audience, override] = endpoints[product];
   const origin = apiOrigin(override?.trim() || audience);
-  return (
-    <ApiProvider
-      origin={origin}
-      audience={audience}
-      organizationId={organizationId}
-      token={getAccessTokenOrThrow}
-      expire={expire}
-    >
-      <Suspense fallback={<p role="status">{t("loading")}</p>}>
-        {product === "sandcrew" && identity ? (
-          <SandCrew
-            {...identity}
-            organizationId={organizationId}
-            lang={lang}
-            token={() => getAccessTokenOrThrow(audience)}
-            onSignOut={signOut}
-            onReset={expire}
-          />
-        ) : product === "gateway" ? (
-          <Gateway
-            organizationId={organizationId}
+  async function token() {
+    try {
+      return await getAccessTokenOrThrow(audience);
+    } catch (error) {
+      if (isTransientTokenError(error)) throw new TokenRefreshError(error);
+      expire();
+      return undefined;
+    }
+  }
+  const props = {
+    slug,
+    userId,
+    organizationId,
+    lang,
+    origin,
+    token,
+    onSignOut: signOut,
+    onReset: expire,
+  };
+  function page() {
+    switch (product) {
+      case "ownsand":
+        return <OwnSand {...props} />;
+      case "sandrun":
+        return <SandRun {...props} installation={installation?.callback} />;
+      case "gateway":
+      case "sandcrew":
+      case "sandflow":
+        return (
+          <ApiProvider
             origin={origin}
-            lang={lang}
-            token={() => getAccessTokenOrThrow(audience)}
-            onSignOut={signOut}
-            onReset={expire}
-          />
-        ) : (
-          <SandFlow organizationId={organizationId} lang={lang} />
-        )}
-      </Suspense>
-    </ApiProvider>
+            audience={audience}
+            organizationId={organizationId}
+            token={getAccessTokenOrThrow}
+            expire={expire}
+          >
+            {product === "gateway" ? (
+              <Gateway {...props} />
+            ) : product === "sandcrew" ? (
+              <SandCrew {...props} />
+            ) : (
+              <SandFlow organizationId={organizationId} lang={lang} />
+            )}
+          </ApiProvider>
+        );
+    }
+  }
+  return (
+    <Suspense fallback={<p role="status">{t("loading")}</p>}>{page()}</Suspense>
   );
 }
