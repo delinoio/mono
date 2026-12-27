@@ -560,7 +560,8 @@ func (c Config) PollToken(ctx context.Context, da *DeviceAuthorization, minInter
 const maxPollInterval = time.Duration(math.MaxInt64 / 4)
 
 // isDialTimeout reports whether err is a timeout while the connection to the
-// token endpoint was being established. A timeout of a response or of the
+// token endpoint was being established: the dial of the endpoint or of its
+// proxy, or the TLS handshake of an HTTPS endpoint. A timeout of a response or of the
 // body (Op "read" or the client timeout after the connection was made) is
 // not one. The caller must check the caller and device-grant contexts first:
 // a dial that ends at their deadline also reports a timeout.
@@ -575,6 +576,11 @@ func isDialTimeout(err error) bool {
 	if oe, ok := err.(*net.OpError); ok && oe.Op == "dial" && oe.Timeout() {
 		return true
 	}
+	// The TLS handshake of an HTTPS endpoint is part of establishing the
+	// connection, and its timeout is no *net.OpError.
+	if isTLSHandshakeTimeout(err) {
+		return true
+	}
 	switch e := err.(type) {
 	case interface{ Unwrap() error }:
 		return isDialTimeout(e.Unwrap())
@@ -582,6 +588,20 @@ func isDialTimeout(err error) bool {
 		return slices.ContainsFunc(e.Unwrap(), isDialTimeout)
 	}
 	return false
+}
+
+// tlsHandshakeTimeoutText is the text of the error that net/http returns when
+// Transport.TLSHandshakeTimeout passes.
+const tlsHandshakeTimeoutText = "net/http: TLS handshake timeout"
+
+// isTLSHandshakeTimeout reports whether err is the TLS handshake timeout of
+// net/http. Workaround: net/http keeps this error in the unexported type
+// tlsHandshakeTimeoutError and exports no value or type to match, so the check
+// uses its timeout behavior and its fixed text. Remove it when net/http
+// exports a way to identify the error.
+func isTLSHandshakeTimeout(err error) bool {
+	te, ok := err.(interface{ Timeout() bool })
+	return ok && te.Timeout() && err.Error() == tlsHandshakeTimeoutText
 }
 
 var errInvalidTokenLifetime = errors.New("logto: invalid token response: expires_in must be an integer in the supported duration range")
