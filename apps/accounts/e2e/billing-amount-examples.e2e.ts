@@ -27,17 +27,17 @@ describe("localized billing amount examples", () => {
       await app.open("/billing-settings");
       await expect(browser.locator("html")).toHaveAttribute("lang", lang);
 
-      const example = "25.00";
+      const example = "25,000";
       const invalid = "25,00";
       const message = messages["validation.amountInvalid"];
       expect(message).toContain(example);
       // Every amount field also shows the accepted input syntax with an
       // example that its validator accepts, next to limits that stay in the
       // language's own display format.
-      const topUpExample = "1,000.00";
-      const capExample = "10,000.00";
+      const topUpExample = example;
+      const capExample = "10,000,000";
       const syntax = (typed: string) =>
-        messages["amount.inputSyntax"].replace("{example}", `$${typed}`);
+        messages["amount.inputSyntax"].replace("{example}", typed);
       // The UI SDK copies each field error and toast into a hidden live region
       // ([data-ui-sdk-announcer]) 100 ms after it shows them, and the e2e
       // engine counts that copy as on screen. Query each message inside the

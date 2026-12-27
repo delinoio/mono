@@ -31,7 +31,7 @@ var (
 	bytesPerGiB = big.NewInt(1 << 30)
 	// byteSecondsPerGiBMonth is 1 GiB-month (730 GiB-hours) in byte-seconds.
 	byteSecondsPerGiBMonth = new(big.Int).Mul(big.NewInt(1<<30), big.NewInt(730*3600))
-	microsPerUSD           = big.NewInt(1_000_000)
+	microsPerCredit        = big.NewInt(1_000)
 )
 
 // billingErrorText returns the text that the CLI prints for a billing error:
@@ -162,7 +162,7 @@ func (a *app) printBillingText(w *term.StickyWriter, org string, billing *ownsan
 	if usage == nil {
 		return
 	}
-	line("balance", formatUSD(usage.GetBalanceUsdMicros()))
+	line("balance", formatCredits(usage.GetBalanceUsdMicros()))
 	line("month start", protoview.Time(usage.GetMonthStart()))
 	fmt.Fprintln(w)
 	headers := []string{"meter", "usage", "cost"}
@@ -173,7 +173,7 @@ func (a *app) printBillingText(w *term.StickyWriter, org string, billing *ownsan
 	}
 	rows := make([][]string, 0, len(usage.GetMeterUsages()))
 	for _, m := range usage.GetMeterUsages() {
-		rows = append(rows, []string{meterLabel(m.GetMeter()), meterQuantity(m.GetMeter(), m.GetQuantity()), formatUsageCost(m.GetAmountUsdMicros())})
+		rows = append(rows, []string{meterLabel(m.GetMeter()), meterQuantity(m.GetMeter(), m.GetQuantity()), formatCredits(m.GetAmountUsdMicros())})
 	}
 	if err := a.printTable(w, headers, rows); err != nil {
 		// w holds the error and drops the notes that follow the table.
@@ -222,42 +222,32 @@ func meterLabel(m ownsandv1.BillingMeter) string {
 func meterQuantity(m ownsandv1.BillingMeter, q int64) string {
 	switch m {
 	case ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS:
-		return formatDecimal(new(big.Rat).SetFrac(big.NewInt(q), bytesPerGiB), true) + " GiB"
+		return formatDecimal(new(big.Rat).SetFrac(big.NewInt(q), bytesPerGiB)) + " GiB"
 	case ownsandv1.BillingMeter_BILLING_METER_R2_STORAGE:
-		return formatDecimal(new(big.Rat).SetFrac(big.NewInt(q), byteSecondsPerGiBMonth), true) + " GiB-months"
+		return formatDecimal(new(big.Rat).SetFrac(big.NewInt(q), byteSecondsPerGiBMonth)) + " GiB-months"
 	case ownsandv1.BillingMeter_BILLING_METER_CLASS_A_RPC, ownsandv1.BillingMeter_BILLING_METER_CLASS_B_RPC:
 		return fmt.Sprintf("%d calls", q)
 	}
 	return fmt.Sprint(q)
 }
 
-// formatUSD shows a micro-USD amount in USD with 2 decimals, for a balance
-// or a total. Rounding is for display only.
-func formatUSD(micros int64) string {
-	return usd(formatDecimal(new(big.Rat).SetFrac(big.NewInt(micros), microsPerUSD), false))
-}
-
-// formatUsageCost shows a usage cost: 2 decimals, and up to 6 decimals for a
-// cost below $0.01 that is not zero.
-func formatUsageCost(micros int64) string {
-	return usd(formatDecimal(new(big.Rat).SetFrac(big.NewInt(micros), microsPerUSD), true))
-}
-
-func usd(s string) string {
-	if rest, ok := strings.CutPrefix(s, "-"); ok {
-		return "-$" + rest
+func formatCredits(micros int64) string {
+	value := new(big.Rat).SetFrac(big.NewInt(micros), microsPerCredit)
+	amount := strings.TrimSuffix(strings.TrimRight(value.FloatString(3), "0"), ".")
+	if amount == "1" || amount == "-1" {
+		return amount + " credit"
 	}
-	return "$" + s
+	return amount + " credits"
 }
 
 // formatDecimal rounds v to 2 decimals, to nearest with halves away from
-// zero. With small, a value that is not zero and whose absolute value is
+// zero. A value that is not zero and whose absolute value is
 // below 0.01 shows with up to 6 decimals instead, without trailing zeros. A
 // value that rounds to zero shows without a sign.
-func formatDecimal(v *big.Rat, small bool) string {
+func formatDecimal(v *big.Rat) string {
 	abs := new(big.Rat).Abs(v)
 	var s string
-	if small && v.Sign() != 0 && abs.Cmp(big.NewRat(1, 100)) < 0 {
+	if v.Sign() != 0 && abs.Cmp(big.NewRat(1, 100)) < 0 {
 		s = strings.TrimRight(v.FloatString(6), "0")
 		if i := strings.IndexByte(s, '.'); i >= 0 && len(s)-i-1 < 2 {
 			s += strings.Repeat("0", 2-(len(s)-i-1))

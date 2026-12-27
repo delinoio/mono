@@ -293,3 +293,21 @@ func TestDesiredStatus(t *testing.T) {
 		t.Fatalf("good standing = %s %s %v %v", status, reason, since, suspend)
 	}
 }
+
+func TestFormatCredits(t *testing.T) {
+	t.Parallel()
+
+	for micros, want := range map[int64]string{
+		math.MinInt64: "-9,223,372,036,854,775.808 credits",
+		-1:            "-0.001 credits",
+		0:             "0 credits",
+		1_000:         "1 credit",
+		123_450:       "123.45 credits",
+		MicrosPerUSD:  "1,000 credits",
+		math.MaxInt64: "9,223,372,036,854,775.807 credits",
+	} {
+		if got := formatCredits(micros); got != want {
+			t.Errorf("formatCredits(%d) = %q, want %q", micros, got, want)
+		}
+	}
+}

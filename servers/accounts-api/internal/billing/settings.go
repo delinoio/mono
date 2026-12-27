@@ -138,9 +138,9 @@ func (st Settings) AlertProto() *accountsv1.AlertSettings {
 }
 
 // ValidateAutoTopUp applies the rules of UpdateAutoTopUpSettings: with
-// enabled true, a threshold of at least $10, an amount of at least $25 and
-// at most $10,000 and a monthly cap of at least the amount, all whole cents; with enabled false,
-// zero or non-negative whole cents.
+// enabled true, a threshold of at least 10,000 credits, an amount of 25,000 to
+// 10,000,000 credits and a monthly cap of at least the amount. All values must
+// be non-negative multiples of 10 credits, even when disabled.
 func ValidateAutoTopUp(in *accountsv1.AutoTopUpSettings) error {
 	if in == nil {
 		return invalidArgument("settings is required")
@@ -148,7 +148,7 @@ func ValidateAutoTopUp(in *accountsv1.AutoTopUpSettings) error {
 	values := []int64{in.GetThresholdUsdMicros(), in.GetAmountUsdMicros(), in.GetMonthlyCapUsdMicros()}
 	for _, v := range values {
 		if v < 0 || !WholeCents(v) {
-			return invalidArgument("automatic top-up amounts must be non-negative whole cents")
+			return invalidArgument("automatic top-up amounts must be non-negative multiples of 10 credits")
 		}
 	}
 	if !in.GetEnabled() {
@@ -156,11 +156,11 @@ func ValidateAutoTopUp(in *accountsv1.AutoTopUpSettings) error {
 	}
 	switch {
 	case in.GetThresholdUsdMicros() < MinAutoTopUpThresholdUSDMicros:
-		return invalidArgument("threshold_usd_micros must be at least 10 USD")
+		return invalidArgument("threshold_usd_micros must be at least 10,000 credits")
 	case in.GetAmountUsdMicros() < MinTopUpUSDMicros:
-		return invalidArgument("amount_usd_micros must be at least 25 USD")
+		return invalidArgument("amount_usd_micros must be at least 25,000 credits")
 	case in.GetAmountUsdMicros() > MaxTopUpUSDMicros:
-		return invalidArgument("amount_usd_micros must be at most 10,000 USD")
+		return invalidArgument("amount_usd_micros must be at most 10,000,000 credits")
 	case in.GetMonthlyCapUsdMicros() < in.GetAmountUsdMicros():
 		return invalidArgument("monthly_cap_usd_micros must be at least amount_usd_micros")
 	}
@@ -196,7 +196,7 @@ func UpdateAlert(ctx context.Context, tx pgx.Tx, accountID string, in *accountsv
 	}
 	threshold := in.GetLowBalanceThresholdUsdMicros()
 	if threshold < 0 || !WholeCents(threshold) {
-		return Settings{}, invalidArgument("low_balance_threshold_usd_micros must be non-negative whole cents")
+		return Settings{}, invalidArgument("low_balance_threshold_usd_micros must be a non-negative multiple of 10 credits")
 	}
 	if err := ensureSettings(ctx, tx, accountID, now); err != nil {
 		return Settings{}, err

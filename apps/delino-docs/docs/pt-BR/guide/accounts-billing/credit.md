@@ -2,13 +2,13 @@
 
 Uma conta de faturamento paga pelo uso com crédito pré-pago. A assinatura mensal adiciona crédito, e você pode adicionar mais com recargas. Você gerencia as duas coisas no [Delino Accounts](https://accounts.delino.io) como proprietário ou administrador da conta de faturamento.
 
-| Compra             | Valor                                                 | Crédito                  |
-| ------------------ | ----------------------------------------------------- | ------------------------ |
-| Assinatura         | US$ 10 por mês                                        | Até US$ 10 por pagamento |
-| Recarga            | De US$ 25 a US$ 10.000, em centavos inteiros          | O valor integral         |
-| Recarga automática | De US$ 25 a US$ 10.000, em centavos inteiros, por vez | O valor integral         |
+| Compra             | Valor                                                 | Crédito                           |
+| ------------------ | ----------------------------------------------------- | --------------------------------- |
+| Assinatura         | US$ 10 por mês                                        | Até 10.000 créditos por pagamento |
+| Recarga            | De US$ 25 a US$ 10.000, em centavos inteiros          | 25.000 – 10.000.000 créditos      |
+| Recarga automática | De US$ 25 a US$ 10.000, em centavos inteiros, por vez | 25.000 – 10.000.000 créditos      |
 
-Os impostos são acrescentados a esses valores e não geram crédito. Todos os preços e saldos estão em dólares americanos.
+Os impostos são cobrados à parte e não geram créditos. 1 USD antes dos impostos equivale a 1.000 créditos. O saldo e os custos são exibidos em créditos exatos com até três casas decimais.
 
 ## Iniciar a assinatura {#start}
 
@@ -18,15 +18,15 @@ Os impostos são acrescentados a esses valores e não geram crédito. Todos os p
 
 O status fica como **Aguardando pagamento** até a Polar confirmar o pagamento e, em seguida, muda para **Ativa**. O crédito pode aparecer um pouco depois da mudança de status. Se você fechou o checkout antes de pagar, selecione **Continuar para o pagamento**.
 
-O crédito de um pagamento da assinatura corresponde ao valor que você pagou, antes dos impostos e após os descontos, até o limite de US$ 10. Um pagamento com desconto de 100% não adiciona crédito.
+O crédito de um pagamento da assinatura corresponde ao valor que você pagou, antes dos impostos e após os descontos, até o limite de 10.000 créditos. Um pagamento com desconto de 100% não adiciona crédito.
 
-| Status                   | Significado                                                           | Organizações vinculadas                  |
-| ------------------------ | --------------------------------------------------------------------- | ---------------------------------------- |
-| **Sem assinatura**       | Você não iniciou uma assinatura.                                      | Bloqueadas                               |
-| **Aguardando pagamento** | O primeiro pagamento ainda não foi confirmado.                        | Bloqueadas                               |
-| **Ativa**                | A assinatura está paga.                                               | Funcionam se o saldo for maior que US$ 0 |
-| **Assinatura inativa**   | A assinatura está pausada ou o pagamento da renovação está em atraso. | Bloqueadas                               |
-| **Cancelada**            | A assinatura terminou. Você pode iniciar uma nova.                    | Bloqueadas                               |
+| Status                   | Significado                                                           | Organizações vinculadas                       |
+| ------------------------ | --------------------------------------------------------------------- | --------------------------------------------- |
+| **Sem assinatura**       | Você não iniciou uma assinatura.                                      | Bloqueadas                                    |
+| **Aguardando pagamento** | O primeiro pagamento ainda não foi confirmado.                        | Bloqueadas                                    |
+| **Ativa**                | A assinatura está paga.                                               | Funcionam se o saldo for maior que 0 créditos |
+| **Assinatura inativa**   | A assinatura está pausada ou o pagamento da renovação está em atraso. | Bloqueadas                                    |
+| **Cancelada**            | A assinatura terminou. Você pode iniciar uma nova.                    | Bloqueadas                                    |
 
 ## Cancelar ou retomar a assinatura {#cancel}
 
@@ -39,7 +39,7 @@ Após a data de término, as organizações vinculadas são bloqueadas, mesmo qu
 As recargas exigem uma assinatura ativa e são cobradas na forma de pagamento da assinatura.
 
 1. Em **Visão geral**, selecione **Recarregar**.
-2. Insira um valor de US$ 25 a US$ 10.000, em centavos inteiros.
+2. Insira um valor de 25.000 a 10.000.000 créditos, em múltiplos de 10 créditos. Confira o pagamento antes dos impostos.
 3. Selecione **Recarregar** para pagar.
 
 A página confirma que a Polar aceitou a recarga. O crédito aparece em **Saldo** quando a Polar confirma o pagamento.
@@ -53,17 +53,17 @@ Se o resultado do pagamento for desconhecido, abra **Recarregar** novamente e se
 A recarga automática compra crédito quando o uso deixa o saldo baixo. Por padrão, ela fica desativada.
 
 1. Abra as **Configurações** da conta de faturamento.
-2. Ative **Recarga automática** e insira estes valores:
+2. Ative **Recarga automática** e insira estes valores: Insira um múltiplo de 10 créditos.
 
-   | Configuração               | Limite                        | Efeito                                                                                     |
-   | -------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------ |
-   | **Saldo mínimo (USD)**     | Pelo menos US$ 10             | Uma recarga é iniciada quando uma cobrança de uso deixa o saldo abaixo desse valor.        |
-   | **Valor da recarga (USD)** | De US$ 25 a US$ 10.000        | O valor do crédito comprado em cada recarga. Os impostos são acrescentados.                |
-   | **Limite mensal (USD)**    | Pelo menos o valor da recarga | O valor máximo de todas as recargas automáticas em um mês civil (UTC), antes dos impostos. |
+   | Configuração                    | Limite                        | Efeito                                                                                     |
+   | ------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------ |
+   | **Saldo mínimo (créditos)**     | Pelo menos 10.000 créditos    | Uma recarga é iniciada quando uma cobrança de uso deixa o saldo abaixo desse valor.        |
+   | **Valor da recarga (créditos)** | 25.000 – 10.000.000 créditos  | O valor do crédito comprado em cada recarga. Os impostos são acrescentados.                |
+   | **Limite mensal (créditos)**    | Pelo menos o valor da recarga | O valor máximo de todas as recargas automáticas em um mês civil (UTC), antes dos impostos. |
 
 3. Selecione **Salvar**.
 
-**Exemplo:** O saldo mínimo é de US$ 20, o valor da recarga é de US$ 50 e o limite mensal é de US$ 150. Quando uma cobrança de uso reduz o saldo de US$ 20,10 para US$ 19,90, a Delino compra US$ 50 de crédito, e o saldo passa a ser de US$ 69,90. Isso pode ocorrer três vezes por mês. Uma quarta recarga ultrapassaria o limite mensal, por isso ela não é iniciada, e o saldo pode cair para US$ 0 ou menos.
+**Exemplo:** O saldo mínimo é de 20.000 créditos, o valor da recarga é de 50.000 créditos e o limite mensal é de 150.000 créditos. Quando uma cobrança de uso reduz o saldo de 20.100 créditos para 19.900 créditos, a Delino compra 50.000 créditos, e o saldo passa a ser de 69.900 créditos. Isso pode ocorrer três vezes por mês. Uma quarta recarga ultrapassaria o limite mensal, por isso ela não é iniciada, e o saldo pode cair para 0 créditos ou menos.
 
 - A assinatura e as recargas manuais não contam para o limite mensal. **Uso do limite mensal** mostra o valor do mês atual.
 - Só uma recarga automática é processada por vez.
@@ -77,9 +77,9 @@ O crédito expira 12 meses após o pagamento. A seção **Crédito** em **Visão
 - Quando o crédito expira, a parte não utilizada é deduzida do saldo. O extrato mostra essa dedução como **Crédito expirado**.
 - Os proprietários e administradores recebem um e-mail nos 7 dias anteriores à expiração do crédito.
 
-**Exemplo:** Você recebe US$ 10 de crédito em 10 de janeiro e compra US$ 25 em 20 de janeiro. O uso até março totaliza US$ 18. Primeiro, são consumidos os US$ 10 de 10 de janeiro e, em seguida, US$ 8 de 20 de janeiro. Os US$ 17 restantes expiram em 20 de janeiro do ano seguinte.
+**Exemplo:** Você recebe 10.000 créditos em 10 de janeiro e compra 25.000 créditos em 20 de janeiro. O uso até março totaliza 18.000 créditos. Primeiro, são consumidos os 10.000 créditos de 10 de janeiro e, em seguida, 8.000 créditos de 20 de janeiro. Os 17.000 créditos restantes expiram em 20 de janeiro do ano seguinte.
 
-O saldo também pode ficar negativo, pois o OwnSand informa o uso alguns minutos depois que ele ocorre. Um saldo negativo é uma dívida. Um novo crédito quita primeiro a dívida. Por exemplo, com um saldo de -US$ 4 e uma recarga de US$ 25, o novo saldo é de US$ 21.
+O saldo também pode ficar negativo, pois o OwnSand informa o uso alguns minutos depois que ele ocorre. Um saldo negativo é uma dívida. Um novo crédito quita primeiro a dívida. Por exemplo, com um saldo de -4.000 créditos e uma recarga de 25.000 créditos, o novo saldo é de 21.000 créditos.
 
 ## Forma de pagamento {#payment-method}
 
@@ -110,7 +110,7 @@ Os proprietários e administradores recebem estes e-mails. Eles são enviados em
 | `A linked organization was blocked for non-payment`         | Uma organização foi bloqueada. O e-mail informa quando ocorrerá a suspensão.                            |
 | `A linked organization was suspended for non-payment`       | Uma organização ficou bloqueada por 3 dias.                                                             |
 
-Para alterar o valor do alerta de saldo baixo, abra **Configurações** e preencha **Limite do alerta (USD)**. O valor padrão é de US$ 10, e o mínimo é de US$ 0. Você recebe um e-mail cada vez que o saldo cai abaixo do limite.
+Para alterar o valor do alerta de saldo baixo, abra **Configurações** e preencha **Limite do alerta (créditos)**. O valor padrão é de 10.000 créditos, e o mínimo é de 0 créditos. Você recebe um e-mail cada vez que o saldo cai abaixo do limite. Insira um múltiplo de 10 créditos.
 
 ## Próximos passos
 

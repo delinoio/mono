@@ -1,15 +1,15 @@
 # Tarifs et utilisation
 
-OwnSand facture quatre types d’utilisation. Cette page présente les tarifs, explique comment l’utilisation est comptabilisée, donne des exemples et indique où consulter l’utilisation mensuelle.
+OwnSand facture quatre types d’utilisation. Cette page présente les tarifs, explique comment l’utilisation est comptabilisée, donne des exemples et indique où consulter l’utilisation mensuelle. 1 USD hors taxes correspond à 1 000 crédits.
 
 ## Tarifs {#prices}
 
-| Utilisation              | Tarif                       | Éléments comptabilisés                                                                                        |
-| ------------------------ | --------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Trafic sortant du relais | 0,09 $ par Gio              | Données que le relais Delino envoie à votre ordinateur ou à un appareil                                       |
-| Stockage des instantanés | 0,03 $ par Gio par mois     | Instantanés exportés, pendant toute la durée de leur stockage                                                 |
-| Appels d’API de classe A | 4,50 $ par million d’appels | Appels qui lancent une commande, lisent ou écrivent un fichier, ou créent ou modifient une ressource          |
-| Appels d’API de classe B | 0,36 $ par million d’appels | Appels qui servent uniquement à récupérer ou à lister des ressources, comme les appareils et les bacs à sable |
+| Utilisation              | Tarif                              | Éléments comptabilisés                                                                                        |
+| ------------------------ | ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Trafic sortant du relais | 90 crédits par Gio                 | Données que le relais Delino envoie à votre ordinateur ou à un appareil                                       |
+| Stockage des instantanés | 30 crédits par Gio par mois        | Instantanés exportés, pendant toute la durée de leur stockage                                                 |
+| Appels d’API de classe A | 4 500 crédits par million d’appels | Appels qui lancent une commande, lisent ou écrivent un fichier, ou créent ou modifient une ressource          |
+| Appels d’API de classe B | 360 crédits par million d’appels   | Appels qui servent uniquement à récupérer ou à lister des ressources, comme les appareils et les bacs à sable |
 
 Un Gio correspond à 1 073 741 824 octets. Un mois de stockage correspond à 730 heures. Les tarifs s’entendent hors taxes.
 
@@ -22,7 +22,7 @@ Les éléments suivants ne sont pas facturés :
 
 Il n’existe ni offre gratuite ni période d’essai. SandRun ne vous facture rien dans cette version, mais ses appels à l’API OwnSand sont comptabilisés dans l’utilisation de l’organisation OwnSand associée. Delino ne vous facture rien pour un Delino Gateway que vous hébergez vous-même.
 
-Le compte de facturation nécessite également un [abonnement de 10 $ par mois](/fr/guide/accounts-billing/credit), qui ajoute jusqu’à 10 $ de crédit à chaque paiement.
+Le compte de facturation nécessite également un [abonnement de 10 $ par mois](/fr/guide/accounts-billing/credit), qui ajoute jusqu’à 10 000 crédits à chaque paiement.
 
 ## Comment l’utilisation est comptabilisée
 
@@ -61,36 +61,36 @@ La console OwnSand, l’outil en ligne de commande, les SDK et SandRun effectuen
 
 ### Arrondi
 
-OwnSand comptabilise avec exactitude les octets et les appels par périodes de 5 minutes. Pour chaque période, il calcule le coût de chaque type d’utilisation et l’arrondit une seule fois au multiple supérieur de 0,000001 $. Sur un mois, cet arrondi ajoute moins de 0,01 $ par type d’utilisation et par organisation.
+OwnSand comptabilise avec exactitude les octets et les appels par périodes de 5 minutes. Pour chaque période, il calcule le coût de chaque type d’utilisation et l’arrondit une seule fois au multiple supérieur de 0,001 crédits. Sur un mois, cet arrondi ajoute moins de 10 crédits par type d’utilisation et par organisation.
 
 ## Exemples
 
 ### Une petite équipe avec un instantané exporté
 
-Sur un mois de 30 jours, une organisation fait transiter 25 Gio par le relais, stocke un instantané de 100 Gio pendant tout le mois et effectue 200 000 appels de classe A et 1 000 000 d’appels de classe B.
+Les frais de cet exemple sont arrondis au crédit le plus proche. Sur un mois de 30 jours, une organisation fait transiter 25 Gio par le relais, stocke un instantané de 100 Gio pendant tout le mois et effectue 200 000 appels de classe A et 1 000 000 d’appels de classe B.
 
-| Utilisation              | Calcul                     | Coût       |
-| ------------------------ | -------------------------- | ---------- |
-| Trafic sortant du relais | 25 × 0,09 $                | 2,25 $     |
-| Stockage des instantanés | 100 × (720 ÷ 730) × 0,03 $ | 2,96 $     |
-| Appels d’API de classe A | 0,2 × 4,50 $               | 0,90 $     |
-| Appels d’API de classe B | 1 × 0,36 $                 | 0,36 $     |
-| **Total**                |                            | **6,47 $** |
+| Utilisation              | Calcul                         | Coût              |
+| ------------------------ | ------------------------------ | ----------------- |
+| Trafic sortant du relais | 25 × 90 crédits                | 2 250 crédits     |
+| Stockage des instantanés | 100 × (720 ÷ 730) × 30 crédits | 2 959 crédits     |
+| Appels d’API de classe A | 0,2 × 4 500 crédits            | 900 crédits       |
+| Appels d’API de classe B | 1 × 360 crédits                | 360 crédits       |
+| **Total**                |                                | **6 469 crédits** |
 
-Les 10 $ de crédit issus du paiement de l’abonnement couvrent cette utilisation.
+Les 10 000 crédits issus du paiement de l’abonnement couvrent cette utilisation.
 
 ### Un fichier volumineux transféré via le relais
 
 Vous écrivez un fichier de 10 Gio dans un bac à sable et aucune connexion directe n’est possible.
 
-- Trafic sortant du relais : 10 × 0,09 $ = 0,90 $
-- Appels de classe A : environ 10 241 appels, pour un coût d’environ 0,05 $
+- Trafic sortant du relais : 10 × 90 crédits = 900 crédits
+- Appels de classe A : environ 10 241 appels, pour un coût d’environ 46 crédits
 
-Si une connexion directe est possible, le coût est inférieur à 0,00001 $, car seuls les appels nécessaires à l’ouverture de la connexion sont comptabilisés.
+Si une connexion directe est possible, le coût est inférieur à 0,01 crédits, car seuls les appels nécessaires à l’ouverture de la connexion sont comptabilisés.
 
 ### Un instantané que vous conservez pendant 10 jours
 
-Vous exportez un instantané de 100 Gio et le supprimez au bout de 10 jours : 100 × (240 ÷ 730) × 0,03 $ = 0,99 $.
+Vous exportez un instantané de 100 Gio et le supprimez au bout de 10 jours : 100 × (240 ÷ 730) × 30 crédits ≈ 986 crédits.
 
 ## Consulter l’utilisation mensuelle {#monthly-usage}
 
@@ -108,7 +108,7 @@ Les propriétaires et les administrateurs d’une organisation OwnSand peuvent �
 - Dans la [console OwnSand](https://ownsand.delino.io), ouvrez **Paramètres**, puis **Facturation et consommation**. Cette page affiche les valeurs en Gio et en Gio-mois.
 - La commande `delino ownsand billing status` indique si l’organisation est autorisée, bloquée ou suspendue. Avec une clé API, elle n’affiche ni le solde ni l’utilisation.
 
-L’utilisation des 10 dernières minutes environ n’est pas encore prise en compte. Les montants sont affichés avec 2 décimales et les coûts d’utilisation inférieurs à 0,01 $ avec un maximum de 6 décimales. Le solde est toujours calculé à partir du montant exact.
+L’utilisation des 10 dernières minutes environ n’est pas encore prise en compte. Le solde et les frais sont indiqués en crédits exacts avec trois décimales au maximum.
 
 Les mêmes types d’utilisation portent des noms différents selon les outils :
 

@@ -132,20 +132,20 @@ afterEach(() => {
 describe("balance refresh after an accepted manual top-up", () => {
   test("a late credit appears without navigation, reload or focus change", async () => {
     const api = await renderOverview();
-    expect(balanceNow()).toBe("$12.35");
+    expect(balanceNow()).toBe("12,345.678 credits");
     expect(grantTexts()).toHaveLength(2);
 
     const dialog = await openTopUp();
     await submit(dialog);
     // The immediate acceptance refresh still returns the old balance.
     expect(count(api, "CreateTopUp")).toBe(1);
-    expect(balanceNow()).toBe("$12.35");
+    expect(balanceNow()).toBe("12,345.678 credits");
 
     // The webhook posts the credit between two interval reads.
     postCredit(api);
     api.calls.length = 0;
     await advance(TOP_UP_CREDIT_POLL_MS);
-    expect(balanceNow()).toBe("$22.35");
+    expect(balanceNow()).toBe("22,345.678 credits");
     expect(grantTexts()).toHaveLength(3);
     // The interval reads only, and only the paying account.
     expect(api.calls.map((call) => call.method)).toEqual(["GetBalance"]);
@@ -227,7 +227,7 @@ describe("balance refresh after an accepted manual top-up", () => {
     postCredit(api);
     await setVisibility("visible");
     await advance(TOP_UP_CREDIT_POLL_MS);
-    expect(balanceNow()).toBe("$22.35");
+    expect(balanceNow()).toBe("22,345.678 credits");
   });
 
   test("unmounting ends the interval", async () => {

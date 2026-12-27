@@ -6,7 +6,7 @@ Você usa uma única conta Delino para todos os serviços hospedados da Delino e
 
 - Uma **conta Delino** identifica uma pessoa. Você a usa para entrar no Delino Accounts, no console do OwnSand e no console do SandRun.
 - Uma **organização** pertence a um serviço. Uma organização do OwnSand contém dispositivos e sandboxes. Uma organização do SandRun contém perfis de executor e integrações.
-- Uma **conta de faturamento** mantém créditos pré-pagos em dólares americanos e tem seus próprios membros. Ela paga pelo uso das organizações do OwnSand vinculadas a ela.
+- Uma **conta de faturamento** mantém créditos pré-pagos e tem seus próprios membros. Ela paga pelo uso das organizações do OwnSand vinculadas a ela. 1 USD antes dos impostos equivale a 1.000 créditos.
 - **Crédito** é o valor que você paga antecipadamente. O uso das organizações vinculadas reduz esse valor.
 
 As organizações do OwnSand, as organizações do SandRun e as contas de faturamento têm, cada uma, seus próprios membros e funções. Um membro de uma organização do OwnSand não pode ver a conta de faturamento da organização, a menos que você também o convide para a conta de faturamento.
@@ -21,7 +21,7 @@ Uma conta de faturamento pode pagar pelo uso de mais de uma organização, mas c
 | SandRun                        | Nenhuma nesta versão. O OwnSand cobra os preços habituais pelos sandboxes e pelas chamadas de API do SandRun.                                     |
 | Delino Gateway, auto-hospedado | Nenhuma. Não precisa de uma conta de faturamento.                                                                                                 |
 
-Uma conta de faturamento exige uma assinatura de US$ 10 por mês. Cada pagamento adiciona até US$ 10 em créditos, de modo que você pode gastar o valor da assinatura com o uso dos serviços. Não há plano gratuito nem período de avaliação.
+Uma conta de faturamento exige uma assinatura de US$ 10 por mês. Cada pagamento adiciona até 10.000 créditos, de modo que você pode gastar o valor da assinatura com o uso dos serviços. Não há plano gratuito nem período de avaliação.
 
 Os preços não incluem impostos. A Polar é a vendedora registrada (Merchant of Record): processa os pagamentos, acrescenta os impostos e emite as faturas.
 

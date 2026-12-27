@@ -39,7 +39,7 @@
 | 自動チャージをオンにしたのにオフになっている                                                | 自動チャージが 2 回連続で失敗しました。                                                                              | 支払い方法を修正し、自動チャージをもう一度オンにしてください。                                                                                                                                                                                            |
 | 残高が少ないのに自動チャージされない                                                        | 月間上限に達しているか、サブスクリプションが有効ではないか、自動チャージをオンにしてから利用料金が発生していません。 | **月間上限の使用状況** を上限額と比較してください。当面は、手動でチャージしてクレジットを追加してください。                                                                                                                                               |
 | `the transaction has no invoice yet`                                                        | Polar がまだ PDF を作成していません。                                                                                | 後でもう一度お試しください。                                                                                                                                                                                                                              |
-| `Enter an amount in USD, for example 25.00.`                                                | 金額の小数点にカンマが使われているか、文字が含まれています。                                                         | `1,000.00` のように、小数点にはピリオドを使用してください。                                                                                                                                                                                               |
+| `Enter a credit amount, for example 25,000.`                                                | 文字または無効な区切り記号が含まれています。                                                                         | 10 クレジット単位で入力してください。 `25,000`.                                                                                                                                                                                                           |
 
 ## メンバーと削除
 
@@ -47,7 +47,7 @@
 | --------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `the caller's role in the billing account does not allow this action` | ロールが変更されたか、現在のロールではこの操作を実行できません。 | オーナーまたは管理者にお問い合わせください。[ロール](/ja/guide/accounts-billing/members#roles)を参照してください。 |
 | `This item was not found, or you no longer have access to it.`        | 請求先アカウントが削除されたか、すでにメンバーではありません。   | オーナーまたは管理者に招待を依頼してください。                                                                     |
-| `a billing account with a negative balance cannot be deleted`         | 請求先アカウントに未払い残高があります。                         | 残高が $0 以上になるまでクレジットを追加してください。                                                             |
+| `a billing account with a negative balance cannot be deleted`         | 請求先アカウントに未払い残高があります。                         | 残高が 0 クレジット 以上になるまでクレジットを追加してください。                                                   |
 | `a billing account with linked organizations cannot be deleted`       | まだリンクされている組織があります。                             | OwnSand コンソールで各組織のリンクを解除してください。                                                             |
 | `a top-up payment is still awaiting confirmation`                     | Polar がまだチャージの支払いを確認していません。                 | 確認が完了するまで待ってから、もう一度お試しください。                                                             |
 
@@ -55,11 +55,11 @@
 
 請求状況により操作が許可されない場合、OwnSand は次のいずれかのメッセージを表示して操作を拒否します。コマンドラインツールと SDK には 2 列目のテキストが表示され、その末尾に Delino Accounts の URL が付きます。請求に関する問題を解決するまで、同じリクエストを再送信しないでください。
 
-| コンソールのメッセージの冒頭                                           | CLI と SDK のメッセージの冒頭 | 原因                                                     | 解決方法                                                                                                                                             |
-| ---------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `No billing account is linked to this organization.`                   | `billing account required`    | 請求先アカウントがリンクされていません。                 | 組織のオーナーが[請求先アカウントをリンクします](/ja/guide/accounts-billing#set-up-billing)。                                                        |
-| `The linked billing account has no active subscription or no balance.` | `billing blocked`             | サブスクリプションが有効ではないか、残高が $0 以下です。 | [請求先アカウントを復旧してください](/ja/guide/accounts-billing/non-payment#recover)。                                                               |
-| `This organization is suspended`                                       | `billing suspended`           | 組織が 3 日間ブロックされていました。                    | [請求先アカウントを復旧してください](/ja/guide/accounts-billing/non-payment#recover)。その後、OwnSand が一時停止していたサンドボックスを再開します。 |
+| コンソールのメッセージの冒頭                                           | CLI と SDK のメッセージの冒頭 | 原因                                                               | 解決方法                                                                                                                                             |
+| ---------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `No billing account is linked to this organization.`                   | `billing account required`    | 請求先アカウントがリンクされていません。                           | 組織のオーナーが[請求先アカウントをリンクします](/ja/guide/accounts-billing#set-up-billing)。                                                        |
+| `The linked billing account has no active subscription or no balance.` | `billing blocked`             | サブスクリプションが有効ではないか、残高が 0 クレジット 以下です。 | [請求先アカウントを復旧してください](/ja/guide/accounts-billing/non-payment#recover)。                                                               |
+| `This organization is suspended`                                       | `billing suspended`           | 組織が 3 日間ブロックされていました。                              | [請求先アカウントを復旧してください](/ja/guide/accounts-billing/non-payment#recover)。その後、OwnSand が一時停止していたサンドボックスを再開します。 |
 
 コンソールで請求先アカウントをリンクするときに、次のメッセージが表示されることがあります。
 

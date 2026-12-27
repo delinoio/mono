@@ -66,7 +66,7 @@ func TestCreditExpiryNotificationRetriesOnlyBeforeExpiry(t *testing.T) {
 				len(messages) != 2 || !strings.HasPrefix(messages[1].To, "admin-") {
 				t.Fatalf("timely retry did not send only to the admin: state %+v, %d sends", after, len(messages))
 			}
-			assertCreditExpiryMessage(t, messages[1], "$5.00 of credit expires on May 11, 2026 12:00 UTC.")
+			assertCreditExpiryMessage(t, messages[1], "Expiring balance: 5,000 credits on May 11, 2026 12:00 UTC.")
 		})
 	}
 }

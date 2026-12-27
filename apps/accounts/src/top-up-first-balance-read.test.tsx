@@ -95,12 +95,12 @@ describe("top-up and a pending first balance read", () => {
     await submit(dialog);
     // The accepted top-up starts a replacement read instead of reusing the held one.
     await waitFor(() => expect(balanceReads(api)).toBe(2));
-    await waitFor(() => expect(balance()).toBe("$22.35"));
+    await waitFor(() => expect(balance()).toBe("22,345.678 credits"));
 
     // The old response arrives late and does not replace the fresh balance.
     release();
     await settle(60);
-    expect(balance()).toBe("$22.35");
+    expect(balance()).toBe("22,345.678 credits");
   });
 
   test("a top-up accepted after the dialog was dismissed still replaces the first read", async () => {
@@ -118,10 +118,10 @@ describe("top-up and a pending first balance read", () => {
     credit(api);
     await act(async () => held.release());
     await waitFor(() => expect(balanceReads(api)).toBe(2));
-    await waitFor(() => expect(balance()).toBe("$22.35"));
+    await waitFor(() => expect(balance()).toBe("22,345.678 credits"));
     release();
     await settle(60);
-    expect(balance()).toBe("$22.35");
+    expect(balance()).toBe("22,345.678 credits");
   });
 
   test("a successful replay replaces the first read", async () => {
@@ -140,10 +140,10 @@ describe("top-up and a pending first balance read", () => {
     credit(api);
     await submit(dialog, "Retry top-up");
     await waitFor(() => expect(balanceReads(api)).toBe(2));
-    await waitFor(() => expect(balance()).toBe("$22.35"));
+    await waitFor(() => expect(balance()).toBe("22,345.678 credits"));
     release();
     await settle(60);
-    expect(balance()).toBe("$22.35");
+    expect(balance()).toBe("22,345.678 credits");
   });
 
   test("a rejected top-up leaves the pending first read in place", async () => {
@@ -161,7 +161,7 @@ describe("top-up and a pending first balance read", () => {
     await settle(60);
     expect(balanceReads(api)).toBe(1);
     release();
-    await waitFor(() => expect(balance()).toBe("$12.35"));
+    await waitFor(() => expect(balance()).toBe("12,345.678 credits"));
     expect(balanceReads(api)).toBe(1);
   });
 
@@ -169,13 +169,13 @@ describe("top-up and a pending first balance read", () => {
     const { api, release } = apiWithHeldFirstBalance(undefined);
     release();
     renderApp(`/billing/${ACCOUNT_ID}`, { api });
-    await waitFor(() => expect(balance()).toBe("$12.35"));
+    await waitFor(() => expect(balance()).toBe("12,345.678 credits"));
     expect(balanceReads(api)).toBe(1);
 
     const dialog = await openTopUp();
     credit(api);
     await submit(dialog);
-    await waitFor(() => expect(balance()).toBe("$22.35"));
+    await waitFor(() => expect(balance()).toBe("22,345.678 credits"));
     expect(balanceReads(api)).toBe(2);
   });
 });

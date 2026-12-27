@@ -44,7 +44,7 @@ function requestAccounts(api: FakeApi) {
 
 function topUpAmount() {
   return screen.getByRole<HTMLInputElement>("textbox", {
-    name: "Top-up amount (USD)",
+    name: "Top-up amount (credits)",
   });
 }
 
@@ -74,7 +74,7 @@ for (const crossesRollover of [true, false]) {
       : "reuses a fresh same-month response when Settings reopens",
     async () => {
       const api = await openSettings(crossesRollover ? 5_000 : 15_000);
-      expect(capUsage()).toBe("$25.00");
+      expect(capUsage()).toBe("25,000 credits");
       expect(requestAccounts(api)).toEqual([ACCOUNT_ID]);
       fireEvent.click(screen.getByRole("link", { name: "Overview" }));
       await advance();
@@ -86,7 +86,7 @@ for (const crossesRollover of [true, false]) {
       await advance();
       await advance();
 
-      expect(capUsage()).toBe(crossesRollover ? "$0.00" : "$25.00");
+      expect(capUsage()).toBe(crossesRollover ? "0 credits" : "25,000 credits");
       expect(requestAccounts(api)).toEqual(
         crossesRollover ? [ACCOUNT_ID, ACCOUNT_ID] : [ACCOUNT_ID],
       );
@@ -106,7 +106,7 @@ test("refreshes a response from a read that finished after UTC rollover", async 
   await advance(ROLLOVER - Date.now());
   await act(async () => oldRead.release());
   await advance();
-  expect(capUsage()).toBe("$25.00");
+  expect(capUsage()).toBe("25,000 credits");
   fireEvent.click(screen.getByRole("link", { name: "Overview" }));
   await advance();
   expect(screen.queryByText("Monthly cap usage")).toBeNull();
@@ -118,24 +118,24 @@ test("refreshes a response from a read that finished after UTC rollover", async 
   await advance();
 
   expect(requestAccounts(api)).toEqual([ACCOUNT_ID, ACCOUNT_ID]);
-  expect(capUsage()).toBe("$0.00");
+  expect(capUsage()).toBe("0 credits");
 });
 
 test("refreshes the selected account on a foreground UTC rollover", async () => {
   const api = await openSettings(30_000);
-  expect(capUsage()).toBe("$25.00");
+  expect(capUsage()).toBe("25,000 credits");
   expect(requestAccounts(api)).toEqual([ACCOUNT_ID]);
   const amount = topUpAmount();
-  fireEvent.input(amount, { target: { value: "75" } });
+  fireEvent.input(amount, { target: { value: "75000" } });
   setCapUsage(api, 0n);
 
   await advance(ROLLOVER - Date.now() - 1);
-  expect(capUsage()).toBe("$25.00");
+  expect(capUsage()).toBe("25,000 credits");
   await advance(1);
   await advance();
-  expect(capUsage()).toBe("$0.00");
+  expect(capUsage()).toBe("0 credits");
   expect(topUpAmount()).toBe(amount);
-  expect(amount.value).toBe("75");
+  expect(amount.value).toBe("75000");
 
   await advance(60_000);
   expect(requestAccounts(api)).toEqual([ACCOUNT_ID, ACCOUNT_ID]);
@@ -149,7 +149,7 @@ test("refreshes the selected account on a foreground UTC rollover", async () => 
 
 test("refreshes still-fresh settings when visibility returns after a delayed timer", async () => {
   const api = await openSettings(5_000);
-  expect(capUsage()).toBe("$25.00");
+  expect(capUsage()).toBe("25,000 credits");
   const visibility = rs.spyOn(document, "visibilityState", "get");
   visibility.mockReturnValue("hidden");
   await act(async () => window.dispatchEvent(new Event("visibilitychange")));
@@ -162,29 +162,29 @@ test("refreshes still-fresh settings when visibility returns after a delayed tim
   await advance();
 
   expect(requestAccounts(api)).toEqual([ACCOUNT_ID, ACCOUNT_ID]);
-  expect(capUsage()).toBe("$50.00");
+  expect(capUsage()).toBe("50,000 credits");
 });
 
 test("keeps the draft when a rollover read fails and the user retries", async () => {
   const api = await openSettings(5_000);
   const amount = topUpAmount();
-  fireEvent.input(amount, { target: { value: "75" } });
+  fireEvent.input(amount, { target: { value: "75000" } });
   setCapUsage(api, 0n);
   api.failNext.set(READ, new ConnectError("busy", Code.ResourceExhausted));
 
   await advance(ROLLOVER - Date.now());
   await advance();
-  expect(capUsage()).toBe("$25.00");
+  expect(capUsage()).toBe("25,000 credits");
   expect(topUpAmount()).toBe(amount);
-  expect(amount.value).toBe("75");
+  expect(amount.value).toBe("75000");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await advance();
 
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   expect(requestAccounts(api)).toEqual([ACCOUNT_ID, ACCOUNT_ID, ACCOUNT_ID]);
-  expect(capUsage()).toBe("$0.00");
+  expect(capUsage()).toBe("0 credits");
   expect(topUpAmount()).toBe(amount);
-  expect(amount.value).toBe("75");
+  expect(amount.value).toBe("75000");
 });
 
 test("replaces an initial settings read that is still pending at rollover", async () => {
@@ -198,10 +198,10 @@ test("replaces an initial settings read that is still pending at rollover", asyn
   await advance(ROLLOVER - Date.now());
   await advance();
   expect(requestAccounts(api)).toEqual([ACCOUNT_ID, ACCOUNT_ID]);
-  expect(capUsage()).toBe("$0.00");
+  expect(capUsage()).toBe("0 credits");
 
   setCapUsage(api, 25_000_000n);
   await act(async () => oldRead.release());
   await advance();
-  expect(capUsage()).toBe("$0.00");
+  expect(capUsage()).toBe("0 credits");
 });

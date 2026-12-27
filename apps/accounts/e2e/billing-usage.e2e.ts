@@ -112,7 +112,7 @@ describe("billing usage pagination", () => {
     const rows = browser.locator("table tbody tr");
     const more = screen.getByRole("button", "Show more usage");
     const retry = screen.getByRole("button", "Try again");
-    await expect(total).toHaveText("$201.00");
+    await expect(total).toHaveText("201,000 credits");
     await expect(rows).toHaveCount(200);
     await browser.evaluate(() => {
       window.billingUsageFixture.raiseLastRowCost();
@@ -122,7 +122,7 @@ describe("billing usage pagination", () => {
     await more.click();
 
     await expect(retry).toBeVisible();
-    await expect(total).toHaveText("$201.00");
+    await expect(total).toHaveText("201,000 credits");
     await expect(rows).toHaveCount(200);
     // The continuation token is opaque: it names the last returned row.
     const [firstToken, continuation] = await browser.evaluate(() =>
@@ -146,9 +146,9 @@ describe("billing usage pagination", () => {
     ).toBe("2027-01-01T00:00:00.000Z");
     await retry.click();
 
-    await expect(total).toHaveText("$203.00");
+    await expect(total).toHaveText("203,000 credits");
     await expect(rows).toHaveCount(201);
-    await expect(rows.last().getByText("$3.00")).toBeVisible();
+    await expect(rows.last().getByText("3,000 credits")).toBeVisible();
     await expect(retry).toBeHidden();
     await expect(more).toBeHidden();
     expect(
@@ -207,14 +207,14 @@ describe("billing usage pagination", () => {
 
     await expect(rows).toHaveCount(200);
     await expect(legacy).toHaveCount(1);
-    await expect(total).toHaveText("$0.002599");
-    await verifyRow(0, "11", "$0.0011");
+    await expect(total).toHaveText("2.599 credits");
+    await verifyRow(0, "11", "1.1 credits");
     await screen.getByRole("button", "Show more usage").click();
     await expect(rows).toHaveCount(201);
     await expect(legacy).toHaveCount(2);
-    await expect(total).toHaveText("$0.002599");
-    await verifyRow(0, "11", "$0.0011");
-    await verifyRow(1, "13", "$0.0013");
+    await expect(total).toHaveText("2.599 credits");
+    await verifyRow(0, "11", "1.1 credits");
+    await verifyRow(1, "13", "1.3 credits");
 
     await browser.evaluate(async () => {
       await window.billingUsageFixture.refreshLegacyMeters();
@@ -223,9 +223,9 @@ describe("billing usage pagination", () => {
     await expect(rows).toHaveCount(3);
     await expect(rows.first().getByText("usage-org-first")).toBeVisible();
     await expect(legacy).toHaveCount(2);
-    await expect(total).toHaveText("$0.0074");
-    await verifyRow(0, "13", "$0.0013");
-    await verifyRow(1, "11", "$0.0011");
+    await expect(total).toHaveText("7.4 credits");
+    await verifyRow(0, "13", "1.3 credits");
+    await verifyRow(1, "11", "1.1 credits");
     await expect(screen.getByRole("button", "Show more usage")).toBeHidden();
     expect(
       await browser.evaluate(() => window.usageDuplicateKeyWarnings),

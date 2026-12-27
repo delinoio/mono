@@ -312,7 +312,7 @@ describe("billing accounts", () => {
     await openTab("Settings");
     // The owner reads all three conditions before the confirmation opens.
     const requirements = screen.getByText(/You can delete the billing account/);
-    expect(requirements.textContent).toContain("balance is $0.00 or more");
+    expect(requirements.textContent).toContain("balance is 0 credits or more");
     expect(requirements.textContent).toContain("no organization is linked");
     expect(requirements.textContent).toContain(
       "no top-up payment is awaiting confirmation",
@@ -448,19 +448,22 @@ describe("billing accounts", () => {
     const { api } = await renderAccount(ADMIN);
     await openTab("Settings");
     const alert = await screen.findByRole("textbox", {
-      name: "Alert threshold (USD)",
+      name: "Alert threshold (credits)",
     });
-    await type(alert, "42");
+    await type(alert, "42000");
     const topUp = screen.getByRole("switch", { name: "Automatic top-up" });
     await click(topUp);
-    await type(screen.getByRole("textbox", { name: "Threshold (USD)" }), "20");
     await type(
-      screen.getByRole("textbox", { name: "Top-up amount (USD)" }),
-      "50",
+      screen.getByRole("textbox", { name: "Threshold (credits)" }),
+      "20000",
     );
     await type(
-      screen.getByRole("textbox", { name: "Monthly cap (USD)" }),
-      "500",
+      screen.getByRole("textbox", { name: "Top-up amount (credits)" }),
+      "50000",
+    );
+    await type(
+      screen.getByRole("textbox", { name: "Monthly cap (credits)" }),
+      "500000",
     );
 
     await changeRoleAndRefetch(api, ADMIN, BillingAccountRole.VIEWER);
@@ -469,12 +472,12 @@ describe("billing accounts", () => {
       screen.getByRole("textbox", { name }) as HTMLInputElement;
     expect(screen.getByText("Your role: Viewer")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    expect(field("Alert threshold (USD)").disabled).toBe(true);
-    expect(field("Alert threshold (USD)").value).toBe("10.00");
-    expect(field("Threshold (USD)").disabled).toBe(true);
-    expect(field("Threshold (USD)").value).toBe("");
-    expect(field("Top-up amount (USD)").value).toBe("");
-    expect(field("Monthly cap (USD)").value).toBe("");
+    expect(field("Alert threshold (credits)").disabled).toBe(true);
+    expect(field("Alert threshold (credits)").value).toBe("10000");
+    expect(field("Threshold (credits)").disabled).toBe(true);
+    expect(field("Threshold (credits)").value).toBe("");
+    expect(field("Top-up amount (credits)").value).toBe("");
+    expect(field("Monthly cap (credits)").value).toBe("");
     const readOnlySwitch = screen.getByRole("switch", {
       name: "Automatic top-up",
     });
@@ -483,10 +486,10 @@ describe("billing accounts", () => {
 
     // The drafts come back when the editor role returns.
     await changeRoleAndRefetch(api, ADMIN, BillingAccountRole.ADMIN);
-    expect(field("Alert threshold (USD)").value).toBe("42");
-    expect(field("Threshold (USD)").value).toBe("20");
-    expect(field("Top-up amount (USD)").value).toBe("50");
-    expect(field("Monthly cap (USD)").value).toBe("500");
+    expect(field("Alert threshold (credits)").value).toBe("42000");
+    expect(field("Threshold (credits)").value).toBe("20000");
+    expect(field("Top-up amount (credits)").value).toBe("50000");
+    expect(field("Monthly cap (credits)").value).toBe("500000");
     expect(
       screen
         .getByRole("switch", { name: "Automatic top-up" })
@@ -639,11 +642,11 @@ async function balanceText() {
 describe("overview", () => {
   test("shows the balance, the credit grants and their expiry", async () => {
     await renderAccount();
-    expect(await balanceText()).toBe("$12.35");
+    expect(await balanceText()).toBe("12,345.678 credits");
     const grants = await screen.findByRole("list", { name: "Credit grants" });
-    expect(grants.textContent).toContain("$2.35 of $10.00");
+    expect(grants.textContent).toContain("2,345.678 credits of 10,000 credits");
     expect(grants.textContent).toContain("Expires Nov 1, 2027");
-    expect(grants.textContent).toContain("$10.00 of $25.00");
+    expect(grants.textContent).toContain("10,000 credits of 25,000 credits");
   });
 
   test("labels the first credit grant date as the date the credit was added", async () => {
@@ -667,7 +670,7 @@ describe("overview", () => {
     const api = createFakeApi();
     api.accounts.get(ACCOUNT_ID)!.balance = -1_500_000n;
     await renderAccount(undefined, { api });
-    expect(await balanceText()).toBe("-$1.50");
+    expect(await balanceText()).toBe("-1,500 credits");
     expect(screen.getByText(/The balance is negative/)).toBeTruthy();
   });
 });
@@ -866,7 +869,7 @@ describe("subscription", () => {
       const card = await screen.findByRole("region", { name: "Subscription" });
       expect(
         await within(card).findByText(
-          `${price} per month. Each payment adds up to $10.00 in credit, based on the amount paid after discounts and before tax. Services need an active subscription.`,
+          `${price} per month. Each payment adds up to 10,000 credits, based on the amount paid after discounts and before tax. Services need an active subscription.`,
         ),
       ).toBeTruthy();
     },
@@ -1072,7 +1075,7 @@ describe("pending subscription polling", () => {
     const api = await renderPending(SubscriptionStatus.PENDING);
     expect(screen.getByText("Waiting for payment")).toBeTruthy();
     expect(topUpDisabled()).toBe(true);
-    expect(balanceNow()).toBe("$12.35");
+    expect(balanceNow()).toBe("12,345.678 credits");
 
     // Still PENDING: the page reads the subscription every 2 s and nothing else.
     api.calls.length = 0;
@@ -1092,7 +1095,7 @@ describe("pending subscription polling", () => {
     await advance(POLL_MS);
     expect(screen.queryByText("Waiting for payment")).toBeNull();
     expect(topUpDisabled()).toBe(false);
-    expect(balanceNow()).toBe("$22.35");
+    expect(balanceNow()).toBe("22,345.678 credits");
     expect(calls(api, "GetBalance").length).toBeGreaterThan(0);
 
     // The wait for late credit ends, and no timer remains.
@@ -1108,7 +1111,7 @@ describe("pending subscription polling", () => {
     await advance(POLL_MS);
     await advance(SETTLE_MS);
     expect(screen.queryByText("Waiting for payment")).toBeNull();
-    expect(balanceNow()).toBe("$12.35");
+    expect(balanceNow()).toBe("12,345.678 credits");
     expect(grantCount()).toBe(2);
 
     // The page keeps reading the balance of this account only.
@@ -1119,12 +1122,12 @@ describe("pending subscription polling", () => {
       expect(call.method).toBe("GetBalance");
       expect(call.request.billingAccountId).toBe(ACCOUNT_ID);
     }
-    expect(balanceNow()).toBe("$12.35");
+    expect(balanceNow()).toBe("12,345.678 credits");
 
     postCredit(api);
     await advance(POLL_MS);
     await advance(SETTLE_MS);
-    expect(balanceNow()).toBe("$22.35");
+    expect(balanceNow()).toBe("22,345.678 credits");
     expect(grantCount()).toBe(3);
   });
 
@@ -1136,7 +1139,7 @@ describe("pending subscription polling", () => {
     api.calls.length = 0;
     await advance(POLL_MS * 5);
     expect(api.calls).toEqual([]);
-    expect(balanceNow()).toBe("$12.35");
+    expect(balanceNow()).toBe("12,345.678 credits");
   });
 
   test("the wait for credit does not follow the user to another account", async () => {
@@ -1210,13 +1213,13 @@ describe("pending subscription polling", () => {
     await advance(SETTLE_MS);
     // The transition started a new read instead of reusing the held one.
     expect(calls(api, "GetBalance").length).toBeGreaterThan(0);
-    expect(balanceNow()).toBe("$22.35");
+    expect(balanceNow()).toBe("22,345.678 credits");
 
     // The old response arrives late and does not replace the fresh balance.
     releaseFirst();
     await advance(SETTLE_MS);
     await advance(SETTLE_MS);
-    expect(balanceNow()).toBe("$22.35");
+    expect(balanceNow()).toBe("22,345.678 credits");
   });
 
   test("an admin can top up after the confirmation", async () => {
@@ -1270,11 +1273,11 @@ describe("pending subscription polling", () => {
     rs.useRealTimers();
 
     const api = await renderPending(SubscriptionStatus.ACTIVE);
-    expect(balanceNow()).toBe("$12.35");
+    expect(balanceNow()).toBe("12,345.678 credits");
     postCredit(api);
     await advance(POLL_MS);
     await advance(SETTLE_MS);
-    expect(balanceNow()).toBe("$22.35");
+    expect(balanceNow()).toBe("22,345.678 credits");
     expect(grantCount()).toBe(3);
     await advance(CREDIT_WAIT_MS);
     api.calls.length = 0;
@@ -1307,7 +1310,7 @@ describe("pending subscription polling", () => {
     await advance(SETTLE_MS);
     expect(screen.queryByText("Waiting for payment")).toBeNull();
     expect(topUpDisabled()).toBe(false);
-    expect(balanceNow()).toBe("$22.35");
+    expect(balanceNow()).toBe("22,345.678 credits");
     await advance(CREDIT_WAIT_MS);
     const settledOffset = api.calls.length;
     await advance(POLL_MS * 5);
@@ -1318,7 +1321,7 @@ describe("pending subscription polling", () => {
     const checkout = fakeCheckout();
     const api = await renderPending(SubscriptionStatus.NONE, { checkout });
     const startingBalance = balanceNow();
-    expect(startingBalance).toBe("$12.35");
+    expect(startingBalance).toBe("12,345.678 credits");
 
     await act(async () => {
       fireEvent.click(
@@ -1369,7 +1372,7 @@ describe("pending subscription polling", () => {
     await advance(SETTLE_MS);
     expect(screen.queryByText("Waiting for payment")).toBeNull();
     expect(topUpDisabled()).toBe(false);
-    expect(balanceNow()).toBe("$22.35");
+    expect(balanceNow()).toBe("22,345.678 credits");
   });
 });
 
@@ -1377,17 +1380,16 @@ describe("top-up", () => {
   async function openTopUp() {
     await click(await screen.findByRole("button", { name: "Top up" }));
     await settle(60);
-    return screen.getByRole("textbox", { name: "Amount (USD)" });
+    return screen.getByRole("textbox", { name: "Amount (credits)" });
   }
 
   test("tells the accepted amount syntax with an example the field accepts", async () => {
     await renderAccount();
     const input = await openTopUp();
     const dialog = screen.getByRole("dialog");
-    const guidance =
-      /Type an amount with a period as the decimal separator, commas for thousands and whole cents only, for example \$1,000\.00\./;
+    const guidance = /Enter credits in multiples of 10, for example 25,000\./;
     expect(within(dialog).getByText(guidance)).toBeTruthy();
-    await type(input, "1,000.00");
+    await type(input, "25,000");
     await click(within(dialog).getByRole("button", { name: "Top up" }));
     await settle(60);
     expect(screen.queryByText(/Enter at (least|most)/)).toBeNull();
@@ -1398,10 +1400,10 @@ describe("top-up", () => {
     const input = await openTopUp();
     expect(document.activeElement).toBe(input);
     for (const [value, message] of [
-      ["24.99", "Enter at least $25.00."],
-      ["10000.01", "Enter at most $10,000.00."],
-      ["25.001", "Use whole cents (at most 2 decimal places)."],
-      ["abc", "Enter an amount in USD, for example 25.00."],
+      ["24990", "Enter at least 25,000."],
+      ["10000010", "Enter at most 10,000,000."],
+      ["25001", "Enter a multiple of 10 credits."],
+      ["abc", "Enter a credit amount, for example 25,000."],
     ] as const) {
       await type(input, value);
       await click(
@@ -1417,7 +1419,7 @@ describe("top-up", () => {
   test("sends bigint micro-USD and reuses the idempotency key for retries of one top-up", async () => {
     const { api } = await renderAccount();
     const input = await openTopUp();
-    await type(input, "25.50");
+    await type(input, "25500");
     api.failNext.set(
       "CreateTopUp",
       new ConnectError("Polar is unavailable", Code.Unavailable),
@@ -1450,7 +1452,7 @@ describe("top-up", () => {
     });
     expect(screen.queryByRole("dialog")).toBeNull();
     // A new top-up of the same amount gets a new key.
-    await type(await openTopUp(), "25.50");
+    await type(await openTopUp(), "25500");
     await click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "Top up",
@@ -1466,7 +1468,7 @@ describe("top-up", () => {
   test("a payment that the bank must confirm links to its page and stays open until a retry", async () => {
     const { api } = await renderAccount();
     const input = await openTopUp();
-    await type(input, "26.75");
+    await type(input, "26750");
     api.topUpPaymentUrls = [
       "https://polar.test/pay/first",
       "https://polar.test/pay/second",
@@ -1482,7 +1484,7 @@ describe("top-up", () => {
     expect(link()?.getAttribute("href")).toBe("https://polar.test/pay/first");
     expect(link()?.getAttribute("target")).toBe("_blank");
     expect(link()?.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(screen.queryByText(/Polar accepted the \$26\.75/)).toBeNull();
+    expect(screen.queryByText(/Polar accepted the 26,750 credits/)).toBeNull();
 
     // The link expires. A retry of the same top-up returns a new one.
     const retry = () =>
@@ -1495,7 +1497,9 @@ describe("top-up", () => {
     await retry();
     await settle(60);
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByText(/Polar accepted the \$26\.75 top-up/)).toBeTruthy();
+    expect(
+      screen.getByText(/Polar accepted the 26,750 credits top-up/),
+    ).toBeTruthy();
     const keys = calls(api, "CreateTopUp").map((r) => r.idempotencyKey);
     expect(keys).toHaveLength(3);
     expect(new Set(keys).size).toBe(1);
@@ -1515,17 +1519,17 @@ describe("usage", () => {
     const { api } = await renderAccount(VIEWER);
     await openTab("Usage");
     expect((await screen.findByLabelText("Usage total")).textContent).toBe(
-      "$1.25",
+      "1,254.567 credits",
     );
     const table = screen.getByRole("table");
     expect(table.textContent).toContain("Relay egress");
     expect(table.textContent).toContain("1,048,576 bytes");
-    expect(table.textContent).toContain("$0.004567");
+    expect(table.textContent).toContain("4.567 credits");
     expect(table.textContent).toContain("12,000 calls");
     const ledger = screen.getByRole("list", { name: "Ledger entries" });
-    expect(ledger.textContent).toContain("-$0.000123");
+    expect(ledger.textContent).toContain("-0.123 credits");
     expect(ledger.textContent).toContain("OwnSand · org-1 · Relay egress");
-    expect(ledger.textContent).toContain("+$10.00");
+    expect(ledger.textContent).toContain("+10,000 credits");
     // An earlier month.
     expect(
       (screen.getByRole("button", { name: "Next month" }) as HTMLButtonElement)
@@ -1534,7 +1538,7 @@ describe("usage", () => {
     await click(screen.getByRole("button", { name: "Previous month" }));
     await settle(60);
     expect(await screen.findByText("No usage in this month")).toBeTruthy();
-    expect(screen.getByLabelText("Usage total").textContent).toBe("$0.00");
+    expect(screen.getByLabelText("Usage total").textContent).toBe("0 credits");
     expect(pageTokens(api, "ListUsageSummary")).toEqual(["", ""]);
     const months = calls(api, "ListUsageSummary");
     expect(months[0]).toEqual(
@@ -2850,7 +2854,7 @@ describe("settings", () => {
 
     expect(
       (await screen.findByText("Monthly cap usage")).nextSibling?.textContent,
-    ).toBe("$25.00");
+    ).toBe("25,000 credits");
     expect(
       screen.getByText(/Automatic top-ups in progress count toward the cap\./),
     ).toBeTruthy();
@@ -2860,17 +2864,15 @@ describe("settings", () => {
   test("tells the accepted amount syntax on every amount field", async () => {
     await renderAccount(ADMIN);
     await openTab("Settings");
-    await screen.findByRole("textbox", { name: "Threshold (USD)" });
+    await screen.findByRole("textbox", { name: "Threshold (credits)" });
     const syntax = (example: string) =>
-      new RegExp(
-        `Type an amount with a period as the decimal separator, commas for thousands and whole cents only, for example \\${example}\\.`,
-      );
+      new RegExp(`Enter credits in multiples of 10, for example ${example}\\.`);
     // The fields show the guidance while automatic top-up is off ...
     for (const [name, example] of [
-      ["Threshold (USD)", "$1,000.00"],
-      ["Top-up amount (USD)", "$1,000.00"],
-      ["Monthly cap (USD)", "$10,000.00"],
-      ["Alert threshold (USD)", "$1,000.00"],
+      ["Threshold (credits)", "25,000"],
+      ["Top-up amount (credits)", "25,000"],
+      ["Monthly cap (credits)", "10,000,000"],
+      ["Alert threshold (credits)", "25,000"],
     ] as const) {
       expect(
         screen.getByRole("textbox", { name, description: syntax(example) }),
@@ -2880,9 +2882,9 @@ describe("settings", () => {
     await click(screen.getByRole("switch", { name: "Automatic top-up" }));
     expect(
       screen.getByRole("textbox", {
-        name: "Top-up amount (USD)",
+        name: "Top-up amount (credits)",
         description: new RegExp(
-          `\\$25\\.00 to \\$10,000\\.00\\. Tax is added on top\\. ${syntax("$1,000.00").source}`,
+          `25,000 credits to 10,000,000 credits\\. 1,000 credits cost 1 USD before tax\\. ${syntax("25,000").source}`,
         ),
       }),
     ).toBeTruthy();
@@ -2894,44 +2896,48 @@ describe("settings", () => {
     await click(
       await screen.findByRole("switch", { name: "Automatic top-up" }),
     );
-    const threshold = screen.getByRole("textbox", { name: "Threshold (USD)" });
-    const amount = screen.getByRole("textbox", { name: "Top-up amount (USD)" });
-    const cap = screen.getByRole("textbox", { name: "Monthly cap (USD)" });
+    const threshold = screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    });
+    const amount = screen.getByRole("textbox", {
+      name: "Top-up amount (credits)",
+    });
+    const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
     const form = threshold.closest("form")!;
     const save = within(form).getByRole("button", { name: "Save" });
-    await type(threshold, "9.99");
-    await type(amount, "24.99");
+    await type(threshold, "9990");
+    await type(amount, "24990");
     await click(save);
     expect(
       within(form).getByRole("textbox", {
-        name: "Threshold (USD)",
-        description: /Enter at least \$10\.00\./,
+        name: "Threshold (credits)",
+        description: /Enter at least 10,000\./,
       }),
     ).toBe(threshold);
     expect(
       within(form).getByRole("textbox", {
-        name: "Top-up amount (USD)",
-        description: /Enter at least \$25\.00\./,
+        name: "Top-up amount (credits)",
+        description: /Enter at least 25,000\./,
       }),
     ).toBe(amount);
     expect(
       within(form).getByRole("textbox", {
-        name: "Monthly cap (USD)",
+        name: "Monthly cap (credits)",
         description: /Enter an amount\./,
       }),
     ).toBe(cap);
-    await type(threshold, "10");
-    await type(amount, "50");
-    await type(cap, "40");
+    await type(threshold, "10000");
+    await type(amount, "50000");
+    await type(cap, "40000");
     await click(save);
     expect(
       within(form).getByRole("textbox", {
-        name: "Monthly cap (USD)",
-        description: /Enter at least the top-up amount \(\$50\.00\)\./,
+        name: "Monthly cap (credits)",
+        description: /Enter at least the top-up amount \(50,000\)\./,
       }),
     ).toBe(cap);
     expect(calls(api, "UpdateAutoTopUpSettings")).toHaveLength(0);
-    await type(cap, "200.00");
+    await type(cap, "200000");
     await click(save);
     await settle(60);
     expect(calls(api, "UpdateAutoTopUpSettings")).toEqual([
@@ -2950,11 +2956,11 @@ describe("settings", () => {
     const { api } = await renderAccount(ADMIN);
     await openTab("Settings");
     const amount = await screen.findByRole("textbox", {
-      name: "Top-up amount (USD)",
+      name: "Top-up amount (credits)",
     });
-    await type(amount, "75");
+    await type(amount, "75000");
     expect(screen.getByText("Monthly cap usage").nextSibling?.textContent).toBe(
-      "$0.00",
+      "0 credits",
     );
     const fake = api.accounts.get(ACCOUNT_ID)!;
     fake.autoTopUp = {
@@ -2969,7 +2975,7 @@ describe("settings", () => {
     await settle(60);
     expect(calls(api, "GetAutoTopUpSettings").length).toBeGreaterThan(before);
     expect(screen.getByText("Monthly cap usage").nextSibling?.textContent).toBe(
-      "$30.00",
+      "30,000 credits",
     );
     expect(
       screen.getByText("Failed top-ups in a row").nextSibling?.textContent,
@@ -2977,19 +2983,19 @@ describe("settings", () => {
     expect(
       (
         screen.getByRole("textbox", {
-          name: "Top-up amount (USD)",
+          name: "Top-up amount (credits)",
         }) as HTMLInputElement
       ).value,
-    ).toBe("75");
+    ).toBe("75000");
   });
 
   test("a refetch that changes a saved editable value resets the automatic top-up form", async () => {
     const { api } = await renderAccount(ADMIN);
     await openTab("Settings");
     const amount = await screen.findByRole("textbox", {
-      name: "Top-up amount (USD)",
+      name: "Top-up amount (credits)",
     });
-    await type(amount, "75");
+    await type(amount, "75000");
     const fake = api.accounts.get(ACCOUNT_ID)!;
     fake.autoTopUp = { ...fake.autoTopUp, amountUsdMicros: 40_000_000n };
     await act(async () => {
@@ -2999,10 +3005,10 @@ describe("settings", () => {
     expect(
       (
         screen.getByRole("textbox", {
-          name: "Top-up amount (USD)",
+          name: "Top-up amount (credits)",
         }) as HTMLInputElement
       ).value,
-    ).toBe("40.00");
+    ).toBe("40000");
   });
 
   test("rejects an enabled automatic top-up amount above $10,000 without a request", async () => {
@@ -3011,18 +3017,22 @@ describe("settings", () => {
     await click(
       await screen.findByRole("switch", { name: "Automatic top-up" }),
     );
-    const threshold = screen.getByRole("textbox", { name: "Threshold (USD)" });
-    const amount = screen.getByRole("textbox", { name: "Top-up amount (USD)" });
-    const cap = screen.getByRole("textbox", { name: "Monthly cap (USD)" });
+    const threshold = screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    });
+    const amount = screen.getByRole("textbox", {
+      name: "Top-up amount (credits)",
+    });
+    const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
     const form = threshold.closest("form")!;
     const save = within(form).getByRole("button", { name: "Save" });
-    await type(threshold, "10");
-    await type(amount, "15000");
-    await type(cap, "20000");
+    await type(threshold, "10000");
+    await type(amount, "15000000");
+    await type(cap, "20000000");
     await click(save);
-    expect(screen.getByText("Enter at most $10,000.00.")).toBeTruthy();
+    expect(screen.getByText("Enter at most 10,000,000.")).toBeTruthy();
     expect(calls(api, "UpdateAutoTopUpSettings")).toHaveLength(0);
-    await type(amount, "10000");
+    await type(amount, "10000000");
     await click(save);
     await settle(60);
     expect(calls(api, "UpdateAutoTopUpSettings")).toEqual([
@@ -3042,22 +3052,26 @@ describe("settings", () => {
     await click(
       await screen.findByRole("switch", { name: "Automatic top-up" }),
     );
-    const threshold = screen.getByRole("textbox", { name: "Threshold (USD)" });
-    const amount = screen.getByRole("textbox", { name: "Top-up amount (USD)" });
-    const cap = screen.getByRole("textbox", { name: "Monthly cap (USD)" });
+    const threshold = screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    });
+    const amount = screen.getByRole("textbox", {
+      name: "Top-up amount (credits)",
+    });
+    const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
     const save = within(threshold.closest("form")!).getByRole("button", {
       name: "Save",
     });
-    await type(threshold, "99999999999999");
-    await type(amount, "25");
-    await type(cap, "99999999999999");
+    await type(threshold, "99999999999999000");
+    await type(amount, "25000");
+    await type(cap, "99999999999999000");
     await click(save);
     expect(
-      screen.getAllByText("Enter at most $9,223,372,036,854.77."),
+      screen.getAllByText("Enter at most 9,223,372,036,854,770."),
     ).toHaveLength(2);
     expect(calls(api, "UpdateAutoTopUpSettings")).toHaveLength(0);
-    await type(threshold, "9223372036854.77");
-    await type(cap, "9223372036854.77");
+    await type(threshold, "9223372036854770");
+    await type(cap, "9223372036854770");
     await click(save);
     await settle(60);
     expect(calls(api, "UpdateAutoTopUpSettings")).toEqual([
@@ -3075,15 +3089,15 @@ describe("settings", () => {
     await renderAccount(undefined, { api });
     await openTab("Settings");
     const input = await screen.findByRole("textbox", {
-      name: "Alert threshold (USD)",
+      name: "Alert threshold (credits)",
     });
     const save = within(input.closest("form")!).getByRole("button", {
       name: "Save",
     });
-    await type(input, "9223372036854.78");
+    await type(input, "9223372036854780");
     await click(save);
     expect(
-      screen.getByText("Enter at most $9,223,372,036,854.77."),
+      screen.getByText("Enter at most 9,223,372,036,854,770."),
     ).toBeTruthy();
     expect(calls(api, "UpdateAlertSettings")).toHaveLength(0);
   });
@@ -3093,16 +3107,16 @@ describe("settings", () => {
     await renderAccount(undefined, { api });
     await openTab("Settings");
     const input = await screen.findByRole("textbox", {
-      name: "Alert threshold (USD)",
+      name: "Alert threshold (credits)",
     });
-    expect((input as HTMLInputElement).value).toBe("10.00");
+    expect((input as HTMLInputElement).value).toBe("10000");
     const save = within(input.closest("form")!).getByRole("button", {
       name: "Save",
     });
     await type(input, "-1");
     await click(save);
     expect(
-      screen.getByText("Enter an amount in USD, for example 25.00."),
+      screen.getByText("Enter a credit amount, for example 25,000."),
     ).toBeTruthy();
     await type(input, "0");
     await click(save);
@@ -3120,13 +3134,13 @@ describe("settings", () => {
     await renderAccount(VIEWER);
     await openTab("Settings");
     const threshold = await screen.findByRole("textbox", {
-      name: "Threshold (USD)",
+      name: "Threshold (credits)",
     });
     expect((threshold as HTMLInputElement).disabled).toBe(true);
     expect(
       (
         screen.getByRole("textbox", {
-          name: "Alert threshold (USD)",
+          name: "Alert threshold (credits)",
         }) as HTMLInputElement
       ).disabled,
     ).toBe(true);
@@ -3428,9 +3442,9 @@ describe("failed background refetches", () => {
     const { api } = await renderAccount(ADMIN);
     await openTab("Settings");
     const amount = await screen.findByRole("textbox", {
-      name: "Top-up amount (USD)",
+      name: "Top-up amount (credits)",
     });
-    await type(amount, "75");
+    await type(amount, "75000");
     api.failNext.set("GetBillingAccount", BACKGROUND_FAILURE);
     await refocus();
     expect(screen.getByText(BUSY)).toBeTruthy();
@@ -3447,10 +3461,10 @@ describe("failed background refetches", () => {
     expect(
       (
         screen.getByRole("textbox", {
-          name: "Top-up amount (USD)",
+          name: "Top-up amount (credits)",
         }) as HTMLInputElement
       ).value,
-    ).toBe("75");
+    ).toBe("75000");
 
     // Try again reads the account again and clears the notice.
     const before = calls(api, "GetBillingAccount").length;
@@ -3461,10 +3475,10 @@ describe("failed background refetches", () => {
     expect(
       (
         screen.getByRole("textbox", {
-          name: "Top-up amount (USD)",
+          name: "Top-up amount (credits)",
         }) as HTMLInputElement
       ).value,
-    ).toBe("75");
+    ).toBe("75000");
   });
 
   test("a failed refetch of the account keeps an open dialog and its input", async () => {
@@ -3710,7 +3724,7 @@ describe("continuation of the billing history lists", () => {
       await openTab("Usage");
       await waitFor(() => expect(moreButton(entry).disabled).toBe(false));
       expect(rowCount(entry.list)).toBe(200);
-      expect(usageTotal()).toBe("$201.00");
+      expect(usageTotal()).toBe("201,000 credits");
       expect(pageTokens(api, entry.method)).toEqual([""]);
       return { account, api };
     }
@@ -3721,11 +3735,11 @@ describe("continuation of the billing history lists", () => {
 
       await click(moreButton(entry));
 
-      await waitFor(() => expect(usageTotal()).toBe("$203.00"));
+      await waitFor(() => expect(usageTotal()).toBe("203,000 credits"));
       expect(rowCount(entry.list)).toBe(201);
       expect(
         screen.getByText("usage-org-0201").closest("tr")?.textContent,
-      ).toContain("$3.00");
+      ).toContain("3,000 credits");
       expect(pageTokens(api, entry.method)).toEqual(["", nonemptyPageToken]);
     });
 
@@ -3736,7 +3750,7 @@ describe("continuation of the billing history lists", () => {
 
       await click(moreButton(entry));
 
-      await waitFor(() => expect(usageTotal()).toBe("$203.00"));
+      await waitFor(() => expect(usageTotal()).toBe("203,000 credits"));
       expect(rowCount(entry.list)).toBe(200);
       expect(screen.queryByText(entry.more, { selector: "button" })).toBeNull();
       expect(pageTokens(api, entry.method)).toEqual(["", nonemptyPageToken]);

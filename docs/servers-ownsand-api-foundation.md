@@ -324,12 +324,12 @@ Status: implemented: [metering](#metering), [usage reporting](#usage-outbox-and-
 - R2 storage: in each window, the control plane samples the stored bytes of the organization's exported snapshots (the part sizes of each snapshot in the export state `EXPORTED`) and counts them as byte-seconds: stored bytes × 300. The part sizes are the sizes that the agent reported in the export result, and the snapshot is billed from them as soon as it is `EXPORTED`. After every upload URL of the export attempt expired, the [export verification](#storage) compares them with the objects that R2 holds and fails the export when they differ, which removes the part manifest and so stops the usage.
 - Amounts: the quantity of each (organization, meter, window) is exact below the ceiling of 9,223,372,036,854,775,807 (the largest `int64`, `math.MaxInt64`). Quantities saturate at that ceiling and never wrap: an in-memory addition, a persisted counter addition, a move of a late count to the oldest open window and the R2 byte-seconds all cap there. The amount is computed once per window and rounded up (ceil) to a whole micro-USD, with a 128-bit intermediate so that no product overflows. The final rounded micro-USD amount is capped at the same ceiling, so an amount whose rounded value exceeds it is reported as 9,223,372,036,854,775,807:
 
-| Meter          | Quantity     | Amount in micro-USD                                                                                   |
-| -------------- | ------------ | ----------------------------------------------------------------------------------------------------- |
-| `RELAY_EGRESS` | bytes        | ceil(bytes × 90,000 / 2^30) ($0.09 per GiB)                                                           |
-| `R2_STORAGE`   | byte-seconds | ceil(byte-seconds × 30,000 / (2^30 × 3,600 × 730)) ($0.03 per GiB-month, 730 GiB-hours per GiB-month) |
-| `CLASS_A_RPC`  | calls        | ceil(calls × 45 / 10) ($4.50 per million calls)                                                       |
-| `CLASS_B_RPC`  | calls        | ceil(calls × 36 / 100) ($0.36 per million calls)                                                      |
+| Meter          | Quantity     | Amount in micro-USD                                                                                        |
+| -------------- | ------------ | ---------------------------------------------------------------------------------------------------------- |
+| `RELAY_EGRESS` | bytes        | ceil(bytes × 90,000 / 2^30) (90 credits per GiB)                                                           |
+| `R2_STORAGE`   | byte-seconds | ceil(byte-seconds × 30,000 / (2^30 × 3,600 × 730)) (30 credits per GiB-month, 730 GiB-hours per GiB-month) |
+| `CLASS_A_RPC`  | calls        | ceil(calls × 45 / 10) (4,500 credits per million calls)                                                    |
+| `CLASS_B_RPC`  | calls        | ceil(calls × 36 / 100) (360 credits per million calls)                                                     |
 
 - A window with a quantity of 0 produces no report.
 - Each instance schedules a flush attempt every 30 seconds to add its counts to shared counter rows in Postgres. It also attempts a final flush during graceful shutdown. A process exit can lose all usage counts that have yet to commit. Repeated flush failures can leave more than 30 seconds of usage in memory.

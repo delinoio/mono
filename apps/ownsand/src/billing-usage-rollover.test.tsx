@@ -125,7 +125,7 @@ describe("the billing usage at a UTC month boundary", () => {
         .getAllByRole("row")
         .slice(1)
         .map((row) => within(row).getAllByRole("cell").at(-1)!.textContent);
-      expect(decemberCosts.some((cost) => !/^\$0(\.0+)?$/.test(cost!))).toBe(
+      expect(decemberCosts.some((cost) => !/^0 credits$/.test(cost!))).toBe(
         true,
       );
 
@@ -144,7 +144,7 @@ describe("the billing usage at a UTC month boundary", () => {
         .slice(1)
         .map((row) => within(row).getAllByRole("cell").at(-1)!.textContent);
       expect(januaryCosts).toHaveLength(decemberCosts.length);
-      for (const cost of januaryCosts) expect(cost).toMatch(/^\$0(\.0+)?$/);
+      for (const cost of januaryCosts) expect(cost).toMatch(/^0 credits$/);
     },
     3 * WAIT.timeout + TEST_SETUP_MS,
   );

@@ -3740,18 +3740,18 @@ describe("billing settings", () => {
           .slice(1)
           .map((r) => r.textContent);
         expect(rows).toEqual([
-          "Relay egress12.50 GiB$1.13",
-          "R2 snapshot storage0.986 GiB-months$0.03",
-          "Class A RPCs1,240 calls$0.00558",
-          "Class B RPCs18,400 calls$0.006624",
+          "Relay egress12.50 GiB1,125 credits",
+          "R2 snapshot storage0.986 GiB-months29.59 credits",
+          "Class A RPCs1,240 calls5.58 credits",
+          "Class B RPCs18,400 calls6.624 credits",
         ]);
-        expect(text).toContain("$1.17");
+        expect(text).toContain("1,166.794 credits");
         if (state === MockBillingState.AllowedLinked) {
           expect(text).toContain("Acme Robotics billing");
-          expect(text).toContain("$42.52");
+          expect(text).toContain("42,517.3 credits");
         } else {
           expect(text).toContain("Research lab credits");
-          expect(text).toContain("-$1.23 (debt)");
+          expect(text).toContain("-1,234.567 credits (debt)");
         }
         expect(
           within(section!).getByRole("link", { name: "accounts.delino.io" }),

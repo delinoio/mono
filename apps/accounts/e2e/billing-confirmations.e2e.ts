@@ -223,9 +223,9 @@ describe("manual top-up after a role refresh", () => {
     await expect(screen.getByText("Your role: Admin")).toBeVisible();
     const launch = screen.getByRole("button", "Top up", { exact: true });
     const dialog = screen.getByRole("dialog", "Top up credit");
-    const amount = dialog.getByRole("textbox", "Amount (USD)");
+    const amount = dialog.getByRole("textbox", "Amount (credits)");
     await launch.click();
-    await amount.fill("40.00");
+    await amount.fill("40000");
 
     await browser.evaluate(
       (roles) => window.billingConfirmations.setRoles(roles).then(() => null),
@@ -246,7 +246,7 @@ describe("manual top-up after a role refresh", () => {
     await app.screenshot("top-up-access-restored");
 
     await launch.click();
-    await expect(amount).toHaveValue("25.00");
+    await expect(amount).toHaveValue("25000");
     await app.screenshot("top-up-opened-again");
     expect(
       await browser.evaluate(() => window.billingConfirmations.topUpRequests()),
@@ -262,9 +262,9 @@ describe("manual top-up after a role refresh", () => {
     await expect(screen.getByText("Your role: Owner")).toBeVisible();
     await screen.getByRole("button", "Top up", { exact: true }).click();
     const dialog = screen.getByRole("dialog", "Top up credit");
-    const amount = dialog.getByRole("textbox", "Amount (USD)");
+    const amount = dialog.getByRole("textbox", "Amount (credits)");
     const submit = dialog.getByRole("button", "Top up", { exact: true });
-    await amount.fill("40.00");
+    await amount.fill("40000");
     await browser.evaluate(() => {
       window.billingConfirmations.failNextTopUp();
       return null;
@@ -286,7 +286,9 @@ describe("manual top-up after a role refresh", () => {
     );
     await expect(screen.getByText("Your role: Admin")).toBeVisible();
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("Submitted top-up: $40.00.")).toBeVisible();
+    await expect(
+      dialog.getByText("Submitted top-up: 40,000 credits."),
+    ).toBeVisible();
     await app.screenshot("top-up-recovery-retained");
     await dialog.getByRole("button", "Retry top-up").click();
     await expect(dialog).toBeHidden();
@@ -313,7 +315,7 @@ describe("manual top-up recovery", () => {
       window.billingConfirmations.holdTopUp(),
     );
     await launch.click();
-    await dialog.getByRole("textbox", "Amount (USD)").fill("30.00");
+    await dialog.getByRole("textbox", "Amount (credits)").fill("30000");
     await dialog.getByRole("button", "Top up", { exact: true }).click();
     await expect(
       dialog.getByText("Waiting for the top-up response."),
@@ -322,7 +324,9 @@ describe("manual top-up recovery", () => {
     await expect(dialog).toBeHidden();
     await waitForDialogExit(browser);
     await launch.click();
-    await expect(dialog.getByText("Submitted top-up: $30.00.")).toBeVisible();
+    await expect(
+      dialog.getByText("Submitted top-up: 30,000 credits."),
+    ).toBeVisible();
     await expect(retry).toBeDisabled();
     const [first] = await requests();
     expect(first).toEqual({
@@ -375,16 +379,16 @@ describe("manual top-up recovery", () => {
       }, held);
       // The accepted top-up starts a replacement read; the held one is dropped.
       await expect.poll(reads).toBe(2);
-      await expect(screen.getByText("$22.35")).toBeVisible();
-      // Release the held read and wait for its stale response ($12.35) to
+      await expect(screen.getByText("22,345.678 credits")).toBeVisible();
+      // Release the held read and wait for its stale response (12,345.678 credits) to
       // reach the page, so the assertions below run after it was delivered.
       const aborted = await browser.evaluate(() => {
         window.billingConfirmations.releaseFirstBalanceRead();
         return window.billingConfirmations.waitForFirstBalanceSettled();
       });
       expect(aborted).toBe(true);
-      await expect(screen.getByText("$22.35")).toBeVisible();
-      await expect(screen.getByText("$12.35")).toBeHidden();
+      await expect(screen.getByText("22,345.678 credits")).toBeVisible();
+      await expect(screen.getByText("12,345.678 credits")).toBeHidden();
       expect(await reads()).toBe(2);
       await app.screenshot("balance-after-top-up-replaced-first-read");
     });
@@ -398,7 +402,7 @@ describe("manual top-up recovery", () => {
     await app.open(FIXTURE);
     const launch = screen.getByRole("button", "Top up", { exact: true });
     const dialog = screen.getByRole("dialog", "Top up credit");
-    const input = dialog.getByRole("textbox", "Amount (USD)");
+    const input = dialog.getByRole("textbox", "Amount (credits)");
     const submit = dialog.getByRole("button", "Top up", { exact: true });
     const readCount = () =>
       browser.evaluate(() => window.billingConfirmations.balanceReadCount());
@@ -407,7 +411,7 @@ describe("manual top-up recovery", () => {
       window.billingConfirmations.holdTopUp(),
     );
     await launch.click();
-    await input.fill("30.00");
+    await input.fill("30000");
     await submit.click();
     await expect(
       dialog.getByText("Waiting for the top-up response."),
@@ -417,11 +421,11 @@ describe("manual top-up recovery", () => {
     await waitForDialogExit(browser);
     await launch.click();
     await dialog.getByRole("button", "Make another top-up").click();
-    await expect(input).toHaveValue("25.00");
+    await expect(input).toHaveValue("25000");
     const additional = await browser.evaluate(() =>
       window.billingConfirmations.holdTopUp(),
     );
-    await input.fill("30.00");
+    await input.fill("30000");
     await submit.click();
     await expect(
       dialog.getByText("Waiting for the top-up response."),
@@ -432,9 +436,13 @@ describe("manual top-up recovery", () => {
     expect(requests).toHaveLength(2);
     expect(requests[0]!.amount).toBe(requests[1]!.amount);
     expect(requests[0]!.key).not.toBe(requests[1]!.key);
-    const earlier = dialog.getByRole("button", "Review $30.00 top-up from", {
-      exact: false,
-    });
+    const earlier = dialog.getByRole(
+      "button",
+      "Review 30,000 credits top-up from",
+      {
+        exact: false,
+      },
+    );
     await expect(earlier).toBeVisible();
     const reads = await readCount();
 
@@ -449,7 +457,9 @@ describe("manual top-up recovery", () => {
     ).toBeVisible();
     await expect(dialog.getByRole("button", "Retry top-up")).toBeDisabled();
     await expect(
-      screen.getByText("Polar accepted the $30.00 top-up.", { exact: false }),
+      screen.getByText("Polar accepted the 30,000 credits top-up.", {
+        exact: false,
+      }),
     ).toBeHidden();
     await app.screenshot("additional-top-up-after-late-acceptance");
 
@@ -468,13 +478,13 @@ describe("manual top-up recovery", () => {
     await app.open(`${FIXTURE}?two-accounts`);
     const launch = screen.getByRole("button", "Top up", { exact: true });
     const dialog = screen.getByRole("dialog", "Top up credit");
-    const input = dialog.getByRole("textbox", "Amount (USD)");
+    const input = dialog.getByRole("textbox", "Amount (credits)");
     const submit = dialog.getByRole("button", "Top up", { exact: true });
     const requests = () =>
       browser.evaluate(() => window.billingConfirmations.topUpRequests());
 
     await launch.click();
-    await input.fill("30.00");
+    await input.fill("30000");
     await browser.evaluate(() => {
       window.billingConfirmations.failNextTopUp();
       return null;
@@ -504,7 +514,7 @@ describe("manual top-up recovery", () => {
       screen.getByRole("heading", "Account 0001", { level: 1 }),
     ).toBeVisible();
     await launch.click();
-    await expect(input).toHaveValue("25.00");
+    await expect(input).toHaveValue("25000");
     await expect(retry).toBeHidden();
     await submit.click();
     await expect(dialog).toBeHidden();
@@ -570,7 +580,7 @@ describe("dialog and drawer action rows", () => {
       );
       await screen.getByRole("button", messages["balance.topUp"]).click();
       const dialog = browser.locator("[role=dialog]");
-      await dialog.getByRole("textbox", messages["topUp.amount"]).fill("30.00");
+      await dialog.getByRole("textbox", messages["topUp.amount"]).fill("30000");
       await dialog
         .getByRole("button", messages["topUp.submit"], { exact: true })
         .click();
@@ -696,7 +706,7 @@ describe("top-up retry window on the monotonic clock", () => {
   const MINUTE = 60 * 1000;
   const EXPIRED = "The safe retry period has ended.";
 
-  // Submits $30.00, makes the first request end with an ambiguous error and
+  // Submits 30,000 credits, makes the first request end with an ambiguous error and
   // leaves the dialog open on the Retry action.
   // With `freezeClocks`, both clocks stop before the submission, so the retry
   // window ends exactly 24 hours after the clock readings that `moveClocks`
@@ -712,7 +722,7 @@ describe("top-up retry window on the monotonic clock", () => {
     await app.open(FIXTURE);
     await screen.getByRole("button", "Top up", { exact: true }).click();
     const dialog = screen.getByRole("dialog", "Top up credit");
-    await dialog.getByRole("textbox", "Amount (USD)").fill("30.00");
+    await dialog.getByRole("textbox", "Amount (credits)").fill("30000");
     if (freezeClocks) {
       await browser.evaluate(() => window.billingConfirmations.freezeClocks());
     }
@@ -903,11 +913,11 @@ describe("top-up retry window on the monotonic clock", () => {
     });
     const launch = screen.getByRole("button", "Top up", { exact: true });
     await launch.click();
-    await dialog.getByRole("textbox", "Amount (USD)").fill("30.00");
+    await dialog.getByRole("textbox", "Amount (credits)").fill("30000");
     await dialog.getByRole("button", "Top up", { exact: true }).click();
     await expect(retry).toBeEnabled();
     await dialog.getByRole("button", "Make another top-up").click();
-    await dialog.getByRole("textbox", "Amount (USD)").fill("30.00");
+    await dialog.getByRole("textbox", "Amount (credits)").fill("30000");
     await dialog.getByRole("button", "Top up", { exact: true }).click();
     await expect.poll(async () => (await requests()).length).toBe(4);
     const [, , third, fourth] = await requests();
@@ -1122,7 +1132,9 @@ describe("top-up payment confirmation", () => {
     await expect(
       screen
         .getByRole("listitem")
-        .getByText("Polar accepted the $25.00 top-up.", { exact: false }),
+        .getByText("Polar accepted the 25,000 credits top-up.", {
+          exact: false,
+        }),
     ).toBeVisible();
     const keys = (
       await browser.evaluate(() => window.billingConfirmations.topUpRequests())

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   amountErrorMessage,
-  formatUsdInputSyntax,
+  formatCreditInputSyntax,
   MAX_WHOLE_CENT_INT64_USD_MICROS,
-  parseUsdCents,
+  parseCredits,
   usd,
 } from "./money.ts";
 import { englishText, type Text } from "./text.ts";
@@ -136,7 +136,7 @@ export const AUTO_TOP_UP_MIN_AMOUNT_USD_MICROS = usd(25n);
  * accepted by `checkTopUpAmount`, the automatic top-up threshold and amount
  * checks and `checkAlertThreshold`, and it uses a thousands separator.
  */
-export const AMOUNT_INPUT_EXAMPLE_USD_MICROS = usd(1_000n);
+export const AMOUNT_INPUT_EXAMPLE_USD_MICROS = usd(25n);
 
 /**
  * The example of the automatic top-up monthly cap. The cap must be at least
@@ -148,7 +148,7 @@ export const MONTHLY_CAP_INPUT_EXAMPLE_USD_MICROS = TOP_UP_MAX_USD_MICROS;
 export const DEFAULT_ALERT_THRESHOLD_USD_MICROS = usd(10n);
 
 /**
- * Checks an amount in whole cents with optional limits (inclusive). Every
+ * Checks a multiple of 10 credits with optional limits (inclusive). Every
  * comparison is between `bigint` micro-USD values. An amount never exceeds
  * `MAX_WHOLE_CENT_INT64_USD_MICROS`, the largest value that the API field
  * (`int64`) can carry; a smaller `limits.max` takes precedence.
@@ -158,7 +158,7 @@ export function checkAmount(
   limits: { min?: bigint; max?: bigint } = {},
   text: Text = englishText,
 ): Checked<bigint> {
-  const parsed = parseUsdCents(input);
+  const parsed = parseCredits(input);
   if (!parsed.ok) {
     return { ok: false, error: amountErrorMessage(parsed.error, text) };
   }
@@ -166,7 +166,7 @@ export function checkAmount(
     return {
       ok: false,
       error: text.t("validation.amountMin", {
-        amount: formatUsdInputSyntax(limits.min),
+        amount: formatCreditInputSyntax(limits.min),
       }),
     };
   }
@@ -178,14 +178,14 @@ export function checkAmount(
     return {
       ok: false,
       error: text.t("validation.amountMax", {
-        amount: formatUsdInputSyntax(max),
+        amount: formatCreditInputSyntax(max),
       }),
     };
   }
   return { ok: true, value: parsed.micros };
 }
 
-/** Checks a manual top-up amount: $25 to $10,000 in whole cents. */
+/** Checks a manual top-up: 25,000 to 10,000,000 credits in steps of 10. */
 export function checkTopUpAmount(
   input: string,
   text: Text = englishText,
@@ -217,10 +217,10 @@ export type AutoTopUpErrors = Partial<
 
 /**
  * Checks the automatic top-up settings like the server. When enabled: a
- * threshold of at least $10, an amount from $25 to $10,000 and a required
- * monthly cap of at least the amount, all in whole cents. When disabled,
- * the values are kept for a later enable and must be empty (zero) or
- * non-negative whole cents.
+ * threshold of at least 10,000 credits, an amount from 25,000 to 10,000,000
+ * credits and a monthly cap of at least the amount, all in steps of 10.
+ * When disabled, the values are kept and must be empty (zero) or
+ * non-negative multiples of 10 credits.
  */
 export function checkAutoTopUp(
   input: AutoTopUpInput,
@@ -262,7 +262,7 @@ export function checkAutoTopUp(
     monthlyCap < amount
   ) {
     errors.monthlyCap = text.t("validation.monthlyCapBelowAmount", {
-      amount: formatUsdInputSyntax(amount),
+      amount: formatCreditInputSyntax(amount),
     });
   }
   if (Object.keys(errors).length > 0) {
@@ -279,7 +279,7 @@ export function checkAutoTopUp(
   };
 }
 
-/** Checks a low-balance alert threshold: at least $0, whole cents. */
+/** Checks a low-balance alert threshold: zero or a positive multiple of 10 credits. */
 export function checkAlertThreshold(
   input: string,
   text: Text = englishText,

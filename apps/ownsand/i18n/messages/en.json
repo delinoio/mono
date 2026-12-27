@@ -514,6 +514,8 @@
   "billing.unlinkedAdmin": "No billing account is linked. The organization owner must link one.",
   "billing.loadingUsage": "Loading the billing usage",
   "billing.account": "Billing account",
+  "billing.credits.one": "{count} credit",
+  "billing.credits.other": "{count} credits",
   "billing.balance": "Balance",
   "billing.balanceDebt": "{amount} (debt)",
   "billing.usageTable": "Usage",

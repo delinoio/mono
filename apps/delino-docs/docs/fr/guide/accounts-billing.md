@@ -6,7 +6,7 @@ Vous utilisez un seul compte Delino pour tous les services hébergés de Delino,
 
 - Un **compte Delino** identifie une personne. Il vous permet de vous connecter à Delino Accounts, à la console OwnSand et à la console SandRun.
 - Une **organisation** appartient à un seul service. Une organisation OwnSand regroupe des appareils et des bacs à sable. Une organisation SandRun regroupe des profils d’exécuteur et des intégrations.
-- Un **compte de facturation** dispose d’un crédit prépayé en dollars américains et de ses propres membres. Il couvre les frais des organisations OwnSand qui lui sont associées.
+- Un **compte de facturation** dispose d’un crédit prépayé et de ses propres membres. Il couvre les frais des organisations OwnSand qui lui sont associées. 1 USD hors taxes correspond à 1 000 crédits.
 - Le **crédit** est une somme que vous payez d’avance. L’utilisation des organisations associées en est déduite.
 
 Les organisations OwnSand, les organisations SandRun et les comptes de facturation ont chacun leurs propres membres et rôles. Un membre d’une organisation OwnSand ne peut pas consulter le compte de facturation de celle-ci, sauf si vous l’invitez également à rejoindre ce compte.
@@ -21,7 +21,7 @@ Un compte de facturation peut couvrir les frais de plusieurs organisations, mais
 | SandRun                      | Aucun dans cette version. OwnSand applique ses tarifs habituels aux bacs à sable et aux appels d’API de SandRun.                   |
 | Delino Gateway, auto-hébergé | Aucun. Aucun compte de facturation n’est nécessaire.                                                                               |
 
-Le compte de facturation nécessite un abonnement de 10 $ par mois. Chaque paiement ajoute jusqu’à 10 $ de crédit : vous pouvez donc utiliser le montant de l’abonnement pour couvrir vos frais d’utilisation. Il n’existe ni offre gratuite ni période d’essai.
+Le compte de facturation nécessite un abonnement de 10 $ par mois. Chaque paiement ajoute jusqu’à 10 000 crédits : vous pouvez donc utiliser le montant de l’abonnement pour couvrir vos frais d’utilisation. Il n’existe ni offre gratuite ni période d’essai.
 
 Les prix s’entendent hors taxes. Polar est le vendeur légal (Merchant of Record) : il traite les paiements, ajoute les taxes et émet les factures.
 

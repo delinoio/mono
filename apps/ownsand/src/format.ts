@@ -515,20 +515,6 @@ function decimalLiteral(value: {
   ) as Intl.StringNumericLiteral;
 }
 
-/** Formats a USD amount given as an exact decimal text for `lang`. */
-function formatUsd(
-  amount: Intl.StringNumericLiteral,
-  lang: string,
-  maximumFractionDigits: number,
-): string {
-  return new Intl.NumberFormat(lang, {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits,
-  }).format(amount);
-}
-
 /**
  * The decimal digits of n / d with exactly `decimals` fraction digits,
  * rounded half away from zero, without group separators. A value that rounds
@@ -550,48 +536,14 @@ function scaledDecimal(
   };
 }
 
-const MICROS_PER_USD = 1_000_000n;
-
-/**
- * Usage costs whose magnitude is below this amount ($0.01) show with up to
- * 6 decimals, because 2 decimals would hide them.
- */
-export const SMALL_COST_USD_MICROS = 10_000n;
-
-/**
- * Formats a micro-USD amount (an int64 `_usd_micros` value) as USD with 2
- * decimals for `lang`, for example `$1,234.57`, or `-$0.01` for debt. The
- * amount stays a bigint; display rounding is half away from zero.
- */
-export function formatUsdMicros(
-  amountUsdMicros: bigint,
-  lang: string = SOURCE_LANG,
-): string {
-  return formatUsd(
-    decimalLiteral(scaledDecimal(amountUsdMicros, MICROS_PER_USD, 2)),
-    lang,
-    2,
-  );
-}
-
-/**
- * Formats the cost of a usage meter. Zero and a cost of at least $0.01 in
- * magnitude show like `formatUsdMicros`. A smaller nonzero cost shows
- * exactly, with up to 6 decimals and without trailing zeros, for example
- * `$0.005` or `$0.000001`; it needs no rounding, and at least 3 decimals
- * remain because the first two are zero.
- */
-export function formatUsageCostUsdMicros(
-  amountUsdMicros: bigint,
-  lang: string = SOURCE_LANG,
-): string {
-  const negative = amountUsdMicros < 0n;
-  const magnitude = negative ? -amountUsdMicros : amountUsdMicros;
-  if (magnitude === 0n || magnitude >= SMALL_COST_USD_MICROS) {
-    return formatUsdMicros(amountUsdMicros, lang);
-  }
-  const fraction = magnitude.toString().padStart(6, "0").replace(/0+$/, "");
-  return formatUsd(decimalLiteral({ negative, whole: "0", fraction }), lang, 6);
+export function formatCredits(micros: bigint, text: Text = sourceText): string {
+  const value = decimalLiteral(scaledDecimal(micros, 1_000n, 3));
+  const count = new Intl.NumberFormat(text.lang, {
+    maximumFractionDigits: 3,
+  }).format(value);
+  const magnitude = micros < 0n ? -micros : micros;
+  const plural = magnitude === 1_000n ? 1 : magnitude < 2_000n ? 0 : 2;
+  return text.plural("billing.credits", plural, { count });
 }
 
 /**

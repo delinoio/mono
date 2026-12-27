@@ -1,6 +1,6 @@
 # Wenn das Guthaben aufgebraucht ist
 
-Eine OwnSand-Organisation benötigt ein verknüpftes Abrechnungskonto mit einem aktiven Abonnement und einem Guthaben von mehr als 0 $. Wenn eine dieser Voraussetzungen nicht erfüllt ist, schränkt OwnSand die Nutzung der Organisation in zwei Phasen ein und hebt die Einschränkungen wieder auf, sobald das Abrechnungsproblem behoben ist.
+Eine OwnSand-Organisation benötigt ein verknüpftes Abrechnungskonto mit einem aktiven Abonnement und einem Guthaben von mehr als 0 Credits. Wenn eine dieser Voraussetzungen nicht erfüllt ist, schränkt OwnSand die Nutzung der Organisation in zwei Phasen ein und hebt die Einschränkungen wieder auf, sobald das Abrechnungsproblem behoben ist.
 
 ## Phasen
 
@@ -53,12 +53,12 @@ Außerdem gibt er den Beginn der Sperre und den Zeitpunkt der Aussetzung aus. We
 1. Prüfen Sie den Grund im Banner der OwnSand-Konsole.
 2. Beheben Sie das Problem:
 
-   | Grund                                   | Lösung                                                                                                                                                                                                                        |
-   | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | Kein Abrechnungskonto verknüpft         | Der Inhaber der Organisation [verknüpft ein Abrechnungskonto](/de/guide/accounts-billing#set-up-billing).                                                                                                                     |
-   | Kein Abonnement oder **Gekündigt**      | Ein Inhaber oder Administrator des Abrechnungskontos [schließt das Abonnement ab](/de/guide/accounts-billing/credit#start).                                                                                                   |
-   | **Abonnement inaktiv**                  | Eine Zahlung zur Verlängerung ist fehlgeschlagen. [Korrigieren Sie die Zahlungsmethode](/de/guide/accounts-billing/credit#payment-method) und warten Sie, bis Polar die Zahlung einzieht.                                     |
-   | Der Kontostand beträgt 0 $ oder weniger | [Laden Sie Guthaben auf](/de/guide/accounts-billing/credit#top-up), bis der Kontostand über 0 $ liegt. Das Guthaben wird zuerst mit dem ausstehenden Betrag verrechnet. Laden Sie daher mehr als den ausstehenden Betrag auf. |
+   | Grund                                         | Lösung                                                                                                                                                                                                                              |
+   | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Kein Abrechnungskonto verknüpft               | Der Inhaber der Organisation [verknüpft ein Abrechnungskonto](/de/guide/accounts-billing#set-up-billing).                                                                                                                           |
+   | Kein Abonnement oder **Gekündigt**            | Ein Inhaber oder Administrator des Abrechnungskontos [schließt das Abonnement ab](/de/guide/accounts-billing/credit#start).                                                                                                         |
+   | **Abonnement inaktiv**                        | Eine Zahlung zur Verlängerung ist fehlgeschlagen. [Korrigieren Sie die Zahlungsmethode](/de/guide/accounts-billing/credit#payment-method) und warten Sie, bis Polar die Zahlung einzieht.                                           |
+   | Der Kontostand beträgt 0 Credits oder weniger | [Laden Sie Guthaben auf](/de/guide/accounts-billing/credit#top-up), bis der Kontostand über 0 Credits liegt. Das Guthaben wird zuerst mit dem ausstehenden Betrag verrechnet. Laden Sie daher mehr als den ausstehenden Betrag auf. |
 
 3. Warten Sie einige Minuten. OwnSand prüft den Abrechnungsstatus jede Minute.
 

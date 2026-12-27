@@ -593,5 +593,7 @@
   "devices.kpi.memory": "Memória em uso",
   "browser.open": "Abrir no navegador",
   "browser.continue": "Continuar aqui",
-  "browser.help": "Se a página não abrir, selecione “Abrir no navegador” no menu do aplicativo."
+  "browser.help": "Se a página não abrir, selecione “Abrir no navegador” no menu do aplicativo.",
+  "billing.credits.one": "{count} crédito",
+  "billing.credits.other": "{count} créditos"
 }

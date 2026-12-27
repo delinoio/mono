@@ -39,7 +39,7 @@ Chaque console dispose d’un menu **Langue** en haut de la page, accessible ava
 - La page de paiement Polar s’ouvre dans la langue que vous utilisez dans Delino Accounts. Polar ne prend pas en charge le chinois simplifié : dans cette langue, la page de paiement s’affiche en anglais.
 - Les e-mails d’invitation et de facturation sont toujours en anglais. Certains messages d’erreur du serveur sont également en anglais.
 
-Le format des montants et des dates dépend de la langue sélectionnée. Dans les champs de saisie des montants, utilisez toujours un point comme séparateur décimal, par exemple `1,000.00`.
+Le format des montants et des dates dépend de la langue sélectionnée. Saisissez un multiple de 10 crédits. `25000` / `25,000`.
 
 ## Profil et suppression du compte
 

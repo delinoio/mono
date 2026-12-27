@@ -6,7 +6,7 @@ Usted usa una sola cuenta de Delino para todos los servicios alojados de Delino 
 
 - Una **cuenta de Delino** identifica a una persona. Con ella, usted inicia sesión en Delino Accounts, en la consola de OwnSand y en la consola de SandRun.
 - Una **organización** pertenece a un solo servicio. Una organización de OwnSand contiene dispositivos y sandboxes. Una organización de SandRun contiene perfiles de ejecutores e integraciones.
-- Una **cuenta de facturación** contiene crédito prepago en dólares estadounidenses y tiene sus propios miembros. Paga los costes de las organizaciones de OwnSand vinculadas a ella.
+- Una **cuenta de facturación** contiene crédito prepago y tiene sus propios miembros. Paga los costes de las organizaciones de OwnSand vinculadas a ella. 1 USD antes de impuestos equivale a 1.000 créditos.
 - El **crédito** es el dinero que usted paga por adelantado. El uso de las organizaciones vinculadas lo va reduciendo.
 
 Las organizaciones de OwnSand, las de SandRun y las cuentas de facturación tienen cada una sus propios miembros y roles. Un miembro de una organización de OwnSand no puede ver la cuenta de facturación de la organización a menos que usted también lo invite a la cuenta de facturación.
@@ -21,7 +21,7 @@ Una cuenta de facturación puede pagar los costes de varias organizaciones, pero
 | SandRun                     | Ninguno en esta versión. OwnSand aplica sus tarifas habituales a los sandboxes y las llamadas a la API de SandRun.                                    |
 | Delino Gateway, autoalojado | Ninguno. No necesita una cuenta de facturación.                                                                                                       |
 
-La cuenta de facturación requiere una suscripción de 10 USD al mes. Cada pago añade hasta 10 USD de crédito, por lo que usted puede destinar el importe de la suscripción al uso de los servicios. No hay ningún plan gratuito ni periodo de prueba.
+La cuenta de facturación requiere una suscripción de 10 USD al mes. Cada pago añade hasta 10.000 créditos, por lo que usted puede destinar el importe de la suscripción al uso de los servicios. No hay ningún plan gratuito ni periodo de prueba.
 
 Los precios no incluyen impuestos. Polar es el vendedor registrado (Merchant of Record): procesa los pagos, añade los impuestos y emite las facturas.
 

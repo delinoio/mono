@@ -1180,9 +1180,9 @@ describe("billing", () => {
       await expect(
         section.getByRole("table", `Usage in ${month} (UTC)`),
       ).toBeVisible();
-      await expect(section).toContainText("$42.52");
+      await expect(section).toContainText("42,517.3 credits");
       await expect(section).toContainText("Class A RPCs");
-      await expect(section).toContainText("$0.00558");
+      await expect(section).toContainText("5.58 credits");
       await app.screenshot(
         `owner-current-month-usage-${name.replaceAll(" ", "-")}`,
       );

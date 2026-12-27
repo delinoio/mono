@@ -195,7 +195,7 @@ func assertMeterRow(t *testing.T, stdout, label, quantity, cost string) {
 }
 
 // lineMismatch returns why no stdout line equals want, or "" when one does. A
-// substring check accepts "balance: $12.350" for "balance: $12.35", so a field
+// substring check accepts "balance: 12345.6780 credits" for "balance: 12345.678 credits", so a field
 // that must print a complete value is compared as one whole line.
 func lineMismatch(stdout, want string) string {
 	for _, line := range strings.Split(stdout, "\n") {
@@ -248,16 +248,16 @@ func TestBillingStatus(t *testing.T) {
 			}
 			usageLines := []string{
 				"billing account: Acme billing (" + billingAcctID + ")",
-				"balance: $12.35",
+				"balance: 12345.678 credits",
 				"month start: 2026-11-01T00:00:00Z",
 			}
 			// Each meter row is checked as one line, so a quantity or a cost
 			// that sits on the wrong meter's row fails the test.
 			meterRows := []struct{ label, quantity, cost string }{
-				{"relay egress", "1.50 GiB", "$0.14"},
-				{"R2 storage", "0.25 GiB-months", "$0.0075"},
-				{"Class A RPCs", "1234 calls", "$0.005553"},
-				{"Class B RPCs", "10 calls", "$0.000004"},
+				{"relay egress", "1.50 GiB", "135 credits"},
+				{"R2 storage", "0.25 GiB-months", "7.5 credits"},
+				{"Class A RPCs", "1234 calls", "5.553 credits"},
+				{"Class B RPCs", "10 calls", "0.004 credits"},
 			}
 			for _, want := range usageLines {
 				if full {
@@ -454,7 +454,7 @@ func TestBillingStatusSuspended(t *testing.T) {
 		}
 	}
 	// The balance is a whole line, so extra digits fail.
-	assertLine(t, res.stdout, "balance: -$1.23")
+	assertLine(t, res.stdout, "balance: -1234.567 credits")
 
 	// JSON mode keeps stdout machine-readable and carries the note on stderr.
 	r.f.billing.Linked = true
@@ -604,34 +604,16 @@ func TestBillingErrorTextAddsMissingLink(t *testing.T) {
 }
 
 func TestBillingAmountFormat(t *testing.T) {
-	for _, c := range []struct {
-		micros int64
-		usd    string
-		cost   string
-	}{
-		{0, "$0.00", "$0.00"},
-		{1, "$0.00", "$0.000001"},
-		{4_999, "$0.00", "$0.004999"},
-		{5_000, "$0.01", "$0.005"},
-		{7_500, "$0.01", "$0.0075"},
-		{9_999, "$0.01", "$0.009999"},
-		{10_000, "$0.01", "$0.01"},
-		{14_999, "$0.01", "$0.01"},
-		{15_000, "$0.02", "$0.02"},
-		{12_345_678, "$12.35", "$12.35"},
-		{-4_999, "$0.00", "-$0.004999"},
-		{-5_000, "-$0.01", "-$0.005"},
-		{-1_234_567, "-$1.23", "-$1.23"},
-		{9_223_372_036_854_775_807, "$9223372036854.78", "$9223372036854.78"},
+	for micros, want := range map[int64]string{
+		-9_223_372_036_854_775_808: "-9223372036854775.808 credits",
+		-1:                         "-0.001 credits", 0: "0 credits", 1_000: "1 credit", 123_450: "123.45 credits",
+		1_000_000: "1000 credits", 9_223_372_036_854_775_807: "9223372036854775.807 credits",
 	} {
-		if got := formatUSD(c.micros); got != c.usd {
-			t.Errorf("formatUSD(%d) = %q, want %q", c.micros, got, c.usd)
-		}
-		if got := formatUsageCost(c.micros); got != c.cost {
-			t.Errorf("formatUsageCost(%d) = %q, want %q", c.micros, got, c.cost)
+		if got := formatCredits(micros); got != want {
+			t.Errorf("formatCredits(%d) = %q, want %q", micros, got, want)
 		}
 	}
-	if got := formatDecimal(big.NewRat(1, 1<<40), true); got != "0.00" {
+	if got := formatDecimal(big.NewRat(1, 1<<40)); got != "0.00" {
 		t.Errorf("a tiny quantity = %q", got)
 	}
 }

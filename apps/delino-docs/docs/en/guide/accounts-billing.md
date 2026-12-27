@@ -6,7 +6,7 @@ You use one Delino account for all hosted Delino services, and you manage billin
 
 - A **Delino account** identifies one person. You use it to sign in to Delino Accounts, the OwnSand console and the SandRun console.
 - An **organization** belongs to one service. An OwnSand organization holds devices and sandboxes. A SandRun organization holds runner profiles and integrations.
-- A **billing account** holds prepaid credit in US dollars and has its own members. It pays for the OwnSand organizations that are linked to it.
+- A **billing account** holds prepaid credits (1 USD buys 1,000 credits) and has its own members. It pays for the OwnSand organizations that are linked to it.
 - **Credit** is money that you pay in advance. Usage by the linked organizations reduces it.
 
 OwnSand organizations, SandRun organizations and billing accounts each have their own members and roles. A member of an OwnSand organization cannot see its billing account unless you also invite that person to the billing account.
@@ -21,7 +21,7 @@ A billing account can pay for more than one organization, but each organization 
 | SandRun                     | None in this version. OwnSand charges its usual prices for SandRun's sandboxes and API calls.                       |
 | Delino Gateway, self-hosted | None. It does not need a billing account.                                                                           |
 
-A billing account needs a subscription that costs $10 per month. Each payment adds up to $10 of credit, so you can spend the subscription price on usage. There is no free tier or trial.
+A billing account needs a subscription that costs $10 per month. Each payment adds up to 10,000 credits, so you can spend the subscription price on usage. There is no free tier or trial.
 
 Prices do not include tax. Polar is the merchant of record. It processes payments, adds tax and issues invoices.
 

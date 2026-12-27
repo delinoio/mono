@@ -6,7 +6,7 @@ Sie verwenden ein einziges Delino-Konto für alle gehosteten Delino-Dienste. Abr
 
 - Ein **Delino-Konto** gehört zu einer Person. Damit melden Sie sich bei Delino Accounts, der OwnSand-Konsole und der SandRun-Konsole an.
 - Eine **Organisation** gehört zu einem Dienst. Eine OwnSand-Organisation umfasst Geräte und Sandboxes. Eine SandRun-Organisation umfasst Runner-Profile und Integrationen.
-- Ein **Abrechnungskonto** enthält Prepaid-Guthaben in US-Dollar und hat eigene Mitglieder. Es bezahlt für die damit verknüpften OwnSand-Organisationen.
+- Ein **Abrechnungskonto** enthält Prepaid-Guthaben und hat eigene Mitglieder. Es bezahlt für die damit verknüpften OwnSand-Organisationen. 1 USD vor Steuern entspricht 1.000 Credits.
 - **Guthaben** ist Geld, das Sie im Voraus bezahlen. Die Nutzung durch die verknüpften Organisationen verringert es.
 
 OwnSand-Organisationen, SandRun-Organisationen und Abrechnungskonten haben jeweils eigene Mitglieder und Rollen. Ein Mitglied einer OwnSand-Organisation kann deren Abrechnungskonto nur sehen, wenn Sie die Person auch zum Abrechnungskonto einladen.
@@ -21,7 +21,7 @@ Ein Abrechnungskonto kann für mehrere Organisationen bezahlen, aber jede Organi
 | SandRun                         | In dieser Version keine. OwnSand berechnet für die Sandboxes und API-Aufrufe von SandRun die üblichen Preise.                          |
 | Delino Gateway, selbst gehostet | Keine. Ein Abrechnungskonto ist nicht erforderlich.                                                                                    |
 
-Für das Abrechnungskonto ist ein Abonnement für 10 US-Dollar pro Monat erforderlich. Mit jeder Zahlung erhalten Sie bis zu 10 US-Dollar Guthaben, sodass Sie den Abonnementpreis für die Nutzung ausgeben können. Es gibt weder einen kostenlosen Tarif noch einen Testzeitraum.
+Für das Abrechnungskonto ist ein Abonnement für 10 US-Dollar pro Monat erforderlich. Mit jeder Zahlung erhalten Sie bis zu 10.000 Credits, sodass Sie den Abonnementpreis für die Nutzung ausgeben können. Es gibt weder einen kostenlosen Tarif noch einen Testzeitraum.
 
 Die Preise verstehen sich zuzüglich Steuern. Polar ist der rechtliche Verkäufer (Merchant of Record): Polar wickelt die Zahlungen ab, schlägt die Steuern auf und stellt die Rechnungen aus.
 

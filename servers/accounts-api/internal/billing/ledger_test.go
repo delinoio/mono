@@ -485,7 +485,7 @@ func TestLedgerExpiry(t *testing.T) {
 	var recipients []string
 	for _, m := range msgs {
 		recipients = append(recipients, m.To)
-		assertCreditExpiryMessage(t, m, "$6.00 of credit expires on May 10, 2027 12:00 UTC.")
+		assertCreditExpiryMessage(t, m, "Expiring balance: 6,000 credits on May 10, 2027 12:00 UTC.")
 	}
 	slices.Sort(recipients)
 	wantRecipients := []string{
@@ -845,7 +845,7 @@ func TestLowBalanceEmailDescribesRecordedEvent(t *testing.T) {
 		if m.Subject != "Your Delino credit balance fell below its alert threshold" {
 			t.Fatalf("low-balance subject = %q", m.Subject)
 		}
-		if !strings.Contains(m.Text, "Your recorded balance fell to $5.00, below the alert threshold of $10.00.") ||
+		if !strings.Contains(m.Text, "Your recorded balance fell to 5,000 credits, below the alert threshold of 10,000 credits.") ||
 			!strings.Contains(m.Text, "Check your current balance and add credit with a top-up if you still need it.") ||
 			strings.Contains(m.Text, "The credit balance is") || strings.Contains(m.Text, "keep running") {
 			t.Fatalf("low-balance text = %s", m.Text)

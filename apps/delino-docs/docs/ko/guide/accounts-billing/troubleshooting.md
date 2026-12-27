@@ -39,7 +39,7 @@
 | 자동 충전을 켰지만 꺼져 있음                                                                | 자동 충전이 두 번 연속 실패했습니다.                                                                  | 결제 수단의 문제를 해결한 후 자동 충전을 다시 켜세요.                                                                                                                                         |
 | 잔액이 부족한데도 자동으로 충전되지 않음                                                    | 월 한도에 도달했거나, 구독이 활성 상태가 아니거나, 자동 충전을 켠 후 사용 요금이 발생하지 않았습니다. | **월 한도 사용량**을 한도와 비교하세요. 지금 수동으로 크레딧을 충전하세요.                                                                                                                    |
 | `the transaction has no invoice yet`                                                        | Polar가 아직 PDF를 만들지 않았습니다.                                                                 | 나중에 다시 시도하세요.                                                                                                                                                                       |
-| `Enter an amount in USD, for example 25.00.`                                                | 금액에 소수점으로 쉼표를 사용했거나 글자가 들어 있습니다.                                             | `1,000.00`처럼 마침표를 소수점으로 사용하세요.                                                                                                                                                |
+| `Enter a credit amount, for example 25,000.`                                                | 크레딧 수량에 문자나 잘못된 구분 기호가 있습니다.                                                     | 10크레딧 단위로 입력하세요. `25,000`.                                                                                                                                                         |
 
 ## 멤버 및 삭제
 
@@ -47,7 +47,7 @@
 | --------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `the caller's role in the billing account does not allow this action` | 역할이 바뀌었거나, 현재 역할로는 이 작업을 할 수 없습니다. | 소유자 또는 관리자에게 문의하세요. [역할](/ko/guide/accounts-billing/members#roles)을 참조하세요. |
 | `This item was not found, or you no longer have access to it.`        | 결제 계정이 삭제되었거나, 더 이상 멤버가 아닙니다.         | 소유자 또는 관리자에게 초대를 요청하세요.                                                         |
-| `a billing account with a negative balance cannot be deleted`         | 결제 계정에 미납액이 있습니다.                             | 잔액이 $0 이상이 될 때까지 크레딧을 충전하세요.                                                   |
+| `a billing account with a negative balance cannot be deleted`         | 결제 계정에 미납액이 있습니다.                             | 잔액이 0크레딧 이상이 될 때까지 크레딧을 충전하세요.                                              |
 | `a billing account with linked organizations cannot be deleted`       | 아직 연결된 조직이 있습니다.                               | OwnSand 콘솔에서 각 조직의 연결을 해제하세요.                                                     |
 | `a top-up payment is still awaiting confirmation`                     | Polar가 아직 충전 결제를 확인하지 않았습니다.              | 결제가 확인될 때까지 기다린 후 다시 시도하세요.                                                   |
 
@@ -55,11 +55,11 @@
 
 결제 상태 때문에 작업이 허용되지 않으면 OwnSand가 다음 메시지 중 하나와 함께 작업을 거부합니다. 명령줄 도구와 SDK에는 두 번째 열의 문구가 표시되며, 메시지 끝에 Delino Accounts 주소가 붙습니다. 결제 문제를 해결하기 전에는 같은 요청을 다시 보내지 마세요.
 
-| 콘솔 메시지의 시작 문구                                                | CLI 및 SDK 메시지의 시작 문구 | 원인                                              | 해결 방법                                                                                                                       |
-| ---------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `No billing account is linked to this organization.`                   | `billing account required`    | 연결된 결제 계정이 없습니다.                      | 조직 소유자가 [결제 계정을 연결](/ko/guide/accounts-billing#set-up-billing)해야 합니다.                                         |
-| `The linked billing account has no active subscription or no balance.` | `billing blocked`             | 구독이 활성 상태가 아니거나 잔액이 $0 이하입니다. | [결제 계정을 복구하세요](/ko/guide/accounts-billing/non-payment#recover).                                                       |
-| `This organization is suspended`                                       | `billing suspended`           | 조직이 3일 동안 차단되었습니다.                   | [결제 계정을 복구하세요](/ko/guide/accounts-billing/non-payment#recover). 그러면 OwnSand가 일시 중지했던 샌드박스를 재개합니다. |
+| 콘솔 메시지의 시작 문구                                                | CLI 및 SDK 메시지의 시작 문구 | 원인                                                   | 해결 방법                                                                                                                       |
+| ---------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `No billing account is linked to this organization.`                   | `billing account required`    | 연결된 결제 계정이 없습니다.                           | 조직 소유자가 [결제 계정을 연결](/ko/guide/accounts-billing#set-up-billing)해야 합니다.                                         |
+| `The linked billing account has no active subscription or no balance.` | `billing blocked`             | 구독이 활성 상태가 아니거나 잔액이 0크레딧 이하입니다. | [결제 계정을 복구하세요](/ko/guide/accounts-billing/non-payment#recover).                                                       |
+| `This organization is suspended`                                       | `billing suspended`           | 조직이 3일 동안 차단되었습니다.                        | [결제 계정을 복구하세요](/ko/guide/accounts-billing/non-payment#recover). 그러면 OwnSand가 일시 중지했던 샌드박스를 재개합니다. |
 
 콘솔에서 결제 계정을 연결할 때 다음 메시지가 표시될 수 있습니다.
 

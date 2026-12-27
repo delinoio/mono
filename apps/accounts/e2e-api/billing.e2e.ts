@@ -117,7 +117,7 @@ describe("billing account deletion requirements", () => {
     const section = screen.getByRole("region", "Delete billing account");
     await expect(
       section.getByText(
-        "You can delete the billing account only when its balance is $0.00 or more, no organization is linked, and no top-up payment is awaiting confirmation. Deletion cancels the subscription at once, and the remaining credit is not refunded.",
+        "You can delete the billing account only when its balance is 0 credits or more, no organization is linked, and no top-up payment is awaiting confirmation. Deletion cancels the subscription at once, and the remaining credit is not refunded.",
       ),
     ).toBeVisible();
     await expect(
@@ -140,20 +140,20 @@ describe("low-balance alerts", () => {
     await signIn(browser, await newUser());
     await createAccount(app, screen, "Acme Robotics");
     await screen.getByRole("link", "Settings").click();
-    await screen.getByRole("textbox", "Alert threshold (USD)").fill("-1");
+    await screen.getByRole("textbox", "Alert threshold (credits)").fill("-1");
     await screen.getByRole("combobox", "Language").click();
     await screen.getByRole("option", "Español").click();
     const alert = screen.getByRole("form", "Alerta de saldo bajo");
-    const threshold = alert.getByRole("textbox", "Umbral de alerta (USD)");
+    const threshold = alert.getByRole("textbox", "Umbral de alerta (créditos)");
     const error = alert.getByText(
-      "Introduzca un importe en USD, por ejemplo, 25.00.",
+      "Introduzca un importe en créditos, por ejemplo, 25,000.",
     );
     await expect(threshold).toHaveValue("-1");
     await expect(error).toBeHidden();
     await alert.getByRole("button", "Guardar").click();
     await expect(error).toBeVisible();
 
-    await threshold.fill("10.00");
+    await threshold.fill("10000");
     await alert.getByRole("button", "Guardar").click();
     await expect(error).toBeHidden();
     await expect(
@@ -161,6 +161,6 @@ describe("low-balance alerts", () => {
     ).toBeVisible();
     const settings = new URL(await browser.url());
     await app.open(settings.pathname + settings.search);
-    await expect(threshold).toHaveValue("10.00");
+    await expect(threshold).toHaveValue("10000");
   });
 });

@@ -39,7 +39,7 @@ Jede Konsole hat oben auf der Seite das Menü **Sprache**, vor und nach der Anme
 - Der Polar-Checkout öffnet sich in der Sprache, die Sie in Delino Accounts verwenden. Polar unterstützt kein vereinfachtes Chinesisch, daher erscheint der Checkout bei dieser Sprache auf Englisch.
 - E-Mails zu Einladungen und zur Abrechnung sind immer auf Englisch. Einige Fehlermeldungen des Servers sind ebenfalls auf Englisch.
 
-Beträge und Datumsangaben werden entsprechend der ausgewählten Sprache formatiert. Verwenden Sie in Betragsfeldern immer einen Punkt als Dezimaltrennzeichen, zum Beispiel `1,000.00`.
+Beträge und Datumsangaben werden entsprechend der ausgewählten Sprache formatiert. Geben Sie ein Vielfaches von 10 Credits ein. `25000` / `25,000`.
 
 ## Profil und Kontolöschung
 

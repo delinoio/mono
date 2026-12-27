@@ -1,15 +1,15 @@
 # Preise und Nutzung
 
-OwnSand berechnet Gebühren für vier Nutzungsarten. Auf dieser Seite finden Sie die Preise, die Zählregeln und Beispiele und erfahren, wo Sie Ihre monatliche Nutzung einsehen.
+OwnSand berechnet Gebühren für vier Nutzungsarten. Auf dieser Seite finden Sie die Preise, die Zählregeln und Beispiele und erfahren, wo Sie Ihre monatliche Nutzung einsehen. 1 USD vor Steuern entspricht 1.000 Credits.
 
 ## Preise {#prices}
 
-| Nutzungsart                    | Preis                      | Was zählt                                                                                                    |
-| ------------------------------ | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Ausgehender Relay-Datenverkehr | 0,09 $ pro GiB             | Daten, die das Delino-Relay an Ihren Computer oder ein Gerät sendet                                          |
-| Snapshot-Speicher              | 0,03 $ pro GiB und Monat   | Exportierte Snapshots für die Dauer ihrer Speicherung                                                        |
-| API-Aufrufe der Klasse A       | 4,50 $ pro Million Aufrufe | Aufrufe, die einen Befehl starten, eine Datei lesen oder schreiben oder eine Ressource erstellen oder ändern |
-| API-Aufrufe der Klasse B       | 0,36 $ pro Million Aufrufe | Aufrufe, die Ressourcen wie Geräte und Sandboxes nur abrufen oder auflisten                                  |
+| Nutzungsart                    | Preis                             | Was zählt                                                                                                    |
+| ------------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Ausgehender Relay-Datenverkehr | 90 Credits pro GiB                | Daten, die das Delino-Relay an Ihren Computer oder ein Gerät sendet                                          |
+| Snapshot-Speicher              | 30 Credits pro GiB und Monat      | Exportierte Snapshots für die Dauer ihrer Speicherung                                                        |
+| API-Aufrufe der Klasse A       | 4.500 Credits pro Million Aufrufe | Aufrufe, die einen Befehl starten, eine Datei lesen oder schreiben oder eine Ressource erstellen oder ändern |
+| API-Aufrufe der Klasse B       | 360 Credits pro Million Aufrufe   | Aufrufe, die Ressourcen wie Geräte und Sandboxes nur abrufen oder auflisten                                  |
 
 Ein GiB entspricht 1.073.741.824 Byte. Ein Speichermonat entspricht 730 Stunden. Die Preise verstehen sich zuzüglich Steuern.
 
@@ -22,7 +22,7 @@ Für Folgendes fallen keine Gebühren an:
 
 Es gibt weder einen kostenlosen Tarif noch einen Testzeitraum. SandRun erhebt in dieser Version keine Gebühren, seine OwnSand-API-Aufrufe zählen jedoch zur Nutzung der verknüpften OwnSand-Organisation. Für ein Delino Gateway, das Sie selbst hosten, erhebt Delino keine Gebühren.
 
-Für das Abrechnungskonto ist außerdem das [Abonnement für 10 $ pro Monat](/de/guide/accounts-billing/credit) erforderlich, mit dem Sie bei jeder Zahlung bis zu 10 $ Guthaben erhalten.
+Für das Abrechnungskonto ist außerdem das [Abonnement für 10 $ pro Monat](/de/guide/accounts-billing/credit) erforderlich, mit dem Sie bei jeder Zahlung bis zu 10.000 Credits erhalten.
 
 ## So wird die Nutzung erfasst
 
@@ -61,36 +61,36 @@ Die OwnSand-Konsole, das Befehlszeilentool, die SDKs und SandRun führen alle Ow
 
 ### Rundung
 
-OwnSand zählt Byte und Aufrufe in 5-Minuten-Intervallen exakt. Für jedes Intervall berechnet OwnSand die Kosten jeder Nutzungsart und rundet sie einmal auf das nächste Vielfache von 0,000001 $ auf. Durch diese Rundung kommen pro Monat und Nutzungsart einer Organisation weniger als 0,01 $ hinzu.
+OwnSand zählt Byte und Aufrufe in 5-Minuten-Intervallen exakt. Für jedes Intervall berechnet OwnSand die Kosten jeder Nutzungsart und rundet sie einmal auf das nächste Vielfache von 0,001 Credits auf. Durch diese Rundung kommen pro Monat und Nutzungsart einer Organisation weniger als 10 Credits hinzu.
 
 ## Beispiele
 
 ### Ein kleines Team mit einem exportierten Snapshot
 
-In einem Monat mit 30 Tagen überträgt eine Organisation 25 GiB über das Relay, speichert einen Snapshot von 100 GiB für den gesamten Monat und führt 200.000 Aufrufe der Klasse A und 1.000.000 Aufrufe der Klasse B aus.
+Die Beispielkosten sind auf ganze Credits gerundet. In einem Monat mit 30 Tagen überträgt eine Organisation 25 GiB über das Relay, speichert einen Snapshot von 100 GiB für den gesamten Monat und führt 200.000 Aufrufe der Klasse A und 1.000.000 Aufrufe der Klasse B aus.
 
-| Nutzungsart                    | Berechnung                 | Kosten     |
-| ------------------------------ | -------------------------- | ---------- |
-| Ausgehender Relay-Datenverkehr | 25 × 0,09 $                | 2,25 $     |
-| Snapshot-Speicher              | 100 × (720 ÷ 730) × 0,03 $ | 2,96 $     |
-| API-Aufrufe der Klasse A       | 0,2 × 4,50 $               | 0,90 $     |
-| API-Aufrufe der Klasse B       | 1 × 0,36 $                 | 0,36 $     |
-| **Gesamt**                     |                            | **6,47 $** |
+| Nutzungsart                    | Berechnung                     | Kosten            |
+| ------------------------------ | ------------------------------ | ----------------- |
+| Ausgehender Relay-Datenverkehr | 25 × 90 Credits                | 2.250 Credits     |
+| Snapshot-Speicher              | 100 × (720 ÷ 730) × 30 Credits | 2.959 Credits     |
+| API-Aufrufe der Klasse A       | 0,2 × 4.500 Credits            | 900 Credits       |
+| API-Aufrufe der Klasse B       | 1 × 360 Credits                | 360 Credits       |
+| **Gesamt**                     |                                | **6.469 Credits** |
 
-Das Guthaben von 10 $ aus der Abonnementzahlung deckt diese Nutzung ab.
+Das Guthaben von 10.000 Credits aus der Abonnementzahlung deckt diese Nutzung ab.
 
 ### Eine große Datei über das Relay
 
 Sie schreiben eine Datei von 10 GiB in eine Sandbox. Eine Direktverbindung ist nicht möglich.
 
-- Ausgehender Relay-Datenverkehr: 10 × 0,09 $ = 0,90 $
-- Aufrufe der Klasse A: etwa 10.241 Aufrufe, die rund 0,05 $ kosten
+- Ausgehender Relay-Datenverkehr: 10 × 90 Credits = 900 Credits
+- Aufrufe der Klasse A: etwa 10.241 Aufrufe, die rund 46 Credits kosten
 
-Ist eine Direktverbindung möglich, liegen die Kosten unter 0,00001 $, da nur die Aufrufe zum Öffnen der Verbindung zählen.
+Ist eine Direktverbindung möglich, liegen die Kosten unter 0,01 Credits, da nur die Aufrufe zum Öffnen der Verbindung zählen.
 
 ### Ein Snapshot, den Sie 10 Tage lang aufbewahren
 
-Sie exportieren einen Snapshot von 100 GiB und löschen ihn nach 10 Tagen: 100 × (240 ÷ 730) × 0,03 $ = 0,99 $.
+Sie exportieren einen Snapshot von 100 GiB und löschen ihn nach 10 Tagen: 100 × (240 ÷ 730) × 30 Credits ≈ 986 Credits.
 
 ## Monatliche Nutzung einsehen {#monthly-usage}
 
@@ -108,7 +108,7 @@ Inhaber und Administratoren einer OwnSand-Organisation können auch die Nutzung 
 - Öffnen Sie in der [OwnSand-Konsole](https://ownsand.delino.io) **Einstellungen** und dann **Abrechnung & Nutzung**. Auf dieser Seite werden GiB und GiB-Monate angezeigt.
 - Der Befehl `delino ownsand billing status` zeigt an, ob die Organisation zugelassen, gesperrt oder ausgesetzt ist. Bei Verwendung eines API-Schlüssels zeigt er weder den Kontostand noch die Nutzung an.
 
-Die Nutzung der letzten etwa 10 Minuten ist noch nicht enthalten. Beträge werden mit 2 Dezimalstellen angezeigt, Nutzungskosten unter 0,01 $ mit bis zu 6. Für den Kontostand selbst wird immer der exakte Betrag verwendet.
+Die Nutzung der letzten etwa 10 Minuten ist noch nicht enthalten. Kontostand und Kosten erscheinen exakt in Credits mit bis zu drei Nachkommastellen.
 
 Die gleichen Nutzungsarten haben in den einzelnen Tools unterschiedliche Bezeichnungen:
 

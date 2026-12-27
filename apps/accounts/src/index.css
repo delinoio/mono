@@ -402,7 +402,7 @@ h1[tabindex="-1"]:focus {
 }
 
 /* The credit grant row renders the remaining and the original amount in one
-   localized sentence, such as "$10,000.00 of $10,000.00". The sentence is
+   localized sentence, such as "1,000 credits of 10,000 credits". It is
    wider than the 320 px list in several languages and the list clips its
    overflow, so let this message wrap at its spaces. A plain `.amount` stays on
    one line. */

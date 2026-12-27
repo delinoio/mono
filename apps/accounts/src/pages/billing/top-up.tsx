@@ -35,7 +35,13 @@ import {
   TOP_UP_MIN_USD_MICROS,
 } from "../../forms.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
-import { formatUsd, withAmountInputGuidance } from "../../money.ts";
+import {
+  formatCredits,
+  formatUsd,
+  paymentHint,
+  toAmountInput,
+  withAmountInputGuidance,
+} from "../../money.ts";
 import { uuidV7 } from "../../uuid.ts";
 
 // The server's 24-hour window starts when it records the top-up. Start the
@@ -282,7 +288,7 @@ function TopUpForm({
   const { lang, t } = i18n;
   const currentI18n = useCurrentI18n(i18n);
   const { billingAccountId } = useBillingAccount();
-  const [amount, setAmount] = useState("25.00");
+  const [amount, setAmount] = useState(toAmountInput(TOP_UP_MIN_USD_MICROS));
   // The rejected input, not the message text, so that the dialog translates the
   // error with the current catalog.
   const [invalidAmount, setInvalidAmount] = useState<string>();
@@ -342,10 +348,13 @@ function TopUpForm({
       (accepted) => {
         if (!accepted) return;
         onClose();
-        const { lang, t } = currentI18n.current;
+        const { t } = currentI18n.current;
         toast.success(
           t("topUp.accepted", {
-            amount: formatUsd(next.request.amountUsdMicros, lang),
+            amount: formatCredits(
+              next.request.amountUsdMicros,
+              currentI18n.current,
+            ),
           }),
         );
       },
@@ -387,14 +396,14 @@ function TopUpForm({
         {attempt === undefined
           ? withAmountInputGuidance(
               t("topUp.description", {
-                min: formatUsd(TOP_UP_MIN_USD_MICROS, lang),
-                max: formatUsd(TOP_UP_MAX_USD_MICROS, lang),
+                min: formatCredits(TOP_UP_MIN_USD_MICROS, i18n),
+                max: formatCredits(TOP_UP_MAX_USD_MICROS, i18n),
               }),
               AMOUNT_INPUT_EXAMPLE_USD_MICROS,
               i18n,
             )
           : t("topUp.submittedAmount", {
-              amount: formatUsd(attempt.request.amountUsdMicros, lang),
+              amount: formatCredits(attempt.request.amountUsdMicros, i18n),
             })}
       </DialogDescription>
       <form
@@ -412,7 +421,8 @@ function TopUpForm({
             onChange={(event) => setAmount(event.target.value)}
             error={amountCheck?.ok === false ? amountCheck.error : undefined}
             autoFocus
-            inputMode="decimal"
+            inputMode="numeric"
+            description={paymentHint(amount, i18n)}
             autoComplete="off"
           />
         ) : (
@@ -433,7 +443,7 @@ function TopUpForm({
                   onClick={() => onShow(request.idempotencyKey)}
                 >
                   {t("topUp.review", {
-                    amount: formatUsd(request.amountUsdMicros, lang),
+                    amount: formatCredits(request.amountUsdMicros, i18n),
                     time: new Intl.DateTimeFormat(lang, {
                       dateStyle: "medium",
                       timeStyle: "medium",
@@ -489,8 +499,9 @@ function TopUpForm({
 function topUpStatus(
   attempt: TopUpAttempt,
   expired: boolean,
-  { lang, t }: ReturnType<typeof useI18n>,
+  i18n: ReturnType<typeof useI18n>,
 ): string {
+  const { lang, t } = i18n;
   switch (attempt.status) {
     case AttemptStatus.Pending:
       return t("topUp.pending");
@@ -502,7 +513,7 @@ function topUpStatus(
       });
     case AttemptStatus.Accepted:
       return t("topUp.accepted", {
-        amount: formatUsd(attempt.request.amountUsdMicros, lang),
+        amount: formatCredits(attempt.request.amountUsdMicros, i18n),
       });
     case AttemptStatus.Rejected:
       return t("topUp.rejected");

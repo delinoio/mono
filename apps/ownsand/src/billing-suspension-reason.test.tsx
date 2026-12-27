@@ -73,7 +73,7 @@ describe("billing banner reason of a suspended organization", () => {
       );
       const text = banner.textContent!;
       expect(text).toContain(
-        "The linked billing account has no active subscription, or its balance is $0.00 or less.",
+        "The linked billing account has no active subscription, or its balance is 0 credits or less.",
       );
       expect(text).not.toMatch(/\bfor \d+ days\b/);
       expect(text).not.toContain("has been missing");
@@ -124,7 +124,7 @@ describe("billing banner reason of a suspended organization", () => {
       );
       const text = banner.textContent!;
       expect(text).toContain(
-        "Payment is required because the linked billing account has no active subscription or its balance is $0.00 or less.",
+        "Payment is required because the linked billing account has no active subscription or its balance is 0 credits or less.",
       );
       expect(text).toContain("will be suspended on");
       expect(

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { formatUsdInputSyntax } from "../src/money.ts";
+import { formatCreditInputSyntax } from "../src/money.ts";
 
 describe("subscription credit", () => {
   for (const [scenario, path] of [
@@ -16,7 +16,7 @@ describe("subscription credit", () => {
       const card = screen.getByRole("region", "Subscription", { exact: true });
       await expect(
         card.getByText(
-          "$10.00 per month. Each payment adds up to $10.00 in credit, based on the amount paid after discounts and before tax. Services need an active subscription.",
+          "$10.00 per month. Each payment adds up to 10,000 credits, based on the amount paid after discounts and before tax. Services need an active subscription.",
         ),
       ).toBeVisible();
     });
@@ -32,22 +32,22 @@ describe("automatic top-up settings", () => {
     await app.open("/billing-settings");
     await screen.getByRole("link", "Settings").click();
     const capUsage = browser.locator('dt:text-is("Monthly cap usage") + dd');
-    await expect(capUsage).toHaveText("$25.00");
+    await expect(capUsage).toHaveText("25,000 credits");
     await expect(
       screen.getByText(/Automatic top-ups in progress count toward the cap\./),
     ).toBeVisible();
     await expect(screen.getByText("Charged this month")).toBeHidden();
 
-    const amount = screen.getByRole("textbox", "Top-up amount (USD)");
-    await amount.fill("75");
+    const amount = screen.getByRole("textbox", "Top-up amount (credits)");
+    await amount.fill("75,000");
     await browser.evaluate(() =>
       window.dispatchEvent(new Event("billing-fixture:refresh-cap-usage")),
     );
-    await expect(capUsage).toHaveText("$30.00");
+    await expect(capUsage).toHaveText("30,000 credits");
     await expect(
       browser.locator('dt:text-is("Failed top-ups in a row") + dd'),
     ).toHaveText("1");
-    await expect(amount).toHaveValue("75");
+    await expect(amount).toHaveValue("75,000");
   });
 
   test("refreshes the cap usage at UTC rollover while Settings stays open", async ({
@@ -60,9 +60,9 @@ describe("automatic top-up settings", () => {
     await app.open("/billing-settings");
     await screen.getByRole("link", "Settings").click();
     const capUsage = browser.locator('dt:text-is("Monthly cap usage") + dd');
-    const amount = screen.getByRole("textbox", "Top-up amount (USD)");
-    await expect(capUsage).toHaveText("$25.00");
-    await amount.fill("75");
+    const amount = screen.getByRole("textbox", "Top-up amount (credits)");
+    await expect(capUsage).toHaveText("25,000 credits");
+    await amount.fill("75,000");
     await app.screenshot("cap-usage-before-rollover");
 
     await browser.evaluate(() => {
@@ -73,8 +73,8 @@ describe("automatic top-up settings", () => {
       return null;
     });
 
-    await expect(capUsage).toHaveText("$0.00");
-    await expect(amount).toHaveValue("75");
+    await expect(capUsage).toHaveText("0 credits");
+    await expect(amount).toHaveValue("75,000");
     expect(
       await browser.evaluate(() => window.capUsageFixture.readCount()),
     ).toBe(2);
@@ -96,7 +96,7 @@ describe("automatic top-up settings", () => {
         const capUsage = browser.locator(
           'dt:text-is("Monthly cap usage") + dd',
         );
-        await expect(capUsage).toHaveText("$25.00");
+        await expect(capUsage).toHaveText("25,000 credits");
         expect(
           await browser.evaluate(() => window.capUsageFixture.readCount()),
         ).toBe(1);
@@ -114,7 +114,9 @@ describe("automatic top-up settings", () => {
         await account.click();
         await screen.getByRole("link", "Settings").click();
 
-        await expect(capUsage).toHaveText(crossesRollover ? "$0.00" : "$25.00");
+        await expect(capUsage).toHaveText(
+          crossesRollover ? "0 credits" : "25,000 credits",
+        );
         expect(
           await browser.evaluate(() => window.capUsageFixture.readCount()),
         ).toBe(crossesRollover ? 2 : 1);
@@ -142,14 +144,14 @@ describe("low-balance alert settings", () => {
       await app.open("/billing-settings");
       await screen.getByRole("link", "Settings").click();
       const form = screen.getByRole("form", "Low-balance alert");
-      const threshold = form.getByRole("textbox", "Alert threshold (USD)");
+      const threshold = form.getByRole("textbox", "Alert threshold (credits)");
       const save = form.getByRole("button", "Save");
-      await expect(threshold).toHaveValue("10.00");
+      await expect(threshold).toHaveValue("10000");
       const readsBeforeSave = await browser.evaluate(() =>
         window.alertSettingsFixture.holdSaveAndRead(),
       );
 
-      await threshold.fill("20");
+      await threshold.fill("20,000");
       await save.click();
       await expect(save).toBeDisabled();
       await expect
@@ -159,7 +161,7 @@ describe("low-balance alert settings", () => {
           ),
         )
         .toEqual(["20000000"]);
-      await threshold.fill("25");
+      await threshold.fill("25,000");
       await browser.evaluate(() => window.alertSettingsFixture.releaseSave());
       await expect
         .poll(() =>
@@ -172,8 +174,8 @@ describe("low-balance alert settings", () => {
         ),
       ).toBe("20000000");
       await expect(save).toBeDisabled();
-      await expect(threshold).toHaveValue("25");
-      await threshold.fill("30");
+      await expect(threshold).toHaveValue("25,000");
+      await threshold.fill("30,000");
       const capReadsBeforeRefresh = await browser.evaluate(() =>
         window.capUsageFixture.readCount(),
       );
@@ -187,7 +189,7 @@ describe("low-balance alert settings", () => {
         await browser.evaluate(() => window.alertSettingsFixture.readCount()),
       ).toBe(readsBeforeSave + 1);
       await expect(save).toBeDisabled();
-      await expect(threshold).toHaveValue("30");
+      await expect(threshold).toHaveValue("30,000");
 
       await browser.evaluate(
         (fail) => window.alertSettingsFixture.finishRead(fail),
@@ -196,17 +198,17 @@ describe("low-balance alert settings", () => {
       if (failConfirmation) {
         const retry = screen.getByRole("button", "Try again");
         await expect(retry).toBeVisible();
-        await expect(threshold).toHaveValue("30");
+        await expect(threshold).toHaveValue("30,000");
         await app.screenshot("alert-confirmation-failed");
         await retry.click();
         await expect(retry).toBeHidden();
       }
       await expect(save).toBeEnabled();
-      await expect(threshold).toHaveValue("30");
+      await expect(threshold).toHaveValue("30,000");
       await app.screenshot("alert-draft-preserved");
 
       await save.click();
-      await expect(threshold).toHaveValue("30.00");
+      await expect(threshold).toHaveValue("30000");
       await expect(save).toBeEnabled();
       expect(
         await browser.evaluate(() =>
@@ -229,14 +231,14 @@ describe("low-balance alert settings", () => {
     await app.open("/billing-settings");
     await screen.getByRole("link", "Settings").click();
     const form = screen.getByRole("form", "Low-balance alert");
-    const threshold = form.getByRole("textbox", "Alert threshold (USD)");
+    const threshold = form.getByRole("textbox", "Alert threshold (credits)");
     const save = form.getByRole("button", "Save");
-    await expect(threshold).toHaveValue("10.00");
+    await expect(threshold).toHaveValue("10000");
     const readsBeforeSave = await browser.evaluate(() =>
       window.alertSettingsFixture.holdSaveAndRead(),
     );
 
-    await threshold.fill("20");
+    await threshold.fill("20,000");
     await save.click();
     await browser.evaluate(() => window.alertSettingsFixture.releaseSave());
     await expect
@@ -244,14 +246,14 @@ describe("low-balance alert settings", () => {
         browser.evaluate(() => window.alertSettingsFixture.readCount()),
       )
       .toBe(readsBeforeSave + 1);
-    await expect(threshold).toHaveValue("20.00");
+    await expect(threshold).toHaveValue("20000");
     await app.screenshot("alert-threshold-pending-confirmation");
 
     await browser.evaluate(() =>
       window.alertSettingsFixture.finishRead(false, "10000000"),
     );
     await expect(save).toBeEnabled();
-    await expect(threshold).toHaveValue("10.00");
+    await expect(threshold).toHaveValue("10000");
     await app.screenshot("alert-threshold-confirmed");
   });
 
@@ -262,12 +264,12 @@ describe("low-balance alert settings", () => {
   }) => {
     await app.open("/billing-settings");
     await screen.getByRole("link", "Settings").click();
-    const threshold = screen.getByRole("textbox", "Alert threshold (USD)");
-    await expect(threshold).toHaveValue("10.00");
+    const threshold = screen.getByRole("textbox", "Alert threshold (credits)");
+    await expect(threshold).toHaveValue("10000");
     await browser.evaluate(() =>
       window.alertSettingsFixture.refreshThreshold("40000000"),
     );
-    await expect(threshold).toHaveValue("40.00");
+    await expect(threshold).toHaveValue("40000");
   });
 });
 
@@ -351,11 +353,11 @@ describe("billing settings after the caller becomes a viewer", () => {
     await app.open("/billing-settings");
     await screen.getByRole("link", "Settings").click();
     const name = screen.getByRole("textbox", "Billing account name");
-    const alert = screen.getByRole("textbox", "Alert threshold (USD)");
-    const threshold = screen.getByRole("textbox", "Threshold (USD)");
+    const alert = screen.getByRole("textbox", "Alert threshold (credits)");
+    const threshold = screen.getByRole("textbox", "Threshold (credits)");
     await name.fill("Unsaved draft");
-    await alert.fill("42");
-    await threshold.fill("20");
+    await alert.fill("42,000");
+    await threshold.fill("20,000");
 
     await browser.evaluate(() =>
       window.alertSettingsFixture.demoteCallerToViewer(),
@@ -365,7 +367,7 @@ describe("billing settings after the caller becomes a viewer", () => {
     await expect(name).toBeDisabled();
     await expect(name).toHaveValue("Acme Robotics");
     await expect(alert).toBeDisabled();
-    await expect(alert).toHaveValue("10.00");
+    await expect(alert).toHaveValue("10000");
     await expect(threshold).toBeDisabled();
     await expect(threshold).toHaveValue("");
     await expect(screen.getByRole("button", "Save")).toBeHidden();
@@ -387,23 +389,23 @@ describe("billing settings language changes", () => {
     await name.getByRole("textbox", "Billing account name").fill("");
     await name.getByRole("button", "Save").click();
     await topUp.getByRole("switch", "Automatic top-up").click();
-    await topUp.getByRole("textbox", "Threshold (USD)").fill("");
-    await topUp.getByRole("textbox", "Top-up amount (USD)").fill("1");
-    await topUp.getByRole("textbox", "Monthly cap (USD)").fill("");
+    await topUp.getByRole("textbox", "Threshold (credits)").fill("");
+    await topUp.getByRole("textbox", "Top-up amount (credits)").fill("1000");
+    await topUp.getByRole("textbox", "Monthly cap (credits)").fill("");
     await topUp.getByRole("button", "Save").click();
-    await alert.getByRole("textbox", "Alert threshold (USD)").fill("-1");
+    await alert.getByRole("textbox", "Alert threshold (credits)").fill("-1");
     await alert.getByRole("button", "Save").click();
     await expect(name.getByText("Enter a name.")).toBeVisible();
-    await expect(topUp.getByText("Enter at least $25.00.")).toBeVisible();
+    await expect(topUp.getByText("Enter at least 25,000.")).toBeVisible();
     // The threshold and the cap show the same message, so find each one by
     // the wrapper of its own field.
-    for (const label of ["Threshold (USD)", "Monthly cap (USD)"]) {
+    for (const label of ["Threshold (credits)", "Monthly cap (credits)"]) {
       await expect(inlineFieldError(browser, label)).toHaveText(
         "Enter an amount.",
       );
     }
     await expect(
-      alert.getByText("Enter an amount in USD, for example 25.00."),
+      alert.getByText("Enter a credit amount, for example 25,000."),
     ).toBeVisible();
     await app.screenshot("billing-validation-english");
 
@@ -424,27 +426,27 @@ describe("billing settings language changes", () => {
       },
       {
         form: screen.getByRole("form", "Recarga automática"),
-        label: "Umbral (USD)",
+        label: "Umbral (créditos)",
         value: "",
         message: "Introduzca un importe.",
       },
       {
         form: screen.getByRole("form", "Recarga automática"),
-        label: "Importe de la recarga (USD)",
-        value: "1",
-        message: `Introduzca un importe de al menos ${formatUsdInputSyntax(25_000_000n)}.`,
+        label: "Importe de la recarga (créditos)",
+        value: "1000",
+        message: `Introduzca un importe de al menos ${formatCreditInputSyntax(25_000_000n)}.`,
       },
       {
         form: screen.getByRole("form", "Recarga automática"),
-        label: "Límite mensual (USD)",
+        label: "Límite mensual (créditos)",
         value: "",
         message: "Introduzca un importe.",
       },
       {
         form: screen.getByRole("form", "Alerta de saldo bajo"),
-        label: "Umbral de alerta (USD)",
+        label: "Umbral de alerta (créditos)",
         value: "-1",
-        message: "Introduzca un importe en USD, por ejemplo, 25.00.",
+        message: "Introduzca un importe en créditos, por ejemplo, 25,000.",
       },
     ];
     for (const { form, label, value, message } of invalidFields) {
@@ -523,7 +525,9 @@ describe("billing settings language changes", () => {
     await app.open("/billing-settings?owner");
     await screen.getByRole("link", "Settings").click();
     const alert = screen.getByRole("form", "Low-balance alert");
-    await alert.getByRole("textbox", "Alert threshold (USD)").fill("20");
+    await alert
+      .getByRole("textbox", "Alert threshold (credits)")
+      .fill("20,000");
     const before = await browser.evaluate(() =>
       window.alertSettingsFixture.holdSaveAndRead(),
     );

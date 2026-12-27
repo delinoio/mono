@@ -173,17 +173,20 @@ test("the Top up dialog translates a visible amount error", async () => {
   await settle(60);
   await selectFrench();
   await click(screen.getByRole("button", { name: "Top up" }));
-  await type(screen.getByRole("textbox", { name: "Amount (USD)" }), "24.99");
+  await type(
+    screen.getByRole("textbox", { name: "Amount (credits)" }),
+    "24990",
+  );
   await click(
     within(screen.getByRole("dialog")).getByRole("button", { name: "Top up" }),
   );
-  const english = "Enter at least $25.00.";
+  const english = "Enter at least 25,000.";
   expect(screen.getByText(english)).toBeTruthy();
 
   await loadFrench(french["topUp.title"]);
   expectTranslated(
     english,
-    french["validation.amountMin"].replace("{amount}", "$25.00"),
+    french["validation.amountMin"].replace("{amount}", "25,000"),
     screen.getByRole("textbox", { name: french["topUp.amount"] }),
   );
   expect(calls(api, "CreateTopUp")).toHaveLength(0);
