@@ -162,6 +162,90 @@ func TestAccountPreferencesLifecycle(t *testing.T) {
 	}
 }
 
+func TestAccountPreferencesSuppressBillingNotifications(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := context.Background()
+
+	f := newFixture(t, env)
+	adminAccount := env.AccountClient(env.Issuer.UserToken(t, f.Admin.ID))
+
+	// Admin opts out of billing and account notices.
+	if _, err := adminAccount.UpdatePreferences(ctx, connect.NewRequest(&accountsv1.UpdatePreferencesRequest{
+		Appearance:                      accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_SYSTEM,
+		BillingAndAccountNoticesEnabled: false,
+	})); err != nil {
+		t.Fatalf("UpdatePreferences: %v", err)
+	}
+
+	// Trigger a low-balance billing notification by activating a subscription
+	// and expiring its credit grant.
+	subscribe(t, env, f)
+	now := env.Clock.Now()
+	env.Clock.Advance(time.Date(now.Year()+2, 1, 1, 0, 0, 0, 0, time.UTC).Sub(now))
+	if err := env.Billing.ExpireGrants(ctx); err != nil {
+		t.Fatalf("ExpireGrants: %v", err)
+	}
+	if err := env.Billing.DeliverNotifications(ctx); err != nil {
+		t.Fatalf("DeliverNotifications: %v", err)
+	}
+
+	var ownerCount, adminCount int
+	for _, msg := range env.Email.Messages() {
+		if msg.Kind != email.KindLowBalance {
+			continue
+		}
+		switch msg.To {
+		case f.Owner.Email:
+			ownerCount++
+		case f.Admin.Email:
+			adminCount++
+		}
+	}
+	if ownerCount != 1 || adminCount != 0 {
+		t.Fatalf("low_balance emails: owner=%d admin=%d, want owner=1 admin=0", ownerCount, adminCount)
+	}
+
+	// Also verify concurrent opt-out between initial recipient selection and
+	// per-recipient eligibility check skips delivery.
+	if _, err := adminAccount.UpdatePreferences(ctx, connect.NewRequest(&accountsv1.UpdatePreferencesRequest{
+		Appearance:                      accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_SYSTEM,
+		BillingAndAccountNoticesEnabled: true,
+	})); err != nil {
+		t.Fatalf("re-enable preferences: %v", err)
+	}
+	if _, err := env.DB.Pool.Exec(ctx, `INSERT INTO billing_notifications
+		(notification_id, billing_account_id, kind, dedup_key, details, create_time, next_attempt_time)
+		VALUES ('01960000-0000-7000-8000-000000000001', $1, 'low_balance', 'test/concurrent-opt-out', '{"balance":"0","threshold":"10000000"}', $2, $2)`,
+		f.AccountID, env.Clock.Now()); err != nil {
+		t.Fatalf("insert second notification: %v", err)
+	}
+	optedOut := false
+	env.Directory.SetOnUser(func() {
+		if optedOut {
+			return
+		}
+		optedOut = true
+		_, _ = adminAccount.UpdatePreferences(ctx, connect.NewRequest(&accountsv1.UpdatePreferencesRequest{
+			Appearance:                      accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_SYSTEM,
+			BillingAndAccountNoticesEnabled: false,
+		}))
+	})
+	defer env.Directory.SetOnUser(nil)
+	if err := env.Billing.DeliverNotifications(ctx); err != nil {
+		t.Fatalf("DeliverNotifications second pass: %v", err)
+	}
+	adminCount = 0
+	for _, msg := range env.Email.Messages() {
+		if msg.Kind == email.KindLowBalance && msg.To == f.Admin.Email {
+			adminCount++
+		}
+	}
+	if adminCount != 0 {
+		t.Fatalf("expected concurrent opt-out to suppress admin email, got %d", adminCount)
+	}
+}
+
 func TestAccountDataExportAndRateLimit(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
