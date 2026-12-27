@@ -787,6 +787,9 @@ func rejectedIndex(err error, reports int) (int, bool) {
 // rejected row without a stored back-off is still due and would be selected
 // again immediately.
 func (m *Metering) deferRejected(ctx context.Context, rows []outboxRow, index int, cause error) error {
+	// The rejected request failed whatever happens to the prefix
+	// acknowledgement, so it is counted before that update can end the pass.
+	m.countFailure(cause)
 	acknowledged := 0
 	if index > 0 {
 		acks, err := m.markReported(ctx, rows[:index], m.now())
@@ -807,7 +810,7 @@ func (m *Metering) deferRejected(ctx context.Context, rows []outboxRow, index in
 	m.logger.Warn("billing_usage_report_rejected", slog.String("organization_id", r.org), slog.String("meter", MeterID(r.meter)),
 		slog.Time("window_start", r.windowStart), slog.Int64("quantity", r.quantity), slog.Int64("amount_usd_micros", r.amount),
 		slog.Int("report_index", index), slog.Int("acknowledged_before", acknowledged))
-	if err := m.recordFailure(ctx, rows[index:index+1], cause); err != nil {
+	if err := m.storeRetry(ctx, rows[index:index+1], cause); err != nil {
 		return err
 	}
 	_ = m.RefreshMetrics(ctx)
@@ -842,12 +845,24 @@ func echoesWindowStart(echoed, reported *timestamppb.Timestamp) bool {
 	return echoed.AsTime().Equal(reported.AsTime())
 }
 
+// countFailure counts one failed ReportUsage request by the Connect code of
+// its cause.
+func (m *Metering) countFailure(cause error) {
+	add(m.metrics.reportFailures, attribute.String("code", connect.CodeOf(cause).String()))
+}
+
 // recordFailure counts a failed report of rows and stores their next attempt.
 // It logs and returns an error of the retry update.
 func (m *Metering) recordFailure(ctx context.Context, rows []outboxRow, cause error) error {
-	code := connect.CodeOf(cause).String()
-	add(m.metrics.reportFailures, attribute.String("code", code))
+	m.countFailure(cause)
+	return m.storeRetry(ctx, rows, cause)
+}
 
+// storeRetry stores the next attempt of the rows of a failed report with the
+// bounded back-off. The caller has already counted the failed request. It logs
+// and returns an error of the retry update.
+func (m *Metering) storeRetry(ctx context.Context, rows []outboxRow, cause error) error {
+	code := connect.CodeOf(cause).String()
 	now := m.now()
 	maxDelay := m.timing.BackoffMax
 	delay := min(m.timing.BackoffMin, maxDelay)
