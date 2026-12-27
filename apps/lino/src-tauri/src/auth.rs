@@ -41,7 +41,6 @@ fn resource(path: &str) -> Option<&'static str> {
         ("delino.lino.v1.LinoService", "ConfigureExecution") => Some(LINO),
         #[cfg(desktop)]
         ("delino.ownsand.v1.OrganizationService", "ListOrganizations")
-        | ("delino.ownsand.v1.MemberService", "ListMembers")
         | (
             "delino.ownsand.v1.BillingService",
             "GetBillingStatus" | "ListLinkableBillingAccounts" | "LinkBillingAccount",
@@ -445,6 +444,7 @@ mod tests {
             "/delino.lino.v1.LinoService/GetHome?x",
             "/delino.ownsand.v1.DeviceService/RemoveDevice",
             "/delino.ownsand.v1.OrganizationService/CreateOrganization",
+            "/delino.ownsand.v1.MemberService/ListMembers",
             "/delino.ownsand.v1.MemberService/AcceptInvitation",
             "/delino.ownsand.v1.ApiKeyService/CreateApiKey",
             "/delino.sandrun.v1.OrganizationService/CreateOrganization",

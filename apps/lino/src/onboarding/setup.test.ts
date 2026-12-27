@@ -13,7 +13,6 @@ import {
   SandboxState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
-import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import {
   SandboxService,
@@ -44,7 +43,7 @@ function fixture(
     registered?: string;
     multiple?: boolean;
     denyFirst?: boolean;
-    shared?: boolean;
+    team?: boolean;
     blocked?: boolean;
     loseEnrollment?: boolean;
     loseRegisteredReply?: boolean;
@@ -65,7 +64,11 @@ function fixture(
   const organizationId = "designated";
   const runnerOrganizationId = options.runnerOrganizationId ?? organizationId;
   const deviceId = "computer";
-  const org = { organizationId, name: "Personal", callerRole: Role.OWNER };
+  const org = {
+    organizationId,
+    name: options.team ? "Design" : "Personal",
+    callerRole: Role.OWNER,
+  };
   const localState: DeviceStatus = {
     installed: !!options.registered,
     needsRepair: false,
@@ -155,9 +158,6 @@ function fixture(
           };
         return { organizations: options.noAccess ? [] : [org] };
       },
-    });
-    router.service(MemberService, {
-      listMembers: () => ({ members: options.shared ? [{}, {}] : [{}] }),
     });
     router.service(BillingService, {
       getBillingStatus: () => ({
@@ -313,11 +313,12 @@ describe("Lino computer setup", () => {
   it("links a chosen account before provisioning, then tests and connects execution", async () => {
     const f = fixture({ blocked: true, loseCreate: true });
     await f.actions.start("both");
+    await f.actions.chooseOrganization("designated");
     expect(f.snapshot()).toMatchObject({
       step: "billing",
       billingAccounts: [{ id: "account", name: "Me" }],
     });
-    expect(f.requests.map((r) => r.action)).toEqual(["status"]);
+    expect(f.requests.map((r) => r.action)).toEqual(["status", "status"]);
     await f.actions.refresh();
     expect(f.snapshot().step).toBe("billing");
     await f.actions.linkBilling("account");
@@ -327,6 +328,7 @@ describe("Lino computer setup", () => {
     });
     expect(f.limits()).toEqual(resources(minimum));
     expect(f.events).toEqual([
+      "list",
       "list",
       "list",
       "bill-account",
@@ -351,8 +353,8 @@ describe("Lino computer setup", () => {
     expect(f.requests).toEqual([{ action: "status" }]);
     expect(f.events).toEqual(["list"]);
   });
-  it("requires a choice across pages and on a shared organization", async () => {
-    for (const options of [{ multiple: true }, { shared: true }]) {
+  it("requires a choice across pages and for a sole team owned by the user", async () => {
+    for (const options of [{ multiple: true }, { team: true }]) {
       const f = fixture(options);
       await f.actions.start("worker");
       expect(f.snapshot().step).toBe("organization");
@@ -371,6 +373,12 @@ describe("Lino computer setup", () => {
     expect(f.requests).toEqual([{ action: "status" }]);
     options.noAccess = false;
     await f.actions.retry();
+    expect(f.snapshot()).toMatchObject({
+      step: "organization",
+      organizations: [{ id: "designated", name: "Personal" }],
+    });
+    expect(f.events).toEqual(["list", "list"]);
+    await f.actions.chooseOrganization("designated");
     expect(f.snapshot().step).toBe("ready");
     expect(f.events.at(-1)).toBe("designated-assistant-CODEX");
   });
@@ -382,9 +390,10 @@ describe("Lino computer setup", () => {
     ]) {
       const f = fixture(options);
       await f.actions.start("both");
+      await f.actions.chooseOrganization("designated");
       expect(f.snapshot().error).toBe("configuration");
-      expect(f.requests).toEqual([{ action: "status" }]);
-      expect(f.events).toEqual(["list"]);
+      expect(f.requests).toEqual([{ action: "status" }, { action: "status" }]);
+      expect(f.events).toEqual(["list", "list"]);
       Object.assign(options, {
         missingLink: false,
         invalidLink: false,
@@ -398,19 +407,25 @@ describe("Lino computer setup", () => {
   it("rechecks the machine on a canceled installation and never creates a second workspace", async () => {
     const f = fixture({ denyFirst: true });
     await f.actions.start("both");
+    await f.actions.chooseOrganization("designated");
     expect(f.snapshot().error).toBe("install_canceled");
     expect(f.events).not.toContain("issue");
     await f.actions.retry();
     expect(f.snapshot().step).toBe("ready");
-    expect(f.events.filter((e) => e === "list")).toHaveLength(2);
+    expect(f.events.filter((e) => e === "list")).toHaveLength(3);
   });
   it("repairs an outdated package with the same registration and does not override a pause", async () => {
     const f = fixture({ registered: "designated" });
     f.localState.needsRepair = true;
     f.localState.newWorkPaused = true;
     await f.actions.start("worker");
+    await f.actions.chooseOrganization("designated");
     expect(f.snapshot().error).toBe("paused");
-    expect(f.requests.map((r) => r.action)).toEqual(["status", "repair"]);
+    expect(f.requests.map((r) => r.action)).toEqual([
+      "status",
+      "status",
+      "repair",
+    ]);
     expect(f.events).not.toContain("test");
     await f.actions.resume();
     expect(f.snapshot().step).toBe("ready");
@@ -419,7 +434,11 @@ describe("Lino computer setup", () => {
   });
   it("does not enroll twice after loss of the original reply", async () => {
     const f = fixture({ loseEnrollment: true });
-    await Promise.all([f.actions.start("both"), f.actions.start("both")]);
+    await f.actions.start("both");
+    await Promise.all([
+      f.actions.chooseOrganization("designated"),
+      f.actions.chooseOrganization("designated"),
+    ]);
     expect(f.snapshot().error).toBe("enrollment_failed");
     await f.actions.retry();
     expect(f.snapshot().step).toBe("ready");
@@ -431,15 +450,18 @@ describe("Lino computer setup", () => {
   it("initializes a registered device after the enrollment reply was lost across restart", async () => {
     const f = fixture({ loseRegisteredReply: true, subject: "lost-reply" });
     await f.actions.start("both");
+    await f.actions.chooseOrganization("designated");
     expect(f.snapshot().error).toBe("unavailable");
     expect(f.localState.deviceId).toBe("computer");
     f.active(false);
     const other = f.restart("different-owner");
     await other.actions.start("both");
+    await other.actions.chooseOrganization("designated");
     expect(other.snapshot().error).toBe("limits");
     expect(f.events).not.toContain("replace");
     const retry = f.restart();
     await retry.actions.start("both");
+    await retry.actions.chooseOrganization("designated");
     expect(retry.snapshot().step).toBe("ready");
     expect(f.limits()).toEqual(resources(minimum));
     expect(f.events.filter((event) => event === "replace")).toHaveLength(1);
@@ -450,6 +472,7 @@ describe("Lino computer setup", () => {
     f.localState.installed = true;
     f.localState.pendingOrganizationId = "designated";
     await f.actions.start("both");
+    await f.actions.chooseOrganization("designated");
     expect(f.snapshot().step).toBe("ready");
     expect(f.requests.filter((r) => r.action === "enroll")).toEqual([
       { action: "enroll", organizationId: "designated" },
@@ -510,6 +533,7 @@ describe("Lino computer setup", () => {
     expect(unsupported.events).toEqual([]);
     const invalid = fixture({ registered: "designated" });
     await invalid.actions.start("both");
+    await invalid.actions.chooseOrganization("designated");
     await invalid.actions.setLimits({ ...minimum, vcpuCount: 9 });
     expect(invalid.snapshot().error).toBe("limits");
     expect(invalid.events).not.toContain("replace");
@@ -522,12 +546,13 @@ describe("Lino computer setup", () => {
   it("reuses the registration and limits, changes intake and requires a fresh removal confirmation", async () => {
     const f = fixture({ registered: "designated" });
     await f.actions.start("worker");
+    await f.actions.chooseOrganization("designated");
     expect(f.snapshot()).toMatchObject({
       step: "ready",
       limits: { vcpuCount: 4 },
     });
     expect(f.events).not.toContain("replace");
-    expect(f.requests).toEqual([{ action: "status" }]);
+    expect(f.requests).toEqual([{ action: "status" }, { action: "status" }]);
     await f.actions.pause();
     expect(f.snapshot().device).toMatchObject({
       newWorkPaused: true,
@@ -553,12 +578,14 @@ describe("Lino computer setup", () => {
   it("cleans a failed test and defers assistant setup", async () => {
     const f = fixture({ sandboxFailed: true });
     await f.actions.start("both");
+    await f.actions.chooseOrganization("designated");
     expect(f.snapshot().error).toBe("test_failed");
     expect(f.events.at(-1)).toBe("delete-sample");
   });
   it("refuses organization credentials and reuses the completed test on retry", async () => {
     const f = fixture({ missingVendor: true });
     await f.actions.start("both");
+    await f.actions.chooseOrganization("designated");
     expect(f.snapshot().step).toBe("vendor");
     await f.actions.retry();
     expect(f.events.filter((e) => e === "test")).toHaveLength(1);
@@ -567,6 +594,7 @@ describe("Lino computer setup", () => {
   it("isolates stored modes by user and never writes setup state during refresh", async () => {
     const owner = fixture({ registered: "designated", subject: "owner" });
     await owner.actions.start("worker");
+    await owner.actions.chooseOrganization("designated");
     const again = fixture({ registered: "designated", subject: "owner" });
     await again.actions.refresh();
     expect(again.snapshot()).toMatchObject({ step: "ready", mode: "worker" });

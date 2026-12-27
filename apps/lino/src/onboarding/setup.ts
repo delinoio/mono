@@ -11,7 +11,6 @@ import {
 } from "@delino/ownsand-protos/v1/billing_pb";
 import { Role } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
-import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import {
   OrganizationService,
   type Organization,
@@ -154,7 +153,6 @@ export function createSetup(
     },
   };
   const organizations = createClient(OrganizationService, guarded);
-  const members = createClient(MemberService, guarded);
   const accounts = createClient(BillingService, guarded);
   const devices = createClient(DeviceService, guarded);
   async function device(request: LocalRequest) {
@@ -216,14 +214,8 @@ export function createSetup(
       if (!org) throw "permission_denied";
       return { org, configured };
     }
-    if (all.length === 1 && all[0].callerRole === Role.OWNER) {
-      const { members: people, nextPageToken } = await members.listMembers({
-        organizationId: all[0].organizationId,
-        pageSize: 2,
-      });
-      if (people.length === 1 && !nextPageToken)
-        return { org: all[0], configured };
-    }
+    // OwnSand does not distinguish a personal organization from a sole team.
+    // Let the user choose before granting the organization access to this device.
     update({ step: "organization" });
   }
 

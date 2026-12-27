@@ -702,10 +702,14 @@ function makeSetup(
 test("computer setup opens Console for access and the selected SandCrew settings for credentials", () => {
   const view = (step: "organization" | "vendor") => (
     <I18nProvider initial={{ lang: "en", messages: source }}>
-      <Computer setup={makeSetup({ step })} chat={() => {}} />
+      <Computer
+        setup={makeSetup({ step, organizations: [] })}
+        chat={() => {}}
+      />
     </I18nProvider>
   );
   const { rerender } = render(view("organization"));
+  expect(screen.getByText(source["setup.warning"])).toBeTruthy();
   expect(
     screen.getByRole("button", { name: source["setup.console"] }).title,
   ).toBe("https://console.delino.io/");
