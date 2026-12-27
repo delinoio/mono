@@ -90,6 +90,7 @@
   "copyLink": "Copiar enlace",
   "copied": "Copiado",
   "inviteLinkCopied": "Enlace de invitación copiado al portapapeles.",
+  "copyLinkFailed": "El navegador no pudo copiar el enlace. Selecciónelo en el campo Enlace de invitación y cópielo manualmente.",
   "inviteRevoked": "Invitación revocada.",
   "organizationMembers": "Miembros de la organización ({count})",
   "you": "Usted",

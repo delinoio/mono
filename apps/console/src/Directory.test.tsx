@@ -1181,3 +1181,30 @@ test("shows no stale email error after a successful invitation", async () => {
     expect(email().getAttribute("aria-invalid")).toBe("true"),
   );
 });
+
+test("says how to copy the invitation link when the clipboard refuses", async () => {
+  using write = rs
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValueOnce(new DOMException("denied", "NotAllowedError"))
+    .mockResolvedValue();
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    inviteOrganizationMember: () => ({ invitationId: "first-invitation" }),
+  });
+  fireEvent.change(await screen.findByLabelText(messages.email), {
+    target: { value: "qa@example.test" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
+  const copy = await screen.findByRole("button", { name: messages.copyLink });
+
+  fireEvent.click(copy);
+  expect(await screen.findByText(messages.copyLinkFailed)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: messages.copied })).toBeNull();
+
+  fireEvent.click(copy);
+  await screen.findByRole("button", { name: messages.copied });
+  expect(screen.queryByText(messages.copyLinkFailed)).toBeNull();
+  expect(write).toHaveBeenLastCalledWith(
+    `${window.location.origin}/invite/first-invitation`,
+  );
+});

@@ -90,6 +90,7 @@
   "copyLink": "Copy link",
   "copied": "Copied",
   "inviteLinkCopied": "Invitation link copied to clipboard.",
+  "copyLinkFailed": "The browser could not copy the link. Select it in the Invitation link field and copy it yourself.",
   "inviteRevoked": "Invitation revoked.",
   "organizationMembers": "Organization members ({count})",
   "you": "You",

@@ -90,6 +90,7 @@
   "copyLink": "링크 복사",
   "copied": "복사됨",
   "inviteLinkCopied": "초대 링크를 클립보드에 복사했습니다.",
+  "copyLinkFailed": "브라우저에서 링크를 복사하지 못했습니다. 초대 링크 필드에서 링크를 선택해 직접 복사하세요.",
   "inviteRevoked": "초대를 취소했습니다.",
   "organizationMembers": "조직 멤버 ({count})",
   "you": "나",

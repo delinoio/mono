@@ -90,6 +90,7 @@
   "copyLink": "Copier le lien",
   "copied": "Copié",
   "inviteLinkCopied": "Lien d’invitation copié dans le presse-papiers.",
+  "copyLinkFailed": "Le navigateur n’a pas pu copier le lien. Sélectionnez-le dans le champ Lien d’invitation et copiez-le vous-même.",
   "inviteRevoked": "Invitation révoquée.",
   "organizationMembers": "Membres de l’organisation ({count})",
   "you": "Vous",

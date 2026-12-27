@@ -106,6 +106,7 @@ export function Settings({
   const [inviteFieldKey, setInviteFieldKey] = useState(0);
   const [invitation, setInvitation] = useState<ActiveInvitation | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   // Null until the owner edits the field, so that it follows a rename made
   // elsewhere and Save cannot revert that rename.
   const [orgNameDraft, setOrgNameDraft] = useState<string | null>(null);
@@ -228,11 +229,15 @@ export function Settings({
     if (!invitationUrl) return;
     try {
       await navigator.clipboard.writeText(invitationUrl);
+      setCopyFailed(false);
       setCopied(true);
       toast({ title: t("inviteLinkCopied") });
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard API may be unavailable in restricted contexts; user can still select the input.
+      // The browser denied the write or has no Clipboard API. The person can
+      // still copy the link from its field.
+      setCopied(false);
+      setCopyFailed(true);
     }
   }
 
@@ -678,6 +683,7 @@ export function Settings({
                   expireTime: res.expireTime,
                 });
                 setCopied(false);
+                setCopyFailed(false);
                 setInviteEmail("");
                 setInviteFieldKey((key) => key + 1);
               });
@@ -752,6 +758,11 @@ export function Settings({
                   {t("revoke")}
                 </Button>
               </div>
+              {copyFailed ? (
+                <Banner variant={BannerVariant.Danger} role="alert">
+                  {t("copyLinkFailed")}
+                </Banner>
+              ) : null}
             </div>
           ) : null}
         </Card>
