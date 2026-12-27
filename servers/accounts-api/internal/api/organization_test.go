@@ -106,6 +106,13 @@ func TestOrganizationGrantLifecycle(t *testing.T) {
 	access := connect.NewRequest(&v1.CheckProductAccessRequest{OrganizationId: id, Product: product, UserId: "bob"})
 	_, err = service.CheckProductAccess(ctx, access)
 	assertCode(t, err, connect.CodeNotFound)
+	list := connect.NewRequest(&v1.ListProductOrganizationsRequest{UserId: "bob", Product: product})
+	empty, err := service.ListProductOrganizations(ctx, list)
+	if err != nil || len(empty.Msg.Organizations) != 0 {
+		t.Fatalf("ungranted organization visible: %v %v", empty, err)
+	}
+	_, err = env.ProductAccess("sandrun-test").ListProductOrganizations(ctx, list)
+	assertCode(t, err, connect.CodePermissionDenied)
 	request := connect.NewRequest(&v1.SetProductAccessRequest{OrganizationId: id, MembershipId: membership, Grant: &v1.ProductGrant{Product: product, Role: v1.ProductRole_PRODUCT_ROLE_MEMBER}})
 	_, err = member.SetProductAccess(ctx, request)
 	assertCode(t, err, connect.CodePermissionDenied)
@@ -117,6 +124,31 @@ func TestOrganizationGrantLifecycle(t *testing.T) {
 	checked, err := service.CheckProductAccess(ctx, access)
 	if err != nil || checked.Msg.MembershipId != membership || checked.Msg.Role != request.Msg.Grant.Role {
 		t.Fatalf("access: %v %v", checked, err)
+	}
+	visible, err := service.ListProductOrganizations(ctx, list)
+	if err != nil || len(visible.Msg.Organizations) != 1 || visible.Msg.Organizations[0].OrganizationId != id || visible.Msg.Organizations[0].Owner || visible.Msg.Organizations[0].MembershipId != membership || visible.Msg.Organizations[0].Name != "Acme" {
+		t.Fatalf("product directory: %v %v", visible, err)
+	}
+	delegated := connect.NewRequest(&v1.CheckProductAccessRequest{OrganizationId: id, Product: v1.Product_PRODUCT_SANDRUN, UserId: "bob", DelegatingClientId: "sandcrew-test"})
+	run := env.ProductAccess("sandrun-test")
+	_, err = run.CheckProductAccess(ctx, delegated)
+	assertCode(t, err, connect.CodeNotFound)
+	crew := connect.NewRequest(&v1.SetProductAccessRequest{OrganizationId: id, MembershipId: membership, Grant: &v1.ProductGrant{Product: v1.Product_PRODUCT_SANDCREW, Role: v1.ProductRole_PRODUCT_ROLE_ADMIN}})
+	if _, err = owner.SetProductAccess(ctx, crew); err != nil {
+		t.Fatal(err)
+	}
+	limited, err := run.CheckProductAccess(ctx, delegated)
+	if err != nil || limited.Msg.Role != v1.ProductRole_PRODUCT_ROLE_MEMBER || limited.Msg.Owner || limited.Msg.MembershipId != membership {
+		t.Fatalf("delegated access: %v %v", limited, err)
+	}
+	delegated.Msg.DelegatingClientId = ""
+	_, err = run.CheckProductAccess(ctx, delegated)
+	assertCode(t, err, connect.CodeNotFound)
+	delegated.Msg.DelegatingClientId = testenv.UsageClientID
+	_, err = run.CheckProductAccess(ctx, delegated)
+	assertCode(t, err, connect.CodePermissionDenied)
+	if _, err = owner.RevokeProductAccess(ctx, connect.NewRequest(&v1.RevokeProductAccessRequest{OrganizationId: id, MembershipId: membership, Product: v1.Product_PRODUCT_SANDCREW})); err != nil {
+		t.Fatal(err)
 	}
 	before, err := member.ListOrganizations(ctx, connect.NewRequest(&v1.ListOrganizationsRequest{}))
 	if err != nil || len(before.Msg.Organizations) != 1 || len(before.Msg.Organizations[0].Activations) != 0 || len(before.Msg.Organizations[0].Membership.Grants) != 1 {

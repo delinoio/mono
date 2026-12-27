@@ -53,11 +53,40 @@ type Grant struct {
 	OrganizationID string
 	MembershipID   string
 	Role           v1.ProductRole
+	Name           string
+	Created        time.Time
+	Owner          bool
 }
 
 func (client *Client) Check(ctx context.Context, user, organization string) (Grant, error) {
+	return client.check(ctx, user, organization, "")
+}
+
+func (client *Client) CheckDelegated(ctx context.Context, user, organization, clientID string) (Grant, error) {
+	if clientID == "" {
+		return Grant{}, ErrDenied
+	}
+	return client.check(ctx, user, organization, clientID)
+}
+
+func (client *Client) List(ctx context.Context, user string, size int32, token string) ([]Grant, string, error) {
+	response, err := client.service.ListProductOrganizations(ctx, connect.NewRequest(&v1.ListProductOrganizationsRequest{Product: client.product, UserId: user, PageSize: size, PageToken: token}))
+	if err != nil {
+		return nil, "", err
+	}
+	items := make([]Grant, 0, len(response.Msg.Organizations))
+	for _, item := range response.Msg.Organizations {
+		if !uuidv7.Valid(item.OrganizationId) || !uuidv7.Valid(item.MembershipId) || !item.CreateTime.IsValid() || (item.Role != v1.ProductRole_PRODUCT_ROLE_MEMBER && item.Role != v1.ProductRole_PRODUCT_ROLE_ADMIN) {
+			return nil, "", ErrUnavailable
+		}
+		items = append(items, Grant{OrganizationID: item.OrganizationId, MembershipID: item.MembershipId, Role: item.Role, Name: item.Name, Created: item.CreateTime.AsTime(), Owner: item.Owner})
+	}
+	return items, response.Msg.NextPageToken, nil
+}
+
+func (client *Client) check(ctx context.Context, user, organization, delegatingClient string) (Grant, error) {
 	response, err := client.service.CheckProductAccess(ctx, connect.NewRequest(&v1.CheckProductAccessRequest{
-		Product: client.product, OrganizationId: organization, UserId: user,
+		Product: client.product, OrganizationId: organization, UserId: user, DelegatingClientId: delegatingClient,
 	}))
 	if connect.CodeOf(err) == connect.CodeNotFound {
 		return Grant{}, ErrDenied
@@ -69,7 +98,10 @@ func (client *Client) Check(ctx context.Context, user, organization string) (Gra
 	if _, err := uuidv7.Parse(grant.MembershipId); err != nil || (grant.Role != v1.ProductRole_PRODUCT_ROLE_MEMBER && grant.Role != v1.ProductRole_PRODUCT_ROLE_ADMIN) {
 		return Grant{}, ErrUnavailable
 	}
-	return Grant{OrganizationID: organization, MembershipID: grant.MembershipId, Role: grant.Role}, nil
+	if delegatingClient != "" && (grant.Role != v1.ProductRole_PRODUCT_ROLE_MEMBER || grant.Owner) {
+		return Grant{}, ErrDenied
+	}
+	return Grant{OrganizationID: organization, MembershipID: grant.MembershipId, Role: grant.Role, Name: grant.Name, Created: grant.CreateTime.AsTime(), Owner: grant.Owner}, nil
 }
 
 func (client *Client) Activate(ctx context.Context, organization, membership string) error {

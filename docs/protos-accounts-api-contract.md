@@ -66,6 +66,10 @@ Owners have administrative access to every product. Other roles, including organ
 
 `ProductAccessService` is for product servers only. It requires a machine token with `accounts:product-access` and the requested product must match the authenticated client registration. `CheckProductAccess` takes the subject verified by that product, returning the membership ID and effective product role or `not_found` for absent access. Resource authorization stays with the product. `RecordProductActivation` records the first committed use exactly once, not a page view or access check. It does not authorize the original operation.
 
+`ListProductOrganizations` returns only the user's direct grants for the calling product, including implicit owner access. It returns the organization ID, name, creation time, membership ID, effective role and owner flag. It omits other grants, members and activation history. Bind pagination to the verified user and product. A list call neither provisions a resource nor activates a product.
+
+On a delegated operation only, the receiving server may pass the machine client ID it verified in `CheckProductAccess.delegating_client_id`. Accept SandFlow to SandCrew or SandRun, and SandCrew to SandRun. Check the originating product grant. Return at most member access with no owner flag. This does not grant direct access, allow organization discovery or activate the receiving product. A client ID from a browser, command argument or request body cannot establish delegation.
+
 ### Services and scopes
 
 The server is the Logto API resource `https://accounts.api.delino.io`. Each service requires one scope:

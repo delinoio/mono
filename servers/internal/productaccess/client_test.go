@@ -23,6 +23,13 @@ type directory struct {
 	rpc.UnimplementedProductAccessServiceHandler
 }
 
+func (directory) ListProductOrganizations(_ context.Context, req *connect.Request[v1.ListProductOrganizationsRequest]) (*connect.Response[v1.ListProductOrganizationsResponse], error) {
+	if req.Header().Get("Authorization") != "Bearer test-token" || req.Msg.UserId != "user" || req.Msg.Product != v1.Product_PRODUCT_SANDFLOW || req.Msg.PageToken != "page" || req.Msg.PageSize != 12 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("unexpected list request"))
+	}
+	return connect.NewResponse(&v1.ListProductOrganizationsResponse{Organizations: []*v1.ProductOrganization{{OrganizationId: "01943da3-1122-7123-8abc-000000000002", Name: "Studio", MembershipId: testMember, CreateTime: timestamppb.Now(), Role: v1.ProductRole_PRODUCT_ROLE_ADMIN, Owner: true}}, NextPageToken: "next"}), nil
+}
+
 func (directory) CheckProductAccess(_ context.Context, req *connect.Request[v1.CheckProductAccessRequest]) (*connect.Response[v1.CheckProductAccessResponse], error) {
 	if req.Header().Get("Authorization") != "Bearer test-token" || req.Msg.Product != v1.Product_PRODUCT_SANDFLOW || req.Msg.OrganizationId != "team" || req.Msg.UserId != "user" {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("no grant"))
@@ -51,6 +58,13 @@ func TestMachineAccess(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	client := New(server.URL, server.URL+"/token", "client", "secret", v1.Product_PRODUCT_SANDFLOW)
+	items, next, err := client.List(t.Context(), "user", 12, "page")
+	if err != nil || next != "next" || len(items) != 1 || items[0].Name != "Studio" || !items[0].Owner || items[0].MembershipID != testMember {
+		t.Fatalf("list: %v %v %v", items, next, err)
+	}
+	if _, err := client.CheckDelegated(t.Context(), "user", "team", ""); !errors.Is(err, ErrDenied) {
+		t.Fatalf("empty machine identity: %v", err)
+	}
 	grant, err := client.Check(t.Context(), "user", "team")
 	if err != nil || grant.MembershipID != testMember {
 		t.Fatalf("grant: %+v %v", grant, err)

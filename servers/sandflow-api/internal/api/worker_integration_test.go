@@ -79,7 +79,7 @@ func TestWorkerRejectsRejoinedMembership(t *testing.T) {
 	})
 	path := accountsv1connect.ProductAccessServiceCheckProductAccessProcedure
 	mux.Handle(path, connect.NewUnaryHandler(path, func(_ context.Context, req *connect.Request[accounts.CheckProductAccessRequest]) (*connect.Response[accounts.CheckProductAccessResponse], error) {
-		if req.Header().Get("Authorization") != "Bearer machine" || req.Header().Values("Delino-Acting-User") != nil || req.Msg.UserId != "owner" || req.Msg.OrganizationId != org || req.Msg.Product != accounts.Product_PRODUCT_SANDFLOW {
+		if req.Header().Get("Authorization") != "Bearer machine" || req.Header().Values("Delino-Acting-User") != nil || req.Msg.UserId != "owner" || req.Msg.OrganizationId != org || req.Msg.Product != accounts.Product_PRODUCT_SANDFLOW || req.Msg.DelegatingClientId != "" {
 			t.Error("incorrect directory request")
 		}
 		checks <- struct{}{}

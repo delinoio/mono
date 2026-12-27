@@ -54,21 +54,80 @@ func (handler *OrganizationHandler) RevokeProductAccess(ctx context.Context, req
 	})
 }
 
-func (handler *OrganizationHandler) productOrganization(ctx context.Context, id string, product v1.Product) (string, error) {
+func (handler *OrganizationHandler) requireProduct(ctx context.Context, product v1.Product) error {
 	if err := checkProduct(product); err != nil {
-		return "", err
+		return err
 	}
 	caller, ok := auth.CallerFrom(ctx)
 	if !ok || caller.Kind != auth.TokenKindMachineToMachine || caller.Token.ClientID == "" || handler.productClients[caller.Token.ClientID] != product {
-		return "", permissionDenied("product not assigned to this client")
+		return permissionDenied("product not assigned to this client")
+	}
+	return nil
+}
+
+func (handler *OrganizationHandler) productOrganization(ctx context.Context, id string, product v1.Product) (string, error) {
+	if err := handler.requireProduct(ctx, product); err != nil {
+		return "", err
 	}
 	return normalizeID("organization_id", id)
 }
 
-const productAccessQuery = `SELECT m.membership_id::text, CASE WHEN m.role=$3 THEN $4::smallint ELSE g.role END
+const productAccessFrom = `
  FROM organization_members m JOIN organizations o USING (organization_id)
  LEFT JOIN organization_grants g ON g.membership_id=m.membership_id AND g.product=$2
- WHERE m.organization_id=$1 AND o.delete_time IS NULL AND (m.role=$3 OR g.role IS NOT NULL) `
+ WHERE o.delete_time IS NULL AND (m.role=$3 OR g.role IS NOT NULL) `
+
+const productAccessFields = `m.membership_id::text, CASE WHEN m.role=$3 THEN $4::smallint ELSE g.role END`
+
+func (handler *OrganizationHandler) ListProductOrganizations(ctx context.Context, req *connect.Request[v1.ListProductOrganizationsRequest]) (*connect.Response[v1.ListProductOrganizationsResponse], error) {
+	product := req.Msg.Product
+	if err := handler.requireProduct(ctx, product); err != nil {
+		return nil, err
+	}
+	user, err := userIDField(req.Msg.UserId)
+	if err != nil {
+		return nil, err
+	}
+	token, limit, err := orgPage(req.Msg.PageToken, "ListProductOrganizations", product.String()+":"+user, req.Msg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := handler.db.Pool.Query(ctx, `SELECT o.organization_id::text,o.name,o.create_time,m.role=$3,`+productAccessFields+productAccessFrom+`
+ AND m.user_id=$1 AND ($5::text='' OR m.organization_id>NULLIF($5,'')::uuid) ORDER BY m.organization_id LIMIT $6`, user, product, orgOwner, productAdmin, token.After, limit+1)
+	if err != nil {
+		return nil, handler.internal(ctx, "list_product_organizations", err)
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*v1.ProductOrganization, error) {
+		item := new(v1.ProductOrganization)
+		var created time.Time
+		if err := row.Scan(&item.OrganizationId, &item.Name, &created, &item.Owner, &item.MembershipId, &item.Role); err != nil {
+			return nil, err
+		}
+		item.CreateTime = timestamppb.New(created)
+		return item, nil
+	})
+	if err != nil {
+		return nil, handler.internal(ctx, "scan_product_organizations", err)
+	}
+	out := &v1.ListProductOrganizationsResponse{Organizations: items}
+	if len(items) > limit {
+		out.Organizations = items[:limit]
+		token.After = items[limit-1].OrganizationId
+		out.NextPageToken = encodePageToken(token)
+	}
+	return connect.NewResponse(out), nil
+}
+
+func delegationAllowed(source, target v1.Product) bool {
+	switch target {
+	case v1.Product_PRODUCT_SANDRUN:
+		return source == v1.Product_PRODUCT_SANDCREW || source == v1.Product_PRODUCT_SANDFLOW
+	case v1.Product_PRODUCT_SANDCREW:
+		return source == v1.Product_PRODUCT_SANDFLOW
+	default:
+		return false
+	}
+}
 
 func (handler *OrganizationHandler) CheckProductAccess(ctx context.Context, req *connect.Request[v1.CheckProductAccessRequest]) (*connect.Response[v1.CheckProductAccessResponse], error) {
 	id, err := handler.productOrganization(ctx, req.Msg.OrganizationId, req.Msg.Product)
@@ -80,12 +139,26 @@ func (handler *OrganizationHandler) CheckProductAccess(ctx context.Context, req 
 		return nil, err
 	}
 	out := new(v1.CheckProductAccessResponse)
-	err = handler.db.Pool.QueryRow(ctx, productAccessQuery+`AND m.user_id=$5`, id, req.Msg.Product, orgOwner, productAdmin, user).Scan(&out.MembershipId, &out.Role)
+	product := req.Msg.Product
+	if client := req.Msg.DelegatingClientId; client != "" {
+		source := handler.productClients[client]
+		if !delegationAllowed(source, product) {
+			return nil, permissionDenied("unsupported delegation")
+		}
+		product = source
+	}
+	var created time.Time
+	err = handler.db.Pool.QueryRow(ctx, `SELECT o.name,o.create_time,m.role=$3,`+productAccessFields+productAccessFrom+`AND m.organization_id=$1 AND m.user_id=$5`, id, product, orgOwner, productAdmin, user).Scan(&out.Name, &created, &out.Owner, &out.MembershipId, &out.Role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, notFound("product access not found")
 	}
 	if err != nil {
 		return nil, handler.internal(ctx, "check_product_access", err)
+	}
+	out.CreateTime = timestamppb.New(created)
+	if req.Msg.DelegatingClientId != "" {
+		out.Owner = false
+		out.Role = v1.ProductRole_PRODUCT_ROLE_MEMBER
 	}
 	return connect.NewResponse(out), nil
 }
@@ -106,7 +179,7 @@ func (handler *OrganizationHandler) RecordProductActivation(ctx context.Context,
 			return err
 		}
 		var role v1.ProductRole
-		err := tx.QueryRow(ctx, productAccessQuery+`AND m.membership_id=$5`, id, product, orgOwner, productAdmin, member).Scan(&member, &role)
+		err := tx.QueryRow(ctx, `SELECT `+productAccessFields+productAccessFrom+`AND m.organization_id=$1 AND m.membership_id=$5`, id, product, orgOwner, productAdmin, member).Scan(&member, &role)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return notFound("product access not found")
 		}
