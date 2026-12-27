@@ -118,7 +118,7 @@ type pageFlags struct {
 func addPageFlags(fs *flag.FlagSet) *pageFlags {
 	p := &pageFlags{}
 	fs.Var((*int32Flag)(&p.size), "page-size", "page size (default 50, at most 200)")
-	fs.StringVar(&p.token, "page-token", "", "page token of a previous list call")
+	fs.StringVar(&p.token, "page-token", "", "page token from a previous list command")
 	return p
 }
 

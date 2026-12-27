@@ -191,7 +191,7 @@ func (a *app) billingNotes(w io.Writer, org string, billing *ownsandv1.Organizat
 	}
 	switch billing.GetPhase() {
 	case ownsandv1.BillingPhase_BILLING_PHASE_BLOCKED:
-		fmt.Fprintf(w, "The organization is blocked: the control plane rejects new sandboxes, resumes, snapshots, templates and device enrollment. It becomes suspended at the suspension time unless billing recovers. Manage billing at %s\n", BillingURL)
+		fmt.Fprintf(w, "The organization is blocked: OwnSand rejects new sandboxes, resumes, snapshots, templates and device enrollment. It is suspended at the suspension time unless the billing problem is resolved. Manage billing at %s\n", BillingURL)
 	case ownsandv1.BillingPhase_BILLING_PHASE_SUSPENDED:
 		fmt.Fprintf(w, "The organization is suspended: OwnSand rejects exec and file operations and pauses its running sandboxes automatically. A pause can still be pending, for example on an offline device. Manage billing at %s\n", BillingURL)
 	}
@@ -199,7 +199,7 @@ func (a *app) billingNotes(w io.Writer, org string, billing *ownsandv1.Organizat
 		fmt.Fprintln(w, "Only an organization owner or admin signed in as a user can see the balance and the usage.")
 	}
 	if accountChanged {
-		fmt.Fprintln(w, "The billing account changed during the read. Rerun this command to refresh the result.")
+		fmt.Fprintln(w, "The billing account changed while it was being read. Run this command again to refresh the result.")
 	}
 }
 

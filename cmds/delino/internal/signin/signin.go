@@ -363,7 +363,7 @@ func (c *Client) Login(ctx context.Context, prompt func(url, code string) error,
 		return Session{}, err
 	}
 	if tok.RefreshToken == "" {
-		return Session{}, errors.New("logto returned no refresh token; the application must allow offline_access")
+		return Session{}, errors.New("the sign-in service returned no refresh token; the application must allow offline_access")
 	}
 	r := &record{
 		Version: recordVersion, SessionID: rand.Text(),
@@ -658,7 +658,7 @@ func (s *Source) exchange(ctx context.Context) (accessToken, error) {
 	defer cancel()
 	tok, err := cfg.Refresh(call, refreshToken)
 	if err != nil {
-		return none, fmt.Errorf("refresh the Logto token (run 'delino login' again if it was revoked): %w", err)
+		return none, fmt.Errorf("refresh the sign-in (run 'delino login' again if it was revoked): %w", err)
 	}
 	t := accessToken{Token: tok.AccessToken, Expiry: time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second)}
 	if r.AccessTokens == nil {
