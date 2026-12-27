@@ -28,6 +28,8 @@ Use hashbang routes for console pages and tabs, such as `#!/provider-keys` and `
 
 On Overview, the Workspace health card reports that all models are healthy only when every `status.get` row is `healthy`. A `degraded` row shows the degraded and healthy counts. Without a degraded row, a `stale` or `unknown` row shows the stale, unknown and healthy counts in a non-success tone: warning when any row is stale, otherwise neutral. An empty result shows that no probe data exists yet.
 
+A pending Overview request never reads as incomplete setup or as an empty result. Until the first request of a check settles for the workspace, its setup step or the Workspace health card shows a loading state. While a setup step loads, the readiness badge shows the loading state instead of a count. Each request updates only its own step or card when it settles.
+
 A failed Overview request never reads as incomplete setup. A setup step with an earlier result of the same workspace keeps it and says that it was not refreshed. A step without one shows an unknown status, and the readiness badge counts the unknown steps. The setup card warns until every check succeeds. When `status.get` fails, the Workspace health card says so. It marks an earlier result as the last known one, without a success tone, or shows an unknown health status.
 
 Every team starts with a workspace named `Default`, so a workspace name does not identify a workspace. In the workspace picker, a workspace whose name another workspace has also names its team, and then its ID if the team does not tell them apart. Under **Workspaces** on Access, every row names its team. A team whose name another team has also names its organization. A team that `identity.list` does not return shows its ID.
