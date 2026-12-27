@@ -33,6 +33,7 @@
   "search": "Rechercher des versions",
   "empty": "Aucune version trouvée.",
   "changed": "Une nouvelle version existe. Copiez vos modifications avant d’abandonner le brouillon.",
+  "savedNotRefreshed": "Votre modification a été enregistrée, mais l’historique des versions n’a pas pu être actualisé.",
   "discard": "Abandonner les modifications",
   "delete": "Supprimer la mémoire",
   "deleteConfirm": "Supprimer ce document et toutes ses versions ? Les exécutions conservent leurs traces.",

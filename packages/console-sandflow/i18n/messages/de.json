@@ -33,6 +33,7 @@
   "search": "Versionen suchen",
   "empty": "Keine Versionen gefunden.",
   "changed": "Eine neuere Version ist verfügbar. Kopieren Sie Ihre Änderungen vor dem Verwerfen.",
+  "savedNotRefreshed": "Ihre Änderung wurde gespeichert, aber der Versionsverlauf konnte nicht aktualisiert werden.",
   "discard": "Änderungen verwerfen",
   "delete": "Gedächtnis löschen",
   "deleteConfirm": "Dieses Dokument und alle Versionen löschen? Bisherige Ausführungen behalten ihre Daten.",

@@ -33,6 +33,7 @@
   "search": "搜索修订记录",
   "empty": "未找到修订记录。",
   "changed": "有更新版本。丢弃草稿前请复制您的更改。",
+  "savedNotRefreshed": "您的更改已保存，但无法刷新修订历史。",
   "discard": "放弃更改",
   "delete": "删除记忆",
   "deleteConfirm": "删除此文档及其所有修订版本？现有运行记录将保留。",

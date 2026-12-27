@@ -33,6 +33,7 @@
   "search": "Search revisions",
   "empty": "No revisions found.",
   "changed": "A newer revision is available. Copy your changes before discarding this draft.",
+  "savedNotRefreshed": "Your change was saved, but the revision history could not be refreshed.",
   "discard": "Discard changes",
   "delete": "Delete memory",
   "deleteConfirm": "Delete this document and all revisions? Existing runs keep their records.",

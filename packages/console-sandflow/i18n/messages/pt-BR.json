@@ -33,6 +33,7 @@
   "search": "Pesquisar revisões",
   "empty": "Nenhuma revisão encontrada.",
   "changed": "Há uma versão mais recente. Copie as alterações antes de descartar o rascunho.",
+  "savedNotRefreshed": "Sua alteração foi salva, mas não foi possível atualizar o histórico de revisões.",
   "discard": "Descartar alterações",
   "delete": "Excluir memória",
   "deleteConfirm": "Excluir este documento e todas as revisões? As execuções existentes mantêm seus registros.",

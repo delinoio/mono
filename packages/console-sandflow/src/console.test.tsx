@@ -754,3 +754,53 @@ test("discarding a conflicting memory draft shows the newer revision and saves a
   await screen.findByDisplayValue("revision D");
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+test.each(["processed update", ""])(
+  "keeps a confirmed memory save of %j visible when the history refresh fails",
+  async (markdown) => {
+    let head = { revision: 1, markdown: "test fresh" };
+    let offline = false;
+    mount(<MemoryPanel workflowId="workflow" />, {
+      listMemory: () => {
+        if (offline) throw new ConnectError("offline", Code.Unavailable);
+        return { memories: [head] };
+      },
+      saveMemory: (request) => {
+        head = { revision: 2, markdown: request.markdown };
+        offline = true;
+        return { memory: head };
+      },
+    });
+    await screen.findByDisplayValue("test fresh");
+    if (markdown) {
+      enter("Markdown", markdown);
+      fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    } else {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: messages.delete }));
+      });
+      await act(async () => {
+        fireEvent.click(
+          within(screen.getByRole("alertdialog")).getByRole("button", {
+            name: messages.delete,
+          }),
+        );
+      });
+    }
+    await screen.findByText(messages.savedNotRefreshed);
+    const editor = screen.getByLabelText("Markdown") as HTMLTextAreaElement;
+    expect(editor.value).toBe(markdown);
+    expect(screen.queryByText(/offline/)).toBeNull();
+    // A deletion removes the earlier revisions from the shown history.
+    expect(
+      screen.queryAllByText("test fresh", { selector: "pre" }),
+    ).toHaveLength(markdown ? 1 : 0);
+    offline = false;
+    fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+    await waitFor(() =>
+      expect(screen.queryByText(messages.savedNotRefreshed)).toBeNull(),
+    );
+    expect(editor.value).toBe(markdown);
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);

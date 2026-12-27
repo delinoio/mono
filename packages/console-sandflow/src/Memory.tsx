@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from "@connectrpc/connect";
-import { useMutation, useInfiniteQuery } from "@connectrpc/connect-query";
+import {
+  createConnectQueryKey,
+  useMutation,
+  useInfiniteQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -12,8 +17,10 @@ import {
 import { Button, ButtonVariant } from "delino-ui/button";
 import {
   WorkflowService,
+  type ListMemoryResponse,
   type Memory,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useState } from "react";
 import { useI18n } from "./i18n.ts";
 import {
@@ -26,6 +33,27 @@ import {
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
+
+// Adds a revision that the server confirmed to the cached history.
+function withRevision(
+  data: InfiniteData<ListMemoryResponse>,
+  saved: Memory,
+): InfiniteData<ListMemoryResponse> {
+  const [first, ...rest] = data.pages;
+  // A read that ran after the save can already hold this or a newer revision.
+  if (!first || (first.memories[0]?.revision ?? 0) >= saved.revision)
+    return data;
+  // A deletion removes the earlier revisions.
+  if (!saved.markdown)
+    return {
+      pages: [{ ...first, memories: [saved], nextPageToken: "" }],
+      pageParams: data.pageParams.slice(0, 1),
+    };
+  return {
+    ...data,
+    pages: [{ ...first, memories: [saved, ...first.memories] }, ...rest],
+  };
+}
 
 export function MemoryPanel({ workflowId }: { workflowId: string }) {
   const { t, lang } = useI18n();
@@ -53,17 +81,31 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
   const text = draft?.markdown ?? latest?.markdown ?? "";
   const revision = draft?.revision ?? latest?.revision ?? 0;
   const refresh = useRefresh();
+  const client = useQueryClient();
+  const transport = useTransport();
   const save = useMutation(methods.saveMemory, {
-    onSuccess: refresh,
+    onSuccess: async ({ memory }) => {
+      // Show the confirmed revision even if the following read fails.
+      await client.cancelQueries();
+      if (memory)
+        client.setQueryData<InfiniteData<ListMemoryResponse>>(
+          createConnectQueryKey({
+            schema: methods.listMemory,
+            input: { workflowId, pageToken: "" },
+            pageParamKey: pagination.pageParamKey,
+            cardinality: "infinite",
+            transport,
+          }),
+          (data) => data && withRevision(data, memory),
+        );
+      edit(undefined);
+      await client.invalidateQueries();
+    },
     // A conflict means the cached head is stale. Read the newer revision.
     onError: (error) => (error.code === Code.Aborted ? refresh() : undefined),
   });
   function submit(markdown: string) {
-    if (!save.isPending)
-      save.mutate(
-        { workflowId, revision, markdown },
-        { onSuccess: () => edit(undefined) },
-      );
+    if (!save.isPending) save.mutate({ workflowId, revision, markdown });
   }
   function discard() {
     edit(undefined);
@@ -72,10 +114,24 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
     // The draft can hide a revision that another client saved.
     void current.refetch();
   }
+  const unrefreshed = save.isSuccess && current.isRefetchError;
   return (
     <div className="stack">
       <small>{t("memoryHint")}</small>
-      <Problem error={save.error ?? current.error} />
+      {unrefreshed ? (
+        <div className="row">
+          <p role="alert">{t("savedNotRefreshed")}</p>
+          <Button
+            variant={ButtonVariant.Secondary}
+            disabled={current.isFetching}
+            onClick={() => void current.refetch()}
+          >
+            {t("retry")}
+          </Button>
+        </div>
+      ) : (
+        <Problem error={save.error ?? current.error} />
+      )}
       {current.data && (
         <>
           <label>
