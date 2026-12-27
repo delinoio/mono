@@ -401,6 +401,55 @@ test("a dismissed pending creation leaves no state in the next dialog", async ()
   expect(name.value).toBe("Next Team");
 });
 
+test("names a taken organization URL at its field until the URL changes", async () => {
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  mount("/studio/", {
+    createOrganization: (request) => {
+      if (request.slug === "acme")
+        throw new ConnectError(
+          "organization slug is not available",
+          Code.AlreadyExists,
+        );
+      return { organization: { ...team, slug: request.slug } };
+    },
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  const dialog = await submitCreateOrganization("Acme");
+  const taken = messages.slugTaken.replace("{slug}", "acme");
+  expect((await within(dialog).findByRole("alert")).textContent).toBe(taken);
+  expect(within(dialog).queryByText(messages.failed)).toBeNull();
+  const slug = within(dialog).getByLabelText(messages.slug);
+  expect(slug.getAttribute("aria-invalid")).toBe("true");
+
+  fireEvent.change(slug, { target: { value: "acme-labs" } });
+  expect(within(dialog).queryByText(taken)).toBeNull();
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+  await waitFor(() => expect(replace).toHaveBeenCalledWith("/acme-labs/"));
+});
+
+test("keeps the general message for another creation failure", async () => {
+  mount("/studio/", {
+    createOrganization: () => {
+      throw new ConnectError("database is down", Code.Unavailable);
+    },
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  const dialog = await submitCreateOrganization("Acme");
+  expect((await within(dialog).findByRole("alert")).textContent).toBe(
+    messages.failed,
+  );
+  expect(
+    within(dialog).getByLabelText(messages.slug).getAttribute("aria-invalid"),
+  ).not.toBe("true");
+});
+
 test("does not fall back to a personal product on an inaccessible route", async () => {
   mount("/studio/ownsand", {
     listOrganizations: () => ({
@@ -734,7 +783,7 @@ test.each([
         open
         onOpenChange={() => {}}
         pending={false}
-        error={false}
+        error={null}
         onSubmit={onSubmit}
       />
     </I18nProvider>,
@@ -760,7 +809,7 @@ test("keeps a manually edited team slug and rejects a trailing hyphen", () => {
         open
         onOpenChange={() => {}}
         pending={false}
-        error={false}
+        error={null}
         onSubmit={() => {}}
       />
     </I18nProvider>,
@@ -790,7 +839,7 @@ test.each([
           open
           onOpenChange={() => {}}
           pending={false}
-          error={false}
+          error={null}
           onSubmit={onSubmit}
         />
       </I18nProvider>,

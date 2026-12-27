@@ -180,7 +180,7 @@ export function Directory({
         setCreateOpen(open);
       }}
       pending={creation.isPending}
-      error={creation.isError}
+      error={creation.error}
       onSubmit={({ name, slug: newSlug }) => {
         const dismissals = createDismissals.current;
         creation.mutate(async () => {

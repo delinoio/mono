@@ -61,6 +61,7 @@
   "slugDescription": "Utilisé dans les URL : console.delino.io/{slug}. Utilisez de 3 à 63 lettres minuscules, chiffres ou traits d’union.",
   "namePlaceholder": "Studio",
   "slugPlaceholder": "studio",
+  "slugTaken": "L’URL « {slug} » est déjà utilisée. Choisissez une autre URL.",
   "createdOn": "Créée le {date}",
   "activeProducts": "Produits actifs",
   "activeProductsDetail": "Activé à la première utilisation",
