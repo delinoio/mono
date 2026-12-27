@@ -33,5 +33,9 @@ export default defineConfig({
     },
   },
   // This must match the native shell's devUrl.
-  server: { host: "localhost", port: 1420, strictPort: true },
+  server: {
+    host: process.env.TAURI_DEV_HOST || "localhost",
+    port: 1420,
+    strictPort: true,
+  },
 });

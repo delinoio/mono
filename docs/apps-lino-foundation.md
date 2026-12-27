@@ -48,6 +48,8 @@ Log failures by operation and machine-readable code. Exclude request bodies, mes
 
 ## Build and Test
 
+For a physical device, run `pnpm --filter @apps/lino tauri ios dev` or `pnpm --filter @apps/lino tauri android dev`. Rsbuild binds to the LAN address the Tauri CLI supplies in `TAURI_DEV_HOST`. The Turbo `dev` task passes this variable through. If it is unset or empty, Rsbuild binds to `localhost`. In both cases the server requires port 1420.
+
 Use `pnpm --filter @apps/lino dev` for the webview frontend and `pnpm --filter @apps/lino tauri dev` for the native app. The development origin matches the shell's dev URL. Run the package's `typecheck`, `test` and `build` scripts. Unit tests use Rstest and Happy DOM. Run `pnpm --filter @servers/lino-api test:launcher` for the phone share client. On a supported phone, install the share target, send a file and a link, check the owner after sign-in and test cancellation before saving. Validate the native browser sign-in, tray, file picker, installation and removal on each supported platform before distribution.
 
 ## Dependencies and Integrations
