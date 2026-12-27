@@ -23,6 +23,8 @@ A person signs in from a normal user account. The operating system requests admi
 
 ### Mobile boundary
 
+The iOS and Android launchers use the Lino L and orb from `apps/lino/public/icon.svg`. To refresh the icons, run `pnpm --filter @apps/lino tauri icon public/icon.svg -o <scratch>/icons`. For Android adaptive foregrounds only, run the command again with a copy of the SVG that uses `viewBox="-128 -128 768 768"`. This padding keeps the logo inside the launcher mask. Use `flattenPng` from `apps/delidev/mobile-icons.mjs` to remove the alpha channel from each iOS PNG on a white background, including the 1024 × 1024 App Store icon. Replace the matching PNGs in the Android resources and iOS asset catalog under `src-tauri/gen/`.
+
 The iOS and Android hosts use the same native Logto client and device flow, but request only `openid offline_access lino:use` and the Lino API resource. The wrapper forwards the public build settings as `TAURI_LINO_LOGTO_ENDPOINT` and `TAURI_LINO_LOGTO_APP_ID` because the pinned CLI filters other names when it starts Xcode or Gradle. Remove the aliases when it forwards the original names.
 
 On Android, the native client verifies HTTPS certificates for Logto and the Lino API against the Mozilla roots bundled with the app, not the device trust store. The system browser uses its own trust settings.
