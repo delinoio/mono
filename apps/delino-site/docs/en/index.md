@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: Delino
   text: AI that works for you, on your own hardware
-  tagline: Meet Lino, a personal assistant that remembers what you share and watches for changes. For teams, Delino also builds private AI gateways and sandboxes.
+  tagline: Lino remembers what you share and watches for changes. For teams, Delino routes model requests and runs CI, coding agents, and workflows on your machines.
   actions:
     - theme: brand
       text: Meet Lino
@@ -25,6 +25,18 @@ features:
   - title: SandRun
     details: Run GitHub Actions jobs and dev sessions from one queue. Each one gets a new sandbox on your OwnSand devices.
     link: https://docs.delino.io/guide/sandrun
+  - title: SandCrew
+    details: Work with Claude Code or OpenAI Codex in a sandbox. Review changes, answer permission requests, and resume the conversation later.
+    link: https://console.delino.io/products/sandcrew
+  - title: SandFlow
+    details: Describe a goal or write a TypeScript workflow. Schedule runs, review approvals, and trace a failed step back to its attempts.
+    link: https://console.delino.io/products/sandflow
+  - title: DeliDev
+    details: Continue agent sessions, check the queue, and manage sandboxes from one desktop or mobile app.
+    link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
+  - title: Delino CLI
+    details: Sign in once from your terminal to manage OwnSand devices and sandboxes and work with the SandRun queue.
+    link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
     details: Add coding agents to desktop applications so each user runs the agent with their own login and plan.
     link: https://docs.delino.io/guide/byoa

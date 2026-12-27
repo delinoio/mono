@@ -535,7 +535,7 @@ async function checkHomeOutline(outDir: string) {
     assert.match(main, /<h1\b/, `${file} must keep its h1 in main`);
     assert.equal(
       main.match(/<h2\b[^>]*\sclass="rp-home-feature__title"/g)?.length,
-      4,
+      8,
       `${file} must keep its feature card titles at level 2`,
     );
   }
@@ -601,16 +601,22 @@ async function checkMarkdownDiscovery(outDir: string) {
       ),
       `${pageMarkdown} must open with the discovery line of ${lang}`,
     );
-    // Each product card opens the guide of its product in the page language.
-    const docsPrefix = lang === "en" ? "" : `/${lang}`;
+    const guide = `https://docs.delino.io${lang === "en" ? "" : `/${lang}`}/guide`;
     const markdown = await readFile(join(outDir, pageMarkdown), "utf8");
-    for (const [title, page] of [
-      ["Delino Gateway", "gateway"],
-      ["OwnSand", "ownsand"],
-      ["SandRun", "sandrun"],
-      ["BYOA by Delino", "byoa"],
+    for (const [title, destination] of [
+      ["Delino Gateway", `${guide}/gateway`],
+      ["OwnSand", `${guide}/ownsand`],
+      ["SandRun", `${guide}/sandrun`],
+      ["SandCrew", "https://console.delino.io/products/sandcrew"],
+      ["SandFlow", "https://console.delino.io/products/sandflow"],
+      [
+        "DeliDev",
+        "https://github.com/delinoio/mono/releases?q=delidev&expanded=true",
+      ],
+      ["Delino CLI", `${guide}/getting-started/downloads`],
+      ["BYOA by Delino", `${guide}/byoa`],
     ]) {
-      const link = `- [**${title}**](https://docs.delino.io${docsPrefix}/guide/${page}): `;
+      const link = `- [**${title}**](${destination}): `;
       assert.ok(
         markdown.includes(link),
         `${pageMarkdown} must link the ${title} card: ${link}`,

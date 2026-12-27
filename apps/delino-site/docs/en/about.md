@@ -7,18 +7,23 @@ outline: false
 
 # About Delino
 
-Delino builds AI software and execution infrastructure for individuals and engineering teams. Both run on hardware you own and control.
+Delino builds a personal AI assistant and tools for engineering teams. You choose the machines that run your sandboxes. Delino’s hosted services coordinate work across those machines.
 
 ## Products for individuals and teams
 
 Delino wants AI tools to be convenient without taking control away from you.
 
 - **For individuals:** [Lino](/lino) is a personal assistant that remembers what you share, watches what you ask it to watch, and shows the evidence for each finding.
-- **For developers and teams:** [Delino Gateway, OwnSand, SandRun, and BYOA by Delino](/developers) let you route model requests, run isolated VM sandboxes on your own computers, queue CI jobs and dev sessions, and add local coding agents to desktop apps.
+- **For developers and teams:** [OwnSand and SandRun](/developers) run CI jobs and dev sessions in isolated virtual machines. SandCrew runs coding agents in those sessions. SandFlow combines commands, agent sessions, and approvals in repeatable workflows.
+- **For app builders:** [Delino Gateway and BYOA by Delino](/developers) let you route model requests or embed local coding agents in desktop apps.
+
+## Ways to work with your team
+
+Use [Delino Console](https://console.delino.io) to switch between products in one organization. Continue an agent session in [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true), or manage sandboxes and jobs from your terminal with the [Delino CLI](https://docs.delino.io/guide/getting-started/downloads).
 
 ## Open source and source-available code
 
-Delino publishes its monorepo openly at [github.com/delinoio/mono](https://github.com/delinoio/mono). Client applications, the Delino CLI, SDKs, BYOA, web consoles, and Delino Gateway use the **Apache License 2.0**. Hosted control planes and the OwnSand device agent use the **Functional Source License (`FSL-1.1-ALv2`)**, converting to Apache 2.0 two years after each release.
+Delino publishes its monorepo openly at [github.com/delinoio/mono](https://github.com/delinoio/mono). Client applications, the Delino CLI, SDKs, BYOA, web consoles, and self-hosted Delino Gateway use the **Apache License 2.0**. Hosted services, the OwnSand device agent, and its guest helper use the **Functional Source License (`FSL-1.1-ALv2`)**, converting to Apache 2.0 two years after each release.
 
 ## Links
 

@@ -1,58 +1,89 @@
 ---
 title: Desenvolvedores
-description: Execute gateways de IA, sandboxes privados em máquinas virtuais, filas de CI e agentes de programação para desktop no seu próprio hardware.
+description: Escolha um gateway de modelos, execute tarefas de CI e agentes de programação em sandboxes privados ou automatize um fluxo de trabalho com o SandFlow.
 sidebar: false
 outline: false
 ---
 
-# Execute cargas de trabalho de IA, sandboxes e CI no seu próprio hardware
+# Execute cargas de trabalho de IA, sandboxes e tarefas de CI no seu próprio hardware
 
-Use cada ferramenta da Delino de forma independente ou combine-as em uma infraestrutura de execução privada sob o controle da sua equipe.
+Comece com uma máquina sob seu controle. Registre-a uma única vez e use-a para executar uma tarefa de CI, conversar com um agente de programação ou executar um fluxo de trabalho agendado. Você também pode usar o Delino Gateway ou o BYOA sem registrar uma máquina.
 
-[Leia a documentação](https://docs.delino.io) · [GitHub](https://github.com/delinoio)
+[Abrir o Delino Console](https://console.delino.io) · [Ler a documentação](https://docs.delino.io) · [GitHub](https://github.com/delinoio)
 
 ## Produtos
 
 ### Delino Gateway
 
-Ofereça aos seus aplicativos um único endpoint para acessar seus provedores de modelos. Gerencie aliases de modelos, chaves de espaços de trabalho, rotação de credenciais, orçamentos e visibilidade das solicitações sem modificar seus aplicativos. Disponível em versão prévia de desenvolvimento auto-hospedada sob a licença Apache 2.0 e em versão prévia hospedada (Gateway Cloud).
+Ofereça às suas aplicações um único endpoint para acessar seus provedores de modelos. Gerencie aliases de modelos, chaves do espaço de trabalho, rotação de credenciais, orçamentos e visibilidade das solicitações sem modificar suas aplicações. Disponível em versão preliminar para desenvolvimento com hospedagem própria sob a licença Apache 2.0 e em versão preliminar hospedada (Gateway Cloud).
 
-[Leia o guia do Delino Gateway](https://docs.delino.io/guide/gateway)
+[Ler o guia do Delino Gateway](https://docs.delino.io/guide/gateway) · [Abrir o Gateway Cloud](https://console.delino.io/products/gateway)
 
 ### OwnSand
 
-Transforme suas máquinas Linux, macOS e Windows em uma nuvem privada de sandboxes. Cada sandbox é executado como uma máquina virtual isolada cujo disco permanece no seu dispositivo. Gerencie dispositivos e sandboxes pelo console web, pela CLI da Delino ou pelo SDK para Go.
+Transforme suas máquinas Linux, macOS e Windows em uma nuvem privada de sandboxes. Cada sandbox é executado como uma máquina virtual isolada cujo disco permanece no seu dispositivo. Gerencie dispositivos e sandboxes pelo console web, pela Delino CLI ou pelo SDK para Go.
 
-[Leia o guia do OwnSand](https://docs.delino.io/guide/ownsand)
+[Ler o guia do OwnSand](https://docs.delino.io/guide/ownsand) · [Abrir o OwnSand](https://console.delino.io/products/ownsand)
 
 ### SandRun
 
-Execute jobs do GitHub Actions e sessões interativas de desenvolvimento a partir de uma única fila com prioridades nos seus dispositivos OwnSand. Cada job ou sessão recebe um novo sandbox em uma máquina virtual, que é removido automaticamente quando o trabalho termina.
+Execute tarefas do GitHub Actions e sessões interativas de desenvolvimento em seus dispositivos OwnSand a partir de uma única fila com prioridades. Cada tarefa ou sessão recebe um novo sandbox de máquina virtual, que é removido automaticamente quando o trabalho termina.
 
-[Leia o guia do SandRun](https://docs.delino.io/guide/sandrun)
+[Ler o guia do SandRun](https://docs.delino.io/guide/sandrun) · [Abrir o SandRun](https://console.delino.io/products/sandrun)
+
+### SandCrew
+
+Inicie uma sessão de programação com o Claude Code ou o OpenAI Codex usando suas credenciais de provedor ou as da sua organização. Peça ao agente que investigue um teste com falha, examine as diferenças no código e responda às solicitações de permissão no chat. Pause a sessão e retome-a mais tarde sem abrir um pull request.
+
+[Abrir o SandCrew](https://console.delino.io/products/sandcrew)
+
+### SandFlow
+
+Descreva um objetivo e suas restrições em linguagem natural ou escreva um fluxo de trabalho em TypeScript. Inicie o fluxo manualmente, de acordo com uma programação ou em resposta a um evento. Por exemplo, execute um comando de teste, peça a um agente que examine as falhas e aguarde aprovação antes de continuar. O histórico de execuções mostra o dispositivo, as tentativas e o resultado de cada etapa.
+
+[Abrir o SandFlow](https://console.delino.io/products/sandflow)
+
+### DeliDev
+
+Use um único aplicativo nativo no computador ou no celular para continuar uma conversa do SandCrew, responder a uma solicitação de permissão, consultar as tarefas na fila do SandRun ou controlar um sandbox do OwnSand. Abra o mesmo produto e a mesma organização no Delino Console quando precisar da interface web.
+
+[Baixar o DeliDev para Linux, macOS ou Windows](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)
+
+### Delino CLI
+
+Entre uma única vez com `delino login`. Use `delino ownsand` para gerenciar dispositivos e sandboxes e `delino sandrun` para trabalhar com tarefas e sessões de desenvolvimento pelo terminal.
+
+[Instalar a Delino CLI](https://docs.delino.io/guide/getting-started/downloads)
 
 ### BYOA by Delino
 
-Integre agentes de programação — incluindo OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI e OpenCode — a aplicativos para desktop desenvolvidos com Tauri. Cada usuário executa o agente com seu próprio login e plano por meio do comando `byoa`, do plugin para Tauri e dos componentes React.
+Incorpore agentes de programação — incluindo OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI e OpenCode — a aplicativos para desktop desenvolvidos com Tauri. Cada usuário executa o agente com seu próprio login e plano por meio do comando `byoa`, do plugin do Tauri e dos componentes React.
 
-[Leia o guia do BYOA](https://docs.delino.io/guide/byoa)
+[Ler o guia do BYOA](https://docs.delino.io/guide/byoa)
 
 ## Como os produtos funcionam em conjunto
 
-- **Delino Gateway** funciona de forma independente. Um gateway auto-hospedado não exige uma conta Delino.
-- **OwnSand** funciona de forma independente com sua conta Delino, sua organização, sua conta de faturamento e pelo menos um dispositivo cadastrado.
-- **SandRun** usa o OwnSand como base para que os jobs de CI e as sessões de desenvolvimento compartilhem uma única fila e as mesmas máquinas.
-- **BYOA by Delino** funciona de forma independente e não exige uma conta Delino.
+No [Delino Console](https://console.delino.io), escolha uma organização e alterne entre produtos sem sair dela. Os links dos produtos nesta página abrem sua organização pessoal. Para trabalhar com uma equipe, primeiro selecione a equipe no Console e abra o produto por lá. Os proprietários concedem acesso a cada produto separadamente.
+
+- O **Delino Gateway** funciona de forma independente. Um gateway com hospedagem própria não exige uma conta Delino.
+- O **OwnSand** funciona de forma independente com sua conta Delino, uma organização, uma conta de faturamento e pelo menos um dispositivo registrado.
+- O **SandRun** usa o OwnSand como base para que as tarefas de CI e as sessões de desenvolvimento compartilhem uma única fila e as mesmas máquinas.
+- O **SandCrew** executa cada sessão de agente em uma sessão de desenvolvimento do SandRun. Um administrador seleciona quais perfis de executor a equipe pode usar.
+- O **SandFlow** envia comandos ao SandRun e tarefas de agentes ao SandCrew. Abra a sessão vinculada a uma execução para ver o que o agente fez.
+- O **DeliDev** e a **Delino CLI** são clientes. Você não precisa registrar o computador que usa para consultar a fila.
+- O **BYOA by Delino** funciona de forma independente e não exige uma conta Delino.
+
+[Configurar uma organização e o faturamento](https://docs.delino.io/guide/getting-started) · [Gerenciar sua conta](https://accounts.delino.io)
 
 ## Licenciamento
 
-Todo o código-fonte está disponível em [delinoio/mono](https://github.com/delinoio/mono).
+Todo o código-fonte está em [delinoio/mono](https://github.com/delinoio/mono).
 
 | Componente                                                                                      | Licença                                    |
 | ----------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Delino Gateway, CLI da Delino, SDKs, BYOA e consoles web                                        | Licença Apache 2.0                         |
+| Delino Gateway com hospedagem própria, DeliDev, Delino CLI, SDKs, BYOA e consoles web           | Licença Apache 2.0                         |
 | Planos de controle hospedados, agente de dispositivo e auxiliar do sistema convidado do OwnSand | Functional Source License (`FSL-1.1-ALv2`) |
 
-Cada versão lançada sob a licença `FSL-1.1-ALv2` passa a ser licenciada sob a Licença Apache 2.0 dois anos após o lançamento.
+Cada versão lançada sob a licença `FSL-1.1-ALv2` passa a usar a Licença Apache 2.0 dois anos após o lançamento.
 
 Procura um assistente pessoal de IA para anotações, links e monitoramento no dia a dia? [Conheça o Lino](/pt-BR/lino) ou consulte [Privacidade e hardware](/pt-BR/privacy) para saber onde os dados ficam armazenados.

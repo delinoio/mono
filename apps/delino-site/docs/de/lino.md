@@ -1,46 +1,53 @@
 ---
 title: Lino
-description: Lernen Sie Lino kennen – einen persönlichen Assistenten, der sich merkt, was Sie mit ihm teilen, Änderungen im Blick behält und Entscheidungen anhand von Belegen erklärt.
+description: Lernen Sie Lino kennen – Ihren persönlichen Assistenten, der sich merkt, was Sie teilen, Änderungen im Blick behält und Entscheidungen anhand von Belegen erklärt.
 sidebar: false
 outline: false
 ---
 
 # Lernen Sie Lino kennen
 
-Speichern Sie etwas für später, finden Sie es anhand eines Hinweises wieder oder bitten Sie Lino, es im Blick zu behalten. Lino zeigt zu jedem Ergebnis klare Belege.
+Speichern Sie etwas für später, finden Sie es anhand eines Hinweises wieder oder bitten Sie Lino, es im Blick zu behalten. Lino zeigt Ihnen die Belege für alles, was er findet.
 
-[Delino-Konto verwalten](https://accounts.delino.io) · [So bleiben Ihre Daten privat](/de/privacy)
+[Teilen auf Mobilgeräten einrichten](https://lino.api.delino.io/share/) · [Delino-Konto verwalten](https://accounts.delino.io) · [So bleiben Ihre Daten privat](/de/privacy)
 
-## Für alles, was Sie sich im Alltag merken und im Blick behalten möchten
+## Dinge merken und weiterverfolgen
 
 ### Speichern, ohne eine Aufgabe zu starten
 
-Ziehen Sie eine Datei in den Chat, fügen Sie einen Link ein oder schreiben Sie eine Notiz. Wählen Sie **Nur speichern**, wenn Sie etwas für später aufbewahren möchten, ohne eine KI-Aufgabe auszuführen. Ihre Originaldatei oder Ihr ursprünglicher Text bleibt unverändert und steht jederzeit zum Download bereit.
+Ziehen Sie eine Datei in den Chat, fügen Sie einen Link ein oder machen Sie sich eine kurze Notiz. Wählen Sie **Nur speichern**, wenn Sie etwas für später aufbewahren möchten, ohne eine KI-Aufgabe auszuführen. Ihre Originaldatei oder Ihr ursprünglicher Text bleibt unverändert und steht jederzeit zum Download bereit.
 
 ### Alles anhand eines Hinweises wiederfinden
 
-Durchsuchen Sie Ihre gespeicherten Erinnerungen nach einem Wort, Titel, Dateinamen, Link oder einer Notiz. Ihr Originalmaterial, Ihre eigenen Notizen und Linos Interpretation bleiben klar voneinander getrennt. So wissen Sie immer, was von Ihnen stammt und was Lino daraus abgeleitet hat. Auf unterstützten Macs können Sie außerdem für jede Datei einzeln festlegen, ob Text aus freigegebenen Screenshots und PDFs lokal auf Ihrem Computer erkannt werden soll.
+Durchsuchen Sie Ihre gespeicherten Erinnerungen nach einem Wort, einem Titel, einem Dateinamen, einem Link oder einer Notiz. Ihre ursprünglichen Inhalte, Ihre eigenen Notizen und Linos Interpretation bleiben klar voneinander getrennt. So wissen Sie immer, was von Ihnen stammt und was Lino daraus abgeleitet hat. Auf unterstützten Macs können Sie außerdem für jede Datei einzeln die lokale Texterkennung auf Ihrem Computer für geteilte Screenshots und PDFs aktivieren.
 
-### Änderungen unaufdringlich im Blick behalten
+### Änderungen unauffällig im Blick behalten
 
-Bitten Sie Lino, Sie an etwas zu erinnern oder nach einem Zeitplan regelmäßig zu prüfen, ob eine Bedingung erfüllt ist. Nur bei relevanten Ergebnissen, die durch Belege gestützt sind, wird ein Briefing erstellt. Sie können jede Aufgabe jederzeit pausieren, fortsetzen, bearbeiten oder beenden – beim Beenden einer Aufgabe bleiben Ihre gespeicherten Erinnerungen immer erhalten.
+Bitten Sie Lino, Sie an etwas zu erinnern oder regelmäßig nach einem Zeitplan zu prüfen, ob eine Bedingung erfüllt ist. Nur bei relevanten, durch Belege gestützten Ergebnissen erstellt Lino ein Briefing. Unter „Aufgaben“ sehen Sie, wann die letzte erfolgreiche Prüfung stattfand, welche Prüfungen ausgefallen sind und wann Lino es erneut versucht. Sie können jede Aufgabe jederzeit pausieren, fortsetzen, bearbeiten oder beenden. Wenn Sie eine Aufgabe beenden, bleiben Ihre gespeicherten Erinnerungen immer erhalten.
 
-### Vom Smartphone aus teilen
+### Ihre Pläne noch einmal prüfen lassen
 
-Auf unterstützten Smartphones können Sie Linos mobile Seite zum Teilen installieren, um Links, Texte und Dateien direkt aus anderen Apps an Lino zu senden. Vor dem Speichern werden Sie immer um Ihre ausdrückliche Bestätigung gebeten. Beim Speichern werden weder Hintergrundaufgaben ausgeführt noch Links automatisch geöffnet.
+Aktivieren Sie die optionale Recherche und wählen Sie ein Thema aus, etwa eine bevorstehende Reise. Lino kann Sie auf einen möglichen Widerspruch zwischen Ihrem Reiseplan und einer gespeicherten Notiz hinweisen und beide Quellen verlinken. Sie entscheiden, ob Sie etwas unternehmen möchten. Lino kann Ihren Kalender nicht ändern.
 
-## Läuft auf Ihrem Computer, ohne die Kontrolle darüber zu übernehmen
+### Lino auf dem Smartphone nutzen
 
-Lino Desktop ist für macOS und Windows verfügbar. Wenn Sie sich mit Ihrem Delino-Konto anmelden, entscheiden Sie, wie Sie den jeweiligen Computer nutzen möchten: nur für den Chat, nur für Hintergrundaufgaben oder für beides.
+Mit den Apps für iOS und Android können Sie chatten, Erinnerungen durchsuchen, Aufgaben verwalten und Briefings lesen. Den Computer, der Aufgaben ausführt, richten Sie über Lino Desktop ein, nicht über Ihr Smartphone.
 
-- **Sandbox mit reinem Lesezugriff:** Hintergrundaufgaben laufen in einer isolierten Sandbox auf Ihrem Computer und nutzen ausschließlich die Dateien und Kontextinformationen, die Sie freigeben. Lino kann weder Ihren Desktop steuern noch sich durch Ihre Apps klicken, in Ihrem Namen Nachrichten senden, Zahlungen vornehmen oder Änderungen an externen Systemen durchführen.
-- **Ruhezeiten und Tageslimits:** Legen Sie Ruhezeiten in Ihrer lokalen Zeitzone fest, bestimmen Sie, wie viele Aufgaben gleichzeitig ausgeführt werden dürfen, und begrenzen Sie die Anzahl der Interaktionsrunden pro Tag. Setzen Sie ein beliebiges Tageslimit auf null, um die entsprechende Art von Arbeit sofort zu pausieren.
-- **Die Originale gehören Ihnen:** Sie können jederzeit Ihre Notizen bearbeiten, zusammengehörige Erinnerungen miteinander verknüpfen oder Verknüpfungen aufheben, Originaldateien bis zu 16 MiB herunterladen oder eine Erinnerung samt Originaldatei dauerhaft löschen.
+Um etwas direkt aus einer anderen App zu speichern, installieren Sie die [Lino-Seite zum Teilen](https://lino.api.delino.io/share/) in einem Browser, der das Teilen von Inhalten mit installierten Web-Apps unterstützt. Teilen Sie einen Link, Text oder Dateien, prüfen Sie dann das Konto und bestätigen Sie, was Sie speichern möchten. Beim Teilen wird niemals automatisch eine Aufgabe gestartet oder ein Link geöffnet.
+
+## Läuft auf Ihrem Computer, ohne ihn zu steuern
+
+Lino Desktop ist für macOS und Windows verfügbar. Wenn Sie sich mit Ihrem Delino-Konto anmelden, legen Sie für jeden Computer fest, wie er Sie unterstützen soll: nur zum Chatten, nur zum Ausführen von Hintergrundaufgaben oder für beides.
+
+- **Sandbox mit reinem Lesezugriff:** Hintergrundaufgaben laufen in einer isolierten Sandbox auf Ihrem Computer und verwenden nur die Dateien und Kontextinformationen, die Sie teilen. Lino kann weder Ihren Desktop steuern noch sich durch Ihre Apps klicken, in Ihrem Namen Nachrichten senden, Zahlungen tätigen oder Änderungen an externen Systemen vornehmen.
+- **Ruhezeiten und Tageslimits:** Legen Sie Ruhezeiten in Ihrer lokalen Zeitzone fest, bestimmen Sie, wie viele Aufgaben gleichzeitig laufen dürfen, und richten Sie tägliche Budgets für Interaktionsrunden ein. Setzen Sie ein Tageslimit auf null, um die jeweilige Art von Arbeit sofort zu pausieren.
+- **Die Originale gehören Ihnen:** Sie können jederzeit Ihre Notizen bearbeiten, zusammengehörige Erinnerungen miteinander verknüpfen oder deren Verknüpfung aufheben, Originaldateien bis zu einer Größe von 16 MiB herunterladen oder eine Erinnerung samt Originaldatei dauerhaft löschen.
 
 ## Erste Schritte mit Lino
 
-1. Erstellen oder verwalten Sie Ihr Konto und verwalten Sie Ihr Guthaben in [Delino Accounts](https://accounts.delino.io).
-2. Installieren Sie Lino Desktop unter macOS oder Windows und melden Sie sich über Ihren Browser an.
-3. Wählen Sie **Nur chatten**, um sofort Erinnerungen zu speichern und zu durchsuchen, oder richten Sie Ihren Computer so ein, dass er im Hintergrund private Aufgaben in einer Sandbox ausführt. Um Aufgaben auszuführen, benötigen Sie außerdem ein aktives Abonnement und ein positives Guthaben in Delino Accounts sowie Ihren in SandCrew verbundenen KI-Anbieter.
+1. Erstellen oder verwalten Sie Ihr Konto und Ihr Guthaben in [Delino Accounts](https://accounts.delino.io).
+2. Installieren Sie Lino Desktop auf macOS oder Windows und melden Sie sich über Ihren Browser an.
+3. Wählen Sie **Nur Chat**, um Erinnerungen zu speichern und zu durchsuchen, ohne OwnSand zu installieren. Um Aufgaben auszuführen, wählen Sie **Mein Computer** und folgen Sie den Einrichtungsschritten. Sie benötigen ein aktives Abonnement und ein positives Guthaben in Delino Accounts.
+4. Wählen Sie für Hintergrundaufgaben in der [Delino-Konsole](https://console.delino.io) eine Organisation mit Zugriff auf OwnSand, SandRun und SandCrew aus. Stellen Sie sicher, dass SandRun mit OwnSand verknüpft ist, und verbinden Sie Ihren KI-Anbieter in SandCrew. Ihr Computer kann auch nach dem Schließen von Lino Desktop weiterhin Prüfungen durchführen, solange der OwnSand-Dienst online bleibt.
 
-Möchten Sie erfahren, wie Delino mit Ihren Dateien, Geräten und Berechtigungen umgeht? Lesen Sie [Datenschutz und Hardware](/de/privacy) oder entdecken Sie die [Entwicklertools](/de/developers), wenn Sie nach Gateways, Sandboxes und CI-Runnern suchen.
+Möchten Sie erfahren, wie Delino mit Ihren Dateien, Geräten und Berechtigungen umgeht? Lesen Sie [Datenschutz und Hardware](/de/privacy) oder erkunden Sie die [Entwicklertools](/de/developers), wenn Sie nach Gateways, Sandboxes und CI-Runnern suchen.

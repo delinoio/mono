@@ -3,8 +3,8 @@ pageType: home
 
 hero:
   name: Delino
-  text: あなたのハードウェアで、あなたのために働く AI
-  tagline: Lino は、あなたが共有したことを覚え、変化を見守るパーソナルアシスタントです。Delino はチーム向けに、プライベート AI ゲートウェイやサンドボックスも開発しています。
+  text: お手元のハードウェアで、あなたのために働く AI
+  tagline: Lino は共有された情報を記憶し、変化を見守ります。チームでの利用では、Delino がモデルへのリクエストを振り分け、チームのマシン上で CI、コーディングエージェント、ワークフローを実行します。
   actions:
     - theme: brand
       text: Lino を知る
@@ -14,18 +14,30 @@ hero:
       link: /ja/developers
   image:
     src: /delino-logo.png
-    alt: Delino のロゴ
+    alt: Delino ロゴ
 features:
   - title: Delino Gateway
-    details: アプリケーションから複数のモデルプロバイダーに単一のエンドポイントでアクセスできます。アプリケーションを変更することなく、ルーティングの変更、認証情報のローテーション、予算の設定ができます。セルフホスト型の開発プレビュー版とホスト型のプレビュー版をご利用いただけます。
+    details: アプリケーションから複数のモデルプロバイダーに単一のエンドポイントでアクセスできます。アプリケーションを変更せずに、ルートの変更、認証情報のローテーション、予算の設定ができます。セルフホストの開発プレビュー版とホスト型プレビュー版をご利用いただけます。
     link: https://docs.delino.io/guide/gateway
   - title: OwnSand
-    details: お使いの Linux、macOS、Windows デバイスをプライベートなサンドボックスクラウドに変えられます。各サンドボックスは仮想マシンで、ディスクはお使いのデバイス上に保持されます。
+    details: Linux、macOS、Windows デバイスでプライベートなサンドボックスクラウドを構築できます。各サンドボックスは仮想マシンで、ディスクはお使いのデバイス上に保持されます。
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: GitHub Actions のジョブと開発セッションを単一のキューから実行できます。ジョブやセッションごとに、OwnSand デバイス上に新しいサンドボックスが用意されます。
+    details: GitHub Actions のジョブと開発セッションを単一のキューから実行できます。ジョブやセッションごとに、OwnSand デバイス上に新しいサンドボックスが作成されます。
     link: https://docs.delino.io/guide/sandrun
+  - title: SandCrew
+    details: サンドボックス内で Claude Code や OpenAI Codex と一緒に作業できます。変更内容の確認や権限リクエストへの応答ができ、後から会話を再開することもできます。
+    link: https://console.delino.io/products/sandcrew
+  - title: SandFlow
+    details: 目標を言葉で伝えるか、TypeScript でワークフローを記述できます。実行スケジュールの設定や承認内容の確認ができ、失敗したステップの各試行をさかのぼって調べられます。
+    link: https://console.delino.io/products/sandflow
+  - title: DeliDev
+    details: デスクトップでもモバイルでも、1 つのアプリでエージェントセッションの再開、キューの確認、サンドボックスの管理ができます。
+    link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
+  - title: Delino CLI
+    details: ターミナルから一度ログインするだけで、OwnSand のデバイスとサンドボックスを管理し、SandRun のキューを操作できます。
+    link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
-    details: デスクトップアプリケーションにコーディングエージェントを追加し、各ユーザーが自分のアカウントでログインして、自分のプランでエージェントを実行できるようにします。
+    details: デスクトップアプリケーションにコーディングエージェントを組み込み、各ユーザーが自分のアカウントでログインして、自分のプランでエージェントを実行できるようにします。
     link: https://docs.delino.io/guide/byoa
 ---

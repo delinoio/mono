@@ -3,8 +3,8 @@ pageType: home
 
 hero:
   name: Delino
-  text: IA que trabaja para usted, en su propio hardware
-  tagline: Conozca a Lino, un asistente personal que recuerda lo que usted comparte y está atento a los cambios. Para los equipos, Delino desarrolla además puertas de enlace de IA y sandboxes privados.
+  text: IA que trabaja para usted en su propio hardware
+  tagline: Lino recuerda lo que comparte y está atento a los cambios. Para los equipos, Delino dirige las solicitudes a los modelos y ejecuta tareas de integración continua, agentes de programación y flujos de trabajo en sus propios equipos.
   actions:
     - theme: brand
       text: Conozca a Lino
@@ -17,7 +17,7 @@ hero:
     alt: Logotipo de Delino
 features:
   - title: Delino Gateway
-    details: Ofrezca a sus aplicaciones un único endpoint para sus proveedores de modelos. Cambie las rutas, rote las credenciales y establezca presupuestos sin modificar sus aplicaciones. Disponible en una versión preliminar de desarrollo autoalojada y en una versión preliminar alojada.
+    details: Ofrezca a sus aplicaciones un único endpoint para sus proveedores de modelos. Cambie las rutas, rote las credenciales y establezca presupuestos sin modificar sus aplicaciones. Disponible en una versión preliminar de desarrollo autoalojada y una versión preliminar alojada.
     link: https://docs.delino.io/guide/gateway
   - title: OwnSand
     details: Convierta sus dispositivos Linux, macOS y Windows en una nube privada de sandboxes. Cada sandbox es una máquina virtual y su disco permanece en su dispositivo.
@@ -25,7 +25,19 @@ features:
   - title: SandRun
     details: Ejecute trabajos de GitHub Actions y sesiones de desarrollo desde una única cola. Cada trabajo o sesión recibe un nuevo sandbox en sus dispositivos OwnSand.
     link: https://docs.delino.io/guide/sandrun
+  - title: SandCrew
+    details: Trabaje con Claude Code u OpenAI Codex en un sandbox. Revise los cambios, responda a las solicitudes de permisos y retome la conversación más adelante.
+    link: https://console.delino.io/products/sandcrew
+  - title: SandFlow
+    details: Describa un objetivo o escriba un flujo de trabajo en TypeScript. Programe ejecuciones, revise las aprobaciones y rastree los intentos de ejecución de un paso fallido.
+    link: https://console.delino.io/products/sandflow
+  - title: DeliDev
+    details: Retome las sesiones de agentes, consulte la cola y gestione los sandboxes desde una sola aplicación de escritorio o móvil.
+    link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
+  - title: Delino CLI
+    details: Inicie sesión una sola vez desde su terminal para gestionar los dispositivos y sandboxes de OwnSand y trabajar con la cola de SandRun.
+    link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
-    details: Incorpore agentes de programación a las aplicaciones de escritorio para que cada usuario ejecute el agente con sus propias credenciales de inicio de sesión y su propio plan.
+    details: Incorpore agentes de programación a sus aplicaciones de escritorio para que cada usuario ejecute el agente con su propio inicio de sesión y plan.
     link: https://docs.delino.io/guide/byoa
 ---

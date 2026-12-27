@@ -62,7 +62,7 @@
   "home.why.open.body": "Clientes, SDKs, BYOA e Delino Gateway de código aberto sob a licença Apache 2.0, com serviços de backend cujo código-fonte está disponível para consulta.",
   "home.why.privacyCta": "Privacidade e hardware",
   "home.why.aboutCta": "Sobre a Delino",
-  "lino.preview.eyebrow": "Assistente pessoal · macOS e Windows",
+  "lino.preview.eyebrow": "Assistente pessoal · Desktop e dispositivos móveis",
   "lino.preview.windowLabel": "Prévia do Lino Desktop",
   "lino.preview.navChat": "Chat",
   "lino.preview.navMemories": "Memórias",
@@ -86,5 +86,12 @@
   "developers.stack.byoaSub": "Agentes de programação para desktop",
   "footer.accounts": "Delino Accounts",
   "footer.copyright": "© Delino",
-  "footer.navLabel": "Rodapé"
+  "footer.navLabel": "Rodapé",
+  "developers.stack.automation": "Agentes e fluxos de trabalho",
+  "developers.stack.sandcrewSub": "Sessões de programação",
+  "developers.stack.sandflowSub": "Execuções e aprovações de fluxos de trabalho",
+  "developers.stack.clients": "Formas de se conectar",
+  "developers.stack.consoleSub": "Navegador web",
+  "developers.stack.delidevSub": "Desktop e dispositivos móveis",
+  "developers.stack.cliSub": "Terminal"
 }

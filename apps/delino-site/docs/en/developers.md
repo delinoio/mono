@@ -1,15 +1,15 @@
 ---
 title: Developers
-description: Run AI gateways, private VM sandboxes, CI queues, and desktop coding agents on your own hardware.
+description: Choose a model gateway, run CI and coding agents in private sandboxes, or automate a workflow with SandFlow.
 sidebar: false
 outline: false
 ---
 
 # Run AI workloads, sandboxes, and CI on your own hardware
 
-Use each Delino tool on its own or combine them into a private execution stack controlled by your team.
+Start with a machine you control. Register it once, then use it for a CI job, a conversation with a coding agent, or a scheduled workflow. You can also use Delino Gateway or BYOA without registering a machine.
 
-[Read the docs](https://docs.delino.io) · [GitHub](https://github.com/delinoio)
+[Open Delino Console](https://console.delino.io) · [Read the docs](https://docs.delino.io) · [GitHub](https://github.com/delinoio)
 
 ## Products
 
@@ -17,19 +17,43 @@ Use each Delino tool on its own or combine them into a private execution stack c
 
 Give your applications one endpoint for your model providers. Manage model aliases, workspace keys, credential rotation, budgets, and request visibility without modifying your applications. Available as a self-hosted development preview under Apache 2.0 and as a hosted preview (Gateway Cloud).
 
-[Read the Delino Gateway guide](https://docs.delino.io/guide/gateway)
+[Read the Delino Gateway guide](https://docs.delino.io/guide/gateway) · [Open Gateway Cloud](https://console.delino.io/products/gateway)
 
 ### OwnSand
 
 Turn your Linux, macOS, and Windows machines into a private sandbox cloud. Each sandbox runs as an isolated virtual machine whose disk stays on your device. Manage devices and sandboxes from the web console, the Delino CLI, or the Go SDK.
 
-[Read the OwnSand guide](https://docs.delino.io/guide/ownsand)
+[Read the OwnSand guide](https://docs.delino.io/guide/ownsand) · [Open OwnSand](https://console.delino.io/products/ownsand)
 
 ### SandRun
 
 Run GitHub Actions jobs and interactive dev sessions from one prioritized queue on your OwnSand devices. Each job or session gets a fresh virtual machine sandbox and is cleaned up automatically when the work ends.
 
-[Read the SandRun guide](https://docs.delino.io/guide/sandrun)
+[Read the SandRun guide](https://docs.delino.io/guide/sandrun) · [Open SandRun](https://console.delino.io/products/sandrun)
+
+### SandCrew
+
+Start a coding session with Claude Code or OpenAI Codex using your own or your organization’s provider credentials. Ask the agent to investigate a failing test, inspect the diff, and answer permission requests in chat. Pause the session and resume it later without opening a pull request.
+
+[Open SandCrew](https://console.delino.io/products/sandcrew)
+
+### SandFlow
+
+Describe a goal and its constraints in plain language or write a TypeScript workflow. Start it yourself, on a schedule, or in response to an event. For example, run a test command, ask an agent to inspect failures, and wait for approval before continuing. The run history shows the device, attempts, and result for each step.
+
+[Open SandFlow](https://console.delino.io/products/sandflow)
+
+### DeliDev
+
+Use one native app on desktop or mobile to continue a SandCrew conversation, respond to a permission request, check queued SandRun jobs, or control an OwnSand sandbox. Open the same product and organization in Delino Console when you need the web interface.
+
+[Download DeliDev for Linux, macOS, or Windows](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)
+
+### Delino CLI
+
+Sign in once with `delino login`. Use `delino ownsand` to manage devices and sandboxes and `delino sandrun` to work with jobs and dev sessions from your terminal.
+
+[Install the Delino CLI](https://docs.delino.io/guide/getting-started/downloads)
 
 ### BYOA by Delino
 
@@ -39,19 +63,26 @@ Embed coding agents — including OpenAI Codex, Claude Code, Grok Build, Google 
 
 ## How the products work together
 
+In [Delino Console](https://console.delino.io), choose an organization and switch products without leaving it. The product links on this page open your personal organization. For a team, select the team in Console first and open the product there. Owners grant access to each product separately.
+
 - **Delino Gateway** works on its own. A self-hosted gateway requires no Delino account.
 - **OwnSand** works on its own with your Delino account, organization, billing account, and at least one enrolled device.
 - **SandRun** builds on OwnSand so CI jobs and dev sessions share one queue and the same machines.
+- **SandCrew** runs each agent session in a SandRun dev session. An administrator selects which runner profiles the team can use.
+- **SandFlow** sends commands to SandRun and agent work to SandCrew. Open the linked session from a run to see what the agent did.
+- **DeliDev** and the **Delino CLI** are clients. You do not need to register the computer you use to check the queue.
 - **BYOA by Delino** works on its own and requires no Delino account.
+
+[Set up an organization and billing](https://docs.delino.io/guide/getting-started) · [Manage your account](https://accounts.delino.io)
 
 ## Licensing
 
 All source code lives in [delinoio/mono](https://github.com/delinoio/mono).
 
-| Component                                                     | License                                    |
-| ------------------------------------------------------------- | ------------------------------------------ |
-| Delino Gateway, Delino CLI, SDKs, BYOA, and web consoles      | Apache License 2.0                         |
-| Hosted control planes and OwnSand device agent / guest helper | Functional Source License (`FSL-1.1-ALv2`) |
+| Component                                                                     | License                                    |
+| ----------------------------------------------------------------------------- | ------------------------------------------ |
+| Self-hosted Delino Gateway, DeliDev, Delino CLI, SDKs, BYOA, and web consoles | Apache License 2.0                         |
+| Hosted control planes and OwnSand device agent / guest helper                 | Functional Source License (`FSL-1.1-ALv2`) |
 
 Each version released under `FSL-1.1-ALv2` converts to Apache License 2.0 two years after release.
 

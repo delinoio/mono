@@ -1,58 +1,89 @@
 ---
 title: 개발자
-description: 보유한 하드웨어에서 AI 게이트웨이, 프라이빗 VM 샌드박스, CI 대기열, 데스크톱 코딩 에이전트를 실행하세요.
+description: 모델 게이트웨이를 선택하거나, 프라이빗 샌드박스에서 CI와 코딩 에이전트를 실행하거나, SandFlow로 워크플로를 자동화하세요.
 sidebar: false
 outline: false
 ---
 
-# 보유한 하드웨어에서 AI 워크로드, 샌드박스, CI 실행하기
+# 자체 하드웨어에서 AI 워크로드, 샌드박스, CI 실행
 
-Delino의 각 도구를 독립적으로 사용하거나 여러 도구를 조합해 팀이 직접 제어하는 프라이빗 실행 스택을 구축하세요.
+직접 관리하는 컴퓨터로 시작하세요. 한 번만 등록하면 CI 작업을 실행하거나, 코딩 에이전트와 대화하거나, 예약된 워크플로를 실행할 수 있습니다. Delino Gateway와 BYOA는 컴퓨터를 등록하지 않고도 사용할 수 있습니다.
 
-[문서 읽기](https://docs.delino.io) · [GitHub](https://github.com/delinoio)
+[Delino Console 열기](https://console.delino.io) · [문서 읽기](https://docs.delino.io) · [GitHub](https://github.com/delinoio)
 
 ## 제품
 
 ### Delino Gateway
 
-애플리케이션에서 하나의 엔드포인트로 여러 모델 제공업체에 연결하세요. 애플리케이션을 수정하지 않고도 모델 별칭, 워크스페이스 키, 자격 증명 교체, 예산, 요청 가시성을 관리할 수 있습니다. Apache 2.0 라이선스가 적용되는 자체 호스팅 개발 프리뷰와 호스팅형 프리뷰(Gateway Cloud)로 제공됩니다.
+애플리케이션에서 하나의 엔드포인트로 여러 모델 제공업체에 연결하세요. 애플리케이션을 수정하지 않고도 모델 별칭, 워크스페이스 키, 자격 증명 교체, 예산을 관리하고 요청 내역을 확인할 수 있습니다. Apache 2.0 라이선스가 적용되는 자체 호스팅 개발 프리뷰와 호스팅 프리뷰(Gateway Cloud)로 제공됩니다.
 
-[Delino Gateway 가이드 읽기](https://docs.delino.io/guide/gateway)
+[Delino Gateway 가이드 읽기](https://docs.delino.io/guide/gateway) · [Gateway Cloud 열기](https://console.delino.io/products/gateway)
 
 ### OwnSand
 
-Linux, macOS, Windows 머신을 프라이빗 샌드박스 클라우드로 활용하세요. 각 샌드박스는 격리된 가상 머신으로 실행되며 디스크는 사용자의 기기에 유지됩니다. 웹 콘솔, Delino CLI 또는 Go SDK에서 기기와 샌드박스를 관리하세요.
+Linux, macOS, Windows 컴퓨터로 프라이빗 샌드박스 클라우드를 구축하세요. 각 샌드박스는 격리된 가상 머신으로 실행되며 디스크는 해당 기기에 보관됩니다. 웹 콘솔, Delino CLI 또는 Go SDK에서 기기와 샌드박스를 관리하세요.
 
-[OwnSand 가이드 읽기](https://docs.delino.io/guide/ownsand)
+[OwnSand 가이드 읽기](https://docs.delino.io/guide/ownsand) · [OwnSand 열기](https://console.delino.io/products/ownsand)
 
 ### SandRun
 
-하나의 우선순위 대기열을 통해 OwnSand 기기에서 GitHub Actions 작업과 대화형 개발 세션을 실행하세요. 각 작업이나 세션에는 새로운 가상 머신 샌드박스가 할당되며, 작업이나 세션이 끝나면 샌드박스가 자동으로 정리됩니다.
+하나의 우선순위 대기열에서 GitHub Actions 작업과 대화형 개발 세션을 OwnSand 기기에 배정해 실행하세요. 각 작업이나 세션에는 새로운 가상 머신 샌드박스가 할당되며, 작업이나 세션이 끝나면 샌드박스가 자동으로 정리됩니다.
 
-[SandRun 가이드 읽기](https://docs.delino.io/guide/sandrun)
+[SandRun 가이드 읽기](https://docs.delino.io/guide/sandrun) · [SandRun 열기](https://console.delino.io/products/sandrun)
+
+### SandCrew
+
+본인이나 조직의 제공업체 자격 증명으로 Claude Code 또는 OpenAI Codex와 코딩 세션을 시작하세요. 에이전트에 테스트 실패 원인을 조사해 달라고 요청하고, 변경 사항을 검토하고, 채팅에서 권한 요청에 응답하세요. 풀 리퀘스트를 열지 않고도 세션을 일시 중지했다가 나중에 재개할 수 있습니다.
+
+[SandCrew 열기](https://console.delino.io/products/sandcrew)
+
+### SandFlow
+
+목표와 제약 조건을 일상적인 언어로 설명하거나 TypeScript로 워크플로를 작성하세요. 워크플로를 직접 시작하거나, 일정에 따라 또는 이벤트가 발생했을 때 시작하도록 설정하세요. 예를 들어 테스트 명령을 실행하고, 에이전트에 실패 원인을 조사해 달라고 요청한 다음, 승인을 받을 때까지 기다렸다가 다음 단계로 진행할 수 있습니다. 실행 기록에서 각 단계에 사용된 기기, 시도 내역, 결과를 확인할 수 있습니다.
+
+[SandFlow 열기](https://console.delino.io/products/sandflow)
+
+### DeliDev
+
+데스크톱이나 모바일에서 하나의 네이티브 앱으로 SandCrew 대화를 이어가고, 권한 요청에 응답하고, 대기열에 있는 SandRun 작업을 확인하거나 OwnSand 샌드박스를 제어하세요. 웹 인터페이스가 필요할 때는 Delino Console에서 같은 제품과 조직을 여세요.
+
+[Linux, macOS 또는 Windows용 DeliDev 다운로드](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)
+
+### Delino CLI
+
+`delino login`으로 한 번만 로그인하세요. 터미널에서 `delino ownsand`로 기기와 샌드박스를 관리하고 `delino sandrun`으로 작업과 개발 세션을 관리하세요.
+
+[Delino CLI 설치](https://docs.delino.io/guide/getting-started/downloads)
 
 ### BYOA by Delino
 
-OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI, OpenCode 등의 코딩 에이전트를 Tauri 데스크톱 애플리케이션에 통합하세요. 각 사용자는 `byoa` 명령어, Tauri 플러그인, React 컴포넌트를 통해 자신의 로그인 정보와 요금제로 에이전트를 실행합니다.
+OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI, OpenCode 등의 코딩 에이전트를 Tauri 데스크톱 애플리케이션에 통합하세요. 각 사용자는 `byoa` 명령, Tauri 플러그인, React 컴포넌트를 통해 자신의 로그인 정보와 요금제로 에이전트를 실행합니다.
 
 [BYOA 가이드 읽기](https://docs.delino.io/guide/byoa)
 
 ## 제품 간 연동 방식
 
+[Delino Console](https://console.delino.io)에서 조직을 선택하면 같은 조직 내에서 제품을 전환할 수 있습니다. 이 페이지의 제품 링크를 열면 개인 조직으로 연결됩니다. 팀에서 사용하려면 먼저 Console에서 팀을 선택한 다음 해당 조직에서 제품을 여세요. 소유자는 제품별로 액세스 권한을 부여합니다.
+
 - **Delino Gateway**는 독립적으로 작동합니다. 자체 호스팅 게이트웨이에는 Delino 계정이 필요하지 않습니다.
-- **OwnSand**는 독립적으로 작동하며 Delino 계정, 조직, 결제 계정, 등록된 기기 한 대 이상이 필요합니다.
-- **SandRun**은 OwnSand를 기반으로 하므로 CI 작업과 개발 세션이 하나의 대기열과 동일한 머신을 공유합니다.
+- **OwnSand**는 Delino 계정, 조직, 결제 계정, 등록된 기기 한 대 이상이 있으면 독립적으로 사용할 수 있습니다.
+- **SandRun**은 OwnSand를 기반으로 하므로 CI 작업과 개발 세션이 하나의 대기열과 동일한 컴퓨터를 공유합니다.
+- **SandCrew**는 각 에이전트 세션을 SandRun 개발 세션에서 실행합니다. 관리자가 팀에서 사용할 수 있는 러너 프로필을 선택합니다.
+- **SandFlow**는 명령을 SandRun으로 보내고 에이전트 작업을 SandCrew로 보냅니다. 실행 내역에서 연결된 세션을 열어 에이전트가 수행한 작업을 확인하세요.
+- **DeliDev**와 **Delino CLI**는 클라이언트입니다. 대기열을 확인하는 데 사용하는 컴퓨터는 등록할 필요가 없습니다.
 - **BYOA by Delino**는 독립적으로 작동하며 Delino 계정이 필요하지 않습니다.
+
+[조직 및 결제 설정](https://docs.delino.io/guide/getting-started) · [계정 관리](https://accounts.delino.io)
 
 ## 라이선스
 
-모든 소스 코드는 [delinoio/mono](https://github.com/delinoio/mono)에서 확인할 수 있습니다.
+모든 소스 코드는 [delinoio/mono](https://github.com/delinoio/mono)에 있습니다.
 
-| 구성 요소                                                       | 라이선스                                   |
-| --------------------------------------------------------------- | ------------------------------------------ |
-| Delino Gateway, Delino CLI, SDK, BYOA, 웹 콘솔                  | Apache License 2.0                         |
-| 호스팅형 컨트롤 플레인 및 OwnSand 기기 에이전트 / 게스트 도우미 | Functional Source License (`FSL-1.1-ALv2`) |
+| 구성 요소                                                           | 라이선스                                   |
+| ------------------------------------------------------------------- | ------------------------------------------ |
+| 자체 호스팅 Delino Gateway, DeliDev, Delino CLI, SDK, BYOA, 웹 콘솔 | Apache License 2.0                         |
+| 호스팅 제어 영역 및 OwnSand 기기 에이전트 / 게스트 도우미           | Functional Source License (`FSL-1.1-ALv2`) |
 
 `FSL-1.1-ALv2`로 출시된 각 버전의 라이선스는 출시 2년 후 Apache License 2.0으로 전환됩니다.
 
-일상적인 메모, 링크 관리, 모니터링을 위한 개인 AI 비서를 찾고 계십니까? [Lino를 만나보세요](/ko/lino). 또는 [개인정보 보호 및 하드웨어](/ko/privacy)에서 데이터가 어디에 보관되는지 확인하세요.
+일상적인 메모, 링크 관리, 모니터링을 도와줄 개인 AI 비서를 찾고 계신가요? [Lino를 만나보세요](/ko/lino). 데이터가 어디에 보관되는지 알아보려면 [개인정보 보호 및 하드웨어](/ko/privacy)를 확인하세요.

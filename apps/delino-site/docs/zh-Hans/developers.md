@@ -1,58 +1,89 @@
 ---
 title: 开发者
-description: 在您自己的硬件上运行 AI 网关、私有虚拟机沙箱、CI 队列和桌面编程智能体。
+description: 选择模型网关，在私有沙箱中运行 CI 和编程智能体，或使用 SandFlow 实现工作流自动化。
 sidebar: false
 outline: false
 ---
 
-# 在您自己的硬件上运行 AI 工作负载、沙箱和 CI
+# 在自己的硬件上运行 AI 工作负载、沙箱和 CI
 
-您可以单独使用各款 Delino 工具，也可以将它们组合成由您的团队掌控的私有执行栈。
+从一台由您掌控的机器开始。只需注册一次，即可用它运行 CI 作业、与编程智能体对话或执行定时工作流。您也可以直接使用 Delino Gateway 或 BYOA，无需注册机器。
 
-[阅读文档](https://docs.delino.io) · [GitHub](https://github.com/delinoio)
+[打开 Delino 控制台](https://console.delino.io) · [阅读文档](https://docs.delino.io) · [GitHub](https://github.com/delinoio)
 
 ## 产品
 
 ### Delino Gateway
 
-让您的应用通过统一的端点访问各家模型提供商的服务。无需修改应用，即可管理模型别名、工作区密钥、凭据轮换、预算和请求可见性。提供基于 Apache 2.0 许可证的自托管开发预览版和托管预览版（Gateway Cloud）。
+让您的应用通过统一的端点访问各家模型提供商的服务。无需修改应用，即可管理模型别名、工作区密钥、凭据轮换、预算和请求可见性。提供采用 Apache 2.0 许可证的自托管开发预览版，以及托管预览版（Gateway Cloud）。
 
-[阅读 Delino Gateway 指南](https://docs.delino.io/guide/gateway)
+[阅读 Delino Gateway 指南](https://docs.delino.io/guide/gateway) · [打开 Gateway Cloud](https://console.delino.io/products/gateway)
 
 ### OwnSand
 
-将您的 Linux、macOS 和 Windows 设备打造成私有沙箱云。每个沙箱都以独立隔离的虚拟机运行，虚拟磁盘始终保留在您的设备上。您可以通过 Web 控制台、Delino CLI 或 Go SDK 管理设备和沙箱。
+将您的 Linux、macOS 和 Windows 机器打造成私有沙箱云。每个沙箱都作为独立的虚拟机运行，其磁盘始终保留在您的设备上。您可以通过 Web 控制台、Delino CLI 或 Go SDK 管理设备和沙箱。
 
-[阅读 OwnSand 指南](https://docs.delino.io/guide/ownsand)
+[阅读 OwnSand 指南](https://docs.delino.io/guide/ownsand) · [打开 OwnSand](https://console.delino.io/products/ownsand)
 
 ### SandRun
 
-通过统一的优先级队列，在您的 OwnSand 设备上运行 GitHub Actions 作业和交互式开发会话。每个作业或会话都会获得一个全新的虚拟机沙箱，工作结束后系统会自动清理该沙箱。
+通过同一个优先级队列，在您的 OwnSand 设备上运行 GitHub Actions 作业和交互式开发会话。每个作业或会话都会获得一个全新的虚拟机沙箱，工作结束后系统会自动清理该沙箱。
 
-[阅读 SandRun 指南](https://docs.delino.io/guide/sandrun)
+[阅读 SandRun 指南](https://docs.delino.io/guide/sandrun) · [打开 SandRun](https://console.delino.io/products/sandrun)
+
+### SandCrew
+
+使用您自己或您所在组织的提供商凭据，启动 Claude Code 或 OpenAI Codex 编程会话。您可以让智能体排查测试失败的原因，查看代码差异，并在聊天中回应权限请求。您还可以暂停会话，稍后再恢复，无需创建拉取请求。
+
+[打开 SandCrew](https://console.delino.io/products/sandcrew)
+
+### SandFlow
+
+用自然语言描述目标和约束条件，或用 TypeScript 编写工作流。您可以手动启动工作流，也可以按计划或由事件触发运行。例如，运行测试命令，让智能体排查失败原因，然后等待批准再继续。运行历史记录会显示每个步骤所用的设备、尝试次数和结果。
+
+[打开 SandFlow](https://console.delino.io/products/sandflow)
+
+### DeliDev
+
+在桌面设备或移动设备上，使用同一款原生应用即可继续 SandCrew 对话、回应权限请求、查看排队中的 SandRun 作业或控制 OwnSand 沙箱。需要使用 Web 界面时，在 Delino 控制台中打开同一组织下的相应产品即可。
+
+[下载适用于 Linux、macOS 或 Windows 的 DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)
+
+### Delino CLI
+
+使用 `delino login` 登录一次即可。在终端中，使用 `delino ownsand` 管理设备和沙箱，使用 `delino sandrun` 处理作业和开发会话。
+
+[安装 Delino CLI](https://docs.delino.io/guide/getting-started/downloads)
 
 ### BYOA by Delino
 
-将 OpenAI Codex、Claude Code、Grok Build、Google Antigravity CLI 和 OpenCode 等编程智能体嵌入 Tauri 桌面应用。每位用户都可以通过 `byoa` 命令、Tauri 插件和 React 组件，使用自己的登录账号和订阅套餐运行智能体。
+将 OpenAI Codex、Claude Code、Grok Build、Google Antigravity CLI 和 OpenCode 等编程智能体嵌入 Tauri 桌面应用。通过 `byoa` 命令、Tauri 插件和 React 组件，每位用户都可以使用自己的登录账号和套餐运行智能体。
 
 [阅读 BYOA 指南](https://docs.delino.io/guide/byoa)
 
-## 产品如何协同工作
+## 各产品如何协同工作
 
-- **Delino Gateway** 可独立使用。自托管网关无需 Delino 账号。
-- **OwnSand** 可独立使用，您需要拥有 Delino 账号、组织、结算账户以及至少一台已注册的设备。
-- **SandRun** 基于 OwnSand 构建，让 CI 作业和开发会话共用一个队列和同一批设备。
-- **BYOA by Delino** 可独立使用，无需 Delino 账号。
+在 [Delino 控制台](https://console.delino.io)中选择一个组织，即可在该组织内切换产品。本页的产品链接默认打开您的个人组织。如需使用团队组织，请先在控制台中选择相应团队，再打开产品。所有者需分别授予各产品的访问权限。
 
-## 许可证
+- **Delino Gateway** 可独立使用。使用自托管网关无需 Delino 账户。
+- **OwnSand** 可独立使用，您需要有 Delino 账户、组织、结算账户和至少一台已注册的设备。
+- **SandRun** 基于 OwnSand 构建，让 CI 作业和开发会话共用一个队列和同一批机器。
+- **SandCrew** 在 SandRun 开发会话中运行每个智能体会话。管理员可指定团队能够使用的运行器配置文件。
+- **SandFlow** 将命令发送给 SandRun，将智能体任务交给 SandCrew。您可以从工作流运行记录中打开关联会话，查看智能体执行了哪些操作。
+- **DeliDev** 和 **Delino CLI** 都是客户端。您无需注册用于查看队列的计算机。
+- **BYOA by Delino** 可独立使用，无需 Delino 账户。
+
+[设置组织和结算信息](https://docs.delino.io/guide/getting-started) · [管理您的账户](https://accounts.delino.io)
+
+## 许可协议
 
 所有源代码均托管在 [delinoio/mono](https://github.com/delinoio/mono)。
 
-| 组件                                                 | 许可证                                      |
-| ---------------------------------------------------- | ------------------------------------------- |
-| Delino Gateway、Delino CLI、SDK、BYOA 和 Web 控制台  | Apache 许可证 2.0                           |
-| 托管控制平面和 OwnSand 设备代理程序 / 客户机辅助程序 | Functional Source License（`FSL-1.1-ALv2`） |
+| 组件                                                                | 许可证                                      |
+| ------------------------------------------------------------------- | ------------------------------------------- |
+| 自托管 Delino Gateway、DeliDev、Delino CLI、SDK、BYOA 和 Web 控制台 | Apache License 2.0                          |
+| 托管控制平面、OwnSand 设备代理程序和客户机辅助程序                  | Functional Source License（`FSL-1.1-ALv2`） |
 
-根据 `FSL-1.1-ALv2` 发布的每个版本都会在发布两年后转为采用 Apache 许可证 2.0。
+根据 `FSL-1.1-ALv2` 发布的每个版本都会在发布两年后转为采用 Apache License 2.0。
 
-您是否正在寻找一款用于日常笔记、链接管理和监控的个人 AI 助理？[认识 Lino](/zh-Hans/lino)，或查看[隐私与硬件](/zh-Hans/privacy)，了解数据存储在哪里。
+正在寻找一款能帮您管理日常笔记和链接、执行监控任务的个人 AI 助手？[认识 Lino](/zh-Hans/lino)，或查看[隐私与硬件](/zh-Hans/privacy)，了解数据保存在何处。

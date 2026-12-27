@@ -7,40 +7,47 @@ outline: false
 
 # Conheça o Lino
 
-Salve algo para mais tarde, encontre o que procura a partir de uma pista ou peça ao Lino para ficar de olho em algo. Para cada descoberta, o Lino mostra evidências claras.
+Salve algo para depois, encontre o que salvou a partir de uma pista ou peça ao Lino que fique de olho em algo. O Lino mostra as evidências de tudo o que encontra.
 
-[Gerenciar conta Delino](https://accounts.delino.io) · [Como protegemos a privacidade dos seus dados](/pt-BR/privacy)
+[Configurar o compartilhamento pelo celular](https://lino.api.delino.io/share/) · [Gerenciar a conta Delino](https://accounts.delino.io) · [Como seus dados são mantidos em sigilo](/pt-BR/privacy)
 
-## Feito para ajudar você a lembrar e acompanhar o que importa no dia a dia
+## Guarde informações e acompanhe o que acontece
 
 ### Salve sem iniciar uma tarefa
 
-Arraste e solte um arquivo, cole um link ou faça uma anotação no Chat. Selecione **Apenas salvar** sempre que quiser guardar algo para mais tarde sem executar uma tarefa de IA. Seu arquivo ou texto original permanece intacto e disponível para download sempre que você precisar.
+Arraste um arquivo para o Chat, cole um link ou escreva uma nota. Escolha **Apenas salvar** sempre que quiser guardar algo para depois sem executar uma tarefa de IA. O arquivo ou texto original permanece intacto e disponível para download sempre que você precisar.
 
 ### Encontre qualquer coisa a partir de uma pista
 
-Pesquise nas suas memórias salvas por palavra, título, nome de arquivo, link ou anotação. Seu material original, suas próprias anotações e a interpretação do Lino ficam claramente separados para que você sempre saiba o que veio de você e o que o Lino inferiu. Em Macs compatíveis, você também pode ativar, para cada arquivo, o reconhecimento de texto de capturas de tela e PDFs compartilhados, realizado localmente no seu computador.
+Pesquise nas memórias salvas por palavra, título, nome de arquivo, link ou nota. O material original, suas próprias notas e a interpretação do Lino ficam claramente separados para que você sempre saiba o que veio de você e o que o Lino deduziu. Em Macs compatíveis, você também pode ativar, para cada arquivo, o reconhecimento de texto de capturas de tela e PDFs compartilhados. O processamento é feito localmente no seu computador.
 
-### Monitore mudanças com discrição
+### Monitore mudanças sem interrupções desnecessárias
 
-Peça ao Lino para lembrar você de algo ou verificar periodicamente uma condição de acordo com uma programação. Somente descobertas relevantes e respaldadas por evidências geram um resumo informativo. Você pode pausar, retomar, editar ou interromper qualquer tarefa a qualquer momento. Interromper uma tarefa sempre mantém suas memórias salvas intactas.
+Peça ao Lino que lembre você de algo ou verifique uma condição periodicamente, de acordo com uma programação. O Lino só gera um resumo quando encontra algo relevante e respaldado por evidências. Em Tarefas, consulte a última verificação bem-sucedida, as verificações que não foram realizadas e quando o Lino tentará novamente. Você pode pausar, retomar, editar ou interromper qualquer tarefa a qualquer momento. Ao interromper uma tarefa, suas memórias salvas são sempre preservadas.
 
-### Compartilhe pelo celular
+### Conte com uma segunda opinião sobre seus planos
 
-Em celulares compatíveis, você pode instalar a página de compartilhamento móvel do Lino para enviar links, textos e arquivos diretamente de outros aplicativos. Antes de salvar, o Lino sempre solicita sua confirmação explícita e nunca executa tarefas em segundo plano nem abre links automaticamente.
+Ative o recurso opcional de pesquisa e escolha um tema, como uma viagem que você vai fazer. O Lino pode apontar um possível conflito entre seu itinerário e uma nota que você salvou, com links para as duas fontes. Você decide se quer tomar alguma providência. O Lino não pode alterar sua agenda.
 
-## Funciona no seu computador sem assumir o controle dele
+### Use o Lino no celular
 
-O Lino Desktop funciona no macOS e no Windows. Ao entrar com sua conta Delino, você escolhe como cada computador pode ajudar: apenas no chat, apenas na execução de tarefas em segundo plano ou em ambas as atividades.
+Os aplicativos para iOS e Android permitem conversar, pesquisar memórias, gerenciar tarefas e ler resumos. Configure o computador que executa as tarefas pelo Lino Desktop, não pelo celular.
 
-- **Sandbox somente leitura:** as tarefas em segundo plano são executadas em um sandbox isolado no seu computador, usando apenas os arquivos e o contexto que você compartilha. O Lino não pode controlar sua área de trabalho, clicar nos seus aplicativos, enviar mensagens, fazer pagamentos nem realizar alterações externas em seu nome.
-- **Horários de silêncio e limites diários:** defina horários de silêncio no seu fuso horário local, controle quantas tarefas são executadas simultaneamente e estabeleça orçamentos diários de turnos. Defina qualquer limite diário como zero para pausar imediatamente o tipo de atividade correspondente.
-- **Os originais são seus:** edite suas anotações, vincule ou desvincule memórias relacionadas, baixe arquivos originais de até 16 MiB ou exclua permanentemente uma memória e seu arquivo original a qualquer momento.
+Para salvar algo diretamente de outro aplicativo, instale a [página de compartilhamento do Lino](https://lino.api.delino.io/share/) em um navegador compatível com o compartilhamento com aplicativos web instalados. Compartilhe um link, um texto ou arquivos, confira a conta e confirme o que deseja salvar. O compartilhamento nunca inicia uma tarefa nem abre um link automaticamente.
+
+## Funciona no seu computador sem controlá-lo
+
+O Lino Desktop funciona no macOS e no Windows. Ao entrar com sua conta Delino, você escolhe como cada computador vai ajudar: apenas para conversar, apenas para executar tarefas em segundo plano ou para as duas funções.
+
+- **Sandbox somente leitura:** as tarefas em segundo plano são executadas em um sandbox isolado no seu computador, usando apenas os arquivos e o contexto que você compartilha. O Lino não pode controlar sua área de trabalho, interagir com seus aplicativos por meio de cliques, enviar mensagens, fazer pagamentos nem realizar alterações externas em seu nome.
+- **Horários de silêncio e limites diários:** defina horários de silêncio no seu fuso horário local, controle quantas tarefas são executadas ao mesmo tempo e estabeleça orçamentos diários de turnos. Defina qualquer limite diário como zero para pausar imediatamente o tipo de trabalho correspondente.
+- **Os originais são seus:** edite suas notas, vincule ou desvincule memórias relacionadas, baixe arquivos originais de até 16 MiB ou exclua permanentemente uma memória e seu arquivo original a qualquer momento.
 
 ## Primeiros passos com o Lino
 
 1. Crie ou gerencie sua conta e seu saldo no [Delino Accounts](https://accounts.delino.io).
 2. Instale o Lino Desktop no macOS ou no Windows e entre pelo navegador.
-3. Selecione **Apenas conversar** para começar a salvar e pesquisar memórias imediatamente ou configure seu computador para executar tarefas privadas em segundo plano em um sandbox. Para executar tarefas, você também precisa de uma assinatura ativa e saldo positivo no Delino Accounts, além do seu provedor de IA conectado no SandCrew.
+3. Escolha **Apenas chat** para salvar e pesquisar memórias sem instalar o OwnSand. Para executar tarefas, escolha **Meu computador** e siga as etapas de configuração. Você precisa de uma assinatura ativa e de saldo positivo no Delino Accounts.
+4. Para executar tarefas em segundo plano, escolha no [Delino Console](https://console.delino.io) uma organização com acesso ao OwnSand, ao SandRun e ao SandCrew. Verifique se o SandRun está vinculado ao OwnSand e conecte seu provedor de IA no SandCrew. Seu computador pode continuar executando verificações depois que você fechar o Lino Desktop, desde que o serviço do OwnSand permaneça online.
 
 Quer saber como a Delino lida com seus arquivos, dispositivos e permissões? Leia [Privacidade e hardware](/pt-BR/privacy) ou explore as [Ferramentas para desenvolvedores](/pt-BR/developers) se estiver procurando gateways, sandboxes e executores de CI.

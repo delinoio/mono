@@ -62,7 +62,7 @@
   "home.why.open.body": "Les clients, les SDK, BYOA et Delino Gateway sont open source sous licence Apache 2.0. Le code source des services backend est consultable.",
   "home.why.privacyCta": "Confidentialité et matériel",
   "home.why.aboutCta": "À propos de Delino",
-  "lino.preview.eyebrow": "Assistant personnel · macOS et Windows",
+  "lino.preview.eyebrow": "Assistant personnel · Ordinateur et mobile",
   "lino.preview.windowLabel": "Aperçu de Lino Desktop",
   "lino.preview.navChat": "Discussion",
   "lino.preview.navMemories": "Souvenirs",
@@ -86,5 +86,12 @@
   "developers.stack.byoaSub": "Agents de développement pour ordinateur",
   "footer.accounts": "Delino Accounts",
   "footer.copyright": "© Delino",
-  "footer.navLabel": "Pied de page"
+  "footer.navLabel": "Pied de page",
+  "developers.stack.automation": "Agents et flux de travail",
+  "developers.stack.sandcrewSub": "Sessions de programmation",
+  "developers.stack.sandflowSub": "Exécutions et approbations des flux de travail",
+  "developers.stack.clients": "Modes de connexion",
+  "developers.stack.consoleSub": "Navigateur web",
+  "developers.stack.delidevSub": "Ordinateur et mobile",
+  "developers.stack.cliSub": "Terminal"
 }
