@@ -1,5 +1,12 @@
 # @apps/console
 
+## 0.1.3
+
+### Patch Changes
+
+- ed1babf: Add the pure-vector Delino Console interlocking-shell logo to `delino-ui` (`DelinoProduct.Console`) and configure `apps/console/public/icon.svg` as the `@apps/console` favicon.
+- b4fedd4: Redesign Delino Console layout with a single-row breadcrumb top bar and update shared organization overview, settings, invitation, and authentication pages using `delino-ui`.
+
 ## 0.1.2
 
 ### Patch Changes
