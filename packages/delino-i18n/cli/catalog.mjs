@@ -21,6 +21,7 @@ import {
   validateDocumentLinks,
   validateTranslation,
 } from "./markdown-translation.mjs";
+import { glossaryViolations } from "./glossary.mjs";
 
 export { documentRoute, localizeLinks, validateTranslation };
 
@@ -444,6 +445,15 @@ export async function inspect(project, lang) {
           `${locale.lang}: ${unit.id}: ${invalid ?? "source changed or translation is untracked"}`,
         );
       }
+      if (typeof value === "string")
+        for (const { en, word, preferred } of glossaryViolations(
+          unit.text,
+          value,
+          locale.lang,
+        ))
+          issues.push(
+            `${locale.lang}: ${unit.id}: uses "${word}" for "${en}"; the glossary word is "${preferred}".`,
+          );
     }
   }
   return { issues, obsolete, pending };

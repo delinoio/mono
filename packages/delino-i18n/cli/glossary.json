@@ -16,7 +16,8 @@
       "zh-Hans": ["沙盒"],
       "es": ["entorno aislado", "entornos aislados"],
       "fr": ["sandbox"]
-    }
+    },
+    "note": "An isolated environment that runs code. The word is masculine in Spanish and Portuguese."
   },
   {
     "id": "snapshot",
@@ -323,7 +324,7 @@
   {
     "id": "gateway",
     "en": "gateway",
-    "note": "The common noun. The product names Delino Gateway and Gateway Cloud stay unchanged.",
+    "note": "The common noun. The product names Delino Gateway and Gateway Cloud, and the short product name \"Gateway\", stay unchanged.",
     "match": "\\bgateway",
     "terms": {
       "ko": "게이트웨이",
@@ -337,7 +338,8 @@
     "avoid": {
       "es": ["gateway"],
       "fr": ["gateway"]
-    }
+    },
+    "caseSensitive": true
   },
   {
     "id": "installation",
@@ -499,6 +501,23 @@
     }
   },
   {
+    "id": "sign-out",
+    "en": "sign out",
+    "match": "\\bsign(?:s|ed|ing)?[- ]out\\b|\\blog[- ]?out\\b",
+    "terms": {
+      "ko": "로그아웃",
+      "ja": "ログアウト",
+      "zh-Hans": "退出登录",
+      "es": "cerrar sesión",
+      "fr": "se déconnecter",
+      "de": "abmelden",
+      "pt-BR": "sair"
+    },
+    "avoid": {
+      "ja": ["サインアウト"]
+    }
+  },
+  {
     "id": "queue",
     "en": "queue",
     "match": "\\bqueue",
@@ -556,6 +575,9 @@
     "avoid": {
       "zh-Hans": ["电脑"],
       "es": ["ordenador", "computadora"]
+    },
+    "allow": {
+      "zh-Hans": ["笔记本电脑"]
     }
   }
 ]
