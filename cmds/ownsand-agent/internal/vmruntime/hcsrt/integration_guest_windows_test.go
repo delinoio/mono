@@ -223,10 +223,20 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if _, ex := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", "exit 7"); ex.GetExitCode() != 7 {
 		t.Fatalf("exit code %v", ex)
 	}
-	out, ex = e.exec(sb.GetSandboxId(), "cmd.exe", "/c", "ver & hostname & whoami")
+	out, ex = e.exec(sb.GetSandboxId(), "cmd.exe", "/c", "ver")
+	if !execSucceeded(ex) {
+		t.Fatalf("guest version probe: output %q, terminal event %v", out, ex)
+	}
 	t.Logf("guest: %s", strings.TrimSpace(out))
-	if !execSucceeded(ex) || !strings.Contains(strings.ToLower(out), "sandbox") || !strings.Contains(strings.ToLower(out), `nt authority\system`) {
-		t.Fatalf("guest identity check: output %q, terminal event %v", out, ex)
+	// The guest has the display language of the source image, so the account
+	// name of Local System is localized. Its SID is the same in every language.
+	out, ex = e.exec(sb.GetSandboxId(), "powershell.exe", "-NoProfile", "-Command", "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value")
+	if !execSucceeded(ex) || strings.TrimSpace(out) != "S-1-5-18" {
+		t.Fatalf("guest identity probe: SID %q, terminal event %v, want S-1-5-18", out, ex)
+	}
+	out, ex = e.exec(sb.GetSandboxId(), "hostname.exe")
+	if !execSucceeded(ex) || !strings.EqualFold(strings.TrimSpace(out), "sandbox") {
+		t.Fatalf("guest hostname probe: output %q, terminal event %v, want sandbox", out, ex)
 	}
 	// The answer file with the administrator password is gone, and the
 	// guest helper runs as the registered auto-start LocalSystem service.
