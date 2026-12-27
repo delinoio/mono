@@ -270,6 +270,19 @@ describe("billing accounts", () => {
     expect(await screen.findByText("No billing accounts yet")).toBeTruthy();
   });
 
+  test("clears the create dialog name error when the name becomes valid", async () => {
+    const { api } = renderApp("/billing");
+    await screen.findByRole("link", { name: /Acme Robotics/ });
+    await click(screen.getByRole("button", { name: "Create billing account" }));
+    const input = screen.getByRole("textbox", { name: "Name" });
+    await click(screen.getByRole("button", { name: "Create" }));
+    expect(screen.getByText("Enter a name.")).toBeTruthy();
+    await type(input, "Northwind");
+    expect(input.getAttribute("aria-invalid")).not.toBe("true");
+    expect(screen.queryByText("Enter a name.")).toBeNull();
+    expect(calls(api, "CreateBillingAccount")).toHaveLength(0);
+  });
+
   test("creates a billing account: focuses the name, checks it and opens the new account", async () => {
     const { api } = renderApp("/billing");
     await screen.findByRole("link", { name: /Acme Robotics/ });
@@ -2924,6 +2937,45 @@ describe("settings", () => {
         ),
       }),
     ).toBeTruthy();
+  });
+
+  test("clears each automatic top-up error when its value becomes valid", async () => {
+    const { api } = await renderAccount(ADMIN);
+    await openTab("Settings");
+    await click(
+      await screen.findByRole("switch", { name: "Automatic top-up" }),
+    );
+    const threshold = screen.getByRole("textbox", {
+      name: "Threshold (credits)",
+    });
+    const amount = screen.getByRole("textbox", {
+      name: "Top-up amount (credits)",
+    });
+    const cap = screen.getByRole("textbox", { name: "Monthly cap (credits)" });
+    const form = threshold.closest("form")!;
+    const invalid = () =>
+      [threshold, amount, cap].map(
+        (field) => field.getAttribute("aria-invalid") === "true",
+      );
+    await click(within(form).getByRole("button", { name: "Save" }));
+    expect(invalid()).toEqual([true, true, true]);
+
+    await type(threshold, "10000");
+    expect(invalid()).toEqual([false, true, true]);
+    await type(amount, "25000");
+    expect(invalid()).toEqual([false, false, true]);
+    // A rejected field that is still wrong explains its current value.
+    await type(cap, "10000");
+    expect(
+      within(form).getByRole("textbox", {
+        name: "Monthly cap (credits)",
+        description: /Enter at least the top-up amount \(25,000\)\./,
+      }),
+    ).toBe(cap);
+    await type(cap, "50000");
+    expect(invalid()).toEqual([false, false, false]);
+    expect(within(form).queryByText("Enter an amount.")).toBeNull();
+    expect(calls(api, "UpdateAutoTopUpSettings")).toHaveLength(0);
   });
 
   test("checks the automatic top-up minimums and the required cap before saving", async () => {

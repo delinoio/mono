@@ -211,9 +211,9 @@ export interface AutoTopUpValues {
   monthlyCapUsdMicros: bigint;
 }
 
-export type AutoTopUpErrors = Partial<
-  Record<"threshold" | "amount" | "monthlyCap", string>
->;
+export type AutoTopUpField = "threshold" | "amount" | "monthlyCap";
+
+export type AutoTopUpErrors = Partial<Record<AutoTopUpField, string>>;
 
 /**
  * Checks the automatic top-up settings like the server. When enabled: a
@@ -230,7 +230,7 @@ export function checkAutoTopUp(
   | { ok: false; errors: AutoTopUpErrors } {
   const errors: AutoTopUpErrors = {};
   const read = (
-    key: keyof AutoTopUpErrors,
+    key: AutoTopUpField,
     value: string,
     min: bigint | undefined,
     max?: bigint,
