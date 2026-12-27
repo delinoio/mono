@@ -14,6 +14,7 @@
   "name": "조직 이름",
   "create": "조직 만들기",
   "invite": "초대",
+  "inviteMember": "초대",
   "inviteLink": "초대 링크",
   "accept": "초대 수락",
   "revoke": "취소",
@@ -36,5 +37,8 @@
   "products": "제품",
   "missing": "이 페이지에 접근할 권한이 없습니다.",
   "slug": "조직 URL",
-  "confirm": "확인"
+  "confirm": "확인",
+  "confirmTransfer": "{user}에게 소유권을 이전하시겠습니까?",
+  "confirmRemove": "{user}을(를) 제거하시겠습니까?",
+  "confirmDelete": "{name}({slug}) 조직을 삭제하시겠습니까?"
 }

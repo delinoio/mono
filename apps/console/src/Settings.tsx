@@ -96,7 +96,7 @@ export function Settings({
                 {t("email")}
                 <input required name="email" type="email" />
               </label>
-              <Button type="submit">{t("invite")}</Button>
+              <Button type="submit">{t("inviteMember")}</Button>
             </form>
             {invitationId && (
               <div className="row">
@@ -204,7 +204,9 @@ export function Settings({
                       variant={ButtonVariant.Secondary}
                       onClick={() => {
                         if (
-                          window.confirm(`${t("transfer")} → ${member.userId}?`)
+                          window.confirm(
+                            t("confirmTransfer", { user: member.userId }),
+                          )
                         )
                           change.mutate(() =>
                             api.transferOrganizationOwnership(target),
@@ -223,7 +225,9 @@ export function Settings({
                         variant={ButtonVariant.Secondary}
                         onClick={() => {
                           if (
-                            window.confirm(`${t("remove")} · ${member.userId}?`)
+                            window.confirm(
+                              t("confirmRemove", { user: member.userId }),
+                            )
                           )
                             change.mutate(async () => {
                               await api.removeOrganizationMember(target);
@@ -262,7 +266,9 @@ export function Settings({
               variant={ButtonVariant.Secondary}
               onClick={() => {
                 if (
-                  window.confirm(`${t("delete")} · ${org.name} (${org.slug})?`)
+                  window.confirm(
+                    t("confirmDelete", { name: org.name, slug: org.slug }),
+                  )
                 )
                   change.mutate(async () => {
                     await api.deleteOrganization({ organizationId });

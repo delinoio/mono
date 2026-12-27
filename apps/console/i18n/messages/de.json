@@ -14,6 +14,7 @@
   "name": "Organisationsname",
   "create": "Organisation erstellen",
   "invite": "Einladung",
+  "inviteMember": "Einladen",
   "inviteLink": "Einladungslink",
   "accept": "Einladung annehmen",
   "revoke": "Widerrufen",
@@ -36,5 +37,8 @@
   "products": "Produkte",
   "missing": "Sie haben keinen Zugriff auf diese Seite.",
   "slug": "Organisations-URL",
-  "confirm": "Bestätigen"
+  "confirm": "Bestätigen",
+  "confirmTransfer": "Inhaberschaft an {user} übertragen?",
+  "confirmRemove": "{user} entfernen?",
+  "confirmDelete": "{name} ({slug}) löschen?"
 }
