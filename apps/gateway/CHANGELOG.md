@@ -1,5 +1,11 @@
 # @apps/gateway
 
+## 0.4.6
+
+### Patch Changes
+
+- 32b9a8a: Hide the workspace policy on Policies while the policy of a selected virtual key loads or fails to load.
+
 ## 0.4.5
 
 ### Patch Changes

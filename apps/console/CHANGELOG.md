@@ -1,5 +1,13 @@
 # @apps/console
 
+## 0.1.6
+
+### Patch Changes
+
+- 45bafc8: Focus the invitation field when the SandRun Organizations page shows its form.
+- 32b9a8a: Hide the workspace policy on Policies while the policy of a selected virtual key loads or fails to load.
+- @console/gateway-cloud@0.3.7
+
 ## 0.1.5
 
 ### Patch Changes
