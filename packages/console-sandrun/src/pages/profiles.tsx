@@ -136,7 +136,9 @@ export function ProfilesPage() {
     },
   });
   const [editing, setEditing] = useState<RunnerProfile | "new">();
-  const [deleting, setDeleting] = useState<RunnerProfile>();
+  // Only the ID is kept: the confirmation names the profile as the current list
+  // has it, not as it was when the dialog opened.
+  const [deletingId, setDeletingId] = useState<string>();
   const [workloadFilter, setWorkloadFilter] = useState<string>(ALL_WORKLOADS);
   const availableProfiles = usableQueryData(list);
   const canManageProfile = (
@@ -151,13 +153,15 @@ export function ProfilesPage() {
     admin &&
     editing !== undefined &&
     (editing === "new" || canManageProfile(editing, availableProfiles));
-  const deleteOpen =
-    deleting !== undefined && canManageProfile(deleting, availableProfiles);
+  const deleteTarget = availableProfiles?.find(
+    (p) => p.runnerProfileId === deletingId,
+  );
+  const deleteOpen = admin && deleteTarget !== undefined;
   if (editing !== undefined && !editOpen) {
     setEditing(undefined);
   }
-  if (deleting !== undefined && !deleteOpen) {
-    setDeleting(undefined);
+  if (deletingId !== undefined && !deleteOpen) {
+    setDeletingId(undefined);
   }
   const setFormOpener = useOpenerFocus(editOpen);
   const openForm = (target: RunnerProfile | "new", opener: HTMLElement) => {
@@ -345,7 +349,7 @@ export function ProfilesPage() {
                             <Button
                               variant={ButtonVariant.Danger}
                               size={ButtonSize.Small}
-                              onClick={() => setDeleting(p)}
+                              onClick={() => setDeletingId(p.runnerProfileId)}
                             >
                               {t("common.delete")}
                             </Button>
@@ -369,19 +373,20 @@ export function ProfilesPage() {
       ) : null}
       <ConfirmDialog
         open={deleteOpen}
-        onOpenChange={(open) => !open && setDeleting(undefined)}
+        onOpenChange={(open) => !open && setDeletingId(undefined)}
         title={
-          deleting === undefined
+          deleteTarget === undefined
             ? t("profiles.deleteDialog.titleUnnamed")
-            : t("profiles.deleteDialog.title", { name: deleting.name })
+            : t("profiles.deleteDialog.title", { name: deleteTarget.name })
         }
         description={t("profiles.deleteDialog.description")}
         confirmLabel={t("profiles.deleteDialog.confirm")}
         onConfirm={async () => {
-          if (deleting === undefined || !canSubmitProfile(deleting)) return;
+          if (deleteTarget === undefined || !canSubmitProfile(deleteTarget))
+            return;
           await remove.mutateAsync({
             organizationId,
-            runnerProfileId: deleting.runnerProfileId,
+            runnerProfileId: deleteTarget.runnerProfileId,
           });
         }}
       />

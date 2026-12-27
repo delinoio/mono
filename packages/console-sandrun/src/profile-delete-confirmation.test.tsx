@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+import { createClient, type Transport } from "@connectrpc/connect";
+import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
+import { QueryClient } from "@tanstack/react-query";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { toast } from "delino-ui/toast";
+import { QUERY_STALE_TIME_MS } from "./api.ts";
+import { Console } from "./App.tsx";
+import { type Auth, AuthContextProvider } from "./auth.tsx";
+import { AuthMode } from "./config.ts";
+import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+
+let queryClient: QueryClient | undefined;
+let success: ReturnType<typeof rs.spyOn>;
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  // Real toasts outlive a test and would appear in later tests.
+  success = rs.spyOn(toast, "success").mockReturnValue("fixture-toast");
+});
+
+afterEach(async () => {
+  cleanup();
+  success.mockRestore();
+  await queryClient?.cancelQueries();
+  queryClient?.clear();
+  queryClient = undefined;
+});
+
+async function click(element: HTMLElement) {
+  await act(async () => {
+    fireEvent.click(element);
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+}
+
+/**
+ * Renders the Runner profiles page. The second client stands for another
+ * browser tab that changes profiles without this console's cache.
+ */
+async function openDeleteConfirmation() {
+  const mock = createMockTransport();
+  const deleted: string[] = [];
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...args) {
+      if (method.name === "DeleteRunnerProfile") {
+        const input = args[3] as { runnerProfileId?: string };
+        deleted.push(input.runnerProfileId ?? "");
+      }
+      return mock.unary(method, ...args);
+    },
+  };
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: QUERY_STALE_TIME_MS },
+      mutations: { retry: false },
+    },
+  });
+  queryClient = client;
+  const auth: Auth = {
+    isAuthenticated: true,
+    isLoading: false,
+    userId: MOCK_USER,
+    signIn: async () => {},
+    signInFailed: false,
+    signOut: async () => {},
+    signOutFailed: false,
+    getAccessToken: async () => "token",
+  };
+  window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/profiles`);
+  render(
+    <AuthContextProvider value={auth}>
+      <Console
+        config={{
+          apiOrigin: "https://api.test",
+          authMode: AuthMode.Mock,
+          logto: undefined,
+        }}
+        transport={transport}
+        queryClient={client}
+      />
+    </AuthContextProvider>,
+  );
+  const otherTab = createClient(RunnerProfileService, mock);
+  const { profiles } = await otherTab.listRunnerProfiles({
+    organizationId: MOCK_IDS.acme,
+  });
+  const target = profiles.find((profile) => profile.name === "linux-build")!;
+  const label = await screen.findByLabelText("runs-on label of linux-build");
+  await click(
+    within(label.closest("li")!).getByRole("button", { name: "Delete" }),
+  );
+  await screen.findByRole("alertdialog", { name: "Delete linux-build?" });
+  return {
+    deleted,
+    profileId: target.runnerProfileId,
+    otherTab,
+    refresh: () =>
+      act(async () => {
+        await client.refetchQueries({ type: "active" });
+      }),
+  };
+}
+
+describe("runner profile deletion confirmation", () => {
+  test("names the profile as the refreshed list has it", async () => {
+    const fixture = await openDeleteConfirmation();
+    await fixture.otherTab.updateRunnerProfile({
+      organizationId: MOCK_IDS.acme,
+      runnerProfileId: fixture.profileId,
+      profile: { name: "linux-renamed" },
+      updateMask: { paths: ["name"] },
+    });
+
+    await fixture.refresh();
+
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete linux-renamed?",
+    });
+    expect(
+      screen.queryByRole("alertdialog", { name: "Delete linux-build?" }),
+    ).toBeNull();
+    expect(fixture.deleted).toEqual([]);
+
+    await click(within(dialog).getByRole("button", { name: "Delete profile" }));
+    expect(fixture.deleted).toEqual([fixture.profileId]);
+  });
+
+  test("closes when the refreshed list no longer has the profile", async () => {
+    const fixture = await openDeleteConfirmation();
+    await fixture.otherTab.deleteRunnerProfile({
+      organizationId: MOCK_IDS.acme,
+      runnerProfileId: fixture.profileId,
+    });
+
+    await fixture.refresh();
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(fixture.deleted).toEqual([]);
+  });
+});
