@@ -14,6 +14,7 @@ import { App } from "./App.tsx";
 import { formatCredits, formatUsd } from "./api.ts";
 import { I18nProvider } from "./i18n.ts";
 import { isLocalRunBusy, resumableSessionId } from "./screens/local-agents.tsx";
+import { countDiffLines } from "./screens/sessions.tsx";
 import { FakeBackend } from "./testing/fake-backend.ts";
 import { renderApp } from "./testing/render.tsx";
 
@@ -1111,4 +1112,67 @@ test("preserves Enter activation and syncs highlight for focused command palette
   const searchInput = within(dialog).getByLabelText("Search commands");
   fireEvent.keyDown(searchInput, { key: "Enter" });
   expect(window.location.hash).toBe("#/inbox");
+});
+
+test("counts changed lines accurately in the session Changed files inspector", async () => {
+  expect(countDiffLines("a\nb\n", "a\nc\n")).toEqual({ added: 1, removed: 1 });
+  expect(countDiffLines(undefined, "a\nb\n")).toEqual({ added: 2, removed: 0 });
+  expect(countDiffLines("a\nb\n", "")).toEqual({ added: 0, removed: 2 });
+  expect(countDiffLines("a\nb\n", "a\nb\n")).toEqual({ added: 0, removed: 0 });
+  expect(countDiffLines("a\r\nb\r\n", "a\r\nc\r\n")).toEqual({
+    added: 1,
+    removed: 1,
+  });
+  expect(countDiffLines("a\nb\nc\nd\n", "a\nx\nb\ny\nd\n")).toEqual({
+    added: 2,
+    removed: 1,
+  });
+
+  const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [
+        {
+          sessionId: "s-diff",
+          label: "Diff check",
+          state: "SESSION_STATE_RUNNING",
+        },
+      ],
+    }),
+    GetSession: () => ({
+      session: {
+        sessionId: "s-diff",
+        label: "Diff check",
+        state: "SESSION_STATE_RUNNING",
+      },
+    }),
+    ListSessionEvents: () => ({
+      events: [
+        {
+          sequence: "1",
+          toolCall: {
+            toolCallId: "tc-1",
+            title: "Edit file",
+            content: [
+              {
+                diff: {
+                  path: "src/example.ts",
+                  oldText: "a\nb\n",
+                  newText: "a\nc\n",
+                },
+              },
+            ],
+          },
+        },
+      ],
+      nextSequence: "0",
+    }),
+  });
+
+  renderApp(backend, "#/sessions/org/s-diff");
+  const inspector = await screen.findByRole("complementary", {
+    name: "Context",
+  });
+  expect(await within(inspector).findByText("src/example.ts")).toBeTruthy();
+  expect(within(inspector).getByText("+1")).toBeTruthy();
+  expect(within(inspector).getByText("−1")).toBeTruthy();
 });
