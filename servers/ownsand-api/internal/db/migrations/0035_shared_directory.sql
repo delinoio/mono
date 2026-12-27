@@ -17,8 +17,9 @@ CREATE TABLE directory_organizations (
 CREATE INDEX directory_organizations_check_after ON directory_organizations(check_after);
 
 CREATE TABLE ownsand_activations (
-    organization_id uuid PRIMARY KEY REFERENCES organizations ON DELETE CASCADE,
+    organization_id uuid REFERENCES organizations ON DELETE CASCADE,
     membership_id uuid NOT NULL,
+    PRIMARY KEY (organization_id, membership_id),
     -- NULL marks an acknowledged activation.
     retry_at timestamptz DEFAULT now()
 );

@@ -171,6 +171,69 @@ func TestSharedOwnSandKeys(t *testing.T) {
 	})
 }
 
+type enrollmentDirectory struct {
+	*testDirectory
+	deny chan struct{}
+}
+
+func (d *enrollmentDirectory) Check(ctx context.Context, user, org string) (productaccess.Grant, error) {
+	g, err := d.testDirectory.Check(ctx, user, org)
+	if err == nil && user == "bob" {
+		g.Role = accounts.ProductRole_PRODUCT_ROLE_ADMIN
+	}
+	return g, err
+}
+
+func (d *enrollmentDirectory) Activate(ctx context.Context, org, member string) error {
+	if org != d.org || (member != d.owner && member != d.member) {
+		return productaccess.ErrDenied
+	}
+	if d.activation.Add(1) > 1 {
+		return nil
+	}
+	select {
+	case <-d.deny:
+		return productaccess.ErrDenied
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestSharedOwnSandActivationSurvivesStaleDenial(t *testing.T) {
+	t.Parallel()
+	for _, user := range []string{"alice", "bob"} {
+		t.Run("next enrollment by "+user, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			d := &enrollmentDirectory{
+				testDirectory: &testDirectory{org: newUUID(t), owner: newUUID(t), member: newUUID(t)},
+				deny:          make(chan struct{}),
+			}
+			env := testenv.New(t, func(opts *app.Options) { opts.Directory = d })
+			owner := env.User("alice")
+			if _, err := owner.Organization.GetOrganization(ctx, connect.NewRequest(&pb.GetOrganizationRequest{OrganizationId: d.org})); err != nil {
+				t.Fatal(err)
+			}
+			env.AllowBilling(ctx, d.org)
+			env.EnrollDevice(d.org, env.User("bob"), pb.HostOs_HOST_OS_LINUX, pb.Arch_ARCH_AMD64)
+			testenv.Eventually(t, "Bob's activation in flight", func() bool { return d.activation.Load() == 1 })
+			env.EnrollDevice(d.org, env.User(user), pb.HostOs_HOST_OS_LINUX, pb.Arch_ARCH_AMD64)
+			close(d.deny)
+
+			want := d.owner
+			if user == "bob" {
+				want = d.member
+			}
+			testenv.Eventually(t, "second activation acknowledged", func() bool {
+				var acknowledged bool
+				err := env.DB.Pool.QueryRow(ctx, `SELECT retry_at IS NULL FROM ownsand_activations
+					WHERE organization_id=$1 AND membership_id=$2`, d.org, want).Scan(&acknowledged)
+				return err == nil && acknowledged
+			})
+		})
+	}
+}
+
 func TestSharedOwnSandManagedSandbox(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

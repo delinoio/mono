@@ -196,7 +196,11 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		created := deviceID == ""
 		if created {
 			if h.Directory != nil {
-				if _, err := tx.Exec(ctx, `INSERT INTO ownsand_activations(organization_id,membership_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, orgID, member); err != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO ownsand_activations(organization_id,membership_id)
+					SELECT $1,$2 WHERE NOT EXISTS (
+						SELECT 1 FROM ownsand_activations WHERE organization_id=$1 AND retry_at IS NULL)
+					ON CONFLICT (organization_id,membership_id) DO UPDATE SET retry_at=excluded.retry_at
+					WHERE ownsand_activations.retry_at IS NOT NULL`, orgID, member); err != nil {
 					return err
 				}
 			}

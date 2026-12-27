@@ -185,19 +185,25 @@ func (s *Service) reconcileEmpty(ctx context.Context) error {
 
 func (s *Service) activate(ctx context.Context) error {
 	var org, member string
-	err := s.DB.Pool.QueryRow(ctx, `UPDATE ownsand_activations SET retry_at=now()+interval '30 seconds' WHERE organization_id=(
-		SELECT organization_id FROM ownsand_activations WHERE retry_at<=now() ORDER BY retry_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING organization_id::text,membership_id::text`).Scan(&org, &member)
+	var retryAt time.Time
+	err := s.DB.Pool.QueryRow(ctx, `UPDATE ownsand_activations SET retry_at=now()+interval '30 seconds'
+		WHERE (organization_id,membership_id)=(
+			SELECT organization_id,membership_id FROM ownsand_activations
+			WHERE retry_at<=now() ORDER BY retry_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+		RETURNING organization_id::text,membership_id::text,retry_at`).Scan(&org, &member, &retryAt)
 	if err != nil {
 		return err
 	}
 	if err = s.Directory.Activate(ctx, org, member); errors.Is(err, productaccess.ErrDenied) {
-		_, err = s.DB.Pool.Exec(ctx, `DELETE FROM ownsand_activations WHERE organization_id=$1 AND membership_id=$2 AND retry_at IS NOT NULL`, org, member)
+		// Another enrollment for this membership resets retry_at while the RPC is in flight.
+		_, err = s.DB.Pool.Exec(ctx, `DELETE FROM ownsand_activations
+			WHERE organization_id=$1 AND membership_id=$2 AND retry_at=$3`, org, member, retryAt)
 		return err
 	} else if err != nil {
 		return err
 	}
-	_, err = s.DB.Pool.Exec(ctx, `UPDATE ownsand_activations SET retry_at=NULL WHERE organization_id=$1 AND membership_id=$2`, org, member)
+	// Accounts records one activation per organization, regardless of who enrolled.
+	_, err = s.DB.Pool.Exec(ctx, `UPDATE ownsand_activations SET retry_at=NULL WHERE organization_id=$1`, org)
 	return err
 }
 
