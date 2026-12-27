@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -119,6 +120,68 @@ func TestRejectedCredentialsSkipStateLock(t *testing.T) {
 	if w := completion(ctx, g, token); w.Code != http.StatusOK {
 		t.Fatalf("active credential: %d %s", w.Code, w.Body)
 	}
+}
+
+// failingBody fails the test when the server reads from it. A credential that
+// the gateway refuses must not cost any buffering of the request body.
+type failingBody struct{ t *testing.T }
+
+func (b failingBody) Read([]byte) (int, error) {
+	b.t.Error("the server read the body of a request without a valid credential")
+	return 0, io.EOF
+}
+
+// An anonymous client must not be able to make the server buffer or parse a
+// request body, so each refusal comes before the body read.
+func TestRejectedCredentialsSkipBodyRead(t *testing.T) {
+	t.Parallel()
+	g, person, token, _ := admissionFixture(t)
+	var revoked string
+	if err := g.db.Update(t.Context(), func(s *state) error {
+		now := time.Now().UTC()
+		v, err := s.Keys.Execute(person.Actor, person.Workspace, "key.issue", []byte("{}"), now)
+		if err != nil {
+			return err
+		}
+		issued := v.(keys.Issued)
+		revoked = issued.Token
+		_, err = s.Keys.Execute(person.Actor, person.Workspace, "key.revoke", []byte(`{"KeyID":"`+issued.KeyID+`"}`), now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for name, credential := range map[string]string{
+		"missing":   "",
+		"malformed": "not-a-key",
+		"unknown":   "dgv_" + strings.Repeat("A", 43),
+		"revoked":   revoked,
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", failingBody{t})
+		r.ContentLength = 60 << 20
+		if credential != "" {
+			r.Header.Set("Authorization", "Bearer "+credential)
+		}
+		w := httptest.NewRecorder()
+		g.handler(http.NotFoundHandler()).ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized || w.Header().Get("X-Delino-Gateway-Code") != "authentication" {
+			t.Errorf("%s credential: %d %s", name, w.Code, w.Header().Get("X-Delino-Gateway-Code"))
+		}
+	}
+	// A body that is not JSON gets the same answer without a credential, and
+	// its own error with a valid one.
+	for credential, want := range map[string]int{"": http.StatusUnauthorized, token: http.StatusBadRequest} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader("{not json"))
+		r.Header.Set("Content-Type", "application/json")
+		if credential != "" {
+			r.Header.Set("Authorization", "Bearer "+credential)
+		}
+		w := httptest.NewRecorder()
+		g.handler(http.NotFoundHandler()).ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("malformed body with credential %v: %d, want %d", credential != "", w.Code, want)
+		}
+	}
+	assertNoAdmission(t, g)
 }
 
 // One replica revokes the key while it holds the installation row. Another

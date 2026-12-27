@@ -263,6 +263,27 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	ctx, end := monitor.Start(r.Context(), op.id)
 	defer end()
 	w.Header().Set("X-Request-ID", op.id)
+	admission, release := g.admissionContext(ctx)
+	defer release()
+	// Reject a missing, ambiguous or bad credential before the request body is
+	// read, so that an anonymous client cannot make the process buffer up to
+	// 64 MiB per request. A missing or ambiguous token is refused without
+	// database access. Otherwise this read takes no lock, so a bad credential
+	// also cannot take the installation row lock that all authenticated
+	// mutations share. It authorizes nothing: admission checks the credential
+	// again under the lock.
+	if native.Token(r) == "" {
+		slog.Info("request without a usable credential", "request_id", op.id)
+		reject(w, r, op.id, keys.ErrDenied)
+		return
+	}
+	if err := g.db.View(admission, func(s *state) error {
+		_, err := g.authorize(s, r, time.Now().UTC())
+		return err
+	}); err != nil {
+		reject(w, r, op.id, err)
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
 	if err != nil {
 		native.Error(w, r, 413, "payload_too_large", op.id, false)
@@ -302,18 +323,6 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	var result native.Result
 	attempts := 0
 	var skipped time.Time
-	admission, release := g.admissionContext(ctx)
-	defer release()
-	// Reject a bad credential before the request can take the installation row
-	// lock that all authenticated mutations share. This read takes no lock and
-	// authorizes nothing: admission checks the credential again under the lock.
-	if err := g.db.View(admission, func(s *state) error {
-		_, err := g.authorize(s, r, time.Now().UTC())
-		return err
-	}); err != nil {
-		reject(w, r, op.id, err)
-		return
-	}
 	for {
 		// A fallback belongs to a request that already reached a provider, so
 		// only the first admission ends when the server drains.
