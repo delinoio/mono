@@ -138,7 +138,7 @@ Eine Option hat Vorrang vor der zugehörigen Variable. Die Diagnosemeldungen von
 
 ## Ausgabe in Skripten {#scripts}
 
-- Mit `--output json` gibt die CLI ein einzelnes JSON-Objekt aus. Feldnamen haben die Form `sandbox_id`, Zustände die Form `SANDBOX_STATE_RUNNING`. Große Ganzzahlen wie `memory_mib` sind Zeichenfolgen.
+- Mit `--output json` gibt die CLI ein einzelnes JSON-Objekt aus. Die Ausnahme ist `sandbox exec`: Dieser Befehl [gibt für jedes Ereignis ein JSON-Objekt pro Zeile aus](/de/guide/ownsand/commands-and-files#run-a-command), und die letzte Zeile enthält das Ergebnis (`exited`, `failed`, `sandbox_ended` oder `data_path_error`). Feldnamen haben die Form `sandbox_id`, Zustände die Form `SANDBOX_STATE_RUNNING`. Große Ganzzahlen wie `memory_mib` sind Zeichenfolgen.
 - Listen enthalten höchstens 50 Einträge, mit `--page-size` bis zu 200. Wenn es weitere Ergebnisse gibt, enthält das JSON-Objekt das Feld `next_page_token`. Im Textformat gibt die CLI `More results: pass --page-token <token>` aus. Übergeben Sie diesen Wert an `--page-token`.
 - Ergebnisse gehen an die Standardausgabe, Meldungen und Fehler an die Standardfehlerausgabe.
 

@@ -138,7 +138,7 @@ Une option est prioritaire sur la variable correspondante. Les lignes de diagnos
 
 ## Sortie dans les scripts {#scripts}
 
-- Avec `--output json`, la CLI écrit un seul objet JSON. Les noms de champs sont de la forme `sandbox_id`, les états sont de la forme `SANDBOX_STATE_RUNNING` et les grands entiers tels que `memory_mib` sont représentés par des chaînes de caractères.
+- Avec `--output json`, la CLI écrit un seul objet JSON. L’exception est `sandbox exec`, qui [écrit un objet JSON par ligne](/fr/guide/ownsand/commands-and-files#run-a-command) pour chaque événement ; le résultat (`exited`, `failed`, `sandbox_ended` ou `data_path_error`) figure sur la dernière ligne. Les noms de champs sont de la forme `sandbox_id`, les états sont de la forme `SANDBOX_STATE_RUNNING` et les grands entiers tels que `memory_mib` sont représentés par des chaînes de caractères.
 - Les listes contiennent au maximum 50 entrées, ou jusqu’à 200 avec `--page-size`. S’il y en a davantage, le JSON contient le champ `next_page_token`. Au format texte, la CLI affiche `More results: pass --page-token <token>`. Passez cette valeur à `--page-token`.
 - Les résultats sont envoyés sur la sortie standard. Les messages et les erreurs sont envoyés sur la sortie d’erreur standard.
 
