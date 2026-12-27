@@ -1227,6 +1227,8 @@ function AddProviderDialog({
         inputJson: JSON.stringify({
           Name: name.trim(),
           BaseURL: baseUrl.trim(),
+          Local: false,
+          RequiresKey: true,
           CreateOnly: true,
         }),
       }),

@@ -2308,6 +2308,56 @@ test("derives Gateway provider health from model health records", async () => {
   );
 });
 
+test("sets RequiresKey true when adding a hosted Gateway provider", async () => {
+  const payloads: Array<{ action: string; input: Record<string, unknown> }> =
+    [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      const input = JSON.parse(String(body.inputJson ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+      payloads.push({ action, input });
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  fireEvent.click(await screen.findByRole("tab", { name: /Provider Keys/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Add provider/ }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.input(within(dialog).getByLabelText("Provider name"), {
+    target: { value: "anthropic" },
+  });
+  fireEvent.input(within(dialog).getByLabelText("Base URL"), {
+    target: { value: "https://api.anthropic.com" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(payloads).toContainEqual({
+      action: "provider.set",
+      input: {
+        Name: "anthropic",
+        BaseURL: "https://api.anthropic.com",
+        Local: false,
+        RequiresKey: true,
+        CreateOnly: true,
+      },
+    }),
+  );
+});
+
 test("invites organization members and creates session secrets in Workspace Admin", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
