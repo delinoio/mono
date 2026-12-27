@@ -116,6 +116,18 @@ details form {
 .products strong {
   color: var(--dui-color-success-text);
 }
+.product-bar {
+  display: flex;
+  overflow-x: auto;
+  gap: 24px;
+  white-space: nowrap;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--dui-color-border);
+}
+.product-bar a[aria-current] {
+  color: var(--dui-color-text);
+  text-decoration: none;
+}
 @media (max-width: 720px) {
   .directory {
     grid-template-columns: minmax(0, 1fr);

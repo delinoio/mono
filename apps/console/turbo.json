@@ -5,6 +5,7 @@
     "dev": {
       "passThroughEnv": [
         "PUBLIC_API_ORIGIN",
+        "PUBLIC_SANDFLOW_API_ORIGIN",
         "PUBLIC_LOGTO_ENDPOINT",
         "PUBLIC_LOGTO_APP_ID",
         "PORTLESS",
@@ -14,6 +15,7 @@
     "build": {
       "env": [
         "PUBLIC_API_ORIGIN",
+        "PUBLIC_SANDFLOW_API_ORIGIN",
         "PUBLIC_LOGTO_ENDPOINT",
         "PUBLIC_LOGTO_APP_ID"
       ],

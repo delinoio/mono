@@ -31,6 +31,9 @@ func NewProfiles(origin string, tokens TokenSource) *Profiles {
 
 func (s *Service) ListRunnerProfiles(ctx context.Context, r *connect.Request[v1.ListRunnerProfilesRequest]) (*connect.Response[v1.ListRunnerProfilesResponse], error) {
 	org := r.Msg.OrganizationId
+	if grant := grantFor(ctx); grant.OrganizationID != "" && org != grant.OrganizationID {
+		return nil, rpcError(connect.CodePermissionDenied, "profile organization mismatch")
+	}
 	if org != "" && !validID(org) {
 		return nil, invalid("invalid organization")
 	}

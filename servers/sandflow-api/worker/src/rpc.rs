@@ -12,7 +12,7 @@ use reqwest::{Client, Response, Url};
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use crate::{Result, setting};
+use crate::{Result, accounts, setting};
 
 const LIMIT: usize = 8 << 20;
 pub type Call<T> = std::result::Result<T, &'static str>;
@@ -22,6 +22,7 @@ pub const EXISTS: &str = "Command already admitted.";
 pub const INTERRUPTED: &str = "Execution stream interrupted.";
 
 pub struct Clients {
+    pub directory: Option<Service>,
     pub crew: Service,
     pub run: Service,
 }
@@ -86,6 +87,16 @@ impl Clients {
             })
         };
         Ok(Self {
+            directory: if setting("ACCOUNTS_API_URL", "").is_empty() {
+                None
+            } else {
+                Some(make(
+                    "ACCOUNTS_API_URL",
+                    "https://accounts.api.delino.io",
+                    "accounts:product-access",
+                    "delino.accounts.v1.ProductAccessService",
+                )?)
+            },
             crew: make(
                 "SANDCREW_API_URL",
                 "https://sandcrew.api.delino.io",
@@ -99,6 +110,39 @@ impl Clients {
                 "delino.sandrun.v1.DevSessionService",
             )?,
         })
+    }
+
+    pub async fn authorize(
+        &self,
+        user: &str,
+        organization: &str,
+        membership: Option<uuid::Uuid>,
+    ) -> Call<()> {
+        let (directory, member) = match (&self.directory, membership) {
+            (None, None) => return Ok(()),
+            (Some(directory), Some(member)) => (directory, member),
+            _ => return Err(INVALID),
+        };
+        let request = accounts::CheckProductAccessRequest {
+            user_id: user.into(),
+            organization_id: organization.into(),
+            product: accounts::Product::Sandflow.into(),
+        };
+        let grant: accounts::CheckProductAccessResponse = tokio::time::timeout(
+            Duration::from_secs(8),
+            directory.call("", "CheckProductAccess", request),
+        )
+        .await
+        .map_err(|_| FAILED)??;
+        if grant.membership_id != member.to_string()
+            || !matches!(
+                grant.role(),
+                accounts::ProductRole::Admin | accounts::ProductRole::Member
+            )
+        {
+            return Err(FAILED);
+        }
+        Ok(())
     }
 }
 
@@ -167,14 +211,17 @@ impl Service {
         } else {
             "application/proto"
         };
-        let response = self
+        let mut request = self
             .http
             .post(format!("{}{method}", self.base))
-            .header("Delino-Acting-User", owner)
             .bearer_auth(self.token().await?)
             .header("Connect-Protocol-Version", "1")
             .header("Content-Type", media)
-            .body(data)
+            .body(data);
+        if !owner.is_empty() {
+            request = request.header("Delino-Acting-User", owner);
+        }
+        let response = request
             .send()
             .await
             .map_err(|_| if stream { INTERRUPTED } else { FAILED })?;

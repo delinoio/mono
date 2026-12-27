@@ -4,6 +4,9 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "exports": {
+    "./embed": "./src/embed.tsx"
+  },
   "deploy": {
     "target": "cloudflare-pages",
     "project": "sandflow-console",

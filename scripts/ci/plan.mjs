@@ -182,6 +182,7 @@ const e2eInputs = new Set([
 // `packages/ownsand-sdk/` is not an app dependency and stays out.
 export const e2eWorkspacePackages = [
   "apps/gateway/",
+  "apps/sandflow/",
   "packages/byoa-react/",
   "packages/delino-auth/",
   "packages/delino-i18n/",
@@ -544,6 +545,7 @@ export function isRustInput(path) {
     rustInputs.has(path) ||
     // The SandFlow worker builds its RPC types from these schemas.
     /^protos\/delino\/(sandflow|sandrun|sandcrew)\/v1\/.*\.proto$/.test(path) ||
+    path === "protos/delino/accounts/v1/organization.proto" ||
     path.endsWith(".rs") ||
     /(^|\/)Cargo\.(toml|lock)$/.test(path) ||
     /(^|\/)src-tauri\/|^crates\/tauri-plugin-[^/]+\//.test(path)

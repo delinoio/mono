@@ -23,7 +23,9 @@ enum View {
   Memory = "memory",
 }
 
-export function Workflows() {
+export function Workflows({
+  organizationId,
+}: { organizationId?: string } = {}) {
   const { t } = useI18n();
   const list = useInfiniteQuery(
     methods.listWorkflows,
@@ -105,7 +107,13 @@ export function Workflows() {
                 </button>
               ))}
             </div>
-            {view === View.Edit && <Editor initial={active} saved={open} />}
+            {view === View.Edit && (
+              <Editor
+                initial={active}
+                saved={open}
+                organizationId={organizationId}
+              />
+            )}
             {view === View.Memory && (
               <MemoryPanel workflowId={active.workflowId} />
             )}
@@ -114,7 +122,7 @@ export function Workflows() {
         ) : creating || list.isSuccess ? (
           <>
             <h1>{t("newWorkflow")}</h1>
-            <Editor saved={open} />
+            <Editor saved={open} organizationId={organizationId} />
           </>
         ) : list.isPending ? (
           <p role="status">{t("loading")}</p>
@@ -134,8 +142,10 @@ const sample = `export default async function workflow(input: unknown) {
 function Editor({
   initial,
   saved,
+  organizationId,
 }: {
   initial?: Workflow;
+  organizationId?: string;
   saved(workflow: Workflow): void;
 }) {
   const { t } = useI18n();
@@ -143,7 +153,11 @@ function Editor({
   const [draft, setDraft] = useState(
     () =>
       initial ??
-      create(WorkflowSchema, { mode: Mode.GOAL, vendor: Vendor.OPENAI_CODEX }),
+      create(WorkflowSchema, {
+        mode: Mode.GOAL,
+        vendor: Vendor.OPENAI_CODEX,
+        organizationId,
+      }),
   );
   const [alternative, setAlternative] = useState(
     draft.mode === Mode.GOAL ? sample : "",
@@ -250,12 +264,14 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         <hr />
         <h2>{t("runtime")}</h2>
         <div className="columns">
-          <ContextPicker
-            value={draft.organizationId}
-            onChange={(organizationId) =>
-              update({ organizationId, runnerProfileId: "" })
-            }
-          />
+          {!organizationId && (
+            <ContextPicker
+              value={draft.organizationId}
+              onChange={(organizationId) =>
+                update({ organizationId, runnerProfileId: "" })
+              }
+            />
+          )}
           <ContextPicker
             organizationId={draft.organizationId}
             value={draft.runnerProfileId}

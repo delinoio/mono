@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package productaccess
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"connectrpc.com/connect"
+
+	"github.com/delinoio/mono/go/uuidv7"
+	v1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	rpc "github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
+	"github.com/delinoio/mono/servers/internal/logtomachine"
+)
+
+const (
+	Audience           = "https://accounts.api.delino.io"
+	OrganizationHeader = "Delino-Organization-Id"
+)
+
+var (
+	ErrDenied      = errors.New("product access denied")
+	ErrUnavailable = errors.New("organization directory unavailable")
+)
+
+type Client struct {
+	service rpc.ProductAccessServiceClient
+	product v1.Product
+}
+
+func New(origin, endpoint, clientID, secret string, product v1.Product) *Client {
+	tokens := logtomachine.New(endpoint, clientID, secret, Audience, "accounts:product-access")
+	auth := connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			token, err := tokens.Token(ctx)
+			if err != nil || token == "" {
+				return nil, ErrUnavailable
+			}
+			req.Header().Set("Authorization", "Bearer "+token)
+			return next(ctx, req)
+		}
+	})
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &Client{service: rpc.NewProductAccessServiceClient(client, origin, connect.WithInterceptors(auth)), product: product}
+}
+
+type Grant struct {
+	OrganizationID string
+	MembershipID   string
+	Role           v1.ProductRole
+}
+
+func (client *Client) Check(ctx context.Context, user, organization string) (Grant, error) {
+	response, err := client.service.CheckProductAccess(ctx, connect.NewRequest(&v1.CheckProductAccessRequest{
+		Product: client.product, OrganizationId: organization, UserId: user,
+	}))
+	if connect.CodeOf(err) == connect.CodeNotFound {
+		return Grant{}, ErrDenied
+	}
+	if err != nil {
+		return Grant{}, ErrUnavailable
+	}
+	grant := response.Msg
+	if _, err := uuidv7.Parse(grant.MembershipId); err != nil || (grant.Role != v1.ProductRole_PRODUCT_ROLE_MEMBER && grant.Role != v1.ProductRole_PRODUCT_ROLE_ADMIN) {
+		return Grant{}, ErrUnavailable
+	}
+	return Grant{OrganizationID: organization, MembershipID: grant.MembershipId, Role: grant.Role}, nil
+}
+
+func (client *Client) Activate(ctx context.Context, organization, membership string) error {
+	response, err := client.service.RecordProductActivation(ctx, connect.NewRequest(&v1.RecordProductActivationRequest{
+		Product: client.product, OrganizationId: organization, MembershipId: membership,
+	}))
+	if connect.CodeOf(err) == connect.CodeNotFound {
+		return ErrDenied
+	}
+	if err != nil || response.Msg.GetActivation().GetProduct() != client.product || !response.Msg.Activation.GetActivateTime().IsValid() {
+		return ErrUnavailable
+	}
+	return nil
+}

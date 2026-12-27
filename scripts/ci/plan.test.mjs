@@ -1716,6 +1716,7 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
     "servers/sandflow-api/worker/src/manager.txt",
     "servers/sandflow-api/worker/testdata/continuation.txt",
     "protos/delino/sandflow/v1/sandflow.proto",
+    "protos/delino/accounts/v1/organization.proto",
     "protos/delino/sandrun/v1/dev_session.proto",
     "protos/delino/sandcrew/v1/bridge.proto",
   ]) {

@@ -185,7 +185,7 @@ func (s *Service) GetRun(ctx context.Context, r *connect.Request[v1.GetRunReques
 		return nil, invalid("invalid run ID")
 	}
 	var state []byte
-	if err := s.DB.Pool.QueryRow(ctx, "SELECT state FROM runs JOIN workflows USING(workflow_id) WHERE owner_id=$1 AND run_id=$2", owner(ctx), r.Msg.RunId).Scan(&state); err != nil {
+	if err := s.DB.Pool.QueryRow(ctx, "SELECT state FROM runs JOIN workflows USING(workflow_id) WHERE owner_id=$1 AND run_id=$2 AND membership_id IS NOT DISTINCT FROM $3::uuid", owner(ctx), r.Msg.RunId, membership(ctx)).Scan(&state); err != nil {
 		return nil, err
 	}
 	var e execution
@@ -204,8 +204,8 @@ func (s *Service) ListRuns(ctx context.Context, r *connect.Request[v1.ListRunsRe
 		return nil, err
 	}
 	rows, err := s.DB.Pool.Query(ctx, `SELECT summary FROM runs JOIN workflows USING(workflow_id)
- WHERE owner_id=$1 AND workflow_id=$2 AND ($3::uuid IS NULL OR run_id<$3)
- ORDER BY run_id DESC LIMIT $4`, owner(ctx), r.Msg.WorkflowId, cursor, pageSize+1)
+ WHERE owner_id=$1 AND workflow_id=$2 AND ($3::uuid IS NULL OR run_id<$3) AND membership_id IS NOT DISTINCT FROM $5::uuid
+ ORDER BY run_id DESC LIMIT $4`, owner(ctx), r.Msg.WorkflowId, cursor, pageSize+1, membership(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +240,7 @@ func (s *Service) Intervene(ctx context.Context, r *connect.Request[v1.Intervene
 		var raw []byte
 		var leased bool
 		err := tx.QueryRow(ctx, `SELECT state,coalesce(lease_until>clock_timestamp(),false) FROM runs JOIN workflows USING(workflow_id)
-  WHERE owner_id=$1 AND run_id=$2 FOR UPDATE OF runs`, owner(ctx), m.RunId).Scan(&raw, &leased)
+  WHERE owner_id=$1 AND run_id=$2 AND membership_id IS NOT DISTINCT FROM $3::uuid FOR UPDATE OF runs`, owner(ctx), m.RunId, membership(ctx)).Scan(&raw, &leased)
 		if err != nil {
 			return err
 		}

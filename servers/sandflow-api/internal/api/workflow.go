@@ -63,7 +63,7 @@ func lockWorkflow(ctx context.Context, tx pgx.Tx, id string) (*v1.Workflow, erro
 		return nil, invalid("invalid workflow ID")
 	}
 	var raw []byte
-	if err := tx.QueryRow(ctx, "SELECT definition FROM workflows WHERE owner_id=$1 AND workflow_id=$2 FOR UPDATE", owner(ctx), id).Scan(&raw); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT definition FROM workflows WHERE owner_id=$1 AND workflow_id=$2 AND membership_id IS NOT DISTINCT FROM $3::uuid FOR UPDATE", owner(ctx), id, membership(ctx)).Scan(&raw); err != nil {
 		return nil, err
 	}
 	w := new(v1.Workflow)
@@ -74,6 +74,10 @@ func (s *Service) SaveWorkflow(ctx context.Context, r *connect.Request[v1.SaveWo
 	w := r.Msg.Workflow
 	if err := validateWorkflow(w); err != nil {
 		return nil, err
+	}
+	grant := grantFor(ctx)
+	if grant.OrganizationID != "" && grant.OrganizationID != w.OrganizationId {
+		return nil, rpcError(connect.CodePermissionDenied, "workflow organization mismatch")
 	}
 	w = proto.CloneOf(w)
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -104,9 +108,12 @@ func (s *Service) SaveWorkflow(ctx context.Context, r *connect.Request[v1.SaveWo
 		}
 		due := after(time.Now(), w.IntervalSeconds)
 		if create {
-			_, err = tx.Exec(ctx, "INSERT INTO workflows (workflow_id,owner_id,definition,next_trigger) VALUES($1,$2,$3,$4)", w.WorkflowId, owner(ctx), data, due)
+			_, err = tx.Exec(ctx, "INSERT INTO workflows (workflow_id,owner_id,definition,next_trigger,membership_id) VALUES($1,$2,$3,$4,$5)", w.WorkflowId, owner(ctx), data, due, membership(ctx))
 		} else {
 			_, err = tx.Exec(ctx, "UPDATE workflows SET definition=$3,next_trigger=$4 WHERE workflow_id=$1 AND owner_id=$2", w.WorkflowId, owner(ctx), data, due)
+		}
+		if err == nil && grant.MembershipID != "" {
+			_, err = tx.Exec(ctx, `INSERT INTO pending_activations (membership_id,organization_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, grant.MembershipID, grant.OrganizationID)
 		}
 		return err
 	})
@@ -122,8 +129,8 @@ func (s *Service) ListWorkflows(ctx context.Context, r *connect.Request[v1.ListW
 		return nil, err
 	}
 	rows, err := s.DB.Pool.Query(ctx, `SELECT definition FROM workflows
- WHERE owner_id=$1 AND ($2::uuid IS NULL OR workflow_id<$2)
- ORDER BY workflow_id DESC LIMIT $3`, owner(ctx), cursor, pageSize+1)
+ WHERE owner_id=$1 AND ($2::uuid IS NULL OR workflow_id<$2) AND membership_id IS NOT DISTINCT FROM $4::uuid
+ ORDER BY workflow_id DESC LIMIT $3`, owner(ctx), cursor, pageSize+1, membership(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +218,7 @@ func (s *Service) ListMemory(ctx context.Context, r *connect.Request[v1.ListMemo
 	}
 	rows, err := s.DB.Pool.Query(ctx, `SELECT revision,markdown,created_at FROM memory JOIN workflows USING(workflow_id)
  WHERE owner_id=$1 AND workflow_id=$2 AND ($3='' OR to_tsvector('simple',markdown) @@ plainto_tsquery('simple',$3))
- AND revision<$4 ORDER BY revision DESC LIMIT $5`, owner(ctx), m.WorkflowId, strings.TrimSpace(m.Query), before, pageSize+1)
+ AND revision<$4 AND membership_id IS NOT DISTINCT FROM $6::uuid ORDER BY revision DESC LIMIT $5`, owner(ctx), m.WorkflowId, strings.TrimSpace(m.Query), before, pageSize+1, membership(ctx))
 	if err != nil {
 		return nil, err
 	}

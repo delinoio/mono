@@ -17,12 +17,14 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	rpc "github.com/delinoio/mono/protos/delino/sandflow/v1/sandflowv1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/db"
 )
 
 const Audience = "https://sandflow.api.delino.io"
 
 type Service struct {
+	Access   Directory
 	DB       *db.DB
 	Profiles *Profiles
 }
@@ -59,6 +61,11 @@ func (s *Service) Handler(v validator) http.Handler {
 			if err != nil || token.Subject == "" || token.MachineToMachine() || !token.HasScope("sandflow:use") {
 				return nil, rpcError(connect.CodeUnauthenticated, "invalid user access token")
 			}
+			grant, err := s.authorize(ctx, token.Subject, hdr.Values(productaccess.OrganizationHeader))
+			if err != nil {
+				return nil, err
+			}
+			ctx = context.WithValue(ctx, grantKey{}, grant)
 			res, err = next(context.WithValue(ctx, ownerKey{}, token.Subject), req)
 			if err != nil {
 				var public *connect.Error

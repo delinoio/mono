@@ -85,6 +85,37 @@ function enter(name: string, value: string) {
   fireEvent.change(screen.getByLabelText(name), { target: { value } });
 }
 
+test("Console pins the organization when listing profiles and saving a workflow", async () => {
+  const organizations: string[] = [];
+  let saved: Workflow | undefined;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: saved ? [saved] : [] }),
+    listRunnerProfiles: ({ organizationId }) => {
+      organizations.push(organizationId);
+      return { profiles: [{ runnerProfileId: "linux", name: "Linux dev" }] };
+    },
+    saveWorkflow: ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      saved = create(WorkflowSchema, {
+        ...workflow,
+        workflowId: "workflow",
+        revision: 1,
+      });
+      return { workflow: saved };
+    },
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByText("Linux dev");
+  expect(screen.queryByLabelText("Organization")).toBeNull();
+  expect(organizations).toEqual(["studio"]);
+  enter("Workflow name", "Release check");
+  enter("Goal", "Check the branch");
+  enter("Linux runner profile", "linux");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText(messages.noRuns);
+  expect(saved?.organizationId).toBe("studio");
+});
+
 test("authors a scheduled goal with a chosen Linux profile, preserving drafts when switching modes", async () => {
   let saved: Workflow | undefined;
   mount(<Workflows />, {
