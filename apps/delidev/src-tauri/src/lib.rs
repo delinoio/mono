@@ -14,6 +14,8 @@ mod commands;
 mod error;
 mod files;
 mod http;
+#[cfg(target_os = "linux")]
+mod launch;
 mod logging;
 mod operation;
 mod sand;
@@ -24,6 +26,8 @@ mod updater;
 
 use app_info::AppInfo;
 use http::{HttpClient, Limits};
+#[cfg(target_os = "linux")]
+pub use launch::restart_with_utf8_argv0;
 use tauri::Manager;
 use telemetry::{Destinations, Telemetry};
 
