@@ -201,10 +201,20 @@ func (e *Engine) programExited(ctx context.Context, runner *Runner, execID strin
 		if err != nil {
 			return err
 		}
-		if r.SandboxID != runner.SandboxID || r.ProgramExecID != execID {
+		if r.SandboxID != runner.SandboxID {
 			return nil
 		}
-		e.logProgramExitSettled(ctx, tx, r, res)
+		if r.ProgramExecID != execID {
+			// A runner that left its active states before SandRun saved a
+			// reserved start keeps the exec ID only in the reservation,
+			// because applyStartResult leaves such a runner unchanged. The
+			// exit of that exec changes nothing, but it is still settled.
+			if r.ProgramExecID == "" && r.pendingProgramExecID == execID && (r.State == runDeleting || RunnerTerminal(r.State)) {
+				e.logProgramExitSettled(ctx, tx, r, execID, res)
+			}
+			return nil
+		}
+		e.logProgramExitSettled(ctx, tx, r, execID, res)
 		if r.State != runWaiting && r.State != runBusy {
 			return nil
 		}
@@ -243,15 +253,16 @@ func (e *Engine) programExited(ctx context.Context, runner *Runner, execID strin
 
 // logProgramExitSettled logs the outcome of the exit transaction of the runner
 // program after the transaction commits. r is the runner row under the
-// transaction's lock, and it belongs to the sandbox and exec that the follower
-// followed. When r already left its active states (for example, a user deleted
-// it while the follower retried the exit), the transaction commits without
-// changing the runner, and this log is the only trace that the follower
-// finished the retry. A transaction that the database rejects or that rolls
-// back logs nothing.
-func (e *Engine) logProgramExitSettled(ctx context.Context, tx pgx.Tx, r *Runner, res *ownsand.ExecResult) {
+// transaction's lock. It belongs to the sandbox that the follower followed and
+// holds execID as its saved exec or, when it left its active states first, as
+// its pending reservation. When r already left its active states (for example,
+// a user deleted it while the follower retried the exit), the transaction
+// commits without changing the runner, and this log is the only trace that the
+// follower finished the retry. A transaction that the database rejects or that
+// rolls back logs nothing.
+func (e *Engine) logProgramExitSettled(ctx context.Context, tx pgx.Tx, r *Runner, execID string, res *ownsand.ExecResult) {
 	attrs := []slog.Attr{
-		slog.String("runner_id", r.ID), slog.String("sandbox_id", r.SandboxID), slog.String("exec_id", r.ProgramExecID),
+		slog.String("runner_id", r.ID), slog.String("sandbox_id", r.SandboxID), slog.String("exec_id", execID),
 		slog.String("result_kind", res.Kind.String()), slog.String("runner_state", runStateLabel(r.State)),
 	}
 	if res.ExitCode != nil {
