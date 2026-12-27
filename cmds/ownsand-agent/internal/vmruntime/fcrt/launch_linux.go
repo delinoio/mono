@@ -3,14 +3,207 @@
 package fcrt
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
+
+const (
+	jailDir     = "jail"
+	firstJailID = 2_000_000_000
+	jailIDCount = 16384
+)
+
+func jailPolicy() (bool, error) {
+	var capabilities [2]unix.CapUserData
+	header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	if err := unix.Capget(&header, &capabilities[0]); err != nil {
+		return true, fmt.Errorf("read Linux capabilities: %w", err)
+	}
+	if os.Geteuid() != 0 {
+		if capabilities[0].Permitted == 0 && capabilities[1].Permitted == 0 {
+			return false, nil
+		}
+		return true, errors.New("run the privileged Firecracker agent as root to isolate VM credentials")
+	}
+	const required = 1<<unix.CAP_SYS_ADMIN | 1<<unix.CAP_SYS_CHROOT | 1<<unix.CAP_MKNOD | 1<<unix.CAP_KILL |
+		1<<unix.CAP_SETUID | 1<<unix.CAP_SETGID | 1<<unix.CAP_CHOWN | 1<<unix.CAP_DAC_OVERRIDE | 1<<unix.CAP_FOWNER
+	if capabilities[0].Effective&required != required {
+		return true, errors.New("Firecracker isolation requires SYS_ADMIN, SYS_CHROOT, MKNOD, KILL, SETUID, SETGID, CHOWN, DAC_OVERRIDE and FOWNER")
+	}
+	return true, nil
+}
+
+func (r *Runtime) register(v *vm) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.jailErr != nil {
+		return r.jailErr
+	}
+	if r.jail {
+		var used [jailIDCount]bool
+		for _, other := range r.vms {
+			if other.uid != 0 {
+				used[other.uid-firstJailID] = true
+			}
+		}
+		for offset := range jailIDCount {
+			index := (r.nextJailID + offset) % jailIDCount
+			if !used[index] {
+				v.uid = firstJailID + index
+				r.nextJailID = (index + 1) % jailIDCount
+				break
+			}
+		}
+		if v.uid == 0 {
+			return errors.New("fcrt: no free Firecracker jail identity")
+		}
+	}
+	r.vms[v.id] = v
+	return nil
+}
+
+func (v *vm) socketName(name string) string {
+	if v.uid != 0 {
+		return "run/" + name
+	}
+	return name
+}
+
+func (v *vm) stageReadOnly(ctx context.Context, source, name string, mode os.FileMode) error {
+	destination := filepath.Join(v.dir, jailDir, name)
+	if err := copyDisk(ctx, source, destination); err != nil {
+		return err
+	}
+	return os.Chmod(destination, mode)
+}
+
+func (v *vm) prepareJail(ctx context.Context, binary string) error {
+	if !filepath.IsAbs(binary) {
+		return fmt.Errorf("unresolved Firecracker executable %q", binary)
+	}
+	root := filepath.Join(v.dir, jailDir)
+	if err := os.RemoveAll(root); err != nil {
+		return err
+	}
+	for _, name := range []string{"", "run", "dev", "dev/net"} {
+		path := filepath.Join(root, name)
+		if err := os.Mkdir(path, 0o755); err != nil {
+			return err
+		}
+		if err := os.Chmod(path, 0o755); err != nil {
+			return err
+		}
+	}
+	if err := os.Chown(filepath.Join(root, "run"), v.uid, v.uid); err != nil {
+		return err
+	}
+	if err := v.stageReadOnly(ctx, binary, "firecracker", 0o555); err != nil {
+		return err
+	}
+	disk := filepath.Join(root, diskFile)
+	if err := os.Link(filepath.Join(v.dir, diskFile), disk); err != nil {
+		return err
+	}
+	if err := os.Chown(disk, v.uid, v.uid); err != nil {
+		return err
+	}
+	if err := os.Chmod(disk, 0o600); err != nil {
+		return err
+	}
+	if runtime.GOARCH == "arm64" {
+		if err := stageArmCPUInfo(root); err != nil {
+			return err
+		}
+	}
+	devices := []string{"dev/kvm", "dev/urandom"}
+	if v.network == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
+		devices = append(devices, "dev/net/tun")
+	}
+	for _, name := range devices {
+		var device unix.Stat_t
+		if err := unix.Stat("/"+name, &device); err != nil {
+			return err
+		}
+		if device.Mode&unix.S_IFMT != unix.S_IFCHR {
+			return fmt.Errorf("/%s is not a character device", name)
+		}
+		path := filepath.Join(root, name)
+		if err := unix.Mknod(path, unix.S_IFCHR|0o600, int(device.Rdev)); err != nil {
+			return err
+		}
+		if err := os.Chown(path, v.uid, v.uid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (v *vm) jailCommand() *exec.Cmd {
+	flags := uintptr(unix.CLONE_NEWNS | unix.CLONE_NEWIPC | unix.CLONE_NEWUTS)
+	if v.network != ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
+		flags |= unix.CLONE_NEWNET
+	}
+	cmd := exec.Command("/firecracker", "--api-sock", v.socketName(apiSocket), "--id", idPrefix+v.id)
+	cmd.Dir = "/"
+	cmd.Env = []string{}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Setpgid: true, Chroot: filepath.Join(v.dir, jailDir), Cloneflags: flags,
+		Credential: &syscall.Credential{Uid: uint32(v.uid), Gid: uint32(v.uid)},
+	}
+	return cmd
+}
+
+func stageArmCPUInfo(root string) error {
+	const cpu = "/sys/devices/system/cpu/cpu0"
+	files := []string{cpu + "/regs/identification/midr_el1"}
+	indices, err := filepath.Glob(cpu + "/cache/index[0-9]*")
+	if err != nil {
+		return err
+	}
+	for _, index := range indices {
+		for _, field := range []string{"size", "level", "type", "shared_cpu_map", "coherency_line_size", "number_of_sets"} {
+			files = append(files, filepath.Join(index, field))
+		}
+	}
+	for _, source := range files {
+		data, err := os.ReadFile(source)
+		if errors.Is(err, os.ErrNotExist) && source != files[0] {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(root, source)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, 0o444); err != nil {
+			return err
+		}
+	}
+	return filepath.WalkDir(filepath.Join(root, "sys"), func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return os.Chmod(path, 0o755)
+		}
+		return os.Chmod(path, 0o444)
+	})
+}
 
 // observeRetryDelay is the pause between two failed non-reaping observations
 // of a child; observeLogEvery limits how often the repeated failure of one
