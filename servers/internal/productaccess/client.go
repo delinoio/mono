@@ -149,6 +149,8 @@ func (client *Client) Activate(ctx context.Context, organization, membership str
 
 // CheckService verifies machine-only access without creating a user grant.
 // The receiving server must authenticate clientID before calling this method.
+// Only not_found denies the organization. permission_denied describes the
+// calling service's own authorization or mapping, so it is unavailable.
 func (client *Client) CheckService(ctx context.Context, organization, clientID string) error {
 	if client.product != v1.Product_PRODUCT_OWNSAND || clientID == "" {
 		return ErrDenied
@@ -156,8 +158,7 @@ func (client *Client) CheckService(ctx context.Context, organization, clientID s
 	response, err := client.service.CheckProductAccess(ctx, connect.NewRequest(&v1.CheckProductAccessRequest{
 		Product: client.product, OrganizationId: organization, DelegatingClientId: clientID,
 	}))
-	switch connect.CodeOf(err) {
-	case connect.CodeNotFound, connect.CodePermissionDenied:
+	if connect.CodeOf(err) == connect.CodeNotFound {
 		return ErrDenied
 	}
 	if err != nil || !response.Msg.CreateTime.IsValid() || response.Msg.MembershipId != "" || response.Msg.Owner || response.Msg.Role != 0 {

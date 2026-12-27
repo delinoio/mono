@@ -4,7 +4,10 @@ package api_test
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,12 +15,14 @@ import (
 	"connectrpc.com/connect"
 
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	pb "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 type testDirectory struct {
@@ -331,5 +336,64 @@ func TestSharedOwnSandManagedSandbox(t *testing.T) {
 	env.App.Plane.CheckStreams(ctx)
 	if env.App.Plane.OpenSessionCount() != 0 {
 		t.Fatal("revoked session retained")
+	}
+}
+
+// refusingAccounts is an Accounts server that refuses the machine-only service
+// check with the status in code, or accepts it when code is zero.
+type refusingAccounts struct {
+	accountsv1connect.UnimplementedProductAccessServiceHandler
+	code atomic.Uint32
+}
+
+func (a *refusingAccounts) CheckProductAccess(context.Context, *connect.Request[accounts.CheckProductAccessRequest]) (*connect.Response[accounts.CheckProductAccessResponse], error) {
+	if code := connect.Code(a.code.Load()); code != 0 {
+		return nil, connect.NewError(code, errors.New("refused"))
+	}
+	return connect.NewResponse(&accounts.CheckProductAccessResponse{CreateTime: timestamppb.Now()}), nil
+}
+
+// sharedClientDirectory checks service access through the shared Accounts
+// client instead of the in-memory directory.
+type sharedClientDirectory struct {
+	*testDirectory
+	client *productaccess.Client
+}
+
+func (d sharedClientDirectory) CheckService(ctx context.Context, org, id string) error {
+	return d.client.CheckService(ctx, org, id)
+}
+
+func TestSharedOwnSandManagedAccountsRefusal(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	refusing := &refusingAccounts{}
+	mux := http.NewServeMux()
+	mux.Handle(accountsv1connect.NewProductAccessServiceHandler(refusing))
+	mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"access_token":"test-token","expires_in":3600,"token_type":"Bearer"}`)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	d := sharedClientDirectory{
+		testDirectory: &testDirectory{org: newUUID(t)},
+		client:        productaccess.New(server.URL, server.URL+"/token", "client", "secret", accounts.Product_PRODUCT_OWNSAND),
+	}
+	env := testenv.New(t, func(opts *app.Options) {
+		opts.Directory = d
+		opts.SandRunClientID = "run"
+		opts.Logto = machineValidator{opts.Logto}
+	})
+	managed := env.ClientsWith("machine-token", http.Header{productaccess.ManagedOrganizationHeader: {d.org}})
+	for _, c := range []struct{ accounts, want connect.Code }{
+		{0, 0},
+		{connect.CodePermissionDenied, connect.CodeUnavailable},
+		{connect.CodeNotFound, connect.CodeNotFound},
+	} {
+		refusing.code.Store(uint32(c.accounts))
+		_, err := managed.Device.ListDevices(ctx, connect.NewRequest(&pb.ListDevicesRequest{OrganizationId: d.org}))
+		if testenv.Code(err) != c.want {
+			t.Fatalf("Accounts %v: %v, want %v", c.accounts, err, c.want)
+		}
 	}
 }
