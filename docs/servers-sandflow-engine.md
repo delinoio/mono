@@ -6,7 +6,7 @@
 
 ## Runtime and Language
 
-The Go package runs in SandFlow workers. Only an isolated SJE worker in a SandRun sandbox evaluates TypeScript. An owner can instead define a natural-language goal and constraints for a SandCrew manager.
+The Go package runs in SandFlow workers. The Rust library in `servers/sandflow-api/worker/` implements the same durable turns for the worker migration. Only an isolated SJE worker in a SandRun sandbox evaluates TypeScript. An owner can instead define a natural-language goal and constraints for a SandCrew manager.
 
 ## Users and Operators
 
@@ -23,6 +23,8 @@ The workflow owner starts runs, inspects attempts, supplies events, answers appr
 
 ## Storage
 
+The Go API and Rust engine share the execution JSON format in `worker/testdata/continuation.txt`. Keep the Go field names, UTC timestamps, opaque continuation data and numeric precision. A missing result and a result of JSON `null` are distinct.
+
 The server stores run state as JSON, including step and attempt IDs, timestamps, opaque continuation data, device and session references, results and decision records. Delegated work files follow the SandRun and SandCrew session lifetimes. A subsequent run receives workflow memory only. A step that needs to keep work outside a session must explicitly export it to storage the owner controls.
 
 ## Security
@@ -35,7 +37,7 @@ Structured events identify the run, step, attempt and kind. Logs exclude payload
 
 ## Build and Test
 
-Run `go test -race ./servers/sandflow-api/internal/engine`. Cover round trips through JSON, replay, parallel groups, failure and retry, sleeps, signals, cancellation, owner approvals and the manager protocol.
+Run `cargo test --locked -p sandflow-worker`, `go test ./servers/sandflow-api/internal/api` and `go test -race ./servers/sandflow-api/internal/engine`. Cover round trips through JSON, replay, parallel groups, failure and retry, sleeps, signals, cancellation, owner approvals and the manager protocol.
 
 ## Dependencies and Integrations
 

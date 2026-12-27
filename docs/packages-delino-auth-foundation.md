@@ -2,7 +2,7 @@
 
 ## Scope
 
-`packages/delino-auth/` coordinates initial sign-in and the return from shared sign-out in Delino web apps, reads the pending sign-in session on the callback route, checks that the stored session can be read, and classifies failed access token refreshes.
+`packages/delino-auth/` coordinates initial sign-in and the return from shared sign-out in Delino web apps, reads the pending sign-in session on the callback route, checks that the stored session can be read, classifies failed access token refreshes, and attaches the access token to Connect requests.
 
 ## Runtime and Language
 
@@ -26,6 +26,8 @@ An app's `getAccessToken` rejects with `TokenRefreshError` when a refresh failed
 
 [OwnSand](apps-ownsand-console-foundation.md), [SandRun](apps-sandrun-console-foundation.md), [SandCrew](apps-sandcrew-console-foundation.md) and [Gateway Cloud](apps-delino-gateway-cloud-foundation.md) use `isTransientTokenError`. [Accounts](apps-accounts-foundation.md) also treats a request timeout (HTTP 408) as transient, so it keeps its own classifier and uses only `TokenRefreshError` and `responseStatus`.
 
+`createAccessTokenInterceptor` from `delino-auth/connect` is the Connect interceptor that sends the access token to one API origin. It rejects a request for another origin with `PermissionDenied` before it asks for a token. A `TokenRefreshError` becomes `Unavailable` with that error as its cause, another error of the token source passes unchanged, and a missing token becomes `Unauthenticated`. A request that fails in these ways is not sent. An app can pass a check that runs after the token is in the request header, with no `await` before the send; the check throws to stop the request. [Accounts](apps-accounts-foundation.md), [OwnSand](apps-ownsand-console-foundation.md), [SandRun](apps-sandrun-console-foundation.md) and [SandCrew](apps-sandcrew-console-foundation.md) use it. [Gateway Cloud](apps-delino-gateway-cloud-foundation.md) reports an ended session from its own interceptor, so it does not use it.
+
 ## Storage
 
 For the automatic sign-in check, the tab's `sessionStorage` holds only a flag named `delino.sign-out-return`. The callback reader only reads the SDK's session record and writes nothing. The session read check reads the SDK's ID token key in `localStorage` and writes nothing. If the browser denies access, leave sign-in to the user. The marker never blocks sign-out.
@@ -40,11 +42,11 @@ The package emits no logs. Apps keep their existing error reporting and never lo
 
 ## Build and Test
 
-Run `pnpm exec turbo run typecheck test --filter=delino-auth`. Test session restoration, repeated renders, excluded routes, storage failures, sign-out returns, each stored sign-in session shape, a denied session read and each token refresh error shape.
+Run `pnpm exec turbo run typecheck test --filter=delino-auth`. Test session restoration, repeated renders, excluded routes, storage failures, sign-out returns, each stored sign-in session shape, a denied session read, each token refresh error shape and each outcome of the access token interceptor.
 
 ## Dependencies and Integrations
 
-React is a peer dependency. The apps supply their own Logto actions. The package does not import the Logto SDK; it matches the SDK errors by their documented names, and the app passes the SDK's session key name to the callback reader and its ID token key name to the session read check.
+React is a peer dependency. `@connectrpc/connect` is a peer dependency of the `delino-auth/connect` export only; the root export does not import it. The apps supply their own Logto actions. The package does not import the Logto SDK; it matches the SDK errors by their documented names, and the app passes the SDK's session key name to the callback reader and its ID token key name to the session read check.
 
 ## Change Triggers
 

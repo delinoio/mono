@@ -113,6 +113,8 @@ The gateway sends an HTTPS `POST` request with a JSON body:
 
 If a delivery fails, the gateway retries after 1 second, then 2 seconds, then 4 seconds, and so on. After `MaxAttempts`, it holds the event. To send it again with the same ID, open **Alert rules & Webhooks** in **Health** and select **Retry by event ID**, or use `monitor.replay` with the `ID`.
 
+In versions later than 0.6.4, the gateway keeps a held event for 30 days. Then it discards the event, and you cannot send it again. The `Discarded` field of `monitor.get` counts these events.
+
 ### Record alerts without a webhook {#recorded-alerts}
 
 Omit `Destination` and `MaxAttempts` to keep a rule's alerts in the gateway. The gateway then makes no outbound calls for the rule. This requires version 0.3.0 or later.
@@ -138,6 +140,8 @@ Read the alerts in the `Alerts` field of `monitor.get`. The gateway keeps an ale
 ```
 
 The response contains the label and the selected fields. Do not use internal names in a label.
+
+In versions later than 0.6.4, `monitor.configure` rejects a new `Label` that another workspace already publishes.
 
 ## Collect metrics and traces {#metrics}
 

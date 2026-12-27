@@ -70,6 +70,10 @@ rust {
 }
 
 dependencies {
+    // Tauri 3.0.0-alpha.7 and tauri-plugin-opener declare Jackson 2.15.3, which
+    // has published security advisories. The BOM raises all Jackson modules of
+    // this app together. Remove this when Tauri declares 2.18.11 or newer.
+    implementation(platform("com.fasterxml.jackson:jackson-bom:2.18.11"))
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")

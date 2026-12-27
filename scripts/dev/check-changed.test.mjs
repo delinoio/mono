@@ -251,6 +251,19 @@ test("Gateway schema edits also test the console and the embedded build", () => 
   );
 });
 
+test("shared launcher rules run the tests of every server launcher", () => {
+  assert.deepEqual(
+    workspaceFilter(["servers/internal/devlauncher/env.mjs"], "b"),
+    [
+      "--filter=...[b]",
+      "--filter=@servers/accounts-api",
+      "--filter=@servers/ownsand-api",
+      "--filter=@servers/sandcrew-api",
+      "--filter=@servers/sandrun-api",
+    ],
+  );
+});
+
 test("shared workspace inputs run the tasks of every package", () => {
   assert.deepEqual(workspaceFilter(["apps/x/src/a.ts", "README.md"], "b"), [
     "--filter=...[b]",

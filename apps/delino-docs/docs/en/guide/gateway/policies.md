@@ -146,6 +146,7 @@ These limits apply to a policy with content or tool rules:
 - The gateway refuses multipart uploads, speech generation, file and video downloads, and Realtime connections because it cannot inspect them.
 - The gateway holds parts of a stream until it can check them, so the first text can arrive later.
 - If a rule blocks a response, the provider already did the work. The request becomes `uncertain`, and you must [settle its cost](/guide/gateway/usage#settle).
+- With content rules, in versions later than 0.6.4, a request for audio output gets status 403, and the gateway blocks a response that contains audio, because it cannot inspect audio. A policy with only tool rules keeps audio output.
 
 The gateway never runs a tool. The program that runs the tool must do its own authorization check. The request log records the rule ID and the result but not the matching text.
 

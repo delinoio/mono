@@ -22,6 +22,8 @@ A workspace has no roles of its own. To separate access, use a different team.
 
 An admin can assign only the roles `viewer` and `member`. An owner can assign all roles. You cannot change your own role, and an organization must keep at least one owner.
 
+In versions later than 0.6.4, only a person with the `owner` role in a team can change the team memberships of an organization owner.
+
 In the console, open **Access** to see the members, the scopes, the service accounts and your sessions. With the CLI, `identity.list` shows the organizations, teams, workspaces, people and roles that you can see, with their IDs.
 
 ## Create a team or a workspace

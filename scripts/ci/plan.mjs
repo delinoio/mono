@@ -105,6 +105,8 @@ const fixtureTestInputs = new Map([
   ["servers/sandflow-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/ownsand-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/sandrun-api/scripts/dev.mjs", [workspaceNodeTest]],
+  // The environment module that the Go server entry points import.
+  ["servers/internal/devlauncher/env.mjs", [workspaceNodeTest]],
   // The launcher that the lino-api and sandflow-api entry points import.
   ["oss-servers/gateway/dev/dev.mjs", [workspaceNodeTest]],
   // The DeliDev release tests require this file.
@@ -417,6 +419,10 @@ const golangciConfig = ".golangci.yml";
 // launcher test (`dev.test.mjs`) and the accounts-api launcher run no Go test.
 const ownsandApiLauncher = "servers/ownsand-api/scripts/dev.mjs";
 
+// The environment module that the development launchers import. The ownsand-api
+// launcher test above runs it.
+const devLauncherModules = "servers/internal/devlauncher/";
+
 // The shell scripts and the package manifest of the device agent that Go tests
 // read. Each script of `cmds/ownsand-agent/images/linux` is executed with Bash
 // (or read and patched) by a test of that package: `build-rootfs.sh` by
@@ -497,6 +503,7 @@ export function isGoInput(path) {
     isGatewaySource(path) ||
     path === relayDigestVectors ||
     path === ownsandApiLauncher ||
+    path.startsWith(devLauncherModules) ||
     path === workspaceNodeHelper ||
     path === golangciConfig ||
     path === sandflowRuntime ||

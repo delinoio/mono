@@ -22,6 +22,8 @@ Um espaço de trabalho não tem funções próprias. Para separar os acessos, us
 
 Um administrador só pode atribuir as funções `viewer` e `member`. Um proprietário pode atribuir todas as funções. Você não pode alterar sua própria função, e uma organização deve manter pelo menos um proprietário.
 
+Nas versões posteriores à 0.6.4, somente uma pessoa com o papel `owner` em uma equipe pode alterar as participações em equipes de um proprietário da organização.
+
 No console, abra **Acesso** para ver os membros, os escopos, as contas de serviço e suas sessões. Na CLI, `identity.list` mostra as organizações, equipes, espaços de trabalho, pessoas e funções que você pode ver, com os respectivos IDs.
 
 ## Criar uma equipe ou um espaço de trabalho

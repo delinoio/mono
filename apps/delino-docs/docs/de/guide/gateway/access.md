@@ -22,6 +22,8 @@ Ein Arbeitsbereich hat keine eigenen Rollen. Um den Zugriff zu trennen, verwende
 
 Ein Administrator kann nur die Rollen `viewer` und `member` zuweisen. Ein Inhaber kann alle Rollen zuweisen. Sie können Ihre eigene Rolle nicht ändern. Eine Organisation muss immer mindestens einen Inhaber haben.
 
+In Versionen nach 0.6.4 kann nur eine Person mit der Rolle `owner` in einem Team die Teammitgliedschaften eines Organisationsinhabers ändern.
+
 Öffnen Sie in der Konsole **Zugriff**, um die Mitglieder, Geltungsbereiche, Dienstkonten und Ihre Sitzungen anzuzeigen. In der CLI zeigt `identity.list` die für Sie sichtbaren Organisationen, Teams, Arbeitsbereiche, Personen und Rollen mit ihren IDs an.
 
 ## Ein Team oder einen Arbeitsbereich erstellen

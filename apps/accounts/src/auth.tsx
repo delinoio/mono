@@ -51,6 +51,13 @@ export interface Auth {
    * `TokenRefreshError` when a refresh failed for a transient reason.
    */
   getAccessToken(): Promise<string | undefined>;
+  /**
+   * Optional opaque access token for the Logto OpenID Provider Account API
+   * (`/api/my-account/*`). Undefined when unavailable or in minimal test stubs.
+   */
+  getAccountAccessToken?(): Promise<string | undefined>;
+  /** Configured Logto tenant origin for Account Center deep links. */
+  logtoEndpoint?: string;
 }
 
 /**
@@ -269,7 +276,7 @@ export function LogtoAuthProvider({
   }
   return (
     <LogtoProvider config={config}>
-      <LogtoBridge>{children}</LogtoBridge>
+      <LogtoBridge logtoEndpoint={settings.endpoint}>{children}</LogtoBridge>
     </LogtoProvider>
   );
 }
@@ -278,7 +285,13 @@ export function LogtoAuthProvider({
  * Adapts the Logto SDK state to `Auth`. Exported for tests, which render it
  * inside a `LogtoProvider` with a fake client.
  */
-export function LogtoBridge({ children }: { children: ReactNode }) {
+export function LogtoBridge({
+  logtoEndpoint,
+  children,
+}: {
+  logtoEndpoint?: string;
+  children: ReactNode;
+}) {
   const {
     isAuthenticated,
     isLoading: sdkLoading,
@@ -376,6 +389,17 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
           return undefined;
         }
       },
+      getAccountAccessToken: async () => {
+        try {
+          return (await getAccessTokenOrThrow()) ?? undefined;
+        } catch (error) {
+          if (isTransientTokenError(error)) {
+            throw new TokenRefreshError(error);
+          }
+          return undefined;
+        }
+      },
+      logtoEndpoint,
     }),
     [
       sdkLoading,
@@ -390,6 +414,7 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       signOutFailed,
       signOutOrThrow,
       getAccessTokenOrThrow,
+      logtoEndpoint,
     ],
   );
   return <AuthContextProvider value={value}>{children}</AuthContextProvider>;

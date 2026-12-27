@@ -58,7 +58,7 @@ describe("home", () => {
     );
   });
 
-  test("links the billing section to the billing pages", async ({
+  test("links the billing and account sections to their pages", async ({
     app,
     screen,
   }) => {
@@ -67,6 +67,14 @@ describe("home", () => {
     await expect(screen.getByRole("link", "Manage billing")).toHaveAttribute(
       "href",
       "/billing",
+    );
+    await expect(screen.getByRole("link", "Manage passkeys")).toHaveAttribute(
+      "href",
+      "/account/security",
+    );
+    await expect(screen.getByRole("link", "Manage account →")).toHaveAttribute(
+      "href",
+      "/account",
     );
   });
 
@@ -99,13 +107,13 @@ describe("home", () => {
   });
 
   test(
-    "marks only the Account section as coming soon",
+    "offers account and billing links without a coming soon placeholder",
     { tags: ["agent"] },
     async ({ app, agent }) => {
       await app.open("/");
 
       await agent.assert(
-        "the Account section is marked as coming soon, and the Billing section offers a link to manage billing instead",
+        "neither the Account section nor the Billing section is marked as coming soon; the Account section offers links to manage the account and passkeys, and the Billing section offers a link to manage billing",
       );
     },
   );

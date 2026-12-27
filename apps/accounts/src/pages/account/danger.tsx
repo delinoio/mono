@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useMutation, useQuery } from "@connectrpc/connect-query";
+import { AccountService } from "@delino/accounts-protos/v1/account_pb";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  AlertDialog,
+  AlertDialogActions,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "delino-ui/alert-dialog";
+import { Badge, BadgeVariant } from "delino-ui/badge";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { TextField } from "delino-ui/text-field";
+import { toast } from "delino-ui/toast";
+import { useState } from "react";
+import { invalidateServices } from "../../api.ts";
+import { useAuth } from "../../auth.tsx";
+import {
+  ErrorNotice,
+  Loading,
+  PageHeader,
+  RefetchNotice,
+  useDialogSubmission,
+} from "../../components/ui.tsx";
+import { formatDate } from "../../format.ts";
+import { useCurrentI18n, useI18n } from "../../i18n.ts";
+import { BillingSection, Link, RouteId, routePath } from "../../router.tsx";
+
+const DELETE_CONFIRMATION_WORD = "DELETE";
+
+export function DangerSection() {
+  const auth = useAuth();
+  const queryClient = useQueryClient();
+  const i18n = useI18n();
+  const currentI18n = useCurrentI18n(i18n);
+  const { lang, t } = i18n;
+
+  const query = useQuery(AccountService.method.getAccountDeletionStatus, {});
+  const requestExport = useMutation(AccountService.method.requestDataExport);
+  const deleteAccount = useMutation(AccountService.method.deleteAccount);
+
+  const [exportError, setExportError] = useState<unknown>();
+  const [exporting, setExporting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmInput, setConfirmInput] = useState("");
+  const [confirmInputError, setConfirmInputError] = useState<string>();
+  const deletion = useDialogSubmission(confirmOpen);
+
+  const status = query.data;
+  const blockers = status?.blockingBillingAccounts ?? [];
+  const canDelete = Boolean(status?.canDelete) && blockers.length === 0;
+  const latestExport = status?.latestExport;
+
+  const onRequestExport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setExportError(undefined);
+    try {
+      await requestExport.mutateAsync({});
+      await invalidateServices(queryClient, AccountService);
+      toast.success(currentI18n.current.t("account.danger.exportRequested"));
+    } catch (error) {
+      setExportError(error);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const onConfirmDelete = async () => {
+    if (confirmInput.trim() !== DELETE_CONFIRMATION_WORD) {
+      setConfirmInputError(t("account.danger.confirmInputMismatch"));
+      return;
+    }
+    setConfirmInputError(undefined);
+    await deletion.submit(
+      async () => {
+        await deleteAccount.mutateAsync({});
+        // Sign out unconditionally once deletion succeeds, even if the dialog
+        // was dismissed or the route unmounted while the request was pending.
+        void auth.signOut();
+      },
+      () => {
+        setConfirmOpen(false);
+        toast.success(currentI18n.current.t("account.danger.deleted"));
+      },
+    );
+  };
+
+  return (
+    <>
+      <PageHeader
+        title={t("account.danger.title")}
+        description={t("account.danger.description")}
+      />
+      <RefetchNotice
+        error={query.isRefetchError ? query.error : undefined}
+        onRetry={() => query.refetch()}
+      />
+      {query.isPending ? (
+        <Loading label={t("account.danger.loading")} />
+      ) : query.error && status === undefined ? (
+        <ErrorNotice error={query.error} onRetry={() => query.refetch()} />
+      ) : (
+        <div className="stack">
+          <section className="section" aria-labelledby="danger-export-title">
+            <h2 id="danger-export-title">{t("account.danger.exportTitle")}</h2>
+            <p className="muted">{t("account.danger.exportDescription")}</p>
+            {exportError !== undefined ? (
+              <ErrorNotice error={exportError} />
+            ) : null}
+            <div className="danger-zone-row">
+              <span className="muted">
+                {latestExport?.createTime !== undefined
+                  ? t("account.danger.lastExportDate", {
+                      date: formatDate(latestExport.createTime, lang),
+                    })
+                  : t("account.danger.lastExportNever")}
+              </span>
+              <Button
+                variant={ButtonVariant.Secondary}
+                size={ButtonSize.Small}
+                disabled={exporting}
+                pendingAnnouncement={t("common.loading")}
+                onClick={onRequestExport}
+              >
+                {t("account.danger.requestExport")}
+              </Button>
+            </div>
+          </section>
+
+          <section
+            className="section danger-zone"
+            aria-labelledby="danger-delete-title"
+          >
+            <h2 id="danger-delete-title">{t("account.danger.deleteTitle")}</h2>
+            <p className="muted">{t("account.danger.deleteDescription")}</p>
+
+            <div className="deletion-checklist">
+              <p className="deletion-checklist-title">
+                {t("account.danger.checklistTitle")}
+              </p>
+              <ul
+                className="list"
+                role="list"
+                aria-label={t("account.danger.checklistLabel")}
+              >
+                {blockers.length > 0 ? (
+                  blockers.map((blocker, idx) => (
+                    <li
+                      key={blocker.billingAccountId}
+                      className="list-row checklist-row-blocked"
+                    >
+                      <div className="list-row-lead">
+                        <span
+                          className="checklist-icon checklist-icon-warning"
+                          aria-hidden="true"
+                        >
+                          !
+                        </span>
+                        <div className="list-main">
+                          <div className="list-title-row">
+                            <span className="list-title">
+                              {t("account.danger.ownershipTitle")}
+                            </span>
+                            {idx === 0 ? (
+                              <Badge variant={BadgeVariant.Warning}>
+                                {blockers.length === 1
+                                  ? t("account.danger.ownershipBlockerCount", {
+                                      count: String(blockers.length),
+                                    })
+                                  : t(
+                                      "account.danger.ownershipBlockerCountPlural",
+                                      { count: String(blockers.length) },
+                                    )}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <span className="muted">
+                            {t("account.danger.ownershipBlocked", {
+                              name: blocker.name,
+                            })}
+                          </span>
+                        </div>
+                      </div>
+                      <Link
+                        to={routePath({
+                          id: RouteId.BillingAccount,
+                          billingAccountId: blocker.billingAccountId,
+                          section: BillingSection.Settings,
+                        })}
+                        className="service-card-link"
+                      >
+                        {t("account.danger.openBillingAccount", {
+                          name: blocker.name,
+                        })}{" "}
+                        →
+                      </Link>
+                    </li>
+                  ))
+                ) : (
+                  <li className="list-row">
+                    <div className="list-row-lead">
+                      <span
+                        className="checklist-icon checklist-icon-ready"
+                        aria-hidden="true"
+                      >
+                        ✓
+                      </span>
+                      <div className="list-main">
+                        <span className="list-title">
+                          {t("account.danger.ownershipTitle")}
+                        </span>
+                        <span className="muted">
+                          {t("account.danger.ownershipReady")}
+                        </span>
+                      </div>
+                    </div>
+                  </li>
+                )}
+
+                <li className="list-row">
+                  <div className="list-row-lead">
+                    <span
+                      className="checklist-icon checklist-icon-ready"
+                      aria-hidden="true"
+                    >
+                      ✓
+                    </span>
+                    <div className="list-main">
+                      <span className="list-title">
+                        {t("account.danger.transfersTitle")}
+                      </span>
+                      <span className="muted">
+                        {t("account.danger.transfersReady")}
+                      </span>
+                    </div>
+                  </div>
+                </li>
+
+                <li className="list-row">
+                  <div className="list-row-lead">
+                    <span
+                      className="checklist-icon checklist-icon-ready"
+                      aria-hidden="true"
+                    >
+                      ✓
+                    </span>
+                    <div className="list-main">
+                      <span className="list-title">
+                        {t("account.danger.servicesTitle")}
+                      </span>
+                      <span className="muted">
+                        {t("account.danger.servicesReady")}
+                      </span>
+                    </div>
+                  </div>
+                </li>
+              </ul>
+            </div>
+
+            <div className="actions">
+              <Button
+                variant={ButtonVariant.Danger}
+                disabled={!canDelete}
+                onClick={() => {
+                  setConfirmInput("");
+                  setConfirmInputError(undefined);
+                  setConfirmOpen(true);
+                }}
+              >
+                {t("account.danger.deleteAction")}
+              </Button>
+              {!canDelete ? (
+                <span className="muted">
+                  {t("account.danger.resolveBlockersHint")}
+                </span>
+              ) : null}
+            </div>
+          </section>
+        </div>
+      )}
+
+      <AlertDialog
+        open={confirmOpen}
+        onOpenChange={(next) => {
+          if (!next) {
+            deletion.clearError();
+            setConfirmInputError(undefined);
+          }
+          setConfirmOpen(next);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>{t("account.danger.dialogTitle")}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {t("account.danger.dialogDescription")}
+          </AlertDialogDescription>
+          <div className="form">
+            <TextField
+              label={t("account.danger.confirmInputLabel")}
+              value={confirmInput}
+              error={confirmInputError}
+              autoFocus
+              onChange={(event) => {
+                setConfirmInput(event.target.value);
+                if (confirmInputError) setConfirmInputError(undefined);
+              }}
+            />
+            {deletion.error !== undefined ? (
+              <ErrorNotice error={deletion.error} />
+            ) : null}
+          </div>
+          <AlertDialogActions>
+            <AlertDialogClose>{t("common.cancel")}</AlertDialogClose>
+            <Button
+              variant={ButtonVariant.Danger}
+              disabled={deletion.pending}
+              pendingAnnouncement={t("common.loading")}
+              onClick={onConfirmDelete}
+            >
+              {t("account.danger.dialogConfirm")}
+            </Button>
+          </AlertDialogActions>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}

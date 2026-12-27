@@ -186,7 +186,14 @@ describe("sign-in", () => {
     expect(
       screen.getByRole("link", { name: "Manage billing" }).getAttribute("href"),
     ).toBe("/billing");
-    expect(screen.getByText("Coming soon")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: /Manage account/ }).getAttribute("href"),
+    ).toBe("/account");
+    expect(
+      screen
+        .getByRole("link", { name: "Manage passkeys" })
+        .getAttribute("href"),
+    ).toBe("/account/security");
   });
 
   test("an unknown path shows the not-found page", async () => {

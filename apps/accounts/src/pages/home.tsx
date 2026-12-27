@@ -22,7 +22,7 @@ import { suiteAppUrls } from "../config.ts";
 import { formatDate, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { useAllPages } from "../paging.ts";
-import { Link, RouteId, routePath } from "../router.tsx";
+import { AccountSection, Link, RouteId, routePath } from "../router.tsx";
 import { CreateBillingAccountDialog } from "./billing-accounts.tsx";
 
 const HOME_ACCOUNT_PREVIEW_LIMIT = 5;
@@ -273,7 +273,24 @@ export function HomePage({ configured }: { configured: boolean }) {
                 <p className="muted">{t("home.account.description")}</p>
               </div>
             </div>
-            <Badge>{t("home.account.comingSoon")}</Badge>
+            <div className="section-header-actions">
+              <Link
+                to={routePath({
+                  id: RouteId.Account,
+                  section: AccountSection.Security,
+                })}
+              >
+                {t("home.account.managePasskeys")}
+              </Link>
+              <Link
+                to={routePath({
+                  id: RouteId.Account,
+                  section: AccountSection.Profile,
+                })}
+              >
+                {t("home.account.manage")} →
+              </Link>
+            </div>
           </div>
         </section>
       </div>

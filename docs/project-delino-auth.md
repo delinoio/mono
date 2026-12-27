@@ -2,7 +2,7 @@
 
 ## Goal
 
-Give the hosted web apps the same sign-in behavior when someone opens a link, the same reading of a pending sign-in session, the same check for a denied session store, and the same handling of a failed access token refresh.
+Give the hosted web apps the same sign-in behavior when someone opens a link, the same reading of a pending sign-in session, the same check for a denied session store, the same handling of a failed access token refresh, and the same rules for sending the access token to their API.
 
 ## Project ID
 
@@ -22,7 +22,7 @@ Give the hosted web apps the same sign-in behavior when someone opens a link, th
 
 ## Change Policy
 
-Update the package contract and affected app contracts together when sign-in, callback or token refresh behavior changes.
+Update the package contract and affected app contracts together when sign-in, callback, token refresh or token sending behavior changes.
 
 ## References
 

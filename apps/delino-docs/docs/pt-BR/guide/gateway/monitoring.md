@@ -113,6 +113,8 @@ O gateway envia uma solicitação HTTPS `POST` com um corpo em JSON:
 
 Se uma entrega falhar, o gateway tenta novamente após 1 segundo, depois 2, depois 4 segundos e assim por diante. Após `MaxAttempts` tentativas, ele retém o evento. Para enviá-lo novamente com o mesmo ID, abra **Regras de alerta e Webhooks** em **Integridade** e selecione **Reenviar por ID do evento** ou use `monitor.replay` com o `ID`.
 
+Nas versões posteriores à 0.6.4, o gateway mantém um evento retido por 30 dias. Depois ele o descarta, e você não pode mais reenviá-lo. O campo `Discarded` de `monitor.get` conta esses eventos.
+
 ### Registrar alertas sem um webhook {#recorded-alerts}
 
 Omita `Destination` e `MaxAttempts` para manter os alertas de uma regra no gateway. Nesse caso, o gateway não faz nenhuma chamada externa para a regra. Esse recurso requer a versão 0.3.0 ou posterior.
@@ -138,6 +140,8 @@ Consulte os alertas no campo `Alerts` de `monitor.get`. O gateway mantém os ale
 ```
 
 A resposta contém o rótulo e os campos selecionados. Não use nomes internos nos rótulos.
+
+Nas versões posteriores à 0.6.4, `monitor.configure` rejeita um novo `Label` que outro espaço de trabalho já publica.
 
 ## Coletar métricas e rastreamentos {#metrics}
 

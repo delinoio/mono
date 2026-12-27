@@ -51,7 +51,13 @@ import {
   tokenFromFragment,
 } from "./invitation.ts";
 import { can, canManageMember, Permission } from "./roles.ts";
-import { BillingSection, parseRoute, RouteId, routePath } from "./router.tsx";
+import {
+  AccountSection,
+  BillingSection,
+  parseRoute,
+  RouteId,
+  routePath,
+} from "./router.tsx";
 import { sameBillingAccountId, uuidV7 } from "./uuid.ts";
 
 describe("routes", () => {
@@ -111,7 +117,32 @@ describe("routes", () => {
     ],
     ["/billing/abc/def", { id: RouteId.NotFound }],
     ["/callback", { id: RouteId.Callback }],
-    ["/account", { id: RouteId.NotFound }],
+    ["/account", { id: RouteId.Account, section: AccountSection.Profile }],
+    [
+      "/account/profile",
+      { id: RouteId.Account, section: AccountSection.Profile },
+    ],
+    [
+      "/account/security",
+      { id: RouteId.Account, section: AccountSection.Security },
+    ],
+    [
+      "/account/sessions",
+      { id: RouteId.Account, section: AccountSection.Sessions },
+    ],
+    [
+      "/account/connections",
+      { id: RouteId.Account, section: AccountSection.Connections },
+    ],
+    [
+      "/account/preferences",
+      { id: RouteId.Account, section: AccountSection.Preferences },
+    ],
+    [
+      "/account/danger",
+      { id: RouteId.Account, section: AccountSection.Danger },
+    ],
+    ["/account/unknown", { id: RouteId.NotFound }],
     ["/billing/%E0%A4%A", { id: RouteId.NotFound }],
   ])("parses %s", (path, route) => {
     expect(parseRoute(path)).toEqual(route);
@@ -120,6 +151,12 @@ describe("routes", () => {
   test("builds paths that parse back to the same route", () => {
     for (const route of [
       { id: RouteId.Home },
+      { id: RouteId.Account, section: AccountSection.Profile },
+      { id: RouteId.Account, section: AccountSection.Security },
+      { id: RouteId.Account, section: AccountSection.Sessions },
+      { id: RouteId.Account, section: AccountSection.Connections },
+      { id: RouteId.Account, section: AccountSection.Preferences },
+      { id: RouteId.Account, section: AccountSection.Danger },
       { id: RouteId.Billing },
       { id: RouteId.BillingInvitation },
       { id: RouteId.Callback },

@@ -14,12 +14,32 @@ import {
 /** Stable route IDs of the web app contract. */
 export enum RouteId {
   Home = "home",
+  Account = "account",
   Billing = "billing",
   BillingAccount = "billing-account",
   BillingInvitation = "billing-invitation",
   Callback = "callback",
   NotFound = "not-found",
 }
+
+/** Sections of the account management center, mapped to `/account/*`. */
+export enum AccountSection {
+  Profile = "profile",
+  Security = "security",
+  Sessions = "sessions",
+  Connections = "connections",
+  Preferences = "preferences",
+  Danger = "danger",
+}
+
+const ACCOUNT_SECTION_SEGMENTS: ReadonlyMap<string, AccountSection> = new Map([
+  ["profile", AccountSection.Profile],
+  ["security", AccountSection.Security],
+  ["sessions", AccountSection.Sessions],
+  ["connections", AccountSection.Connections],
+  ["preferences", AccountSection.Preferences],
+  ["danger", AccountSection.Danger],
+]);
 
 /** Sections of a billing account, mapped to URL paths under `/billing/:id/`. */
 export enum BillingSection {
@@ -41,6 +61,7 @@ const SECTION_SEGMENTS: ReadonlyMap<string, BillingSection> = new Map([
 
 export type Route =
   | { id: RouteId.Home }
+  | { id: RouteId.Account; section: AccountSection }
   | { id: RouteId.Billing }
   | {
       id: RouteId.BillingAccount;
@@ -51,9 +72,13 @@ export type Route =
   | { id: RouteId.Callback }
   | { id: RouteId.NotFound };
 
-/** Route argument accepted by `routePath` (`section` defaults to `Overview`). */
+/** Route argument accepted by `routePath` (`section` defaults to `Overview` or `Profile`). */
 export type RouteTarget =
-  | Exclude<Route, { id: RouteId.BillingAccount }>
+  | Exclude<Route, { id: RouteId.BillingAccount } | { id: RouteId.Account }>
+  | {
+      id: RouteId.Account;
+      section?: AccountSection;
+    }
   | {
       id: RouteId.BillingAccount;
       billingAccountId: string;
@@ -87,6 +112,18 @@ export function parseRoute(pathname: string): Route {
   if (parts.length === 0) return { id: RouteId.Home };
   if (parts.length === 1 && parts[0] === "callback") {
     return { id: RouteId.Callback };
+  }
+  if (parts[0] === "account") {
+    if (parts.length === 1) {
+      return { id: RouteId.Account, section: AccountSection.Profile };
+    }
+    if (parts.length === 2) {
+      const section = ACCOUNT_SECTION_SEGMENTS.get(parts[1]!);
+      if (section !== undefined) {
+        return { id: RouteId.Account, section };
+      }
+    }
+    return { id: RouteId.NotFound };
   }
   if (parts[0] !== "billing") return { id: RouteId.NotFound };
   if (parts.length === 1) return { id: RouteId.Billing };
@@ -127,6 +164,12 @@ export function routePath(route: RouteTarget): string {
     case RouteId.Home:
     case RouteId.NotFound:
       return "/";
+    case RouteId.Account: {
+      const section = route.section ?? AccountSection.Profile;
+      return section === AccountSection.Profile
+        ? "/account"
+        : `/account/${section}`;
+    }
     case RouteId.Billing:
       return "/billing";
     case RouteId.BillingAccount: {

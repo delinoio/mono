@@ -1543,14 +1543,20 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
   assert.equal(plan(f.cwd, f.base, f.commit()).go, false);
 });
 
-test("the ownsand-api launcher selects the Go checks and the workspace jobs", (t) => {
-  const f = fixture(t);
-  f.write("servers/ownsand-api/scripts/dev.mjs");
-  const selected = plan(f.cwd, f.base, f.commit());
-  assert.equal(selected.go, true);
-  assert.equal(selected.workspace, true);
-  assert.equal(selected.e2e, false);
-});
+for (const path of [
+  "servers/ownsand-api/scripts/dev.mjs",
+  // The launchers import it.
+  "servers/internal/devlauncher/env.mjs",
+]) {
+  test(`${path} selects the Go checks and the workspace jobs`, (t) => {
+    const f = fixture(t);
+    f.write(path);
+    const selected = plan(f.cwd, f.base, f.commit());
+    assert.equal(selected.go, true);
+    assert.equal(selected.workspace, true);
+    assert.equal(selected.e2e, false);
+  });
+}
 
 for (const [path, selectsLauncherChecks] of [
   ["scripts/ci/workspace-node.mjs", true],

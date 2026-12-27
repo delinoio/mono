@@ -1,0 +1,547 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
+import {
+  createLogtoAccountClient,
+  LogtoAccountApiError,
+  SessionDeviceKind,
+} from "./logto-account.tsx";
+
+describe("createLogtoAccountClient", () => {
+  afterEach(() => {
+    rs.restoreAllMocks();
+  });
+
+  test("revokeSession passes revokeGrantsTarget=all when deleting a session", async () => {
+    const calls: { url: string; method?: string }[] = [];
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      calls.push({ url: String(input), method: init?.method });
+      return new Response(null, { status: 204 });
+    });
+
+    const client = createLogtoAccountClient(
+      "https://auth.delino.test",
+      async () => "account-token",
+    );
+    await client.revokeSession("sess-other/1");
+
+    expect(calls).toEqual([
+      {
+        url: "https://auth.delino.test/api/my-account/sessions/sess-other%2F1?revokeGrantsTarget=all",
+        method: "DELETE",
+      },
+    ]);
+  });
+
+  test("revokeOtherSessions deletes only non-current sessions with revokeGrantsTarget=all", async () => {
+    const deletes: string[] = [];
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (init?.method === "DELETE") {
+        deletes.push(url);
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith("/api/my-account/sessions")) {
+        return new Response(
+          JSON.stringify({
+            sessions: [
+              { payload: { uid: "sess-current" }, isCurrent: true },
+              { payload: { uid: "sess-other-1" }, isCurrent: false },
+              { payload: { uid: "sess-other-2" }, isCurrent: false },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/my-account/grants")) {
+        return new Response(JSON.stringify({ grants: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const client = createLogtoAccountClient(
+      "https://auth.delino.test",
+      async () => "account-token",
+    );
+    await client.revokeOtherSessions();
+
+    expect(deletes).toEqual([
+      "https://auth.delino.test/api/my-account/sessions/sess-other-1?revokeGrantsTarget=all",
+      "https://auth.delino.test/api/my-account/sessions/sess-other-2?revokeGrantsTarget=all",
+    ]);
+  });
+
+  test("getSessions decodes nested signInContext metadata and payload.loginTs", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/my-account/sessions")) {
+        return new Response(
+          JSON.stringify({
+            sessions: [
+              {
+                payload: {
+                  uid: "uid-mac",
+                  accountId: "user-1",
+                  loginTs: 1_735_200_000,
+                },
+                lastSubmission: {
+                  interactionEvent: "SignIn",
+                  userId: "user-1",
+                  signInContext: {
+                    userAgent:
+                      "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    ip: "203.0.113.42",
+                    city: "Seoul",
+                    country: "KR",
+                  },
+                },
+                isCurrent: true,
+              },
+              {
+                payload: {
+                  uid: "uid-iphone",
+                  accountId: "user-1",
+                  loginTs: 1_735_100_000_000,
+                },
+                lastSubmission: {
+                  interactionEvent: "SignIn",
+                  userId: "user-1",
+                  signInContext: {
+                    userAgent:
+                      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+                    ip: "198.51.100.18",
+                    country: "JP",
+                  },
+                },
+                isCurrent: false,
+              },
+              {
+                payload: {
+                  uid: "uid-fallback",
+                  accountId: "user-1",
+                  iat: 1_735_000_000,
+                },
+                lastSubmission: null,
+                isCurrent: false,
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/my-account/grants")) {
+        return new Response(JSON.stringify({ grants: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const client = createLogtoAccountClient(
+      "https://auth.delino.test",
+      async () => "account-token",
+    );
+    const result = await client.getSessions();
+
+    expect(result.apiAvailable).toBe(true);
+    expect(result.sessions).toEqual([
+      {
+        id: "uid-mac",
+        device: "Chrome on macOS",
+        kind: SessionDeviceKind.Browser,
+        location: "Seoul, KR",
+        ip: "203.0.113.42",
+        lastActiveAt: new Date(1_735_200_000 * 1000).toISOString(),
+        current: true,
+      },
+      {
+        id: "uid-iphone",
+        device: "Safari on iPhone",
+        kind: SessionDeviceKind.Mobile,
+        location: "JP",
+        ip: "198.51.100.18",
+        lastActiveAt: new Date(1_735_100_000_000).toISOString(),
+        current: false,
+      },
+      {
+        id: "uid-fallback",
+        device: "Web browser",
+        kind: SessionDeviceKind.Browser,
+        location: undefined,
+        ip: undefined,
+        lastActiveAt: new Date(1_735_000_000 * 1000).toISOString(),
+        current: false,
+      },
+    ]);
+  });
+
+  test("getSessions reads authorized application display names from grant.application.name", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/my-account/sessions")) {
+        return new Response(JSON.stringify({ sessions: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/my-account/grants")) {
+        return new Response(
+          JSON.stringify({
+            grants: [
+              {
+                id: "grant-1",
+                expiresAt: 1_760_000_000_000,
+                application: {
+                  id: "app-cli-id",
+                  name: "Delino CLI",
+                },
+                payload: {
+                  jti: "grant-1",
+                  kind: "Grant",
+                  clientId: "app-cli-id",
+                  accountId: "user-1",
+                  iat: 1_735_200_000,
+                  exp: 1_760_000_000,
+                  openid: { scope: "openid profile offline_access" },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const client = createLogtoAccountClient(
+      "https://auth.delino.test",
+      async () => "account-token",
+    );
+    const result = await client.getSessions();
+
+    expect(result.authorizedApps).toEqual([
+      {
+        id: "grant-1",
+        name: "Delino CLI",
+        scopes: "openid profile offline_access",
+        authorizedAt: new Date(1_735_200_000 * 1000).toISOString(),
+      },
+    ]);
+  });
+
+  test.each([
+    ["sessions", 403],
+    ["sessions", 500],
+    ["grants", 403],
+    ["grants", 500],
+  ] as const)(
+    "getSessions marks apiAvailable false when only %s returns %i",
+    async (failingResource, status) => {
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/api/my-account/sessions")) {
+          if (failingResource === "sessions") {
+            return new Response(JSON.stringify({ message: "failed" }), {
+              status,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              sessions: [{ payload: { uid: "sess-1" }, isCurrent: true }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/api/my-account/grants")) {
+          if (failingResource === "grants") {
+            return new Response(JSON.stringify({ message: "failed" }), {
+              status,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              grants: [
+                {
+                  id: "grant-1",
+                  application: { id: "app-1", name: "Delino CLI" },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+      const result = await client.getSessions();
+
+      expect(result).toEqual({
+        apiAvailable: false,
+        sessions: [],
+        authorizedApps: [],
+      });
+    },
+  );
+
+  test.each([
+    [401, true],
+    [403, true],
+    [500, false],
+  ] as const)(
+    "revokeOtherSessions throws LogtoAccountApiError when sessions read returns %i",
+    async (status, requiresVerification) => {
+      const calls: string[] = [];
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.endsWith("/api/my-account/sessions")) {
+          return new Response(JSON.stringify({ message: "failed" }), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/api/my-account/grants")) {
+          return new Response(JSON.stringify({ grants: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+
+      let caught: unknown;
+      try {
+        await client.revokeOtherSessions();
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(LogtoAccountApiError);
+      const apiError = caught as LogtoAccountApiError;
+      expect(apiError.status).toBe(status);
+      expect(apiError.requiresVerification).toBe(requiresVerification);
+      expect(calls).toEqual([
+        "https://auth.delino.test/api/my-account/sessions",
+      ]);
+    },
+  );
+
+  test.each([401, 403])(
+    "getSecurity marks apiAvailable false when only mfa-verifications returns %i",
+    async (mfaStatus) => {
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/api/my-account")) {
+          return new Response(
+            JSON.stringify({ hasPassword: true, identities: { github: {} } }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/api/my-account/mfa-verifications")) {
+          return new Response(JSON.stringify({ message: "denied" }), {
+            status: mfaStatus,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/api/my-account/mfa-settings")) {
+          return new Response(
+            JSON.stringify({
+              skipMfaOnSignIn: false,
+              enabled: true,
+              required: false,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+      const result = await client.getSecurity();
+
+      expect(result).toEqual({
+        apiAvailable: false,
+        hasPassword: false,
+        passkeys: [],
+        mfaEnabled: false,
+        connectedProviderCount: 0,
+      });
+    },
+  );
+
+  test.each([401, 403])(
+    "getSecurity marks apiAvailable false when only mfa-settings returns %i",
+    async (settingsStatus) => {
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/api/my-account")) {
+          return new Response(
+            JSON.stringify({ hasPassword: true, identities: { github: {} } }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/api/my-account/mfa-verifications")) {
+          return new Response(
+            JSON.stringify([
+              { id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" },
+            ]),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/api/my-account/mfa-settings")) {
+          return new Response(JSON.stringify({ message: "denied" }), {
+            status: settingsStatus,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+      const result = await client.getSecurity();
+
+      expect(result).toEqual({
+        apiAvailable: false,
+        hasPassword: false,
+        passkeys: [],
+        mfaEnabled: false,
+        connectedProviderCount: 0,
+      });
+    },
+  );
+
+  test.each([
+    {
+      name: "optional skip overrides configured TOTP",
+      mfas: [{ id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" }],
+      settings: { skipMfaOnSignIn: true, enabled: false, required: false },
+      expected: false,
+    },
+    {
+      name: "skipMfaOnSignIn alone disables MFA even with TOTP",
+      mfas: [{ id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" }],
+      settings: { skipMfaOnSignIn: true },
+      expected: false,
+    },
+    {
+      name: "explicit enabled=false disables MFA even with TOTP",
+      mfas: [{ id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" }],
+      settings: { skipMfaOnSignIn: false, enabled: false, required: false },
+      expected: false,
+    },
+    {
+      name: "required=true overrides skipMfaOnSignIn and enabled=false",
+      mfas: [{ id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" }],
+      settings: { skipMfaOnSignIn: true, enabled: false, required: true },
+      expected: true,
+    },
+    {
+      name: "enabled=true without skip enables MFA",
+      mfas: [{ id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" }],
+      settings: { skipMfaOnSignIn: false, enabled: true, required: false },
+      expected: true,
+    },
+    {
+      name: "omitted enabled falls back to configured factor presence (present)",
+      mfas: [{ id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" }],
+      settings: { skipMfaOnSignIn: false },
+      expected: true,
+    },
+    {
+      name: "omitted enabled falls back to configured factor presence (absent)",
+      mfas: [],
+      settings: { skipMfaOnSignIn: false },
+      expected: false,
+    },
+  ])(
+    "getSecurity derives mfaEnabled from /api/my-account/mfa-settings: $name",
+    async ({ mfas, settings, expected }) => {
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/api/my-account")) {
+          return new Response(
+            JSON.stringify({ hasPassword: true, identities: {} }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/api/my-account/mfa-verifications")) {
+          return new Response(JSON.stringify(mfas), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/api/my-account/mfa-settings")) {
+          return new Response(JSON.stringify(settings), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+      const result = await client.getSecurity();
+
+      expect(result.apiAvailable).toBe(true);
+      expect(result.mfaEnabled).toBe(expected);
+      expect(result.mfaSettings).toEqual(settings);
+    },
+  );
+
+  test.each([401, 403, 500])(
+    "getConnections returns apiAvailable false without synthetic disconnected providers when /api/my-account returns %i",
+    async (status) => {
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/api/my-account")) {
+          return new Response(JSON.stringify({ message: "unavailable" }), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/api/my-account/mfa-verifications")) {
+          return new Response(JSON.stringify([]), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+      const result = await client.getConnections();
+
+      expect(result).toEqual({
+        apiAvailable: false,
+        providers: [],
+        otherSignInMethodCount: 0,
+      });
+    },
+  );
+});

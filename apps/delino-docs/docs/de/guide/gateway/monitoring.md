@@ -113,6 +113,8 @@ Das Gateway sendet eine HTTPS-`POST`-Anfrage mit einem JSON-Body:
 
 Wenn eine Zustellung fehlschlägt, versucht es das Gateway nach 1 Sekunde erneut, dann nach 2 Sekunden, dann nach 4 Sekunden und so weiter. Nach `MaxAttempts` Versuchen hält es das Ereignis zurück. Um es mit derselben ID erneut zu senden, öffnen Sie unter **Zustand** den Bereich **Alarmregeln & Webhooks** und wählen Sie **Per Ereignis-ID wiederholen** oder verwenden Sie `monitor.replay` mit der `ID`.
 
+In Versionen nach 0.6.4 behält das Gateway ein zurückgehaltenes Ereignis 30 Tage lang. Danach verwirft es das Ereignis, und Sie können es nicht erneut senden. Das Feld `Discarded` von `monitor.get` zählt diese Ereignisse.
+
 ### Warnmeldungen ohne Webhook aufzeichnen {#recorded-alerts}
 
 Lassen Sie `Destination` und `MaxAttempts` weg, um die Warnmeldungen einer Regel im Gateway zu speichern. Das Gateway sendet dann für diese Regel keine ausgehenden Anfragen. Hierfür benötigen Sie Version 0.3.0 oder höher.
@@ -138,6 +140,8 @@ Lesen Sie die Warnmeldungen im Feld `Alerts` von `monitor.get` aus. Das Gateway 
 ```
 
 Die Antwort enthält die Bezeichnung und die ausgewählten Felder. Verwenden Sie in einer Bezeichnung keine internen Namen.
+
+In Versionen nach 0.6.4 lehnt `monitor.configure` ein neues `Label` ab, das ein anderer Arbeitsbereich bereits veröffentlicht.
 
 ## Metriken und Traces erfassen {#metrics}
 

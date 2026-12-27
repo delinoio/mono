@@ -330,6 +330,12 @@ export function workspaceFilter(paths, base, e2e = false) {
   if (paths.some(isGatewaySource)) {
     filters.push("--filter=@delino-gateway/gateway", "--filter=@apps/gateway");
   }
+  // The launcher tests of these servers cover the shared launcher rules. The
+  // module is in no package, so a Git range filter selects none of them.
+  if (paths.some((path) => path.startsWith("servers/internal/devlauncher/"))) {
+    for (const server of ["accounts", "ownsand", "sandcrew", "sandrun"])
+      filters.push(`--filter=@servers/${server}-api`);
+  }
   return filters;
 }
 
