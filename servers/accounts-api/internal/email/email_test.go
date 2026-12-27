@@ -659,13 +659,22 @@ func TestResendErrorKind(t *testing.T) {
 		},
 		{
 			name:            "client timeout while reading a 429 body",
-			want:            "rate_limited",
+			want:            "network",
 			rejected:        true,
 			handler:         stalled(http.StatusTooManyRequests, `{"statusCode":429,"name":"rate_limit_ex`),
 			timeout:         100 * time.Millisecond,
 			observeBodyRead: true,
 			bodyStatus:      http.StatusTooManyRequests,
 			ctx:             liveCtx,
+		},
+		{
+			name:     "caller deadline while reading a 429 body",
+			want:     "canceled",
+			rejected: true,
+			handler:  stalled(http.StatusTooManyRequests, `{"statusCode":429,"name":"rate_limit_ex`),
+			ctx: func() (context.Context, func()) {
+				return context.WithTimeout(context.Background(), 100*time.Millisecond)
+			},
 		},
 		{
 			name:    "caller deadline while reading a 503 body",

@@ -179,13 +179,22 @@ func errorKind(ctx context.Context, err error) string {
 	var urlErr *url.Error
 	var netErr net.Error
 	switch {
+	case errors.Is(err, errResponseBodyRead):
+		// The SDK reports a 429 whose body could not be read as a
+		// *resend.RateLimitError too, so this case comes before the rate
+		// limit case: an interrupted body is a transport failure, not a
+		// provider answer. The status still decides rejection elsewhere.
+		if ctx.Err() != nil {
+			return "canceled"
+		}
+		return "network"
 	case errors.As(err, &rateLimit):
-		// A received 429 is a provider answer, even when the context ended
-		// afterwards.
+		// A received 429 with a complete body is a provider answer, even
+		// when the context ended afterwards.
 		return "rate_limited"
 	case ctx.Err() != nil:
 		return "canceled"
-	case errors.As(err, &urlErr), errors.Is(err, errAcknowledgementRead), errors.Is(err, errResponseBodyRead):
+	case errors.As(err, &urlErr), errors.Is(err, errAcknowledgementRead):
 		return "network"
 	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()):
 		// The resend client returns a body read or decode error without
