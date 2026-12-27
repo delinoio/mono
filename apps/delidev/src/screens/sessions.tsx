@@ -51,6 +51,7 @@ import {
 } from "react";
 import { pages, useRequestIds } from "../api.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
+import { call } from "../ipc.ts";
 import { hrefOf, Link, navigate } from "../router.tsx";
 import { Failure } from "../ui/failure.tsx";
 import { ChevronIcon, LoadingList } from "../ui/screen.tsx";
@@ -545,7 +546,15 @@ export function NewSession({
           action={
             <Button
               variant={ButtonVariant.Secondary}
-              onClick={() => navigate(hrefOf("compute", "profiles"))}
+              onClick={() => {
+                // Native runner profile management lands in the Compute workspace
+                // layer; open SandRun in the browser so users can configure
+                // profiles directly until that screen is wired up.
+                void call("sand_console", {
+                  product: "sandrun",
+                  organizationId,
+                }).catch(() => toast.error(t("error.internal")));
+              }}
             >
               {t("compute.manageProfiles")}
             </Button>

@@ -688,3 +688,20 @@ test("labels organization secrets in the session inspector as available secrets"
   ).toBeTruthy();
   expect(await screen.findByText("NPM_TOKEN")).toBeTruthy();
 });
+
+test("opens SandRun console when no runner profile is available", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRunnerProfiles: () => ({ profiles: [] }),
+  }).on("sand_console", () => null);
+  renderApp(backend, "#/sessions/org/new");
+  const button = await screen.findByRole("button", {
+    name: "Manage runner profiles",
+  });
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(backend.argsOf("sand_console")).toEqual([
+      { product: "sandrun", organizationId: "org" },
+    ]),
+  );
+});
