@@ -210,10 +210,20 @@ func inertField(obj map[string]any, parent, name string) bool {
 // schemas and tool call arguments are inert data and must survive
 // forwarding unchanged.
 func walkRefs(v any, visit func(Kind, string) (string, error)) error {
-	return walkRefsIn(v, "", visit)
+	return walkRefsIn(v, "", nil, visit)
 }
 
-func walkRefsIn(v any, parent string, visit func(Kind, string) (string, error)) error {
+// walkResponsesRefs is walkRefs for a provider result of the Responses API.
+// The provider names the container that it created. The gateway records no
+// container and rejects a request that names one, so a container_id grants
+// nothing and stays unchanged. A container file citation also names a file in
+// that container, which containerFile rewrites.
+func walkResponsesRefs(v any, containerFile func(string) (string, error), visit func(Kind, string) (string, error)) error {
+	return walkRefsIn(v, "", containerFile, visit)
+}
+
+// walkRefsIn treats v as a provider Responses result if containerFile is set.
+func walkRefsIn(v any, parent string, containerFile func(string) (string, error), visit func(Kind, string) (string, error)) error {
 	switch obj := v.(type) {
 	case map[string]any:
 		if obj["type"] == "item_reference" {
@@ -226,8 +236,29 @@ func walkRefsIn(v any, parent string, visit func(Kind, string) (string, error)) 
 				continue
 			}
 			switch name {
-			case "vector_store_ids", "vector_store_id", "conversation_id", "container_id":
+			case "vector_store_ids", "vector_store_id", "conversation_id":
 				return ErrUnavailable
+			case "container_id":
+				if containerFile == nil {
+					return ErrUnavailable
+				}
+				if _, ok := val.(string); !ok {
+					return ErrInvalid
+				}
+				continue
+			case "file_id":
+				if containerFile != nil && obj["type"] == "container_file_citation" {
+					id, ok := val.(string)
+					if !ok {
+						return ErrInvalid
+					}
+					repl, err := containerFile(id)
+					if err != nil {
+						return err
+					}
+					obj[name] = repl
+					continue
+				}
 			case "file_ids":
 				values, ok := val.([]any)
 				if !ok {
@@ -256,13 +287,13 @@ func walkRefsIn(v any, parent string, visit func(Kind, string) (string, error)) 
 					return err
 				}
 				obj[name] = repl
-			} else if err := walkRefsIn(val, name, visit); err != nil {
+			} else if err := walkRefsIn(val, name, containerFile, visit); err != nil {
 				return err
 			}
 		}
 	case []any:
 		for _, item := range obj {
-			if err := walkRefsIn(item, parent, visit); err != nil {
+			if err := walkRefsIn(item, parent, containerFile, visit); err != nil {
 				return err
 			}
 		}
