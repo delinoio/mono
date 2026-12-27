@@ -12,13 +12,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/delinoio/mono/servers/internal/consolehttp"
 	"github.com/delinoio/mono/servers/internal/flyproxy"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/app"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/bridgedist"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/config"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db"
-	"github.com/delinoio/mono/servers/sandcrew-api/internal/server"
 )
 
 func main() {
@@ -74,7 +74,7 @@ func run(ctx context.Context) error {
 	context.AfterFunc(ctx, control.Drain)
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); control.Run(background) }()
-	err = server.Run(ctx, c.Addr, c.MetricsAddr, flyproxy.Wrap(control.Handler()), tel.MetricsHandler(nil))
+	err = consolehttp.Run(ctx, c.Addr, c.MetricsAddr, flyproxy.Wrap(control.Handler()), tel.MetricsHandler(nil))
 	stop()
 	<-stopped
 	if err != nil {
