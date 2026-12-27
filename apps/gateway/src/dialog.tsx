@@ -746,20 +746,6 @@ function CredentialForm({
   );
 }
 
-/** The inputs of the policy form. */
-interface PolicyDraft {
-  Budget: string;
-  RPM: string;
-  Concurrency: string;
-  Requests: string;
-  Tokens: string;
-  Models: string;
-  Providers: string;
-  Limits: string;
-  Access: string;
-  Guard: string;
-}
-
 const guidedLimits = [
   "Budget",
   "RPM",
@@ -768,27 +754,93 @@ const guidedLimits = [
   "Tokens",
 ] as const;
 const guidedLists = ["Models", "Providers"] as const;
+type GuidedList = (typeof guidedLists)[number];
+type GuidedField = (typeof guidedLimits)[number] | GuidedList;
 
-function policyDraft(stored: Values): PolicyDraft {
-  const limits = asRecord(stored.Limits);
-  const access = asRecord(stored.Access);
+/** The objects of a policy that the advanced mode shows as JSON. */
+const policyObjects = ["Limits", "Access"] as const;
+type PolicyObject = (typeof policyObjects)[number];
+
+/** The edits of one object of the policy, which both editor modes show. */
+interface ObjectEdit {
+  /** The JSON that replaces the stored object. Without it, that object stays. */
+  json?: string;
+  /** The guided inputs that changed after `json` and apply on top of it. */
+  inputs: Partial<Record<GuidedField, string>>;
+  /** The JSON as typed in the advanced mode, until the guided mode opens. */
+  typed?: string;
+}
+
+/** The edits of the policy form. */
+interface PolicyDraft {
+  Limits: ObjectEdit;
+  Access: ObjectEdit;
+  Guard: string;
+}
+
+function emptyDraft(): PolicyDraft {
+  // A guard pattern can contain the text that it matches, so the form never
+  // shows the stored rules. An empty input keeps them.
+  return { Limits: { inputs: {} }, Access: { inputs: {} }, Guard: "" };
+}
+
+const isList = (field: GuidedField): field is GuidedList =>
+  (guidedLists as readonly string[]).includes(field);
+const objectOf = (field: GuidedField): PolicyObject =>
+  isList(field) ? "Access" : "Limits";
+const prettyJson = (value: unknown) => JSON.stringify(value, null, 2);
+const parseObject = (json: string): unknown => JSON.parse(json || "{}");
+
+/** The text of a guided input for a value of its policy object. */
+function inputText(object: Values, field: GuidedField): string {
+  if (isList(field)) return asArray<string>(object[field]).join(", ");
   // Zero is no limit, which the form shows as an empty input.
-  const limit = (name: string) => (limits[name] ? String(limits[name]) : "");
-  const list = (name: string) => asArray<string>(access[name]).join(", ");
+  return object[field] ? String(object[field]) : "";
+}
+
+/** Checks a guided input and returns its value. `undefined` removes it. */
+function inputValue(field: GuidedField, text: string) {
+  const raw = text.trim();
+  if (raw === "") return undefined;
+  if (isList(field)) {
+    return raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0)
+    throw Error(t("policyForm.enterAWholeNumberFor", { field }));
+  return value;
+}
+
+/** Applies the edits of one object to its stored value. */
+function editedObject(stored: unknown, edit: ObjectEdit): unknown {
+  const base = edit.json === undefined ? stored : parseObject(edit.json);
+  const inputs = Object.entries(edit.inputs) as [GuidedField, string][];
+  if (!inputs.length) return base;
+  // JSON omits an undefined value, which removes the limit or restriction.
   return {
-    Budget: limit("Budget"),
-    RPM: limit("RPM"),
-    Concurrency: limit("Concurrency"),
-    Requests: limit("Requests"),
-    Tokens: limit("Tokens"),
-    Models: list("Models"),
-    Providers: list("Providers"),
-    Limits: JSON.stringify(limits, null, 2),
-    Access: JSON.stringify(access, null, 2),
-    // A guard pattern can contain the text that it matches, so the form never
-    // shows the stored rules. An empty input keeps them.
-    Guard: "",
+    ...asRecord(base),
+    ...Object.fromEntries(
+      inputs.map(([field, text]) => [field, inputValue(field, text)]),
+    ),
   };
+}
+
+/** The advanced mode text of an object, without what is being typed. */
+function jsonText(stored: unknown, edit: ObjectEdit): string {
+  if (edit.json !== undefined && !Object.keys(edit.inputs).length)
+    return edit.json;
+  return prettyJson(editedObject(asRecord(stored), edit));
+}
+
+/** Makes typed JSON the edit of its object, in place of the earlier edits. */
+function commitTyped(stored: unknown, edit: ObjectEdit): ObjectEdit {
+  const { typed, ...committed } = edit;
+  if (typed === undefined) return committed;
+  const json = typed === prettyJson(asRecord(stored)) ? undefined : typed;
+  return { json, inputs: {} };
 }
 
 /** The message for an input that cannot be applied. */
@@ -823,55 +875,37 @@ async function readPolicy(
 }
 
 /**
- * Checks the inputs that the person changed and returns how to apply them to
- * the stored record. `policy.set` replaces the whole record, so each other field
- * keeps its stored value, also a field that the form does not show.
+ * Checks the edits and returns how to apply them to the stored record. The open
+ * editor mode does not matter. `policy.set` replaces the whole record, so each
+ * other field keeps its stored value, also a field that the form does not show.
  */
 function policyChange(
   draft: PolicyDraft,
-  initial: PolicyDraft,
-  advanced: boolean,
+  shown: Values,
 ): (stored: Values) => Values {
-  const changed = (field: keyof PolicyDraft) => draft[field] !== initial[field];
   const Guard = draft.Guard.trim()
     ? (JSON.parse(draft.Guard) as Values)
     : undefined;
-  let apply: (stored: Values) => Values;
-  if (advanced) {
-    const parsed: Values = {};
-    for (const field of ["Limits", "Access"] as const) {
-      if (changed(field)) parsed[field] = JSON.parse(draft[field] || "{}");
-    }
-    apply = (stored) => ({ ...stored, ...parsed });
-  } else {
-    const limits: [string, number | undefined][] = [];
-    for (const field of guidedLimits) {
-      if (!changed(field)) continue;
-      const raw = draft[field].trim();
-      const value = raw === "" ? undefined : Number(raw);
-      if (value !== undefined && (!Number.isSafeInteger(value) || value < 0))
-        throw Error(t("policyForm.enterAWholeNumberFor", { field }));
-      limits.push([field, value]);
-    }
-    const lists: [string, string[] | undefined][] = guidedLists
-      .filter(changed)
-      .map((field) => [
-        field,
-        draft[field].trim()
-          ? draft[field]
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : undefined,
-      ]);
-    // JSON omits an undefined value, which removes the limit or restriction.
-    apply = (stored) => ({
-      ...stored,
-      Limits: { ...asRecord(stored.Limits), ...Object.fromEntries(limits) },
-      Access: { ...asRecord(stored.Access), ...Object.fromEntries(lists) },
-    });
-  }
-  return (stored) => ({ ...apply(stored), ...(Guard && { Guard }) });
+  const edits = policyObjects
+    .map(
+      (object) => [object, commitTyped(shown[object], draft[object])] as const,
+    )
+    .filter(
+      ([, edit]) =>
+        edit.json !== undefined || Object.keys(edit.inputs).length > 0,
+    );
+  // Reject a bad input before the stored record is read again.
+  for (const [object, edit] of edits) editedObject(shown[object], edit);
+  return (stored) => ({
+    ...stored,
+    ...Object.fromEntries(
+      edits.map(([object, edit]) => [
+        object,
+        editedObject(stored[object], edit),
+      ]),
+    ),
+    ...(Guard && { Guard }),
+  });
 }
 
 function PolicyForm({
@@ -903,6 +937,9 @@ function PolicyForm({
   const [reading, setReading] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [localError, setLocalError] = useState("");
+  // Why the other editor mode did not open. It shows next to the mode buttons,
+  // because the end of the form can be out of view.
+  const [modeError, setModeError] = useState("");
   // Cancels the reads of the shown policy when the key changes or the form
   // closes, so that a late reply changes and submits nothing.
   const reader = useRef<AbortController | null>(null);
@@ -913,11 +950,12 @@ function PolicyForm({
     setLoaded(undefined);
     setLoadError("");
     setLocalError("");
+    setModeError("");
     setReading(false);
     readPolicy(session, target, controller.signal).then(
       (stored) => {
         if (controller.signal.aborted) return;
-        setLoaded({ key: target, stored, draft: policyDraft(stored) });
+        setLoaded({ key: target, stored, draft: emptyDraft() });
       },
       (error) => {
         if (!controller.signal.aborted) setLoadError(friendly(error));
@@ -927,33 +965,108 @@ function PolicyForm({
   }, [target]);
 
   const ready = loaded?.key === target ? loaded : undefined;
-  // An empty stored list denies everything, which an empty input cannot show.
-  const listPlaceholder = (name: string, example: string) => {
-    const list = asRecord(ready?.stored.Access)[name];
-    return Array.isArray(list) && list.length === 0
+  /** The object below the guided inputs: the stored one or the edited JSON. */
+  function underInputs(object: PolicyObject): Values {
+    if (!ready) return {};
+    // The guided mode opens only while this JSON can be read.
+    const { json } = ready.draft[object];
+    return asRecord(
+      json === undefined ? ready.stored[object] : parseObject(json),
+    );
+  }
+
+  // An empty list denies everything, which an empty input cannot show.
+  const listPlaceholder = (name: GuidedList, example: string) => {
+    const list = underInputs("Access")[name];
+    return ready?.draft.Access.inputs[name] === undefined &&
+      Array.isArray(list) &&
+      list.length === 0
       ? t("keys.grantsNothing")
       : example;
   };
 
-  function input(field: keyof PolicyDraft) {
+  function edit(change: (draft: PolicyDraft) => PolicyDraft) {
+    setLoaded(
+      (current) => current && { ...current, draft: change(current.draft) },
+    );
+  }
+
+  function input(field: GuidedField) {
+    const object = objectOf(field);
+    const under = inputText(underInputs(object), field);
     return {
-      value: ready?.draft[field] ?? "",
+      value: ready?.draft[object].inputs[field] ?? under,
       onChange: (e: { target: { value: string } }) => {
         const { value } = e.target;
-        setLoaded(
-          (current) =>
-            current && {
-              ...current,
-              draft: { ...current.draft, [field]: value },
-            },
-        );
+        edit((draft) => {
+          const { [field]: _, ...others } = draft[object].inputs;
+          // An input that shows its earlier value again is not a change.
+          const inputs =
+            value === under ? others : { ...others, [field]: value };
+          return { ...draft, [object]: { ...draft[object], inputs } };
+        });
       },
     };
+  }
+
+  function jsonInput(object: PolicyObject) {
+    const text = ready
+      ? jsonText(ready.stored[object], ready.draft[object])
+      : "";
+    return {
+      value: ready?.draft[object].typed ?? text,
+      onChange: (e: { target: { value: string } }) => {
+        const { value } = e.target;
+        const typed = value === text ? undefined : value;
+        edit((draft) => ({
+          ...draft,
+          [object]: { ...draft[object], typed },
+        }));
+      },
+    };
+  }
+
+  const guardInput = {
+    value: ready?.draft.Guard ?? "",
+    onChange: (e: { target: { value: string } }) => {
+      const { value } = e.target;
+      edit((draft) => ({ ...draft, Guard: value }));
+    },
+  };
+
+  /**
+   * Opens the other editor mode, which shows the edits of this one. An edit that
+   * it cannot show keeps the current mode open.
+   */
+  function switchMode(next: boolean) {
+    if (next === advanced) return;
+    setLocalError("");
+    setModeError("");
+    if (ready) {
+      const draft = { ...ready.draft };
+      try {
+        for (const object of policyObjects) {
+          const stored = ready.stored[object];
+          if (!next) draft[object] = commitTyped(stored, draft[object]);
+          const value = editedObject(stored, draft[object]);
+          const { json } = draft[object];
+          // The guided inputs can show only a JSON object.
+          if (!next && json !== undefined && value !== asRecord(value))
+            throw SyntaxError();
+        }
+      } catch (error) {
+        setModeError(inputError(error));
+        return;
+      }
+      edit(() => draft);
+    }
+    setAdvanced(next);
   }
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setLocalError("");
+    setModeError("");
     const key = keyId.trim();
     // Enter can submit from the key input. Show that policy first.
     if (key !== target) return setTarget(key);
@@ -965,8 +1078,7 @@ function PolicyForm({
     }
     let change: (stored: Values) => Values;
     try {
-      const shown = policyDraft(ready.stored);
-      change = policyChange(ready.draft, shown, advanced);
+      change = policyChange(ready.draft, ready.stored);
     } catch (error) {
       setLocalError(inputError(error));
       return;
@@ -1017,7 +1129,7 @@ function PolicyForm({
             type="button"
             className={!advanced ? "seg-btn seg-btn-active" : "seg-btn"}
             aria-pressed={!advanced}
-            onClick={() => setAdvanced(false)}
+            onClick={() => switchMode(false)}
           >
             {t("policyForm.guided")}
           </button>
@@ -1025,12 +1137,17 @@ function PolicyForm({
             type="button"
             className={advanced ? "seg-btn seg-btn-active" : "seg-btn"}
             aria-pressed={advanced}
-            onClick={() => setAdvanced(true)}
+            onClick={() => switchMode(true)}
           >
             {t("policyForm.advancedJson")}
           </button>
         </div>
       </div>
+      {modeError && (
+        <p className="notice" role="alert">
+          {modeError}
+        </p>
+      )}
 
       {!ready ? (
         <p
@@ -1119,7 +1236,7 @@ function PolicyForm({
               className="code-input"
               spellCheck={false}
               placeholder={t("policyForm.leaveBlankToKeepTheStoredRules")}
-              {...input("Guard")}
+              {...guardInput}
             />
           </label>
         </>
@@ -1130,7 +1247,7 @@ function PolicyForm({
             <textarea
               className="code-input"
               spellCheck={false}
-              {...input("Limits")}
+              {...jsonInput("Limits")}
             />
           </label>
           <label>
@@ -1138,7 +1255,7 @@ function PolicyForm({
             <textarea
               className="code-input"
               spellCheck={false}
-              {...input("Access")}
+              {...jsonInput("Access")}
             />
           </label>
           <label>
@@ -1147,7 +1264,7 @@ function PolicyForm({
               className="code-input"
               spellCheck={false}
               placeholder={t("policyForm.leaveBlankToKeepTheStoredRules")}
-              {...input("Guard")}
+              {...guardInput}
             />
           </label>
         </>

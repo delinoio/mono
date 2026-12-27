@@ -235,6 +235,106 @@ test("a policy that cannot be read cannot be replaced", async () => {
   expect(form.sent).toEqual([]);
 });
 
+test("guided edits show in the advanced mode and reach a submission there", async () => {
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  form.type("Requests / min (RPM)", "90");
+  form.type("Budget (micro-USD)", "");
+  form.type("Allowed models, comma-separated (optional)", "model-b, model-c");
+  form.mode("Advanced JSON");
+  const limits = JSON.parse(form.field("Limits (JSON)").value) as Values;
+  expect(limits.RPM).toBe(90);
+  expect("Budget" in limits).toBe(false);
+  expect(JSON.parse(form.field("Access rules (JSON)").value).Models).toEqual([
+    "model-b",
+    "model-c",
+  ]);
+  // A guided edit does not become a replacement of the whole object.
+  stored.Limits = { ...(stored.Limits as Values), TPM: 1 };
+  const params = await form.submit();
+  const { Budget, ...kept } = stored.Limits as Values;
+  expect(params.Limits).toEqual({ ...kept, RPM: 90 });
+  expect(params.Access).toEqual({
+    ...(stored.Access as Values),
+    Models: ["model-b", "model-c"],
+  });
+});
+
+test("JSON edits show in the guided mode and reach a submission there", async () => {
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  form.mode("Advanced JSON");
+  form.type("Limits (JSON)", '{"RPM":5,"TPM":7}');
+  form.type("Access rules (JSON)", '{"Models":[],"Regions":["us"]}');
+  form.mode("Guided");
+  expect(form.field("Requests / min (RPM)").value).toBe("5");
+  expect(form.field("Budget (micro-USD)").value).toBe("");
+  const models = form.field("Allowed models, comma-separated (optional)");
+  expect(models.value).toBe("");
+  expect(models.placeholder).toBe("Grants nothing");
+  const params = await form.submit();
+  expect(params.Limits).toEqual({ RPM: 5, TPM: 7 });
+  expect(params.Access).toEqual({ Models: [], Regions: ["us"] });
+});
+
+test("the later edit of a value wins across the editor modes", async () => {
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  form.type("Requests / min (RPM)", "90");
+  form.mode("Advanced JSON");
+  form.type("Limits (JSON)", '{"RPM":60,"TPM":7}');
+  form.mode("Guided");
+  expect(form.field("Requests / min (RPM)").value).toBe("60");
+  form.type("Concurrency", "2");
+  form.mode("Advanced JSON");
+  expect(JSON.parse(form.field("Limits (JSON)").value)).toEqual({
+    RPM: 60,
+    TPM: 7,
+    Concurrency: 2,
+  });
+  const params = await form.submit();
+  expect(params.Limits).toEqual({ RPM: 60, TPM: 7, Concurrency: 2 });
+  expect(params.Access).toEqual(stored.Access);
+});
+
+test("an edit that was taken back keeps the values that others stored", async () => {
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  form.type("Concurrency", "3");
+  form.mode("Advanced JSON");
+  const shown = form.field("Limits (JSON)").value;
+  form.type("Limits (JSON)", "{}");
+  form.type("Limits (JSON)", shown);
+  form.mode("Guided");
+  form.type("Requests / min (RPM)", "90");
+  form.type("Requests / min (RPM)", "120");
+  stored.Limits = { ...(stored.Limits as Values), RPM: 30 };
+  const params = await form.submit();
+  expect(params.Limits).toEqual({
+    ...(stored.Limits as Values),
+    Concurrency: 3,
+  });
+});
+
+test("an edit that the other mode cannot show keeps the mode open", async () => {
+  const form = await openForm({ workspace: record() });
+  form.type("Requests / min (RPM)", "1.5");
+  form.mode("Advanced JSON");
+  expect(form.alert()).toBe("Enter a whole number for RPM.");
+  expect(form.field("Requests / min (RPM)").value).toBe("1.5");
+
+  form.type("Requests / min (RPM)", "9");
+  form.mode("Advanced JSON");
+  expect(form.alert()).toBeUndefined();
+  for (const json of ['{"RPM": 5,}', "[1]", "null"]) {
+    form.type("Limits (JSON)", json);
+    form.mode("Guided");
+    expect(form.alert()).toBe("Check the JSON values.");
+    expect(form.field("Limits (JSON)").value).toBe(json);
+  }
+  expect(form.sent).toEqual([]);
+});
+
 test("invalid JSON shows the catalog text of the selected language", async () => {
   const form = await openForm({ workspace: record() });
   const confirm = () => {
