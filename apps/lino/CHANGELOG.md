@@ -1,5 +1,11 @@
 # @apps/lino
 
+## 0.1.6
+
+### Patch Changes
+
+- 66329aa: Replace the old speech bubble on iOS and Android with the Lino logo used on desktop.
+
 ## 0.1.5
 
 ### Patch Changes
