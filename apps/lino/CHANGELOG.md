@@ -1,5 +1,11 @@
 # @apps/lino
 
+## 0.1.4
+
+### Patch Changes
+
+- d06b64b: Upload new iOS builds to TestFlight automatically when deployment tags a Lino release.
+
 ## 0.1.3
 
 ### Patch Changes
