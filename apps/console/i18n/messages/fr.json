@@ -15,6 +15,7 @@
   "create": "Créer une organisation",
   "invite": "Invitation",
   "inviteMember": "Inviter",
+  "inviteAlreadyMember": "Vous êtes déjà membre de cette organisation, vous n’avez donc pas besoin d’invitation.",
   "inviteLink": "Lien d’invitation",
   "accept": "Accepter l’invitation",
   "revoke": "Révoquer",

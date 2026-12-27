@@ -9,6 +9,7 @@ import {
   type Organization,
   type OrganizationMember,
 } from "@delino/accounts-protos/v1/organization_pb";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertDialog,
@@ -104,6 +105,9 @@ export function Settings({
   // email field only. Remove when the UI SDK clears the state for a value that
   // the app sets.
   const [inviteFieldKey, setInviteFieldKey] = useState(0);
+  const [alreadyMemberEmail, setAlreadyMemberEmail] = useState<string | null>(
+    null,
+  );
   const [invitation, setInvitation] = useState<ActiveInvitation | null>(null);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
@@ -673,11 +677,22 @@ export function Settings({
               event.preventDefault();
               const email = inviteEmail.trim();
               if (!email) return;
+              setAlreadyMemberEmail(null);
               change.mutate(async () => {
-                const res = await api.inviteOrganizationMember({
-                  organizationId,
-                  email,
-                });
+                let res;
+                try {
+                  res = await api.inviteOrganizationMember({
+                    organizationId,
+                    email,
+                  });
+                } catch (error) {
+                  // The API answers this only for the inviter's own address.
+                  if (ConnectError.from(error).code !== Code.AlreadyExists) {
+                    throw error;
+                  }
+                  setAlreadyMemberEmail(email);
+                  return;
+                }
                 setInvitation({
                   id: res.invitationId,
                   expireTime: res.expireTime,
@@ -697,6 +712,12 @@ export function Settings({
                 type="email"
                 required
                 placeholder={t("emailPlaceholder")}
+                error={
+                  alreadyMemberEmail !== null &&
+                  inviteEmail.trim() === alreadyMemberEmail ? (
+                    <span role="alert">{t("inviteAlreadyMember")}</span>
+                  ) : undefined
+                }
                 value={inviteEmail}
                 disabled={change.isPending}
                 onChange={(event) => setInviteEmail(event.currentTarget.value)}

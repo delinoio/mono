@@ -15,6 +15,7 @@
   "create": "创建组织",
   "invite": "邀请",
   "inviteMember": "邀请",
+  "inviteAlreadyMember": "您已经是该组织的成员，因此无需邀请。",
   "inviteLink": "邀请链接",
   "accept": "接受邀请",
   "revoke": "撤销",

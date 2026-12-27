@@ -1208,3 +1208,40 @@ test("says how to copy the invitation link when the clipboard refuses", async ()
     `${window.location.origin}/invite/first-invitation`,
   );
 });
+
+test("explains at the email field that the inviter is already a member", async () => {
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    inviteOrganizationMember: ({ email }) => {
+      if (email === "me@example.test")
+        throw new ConnectError("already a member", Code.AlreadyExists);
+      return { invitationId: "first-invitation" };
+    },
+  });
+  const email = async () =>
+    (await screen.findByLabelText(messages.email)) as HTMLInputElement;
+  const invite = async (address: string) => {
+    fireEvent.change(await email(), { target: { value: address } });
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.inviteMember }),
+    );
+  };
+  const link = () =>
+    screen.queryByRole("textbox", { name: messages.inviteLink });
+
+  await invite("me@example.test");
+  expect(await screen.findByText(messages.inviteAlreadyMember)).toBeTruthy();
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText(messages.email) as HTMLInputElement).disabled,
+    ).toBe(false),
+  );
+  expect((await email()).getAttribute("aria-invalid")).toBe("true");
+  expect(screen.queryByText(messages.failed)).toBeNull();
+  expect(link()).toBeNull();
+
+  fireEvent.change(await email(), { target: { value: "qa@example.test" } });
+  expect(screen.queryByText(messages.inviteAlreadyMember)).toBeNull();
+  await invite("qa@example.test");
+  await waitFor(() => expect(link()).toBeTruthy());
+});

@@ -15,6 +15,7 @@
   "create": "조직 만들기",
   "invite": "초대",
   "inviteMember": "초대",
+  "inviteAlreadyMember": "이미 이 조직의 멤버이므로 초대가 필요하지 않습니다.",
   "inviteLink": "초대 링크",
   "accept": "초대 수락",
   "revoke": "취소",
