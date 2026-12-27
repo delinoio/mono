@@ -2741,6 +2741,123 @@ test("disables product-grant selectors for organization admins while keeping inv
   expect(sandcrewGrant.disabled).toBe(true);
 });
 
+test("disables SandCrew settings Save until settings load for the current organization", async () => {
+  const resolvers = new Map<
+    string,
+    (value: { status: number; body: string }) => void
+  >();
+  const updates: Record<string, unknown>[] = [];
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org-1",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org-1",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+              {
+                organizationId: "org-2",
+                name: "Platform",
+                slug: "platform",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListSessions") {
+        return { status: 200, body: JSON.stringify({ sessions: [] }) };
+      }
+      if (name === "ListOrganizationMembers") {
+        return { status: 200, body: JSON.stringify({ members: [] }) };
+      }
+      if (name === "ListRunnerProfiles") {
+        return { status: 200, body: JSON.stringify({ profiles: [] }) };
+      }
+      if (name === "GetOrganizationSettings") {
+        const orgId = String((body as Record<string, unknown>).organizationId);
+        return new Promise((resolve) => {
+          resolvers.set(orgId, resolve);
+        });
+      }
+      if (name === "UpdateOrganizationSettings") {
+        updates.push(body as Record<string, unknown>);
+        return {
+          status: 200,
+          body: JSON.stringify({
+            settings: (body as Record<string, unknown>).settings,
+          }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/admin");
+  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew Policy" }));
+  const saveButton = (await screen.findByRole("button", {
+    name: "Save",
+  })) as HTMLButtonElement;
+  expect(saveButton.disabled).toBe(true);
+
+  await waitFor(() => expect(resolvers.has("org-1")).toBe(true));
+  resolvers.get("org-1")!({
+    status: 200,
+    body: JSON.stringify({
+      settings: {
+        organizationId: "org-1",
+        allowedRunnerProfileIds: [],
+        pauseDelay: "1800s",
+        pausedSessionRetention: { duration: "604800s" },
+      },
+    }),
+  });
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+
+  // Switch organization; Save must disable again until org-2 settings load.
+  const switcher = screen.getByRole("combobox", { name: "Organization" });
+  fireEvent.click(switcher);
+  fireEvent.click(await screen.findByRole("option", { name: "Platform" }));
+  await waitFor(() => expect(saveButton.disabled).toBe(true));
+
+  await waitFor(() => expect(resolvers.has("org-2")).toBe(true));
+  resolvers.get("org-2")!({
+    status: 200,
+    body: JSON.stringify({
+      settings: {
+        organizationId: "org-2",
+        allowedRunnerProfileIds: [],
+        pauseDelay: "3600s",
+        pausedSessionRetention: { unlimited: true },
+      },
+    }),
+  });
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+  expect(updates).toHaveLength(0);
+});
+
 test("displays prepaid credits in Account & Billing and opens Polar checkout on top-up", async () => {
   const openedUrls: string[] = [];
   const backend = signedIn({

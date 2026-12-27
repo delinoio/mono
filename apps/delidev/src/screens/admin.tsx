@@ -164,7 +164,7 @@ export function AdminWorkspace({
         { organizationId },
         { signal },
       );
-      return res.settings ?? null;
+      return { organizationId, settings: res.settings ?? null };
     },
   });
 
@@ -294,6 +294,7 @@ export function AdminWorkspace({
     onError: () => toast.error(t("error.internal")),
   });
 
+  const [settingsOrgId, setSettingsOrgId] = useState<string | null>(null);
   const [allowedProfiles, setAllowedProfiles] = useState<string[]>([]);
   const [pauseMinutes, setPauseMinutes] = useState<number | null>(30);
   const [retentionMode, setRetentionMode] = useState<RetentionMode>(
@@ -302,8 +303,12 @@ export function AdminWorkspace({
   const [retentionDays, setRetentionDays] = useState<number | null>(14);
 
   useEffect(() => {
-    const s = sandcrewSettings.data;
-    if (!s) return;
+    const entry = sandcrewSettings.data;
+    if (!entry || entry.organizationId !== organizationId || !entry.settings) {
+      setSettingsOrgId(null);
+      return;
+    }
+    const s = entry.settings;
     setAllowedProfiles([...s.allowedRunnerProfileIds]);
     if (s.pauseDelay?.seconds) {
       setPauseMinutes(
@@ -323,7 +328,14 @@ export function AdminWorkspace({
         ),
       );
     }
-  }, [sandcrewSettings.data]);
+    setSettingsOrgId(organizationId);
+  }, [organizationId, sandcrewSettings.data]);
+
+  const sandcrewSettingsReady =
+    settingsOrgId === organizationId &&
+    sandcrewSettings.isSuccess &&
+    !sandcrewSettings.isFetching &&
+    Boolean(sandcrewSettings.data?.settings);
 
   const saveSandCrewSettings = useMutation({
     mutationFn: () =>
@@ -767,8 +779,13 @@ export function AdminWorkspace({
                 ) : null}
                 <div className="form-actions">
                   <Button
-                    disabled={saveSandCrewSettings.isPending}
-                    onClick={() => saveSandCrewSettings.mutate()}
+                    disabled={
+                      !sandcrewSettingsReady || saveSandCrewSettings.isPending
+                    }
+                    onClick={() => {
+                      if (!sandcrewSettingsReady) return;
+                      saveSandCrewSettings.mutate();
+                    }}
                   >
                     {t("common.save")}
                   </Button>
