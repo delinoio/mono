@@ -89,7 +89,8 @@ The account:
   --fee USD       Fee of one billing cycle
   --renews DATE   Start of a billing cycle or the next renewal date (YYYY-MM-DD)
   --cycle-months N, --key-expires DATE
-  --key-limit USD, --key-expiration 30-days   Defaults on the OpenRouter page
+  --key-limit USD, --key-expiration 30-days   Defaults on the OpenRouter page.
+                  They work only with the OpenRouter sign-in
 
 After connecting:
   --test          Send one real request. It can cost money. --test-model ID selects the model
@@ -214,7 +215,7 @@ func parseAccount(args []string) (accountOptions, error) {
 	if len(words) > 2 || o.yes && o.command != accountRemove ||
 		!connects && (o.source != sourceAuto || o.plan != nil || o.expires != nil || o.own || o.noCheck || o.noBrowser || o.key != (connect.KeyOptions{})) ||
 		o.command != accountConnect && (o.name != "" || o.pool != "" || o.tier != nil) ||
-		o.headless && o.source != sourceOAuth || o.testModel != "" && !o.test || o.test && (o.command == accountList || o.command == accountRemove) {
+		o.headless && o.source != sourceOAuth || o.key != (connect.KeyOptions{}) && o.source != sourceAuto && o.source != sourceOAuth || o.testModel != "" && !o.test || o.test && (o.command == accountList || o.command == accountRemove) {
 		return o, usage
 	}
 	switch o.command {
@@ -569,14 +570,26 @@ type keyInput struct {
 // without data. A secret manager can need time to unlock.
 var firstByteTimeout = 20 * time.Second
 
+// errKeyOptions refuses key options that the chosen way cannot apply.
+var errKeyOptions = errors.New("--key-limit and --key-expiration work only with the OpenRouter sign-in. For openrouter, add --oauth. Otherwise, remove them")
+
 func (i keyInput) read(ctx context.Context) (keyEntry, error) {
 	source := i.args.source
 	value := os.Getenv(providerKeyVariable)
+	// Only the OpenRouter sign-in uses the key options. parseAccount refuses them
+	// with another option, but the automatic choice is known only here.
+	limited := i.args.key != (connect.KeyOptions{})
+	supplied := func(raw string) (keyEntry, error) {
+		if limited {
+			return keyEntry{}, errKeyOptions
+		}
+		key, err := connect.NewSecret(raw)
+		return keyEntry{key: key, own: i.args.own}, err
+	}
 	if source == sourceAuto {
 		switch {
 		case value != "":
-			key, err := connect.NewSecret(value)
-			return keyEntry{key: key, own: i.args.own}, err
+			return supplied(value)
 		case interactive(i.in):
 			source = sourcePrompt
 		default:
@@ -585,10 +598,12 @@ func (i keyInput) read(ctx context.Context) (keyEntry, error) {
 				return keyEntry{}, err
 			}
 			if found {
-				key, err := connect.NewSecret(raw)
-				return keyEntry{key: key, own: i.args.own}, err
+				return supplied(raw)
 			}
 			if !connect.BrowserAvailable() {
+				if limited {
+					return keyEntry{}, errKeyOptions
+				}
 				return keyEntry{}, errors.New("supply the key in " + providerKeyVariable + " or on standard input. To paste it into a page on this computer, use --local-form")
 			}
 			source = sourceForm
@@ -596,6 +611,9 @@ func (i keyInput) read(ctx context.Context) (keyEntry, error) {
 				source = sourceOAuth
 			}
 		}
+	}
+	if limited && source != sourceOAuth {
+		return keyEntry{}, errKeyOptions
 	}
 	switch source {
 	case sourceStdin:
@@ -606,8 +624,7 @@ func (i keyInput) read(ctx context.Context) (keyEntry, error) {
 		if err != nil {
 			return keyEntry{}, err
 		}
-		key, err := connect.NewSecret(raw)
-		return keyEntry{key: key, own: i.args.own}, err
+		return supplied(raw)
 	case sourcePrompt:
 		return i.prompt(ctx)
 	case sourceOAuth:
