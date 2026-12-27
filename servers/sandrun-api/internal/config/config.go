@@ -64,7 +64,7 @@ const (
 	// DefaultAudience is the Logto API resource indicator of SandRun.
 	DefaultAudience = "https://sandrun.api.delino.io"
 	// DefaultCORSOrigin is the production console origin.
-	DefaultCORSOrigin = "https://sandrun.delino.io"
+	DefaultCORSOrigin = "https://console.delino.io"
 	// DefaultOwnSandAPIOrigin is the production origin of ownsand-api.
 	DefaultOwnSandAPIOrigin = "https://ownsand.api.delino.io"
 	// DefaultGitHubAPIOrigin is the GitHub REST API of github.com.
@@ -226,7 +226,6 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		if cfg.MachineClientID == "" || cfg.MachineSecret == "" || cfg.SandCrewClientID == "" || cfg.SandCrewClientID == cfg.MachineClientID {
 			return Config{}, errors.New("configure distinct SandRun and SandCrew machine identities")
 		}
-		cfg.CORSOrigins = append(cfg.CORSOrigins, "https://console.delino.io")
 	}
 	if v := get(EnvCORSOrigins); v != "" {
 		cfg.CORSOrigins = nil
@@ -235,12 +234,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			// ForceQuery detects a bare "?". Check the raw origin for a bare "#".
 			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil ||
 				u.Path != "" || u.RawQuery != "" || u.ForceQuery || strings.Contains(origin, "#") {
-				return Config{}, fmt.Errorf("%s must list origins such as https://sandrun.delino.io", EnvCORSOrigins)
+				return Config{}, fmt.Errorf("%s must list origins such as https://console.delino.io", EnvCORSOrigins)
 			}
 			// The CORS middleware matches the browser's Origin header exactly.
 			canonical, ok := weborigin.Canonical(u)
 			if !ok {
-				return Config{}, fmt.Errorf("%s must list origins such as https://sandrun.delino.io", EnvCORSOrigins)
+				return Config{}, fmt.Errorf("%s must list origins such as https://console.delino.io", EnvCORSOrigins)
 			}
 			// A browser sends an internationalized host in Punycode, so an origin in its
 			// Unicode spelling would never match the Origin header.

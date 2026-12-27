@@ -74,7 +74,7 @@ func TestDirectoryConfiguration(t *testing.T) {
 	env["SANDCREW_CLIENT_ID"] = "crew"
 	env["LOGTO_TOKEN_ENDPOINT"] = "https://identity.example/token"
 	cfg, err := Load(lookup(env))
-	if err != nil || !slices.Contains(cfg.CORSOrigins, "https://console.delino.io") {
+	if err != nil || !slices.Equal(cfg.CORSOrigins, []string{"https://console.delino.io"}) {
 		t.Fatalf("directory origin: %v", err)
 	}
 	env["LOGTO_TOKEN_ENDPOINT"] = "http://identity.example/token"
@@ -94,7 +94,7 @@ func TestDefaults(t *testing.T) {
 	if cfg.LogtoAudience != "https://sandrun.api.delino.io" || cfg.LogtoJWKSURL != "https://tenant.logto.app/oidc/jwks" {
 		t.Fatalf("logto defaults = %q %q", cfg.LogtoAudience, cfg.LogtoJWKSURL)
 	}
-	if !slices.Equal(cfg.CORSOrigins, []string{"https://sandrun.delino.io"}) {
+	if !slices.Equal(cfg.CORSOrigins, []string{"https://console.delino.io"}) {
 		t.Fatalf("cors = %v", cfg.CORSOrigins)
 	}
 	if cfg.ClientAddressMode != clientaddr.ModeNone || cfg.MetricsAddr != "" {
@@ -187,7 +187,7 @@ func TestOverrides(t *testing.T) {
 	env[EnvReclaimLegacyOwnSandRemovals] = "true"
 	env[EnvLogtoJWKSFile] = "/tmp/jwks.json"
 	env[EnvLogtoAudience] = "https://sandrun.example"
-	env[EnvCORSOrigins] = "https://sandrun.delino.io, http://127.0.0.1:13400"
+	env[EnvCORSOrigins] = "https://console.delino.io, http://127.0.0.1:14100"
 	env[EnvTrustProxyClientAddress] = "true"
 	env[EnvAllowDirectClientAddress] = "true"
 	env[EnvMetricsAddr] = "0.0.0.0:9400"
@@ -302,15 +302,15 @@ func TestLoadAcceptsValidEndpointPorts(t *testing.T) {
 func TestLoadCORSOriginOverrides(t *testing.T) {
 	const (
 		wantNoOrigin  = "CORS_ORIGINS must list at least one origin"
-		wantBadOrigin = "CORS_ORIGINS must list origins such as https://sandrun.delino.io"
+		wantBadOrigin = "CORS_ORIGINS must list origins such as https://console.delino.io"
 	)
 	for _, tc := range []struct {
 		name, value string
 		want        []string
 		wantErr     string
 	}{
-		{"empty", "", []string{"https://sandrun.delino.io"}, ""},
-		{"ASCII whitespace", " \t\n\v\f\r ", []string{"https://sandrun.delino.io"}, ""},
+		{"empty", "", []string{"https://console.delino.io"}, ""},
+		{"ASCII whitespace", " \t\n\v\f\r ", []string{"https://console.delino.io"}, ""},
 		{"commas", ",,", nil, wantNoOrigin},
 		{"commas with spaces", ", ,", nil, wantNoOrigin},
 		{"non-breaking space only", "\u00a0", nil, wantBadOrigin},
@@ -350,11 +350,11 @@ func TestLoadCanonicalizesCORSOrigins(t *testing.T) {
 	}{
 		{
 			name:    "mixed origins",
-			origins: "HTTPS://SandRun.Delino.io:443, http://SandRun.Delino.io:80, https://sandrun.delino.io:8443, http://localhost:443, http://[0:0:0:0:0:0:0:1]:80, http://127.1:3000",
+			origins: "HTTPS://Console.Delino.io:443, http://Console.Delino.io:80, https://console.delino.io:8443, http://localhost:443, http://[0:0:0:0:0:0:0:1]:80, http://127.1:3000",
 			want: []string{
-				"https://sandrun.delino.io",
-				"http://sandrun.delino.io",
-				"https://sandrun.delino.io:8443",
+				"https://console.delino.io",
+				"http://console.delino.io",
+				"https://console.delino.io:8443",
 				"http://localhost:443",
 				"http://[::1]",
 				"http://127.0.0.1:3000",
@@ -385,7 +385,7 @@ func TestLoadCanonicalizesCORSOrigins(t *testing.T) {
 // with Punycode guidance, because a browser sends the Punycode form, and that
 // the Punycode spelling loads.
 func TestLoadRejectsUnicodeHostCORSOrigins(t *testing.T) {
-	for _, value := range []string{"https://b\u00fccher.example", "https://b%C3%BCcher.example", "https://sandrun.delino.io, https://B\u00dcCHER.example"} {
+	for _, value := range []string{"https://b\u00fccher.example", "https://b%C3%BCcher.example", "https://console.delino.io, https://B\u00dcCHER.example"} {
 		env := baseEnv(t)
 		env[EnvCORSOrigins] = value
 		_, err := Load(lookup(env))
@@ -465,17 +465,17 @@ func TestInvalid(t *testing.T) {
 		{EnvRunMigrations, "maybe", EnvRunMigrations},
 		{EnvTrustProxyClientAddress, "yes please", EnvTrustProxyClientAddress},
 		{EnvAllowDirectClientAddress, "2", EnvAllowDirectClientAddress},
-		{EnvCORSOrigins, "https://u@sandrun.delino.io", EnvCORSOrigins},
+		{EnvCORSOrigins, "https://u@console.delino.io", EnvCORSOrigins},
 		{EnvCORSOrigins, "https://:443", EnvCORSOrigins},
 		{EnvCORSOrigins, "https://exa%25mple.test", EnvCORSOrigins},
 		{EnvCORSOrigins, "https://ex<ample.test", EnvCORSOrigins},
 		{EnvCORSOrigins, "https://valid.example, https://ex>ample.test", EnvCORSOrigins},
 		{EnvCORSOrigins, "https://exam%C2%A0ple.test", EnvCORSOrigins},
 		{EnvCORSOrigins, "https://1.2.3.4.5", EnvCORSOrigins},
-		{EnvCORSOrigins, "https://sandrun.delino.io?", EnvCORSOrigins},
-		{EnvCORSOrigins, "https://sandrun.delino.io/path", EnvCORSOrigins},
-		{EnvCORSOrigins, "https://sandrun.delino.io#", EnvCORSOrigins},
-		{EnvCORSOrigins, "ftp://sandrun.delino.io", EnvCORSOrigins},
+		{EnvCORSOrigins, "https://console.delino.io?", EnvCORSOrigins},
+		{EnvCORSOrigins, "https://console.delino.io/path", EnvCORSOrigins},
+		{EnvCORSOrigins, "https://console.delino.io#", EnvCORSOrigins},
+		{EnvCORSOrigins, "ftp://console.delino.io", EnvCORSOrigins},
 		{EnvCORSOrigins, "http://[fe80::1%25eth0]", EnvCORSOrigins},
 		{EnvSecretKeys, "", EnvSecretKeys},
 		{EnvOwnSandAPIOrigin, "https://ownsand.example/api", EnvOwnSandAPIOrigin},

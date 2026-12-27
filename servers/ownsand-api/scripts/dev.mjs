@@ -19,9 +19,9 @@
 // instead of failing, so the root `pnpm dev` keeps running the other
 // development servers on machines without a database. When
 // CORS_ORIGINS is unset, it allows the console's development origins in
-// addition to the production origin: http://127.0.0.1:13300 (the fixed port
-// of `dev:app` and `PORTLESS=0`) and https://ownsand.delino.localhost and
-// http://ownsand.delino.localhost (the portless URL of the console with the
+// addition to the production origin: http://127.0.0.1:14100 (the fixed port
+// of `dev:app` and `PORTLESS=0`) and https://console.delino.localhost and
+// http://console.delino.localhost (the portless URL of the console with the
 // default proxy and with an unprivileged proxy). A proxy on a custom
 // PORTLESS_PORT adds that port to the URL; set CORS_ORIGINS to it there.
 // When ALLOW_DIRECT_CLIENT_ADDRESS is unset, it sets it to true: the development
@@ -64,11 +64,11 @@ const signalExitCode = (signal) => 128 + constants.signals[signal];
 // the forward.
 const ownProcessGroup = process.platform !== "win32";
 const DevelopmentConsoleOrigins = Object.freeze([
-  "http://127.0.0.1:13300",
-  "https://ownsand.delino.localhost",
-  "http://ownsand.delino.localhost",
+  "http://127.0.0.1:14100",
+  "https://console.delino.localhost",
+  "http://console.delino.localhost",
 ]);
-const ProductionConsoleOrigin = "https://ownsand.delino.io";
+const ProductionConsoleOrigin = "https://console.delino.io";
 
 // Builds the environment of the build and the server: a copy of `baseEnv`
 // with the development defaults for the settings that are unset. Exported for
@@ -79,18 +79,7 @@ export function resolveChildEnv(baseEnv, platform = process.platform) {
   applyEnvDefault(
     env,
     "CORS_ORIGINS",
-    [
-      ProductionConsoleOrigin,
-      ...DevelopmentConsoleOrigins,
-      ...(env.SANDRUN_CLIENT_ID
-        ? [
-            "https://console.delino.io",
-            "http://127.0.0.1:14100",
-            "https://console.delino.localhost",
-            "http://console.delino.localhost",
-          ]
-        : []),
-    ].join(","),
+    [ProductionConsoleOrigin, ...DevelopmentConsoleOrigins].join(","),
     platform,
   );
   applyAbsoluteTemporaryDirs(env, platform);

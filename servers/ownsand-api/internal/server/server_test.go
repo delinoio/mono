@@ -19,18 +19,19 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestCORS(t *testing.T) {
-	h := NewHandler(Options{CORSOrigins: []string{"https://ownsand.delino.io"}, Mounts: []Mount{{Path: "/x/", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})}}})
+	h := NewHandler(Options{CORSOrigins: []string{"https://console.delino.io"}, Mounts: []Mount{{Path: "/x/", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})}}})
 	pre := httptest.NewRequest(http.MethodOptions, "/x/y", nil)
-	pre.Header.Set("Origin", "https://ownsand.delino.io")
+	pre.Header.Set("Origin", "https://console.delino.io")
 	pre.Header.Set("Access-Control-Request-Method", "POST")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, pre)
-	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "https://ownsand.delino.io" ||
-		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Ownsand-Relay-Grant-Id") {
+	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "https://console.delino.io" ||
+		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Ownsand-Relay-Grant-Id") ||
+		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Delino-Key-Scope") {
 		t.Fatalf("preflight = %d %v", rec.Code, rec.Header())
 	}
 	evil := httptest.NewRequest(http.MethodOptions, "/x/y", nil)
-	evil.Header.Set("Origin", "https://evil.example")
+	evil.Header.Set("Origin", "https://ownsand.delino.io")
 	evil.Header.Set("Access-Control-Request-Method", "POST")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, evil)
@@ -44,13 +45,13 @@ func TestCORS(t *testing.T) {
 // browser sends for an origin that config.Load canonicalized (lower-case host,
 // no default port), keeps other ports distinct and sends Vary: Origin.
 func TestCORSMatchesBrowserSerializedOrigin(t *testing.T) {
-	h := NewHandler(Options{CORSOrigins: []string{"https://ownsand.delino.io", "http://ownsand.delino.localhost:8080", "http://127.0.0.1:3000", "https://[::1]"}})
+	h := NewHandler(Options{CORSOrigins: []string{"https://console.delino.io", "http://console.delino.localhost:8080", "http://127.0.0.1:3000", "https://[::1]"}})
 	for origin, want := range map[string]int{
-		"https://ownsand.delino.io":            http.StatusNoContent,
-		"http://ownsand.delino.localhost:8080": http.StatusNoContent,
-		"https://ownsand.delino.io:8443":       http.StatusForbidden,
-		"http://ownsand.delino.localhost":      http.StatusForbidden,
-		"http://ownsand.delino.io":             http.StatusForbidden,
+		"https://console.delino.io":            http.StatusNoContent,
+		"http://console.delino.localhost:8080": http.StatusNoContent,
+		"https://console.delino.io:8443":       http.StatusForbidden,
+		"http://console.delino.localhost":      http.StatusForbidden,
+		"http://console.delino.io":             http.StatusForbidden,
 		// config.Load stores http://127.1:3000 as this origin, which a browser sends.
 		"http://127.0.0.1:3000": http.StatusNoContent,
 		"http://127.0.0.1:3001": http.StatusForbidden,
@@ -79,7 +80,7 @@ func TestCORSMatchesBrowserSerializedOrigin(t *testing.T) {
 // response without CORS headers to a request from an allowed origin, and that
 // it keeps a Vary token that a handler sets.
 func TestCORSVaryOriginOnEveryResponse(t *testing.T) {
-	const allowed = "https://ownsand.delino.io"
+	const allowed = "https://console.delino.io"
 	h := NewHandler(Options{CORSOrigins: []string{allowed}, Mounts: []Mount{{Path: "/x/", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept-Encoding")
 		w.WriteHeader(http.StatusTeapot)

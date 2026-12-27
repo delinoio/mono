@@ -35,7 +35,7 @@ func TestLoadDefaults(t *testing.T) {
 		!cfg.RunMigrations || cfg.NonceKey != nil || cfg.TrustProxyClientAddress || cfg.AllowDirectClientAddress || cfg.ClientAddressMode != clientaddr.ModeNone {
 		t.Fatalf("defaults = %+v", cfg)
 	}
-	if !slices.Equal(cfg.CORSOrigins, []string{"https://ownsand.delino.io"}) {
+	if !slices.Equal(cfg.CORSOrigins, []string{"https://console.delino.io"}) {
 		t.Fatalf("CORSOrigins = %q, want the default OwnSand console origin", cfg.CORSOrigins)
 	}
 }
@@ -67,7 +67,7 @@ func TestLoadValues(t *testing.T) {
 	v[EnvLogLevel] = "DEBUG"
 	v[EnvLogtoJWKSFile] = "/etc/jwks.json"
 	v[EnvNonceKey] = strings.Repeat("A", 43)
-	v[EnvCORSOrigins] = "https://ownsand.delino.io, http://127.0.0.1:3300"
+	v[EnvCORSOrigins] = "https://console.delino.io, http://127.0.0.1:3300"
 	v[EnvTrustProxyClientAddress] = "true"
 	v[EnvRunMigrations] = "false"
 	cfg, err := Load(env(v))
@@ -116,7 +116,7 @@ func TestLoadCORSOrigins(t *testing.T) {
 		ok            bool
 	}{
 		{"https origin", "https://console.example.org", true},
-		{"http with port", "http://127.0.0.1:13300", true},
+		{"http with port", "http://127.0.0.1:14100", true},
 		{"list", "https://a.example, http://b.example:8080", true},
 		{"IPv6 literal with port", "http://[::1]:80", true},
 		{"loopback with port", "http://127.0.0.1:13100", true},
@@ -159,14 +159,14 @@ func TestLoadCORSOriginOverrides(t *testing.T) {
 		name, value string
 		want        []string
 	}{
-		{"empty", "", []string{"https://ownsand.delino.io"}},
-		{"ASCII whitespace", " \t\n\v\f\r ", []string{"https://ownsand.delino.io"}},
+		{"empty", "", []string{"https://console.delino.io"}},
+		{"ASCII whitespace", " \t\n\v\f\r ", []string{"https://console.delino.io"}},
 		{"commas", ",,", nil},
 		{"commas with spaces", ", ,", nil},
 		{"non-breaking space", "\u00a0", nil},
 		{"non-breaking spaces in commas", "\u00a0, \u00a0,", nil},
-		{"origins with empty entries", ", HTTPS://Console.Example.ORG:443 ,, http://127.0.0.1:13300 ,",
-			[]string{"https://console.example.org", "http://127.0.0.1:13300"}},
+		{"origins with empty entries", ", HTTPS://Console.Example.ORG:443 ,, http://127.0.0.1:14100 ,",
+			[]string{"https://console.example.org", "http://127.0.0.1:14100"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := minimal()
@@ -1081,7 +1081,7 @@ func TestSharedDirectory(t *testing.T) {
 	v[EnvAccountsM2MClientSecret] = "test"
 	v[EnvLogtoTokenEndpoint] = "https://tenant.example/oidc/token"
 	cfg, err := Load(env(v))
-	if err != nil || !slices.Contains(cfg.CORSOrigins, "https://console.delino.io") {
+	if err != nil || !slices.Equal(cfg.CORSOrigins, []string{"https://console.delino.io"}) {
 		t.Fatalf("shared CORS: %v %v", cfg.CORSOrigins, err)
 	}
 	v[EnvCORSOrigins] = "https://custom.example"

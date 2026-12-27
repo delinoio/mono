@@ -28,12 +28,12 @@ const TeardownTimeout = 10_000;
 // The tests that put a fake `go` first on PATH run a POSIX shell script, so
 // Windows is skipped like the accounts-api launcher tests.
 const skip = process.platform === "win32";
-const ProductionOrigin = "https://ownsand.delino.io";
+const ProductionOrigin = "https://console.delino.io";
 const DefaultCorsOrigins = [
   ProductionOrigin,
-  "http://127.0.0.1:13300",
-  "https://ownsand.delino.localhost",
-  "http://ownsand.delino.localhost",
+  "http://127.0.0.1:14100",
+  "https://console.delino.localhost",
+  "http://console.delino.localhost",
 ].join(",");
 
 // `wrapper` is a command that starts the launcher as its last arguments.
