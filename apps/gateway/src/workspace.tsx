@@ -58,6 +58,64 @@ function offeredNavGroups() {
     .filter((group) => group.items.length > 0);
 }
 
+const MOBILE_NAV_MEDIA_QUERY = "(max-width: 900px)";
+
+function useIsMobileNav() {
+  const [mobile, setMobile] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(MOBILE_NAV_MEDIA_QUERY).matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    )
+      return;
+    const media = window.matchMedia(MOBILE_NAV_MEDIA_QUERY);
+    setMobile(media.matches);
+    const onChange = (event: MediaQueryListEvent) => setMobile(event.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  return mobile;
+}
+
+function NavGroups({
+  page,
+  onSelect,
+}: {
+  page: Page;
+  onSelect: (name: Page) => void;
+}) {
+  return (
+    <nav className="sidebar-nav" aria-label={t("workspace.workspace")}>
+      {offeredNavGroups().map((group, groupIndex) => (
+        <div className="nav-group" key={group.label ?? groupIndex}>
+          {group.label && (
+            <span className="nav-group-label">{t(group.label)}</span>
+          )}
+          {group.items.map((name) => (
+            <button
+              key={name}
+              type="button"
+              aria-current={name === page ? "page" : false}
+              onClick={() => onSelect(name)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={pageDefinition(name)![2]} />
+              </svg>
+              <span>{pageLabel(name)}</span>
+            </button>
+          ))}
+        </div>
+      ))}
+    </nav>
+  );
+}
+
 function pageSlug(page: Page) {
   return page.toLowerCase().replaceAll(" ", "-");
 }
@@ -128,11 +186,34 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const [problem, setProblem] = useState("");
   const [stale, setStale] = useState(false);
   const [dialog, setDialog] = useState<DialogView>();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const isMobileNav = useIsMobileNav();
+  const navTriggerRef = useRef<HTMLButtonElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const selection = useRef(session.Workspace);
   const reset = useEffectEvent(onReset);
   // `offeredRoute` admits only offered pages, and every host offers Overview.
   const [method, description] = pageDefinition(page)!;
   const host = getHost();
+  const embedded = Boolean(host?.organizationId);
+
+  const announceHostNav = useEffectEvent(() => {
+    window.dispatchEvent(
+      new CustomEvent("delino:mobile-nav-register", {
+        detail: { active: true },
+      }),
+    );
+    window.dispatchEvent(
+      new CustomEvent("delino:mobile-nav-state", {
+        detail: { open: mobileNavOpen },
+      }),
+    );
+  });
+
+  function closeMobileNav(restoreFocus = false) {
+    setMobileNavOpen(false);
+    if (restoreFocus && !embedded) navTriggerRef.current?.focus();
+  }
 
   function refresh() {
     setRevision((n) => n + 1);
@@ -241,6 +322,55 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   }, [session, method, revision]);
 
   useEffect(() => {
+    if (!isMobileNav) setMobileNavOpen(false);
+  }, [isMobileNav]);
+
+  useEffect(() => {
+    if (!embedded) return;
+    const onHostReady = () => announceHostNav();
+    const onToggle = () => setMobileNavOpen((open) => !open);
+    announceHostNav();
+    window.addEventListener("delino:mobile-nav-host-ready", onHostReady);
+    window.addEventListener("delino:mobile-nav-toggle", onToggle);
+    return () => {
+      window.removeEventListener("delino:mobile-nav-host-ready", onHostReady);
+      window.removeEventListener("delino:mobile-nav-toggle", onToggle);
+      window.dispatchEvent(
+        new CustomEvent("delino:mobile-nav-state", { detail: { open: false } }),
+      );
+      window.dispatchEvent(
+        new CustomEvent("delino:mobile-nav-register", {
+          detail: { active: false },
+        }),
+      );
+    };
+  }, [embedded]);
+
+  useEffect(() => {
+    if (!embedded) return;
+    window.dispatchEvent(
+      new CustomEvent("delino:mobile-nav-state", {
+        detail: { open: mobileNavOpen },
+      }),
+    );
+  }, [embedded, mobileNavOpen]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    drawerCloseRef.current?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !dialog) closeMobileNav(true);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileNavOpen, dialog]);
+
+  useEffect(() => {
     if (!snapshot?.updated) return;
     const timer = window.setTimeout(() => setStale(true), 60000);
     return () => window.clearTimeout(timer);
@@ -278,8 +408,55 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const actorRecord = directory?.Users?.find((u) => u.ID === actor);
   const actorDisplay = actorRecord?.Email || actorRecord?.Name || actor;
 
+  const workspacePicker = (
+    <div className="workspace-picker">
+      <label className="workspace-picker-label" htmlFor="workspace">
+        {t("workspace.workspace")}
+      </label>
+      <select
+        id="workspace"
+        aria-label={t("workspace.workspace")}
+        value={workspace}
+        onChange={(event) => {
+          selection.current = event.target.value;
+          loadPage({ page, tab });
+        }}
+      >
+        {directory?.Workspaces?.map((w) => (
+          <option key={w.ID} value={w.ID}>
+            {w.Name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+
+  const activityPill = activity ? (
+    <div id="activity" className={statusTone} role="status">
+      <span className="status-dot" aria-hidden="true" />
+      <span>{activity}</span>
+    </div>
+  ) : null;
+
+  const refreshButton = (
+    <button
+      id="refresh"
+      type="button"
+      className="secondary small"
+      onClick={refresh}
+    >
+      <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
+      </svg>
+      {t("workspace.refresh")}
+    </button>
+  );
+
   return (
-    <div id="shell" className="gw-app-shell">
+    <div
+      id="shell"
+      className={embedded ? "gw-app-shell gw-embedded" : "gw-app-shell"}
+    >
       <a
         className="skip"
         href="#title"
@@ -290,101 +467,72 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
       >
         {t("workspace.skipToContent")}
       </a>
-      <header className="topbar">
-        <div className="topbar-left">
-          <Brand />
-          <div className="workspace-picker">
-            <label className="workspace-picker-label" htmlFor="workspace">
-              {t("workspace.workspace")}
-            </label>
-            <select
-              id="workspace"
-              aria-label={t("workspace.workspace")}
-              value={workspace}
-              onChange={(event) => {
-                selection.current = event.target.value;
-                loadPage({ page, tab });
-              }}
+      {!embedded && (
+        <header className="topbar">
+          <div className="topbar-left">
+            <button
+              ref={navTriggerRef}
+              type="button"
+              className="ghost small gw-mobile-nav-trigger"
+              aria-label={t("signIn.delinoGatewayConsole")}
+              aria-expanded={mobileNavOpen}
+              aria-controls="gw-mobile-nav-drawer"
+              onClick={() => setMobileNavOpen((open) => !open)}
             >
-              {directory?.Workspaces?.map((w) => (
-                <option key={w.ID} value={w.ID}>
-                  {w.Name}
-                </option>
-              ))}
-            </select>
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+            </button>
+            <Brand />
+            {workspacePicker}
           </div>
-        </div>
-        <div className="topbar-controls">
-          {activity && (
-            <div id="activity" className={statusTone} role="status">
-              <span className="status-dot" aria-hidden="true" />
-              <span>{activity}</span>
-            </div>
-          )}
-          {!host?.organizationId && <LanguageSelect />}
-          <button
-            id="refresh"
-            type="button"
-            className="secondary small"
-            onClick={refresh}
-          >
-            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
-            </svg>
-            {t("workspace.refresh")}
-          </button>
-          {host && (
-            <a className="topbar-link" href={host.accountUrl}>
-              {t("common.account")}
-            </a>
-          )}
-          {!host && actorDisplay && (
-            <div className="actor-chip" title={actorDisplay}>
-              <span className="actor-dot" aria-hidden="true">
-                {actorDisplay.slice(0, 1).toUpperCase()}
-              </span>
-              <span className="actor-id">{actorDisplay}</span>
-              {directory?.InstallationOwner && (
-                <span className="actor-role-badge">{t("common.owner")}</span>
-              )}
-            </div>
-          )}
-          <button
-            id="signout"
-            type="button"
-            className="secondary small"
-            onClick={onSignOut}
-          >
-            {t("workspace.signOut")}
-          </button>
-        </div>
-      </header>
-      <div className="app-body">
-        <aside className="app-sidebar">
-          <nav className="sidebar-nav" aria-label={t("workspace.workspace")}>
-            {offeredNavGroups().map((group, groupIndex) => (
-              <div className="nav-group" key={group.label ?? groupIndex}>
-                {group.label && (
-                  <span className="nav-group-label">{t(group.label)}</span>
+          <div className="topbar-controls">
+            {activityPill}
+            <LanguageSelect />
+            {refreshButton}
+            {host && (
+              <a className="topbar-link" href={host.accountUrl}>
+                {t("common.account")}
+              </a>
+            )}
+            {!host && actorDisplay && (
+              <div className="actor-chip" title={actorDisplay}>
+                <span className="actor-dot" aria-hidden="true">
+                  {actorDisplay.slice(0, 1).toUpperCase()}
+                </span>
+                <span className="actor-id">{actorDisplay}</span>
+                {directory?.InstallationOwner && (
+                  <span className="actor-role-badge">{t("common.owner")}</span>
                 )}
-                {group.items.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    aria-current={name === page ? "page" : false}
-                    onClick={() => navigate(name)}
-                  >
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d={pageDefinition(name)![2]} />
-                    </svg>
-                    <span>{pageLabel(name)}</span>
-                  </button>
-                ))}
               </div>
-            ))}
-          </nav>
-        </aside>
+            )}
+            <button
+              id="signout"
+              type="button"
+              className="secondary small"
+              onClick={onSignOut}
+            >
+              {t("workspace.signOut")}
+            </button>
+          </div>
+        </header>
+      )}
+      <div className="app-body">
+        {!isMobileNav && (
+          <aside className="app-sidebar">
+            <NavGroups page={page} onSelect={navigate} />
+          </aside>
+        )}
         <main id="main" className="app-main">
+          {embedded && (
+            <div className="gw-embedded-bar">
+              <div className="gw-embedded-bar-left">{workspacePicker}</div>
+              <div className="gw-embedded-bar-right">
+                {activityPill}
+                {refreshButton}
+              </div>
+            </div>
+          )}
           {problem && (
             <p className="notice" id="problem" role="alert">
               {problem}
@@ -456,6 +604,46 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
           </div>
         </main>
       </div>
+      {mobileNavOpen && (
+        <div
+          className="gw-nav-drawer-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeMobileNav(true);
+          }}
+        >
+          <div
+            id="gw-mobile-nav-drawer"
+            className="gw-nav-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("workspace.workspace")}
+          >
+            <div className="gw-nav-drawer-header">
+              <Brand compact />
+              <button
+                ref={drawerCloseRef}
+                type="button"
+                className="ghost small gw-nav-drawer-close"
+                aria-label={t("dialog.close")}
+                onClick={() => closeMobileNav(true)}
+              >
+                <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="gw-nav-drawer-body">
+              <NavGroups
+                page={page}
+                onSelect={(name) => {
+                  setMobileNavOpen(false);
+                  navigate(name);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
       {dialog && snapshot && (
         <OperationDialog
           view={dialog}

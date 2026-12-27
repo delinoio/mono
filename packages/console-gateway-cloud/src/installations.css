@@ -18,3 +18,101 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+@media (max-width: 760px) {
+  .installations-card {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+  }
+
+  .installations-card .scroll {
+    overflow: visible;
+  }
+
+  .installations-table,
+  .installations-table tbody {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .installations-table thead {
+    display: none;
+  }
+
+  .installations-table tbody tr.installation-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.65rem;
+    padding: 1rem;
+    border-radius: var(--gw-radius-card);
+    background: var(--gw-surface);
+    border: 1px solid var(--gw-border);
+  }
+
+  .installations-table tbody tr.installation-row:hover {
+    background: var(--gw-surface);
+  }
+
+  .installations-table tbody td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .installations-table tbody td.installation-cell-name {
+    display: block;
+  }
+
+  .installations-table tbody td.installation-cell-name .installation-name {
+    min-width: 0;
+    font-size: 1rem;
+  }
+
+  .installations-table tbody td.installation-cell-status::before,
+  .installations-table tbody td.installation-cell-meta::before {
+    content: attr(data-label);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--gw-text-muted);
+    flex: none;
+  }
+
+  .installations-table tbody td.installation-cell-actions {
+    display: block;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--gw-border);
+    text-align: left;
+  }
+
+  .installation-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    justify-content: stretch;
+  }
+
+  .installation-actions button {
+    width: 100%;
+    min-height: 40px;
+    white-space: normal;
+    text-align: center;
+  }
+}
+
+@media (max-width: 600px) {
+  .installation-secret {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .installation-secret button {
+    width: 100%;
+    min-height: 40px;
+  }
+}

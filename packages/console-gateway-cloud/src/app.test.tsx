@@ -158,6 +158,73 @@ test("the embedded workspace uses the host session and organization", async () =
   }
 });
 
+test("the embedded workspace omits the topbar and bridges mobile navigation events", async () => {
+  const originalMatchMedia = window.matchMedia;
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      media: query,
+      matches: query.includes("900px"),
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => true,
+    }),
+  });
+  const registerStates: boolean[] = [];
+  const drawerStates: boolean[] = [];
+  const onRegister = (event: Event) =>
+    registerStates.push(
+      (event as CustomEvent<{ active: boolean }>).detail.active,
+    );
+  const onState = (event: Event) =>
+    drawerStates.push((event as CustomEvent<{ open: boolean }>).detail.open);
+  window.addEventListener("delino:mobile-nav-register", onRegister);
+  window.addEventListener("delino:mobile-nav-state", onState);
+
+  try {
+    const { unmount } = render(
+      <GatewayCloud
+        organizationId="studio"
+        origin={CONFIG.apiOrigin}
+        token={async () => "host-token"}
+        lang="en"
+        onReset={rs.fn()}
+        onSignOut={rs.fn()}
+      />,
+    );
+    await screen.findByText("https://api.example/v1");
+    expect(screen.queryByRole("banner")).toBeNull();
+    expect(document.querySelector(".gw-embedded-bar")).toBeTruthy();
+    expect(registerStates).toEqual([true]);
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent("delino:mobile-nav-toggle"));
+    });
+    const drawer = screen.getByRole("dialog", { name: "Workspace" });
+    expect(drawerStates.at(-1)).toBe(true);
+    expect(within(drawer).getByText("Administration")).toBeTruthy();
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Providers" }));
+    expect(screen.queryByRole("dialog", { name: "Workspace" })).toBeNull();
+    expect(drawerStates.at(-1)).toBe(false);
+
+    unmount();
+    expect(registerStates.at(-1)).toBe(false);
+  } finally {
+    window.removeEventListener("delino:mobile-nav-register", onRegister);
+    window.removeEventListener("delino:mobile-nav-state", onState);
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: originalMatchMedia,
+    });
+  }
+});
+
 test("a signed-in user gets the console with an authorized request", async () => {
   open();
   await screen.findByText("https://api.example/v1");

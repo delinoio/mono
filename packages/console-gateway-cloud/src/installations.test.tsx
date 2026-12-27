@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
 import { source as consoleSource } from "@apps/gateway/embed";
 import { create } from "@bufbuild/protobuf";
 import {
@@ -332,4 +333,29 @@ test("a policy must be one JSON object within the size limit", () => {
   expect(() => checkPolicy(JSON.stringify({ w: "é".repeat(1 << 20) }))).toThrow(
     new PolicyError("cloud.policyTooLarge"),
   );
+});
+
+test("installations table exposes mobile card labels and responsive layout rules", async () => {
+  open({});
+  const row = (await screen.findByText("edge-seoul")).closest("tr")!;
+  expect(row.classList.contains("installation-row")).toBe(true);
+  expect(row.closest("table")?.classList.contains("installations-table")).toBe(
+    true,
+  );
+  const labeledCells = Array.from(row.querySelectorAll("td[data-label]")).map(
+    (cell) => cell.getAttribute("data-label"),
+  );
+  expect(labeledCells).toEqual(["Name", "Status", "Policy", "Last report"]);
+  const actions = row.querySelector(".installation-actions");
+  expect(actions).toBeTruthy();
+  expect(within(actions as HTMLElement).getAllByRole("button")).toHaveLength(4);
+
+  const css = readFileSync(
+    new URL("./installations.css", import.meta.url),
+    "utf8",
+  );
+  expect(css).toContain("@media (max-width: 760px)");
+  expect(css).toContain("grid-template-columns: repeat(2, minmax(0, 1fr))");
+  expect(css).toContain("@media (max-width: 600px)");
+  expect(css).toContain(".installation-secret");
 });
