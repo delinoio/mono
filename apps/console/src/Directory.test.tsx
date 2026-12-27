@@ -3,24 +3,26 @@ import { create } from "@bufbuild/protobuf";
 import { createRouterTransport, type ServiceImpl } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import {
-  OrganizationSchema,
   OrganizationKind,
   OrganizationRole,
+  OrganizationSchema,
   OrganizationService,
   Product,
   ProductRole,
 } from "@delino/accounts-protos/v1/organization_pb";
 import { afterEach, expect, rs, test } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ComponentProps } from "react";
 import {
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import messages from "../i18n/messages/en.json";
+import { App } from "./App.tsx";
 import { callbackTarget, productTarget } from "./catalog.ts";
 import { Directory } from "./Directory.tsx";
 import { I18nProvider } from "./i18n.ts";
@@ -114,7 +116,7 @@ for (const path of [
 
 test("a notification cannot fall back to another organization", async () => {
   mount("/orgs/unknown/sessions/01");
-  await screen.findByRole("alert");
+  await screen.findByText(messages.missing);
   expect(screen.queryByText("Personal")).toBeNull();
 });
 
@@ -143,14 +145,15 @@ test("discards a directory response for a different identity", async () => {
       ],
     }),
   });
-  await screen.findByRole("alert");
+  await screen.findByText(messages.failed);
   expect(screen.queryByText("Studio")).toBeNull();
 });
 
 test("selects the personal organization without recording activation", async () => {
   mount("/");
-  await screen.findByRole("heading", { name: "Personal" });
+  await screen.findByRole("heading", { name: "Personal", level: 1 });
   expect(screen.queryByText(messages.active)).toBeNull();
+  expect(screen.queryByText("Console")).toBeNull();
   expect(
     screen
       .getAllByRole("link", { name: "Gateway Cloud" })[0]
@@ -166,7 +169,10 @@ test("resolves a later page and preserves the team on switches", async () => {
   ).toBe("/studio/sandcrew");
 });
 
-test("mounts only the selected product with the resolved team ID", async () => {
+test("mounts only the selected product with a single-row breadcrumb product switcher", async () => {
+  using assign = rs
+    .spyOn(window.location, "assign")
+    .mockImplementation(() => {});
   mount(
     "/studio/gateway",
     {},
@@ -177,21 +183,76 @@ test("mounts only the selected product with the resolved team ID", async () => {
   );
   await screen.findByText("Gateway: shared");
   expect(screen.queryByText("Wrong module")).toBeNull();
+  expect(screen.queryByText("Console")).toBeNull();
+
+  // Single-row breadcrumb header includes both Organization and Product switchers.
   expect(
-    screen.getByRole("link", { name: "SandFlow" }).getAttribute("href"),
-  ).toBe("/studio/sandflow");
+    screen.getByRole("button", { name: "Organization: Studio" }),
+  ).toBeTruthy();
+  const productSwitcher = screen.getByRole("button", {
+    name: "Switch product: Gateway Cloud",
+  });
+  fireEvent.click(productSwitcher);
+
+  const sandflowItem = await screen.findByRole("menuitem", {
+    name: "SandFlow",
+  });
+  fireEvent.click(sandflowItem);
+  expect(assign).toHaveBeenCalledWith("/studio/sandflow");
 });
 
-test("ignores a selection outside the signed-in directory", async () => {
-  mount("/studio/");
-  const selector = await screen.findByRole("combobox", {
-    name: messages.organization,
+test("organization switcher switches organizations and opens the create dialog", async () => {
+  using assign = rs
+    .spyOn(window.location, "assign")
+    .mockImplementation(() => {});
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  const created: unknown[] = [];
+  mount("/studio/", {
+    createOrganization: (request) => {
+      created.push(request);
+      return {
+        organization: {
+          ...team,
+          organizationId: "new-org",
+          name: request.name,
+          slug: request.slug,
+        },
+      };
+    },
   });
-  const option = document.createElement("option");
-  option.value = "unknown";
-  selector.appendChild(option);
-  fireEvent.change(selector, { target: { value: option.value } });
-  expect(window.location.pathname).toBe("/studio/");
+
+  const orgSwitcher = await screen.findByRole("button", {
+    name: "Organization: Studio",
+  });
+  fireEvent.click(orgSwitcher);
+
+  const personalItem = await screen.findByRole("menuitem", {
+    name: /Personal/,
+  });
+  fireEvent.click(personalItem);
+  expect(assign).toHaveBeenCalledWith("/personal-me/");
+
+  // Reopen switcher and open the Create organization dialog.
+  fireEvent.click(orgSwitcher);
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: messages.create }),
+  );
+
+  const dialog = await screen.findByRole("dialog");
+  const nameInput = within(dialog).getByLabelText(messages.name);
+  fireEvent.change(nameInput, { target: { value: "Acme Labs" } });
+  expect(
+    (within(dialog).getByLabelText(messages.slug) as HTMLInputElement).value,
+  ).toBe("acme-labs");
+
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+  await waitFor(() => expect(created).toHaveLength(1));
+  expect(created[0]).toMatchObject({ name: "Acme Labs", slug: "acme-labs" });
+  expect(replace).toHaveBeenCalledWith("/acme-labs/");
 });
 
 test("does not fall back to a personal product on an inaccessible route", async () => {
@@ -210,7 +271,7 @@ test("does not fall back to a personal product on an inaccessible route", async 
       ],
     }),
   });
-  await screen.findByRole("alert");
+  await screen.findByText(messages.missing);
   expect(screen.queryByText("OwnSand")).toBeNull();
   expect(
     screen.getByRole("link", { name: "SandRun" }).getAttribute("href"),
@@ -234,9 +295,15 @@ test("targets the member and product independently of organization role", async 
       return {};
     },
   });
-  fireEvent.change(await screen.findByLabelText("SandFlow"), {
-    target: { value: String(ProductRole.ADMIN) },
+  const sandflowTrigger = await screen.findByRole("combobox", {
+    name: "SandFlow",
   });
+  fireEvent.click(sandflowTrigger);
+  const listbox = await screen.findByRole("listbox", { name: "SandFlow" });
+  fireEvent.click(
+    within(listbox).getByRole("option", { name: messages.admin }),
+  );
+
   await waitFor(() => expect(grants).toHaveLength(1));
   expect(grants[0]).toMatchObject({
     organizationId: "shared",
@@ -279,37 +346,107 @@ for (const [incoming, canonical] of [
   });
 }
 
-test("asks to confirm member changes in full sentences", async () => {
-  const prompts: string[] = [];
-  const confirm = window.confirm;
-  window.confirm = (message) => {
-    prompts.push(String(message));
-    return false;
-  };
-  try {
-    mount("/studio/settings/members", {
-      listOrganizationMembers: () => ({
-        members: [
-          {
-            userId: "user",
-            membershipId: "new-member",
-            role: OrganizationRole.MEMBER,
-          },
-        ],
-      }),
-    });
-    await screen.findByRole("button", { name: "Invite" });
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Transfer ownership" }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    expect(prompts).toEqual([
-      "Transfer ownership to user?",
-      "Remove user?",
-      "Delete Studio (studio)?",
-    ]);
-  } finally {
-    window.confirm = confirm;
-  }
+test("asks to confirm member and organization changes in accessible AlertDialogs", async () => {
+  const transfers: unknown[] = [];
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({
+      members: [
+        {
+          userId: "user",
+          membershipId: "new-member",
+          role: OrganizationRole.MEMBER,
+        },
+      ],
+    }),
+    transferOrganizationOwnership: (request) => {
+      transfers.push(request);
+      return {};
+    },
+  });
+  await screen.findByRole("button", { name: messages.inviteMember });
+
+  // Transfer ownership confirmation dialog
+  fireEvent.click(screen.getByRole("button", { name: messages.transfer }));
+  let alertDialog = await screen.findByRole("alertdialog");
+  expect(
+    within(alertDialog).getByRole("heading", {
+      name: "Transfer ownership to user?",
+    }),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(alertDialog).getByRole("button", { name: messages.cancel }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(transfers).toHaveLength(0);
+
+  // Remove member confirmation dialog
+  fireEvent.click(screen.getByRole("button", { name: messages.remove }));
+  alertDialog = await screen.findByRole("alertdialog");
+  expect(
+    within(alertDialog).getByRole("heading", { name: "Remove user?" }),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(alertDialog).getByRole("button", { name: messages.cancel }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+  // Delete organization confirmation dialog
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.deleteOrganization }),
+  );
+  alertDialog = await screen.findByRole("alertdialog");
+  expect(
+    within(alertDialog).getByRole("heading", {
+      name: "Delete Studio (studio)?",
+    }),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(alertDialog).getByRole("button", { name: messages.cancel }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+});
+
+test("renders standalone invitation acceptance without leaking organization names", async () => {
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  const accepted: unknown[] = [];
+  mount("/invite/inv-123", {
+    acceptOrganizationInvitation: (request) => {
+      accepted.push(request);
+      return { organization: team };
+    },
+  });
+
+  await screen.findByRole("heading", { name: messages.inviteTitle, level: 1 });
+  expect(screen.queryByText("Studio")).toBeNull();
+  expect(screen.getByText("viewer")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: messages.accept }));
+  await waitFor(() => expect(accepted).toHaveLength(1));
+  expect(accepted[0]).toMatchObject({ invitationId: "inv-123" });
+  expect(replace).toHaveBeenCalledWith("/studio/");
+});
+
+test("renders billing settings handoff linking to Delino Accounts", async () => {
+  mount("/studio/settings/billing");
+  await screen.findByRole("heading", { name: messages.billing, level: 1 });
+  const link = screen.getByRole("link", { name: messages.openAccountsBilling });
+  expect(link.getAttribute("href")).toBe("https://accounts.delino.io/billing");
+});
+
+test("renders standalone sign-in configuration notice without Console brand text", () => {
+  render(
+    <I18nProvider initial={{ lang: "en", messages }}>
+      <App
+        config={{
+          apiOrigin: "https://accounts.api.delino.io",
+          logto: undefined,
+        }}
+      />
+    </I18nProvider>,
+  );
+  expect(screen.getByText(messages.config)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Delino" })).toBeTruthy();
+  expect(screen.queryByText("Console")).toBeNull();
 });
