@@ -124,6 +124,18 @@ test("resolves a later page and preserves the team on switches", async () => {
   ).toBe("/studio/sandcrew");
 });
 
+test("ignores a selection outside the signed-in directory", async () => {
+  mount("/studio/");
+  const selector = await screen.findByRole("combobox", {
+    name: messages.organization,
+  });
+  const option = document.createElement("option");
+  option.value = "unknown";
+  selector.appendChild(option);
+  fireEvent.change(selector, { target: { value: option.value } });
+  expect(window.location.pathname).toBe("/studio/");
+});
+
 test("does not fall back to a personal product on an inaccessible route", async () => {
   mount("/studio/ownsand", {
     listOrganizations: () => ({

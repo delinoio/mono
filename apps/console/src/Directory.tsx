@@ -94,9 +94,13 @@ export function Directory() {
           {t("organization")}
           <select
             value={org?.slug ?? ""}
-            onChange={(event) =>
-              window.location.assign(`/${event.target.value}/`)
-            }
+            onChange={(event) => {
+              const target = directory.data.find(
+                (item) => item.slug === event.currentTarget.value,
+              );
+              if (target)
+                window.location.assign(`/${encodeURIComponent(target.slug)}/`);
+            }}
           >
             {!org && (
               <option disabled value="">
