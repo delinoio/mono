@@ -19,6 +19,7 @@
   "runtime": "Ambiente de execução",
   "organization": "Organização",
   "profile": "Perfil de executor Linux",
+  "profileRequired": "Selecione um perfil de executor Linux para salvar.",
   "vendor": "Agente",
   "profileHint": "Ative o perfil no SandCrew para usar agentes. O TypeScript requer SJE no sandbox.",
   "triggers": "Gatilhos",

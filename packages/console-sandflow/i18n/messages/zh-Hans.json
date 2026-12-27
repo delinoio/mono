@@ -19,6 +19,7 @@
   "runtime": "运行环境",
   "organization": "组织",
   "profile": "Linux 运行器配置",
+  "profileRequired": "请选择 Linux 运行器配置后再保存。",
   "vendor": "智能体",
   "profileHint": "请在 SandCrew 中启用该配置以使用智能体。TypeScript 需要沙箱中安装 SJE。",
   "triggers": "触发器",

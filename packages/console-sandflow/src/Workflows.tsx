@@ -123,25 +123,31 @@ export function Workflows({
                   </button>
                 )}
                 <div className="choices">
-                  {items.map((w) => (
-                    <button
-                      key={w.workflowId}
-                      type="button"
-                      aria-current={active?.workflowId === w.workflowId}
-                      onClick={() => open(w)}
-                    >
-                      <strong>{w.name}</strong>
-                      <small>
-                        {w.mode === Mode.TYPESCRIPT ? "TypeScript" : t("goal")}{" "}
-                        ·{" "}
-                        {w.intervalSeconds
-                          ? t("schedule")
-                          : w.eventName
-                            ? t("event")
-                            : t("manual")}
-                      </small>
-                    </button>
-                  ))}
+                  {items.map((w) => {
+                    // A workflow can have a schedule and an event trigger.
+                    const triggers = [
+                      w.intervalSeconds ? t("schedule") : "",
+                      w.eventName ? t("event") : "",
+                    ].filter(Boolean);
+                    return (
+                      <button
+                        key={w.workflowId}
+                        type="button"
+                        aria-current={active?.workflowId === w.workflowId}
+                        onClick={() => open(w)}
+                      >
+                        <strong>{w.name}</strong>
+                        <small>
+                          {[
+                            w.mode === Mode.TYPESCRIPT
+                              ? "TypeScript"
+                              : t("goal"),
+                            ...(triggers.length ? triggers : [t("manual")]),
+                          ].join(" · ")}
+                        </small>
+                      </button>
+                    );
+                  })}
                   <More list={list} />
                 </div>
               </div>
@@ -289,6 +295,9 @@ function Editor({
       ? t("nameRequired")
       : undefined;
   const nameErrorId = useId();
+  const profileRequiredId = useId();
+  // Save stays disabled without a profile, so the form says why.
+  const profileMissing = !draft.runnerProfileId;
   const nameField = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const saveError = useRef<HTMLDivElement>(null);
@@ -517,13 +526,19 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
           {uncertain && <p role="alert">{t("saveUncertain")}</p>}
         </div>
       )}
-      <div>
-        <Button
-          type="submit"
-          disabled={save.isPending || !draft.runnerProfileId}
-        >
-          {t("save")}
-        </Button>
+      <div className="stack compact">
+        {profileMissing && (
+          <small id={profileRequiredId}>{t("profileRequired")}</small>
+        )}
+        <div>
+          <Button
+            type="submit"
+            disabled={save.isPending || profileMissing}
+            aria-describedby={profileMissing ? profileRequiredId : undefined}
+          >
+            {t("save")}
+          </Button>
+        </div>
       </div>
       <AlertDialog
         open={confirmCopy}
