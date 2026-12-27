@@ -13,6 +13,7 @@ import {
   friendly,
   onSessionExpired,
   rememberSession,
+  rememberWorkspace,
   restoreSession,
   type Session,
 } from "./operations";
@@ -313,6 +314,8 @@ export function Console() {
 
   async function signOut() {
     if (!session) return;
+    // The next person on this tab starts without the selection of this one.
+    rememberWorkspace(window, "");
     reset();
     setSigningOut(true);
     try {

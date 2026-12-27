@@ -126,6 +126,8 @@
   "workspace.selectOrCreateAWorkspace": "Select or create a workspace",
   "workspace.openAccessToViewYour": "Open Access to view your organizations, teams and personal sessions, or to create a workspace.",
   "workspace.openAccess": "Open Access",
+  "workspace.selectAWorkspace": "Select a workspace",
+  "workspace.selectedWorkspaceUnavailable": "The workspace that you selected is no longer available. Select another workspace to continue.",
   "signIn.signInTitle": "Sign in",
   "signIn.signInHint": "Route across providers, enforce budgets, and trace requests locally without collecting conversations.",
   "signIn.signInField": "Email address",

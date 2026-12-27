@@ -891,6 +891,28 @@ export function restoreSession(
   }
 }
 
+const workspaceStateKey = "delinoGatewayWorkspace";
+
+/**
+ * Keeps the selected workspace in the current history entry, so that a reload
+ * and Back or Forward restore it. The ID stays out of the route and out of tab
+ * storage, and other state of the entry stays.
+ */
+export function rememberWorkspace(
+  browser: Pick<Window, "history">,
+  ID: string,
+) {
+  const state = browser.history.state;
+  if ((state?.[workspaceStateKey] ?? "") === ID) return;
+  browser.history.replaceState({ ...state, [workspaceStateKey]: ID }, "");
+}
+
+/** The workspace that the current history entry keeps, or an empty string. */
+export function restoreWorkspace(browser: Pick<Window, "history">): string {
+  const ID = browser.history.state?.[workspaceStateKey];
+  return typeof ID === "string" ? ID : "";
+}
+
 export interface Result<T = unknown> {
   id?: string;
   data: T;

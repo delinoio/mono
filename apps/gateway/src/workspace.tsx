@@ -16,6 +16,8 @@ import {
   ManagementError,
   pageDefinition,
   pageLabel,
+  rememberWorkspace,
+  restoreWorkspace,
   type Directory,
   type Page,
   type Session,
@@ -150,7 +152,9 @@ function readRoute(): Route {
 
 function pushRoute(page: Page, tab?: string) {
   const hash = "#!/" + pageSlug(page) + (tab ? "/" + tab : "");
-  if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+  // The new entry keeps the workspace selection of the current one.
+  if (window.location.hash !== hash)
+    window.history.pushState(window.history.state, "", hash);
 }
 
 function LoadingSkeleton({ overview }: { overview: boolean }) {
@@ -201,7 +205,10 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const restoreFocusOnCloseRef = useRef(false);
-  const selection = useRef(session.Workspace);
+  // The workspace that the person last saw. Only the person moves the page to
+  // another workspace after that, also when the workspace is no longer listed.
+  const [restored] = useState(() => restoreWorkspace(window));
+  const selection = useRef(restored);
   const reset = useEffectEvent(onReset);
   const hasOpenOperationDialog = useEffectEvent(() => Boolean(dialog));
   // `offeredRoute` admits only offered pages, and every host offers Overview.
@@ -251,6 +258,8 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   }
 
   const restoreRoute = useEffectEvent(() => {
+    // An entry of history can hold an earlier selection, or none.
+    if (selection.current) rememberWorkspace(window, selection.current);
     const next = readRoute();
     if (next.page !== page) {
       loadPage(next);
@@ -286,17 +295,21 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     async function load() {
       try {
         const { data: directory } = await execute<Directory>(
-          { ...session, Workspace: selection.current },
+          { ...session, Workspace: selection.current || session.Workspace },
           "identity.list",
           {},
           signal,
         );
         if (signal.aborted) return;
         const options = directory.Workspaces ?? [];
-        const workspace =
-          options.find((w) => w.ID === selection.current) ?? options[0];
-        selection.current = workspace?.ID ?? "";
-        const current = { ...session, Workspace: selection.current };
+        const workspace = selection.current
+          ? options.find((w) => w.ID === selection.current)
+          : (options.find((w) => w.ID === session.Workspace) ?? options[0]);
+        if (workspace) {
+          selection.current = workspace.ID;
+          rememberWorkspace(window, workspace.ID);
+        }
+        const current = { ...session, Workspace: workspace?.ID ?? "" };
         if (!workspace && method !== "identity.list") {
           setSnapshot({ directory, session: current });
           return;
@@ -455,6 +468,9 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     Boolean(directory) &&
     !workspace &&
     method !== "identity.list";
+  // The directory lists workspaces, but not the selected one.
+  const selectionLost =
+    Boolean(directory?.Workspaces?.length) && !loading && !workspace;
   const activity = loading
     ? t("workspace.loadingPage", { page: pageLabel(page) })
     : stale && snapshot?.updated
@@ -462,7 +478,9 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
       : problem
         ? ""
         : noWorkspace
-          ? t("workspace.noWorkspaceSelectedOpenAccess")
+          ? selectionLost
+            ? t("workspace.selectAWorkspace")
+            : t("workspace.noWorkspaceSelectedOpenAccess")
           : snapshot?.updated
             ? t("workspace.updatedAt", {
                 time: snapshot.updated.toLocaleTimeString(language()),
@@ -489,9 +507,15 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
         value={workspace}
         onChange={(event) => {
           selection.current = event.target.value;
+          rememberWorkspace(window, selection.current);
           loadPage({ page, tab });
         }}
       >
+        {selectionLost && (
+          <option value="" disabled>
+            {t("workspace.selectAWorkspace")}
+          </option>
+        )}
         {directory?.Workspaces?.map((w) => (
           <option key={w.ID} value={w.ID}>
             {labels?.get(w.ID)}
@@ -652,19 +676,26 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
                     <p id="description">{t(description)}</p>
                   </div>
                 </div>
-                <EmptyState
-                  title={t("workspace.selectOrCreateAWorkspace")}
-                  description={t("workspace.openAccessToViewYour")}
-                  action={
-                    <button
-                      type="button"
-                      className="primary"
-                      onClick={() => navigate("Access")}
-                    >
-                      {t("workspace.openAccess")}
-                    </button>
-                  }
-                />
+                {selectionLost ? (
+                  <EmptyState
+                    title={t("workspace.selectAWorkspace")}
+                    description={t("workspace.selectedWorkspaceUnavailable")}
+                  />
+                ) : (
+                  <EmptyState
+                    title={t("workspace.selectOrCreateAWorkspace")}
+                    description={t("workspace.openAccessToViewYour")}
+                    action={
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => navigate("Access")}
+                      >
+                        {t("workspace.openAccess")}
+                      </button>
+                    }
+                  />
+                )}
               </>
             ) : snapshot?.updated && directory ? (
               <PageContent

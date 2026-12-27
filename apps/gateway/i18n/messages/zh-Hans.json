@@ -126,6 +126,8 @@
   "workspace.selectOrCreateAWorkspace": "选择或创建工作区",
   "workspace.openAccessToViewYour": "打开“访问管理”查看您的组织、团队和个人会话，或创建工作区。",
   "workspace.openAccess": "打开访问管理",
+  "workspace.selectAWorkspace": "请选择工作区",
+  "workspace.selectedWorkspaceUnavailable": "您选择的工作区已不可用。请选择其他工作区以继续。",
   "signIn.signInTitle": "登录",
   "signIn.signInHint": "在本地跨提供商路由、执行预算限制并追踪请求，且不收集对话内容。",
   "signIn.signInField": "邮箱地址",
