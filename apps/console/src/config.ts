@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export const resource = "https://accounts.api.delino.io";
+export const sandflowResource = "https://sandflow.api.delino.io";
 
-function origin(value: string) {
+export function origin(value: string) {
   const url = new URL(value);
   if (
     !/^https?:\/\/[^@/?#\\\s]+\/?$/i.test(value) ||
@@ -29,8 +30,8 @@ export function readConfig(
         ? {
             endpoint: origin(endpoint),
             appId,
-            resources: [resource],
-            scopes: ["accounts:organizations"],
+            resources: [resource, sandflowResource],
+            scopes: ["accounts:organizations", "sandflow:use"],
           }
         : undefined,
   };

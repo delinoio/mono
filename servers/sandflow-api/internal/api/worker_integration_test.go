@@ -21,11 +21,14 @@ import (
 
 	"github.com/delinoio/mono/go/sandrun"
 	"github.com/delinoio/mono/go/uuidv7"
+	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	crew "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	"github.com/delinoio/mono/protos/delino/sandcrew/v1/sandcrewv1connect"
 	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
 	run "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/engine"
 )
 
@@ -42,6 +45,76 @@ var actor = struct {
 	OwnerUserID: "owner", OrganizationID: "0191baab-7179-75ec-a104-9cc1645730bf",
 	RunnerProfileID: "0191baab-7179-75ec-a104-9cc1645730cd",
 	Vendor:          crew.AgentVendor_AGENT_VENDOR_OPENAI_CODEX,
+}
+
+func TestWorkerRejectsRejoinedMembership(t *testing.T) {
+	worker := os.Getenv("SANDFLOW_TEST_WORKER")
+	if worker == "" {
+		t.Skip("set SANDFLOW_TEST_WORKER to the built worker")
+	}
+	ctx := t.Context()
+	store := database(t)
+	workflow := validDefinition(t)
+	org := workflow.OrganizationId
+	directory := &directoryFixture{organization: org, member: id(t)}
+	api := client(t, &Service{DB: store, Access: directory})
+	saved, err := api.SaveWorkflow(ctx, scoped(org, &v1.SaveWorkflowRequest{Workflow: workflow}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.StartRun(ctx, scoped(org, &v1.StartRunRequest{WorkflowId: saved.Msg.Workflow.WorkflowId, RequestId: id(t)})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Pool.Exec(ctx, "UPDATE workflows SET next_trigger=now()-interval '5 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	newMember := id(t)
+	checks := make(chan struct{}, 2)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/token", func(writer http.ResponseWriter, request *http.Request) {
+		if request.FormValue("resource") != productaccess.Audience || request.FormValue("scope") != "accounts:product-access" {
+			t.Error("worker requested an execution token after rejoin")
+		}
+		fmt.Fprint(writer, `{"access_token":"machine","token_type":"Bearer","expires_in":3600}`)
+	})
+	path := accountsv1connect.ProductAccessServiceCheckProductAccessProcedure
+	mux.Handle(path, connect.NewUnaryHandler(path, func(_ context.Context, req *connect.Request[accounts.CheckProductAccessRequest]) (*connect.Response[accounts.CheckProductAccessResponse], error) {
+		if req.Header().Get("Authorization") != "Bearer machine" || req.Header().Values("Delino-Acting-User") != nil || req.Msg.UserId != "owner" || req.Msg.OrganizationId != org || req.Msg.Product != accounts.Product_PRODUCT_SANDFLOW {
+			t.Error("incorrect directory request")
+		}
+		checks <- struct{}{}
+		return connect.NewResponse(&accounts.CheckProductAccessResponse{MembershipId: newMember, Role: accounts.ProductRole_PRODUCT_ROLE_ADMIN}), nil
+	}))
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	cmd := exec.CommandContext(ctx, worker)
+	cmd.Env = []string{"DATABASE_URL=" + store.Pool.Config().ConnConfig.ConnString(), "LOGTO_M2M_CLIENT_ID=client", "LOGTO_M2M_CLIENT_SECRET=fixture", "LOGTO_TOKEN_ENDPOINT=" + server.URL + "/token", "ACCOUNTS_API_URL=" + server.URL, "SANDRUN_API_URL=" + server.URL, "SANDCREW_API_URL=" + server.URL}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	deadline := time.After(10 * time.Second)
+	for range 2 {
+		select {
+		case <-checks:
+		case <-deadline:
+			t.Fatal("timer and claimed run must both check access")
+		}
+	}
+	for {
+		var blocked bool
+		if err := store.Pool.QueryRow(ctx, `SELECT next_trigger>now() AND (SELECT count(*) FROM runs)=1 AND EXISTS (SELECT 1 FROM runs WHERE lease_id IS NOT NULL) FROM workflows`).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatal("expected a deferred timer and a fenced claim")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 type fixture struct {

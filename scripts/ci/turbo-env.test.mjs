@@ -177,6 +177,7 @@ const expectedPassThroughEnv = {
     "no_proxy",
   ],
   "@servers/sandflow-api#dev": [
+    "ACCOUNTS_API_URL",
     "ADDR",
     "CORS_ORIGINS",
     "DATABASE_URL",
@@ -305,6 +306,7 @@ const expectedPassThroughEnv = {
     "PUBLIC_API_ORIGIN",
     "PUBLIC_LOGTO_APP_ID",
     "PUBLIC_LOGTO_ENDPOINT",
+    "PUBLIC_SANDFLOW_API_ORIGIN",
   ],
   "@apps/sandflow#dev": [
     "PORTLESS",

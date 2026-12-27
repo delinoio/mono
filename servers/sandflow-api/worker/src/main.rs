@@ -6,6 +6,11 @@ mod sandbox;
 mod store;
 
 #[allow(dead_code, clippy::all)]
+mod accounts {
+    include!(concat!(env!("OUT_DIR"), "/delino.accounts.v1.rs"));
+}
+
+#[allow(dead_code, clippy::all)]
 mod crew {
     include!(concat!(env!("OUT_DIR"), "/delino.sandcrew.v1.rs"));
 }
@@ -40,9 +45,16 @@ fn setting(key: &str, fallback: &str) -> String {
 }
 
 async fn advance(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
-    let Some(mut claim) = store::claim(pool).await? else {
+    let Some(mut claim) = store::claim(pool, clients.directory.is_some()).await? else {
         return Ok(false);
     };
+    clients
+        .authorize(
+            &claim.owner,
+            &claim.execution.organization_id,
+            claim.membership,
+        )
+        .await?;
     let due = claim.execution.run.prepare(Utc::now())?;
     let owner = &claim.owner;
     let e = &claim.execution;
@@ -81,18 +93,19 @@ async fn advance(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
     Ok(true)
 }
 
-async fn worker(pool: PgPool, clients: Option<Arc<rpc::Clients>>) {
+async fn worker(pool: PgPool, clients: Arc<rpc::Clients>, scheduler: bool) {
     loop {
         let turn = async {
-            match &clients {
-                Some(c) => advance(&pool, c).await,
-                None => store::trigger(&pool).await,
+            if scheduler {
+                store::trigger(&pool, &clients).await
+            } else {
+                advance(&pool, &clients).await
             }
         };
         match timeout(Duration::from_secs(50), turn).await {
             Ok(Ok(true)) => continue,
             Ok(Ok(false)) => {}
-            _ => tracing::warn!(scheduler = clients.is_none(), "sandflow_worker_failed"),
+            _ => tracing::warn!(scheduler, "sandflow_worker_failed"),
         }
         sleep(Duration::from_secs(1)).await;
     }
@@ -106,9 +119,9 @@ async fn run() -> Result<()> {
         .connect(&setting("DATABASE_URL", ""))
         .await?;
     let mut workers = JoinSet::new();
-    workers.spawn(worker(pool.clone(), None));
+    workers.spawn(worker(pool.clone(), clients.clone(), true));
     for _ in 0..4 {
-        workers.spawn(worker(pool.clone(), Some(clients.clone())));
+        workers.spawn(worker(pool.clone(), clients.clone(), false));
     }
     tracing::info!("sandflow_worker_started");
     tokio::select! {

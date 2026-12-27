@@ -19,12 +19,26 @@ import {
 } from "delino-auth";
 import { AppTopBar, DelinoBrand } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
-import { type Config, resource } from "./config.ts";
+import {
+  type Config,
+  resource,
+  sandflowResource,
+  origin as apiOrigin,
+} from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { Directory } from "./Directory.tsx";
 import { callbackTarget } from "./catalog.ts";
+
+const SandFlow = lazy(() => import("@apps/sandflow/embed"));
 
 function Header({ children }: { children?: ReactNode }) {
   const { t, lang, locales, switching, setLanguage } = useI18n();
@@ -216,11 +230,22 @@ function Session({
       </Header>
       {logoutFailed && <p role="alert">{t("failed")}</p>}
       {active ? (
-        <SignedIn
+        <ApiProvider
           origin={apiOrigin}
+          audience={resource}
           token={getAccessTokenOrThrow}
           expire={() => setExpired(true)}
-        />
+        >
+          <Directory
+            sandflow={(org) => (
+              <SandFlowPage
+                key={org.membership?.membershipId}
+                organizationId={org.organizationId}
+                expire={() => setExpired(true)}
+              />
+            )}
+          />
+        </ApiProvider>
       ) : (
         <Notice>
           {callback === SignInSessionState.Pending ? (
@@ -237,16 +262,24 @@ function Session({
 }
 
 // The transport and query cache last for exactly one signed-in session.
-function SignedIn({
+function ApiProvider({
   origin,
+  audience,
+  organizationId,
+  children,
   token,
   expire,
 }: {
   origin: string;
+  audience: string;
+  organizationId?: string;
+  children: ReactNode;
   token: ReturnType<typeof useLogto>["getAccessTokenOrThrow"];
   expire(): void;
 }) {
   const source = useRef(token);
+  const [denied, setDenied] = useState(false);
+  const { t } = useI18n();
   source.current = token;
   const [client] = useState(
     () =>
@@ -275,7 +308,7 @@ function SignedIn({
             );
           let access;
           try {
-            access = await source.current(resource);
+            access = await source.current(audience);
           } catch (error) {
             if (isTransientTokenError(error))
               throw new ConnectError(
@@ -288,9 +321,18 @@ function SignedIn({
             throw new ConnectError("Sign in required", Code.Unauthenticated);
           }
           request.header.set("Authorization", "Bearer " + access);
+          if (organizationId)
+            request.header.set("Delino-Organization-Id", organizationId);
           try {
             return await next(request);
           } catch (error) {
+            if (
+              organizationId &&
+              error instanceof ConnectError &&
+              (error.code === Code.PermissionDenied ||
+                error.code === Code.Unavailable)
+            )
+              setDenied(true);
             if (
               error instanceof ConnectError &&
               error.code === Code.Unauthenticated
@@ -302,11 +344,42 @@ function SignedIn({
       ],
     }),
   );
+  if (denied)
+    return (
+      <main className="notice">
+        <p role="alert">{t("failed")}</p>
+        <Button onClick={() => window.location.reload()}>{t("retry")}</Button>
+      </main>
+    );
   return (
     <TransportProvider transport={transport}>
-      <QueryClientProvider client={client}>
-        <Directory />
-      </QueryClientProvider>
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
     </TransportProvider>
+  );
+}
+
+function SandFlowPage({
+  organizationId,
+  expire,
+}: {
+  organizationId: string;
+  expire(): void;
+}) {
+  const { getAccessTokenOrThrow } = useLogto();
+  const { lang, t } = useI18n();
+  return (
+    <ApiProvider
+      origin={apiOrigin(
+        import.meta.env.PUBLIC_SANDFLOW_API_ORIGIN?.trim() || sandflowResource,
+      )}
+      audience={sandflowResource}
+      organizationId={organizationId}
+      token={getAccessTokenOrThrow}
+      expire={expire}
+    >
+      <Suspense fallback={<p role="status">{t("loading")}</p>}>
+        <SandFlow organizationId={organizationId} lang={lang} />
+      </Suspense>
+    </ApiProvider>
   );
 }

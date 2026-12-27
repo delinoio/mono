@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/go/sandrun"
+	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/logtomachine"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/internal/weborigin"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/api"
@@ -74,7 +76,7 @@ func allowedOrigins(raw string) ([]string, error) {
 }
 
 func run(ctx context.Context, worker string, apiOnly bool) error {
-	origins, err := allowedOrigins(setting("CORS_ORIGINS", "https://sandflow.delino.io"))
+	origins, err := allowedOrigins(setting("CORS_ORIGINS", "https://sandflow.delino.io,https://console.delino.io"))
 	if err != nil {
 		return err
 	}
@@ -114,6 +116,12 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 	}
 	tokens := logtomachine.New(tokenURL, clientID, secret, sandrun.DefaultBaseURL, "sandrun:act-for-user")
 	s := &api.Service{DB: database, Profiles: api.NewProfiles(origin, tokens)}
+	if directory := setting("ACCOUNTS_API_URL", ""); directory != "" {
+		if !validURL(directory) {
+			return errors.New("invalid Accounts URL")
+		}
+		s.Access = productaccess.New(directory, tokenURL, clientID, secret, accounts.Product_PRODUCT_SANDFLOW)
+	}
 	auth := logtojwt.NewValidator(logtojwt.Config{Issuer: issuer, JWKSURL: jwks, Audience: api.Audience})
 	service, stop := context.WithCancel(ctx)
 	defer stop()
@@ -133,6 +141,9 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 		if err != nil {
 			return err
 		}
+	}
+	if s.Access != nil {
+		go s.ActivateProducts(service)
 	}
 	err = server.Run(service, setting("ADDR", "127.0.0.1:8095"), setting("METRICS_ADDR", ""), server.NewHandler(origins, s.Handler(auth)), tel.MetricsHandler(nil))
 	stop()

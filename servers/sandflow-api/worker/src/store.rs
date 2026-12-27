@@ -6,7 +6,7 @@ use sandflow_worker::{Definition, Execution, Mode, Run, Status, Time};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::{Result, flow};
+use crate::{Result, flow, rpc};
 
 fn timestamp(t: Time) -> prost_types::Timestamp {
     prost_types::Timestamp {
@@ -47,18 +47,45 @@ async fn memory(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<(i64, St
     .unwrap_or_default())
 }
 
-pub async fn trigger(pool: &PgPool) -> Result<bool> {
-    let mut tx = pool.begin().await?;
-    let row: Option<(Uuid, Vec<u8>, Time)> = sqlx::query_as(
-        "SELECT workflow_id,definition,now() FROM workflows WHERE next_trigger<=now()
-        ORDER BY next_trigger LIMIT 1 FOR UPDATE SKIP LOCKED",
+pub async fn trigger(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
+    type Timer = (Uuid, Vec<u8>, Time, String, Option<Uuid>);
+    let row: Option<Timer> = sqlx::query_as(
+        "SELECT workflow_id,definition,next_trigger,owner_id,membership_id FROM workflows WHERE \
+         next_trigger<=now()
+        AND (membership_id IS NOT NULL)=$1 ORDER BY next_trigger LIMIT 1",
     )
-    .fetch_optional(&mut *tx)
+    .bind(clients.directory.is_some())
+    .fetch_optional(pool)
     .await?;
-    let Some((id, raw, now)) = row else {
+    let Some((id, raw, due, owner, member)) = row else {
         return Ok(false);
     };
     let w = flow::Workflow::decode(raw.as_slice())?;
+    if let Err(error) = clients.authorize(&owner, &w.organization_id, member).await {
+        sqlx::query(
+            "UPDATE workflows SET next_trigger=now()+interval '1 minute' WHERE workflow_id=$1 AND \
+             next_trigger=$2 AND definition=$3",
+        )
+        .bind(id)
+        .bind(due)
+        .bind(&raw)
+        .execute(pool)
+        .await?;
+        return Err(error.into());
+    }
+    let mut tx = pool.begin().await?;
+    let now: Option<Time> = sqlx::query_scalar(
+        "SELECT now() FROM workflows WHERE workflow_id=$1 AND next_trigger=$2 AND definition=$3 \
+         AND owner_id=$4 AND membership_id IS NOT DISTINCT FROM $5 FOR UPDATE SKIP LOCKED",
+    )
+    .bind(id)
+    .bind(due)
+    .bind(&raw)
+    .bind(owner)
+    .bind(member)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(now) = now else { return Ok(false) };
     let (rev, markdown) = memory(&mut tx, id).await?;
     let mode = match w.mode() {
         flow::Mode::Goal => Mode::Goal,
@@ -97,6 +124,7 @@ pub async fn trigger(pool: &PgPool) -> Result<bool> {
 }
 
 pub struct Claim {
+    pub membership: Option<Uuid>,
     pub execution: Execution,
     pub owner: String,
     lease: Uuid,
@@ -104,20 +132,24 @@ pub struct Claim {
     workflow: Uuid,
 }
 
-pub async fn claim(pool: &PgPool) -> Result<Option<Claim>> {
+pub async fn claim(pool: &PgPool, shared: bool) -> Result<Option<Claim>> {
     let lease = Uuid::now_v7();
-    let row: Option<(Uuid, Uuid, String, Vec<u8>)> = sqlx::query_as(
+    type PendingRun = (Uuid, Uuid, String, Vec<u8>, Option<Uuid>);
+    let row: Option<PendingRun> = sqlx::query_as(
         "WITH candidate AS (
-        SELECT run_id FROM runs WHERE due_at<=now() AND (lease_until IS NULL OR lease_until<=now())
-        ORDER BY due_at,run_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+        SELECT run_id FROM runs JOIN workflows USING(workflow_id) WHERE due_at<=now() AND \
+         (lease_until IS NULL OR lease_until<=now())
+        AND (membership_id IS NOT NULL)=$2 ORDER BY due_at,run_id LIMIT 1 FOR UPDATE OF runs SKIP \
+         LOCKED)
         UPDATE runs r SET lease_id=$1,lease_until=now()+interval '1 minute'
         FROM candidate c,workflows w WHERE c.run_id=r.run_id AND w.workflow_id=r.workflow_id
-        RETURNING r.run_id,r.workflow_id,w.owner_id,r.state",
+        RETURNING r.run_id,r.workflow_id,w.owner_id,r.state,w.membership_id",
     )
     .bind(lease)
+    .bind(shared)
     .fetch_optional(pool)
     .await?;
-    let Some((id, workflow, owner, raw)) = row else {
+    let Some((id, workflow, owner, raw, membership)) = row else {
         return Ok(None);
     };
     let execution: Execution = serde_json::from_slice(&raw)?;
@@ -125,6 +157,7 @@ pub async fn claim(pool: &PgPool) -> Result<Option<Claim>> {
         return Err("invalid run identity".into());
     }
     Ok(Some(Claim {
+        membership,
         execution,
         owner,
         lease,

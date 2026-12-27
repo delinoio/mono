@@ -15,6 +15,10 @@ export async function start(env, serve, build = buildWorker) {
       "http://127.0.0.1:14000",
       "https://sandflow.delino.localhost",
       "http://sandflow.delino.localhost",
+      "https://console.delino.io",
+      "http://127.0.0.1:14100",
+      "https://console.delino.localhost",
+      "http://console.delino.localhost",
     ].join(",");
   }
   return serve("./servers/sandflow-api/cmd/sandflow-api", ["-worker", build()]);

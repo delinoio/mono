@@ -8,7 +8,7 @@ import {
 } from "@delino/accounts-protos/v1/organization_pb";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { access, products } from "./catalog.ts";
 import { useChange } from "./changes.ts";
 import { useI18n } from "./i18n.ts";
@@ -19,7 +19,11 @@ function openOrganization(org?: Organization) {
   window.location.replace(`/${org.slug}/`);
 }
 
-export function Directory() {
+export function Directory({
+  sandflow,
+}: {
+  sandflow?: (org: Organization) => ReactNode;
+}) {
   const { t } = useI18n();
   const transport = useTransport();
   const api = useMemo(
@@ -87,6 +91,35 @@ export function Directory() {
   const selected = products.find((item) => item.path === section);
   const missing = <p role="alert">{t("missing")}</p>;
   const membership = org?.membership;
+  if (
+    org &&
+    membership &&
+    selected?.path === "sandflow" &&
+    !rest.length &&
+    access(membership, selected.product) &&
+    sandflow
+  ) {
+    return (
+      <>
+        <nav className="product-bar">
+          <a href={`/${org.slug}/`}>{org.name}</a>
+          {products.map((item) =>
+            access(membership, item.product) ? (
+              <a
+                key={item.path}
+                href={`/${org.slug}/${item.path}`}
+                aria-current={item === selected ? "page" : undefined}
+              >
+                {item.name}
+              </a>
+            ) : null,
+          )}
+          <a href={`/${org.slug}/settings/members`}>{t("settings")}</a>
+        </nav>
+        {sandflow(org)}
+      </>
+    );
+  }
   return (
     <main className="directory">
       <aside>

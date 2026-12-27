@@ -12,6 +12,7 @@
         "LOGTO_TOKEN_ENDPOINT",
         "LOGTO_M2M_CLIENT_ID",
         "LOGTO_M2M_CLIENT_SECRET",
+        "ACCOUNTS_API_URL",
         "SANDRUN_API_URL",
         "SANDCREW_API_URL",
         "CORS_ORIGINS",

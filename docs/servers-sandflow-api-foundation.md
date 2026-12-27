@@ -10,7 +10,15 @@ The Go service runs behind Caddy on the shared VPS at `https://sandflow.api.deli
 
 By default the API starts the sibling `sandflow-worker` executable after migrations and waits for its PostgreSQL connection before serving traffic. An unexpected worker exit stops the API. Use `-worker <path>` to select the executable. To scale the processes separately, start the API with `-api-only`, then start one or more Rust workers with the same database and execution settings. Workers have no inbound listener. Each runs one scheduler and four execution loops. A turn has a 50-second deadline within a one-minute lease. An interrupted worker leaves the lease for recovery. Old and new replicas can share the queue.
 
-Set `DATABASE_URL`, `LOGTO_ISSUER`, `LOGTO_TOKEN_ENDPOINT`, `LOGTO_M2M_CLIENT_ID` and `LOGTO_M2M_CLIENT_SECRET`. The issuer's `/jwks` path supplies signing keys. `LOGTO_JWKS_URL` overrides it. `CORS_ORIGINS` lists comma-separated browser origins and defaults to `https://sandflow.delino.io`. `SANDRUN_API_URL` and `SANDCREW_API_URL` default to the public service origins. Use the standard telemetry settings. The server applies embedded goose migrations at startup.
+Set `DATABASE_URL`, `LOGTO_ISSUER`, `LOGTO_TOKEN_ENDPOINT`, `LOGTO_M2M_CLIENT_ID` and `LOGTO_M2M_CLIENT_SECRET`. The issuer's `/jwks` path supplies signing keys. `LOGTO_JWKS_URL` overrides it. `CORS_ORIGINS` lists comma-separated browser origins and defaults to `https://sandflow.delino.io,https://console.delino.io`. `SANDRUN_API_URL` and `SANDCREW_API_URL` default to the public service origins. Use the standard telemetry settings. The server applies embedded goose migrations at startup.
+
+### Shared directory
+
+Set `ACCOUNTS_API_URL` to `https://accounts.api.delino.io` to switch the entire service to the Delino organization directory. Before switching, drain the previous workers, configure the SandFlow machine client for `accounts:product-access` and register it as `sandflow` in Accounts. Switch the console, SandRun and SandCrew execution organizations together. Do not mix replicas with different directory settings. When unset, only the standalone API and its original records are available. Neither mode reads or schedules records from the other. The migration does not delete or assign existing records.
+
+In shared mode, check the selected organization and authenticated subject with Accounts on each request. Use the current membership ID and owner together for private definitions, history and memory. Even a product administrator cannot read another user's workflows. Do not reuse a previous membership on rejoin. The profile list and definition must use the selected organization. Recheck the saved membership before each scheduled start and execution turn. On failure do not dispatch work. Retry a blocked timer after one minute and a blocked claim after lease expiry. Never hold a database transaction while waiting for Accounts.
+
+Save a pending activation with the local workflow transaction. The API activation loop notifies Accounts only after commit. Retry an unavailable directory after 30 seconds. Remove acknowledged entries and discard entries for memberships that no longer have a grant. Opening a workflow or listing profiles does not activate SandFlow.
 
 ## Users and Operators
 

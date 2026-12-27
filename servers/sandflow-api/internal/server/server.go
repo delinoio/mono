@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/internal/cors"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 )
 
 func NewHandler(origins []string, rpc http.Handler) http.Handler {
@@ -25,7 +26,7 @@ func NewHandler(origins []string, rpc http.Handler) http.Handler {
 	if rpc != nil {
 		mux.Handle("/", rpc)
 	}
-	return cors.Handler(origins, mux)
+	return cors.Handler(origins, mux, productaccess.OrganizationHeader)
 }
 
 // Run binds both listeners before accepting traffic. Metrics never share

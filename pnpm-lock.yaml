@@ -131,6 +131,9 @@ importers:
 
   apps/console:
     dependencies:
+      '@apps/sandflow':
+        specifier: workspace:*
+        version: link:../sandflow
       '@bufbuild/protobuf':
         specifier: 2.16.0
         version: 2.16.0

@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+
+	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
+	"github.com/delinoio/mono/servers/internal/productaccess"
+)
+
+type directoryFixture struct {
+	member, organization  string
+	checkErr, activateErr error
+}
+
+func (directory *directoryFixture) Check(_ context.Context, user, organization string) (productaccess.Grant, error) {
+	if organization != directory.organization || user != "owner" {
+		return productaccess.Grant{}, productaccess.ErrDenied
+	}
+	return productaccess.Grant{MembershipID: directory.member, OrganizationID: organization}, directory.checkErr
+}
+
+func (directory *directoryFixture) Activate(_ context.Context, organization, member string) error {
+	if organization != directory.organization || member != directory.member {
+		return productaccess.ErrDenied
+	}
+	return directory.activateErr
+}
+
+func scoped[Message any](organization string, message *Message) *connect.Request[Message] {
+	req := request(message)
+	req.Header().Set(productaccess.OrganizationHeader, organization)
+	return req
+}
+
+func TestOrganizationAccess(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	workflow := validDefinition(t)
+	org := workflow.OrganizationId
+	directory := &directoryFixture{organization: org, member: id(t)}
+	service := &Service{DB: database(t), Access: directory}
+	api := client(t, service)
+	if _, err := api.ListWorkflows(ctx, request(&v1.ListWorkflowsRequest{})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("missing organization: %v", err)
+	}
+	if _, err := api.SaveWorkflow(ctx, scoped(org, &v1.SaveWorkflowRequest{Workflow: validDefinition(t)})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("wrong execution organization: %v", err)
+	}
+	if err := service.activate(ctx); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("activated before saving: %v", err)
+	}
+	saved, err := api.SaveWorkflow(ctx, scoped(org, &v1.SaveWorkflowRequest{Workflow: workflow}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory.activateErr = productaccess.ErrUnavailable
+	if err := service.activate(ctx); !errors.Is(err, productaccess.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	if _, err := service.DB.Pool.Exec(ctx, "UPDATE pending_activations SET retry_at=now()"); err != nil {
+		t.Fatal(err)
+	}
+	directory.activateErr = nil
+	if err := service.activate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.activate(ctx); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("acknowledged activation was retried: %v", err)
+	}
+	start := &v1.StartRunRequest{WorkflowId: saved.Msg.Workflow.WorkflowId, RequestId: id(t)}
+	run, err := api.StartRun(ctx, scoped(org, start))
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory.checkErr = productaccess.ErrDenied
+	if _, err := api.GetRun(ctx, scoped(org, &v1.GetRunRequest{RunId: run.Msg.Run.RunId})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("revoked membership: %v", err)
+	}
+	directory.checkErr = productaccess.ErrUnavailable
+	if _, err := api.ListWorkflows(ctx, scoped(org, &v1.ListWorkflowsRequest{})); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("directory outage: %v", err)
+	}
+	directory.checkErr = nil
+	directory.member = id(t)
+	list, err := api.ListWorkflows(ctx, scoped(org, &v1.ListWorkflowsRequest{}))
+	if err != nil || len(list.Msg.Workflows) != 0 {
+		t.Fatalf("rejoined member read old workflows: %v", err)
+	}
+	if _, err := api.GetRun(ctx, scoped(org, &v1.GetRunRequest{RunId: run.Msg.Run.RunId})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("rejoined member read old run: %v", err)
+	}
+	if _, err := api.StartRun(ctx, scoped(org, start)); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("rejoined member started old workflow: %v", err)
+	}
+}
