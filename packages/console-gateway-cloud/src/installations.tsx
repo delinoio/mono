@@ -167,14 +167,14 @@ export function InstallationsPage({
         />
       ) : (
         installations.length > 0 && (
-          <article className="table-card">
+          <article className="table-card installations-card">
             <div
               className="scroll"
               tabIndex={0}
               role="region"
               aria-label={t("cloud.installationsTable")}
             >
-              <table>
+              <table className="installations-table">
                 <thead>
                   <tr>
                     <th>{t("common.name")}</th>
@@ -242,19 +242,23 @@ function InstallationRow({
     </button>
   );
   return (
-    <tr>
-      <td>
+    <tr className="installation-row">
+      <td className="installation-cell-name" data-label={t("common.name")}>
         <div className="installation-name cell-strong">{name}</div>
       </td>
-      <td>
+      <td className="installation-cell-status" data-label={t("common.status")}>
         <Badge tone={state.tone} dot>
           {state.label}
         </Badge>
       </td>
-      <td>{version === 0n ? t("cloud.notPublished") : `v${version}`}</td>
-      <td>{formatRelativeTime(fromUnix(reportedUnix))}</td>
-      <td className="cell-actions">
-        <div className="row row-end">
+      <td className="installation-cell-meta" data-label={t("cloud.policy")}>
+        {version === 0n ? t("cloud.notPublished") : `v${version}`}
+      </td>
+      <td className="installation-cell-meta" data-label={t("cloud.lastReport")}>
+        {formatRelativeTime(fromUnix(reportedUnix))}
+      </td>
+      <td className="cell-actions installation-cell-actions">
+        <div className="row row-end installation-actions">
           {action(DialogKind.Details, t("cloud.details"), "link")}
           {!revoked && (
             <>
