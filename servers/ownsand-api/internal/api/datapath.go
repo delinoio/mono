@@ -537,6 +537,13 @@ func (p *DataPlane) HandleEvent(ctx context.Context, e events.Event, channels ch
 }
 
 func (p *DataPlane) revokeAccess(ctx context.Context, revoked []*grants.Grant, sessions []*session) {
+	if len(revoked) == 0 && len(sessions) == 0 {
+		return
+	}
+	// Expire the pending revocations that reached their end time before the
+	// event sends new ones, as the abandon and OpenSession paths do. Only the
+	// periodic sweep retries deferred enqueues.
+	p.sweepRevocations(ctx, p.S.Now(), false)
 	for _, g := range revoked {
 		if p.S.Directory != nil {
 			if conn := p.Relays.Get(g.DeviceID, g.ChannelGen); conn != nil {
