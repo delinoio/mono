@@ -18,6 +18,6 @@ const transport = createTauriTransport();
 </ByoaProvider>;
 ```
 
-`openUrl` is a function in your application that opens a page in the browser. The [React contract](https://github.com/delinoio/mono/blob/main/docs/packages-byoa-react-foundation.md) describes the hooks, components and styles.
+`openUrl` is a function in your application that opens a page in the browser. The guides describe the [components](https://docs.delino.io/guide/byoa/react-components), the [hooks](https://docs.delino.io/guide/byoa/react-hooks) and the [styles and text](https://docs.delino.io/guide/byoa/customization).
 
 License: Apache-2.0.

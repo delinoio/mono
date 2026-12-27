@@ -163,6 +163,13 @@ Eine Komponente rendert nichts, wenn sie im aktuellen Zustand keine Funktion hat
 | `Run.Status`, `Run.Detail`, `Run.Cancel`                        | Der Zustand, die Erläuterung zu einer beendeten Ausführung und das Steuerelement zum Stoppen.                                 |
 | `Run.useCurrentRun()`, `Run.useToolTitle(call)`                 | Die Ausführung der nächstgelegenen Komponente `Run.Root` und der Titel eines Werkzeugaufrufs mit relativen Pfaden.            |
 
+### Von Ihrer Anwendung verwaltete Ausführungen
+
+`Run.PermissionOptions`, `Run.CancelButton` und `Run.Diff` funktionieren auch ohne `ByoaProvider` und `useRun`, zum Beispiel, um eine Ausführung einer entfernten Sitzung anzuzeigen. In diesem Fall verwaltet Ihre Anwendung die Verbindung und behandelt die Fehler.
+
+- `Run.PermissionOptions` zeigt für jeden Eintrag in `options` eine Schaltfläche an und ruft `onAnswer` mit der ID der ausgewählten Option auf. Alle Schaltflächen bleiben deaktiviert, bis das von `onAnswer` zurückgegebene Promise abgeschlossen ist. Um eine eigene Schaltfläche zu verwenden, übergeben Sie `renderButton`.
+- `Run.CancelButton` zeigt seine Kindelemente als Schaltfläche an, solange `status` den Wert `Starting`, `Running` oder `WaitingForPermission` hat, und ruft `onCancel` auf, wenn der Benutzer sie auswählt.
+
 ### Element ändern
 
 Jede Komponente akzeptiert die üblichen Eigenschaften ihres Elements sowie die Eigenschaft `render`. Der Wert von `render` ist ein Element oder eine Funktion, die die Eigenschaften erhält:
