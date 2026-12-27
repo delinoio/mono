@@ -1160,6 +1160,27 @@ test("stages direct Windows notices byte for byte", (t) => {
   assert.match(missing.stderr, /for Windows: no libcef\.dll in .*direct CEF/);
 });
 
+test("reads the CEF version from a CRLF Cargo.lock", (t) => {
+  const { root, workspace } = fixture(t, "win32");
+  writeFileSync(
+    join(workspace, "Cargo.lock"),
+    '[[package]]\r\nname = "cef"\r\nversion = "1.2.3+4.5.6"\r\n',
+  );
+  // Only the version from the lockfile leads to this distribution.
+  const distribution = join(root, "direct CEF", "4.5.6", "cef_windows_x86_64");
+  const noticeDir = join(root, "notices");
+  mkdirSync(distribution, { recursive: true });
+  mkdirSync(noticeDir);
+  writeFileSync(join(distribution, "libcef.dll"), "");
+  writeFileSync(join(distribution, "LICENSE.txt"), "license");
+  writeFileSync(join(distribution, "CREDITS.html"), "credits");
+  const result = runWindowsHelper(root, noticeDir, {
+    CEF_PATH: "../direct CEF",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(noticeDir, "LICENSE.txt"), "utf8"), "license");
+});
+
 test("recovers a cached Windows license for every target arch", (t) => {
   const { root } = fixture(t, "win32");
   const localAppData = join(root, "AppData", "Local");
