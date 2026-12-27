@@ -247,7 +247,7 @@ func newEnv(t testing.TB, lookup directory.Directory, resendURL string, opts []O
 		WebOrigin:   WebOrigin,
 
 		UsageClients:   map[string][]accountsv1.ServiceId{UsageClientID: {accountsv1.ServiceId_SERVICE_ID_OWNSAND}},
-		ProductClients: map[string]accountsv1.Product{UsageClientID: accountsv1.Product_PRODUCT_OWNSAND},
+		ProductClients: map[string]accountsv1.Product{UsageClientID: accountsv1.Product_PRODUCT_OWNSAND, "sandrun-test": accountsv1.Product_PRODUCT_SANDRUN, "sandcrew-test": accountsv1.Product_PRODUCT_SANDCREW},
 	})
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)

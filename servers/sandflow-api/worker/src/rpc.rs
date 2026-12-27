@@ -127,6 +127,7 @@ impl Clients {
             user_id: user.into(),
             organization_id: organization.into(),
             product: accounts::Product::Sandflow.into(),
+            delegating_client_id: String::new(),
         };
         let grant: accounts::CheckProductAccessResponse = tokio::time::timeout(
             Duration::from_secs(8),

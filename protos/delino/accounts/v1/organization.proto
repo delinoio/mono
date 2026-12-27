@@ -82,6 +82,7 @@ service OrganizationService {
 }
 
 service ProductAccessService {
+  rpc ListProductOrganizations(ListProductOrganizationsRequest) returns (ListProductOrganizationsResponse);
   rpc CheckProductAccess(CheckProductAccessRequest) returns (CheckProductAccessResponse);
   rpc RecordProductActivation(RecordProductActivationRequest) returns (RecordProductActivationResponse);
 }
@@ -179,14 +180,36 @@ message RevokeProductAccessRequest {
   Product product = 3;
 }
 message RevokeProductAccessResponse {}
+message ListProductOrganizationsRequest {
+  string user_id = 1;
+  Product product = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+message ProductOrganization {
+  string organization_id = 1;
+  string name = 2;
+  google.protobuf.Timestamp create_time = 3;
+  string membership_id = 4;
+  ProductRole role = 5;
+  bool owner = 6;
+}
+message ListProductOrganizationsResponse {
+  repeated ProductOrganization organizations = 1;
+  string next_page_token = 2;
+}
 message CheckProductAccessRequest {
   string organization_id = 1;
   string user_id = 2;
   Product product = 3;
+  string delegating_client_id = 4;
 }
 message CheckProductAccessResponse {
   string membership_id = 1;
   ProductRole role = 2;
+  string name = 3;
+  google.protobuf.Timestamp create_time = 4;
+  bool owner = 5;
 }
 message RecordProductActivationRequest {
   string organization_id = 1;
