@@ -122,7 +122,15 @@ function deactivateLinkOpeners(openers) {
 // attribute values can hold link-like text.
 function markdownLinkNodes(
   text,
-  { continuations, blocks, rawHtml, definitionStarts, prefixes },
+  {
+    source,
+    continuations,
+    blocks,
+    segments,
+    rawHtml,
+    definitionStarts,
+    prefixes,
+  },
 ) {
   const definitions = scanReferenceDefinitions(
     text,
@@ -154,8 +162,11 @@ function markdownLinkNodes(
   );
   // A tag can continue on a line that starts with container markers (`> `),
   // which are not part of it, so tags are matched with the markers blanked.
+  // The match reads the original source: a code span masked with NUL
+  // characters would turn `<span title=`x` ...>` into a valid unquoted
+  // attribute value, while the backtick makes it text.
   const inlineText = maskRanges(
-    text,
+    source,
     [...prefixes].map(([start, end]) => ({ start, end })),
     " ",
   );
@@ -165,6 +176,7 @@ function markdownLinkNodes(
   let blockIndex = 0;
   let htmlIndex = 0;
   let segment = 0;
+  let segmentIndex = 0;
   for (let match; (match = tokens.exec(text));) {
     while (rawHtml[htmlIndex]?.end <= match.index) htmlIndex++;
     if (rawHtml[htmlIndex]?.start <= match.index) {
@@ -191,8 +203,15 @@ function markdownLinkNodes(
     if (token === "<") {
       htmlTag.lastIndex = match.index;
       const tag = htmlTag.exec(inlineText);
-      // Like a link label, a tag never spans two Markdown blocks.
-      if (tag && inBlock && htmlTag.lastIndex <= blocks[blockIndex].end)
+      // Like a link label, a tag never spans two Markdown blocks, and in a
+      // table an unescaped `|` ends the cell before inline syntax is read, so
+      // a tag never spans two cells either.
+      while (segments[segmentIndex]?.end < match.index) segmentIndex++;
+      const limit =
+        segments[segmentIndex]?.start <= match.index
+          ? segments[segmentIndex].end
+          : blocks[blockIndex]?.end;
+      if (tag && inBlock && htmlTag.lastIndex <= limit)
         tokens.lastIndex = htmlTag.lastIndex;
     } else if (token === "[" || token === "![") {
       openers.push({ token, start: match.index, end: tokens.lastIndex });

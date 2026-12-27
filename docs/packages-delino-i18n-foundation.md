@@ -79,7 +79,7 @@ The tool keeps unchanged translations, including human-edited ones. It replaces 
 
 Frontmatter must keep its YAML mapping and sequence types, including empty containers. A mapping must keep the same set of keys, and each value is validated recursively, but the order of mapping keys can change. Sequence order must stay unchanged. A translation can replace a string in a translatable field with a nonempty string. YAML timestamps keep their parsed value and type.
 
-An inline HTML open or closing tag, as CommonMark defines it, is not Markdown either. Text in an attribute value that looks like a link, image, reference use or autolink is neither protected, route-checked nor localized, so a translation can change it (bare HTTP(S) URL validation still applies). Links next to a tag and in the content between its opening and closing tags keep all three.
+An inline HTML open or closing tag, as CommonMark defines it, is not Markdown either. Text in an attribute value that looks like a link, image, reference use or autolink is neither protected, route-checked nor localized, so a translation can change it (bare HTTP(S) URL validation still applies). Links next to a tag and in the content between its opening and closing tags keep all three. The tool reads a tag in the original source, so a code span never completes a tag that its backtick makes invalid (``<span title=`x` data-note="[Guide](/guide)">`` is text, and the link keeps all three). A tag never spans two Markdown blocks or two cells of a GFM table: an unescaped `|` ends the cell before inline syntax is read, so a tag that opens in one cell and seems to close in another is text and a link in the second cell keeps all three, while a `\|` stays inside its cell and its attribute.
 
 ### Runtime
 
