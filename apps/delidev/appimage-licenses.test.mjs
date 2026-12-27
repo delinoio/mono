@@ -116,6 +116,25 @@ if (mode === "--search") {
   };
 }
 
+test(
+  "Lino includes its own notices and does not exempt the DeliDev sidecar",
+  unixOnly,
+  (t) => {
+    const { appDir, add, workspace } = fixture(t);
+    rmSync(join(appDir, "shared/bin/delidev"));
+    add("shared/bin/lino", elf("app"));
+    const read = () =>
+      appImageLicenses(appDir, {
+        root: join(workspace, "host"),
+        triplet,
+        product: "Lino",
+      });
+    assert.match(read(), /Copyright of GTK/);
+    add("shared/bin/delidev-byoa", elf("unknown"));
+    assert.throws(read, /delidev-byoa/);
+  },
+);
+
 test("lists the packages that own the copied files", unixOnly, (t) => {
   const { licenses } = fixture(t);
   const text = licenses();

@@ -513,6 +513,64 @@ describe("account management pages", () => {
     });
   });
 
+  test("Danger zone: shows team ownership as the blocker when a team owner owns no billing account", async () => {
+    const api = createFakeApi();
+    api.userId = ADMIN;
+    api.teamOwnerIds.add(ADMIN);
+    renderApp("/account/danger", { api });
+
+    const deleteButton = (await screen.findByRole("button", {
+      name: "Delete account",
+    })) as HTMLButtonElement;
+    expect(deleteButton.disabled).toBe(true);
+
+    const rows = within(
+      screen.getByRole("list", { name: "Account deletion preconditions" }),
+    ).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    expect(within(rows[0]).getByText("Team ownership")).toBeTruthy();
+    expect(
+      within(rows[0]).getByText(/You are the owner of a team organization/),
+    ).toBeTruthy();
+    expect(
+      within(rows[0])
+        .getByRole("link", { name: /Open Console/ })
+        .getAttribute("href"),
+    ).toBe("https://console.delino.io");
+    expect(
+      screen.queryByText("You do not own any active billing accounts."),
+    ).toBeNull();
+    expect(
+      screen.getByText("Resolve the team ownership blocker above to continue."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/billing ownership blocker/)).toBeNull();
+  });
+
+  test("Danger zone: shows the server refusal when team ownership starts after the status read", async () => {
+    const api = createFakeApi();
+    api.userId = ADMIN;
+    const { signOuts } = renderApp("/account/danger", { api });
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Delete account" }),
+    );
+    api.teamOwnerIds.add(ADMIN);
+    fireEvent.change(await screen.findByLabelText("Type DELETE to confirm"), {
+      target: { value: "DELETE" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete account permanently" }),
+    );
+
+    expect(
+      await screen.findByText(
+        "transfer or delete owned teams before deleting the account",
+      ),
+    ).toBeTruthy();
+    expect(api.accountDeleted).toBe(false);
+    expect(signOuts).toHaveLength(0);
+  });
+
   test("Danger zone: signs out after deletion succeeds even if the dialog is canceled while pending", async () => {
     const api = createFakeApi();
     api.userId = ADMIN;

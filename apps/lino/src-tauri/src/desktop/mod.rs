@@ -12,23 +12,11 @@ mod service;
 
 use std::time::Duration;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
-use tauri_plugin_notification::NotificationExt;
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
     menu::{Menu, MenuItem},
 };
-
-#[tauri::command]
-fn lino_notify(app: AppHandle, title: String, body: String) -> Result<(), &'static str> {
-    app.notification()
-        .builder()
-        .title(title)
-        .body(body)
-        .show()
-        .map_err(|_| "unavailable")
-}
 
 #[tauri::command]
 async fn lino_uninstall(app: AppHandle) -> Result<(), &'static str> {
@@ -38,36 +26,6 @@ async fn lino_uninstall(app: AppHandle) -> Result<(), &'static str> {
         .map_err(|_| "unavailable")?;
     app.exit(0);
     Ok(())
-}
-
-fn suggested_name(name: &str) -> &str {
-    if name.trim().is_empty()
-        || name.starts_with('.')
-        || name.contains(['/', '\\', ':'])
-        || name.chars().any(char::is_control)
-        || name.len() > 240
-    {
-        "attachment"
-    } else {
-        name
-    }
-}
-
-#[tauri::command]
-async fn lino_save_file(name: String, content: String) -> Result<bool, &'static str> {
-    if content.len() > 23 * 1024 * 1024 {
-        return Err("invalid_request");
-    }
-    let bytes = STANDARD.decode(content).map_err(|_| "invalid_request")?;
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .set_file_name(suggested_name(&name))
-        .save_file()
-        .await
-    else {
-        return Ok(false);
-    };
-    file.write(&bytes).await.map_err(|_| "unavailable")?;
-    Ok(true)
 }
 
 fn reopen(app: &AppHandle) {
@@ -232,8 +190,8 @@ pub fn run() {
             auth::lino_sign_out,
             auth::lino_rpc,
             auth::lino_open,
-            lino_save_file,
-            lino_notify,
+            crate::files::lino_save_file,
+            crate::files::lino_notify,
             lino_uninstall,
             recognize::lino_recognize,
             lino_tray,
@@ -247,23 +205,4 @@ pub fn run() {
                 reopen(_app)
             }
         });
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn untrusted_names_do_not_supply_paths() {
-        for name in [
-            "../x",
-            "/tmp/document",
-            "C:\\path",
-            "foo:bar",
-            "hidden\nfile",
-            "..",
-            "",
-        ] {
-            assert_eq!(super::suggested_name(name), "attachment");
-        }
-        assert_eq!(super::suggested_name("Receipt.pdf"), "Receipt.pdf");
-    }
 }

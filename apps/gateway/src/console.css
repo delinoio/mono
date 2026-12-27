@@ -1910,6 +1910,18 @@ strong.value {
   overflow-x: auto;
 }
 
+.subtab-panel {
+  display: grid;
+  gap: 1.25rem;
+  align-content: start;
+  min-width: 0;
+}
+
+/* The scrolling tab list clips an outline outside its tabs. */
+.subtab:focus-visible {
+  outline-offset: -2px;
+}
+
 .subtab {
   position: relative;
   min-height: 42px;

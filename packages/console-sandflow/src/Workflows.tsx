@@ -349,9 +349,14 @@ function Editor({
   useEffect(() => {
     if (nameRejections) reveal(nameInput.current, nameField.current);
   }, [nameRejections]);
+  // A hidden editor cannot show its message. A save error that arrives there
+  // comes into view when the owner returns, and each error does so once.
+  const revealedError = useRef<Error>(null);
   useEffect(() => {
-    if (save.error) reveal(saveError.current, saveError.current);
-  }, [save.error]);
+    if (!visible || !save.error || revealedError.current === save.error) return;
+    revealedError.current = save.error;
+    reveal(saveError.current, saveError.current);
+  }, [visible, save.error]);
   return (
     <form
       className="stack"

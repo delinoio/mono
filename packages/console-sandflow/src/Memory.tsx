@@ -82,7 +82,11 @@ export function MemoryPanel({
     { ...pagination, enabled: !!search && !tooLong },
   );
   const revisions = search ? matches : current;
-  useResume(visible, current.refetch);
+  useResume(visible, () => {
+    void current.refetch();
+    // An active search shows its own result, so read that result again too.
+    if (search && !tooLong) void matches.refetch();
+  });
   const [draft, edit] = useState<Pick<Memory, "markdown" | "revision">>();
   const latest = current.data?.pages[0]?.memories[0];
   const history =

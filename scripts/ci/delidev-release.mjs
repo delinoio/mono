@@ -708,7 +708,7 @@ export async function uploadTestFlight(input, { env, product = PRODUCT }) {
 
 // --- Android ---------------------------------------------------------------
 
-export async function signAndroid(input, out, { env }) {
+export async function signAndroid(input, out, { env, product = PRODUCT }) {
   requireVersion(env);
   const [keystore] = requireSecrets(
     env,
@@ -716,8 +716,9 @@ export async function signAndroid(input, out, { env }) {
     "ANDROID_UPLOAD_KEYSTORE_PASSWORD",
   );
   mkdirSync(out, { recursive: true });
-  const bundle = join(out, androidArtifact);
-  copyFileSync(requireFile(input, androidArtifact), bundle);
+  const artifact = `${product}.aab`;
+  const bundle = join(out, artifact);
+  copyFileSync(requireFile(input, artifact), bundle);
   await withWorkDirectory(env, (work) => {
     const file = join(work, "upload.keystore");
     writeFileSync(file, Buffer.from(keystore, "base64"), secretFile);
@@ -743,7 +744,11 @@ export function androidVersionCode(version) {
 
 // A minimal client for the edits of one app. An edit changes nothing until
 // its commit.
-export async function playClient(key, fetcher = fetch) {
+export async function playClient(
+  key,
+  fetcher = fetch,
+  identifier = IDENTIFIER,
+) {
   let account;
   try {
     account = JSON.parse(key);
@@ -790,7 +795,7 @@ export async function playClient(key, fetcher = fetch) {
       assertion: `${claims}.${signature}`,
     }),
   });
-  const app = `androidpublisher/v3/applications/${IDENTIFIER}/edits`;
+  const app = `androidpublisher/v3/applications/${identifier}/edits`;
   const call = (
     method,
     path,
@@ -830,9 +835,9 @@ export async function playClient(key, fetcher = fetch) {
 
 // Proves before the version commit that the app exists in Google Play and
 // that the service account can change it.
-export async function checkPlay({ env, fetcher }) {
+export async function checkPlay({ env, fetcher, identifier }) {
   const [key] = requireSecrets(env, "GOOGLE_PLAY_SERVICE_ACCOUNT_KEY");
-  const client = await playClient(key, fetcher);
+  const client = await playClient(key, fetcher, identifier);
   await client.withEdit((edit) => internalTrack(edit));
 }
 
@@ -843,12 +848,15 @@ async function internalTrack(edit) {
   return track;
 }
 
-export async function uploadPlay(input, { env, fetcher }) {
+export async function uploadPlay(
+  input,
+  { env, fetcher, identifier, product = PRODUCT },
+) {
   const version = requireVersion(env);
   const [key] = requireSecrets(env, "GOOGLE_PLAY_SERVICE_ACCOUNT_KEY");
-  const bundle = readFileSync(requireFile(input, androidArtifact));
+  const bundle = readFileSync(requireFile(input, `${product}.aab`));
   const code = androidVersionCode(version);
-  const client = await playClient(key, fetcher);
+  const client = await playClient(key, fetcher, identifier);
   const result = await client.withEdit(async (edit) => {
     const track = await internalTrack(edit);
     const released = (track.releases ?? []).some((release) =>
