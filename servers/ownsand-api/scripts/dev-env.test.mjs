@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { resolveChildEnv } from "./dev.mjs";
@@ -137,4 +138,14 @@ test("the base environment is not modified", () => {
     resolveChildEnv(base, platform);
     assert.deepEqual(base, { cors_origins: " ", UNRELATED: "1" });
   }
+});
+
+// Turbo runs `dev` in strict environment mode, so a shell value reaches the
+// launcher only through this list. Without the entry, the server starts in
+// standalone mode and reports no error.
+test("the dev task passes the SandRun client ID from the shell", () => {
+  const { tasks } = JSON.parse(
+    readFileSync(new URL("../turbo.json", import.meta.url), "utf8"),
+  );
+  assert.ok(tasks.dev.passThroughEnv.includes("SANDRUN_CLIENT_ID"));
 });

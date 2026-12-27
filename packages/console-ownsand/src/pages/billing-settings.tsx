@@ -40,7 +40,10 @@ import {
   showsFullError,
   TableRegion,
 } from "../components/ui.tsx";
-import { ACCOUNTS_HOST } from "../components/billing.tsx";
+import {
+  ACCOUNTS_HOST,
+  BILLING_SECTION_TITLE_ID,
+} from "../components/billing.tsx";
 import { ACCOUNTS_URL } from "../config.ts";
 import {
   formatByteCount,
@@ -352,10 +355,14 @@ export function BillingSection() {
 
   const billingPhase = status.data?.billing?.phase;
   return (
-    <section className="section" aria-labelledby="billing-title">
+    <section className="section" aria-labelledby={BILLING_SECTION_TITLE_ID}>
       <div className="section-header">
         <div className="list-title-row">
-          <h2 id="billing-title">{t("billing.title")}</h2>
+          {/* tabindex="-1" lets a billing link focus it; it is not a Tab
+              stop. */}
+          <h2 id={BILLING_SECTION_TITLE_ID} tabIndex={-1}>
+            {t("billing.title")}
+          </h2>
           {linked && billingPhase === BillingPhase.ALLOWED ? (
             <Badge variant={BadgeVariant.Success}>
               {t("labels.apiKeyState.active")}

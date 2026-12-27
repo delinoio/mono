@@ -120,6 +120,37 @@ describe("AgentSetup", () => {
     await agent.findByRole("button", { name: "Copied" });
   });
 
+  test("reports no copy when the page cannot copy", async () => {
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent) => errors.push(event.error);
+    window.addEventListener("error", onError);
+    const rejecting = rs.fn().mockRejectedValue(new Error("denied"));
+    try {
+      // An insecure context has no Clipboard API.
+      for (const clipboard of [undefined, { writeText: rejecting }]) {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: clipboard,
+        });
+        show(new FakeByoa(), <AgentSetup />);
+        const agent = await row("OpenCode");
+        fireEvent.click(
+          agent.getByRole("button", { name: "Set up, OpenCode" }),
+        );
+        await act(async () => {
+          fireEvent.click(agent.getByRole("button", { name: "Copy" }));
+        });
+        agent.getByRole("button", { name: "Copy" });
+        agent.getByText("curl -fsSL https://opencode.ai/install | bash");
+        cleanup();
+      }
+    } finally {
+      window.removeEventListener("error", onError);
+    }
+    expect(rejecting).toHaveBeenCalledTimes(1);
+    expect(errors).toEqual([]);
+  });
+
   test("completes a login with a code", async () => {
     const byoa = new FakeByoa();
     const openUrl = rs.fn();
@@ -427,6 +458,53 @@ describe("RunView", () => {
       "c",
       "This was too long, so only part of it is shown.",
     ]);
+    screen.getByLabelText("c", { selector: "pre" });
+  });
+
+  test("shows diff paths relative to the working directory", async () => {
+    const byoa = new FakeByoa();
+    const { id, container } = await startRun(byoa);
+    const diff = (path: string) => ({ path, unifiedDiff: "+x" });
+    const shown = (parent: Element) => ({
+      paths: [...parent.querySelectorAll(".byoa-path")].map(
+        (element) => element.textContent,
+      ),
+      labels: [...parent.querySelectorAll("pre")].map((element) =>
+        element.getAttribute("aria-label"),
+      ),
+    });
+    const tool = (toolCallId: string, paths: string[]) => ({
+      toolCallId,
+      kind: ToolKind.EDIT,
+      diffs: paths.map(diff),
+    });
+    act(() => {
+      byoa.event(id, {
+        case: "toolCall",
+        value: tool("inside", ["/work/a", "/work/b"]),
+      });
+      byoa.event(id, {
+        case: "toolCall",
+        value: tool("outside", ["/work/a", "/workshop/b.ts"]),
+      });
+      byoa.event(id, {
+        case: "permissionRequest",
+        value: {
+          permissionRequestId: "1",
+          toolCall: tool("ask", ["/work/a", "/work/b"]),
+        },
+      });
+    });
+    const [inside, outside] = container.querySelectorAll(".byoa-tool");
+    expect(shown(inside)).toEqual({ paths: ["a", "b"], labels: ["a", "b"] });
+    expect(shown(outside)).toEqual({
+      paths: ["a", "/workshop/b.ts"],
+      labels: ["a", "/workshop/b.ts"],
+    });
+    expect(shown(screen.getByRole("group"))).toEqual({
+      paths: ["a", "b"],
+      labels: ["a", "b"],
+    });
   });
 
   test("stops a run", async () => {

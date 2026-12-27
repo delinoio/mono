@@ -34,7 +34,7 @@ Quando uma pessoa sai ou é removida, o SandRun executa imediatamente as seguint
 - Revoga as chaves de API pessoais e os convites pendentes da pessoa nessa organização.
 - Encerra as sessões de desenvolvimento da pessoa e exclui seus sandboxes.
 
-Os outros trabalhos, perfis de runner e integrações são mantidos.
+Os outros trabalhos, perfis de executor e integrações são mantidos.
 
 O proprietário não pode sair nem ser removido. Transfira a propriedade primeiro.
 

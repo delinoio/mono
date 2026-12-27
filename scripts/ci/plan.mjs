@@ -137,10 +137,11 @@ const nativeVersionInput =
 const realApiSuiteInput =
   /^(?:apps|packages)\/[^/]+\/(?:e2e-api\/|e2e-api\.config\.ts$)/;
 
-// The configuration loader of accounts-api. The Turbo environment test checks
-// that the `dev` task passes every variable that it reads.
+// The configuration loaders of accounts-api and ownsand-api. The Turbo
+// environment test checks that each `dev` task passes every variable that its
+// loader reads.
 const envLoaderInput =
-  /^servers\/accounts-api\/internal\/config\/(?![^/]*_test\.go$)[^/]+\.go$/;
+  /^servers\/(?:accounts|ownsand)-api\/internal\/config\/(?![^/]*_test\.go$)[^/]+\.go$/;
 
 // Publish only fixed test paths. A shared or unknown tooling input selects
 // the complete suite, even if another file selected a narrower set.

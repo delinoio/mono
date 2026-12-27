@@ -52,7 +52,7 @@ O SandRun não cobra pelo uso nesta versão. O OwnSand cobra seus [preços de us
 | Tarefa                                                               | Página                                                            |
 | -------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | Configurar o SandRun e executar o primeiro comando                   | [Início rápido](/pt-BR/guide/sandrun/quickstart)                  |
-| Verifique o grupo de dispositivos                                    | [Usar dispositivos do OwnSand](/pt-BR/guide/sandrun/ownsand-link) |
+| Verifique o pool de dispositivos                                     | [Usar dispositivos do OwnSand](/pt-BR/guide/sandrun/ownsand-link) |
 | Criar uma imagem com as ferramentas necessárias para o trabalho      | [Imagens de executores](/pt-BR/guide/sandrun/images)              |
 | Definir recursos, limites de tempo e prioridades                     | [Perfis de executor](/pt-BR/guide/sandrun/profiles)               |
 | Executar jobs de CI                                                  | [GitHub Actions](/pt-BR/guide/sandrun/github-actions)             |

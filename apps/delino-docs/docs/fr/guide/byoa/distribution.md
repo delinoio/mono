@@ -124,10 +124,10 @@ Installez chaque bundle sur une machine vierge et vérifiez que la liste des age
 BYOA ne contient aucun agent et n’en installe aucun. Plusieurs possibilités s’offrent à vous :
 
 - **L’utilisateur installe l’agent.** Le composant React `AgentSetup` affiche la commande d’installation officielle avec un bouton de copie et un bouton **Check again**. Vous n’avez aucun code à écrire.
-- **Votre application installe l’agent.** Lancez le programme d’installation officiel de l’éditeur depuis votre propre écran de configuration. Demandez ensuite à nouveau la liste des agents.
+- **Votre application installe l’agent.** Lancez le programme d’installation officiel du fournisseur depuis votre propre écran de configuration. Demandez ensuite à nouveau la liste des agents.
 - **Vous connaissez le chemin.** Indiquez le chemin absolu dans le champ `agent_path` de la politique. BYOA n’utilisera alors aucune autre installation de cet agent.
 
-Utilisez toujours le programme de l’éditeur sans le modifier et consultez d’abord [les conditions de l’éditeur](/fr/guide/byoa/agents#vendor-terms).
+Utilisez toujours le programme du fournisseur sans le modifier et consultez d’abord [les conditions des fournisseurs](/fr/guide/byoa/agents#vendor-terms).
 
 ## Mettre à jour byoa
 

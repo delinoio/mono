@@ -401,6 +401,101 @@ test("a dismissed pending creation leaves no state in the next dialog", async ()
   expect(name.value).toBe("Next Team");
 });
 
+test("names a taken organization URL at its field until the URL changes", async () => {
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  mount("/studio/", {
+    createOrganization: (request) => {
+      if (request.slug === "acme")
+        throw new ConnectError(
+          "organization slug is not available",
+          Code.AlreadyExists,
+        );
+      return { organization: { ...team, slug: request.slug } };
+    },
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  const dialog = await submitCreateOrganization("Acme");
+  const taken = messages.slugTaken.replace("{slug}", "acme");
+  expect((await within(dialog).findByRole("alert")).textContent).toBe(taken);
+  expect(within(dialog).queryByText(messages.failed)).toBeNull();
+  const slug = within(dialog).getByLabelText(messages.slug);
+  expect(slug.getAttribute("aria-invalid")).toBe("true");
+
+  fireEvent.change(slug, { target: { value: "acme-labs" } });
+  expect(within(dialog).queryByText(taken)).toBeNull();
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+  await waitFor(() => expect(replace).toHaveBeenCalledWith("/acme-labs/"));
+});
+
+test("keeps the general message for another creation failure", async () => {
+  mount("/studio/", {
+    createOrganization: () => {
+      throw new ConnectError("database is down", Code.Unavailable);
+    },
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  const dialog = await submitCreateOrganization("Acme");
+  expect((await within(dialog).findByRole("alert")).textContent).toBe(
+    messages.failed,
+  );
+  expect(
+    within(dialog).getByLabelText(messages.slug).getAttribute("aria-invalid"),
+  ).not.toBe("true");
+});
+
+test.each([
+  ["filled from the name", "name", "Personal Team"],
+  ["typed by hand", "slug", "personal-team"],
+] as const)(
+  "explains a reserved personal- URL %s without sending it",
+  (_case, field, value) => {
+    const onSubmit = rs.fn();
+    render(
+      <I18nProvider initial={{ lang: "en", messages }}>
+        <CreateOrganizationDialog
+          open
+          onOpenChange={() => {}}
+          pending={false}
+          error={null}
+          onSubmit={onSubmit}
+        />
+      </I18nProvider>,
+    );
+    const dialog = screen.getByRole("dialog");
+    const name = within(dialog).getByLabelText(messages.name);
+    const slug = within(dialog).getByLabelText(
+      messages.slug,
+    ) as HTMLInputElement;
+    const create = within(dialog).getByRole("button", {
+      name: messages.create,
+    });
+    if (field === "slug")
+      fireEvent.change(name, { target: { value: "Operations" } });
+
+    fireEvent.change(field === "name" ? name : slug, { target: { value } });
+    expect(slug.value).toBe("personal-team");
+    expect(within(dialog).getByText(messages.slugReserved)).toBeTruthy();
+    expect(slug.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(create);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(slug);
+
+    fireEvent.change(slug, { target: { value: "personal" } });
+    expect(within(dialog).queryByText(messages.slugReserved)).toBeNull();
+    fireEvent.click(create);
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ slug: "personal" }),
+    );
+  },
+);
+
 test("does not fall back to a personal product on an inaccessible route", async () => {
   mount("/studio/ownsand", {
     listOrganizations: () => ({
@@ -734,7 +829,7 @@ test.each([
         open
         onOpenChange={() => {}}
         pending={false}
-        error={false}
+        error={null}
         onSubmit={onSubmit}
       />
     </I18nProvider>,
@@ -760,7 +855,7 @@ test("keeps a manually edited team slug and rejects a trailing hyphen", () => {
         open
         onOpenChange={() => {}}
         pending={false}
-        error={false}
+        error={null}
         onSubmit={() => {}}
       />
     </I18nProvider>,
@@ -790,7 +885,7 @@ test.each([
           open
           onOpenChange={() => {}}
           pending={false}
-          error={false}
+          error={null}
           onSubmit={onSubmit}
         />
       </I18nProvider>,

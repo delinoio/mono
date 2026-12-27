@@ -149,6 +149,7 @@ const expectedPassThroughEnv = {
     "R2_SECRET_ACCESS_KEY",
     "RELAY_ORIGIN",
     "RUN_MIGRATIONS",
+    "SANDRUN_CLIENT_ID",
     "SENTRY_*",
     "SNAPSHOT_PART_SIZE_BYTES",
     "STUN_ADDR",
@@ -301,12 +302,18 @@ const expectedPassThroughEnv = {
   ],
 };
 
-// The Go configuration loader of a server declares every variable that it reads
-// as an `Env*` constant. Its `dev` task must pass each of them, or a shell
-// value is removed before the server starts.
+// The Go configuration loader of a server declares the variables that it reads
+// as `Env*` constants. Its `dev` task must pass each of them, or a shell value
+// is removed before the server starts. A name that the loader passes to a
+// lookup as a string literal counts too, so that it cannot escape the check.
 const envLoaders = {
   "@servers/accounts-api#dev": "servers/accounts-api/internal/config",
+  "@servers/ownsand-api#dev": "servers/ownsand-api/internal/config",
 };
+const loaderVariablePatterns = [
+  /^[ \t]*(?:const[ \t]+)?Env\w*[ \t]*=[ \t]*"([^"]+)"/gm,
+  /\b(?:get|lookup|lookupNonEmpty)\((?:lookup,\s*)?"([^"]+)"/g,
+];
 
 function loaderSources(base, directory) {
   return readdirSync(join(base, directory))
@@ -315,13 +322,13 @@ function loaderSources(base, directory) {
 }
 
 function loaderVariables(base, directory) {
-  return loaderSources(base, directory).flatMap((path) =>
-    [
-      ...readFileSync(join(base, path), "utf8").matchAll(
-        /^[ \t]*(?:const[ \t]+)?Env\w*[ \t]*=[ \t]*"([^"]+)"/gm,
-      ),
-    ].map(([, name]) => name),
-  );
+  const names = loaderSources(base, directory).flatMap((path) => {
+    const source = readFileSync(join(base, path), "utf8");
+    return loaderVariablePatterns.flatMap((pattern) =>
+      [...source.matchAll(pattern)].map(([, name]) => name),
+    );
+  });
+  return [...new Set(names)];
 }
 
 // Workspace directories named explicitly or by a single-level workspace glob.
@@ -476,7 +483,7 @@ function devTaskProblems(cwd) {
       tasks.get(taskId)?.resolvedTaskDefinition.passThroughEnv ?? [];
     const variables = loaderVariables(cwd, directory);
     if (variables.length === 0) {
-      problems.push(`${directory} declares no Env* variable`);
+      problems.push(`${directory} declares no environment variable`);
     }
     for (const name of variables) {
       if (!passed.some((pattern) => posix.matchesGlob(name, pattern))) {
@@ -649,6 +656,29 @@ test("a loader variable that a dev task does not pass fails and names both", asy
       'package config\n\nconst EnvNewSetting = "NEW_SETTING"\n',
     );
     assert.deepEqual(devTaskProblems(cwd), [problem("NEW_SETTING")]);
+  });
+
+  await t.test("a new literal read in the loader", (t) => {
+    const cwd = copyTurboConfiguration(t);
+    writeFileSync(
+      join(cwd, directory, "added.go"),
+      'package config\n\nvar value = get("LITERAL_SETTING")\n',
+    );
+    assert.deepEqual(devTaskProblems(cwd), [problem("LITERAL_SETTING")]);
+  });
+
+  await t.test("a variable of the ownsand-api loader", (t) => {
+    const cwd = copyTurboConfiguration(t);
+    const file = join(cwd, "servers/ownsand-api/turbo.json");
+    const config = JSON.parse(readFileSync(file, "utf8"));
+    config.tasks.dev.passThroughEnv = config.tasks.dev.passThroughEnv.filter(
+      (name) => name !== "SANDRUN_CLIENT_ID",
+    );
+    writeFileSync(file, JSON.stringify(config));
+    const missing =
+      "@servers/ownsand-api#dev does not pass SANDRUN_CLIENT_ID, which the loader in servers/ownsand-api/internal/config reads";
+    const problems = devTaskProblems(cwd);
+    assert.ok(problems.includes(missing), JSON.stringify(problems));
   });
 
   await t.test("a removed pass-through entry", (t) => {
