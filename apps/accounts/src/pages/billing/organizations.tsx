@@ -112,7 +112,7 @@ export function OrganizationsSection() {
                       <StatusBadge org={org} />
                       {org.service === ServiceId.OWNSAND ? (
                         <a
-                          href={`${urls.ownsand}/orgs/${encodeURIComponent(org.organizationId)}/settings`}
+                          href={`${urls.console}/orgs/${encodeURIComponent(org.organizationId)}/ownsand/settings`}
                           target="_blank"
                           rel="noopener noreferrer"
                         >

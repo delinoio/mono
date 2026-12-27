@@ -2,7 +2,7 @@
 
 ## Scope
 
-`apps/console/` is the browser application of [Delino Console](project-console.md). Product contracts continue to own their pages and operations. The directory layer shows access and activation at each product root. Until a product switches its API and pages, users still manage its resources at its original console.
+`apps/console/` is the browser application of [Delino Console](project-console.md). Product contracts continue to own their pages and operations. The directory layer shows access and activation at each product root. The five product modules ship only in `@apps/console`. They have no standalone development server or Pages deployment. Keep the self-hosted Gateway, Accounts, CLI and SDK entry points independent.
 
 ## Runtime and Language
 
@@ -20,6 +20,8 @@ On sign-in ensure the personal organization, then list all pages of current memb
 
 `/` selects an accessible organization. `/{slug}/` shows its product catalog. Product roots are `/{slug}/ownsand`, `/{slug}/sandrun`, `/{slug}/sandcrew`, `/{slug}/sandflow` and `/{slug}/gateway`. Each has its own overview, navigation, settings and resource routes. Organization settings use `/{slug}/settings/{members,permissions,billing}`. Preserve the selected organization on product switches. Resolve an incoming route against current membership before showing resource data. Do not redirect an inaccessible deep link to the same resource in a different organization.
 
+For clients without a slug, resolve `/products/{product}` in the personal organization and `/orgs/{id}/{product}/...` against the current directory. Check product access before redirecting to the canonical slug. Reject unknown IDs and products.
+
 The catalog supplies route builders, navigation and lazy entry points. Product modules use these interfaces, not another product's internals. A link from a run to a session uses the organization recorded for that attempt. Keep invitation handoffs, GitHub installation callbacks and push notification targets distinct from sign-in.
 
 Listing products does not provision resources. Use the first successful device registration, runner configuration, agent setup, workflow save or hosted workspace creation to record use. A failed operation, a page view and a delegated operation for a different product do not activate a product. A product retries an unacknowledged activation after its local commit. A repeated notification does not change the original activation.
@@ -30,7 +32,7 @@ Scope query keys and subscriptions by subject, organization ID and product. Canc
 
 ## Security
 
-Request an access token for the receiving API only. A product rechecks current membership and product access server-side and enforces its own ownership policy. Do not use a catalog entry, organization role alone or product activation as authorization. On a failed access check do not serve cached private data.
+Request an access token for the receiving API only. A product rechecks current membership and product access server-side and enforces its own ownership policy. Do not use a catalog entry, organization role alone or product activation as authorization. On a failed access check do not serve cached private data. OwnSand and SandRun hide the mounted organization view if an organization refresh fails.
 
 ## Logging
 
@@ -44,11 +46,17 @@ Validate the application with workspace type checks, builds, unit tests and brow
 
 The shell calls Accounts for organization state. Each module connects directly to its own API. Hosted Gateway may reuse embedded Gateway pages without changing the self-hosted identity model.
 
-The SandFlow route loads `@apps/sandflow/embed` with a separate query cache. It requests `sandflow:use` for `https://sandflow.api.delino.io`, sends the verified directory ID in `Delino-Organization-Id` and never sends the Accounts token to SandFlow. `PUBLIC_SANDFLOW_API_ORIGIN` can override the trusted API origin, not the audience. Use this route with the [shared-directory configuration](servers-sandflow-api-foundation.md#shared-directory). A denied check or an unavailable directory removes the workflow view.
+OwnSand and SandRun load their own modules at `/{slug}/ownsand` and `/{slug}/sandrun`. Use the respective API audience and `ownsand:use` or `sandrun:use`. Configure trusted development origins with `PUBLIC_OWNSAND_API_ORIGIN` and `PUBLIC_SANDRUN_API_ORIGIN`. Each router converts resource links and history entries to the selected slug. A route never supplies a different organization ID. Use the shared settings for membership, transfer and deletion. Product settings such as runner limits, device policy and billing remain in the product.
+
+Register `https://console.delino.io/github/setup` as the GitHub App setup URL. Store only the initiating organization ID in session storage before leaving. Capture the single-use installation parameters in memory and clear the query before loading catalogs. Require a matching active membership and a SandRun grant. SandRun verifies the installation state and organization. Do not retry a lost handoff with another organization.
+
+At cutover, deploy the APIs with shared directory mode, allow the Console origin and validate the new routes before retiring the five former Pages sites and Logto registrations. Removing the deploy manifests does not delete existing hosted resources. Redirect old public entry points to Console without forwarding secrets. Keep product API, relay, webhook and self-hosted Gateway origins unchanged.
+
+The SandFlow route loads `@console/sandflow/embed` with a separate query cache. It requests `sandflow:use` for `https://sandflow.api.delino.io`, sends the verified directory ID in `Delino-Organization-Id` and never sends the Accounts token to SandFlow. `PUBLIC_SANDFLOW_API_ORIGIN` can override the trusted API origin, not the audience. Use this route with the [shared-directory configuration](servers-sandflow-api-foundation.md#shared-directory). A denied check or an unavailable directory removes the workflow view. A lost start response preserves the pending request ID so a retry cannot duplicate the run.
 
 Gateway Cloud loads the hosted workspace and Hybrid installation pages at `/{slug}/gateway`. Request `gateway:manage` for `https://gateway.api.delino.io`. `PUBLIC_GATEWAY_API_ORIGIN` can change the trusted API origin, not the audience. Use [shared directory mode](servers-gateway-api-contract.md#shared-directory) on the receiving API. The Access page lets a Gateway administrator create the first team and workspace.
 
-SandCrew loads `@apps/sandcrew/embed` at `/{slug}/sandcrew`, using `sandcrew:use` for `https://sandcrew.api.delino.io`. Override the trusted origin with `PUBLIC_SANDCREW_API_ORIGIN`. Enable [shared directory mode](servers-sandcrew-api-foundation.md#shared-directory). The web push worker sends an organization ID and session ID to the shell, which resolves the current slug only after sign-in and an access check.
+SandCrew loads `@console/sandcrew/embed` at `/{slug}/sandcrew`, using `sandcrew:use` for `https://sandcrew.api.delino.io`. Override the trusted origin with `PUBLIC_SANDCREW_API_ORIGIN`. Enable [shared directory mode](servers-sandcrew-api-foundation.md#shared-directory). The web push worker sends an organization ID and session ID to the shell, which resolves the current slug only after sign-in and an access check.
 
 ## Change Triggers
 

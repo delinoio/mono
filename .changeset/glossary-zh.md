@@ -3,11 +3,8 @@
 "@apps/delino-docs": patch
 "@apps/delino-site": patch
 "@apps/gateway": patch
-"@apps/gateway-cloud": patch
+"@apps/console": patch
 "@apps/lino": patch
-"@apps/ownsand": patch
-"@apps/sandcrew": patch
-"@apps/sandrun": patch
 "delino-gateway": patch
 ---
 

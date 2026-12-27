@@ -284,31 +284,6 @@ const expectedPassThroughEnv = {
     "https_proxy",
     "no_proxy",
   ],
-  "@apps/ownsand#dev": [
-    "PORTLESS",
-    "PORTLESS_*",
-    "PUBLIC_API_ORIGIN",
-    "PUBLIC_LOGTO_APP_ID",
-    "PUBLIC_LOGTO_ENDPOINT",
-    "PUBLIC_LOGTO_SCOPES",
-    "PUBLIC_OWNSAND_MOCK_API",
-  ],
-  "@apps/sandrun#dev": [
-    "PORTLESS",
-    "PORTLESS_*",
-    "PUBLIC_API_ORIGIN",
-    "PUBLIC_LOGTO_APP_ID",
-    "PUBLIC_LOGTO_ENDPOINT",
-    "PUBLIC_LOGTO_SCOPES",
-    "PUBLIC_SANDRUN_MOCK_API",
-  ],
-  "@apps/gateway-cloud#dev": [
-    "PORTLESS",
-    "PORTLESS_*",
-    "PUBLIC_API_ORIGIN",
-    "PUBLIC_LOGTO_APP_ID",
-    "PUBLIC_LOGTO_ENDPOINT",
-  ],
   "@apps/console#dev": [
     "PORTLESS",
     "PORTLESS_*",
@@ -316,24 +291,10 @@ const expectedPassThroughEnv = {
     "PUBLIC_GATEWAY_API_ORIGIN",
     "PUBLIC_LOGTO_APP_ID",
     "PUBLIC_LOGTO_ENDPOINT",
+    "PUBLIC_OWNSAND_API_ORIGIN",
     "PUBLIC_SANDCREW_API_ORIGIN",
     "PUBLIC_SANDFLOW_API_ORIGIN",
-  ],
-  "@apps/sandflow#dev": [
-    "PORTLESS",
-    "PORTLESS_*",
-    "PUBLIC_API_ORIGIN",
-    "PUBLIC_LOGTO_APP_ID",
-    "PUBLIC_LOGTO_ENDPOINT",
-  ],
-  "@apps/sandcrew#dev": [
-    "PORTLESS",
-    "PORTLESS_*",
-    "PUBLIC_API_ORIGIN",
-    "PUBLIC_LOGTO_APP_ID",
-    "PUBLIC_LOGTO_ENDPOINT",
-    "PUBLIC_LOGTO_SCOPES",
-    "PUBLIC_SANDCREW_MOCK_API",
+    "PUBLIC_SANDRUN_API_ORIGIN",
   ],
 };
 
@@ -510,8 +471,7 @@ test("workspace glob comments preserve the app configs and dev tasks", async (t)
         "apps/delino-docs",
         "apps/delino-site",
         "apps/gateway",
-        "apps/ownsand",
-        "apps/sandrun",
+        "apps/console",
       ]) {
         for (const file of ["package.json", "turbo.json"]) {
           const path = `${directory}/${file}`;
@@ -599,9 +559,9 @@ test("removing a pass-through entry fails and names the dev task", async (t) => 
       taskId: "@apps/accounts#dev",
     },
     {
-      path: "apps/ownsand/turbo.json",
-      entry: "PUBLIC_OWNSAND_MOCK_API",
-      taskId: "@apps/ownsand#dev",
+      path: "apps/console/turbo.json",
+      entry: "PUBLIC_OWNSAND_API_ORIGIN",
+      taskId: "@apps/console#dev",
     },
     {
       path: "apps/delino-docs/turbo.json",
@@ -635,7 +595,7 @@ test("removing a pass-through entry fails and names the dev task", async (t) => 
 // input, Turbo restores the earlier result of the task after they change.
 const licenseTexts = "apps/delidev/license-texts";
 const externalReads = {
-  "@apps/gateway-cloud#test": ["oss-servers/gateway/managed.go"],
+  "@console/gateway-cloud#test": ["oss-servers/gateway/managed.go"],
   "@apps/lino#build": [
     "apps/delidev/third-party-licenses.mjs",
     ...readdirSync(join(root, licenseTexts)).map(

@@ -131,6 +131,7 @@ test("only pull requests with changed test files select the repeat job", (t) => 
   f.git("mv", "old.test.js", "new name.test.js");
   f.write("apps/a/src/page.test.tsx", "modified");
   f.write("apps/a/e2e/page.e2e.ts");
+  f.write("packages/console-sandrun/e2e/profiles.e2e.ts");
   f.write("src/one_test.go");
   f.write("src/unit.rs", "#[test] fn example() {}");
   f.write("packages/ownsand-sdk/src/e2e.test.ts");
@@ -138,7 +139,10 @@ test("only pull requests with changed test files select the repeat job", (t) => 
   assert.deepEqual(Object.fromEntries(changedTests(f.cwd, base, head)), {
     node: ["new name.test.js"],
     rstest: ["apps/a/src/page.test.tsx"],
-    e2e: ["apps/a/e2e/page.e2e.ts"],
+    e2e: [
+      "apps/a/e2e/page.e2e.ts",
+      "packages/console-sandrun/e2e/profiles.e2e.ts",
+    ],
     go: ["packages/ownsand-sdk/src/e2e.test.ts", "src/one_test.go"],
     rust: ["src/unit.rs"],
   });
@@ -1784,8 +1788,8 @@ test("app paths and shared workspace inputs select e2e suites", async (t) => {
 
 test("console, control plane and agent paths select the real API suite", () => {
   for (const path of [
-    "apps/ownsand/src/App.tsx",
-    "apps/ownsand/e2e-api/console.e2e.ts",
+    "packages/console-ownsand/src/App.tsx",
+    "packages/console-ownsand/e2e-api/console.e2e.ts",
     "packages/delino-ui/src/dialog.tsx",
     "protos/delino/ownsand/v1/common_pb.ts",
     "servers/ownsand-api/internal/api/sandboxes.go",
@@ -1797,8 +1801,8 @@ test("console, control plane and agent paths select the real API suite", () => {
     "go/uuidv7/uuidv7.go",
     "go/byoa/agent/find.go",
     "apps/accounts/e2e-api.config.ts",
-    "apps/sandrun/src/App.tsx",
-    "apps/sandcrew/e2e-api/organizations.e2e.ts",
+    "packages/console-sandrun/src/App.tsx",
+    "packages/console-sandcrew/e2e-api/organizations.e2e.ts",
     "scripts/dev/e2e-api/run.ts",
     "servers/sandrun-api/internal/api/work.go",
     "protos/delino/sandrun/v1/work.pb.go",
@@ -1825,9 +1829,9 @@ test("the real API suites cover all console dependencies", () => {
   const packages = readWorkspacePackages(root);
   const directories = new Set([
     "apps/accounts",
-    "apps/ownsand",
-    "apps/sandrun",
-    "apps/sandcrew",
+    "packages/console-ownsand",
+    "packages/console-sandrun",
+    "packages/console-sandcrew",
   ]);
   for (const directory of directories) {
     const { manifest } = packages.find(({ dir }) => dir === directory);
@@ -3154,7 +3158,7 @@ test("manifests, lockfiles and the policy select the license check", (t) => {
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "package.json",
-    "apps/ownsand/package.json",
+    "packages/console-ownsand/package.json",
     "go.mod",
     "go.sum",
     "Cargo.lock",
@@ -3173,7 +3177,7 @@ test("manifests, lockfiles and the policy select the license check", (t) => {
     assert.equal(plan(f.cwd, f.base, f.commit()).licenses, true, path);
   }
   for (const path of [
-    "apps/ownsand/src/index.tsx",
+    "apps/console/src/index.tsx",
     "servers/accounts-api/main.go",
     "apps/delidev/src-tauri/src/lib.rs",
     "scripts/ci/dependency-licenses.test.mjs",

@@ -3,9 +3,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { describe, expect, test } from "@rstest/core";
-import ownsandConfig from "../../ownsand/e2e.config.ts";
-import sandCrewConfig from "../../sandcrew/e2e.config.ts";
-import sandRunConfig from "../../sandrun/e2e.config.ts";
+import ownsandConfig from "../../../packages/console-ownsand/e2e.config.ts";
+import sandCrewConfig from "../../../packages/console-sandcrew/e2e.config.ts";
+import sandRunConfig from "../../../packages/console-sandrun/e2e.config.ts";
 import accountsConfig from "../e2e.config.ts";
 
 // An e2e app command that lets Rsbuild read `.env` and `.env.local` makes the
@@ -28,7 +28,7 @@ describe("e2e app command", () => {
       },
     },
     {
-      directory: "ownsand",
+      directory: "../packages/console-ownsand",
       config: ownsandConfig,
       configArgs: ["--config", "e2e/rsbuild.config.ts"],
       env: {
@@ -37,7 +37,7 @@ describe("e2e app command", () => {
       },
     },
     {
-      directory: "sandrun",
+      directory: "../packages/console-sandrun",
       config: sandRunConfig,
       configArgs: [
         "--mode",
@@ -48,7 +48,7 @@ describe("e2e app command", () => {
       env: { NODE_ENV: "production", PUBLIC_SANDRUN_MOCK_API: " true " },
     },
     {
-      directory: "sandcrew",
+      directory: "../packages/console-sandcrew",
       config: sandCrewConfig,
       configArgs: [
         "--mode",
@@ -94,12 +94,16 @@ describe("e2e app command", () => {
   }
 
   test("passes --no-env in every app e2e config that has a .env.example", () => {
-    const guarded = readdirSync(appsDirectory, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => new URL(`${entry.name}/`, appsDirectory))
+    const guarded = [appsDirectory, new URL("../packages/", appsDirectory)]
+      .flatMap((root) =>
+        readdirSync(root, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => new URL(`${entry.name}/`, root)),
+      )
       .filter(
         (dir) =>
-          existsSync(new URL(".env.example", dir)) &&
+          (existsSync(new URL(".env.example", dir)) ||
+            dir.pathname.includes("/packages/console-")) &&
           existsSync(new URL("e2e.config.ts", dir)),
       );
     expect(guarded.length).toBeGreaterThanOrEqual(2);

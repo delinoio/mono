@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
+import { create } from "@bufbuild/protobuf";
 import { createRouterTransport, type ServiceImpl } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import {
+  OrganizationSchema,
   OrganizationKind,
   OrganizationRole,
   OrganizationService,
   Product,
   ProductRole,
 } from "@delino/accounts-protos/v1/organization_pb";
-import { afterEach, expect, test } from "@rstest/core";
+import { afterEach, expect, rs, test } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import {
@@ -19,7 +21,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import messages from "../i18n/messages/en.json";
-import { callbackTarget } from "./catalog.ts";
+import { callbackTarget, productTarget } from "./catalog.ts";
 import { Directory } from "./Directory.tsx";
 import { I18nProvider } from "./i18n.ts";
 
@@ -92,6 +94,23 @@ test("a session link resolves the selected team and its current user", async () 
   );
   await screen.findByText("shared:viewer");
 });
+
+for (const path of [
+  "/studio/sandrun/profiles",
+  "/studio/ownsand/devices/abc",
+]) {
+  test("opens the resolved product at " + path, async () => {
+    mount(
+      path,
+      {},
+      {
+        ownsand: (org) => <p>ownsand:{org.organizationId}</p>,
+        sandrun: (org) => <p>sandrun:{org.organizationId}</p>,
+      },
+    );
+    await screen.findByText(path.split("/")[2] + ":shared");
+  });
+}
 
 test("a notification cannot fall back to another organization", async () => {
   mount("/orgs/unknown/sessions/01");
@@ -225,3 +244,37 @@ test("targets the member and product independently of organization role", async 
     grant: { product: Product.SANDFLOW, role: ProductRole.ADMIN },
   });
 });
+
+test("resolves only a granted product under the current slug", () => {
+  const org = create(OrganizationSchema, team);
+  expect(productTarget(org, ["ownsand", "settings"])).toBe(
+    "/studio/ownsand/settings",
+  );
+  expect(productTarget(org, ["sandrun", "..", "settings"])).toBeUndefined();
+  expect(productTarget(org, ["settings"])).toBeUndefined();
+  expect(productTarget(undefined, ["sandcrew"])).toBeUndefined();
+  expect(
+    productTarget(
+      create(OrganizationSchema, {
+        ...team,
+        membership: { ...owner, role: OrganizationRole.MEMBER },
+      }),
+      ["sandrun", "profiles"],
+    ),
+  ).toBeUndefined();
+});
+
+for (const [incoming, canonical] of [
+  ["/products/sandflow", "/personal-me/sandflow"],
+  ["/orgs/shared/ownsand/settings", "/studio/ownsand/settings"],
+  ["/orgs/shared/sessions/abc", "/studio/sandcrew/sessions/abc"],
+  ["/orgs/shared/sandcrew/sessions/abc", "/studio/sandcrew/sessions/abc"],
+]) {
+  test("resolves " + incoming + " after loading the directory", async () => {
+    using replace = rs
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => {});
+    mount(incoming);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(canonical));
+  });
+}
