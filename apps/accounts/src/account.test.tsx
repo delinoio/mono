@@ -455,6 +455,81 @@ describe("account management pages", () => {
     );
   });
 
+  const leavePreferences = async () => {
+    fireEvent.click(screen.getByRole("link", { name: "Profile" }));
+    await screen.findByRole("heading", { name: "Profile", level: 1 });
+  };
+
+  test("Preferences: discards an unsaved appearance preview when leaving the page", async () => {
+    const api = createFakeApi();
+    renderApp("/account/preferences", { api, strict: true });
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    // A reload now must show the saved appearance.
+    expect(window.localStorage.getItem("delino.appearance")).toBeNull();
+
+    await leavePreferences();
+
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(window.localStorage.getItem("delino.appearance")).toBeNull();
+  });
+
+  test("Preferences: restores the saved appearance over an unsaved preview, also when storage is blocked", async () => {
+    const getItem = Storage.prototype.getItem;
+    const setItem = Storage.prototype.setItem;
+    const removeItem = Storage.prototype.removeItem;
+    const blocked = () => {
+      throw new DOMException("blocked", "SecurityError");
+    };
+    try {
+      for (const storageBlocked of [false, true]) {
+        if (storageBlocked) {
+          Storage.prototype.getItem = blocked;
+          Storage.prototype.setItem = blocked;
+          Storage.prototype.removeItem = blocked;
+        }
+        const api = createFakeApi();
+        api.accountPreferences = {
+          ...api.accountPreferences,
+          appearance: AccountAppearance.DARK,
+        };
+        renderApp("/account/preferences", { api });
+        await waitFor(() => {
+          expect(document.documentElement.dataset.theme).toBe("dark");
+        });
+
+        fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+        expect(document.documentElement.dataset.theme).toBe("light");
+        await leavePreferences();
+
+        expect(document.documentElement.dataset.theme).toBe("dark");
+        cleanup();
+        delete document.documentElement.dataset.theme;
+      }
+    } finally {
+      Storage.prototype.getItem = getItem;
+      Storage.prototype.setItem = setItem;
+      Storage.prototype.removeItem = removeItem;
+    }
+  });
+
+  test("Preferences: keeps an explicitly saved appearance after leaving the page", async () => {
+    const api = createFakeApi();
+    renderApp("/account/preferences", { api });
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Dark" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+    await waitFor(() => {
+      expect(window.localStorage.getItem("delino.appearance")).toBe("dark");
+    });
+    await leavePreferences();
+
+    expect(api.accountPreferences.appearance).toBe(AccountAppearance.DARK);
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(window.localStorage.getItem("delino.appearance")).toBe("dark");
+  });
+
   test("Danger zone: blocks deletion while owning a billing account, exports data, and deletes once blockers clear", async () => {
     const api = createFakeApi();
     api.userId = OWNER;

@@ -29,16 +29,27 @@ export function appearanceFromValue(value: string): AccountAppearance {
   }
 }
 
-/** Applies the chosen appearance to the document root and local storage. */
-export function applyAppearance(appearance: AccountAppearance): void {
+/**
+ * The last saved appearance of this page load. It is read only when the browser
+ * blocks storage, so that discarding a preview still restores the saved value.
+ */
+let lastSavedAppearance = AccountAppearance.SYSTEM;
+
+/** Shows an appearance on the document root without saving it. */
+export function previewAppearance(appearance: AccountAppearance): void {
+  if (typeof document === "undefined") return;
   const mode = appearanceToValue(appearance);
-  if (typeof document !== "undefined") {
-    if (mode === "system") {
-      delete document.documentElement.dataset.theme;
-    } else {
-      document.documentElement.dataset.theme = mode;
-    }
+  if (mode === "system") {
+    delete document.documentElement.dataset.theme;
+  } else {
+    document.documentElement.dataset.theme = mode;
   }
+}
+
+/** Stores a saved appearance for the next load without showing it. */
+export function storeSavedAppearance(appearance: AccountAppearance): void {
+  lastSavedAppearance = appearance;
+  const mode = appearanceToValue(appearance);
   try {
     if (mode === "system") {
       window.localStorage.removeItem(APPEARANCE_STORAGE_KEY);
@@ -50,20 +61,24 @@ export function applyAppearance(appearance: AccountAppearance): void {
   }
 }
 
-/** Restores any saved appearance preference before render. */
+/** Applies a saved appearance to the document root and local storage. */
+export function applyAppearance(appearance: AccountAppearance): void {
+  previewAppearance(appearance);
+  storeSavedAppearance(appearance);
+}
+
+/**
+ * Shows the saved appearance again: before the first render, and when an
+ * unsaved preview is discarded.
+ */
 export function restoreSavedAppearance(): AccountAppearance {
+  let saved = lastSavedAppearance;
   try {
     const raw = window.localStorage.getItem(APPEARANCE_STORAGE_KEY);
-    if (raw === "light") {
-      applyAppearance(AccountAppearance.LIGHT);
-      return AccountAppearance.LIGHT;
-    }
-    if (raw === "dark") {
-      applyAppearance(AccountAppearance.DARK);
-      return AccountAppearance.DARK;
-    }
+    saved = appearanceFromValue(raw ?? "system");
   } catch {
     // Ignore blocked storage.
   }
-  return AccountAppearance.SYSTEM;
+  previewAppearance(saved);
+  return saved;
 }
