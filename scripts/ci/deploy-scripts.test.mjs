@@ -4308,6 +4308,7 @@ function runTargets(
   mkdirSync(bin);
   writeFileSync(join(dir, "calls.log"), "");
   if (jqRows !== undefined) targetsJqWrapper(bin, jqRows, jqExit);
+  shellStub(bin, "sleep");
   shellStub(
     bin,
     "pnpm",
@@ -5165,6 +5166,70 @@ test(
 );
 
 test(
+  "targets retry only the manifest lookup when a pushed tag is not yet visible",
+  { skip },
+  (t) => {
+    const result = runTargets(t, "servers", {
+      dockerBody: `if [[ "$1 $2" == "buildx imagetools" ]]; then
+  if [[ ! -e "$STUB_DIR/visible" ]]; then
+    touch "$STUB_DIR/visible"
+    echo 'partial output'
+    echo "ERROR: $4: not found" >&2
+    exit 1
+  fi
+  echo '{"digest":"${digest}"}'
+fi`,
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const ref = `ghcr.io/delinoio/mono/api:${"a".repeat(40)}`;
+    const inspect = `docker buildx imagetools inspect ${ref} --format {{json .Manifest}}`;
+    assert.deepEqual(result.calls.slice(3, 8), [
+      `docker push --quiet ${ref}`,
+      inspect,
+      "sleep 2",
+      inspect,
+      "guard ",
+    ]);
+    assert.ok(result.calls[8].startsWith("ssh "));
+    assert.ok(
+      result.calls[8].includes(`api ghcr.io/delinoio/mono/api@${digest} `),
+    );
+  },
+);
+
+test(
+  "targets stop before deployment when the pushed tag stays unavailable",
+  { skip },
+  (t) => {
+    const result = runTargets(t, "servers", {
+      dockerBody: `if [[ "$1 $2" == "buildx imagetools" ]]; then
+  echo '{"digest":"${digest}"}'
+  echo "ERROR: $4: not found" >&2
+  exit 1
+fi`,
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /not found/);
+    assert.match(result.stderr, /after 5 attempts/);
+    const ref = `ghcr.io/delinoio/mono/api:${"a".repeat(40)}`;
+    const inspect = `docker buildx imagetools inspect ${ref} --format {{json .Manifest}}`;
+    assert.deepEqual(result.calls.slice(3), [
+      `docker push --quiet ${ref}`,
+      inspect,
+      "sleep 2",
+      inspect,
+      "sleep 4",
+      inspect,
+      "sleep 8",
+      inspect,
+      "sleep 16",
+      inspect,
+    ]);
+    assert.doesNotMatch(result.summary, /VPS service/);
+  },
+);
+
+test(
   "targets stop when the registry returns no digest or the remote deploy fails",
   { skip },
   (t) => {
@@ -5173,6 +5238,7 @@ test(
     });
     assert.equal(noDigest.status, 1);
     assert.match(noDigest.stderr, /returned no digest/);
+    assert.ok(!noDigest.calls.some((call) => call.startsWith("sleep ")));
     assert.ok(!noDigest.calls.some((call) => call.startsWith("ssh ")));
     const failed = runTargets(t, "servers", { sshBody: "exit 1" });
     assert.equal(failed.status, 1);

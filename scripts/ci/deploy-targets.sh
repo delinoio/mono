@@ -104,6 +104,25 @@ check_plan() {
   CHANGESET_PLAN_FILE="${CHANGESET_PLAN_FILE:-}" "$guard" < /dev/null
 }
 
+# GHCR can report a freshly pushed tag as missing. Until registries guarantee
+# immediate visibility, retry only the lookup and discard failed attempts'
+# stdout so that only a successful response reaches the digest checks.
+inspect_manifest() {
+  local ref="$1" delay manifest
+  for delay in 0 2 4 8 16; do
+    if (( delay > 0 )); then
+      echo "::warning::Manifest lookup for $ref failed. Retrying in ${delay}s." >&2
+      sleep "$delay" || return 1
+    fi
+    if manifest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' < /dev/null)"; then
+      printf '%s\n' "$manifest"
+      return 0
+    fi
+  done
+  echo "::error::Could not inspect $ref after 5 attempts." >&2
+  return 1
+}
+
 # Pushes each server image to the registry, reads the configuration of the
 # server from Infisical and waits for the selected provider to report health.
 # `vps-deploy.sh` waits for the health check on the VPS, so its exit code is
@@ -190,7 +209,7 @@ deploy_servers() {
     fi
     # Fly reports the running platform manifest. An index can also include
     # BuildKit attestations, so only a unique linux/amd64 image can match.
-    digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' < /dev/null \
+    digest="$(inspect_manifest "$ref" \
       | jq -r --arg target "$target" '
           if $target == "fly" and has("manifests") then
             [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")]
