@@ -1689,6 +1689,53 @@ test("a here-document terminator matches on CRLF and LF line endings", () => {
   );
 });
 
+test("a shift in a shell array subscript does not open a here-document", () => {
+  for (const operand of ["shift", "2", "$shift", "${shift}", "SHIFT_2"]) {
+    assert.deepEqual(
+      reportedCommentLines(
+        "a.sh",
+        "shift=1",
+        `values[1<<${operand}]=x`,
+        "# 설명",
+      ),
+      [3],
+      operand,
+    );
+  }
+  assert.deepEqual(
+    reportedCommentLines(
+      "a.sh",
+      "echo ${values[1<<shift]}",
+      "values[a[1]<<shift]=x",
+      "# 설명",
+    ),
+    [3],
+  );
+  // The same text after a command word is a real here-document.
+  assert.deepEqual(
+    reportedCommentLines(
+      "a.sh",
+      "cat <<shift",
+      "values[1<<shift]=x # 설명",
+      "shift",
+      "echo ok # 설명",
+    ),
+    [4],
+  );
+  // A subscript that never closes ends with its line.
+  assert.deepEqual(
+    reportedCommentLines(
+      "a.sh",
+      "echo a[b",
+      "cat <<EOF",
+      "# 설명",
+      "EOF",
+      "# 설명",
+    ),
+    [5],
+  );
+});
+
 test("JSX text is not code, and comments inside JSX are comments", () => {
   assert.deepEqual(
     reportedCommentLines(

@@ -149,7 +149,8 @@ const ShellPatternExpansionPattern =
 function readHeredoc(text, start) {
   const opener = matchAt(HeredocPattern, text, start);
   const wordStart = start + opener[0].length;
-  // A digit or `=` there is the operand of a shift, as in `values[1<<2]`.
+  // A digit or `=` there is the operand of a shift, as in `values[1<<2]`. A
+  // named operand is the caller's concern: it knows the subscript context.
   if (/[\d=]/.test(text[wordStart] ?? "")) return null;
   let delimiter = null;
   let end = wordStart;
@@ -178,6 +179,14 @@ function skipHeredoc(text, start, { stripTabs, delimiter }) {
     if (line === delimiter) break;
   }
   return index;
+}
+
+// Whether the `[` at `index` opens the subscript of an array name, as in
+// `values[1<<shift]`, where `<<` is a shift. The name is a plain word.
+function opensSubscript(text, index) {
+  let start = index;
+  while (start > 0 && /\w/.test(text[start - 1])) start -= 1;
+  return start < index && !/\d/.test(text[start]);
 }
 
 // Skips `((...))`, where `<<` is a shift and not a here-document.
@@ -251,6 +260,8 @@ function scanShell(text, start, ranges, closer = null) {
   // For each open `(`, whether it opens a substitution, which is a part of
   // the word around it.
   const parentheses = [];
+  // The number of open array subscripts, where `<<` is a shift.
+  let subscripts = 0;
   let heredocs = [];
   let index = start;
   // A position where the word goes on, although the character before it
@@ -266,6 +277,8 @@ function scanShell(text, start, ranges, closer = null) {
       if (text[index + 1] !== "\n" || !startsWord) continued = index + 2;
       index += 2;
     } else if (char === "\n") {
+      // A stray `[` ends with its line, which limits its effect.
+      subscripts = 0;
       index += 1;
       for (const heredoc of heredocs) index = skipHeredoc(text, index, heredoc);
       heredocs = [];
@@ -294,12 +307,18 @@ function scanShell(text, start, ranges, closer = null) {
       index = skipArithmetic(text, index);
     } else if (text.startsWith("<<<", index)) {
       index += 3;
+    } else if (text.startsWith("<<", index) && subscripts > 0) {
+      index += 2;
     } else if (text.startsWith("<<", index)) {
       const heredoc = readHeredoc(text, index);
       if (heredoc) heredocs.push(heredoc);
       index = heredoc?.end ?? index + 2;
     } else {
-      if (char === "(") {
+      if (char === "[" && opensSubscript(text, index)) {
+        subscripts += 1;
+      } else if (char === "]" && subscripts > 0) {
+        subscripts -= 1;
+      } else if (char === "(") {
         parentheses.push(index > 0 && "$<>".includes(text[index - 1]));
       } else if (char === ")") {
         if (parentheses.length === 0 && closer === ")") return index + 1;
