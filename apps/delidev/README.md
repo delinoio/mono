@@ -5,8 +5,8 @@ DeliDev is the desktop and mobile client for SandCrew, SandRun and OwnSand. Set 
 ```sh
 pnpm --filter @apps/delidev tauri dev
 pnpm --filter @apps/delidev tauri build
-pnpm --filter @apps/delidev tauri android init
-pnpm --filter @apps/delidev tauri ios init
+pnpm --filter @apps/delidev tauri android dev
+pnpm --filter @apps/delidev tauri ios dev
 ```
 
 Desktop commands also build the `byoa` sidecar, which needs Go.
