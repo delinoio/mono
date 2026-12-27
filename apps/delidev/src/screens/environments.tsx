@@ -1248,6 +1248,15 @@ function CreateSandboxDialog({
   );
 }
 
+const MAX_INT64 = 9223372036854775807n;
+
+function parseNonNegativeInt64(raw: string): bigint | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = BigInt(trimmed);
+  return value <= MAX_INT64 ? value : null;
+}
+
 function DeviceLimitsDialog({
   device,
   organizationId,
@@ -1265,25 +1274,30 @@ function DeviceLimitsDialog({
   const [vcpu, setVcpu] = useState<number | null>(
     device.limits?.vcpuCount ?? 4,
   );
-  const [memoryGib, setMemoryGib] = useState<number | null>(
-    Math.round(Number(device.limits?.memoryMib ?? 8192n) / 1024),
+  const [memoryMibText, setMemoryMibText] = useState(
+    String(device.limits?.memoryMib ?? 8192n),
   );
   const [diskGib, setDiskGib] = useState<number | null>(
     Number(device.limits?.diskGib ?? 100n),
   );
+  const parsedMemoryMib = parseNonNegativeInt64(memoryMibText);
 
   const save = useMutation({
-    mutationFn: () =>
-      deviceService.replaceDeviceLimits({
+    mutationFn: () => {
+      if (parsedMemoryMib === null) {
+        throw new Error("Invalid memory limit");
+      }
+      return deviceService.replaceDeviceLimits({
         organizationId,
         deviceId: device.deviceId,
         preserveVcpuOvercommit: true,
         limits: {
           vcpuCount: vcpu ?? 0,
-          memoryMib: BigInt((memoryGib ?? 0) * 1024),
+          memoryMib: parsedMemoryMib,
           diskGib: BigInt(diskGib ?? 0),
         },
-      }),
+      });
+    },
     onSuccess: () => {
       toast.success(t("environments.limitsSaved"));
       onSaved();
@@ -1301,7 +1315,7 @@ function DeviceLimitsDialog({
           className="form"
           onSubmit={(event) => {
             event.preventDefault();
-            save.mutate();
+            if (parsedMemoryMib !== null) save.mutate();
           }}
         >
           <div className="field-row">
@@ -1312,12 +1326,12 @@ function DeviceLimitsDialog({
               min={0}
               max={256}
             />
-            <NumberInput
-              label="RAM (GiB)"
-              value={memoryGib}
-              onValueChange={setMemoryGib}
-              min={0}
-              max={2048}
+            <TextField
+              label="RAM (MiB)"
+              inputMode="numeric"
+              value={memoryMibText}
+              onValueChange={setMemoryMibText}
+              required
             />
             <NumberInput
               label="Disk (GiB)"
@@ -1331,7 +1345,10 @@ function DeviceLimitsDialog({
             <DialogClose variant={ButtonVariant.Secondary}>
               {t("common.cancel")}
             </DialogClose>
-            <Button type="submit" disabled={save.isPending}>
+            <Button
+              type="submit"
+              disabled={save.isPending || parsedMemoryMib === null}
+            >
               {t("common.save")}
             </Button>
           </DialogActions>

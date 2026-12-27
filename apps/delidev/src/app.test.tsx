@@ -359,6 +359,67 @@ test("uses NONE networking when creating a Windows sandbox", async () => {
   );
 });
 
+test("preserves exact MiB device memory limits when editing other fields", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListDevices: () => ({
+      devices: [
+        {
+          deviceId: "dev-mem",
+          name: "Edge box",
+          hostOs: "HOST_OS_LINUX",
+          state: "DEVICE_STATE_ONLINE",
+          limits: {
+            vcpuCount: 4,
+            memoryMib: "512",
+            diskGib: "100",
+          },
+        },
+      ],
+    }),
+    ListSandboxes: () => ({ sandboxes: [] }),
+    ReplaceDeviceLimits: () => ({
+      device: {
+        deviceId: "dev-mem",
+        name: "Edge box",
+        hostOs: "HOST_OS_LINUX",
+        state: "DEVICE_STATE_ONLINE",
+        limits: {
+          vcpuCount: 8,
+          memoryMib: "512",
+          diskGib: "100",
+        },
+      },
+    }),
+  });
+  renderApp(backend, "#/environments/org/devices");
+  fireEvent.click(await screen.findByRole("button", { name: "Device limits" }));
+  const dialog = await screen.findByRole("dialog");
+  const ramInput = within(dialog).getByLabelText(
+    "RAM (MiB)",
+  ) as HTMLInputElement;
+  expect(ramInput.value).toBe("512");
+  const vcpuInput = within(dialog).getByLabelText("vCPU");
+  fireEvent.input(vcpuInput, { target: { value: "8" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      path: "/delino.ownsand.v1.DeviceService/ReplaceDeviceLimits",
+      body: {
+        organizationId: "org",
+        deviceId: "dev-mem",
+        preserveVcpuOvercommit: true,
+        limits: {
+          vcpuCount: 8,
+          memoryMib: "512",
+          diskGib: "100",
+        },
+      },
+    }),
+  );
+});
+
 test("offers the Export action to retry a failed snapshot export", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
