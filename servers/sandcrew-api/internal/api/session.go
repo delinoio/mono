@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/delinoio/mono/go/uuidv7"
@@ -333,39 +335,54 @@ func (s sessionAPI) GetAgentOptions(ctx context.Context, r *connect.Request[pb.G
 	if err := definedEnum("vendor", r.Msg.Vendor, pb.AgentVendor_name); err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.Pool.Query(ctx, `SELECT owner_user_id,agent_options FROM sessions WHERE organization_id=$1 AND vendor=$2 AND agent_options IS NOT NULL
- ORDER BY created_at DESC,session_id DESC LIMIT 20`, org, r.Msg.Vendor)
-	if err != nil {
-		return nil, err
+	// A session stores its agent version before its agent advertises anything, so
+	// any number of newer sessions can have nothing to offer. Read batches, newest
+	// first, until one session advertises or none is left. The check stays in Go:
+	// the column is json because it can hold U+0000, which the json operators of
+	// PostgreSQL cannot read.
+	const batch = 20
+	type stored struct {
+		ID      string
+		Created pgtype.Timestamptz
+		Owner   string
+		Info    []byte
 	}
-	type advertised struct {
-		Owner string
-		Info  []byte
-	}
-	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[advertised])
-	if err != nil {
-		return nil, err
-	}
+	// The first batch starts after a position that no session reaches.
+	last := stored{ID: uuid.Max.String(), Created: pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true}}
 	out := &pb.GetAgentOptionsResponse{}
-	for _, v := range list {
-		info := &pb.AgentInfo{}
-		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(v.Info, info); err != nil {
+	for {
+		rows, err := s.DB.Pool.Query(ctx, `SELECT session_id,created_at,owner_user_id,agent_options FROM sessions WHERE organization_id=$1 AND vendor=$2 AND agent_options IS NOT NULL
+ AND (created_at,session_id)<($3,$4::uuid) ORDER BY created_at DESC,session_id DESC LIMIT $5`, org, r.Msg.Vendor, last.Created, last.ID, batch)
+		if err != nil {
 			return nil, err
 		}
-		if len(info.AvailableModes)+len(info.ConfigOptions) == 0 {
-			// The agent of this session did not start yet, or it never did.
-			continue
+		list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[stored])
+		if err != nil {
+			return nil, err
 		}
-		out.AvailableModes, out.ConfigOptions = info.AvailableModes, info.ConfigOptions
-		if v.Owner != user {
-			// The choices of another member are part of that member's session.
-			for _, o := range out.ConfigOptions {
-				o.CurrentValueId = ""
+		for _, v := range list {
+			info := &pb.AgentInfo{}
+			if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(v.Info, info); err != nil {
+				return nil, err
 			}
+			if len(info.AvailableModes)+len(info.ConfigOptions) == 0 {
+				// The agent of this session did not start yet, or it never did.
+				continue
+			}
+			out.AvailableModes, out.ConfigOptions = info.AvailableModes, info.ConfigOptions
+			if v.Owner != user {
+				// The choices of another member are part of that member's session.
+				for _, o := range out.ConfigOptions {
+					o.CurrentValueId = ""
+				}
+			}
+			return connect.NewResponse(out), nil
 		}
-		break
+		if len(list) < batch {
+			return connect.NewResponse(out), nil
+		}
+		last = list[len(list)-1]
 	}
-	return connect.NewResponse(out), nil
 }
 
 const (

@@ -628,7 +628,7 @@ The public status page combines the entries of all workspaces and names no works
 
 ### Hybrid installations
 
-Register providers locally before enabling Hybrid. Set `HYBRID` to a JSON object with HTTPS `Endpoint`, `InstallationID`, `Validity` in nanoseconds (at least 1000000000), `MaxAttempts` (1–32) and optional HTTPS `WebhookURL`. Supply an installation-specific token and a separate base64 signing key of at least 32 bytes. Cloud selects routes within the local registry. Local configuration edits are restricted while Hybrid is active.
+Register providers locally before enabling Hybrid. Set `HYBRID` to a JSON object with HTTPS `Endpoint`, `InstallationID`, `Validity` in nanoseconds (at least 1000000000), `MaxAttempts` (1–32) and optional HTTPS `WebhookURL`. Supply an installation-specific token and a separate base64 signing key of at least 32 bytes. Startup fails if the signing key is not valid base64. Line breaks in the value are ignored. Cloud selects routes within the local registry. Local configuration edits are restricted while Hybrid is active.
 
 The installation initiates outbound Connect calls. Status includes version, last sync, expiry, serving state, sync failure and held count. Usage includes UTC hour, request count, input and output tokens and micro-USD across the installation. Delivery includes installation and event IDs. Mock traffic is excluded from billing. Keep inference, credentials and tool data local.
 

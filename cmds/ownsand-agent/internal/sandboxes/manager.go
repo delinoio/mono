@@ -170,7 +170,9 @@ type sandbox struct {
 	// tracker, so a retry after a later failure does not repeat them.
 	stopped bool
 	// endState preserves the selected terminal state once stopped is true.
-	// The DELETING record already holds its end reason.
+	// The DELETING record already holds its end reason. A retry of only the
+	// terminal save can replace LOST_ON_DEVICE and its state with a TTL end,
+	// as commitEnd describes.
 	endState       ownsandv1.SandboxState
 	idleDirty      bool
 	lastIdleReport time.Time

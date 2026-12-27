@@ -3,12 +3,14 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/delinoio/mono/go/byoa/agent"
@@ -177,12 +179,169 @@ func openCodeConfig(inherited string) (string, error) {
 	return string(value), err
 }
 
+// openCodeAction is an action of a permission rule of OpenCode 1.
+type openCodeAction string
+
+const (
+	openCodeAllow openCodeAction = "allow"
+	openCodeAsk   openCodeAction = "ask"
+	openCodeDeny  openCodeAction = "deny"
+)
+
+// openCodeMember is one member of a permission object of OpenCode 1. The order
+// of the members is important, because the last matching rule has priority.
+type openCodeMember struct {
+	name  string
+	value json.RawMessage
+}
+
+// openCodeMembers reads a JSON object in the order of its text. A map would
+// sort the names and change which rule has priority. As in OpenCode, a repeated
+// name keeps its first position and its last value. The argument must be valid
+// JSON.
+func openCodeMembers(object []byte) ([]openCodeMember, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(object))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return nil, false
+	}
+	var members []openCodeMember
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, ok := token.(string)
+		var value json.RawMessage
+		if err != nil || !ok || decoder.Decode(&value) != nil {
+			return nil, false
+		}
+		if i := openCodeIndex(members, name); i >= 0 {
+			members[i].value = value
+		} else {
+			members = append(members, openCodeMember{name, value})
+		}
+	}
+	return members, true
+}
+
+func openCodeIndex(members []openCodeMember, name string) int {
+	return slices.IndexFunc(members, func(member openCodeMember) bool { return member.name == name })
+}
+
+func openCodeObject(members []openCodeMember) (json.RawMessage, error) {
+	object := []byte{'{'}
+	for i, member := range members {
+		name, err := json.Marshal(member.name)
+		if err != nil {
+			return nil, err
+		}
+		if i > 0 {
+			object = append(object, ',')
+		}
+		object = append(append(append(object, name...), ':'), member.value...)
+	}
+	return append(object, '}'), nil
+}
+
+// openCodeUserAction returns an action of the user, with "ask" in place of
+// "allow". OpenCode merges OPENCODE_PERMISSION into the configuration files and
+// keeps the position of each name that a file already has. When a file has "*",
+// the "*" rule of byoa stays at that position, so an entry of the user that no
+// file has follows it and would permit the action without a request.
+func openCodeUserAction(value []byte) (json.RawMessage, bool) {
+	var action openCodeAction
+	if json.Unmarshal(value, &action) != nil {
+		return nil, false
+	}
+	switch action {
+	case openCodeAllow, openCodeAsk:
+		return json.RawMessage(`"` + openCodeAsk + `"`), true
+	case openCodeDeny:
+		return json.RawMessage(`"` + openCodeDeny + `"`), true
+	default:
+		return nil, false
+	}
+}
+
+// openCodeUserRule returns a rule of the user, which is one action or an action
+// for each pattern.
+func openCodeUserRule(value []byte) (json.RawMessage, bool) {
+	if action, ok := openCodeUserAction(value); ok {
+		return action, true
+	}
+	patterns, ok := openCodeMembers(value)
+	if !ok {
+		return nil, false
+	}
+	for i := range patterns {
+		if patterns[i].value, ok = openCodeUserAction(patterns[i].value); !ok {
+			return nil, false
+		}
+	}
+	rule, err := openCodeObject(patterns)
+	return rule, err == nil
+}
+
+// openCodePermissions adds the rules of byoa to the value of
+// OPENCODE_PERMISSION. The names and patterns that only the user has come
+// first, so each rule of byoa has priority over them.
+func openCodePermissions(inherited string) (string, error) {
+	if strings.TrimSpace(inherited) == "" {
+		return openCodePermission, nil
+	}
+	// OpenCode ignores a value that it cannot read, so the rules of the user
+	// would be lost without a message.
+	invalid := agent.Errorf(byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED, "OPENCODE_PERMISSION is not a valid JSON configuration")
+	if !json.Valid([]byte(inherited)) {
+		return "", invalid
+	}
+	// One action is the rule for all actions, which the "*" of byoa replaces.
+	if _, ok := openCodeUserAction([]byte(inherited)); ok {
+		return openCodePermission, nil
+	}
+	user, ok := openCodeMembers([]byte(inherited))
+	own, known := openCodeMembers([]byte(openCodePermission))
+	if !ok || !known {
+		return "", invalid
+	}
+	var result []openCodeMember
+	for _, entry := range user {
+		rule, ok := openCodeUserRule(entry.value)
+		if !ok {
+			return "", invalid
+		}
+		i := openCodeIndex(own, entry.name)
+		if i < 0 {
+			result = append(result, openCodeMember{entry.name, rule})
+			continue
+		}
+		// byoa and the user both have patterns for this name. Otherwise the
+		// rule of byoa replaces the rule of the user.
+		patterns, userHasPatterns := openCodeMembers(rule)
+		ownPatterns, byoaHasPatterns := openCodeMembers(own[i].value)
+		if !userHasPatterns || !byoaHasPatterns {
+			continue
+		}
+		patterns = slices.DeleteFunc(patterns, func(pattern openCodeMember) bool {
+			return openCodeIndex(ownPatterns, pattern.name) >= 0
+		})
+		merged, err := openCodeObject(append(patterns, ownPatterns...))
+		if err != nil {
+			return "", err
+		}
+		own[i].value = merged
+	}
+	value, err := openCodeObject(append(result, own...))
+	return string(value), err
+}
+
 // openCodeAskEnvironment fails for a version whose rules are unknown, because
 // OpenCode would then act without asking.
 func openCodeAskEnvironment(version string) ([]string, error) {
 	switch major, _, _ := strings.Cut(version, "."); major {
 	case "1":
-		return []string{"OPENCODE_PERMISSION=" + openCodePermission}, nil
+		permissions, err := openCodePermissions(os.Getenv("OPENCODE_PERMISSION"))
+		if err != nil {
+			return nil, err
+		}
+		return []string{"OPENCODE_PERMISSION=" + permissions}, nil
 	case "2":
 		config, err := openCodeConfig(os.Getenv("OPENCODE_CONFIG_CONTENT"))
 		if err != nil {
