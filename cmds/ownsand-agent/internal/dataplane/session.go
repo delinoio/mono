@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/agent"
@@ -342,6 +343,10 @@ func canceledOfferAnswer(logger *slog.Logger, id string, reason ownsandv1.Sessio
 func (d *DataPlane) createPeerConnection(stun []string) (*webrtc.PeerConnection, error) {
 	var se webrtc.SettingEngine
 	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
+	// An unset mode makes pion bind a multicast DNS listener (UDP port 5353)
+	// on the host network for the life of the ICE agent. The agent contract
+	// allows only the ephemeral ICE UDP sockets of a session.
+	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
 	if d.opts.IncludeLoopback {
 		se.SetIncludeLoopbackCandidate(true)
 	}
