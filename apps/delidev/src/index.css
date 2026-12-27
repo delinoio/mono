@@ -909,32 +909,8 @@ code {
     display: none;
   }
 
-  .topbar-search-btn {
-    display: none;
-  }
-
-  .sync-pill {
-    display: none;
-  }
-
-  .mobile-tabbar {
-    display: grid;
-  }
-
   .dui-app-body {
     padding-bottom: calc(76px + env(safe-area-inset-bottom));
-  }
-
-  .cockpit-layout,
-  .cockpit-main-wrap,
-  .inbox-split,
-  .two-col-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .cockpit-list-pane,
-  .cockpit-inspector {
-    display: none;
   }
 }
 
@@ -1652,6 +1628,29 @@ code {
 @media (max-width: 960px) {
   .split-60-40 {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .topbar-search-btn,
+  .sync-pill {
+    display: none;
+  }
+
+  .mobile-tabbar {
+    display: grid;
+  }
+
+  .cockpit-layout,
+  .cockpit-main-wrap,
+  .inbox-split,
+  .two-col-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cockpit-list-pane,
+  .cockpit-inspector {
+    display: none;
   }
 }
 
