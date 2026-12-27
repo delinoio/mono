@@ -720,6 +720,21 @@ func (h *AccountHandler) DeleteAccount(ctx context.Context, _ *connect.Request[a
 		return nil, h.internal(ctx, "delete_account.lock", err)
 	}
 
+	var alreadyCompleted bool
+	var deletionRecorded bool
+	err = tx.QueryRow(ctx, `SELECT complete_time IS NOT NULL FROM account_deletions WHERE user_id = $1 FOR UPDATE`, userID).Scan(&alreadyCompleted)
+	if err == nil {
+		deletionRecorded = true
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, h.internal(ctx, "delete_account.load_deletion", err)
+	}
+	if alreadyCompleted {
+		if err := tx.Commit(ctx); err != nil {
+			return nil, h.internal(ctx, "delete_account.commit_completed", err)
+		}
+		return connect.NewResponse(&accountsv1.DeleteAccountResponse{}), nil
+	}
+
 	// Lock all live billing accounts the caller belongs to in deterministic ID
 	// order first, then read membership roles in a second statement. In
 	// PostgreSQL READ COMMITTED, a single joined query with FOR UPDATE OF ba
@@ -760,7 +775,6 @@ func (h *AccountHandler) DeleteAccount(ctx context.Context, _ *connect.Request[a
 	if err != nil {
 		return nil, h.internal(ctx, "delete_account.memberships", err)
 	}
-	var nonOwnerAccountIDs []string
 	hasOwnedBillingAccount := false
 	hasUnlockedAccount := false
 	for rows.Next() {
@@ -771,11 +785,8 @@ func (h *AccountHandler) DeleteAccount(ctx context.Context, _ *connect.Request[a
 		}
 		if role == "owner" {
 			hasOwnedBillingAccount = true
-		} else {
-			if _, ok := lockedAccounts[accountID]; !ok {
-				hasUnlockedAccount = true
-			}
-			nonOwnerAccountIDs = append(nonOwnerAccountIDs, accountID)
+		} else if _, ok := lockedAccounts[accountID]; !ok {
+			hasUnlockedAccount = true
 		}
 	}
 	rows.Close()
@@ -789,9 +800,22 @@ func (h *AccountHandler) DeleteAccount(ctx context.Context, _ *connect.Request[a
 		return nil, unavailable("your billing account memberships changed while deleting your account; try again")
 	}
 
-	// Delete the Logto identity before committing local cleanup so a transient
-	// identity-provider error rolls back cleanly. Logto treats 404 as deleted,
-	// making retries after a commit failure idempotent.
+	// Persist the durable deletion operation and commit before calling Logto so
+	// a crash, request cancellation or later database failure after Logto
+	// deletes the user can still finish local cleanup via the background worker
+	// without requiring the deleted user to authenticate again.
+	if !deletionRecorded {
+		if _, err := tx.Exec(ctx, `INSERT INTO account_deletions (user_id, request_time)
+			VALUES ($1, $2)`, userID, h.timestamp()); err != nil {
+			return nil, h.internal(ctx, "delete_account.persist", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, h.internal(ctx, "delete_account.commit_persist", err)
+	}
+
+	// Delete the Logto identity outside the database transaction. Logto treats
+	// 404 as deleted, making retries and worker reconciliation idempotent.
 	if deleter, ok := h.directory.(directory.UserDeleter); ok {
 		if err := deleter.DeleteUser(ctx, userID); err != nil {
 			h.logger.WarnContext(ctx, "account_logto_delete_failed",
@@ -801,43 +825,15 @@ func (h *AccountHandler) DeleteAccount(ctx context.Context, _ *connect.Request[a
 		}
 	}
 
-	now := h.timestamp()
-	var billingAudit auditLog
-	for _, accountID := range nonOwnerAccountIDs {
-		if _, err := tx.Exec(ctx, `DELETE FROM billing_account_members
-			WHERE billing_account_id = $1 AND user_id = $2 AND role <> 'owner'`, accountID, userID); err != nil {
-			return nil, h.internal(ctx, "delete_account.remove_member", err)
-		}
-		if err := h.recordAudit(ctx, tx, &billingAudit, now, auditEvent{
-			BillingAccountID: accountID,
-			Kind:             AuditMemberRemoved,
-			ActorUserID:      userID,
-			TargetUserID:     userID,
-			Details:          map[string]string{"reason": "account_deleted"},
-		}); err != nil {
-			return nil, h.internal(ctx, "delete_account.member_audit", err)
-		}
+	// Complete local cleanup under a bounded non-cancellable context so a
+	// client disconnect right after Logto deletion still finishes immediately.
+	// If this step fails or the process stops, the worker reconciles the
+	// pending account_deletions row.
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := h.billing.CompleteAccountDeletion(settleCtx, userID); err != nil {
+		return nil, h.internal(ctx, "delete_account.complete", err)
 	}
-
-	for _, stmt := range []string{
-		`DELETE FROM account_profiles WHERE user_id = $1`,
-		`DELETE FROM account_preferences WHERE user_id = $1`,
-		`DELETE FROM account_data_exports WHERE user_id = $1`,
-	} {
-		if _, err := tx.Exec(ctx, stmt, userID); err != nil {
-			return nil, h.internal(ctx, "delete_account.cleanup", err)
-		}
-	}
-
-	if err := h.recordAccountAudit(ctx, tx, userID, "account_deleted", nil, now); err != nil {
-		return nil, h.internal(ctx, "delete_account.audit", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, h.internal(ctx, "delete_account.commit", err)
-	}
-	h.flushAudit(ctx, &billingAudit)
-	h.logger.InfoContext(ctx, "account_deleted", slog.String("user_id", userID))
 	return connect.NewResponse(&accountsv1.DeleteAccountResponse{}), nil
 }
 

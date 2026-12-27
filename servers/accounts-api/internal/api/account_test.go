@@ -405,3 +405,111 @@ func TestAccountDeletionBlocksOnConcurrentOwnershipTransfer(t *testing.T) {
 		t.Fatalf("expected usr_alex to remain owner, got %v", got.Msg.BillingAccount.CallerRole)
 	}
 }
+
+func TestAccountDeletionDurableWorkerRecovery(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := context.Background()
+
+	bobBilling := env.User("usr_bob", "bob@delino.io", "Bob Lee")
+	alexBilling := env.User("usr_alex", "alex@delino.io", "Alex Kim")
+	alexAccount := env.AccountClient(env.Issuer.UserToken(t, "usr_alex"))
+
+	// Create profile, preferences, and a non-owner billing membership for Alex.
+	if _, err := alexAccount.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+		DisplayName: "Alex Kim",
+		Username:    "alexdurable",
+	})); err != nil {
+		t.Fatalf("UpdateProfile: %v", err)
+	}
+	if _, err := alexAccount.UpdatePreferences(ctx, connect.NewRequest(&accountsv1.UpdatePreferencesRequest{
+		Appearance: accountsv1.AccountAppearance_ACCOUNT_APPEARANCE_DARK,
+	})); err != nil {
+		t.Fatalf("UpdatePreferences: %v", err)
+	}
+
+	owned, err := bobBilling.CreateBillingAccount(ctx, connect.NewRequest(&accountsv1.CreateBillingAccountRequest{
+		Name: "Worker Recovery Co",
+	}))
+	if err != nil {
+		t.Fatalf("CreateBillingAccount: %v", err)
+	}
+	billingID := owned.Msg.BillingAccount.BillingAccountId
+
+	if _, err := bobBilling.CreateInvitation(ctx, connect.NewRequest(&accountsv1.CreateInvitationRequest{
+		BillingAccountId: billingID,
+		Email:            "alex@delino.io",
+		Role:             accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_ADMIN,
+	})); err != nil {
+		t.Fatalf("CreateInvitation: %v", err)
+	}
+	if _, err := alexBilling.AcceptInvitation(ctx, connect.NewRequest(&accountsv1.AcceptInvitationRequest{
+		InvitationToken: env.InvitationToken("alex@delino.io"),
+	})); err != nil {
+		t.Fatalf("AcceptInvitation: %v", err)
+	}
+
+	// Simulate DeleteAccount persisting the durable deletion job, then failing
+	// before local cleanup finishes (e.g. process stop / network failure after
+	// Logto deletion).
+	env.Directory.DeleteErr = errors.New("logto response lost")
+	_, err = alexAccount.DeleteAccount(ctx, connect.NewRequest(&accountsv1.DeleteAccountRequest{}))
+	assertCode(t, err, connect.CodeUnavailable)
+
+	// While deletion is pending, nobody can transfer ownership to Alex and
+	// Alex cannot create a new billing account.
+	_, err = bobBilling.TransferOwnership(ctx, connect.NewRequest(&accountsv1.TransferOwnershipRequest{
+		BillingAccountId: billingID,
+		UserId:           "usr_alex",
+	}))
+	assertCode(t, err, connect.CodeFailedPrecondition)
+
+	_, err = alexBilling.CreateBillingAccount(ctx, connect.NewRequest(&accountsv1.CreateBillingAccountRequest{
+		Name: "Should Fail",
+	}))
+	assertCode(t, err, connect.CodeFailedPrecondition)
+
+	// Simulate the Logto identity already having been deleted so the user
+	// cannot authenticate again to retry. The background worker must finish
+	// local cleanup on its own.
+	env.Directory.DeleteErr = nil
+	if err := env.Directory.DeleteUser(ctx, "usr_alex"); err != nil {
+		t.Fatalf("DeleteUser: %v", err)
+	}
+
+	env.Billing.RunOnce(ctx)
+
+	members, err := bobBilling.ListMembers(ctx, connect.NewRequest(&accountsv1.ListMembersRequest{
+		BillingAccountId: billingID,
+	}))
+	if err != nil {
+		t.Fatalf("ListMembers: %v", err)
+	}
+	if len(members.Msg.Members) != 1 || members.Msg.Members[0].UserId != "usr_bob" {
+		t.Fatalf("expected worker to remove usr_alex membership, got: %+v", members.Msg.Members)
+	}
+
+	var profileCount, prefCount, auditCount, pendingCount int
+	if err := env.DB.Pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM account_profiles WHERE user_id = 'usr_alex'),
+		(SELECT count(*) FROM account_preferences WHERE user_id = 'usr_alex'),
+		(SELECT count(*) FROM account_audit_events WHERE user_id = 'usr_alex' AND kind = 'account_deleted'),
+		(SELECT count(*) FROM account_deletions WHERE user_id = 'usr_alex' AND complete_time IS NULL)`).
+		Scan(&profileCount, &prefCount, &auditCount, &pendingCount); err != nil {
+		t.Fatalf("verify local cleanup: %v", err)
+	}
+	if profileCount != 0 || prefCount != 0 || auditCount != 1 || pendingCount != 0 {
+		t.Fatalf("unexpected post-recovery counts: profile=%d pref=%d audit=%d pending=%d",
+			profileCount, prefCount, auditCount, pendingCount)
+	}
+
+	// A second worker pass is an idempotent no-op.
+	env.Billing.RunOnce(ctx)
+	var auditCountAfter int
+	if err := env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM account_audit_events WHERE user_id = 'usr_alex' AND kind = 'account_deleted'`).Scan(&auditCountAfter); err != nil {
+		t.Fatalf("recheck audit count: %v", err)
+	}
+	if auditCountAfter != 1 {
+		t.Fatalf("expected exactly 1 account_deleted audit event after idempotent retry, got %d", auditCountAfter)
+	}
+}

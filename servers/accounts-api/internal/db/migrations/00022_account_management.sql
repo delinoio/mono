@@ -49,3 +49,13 @@ CREATE TABLE account_audit_events (
 
 CREATE INDEX account_audit_events_by_user
     ON account_audit_events (user_id, audit_event_id);
+
+CREATE TABLE account_deletions (
+    user_id text PRIMARY KEY,
+    request_time timestamptz NOT NULL,
+    complete_time timestamptz
+);
+
+CREATE INDEX account_deletions_pending
+    ON account_deletions (request_time, user_id)
+    WHERE complete_time IS NULL;
