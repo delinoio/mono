@@ -54,7 +54,7 @@ func TestWebhookChargebackReversalPaysDebtThenRestoresCredit(t *testing.T) {
 	if f.balance(acct) != -4*usd || f.grantRefunded("txn_buy") != 10*usd {
 		t.Fatalf("balance %d, refunded %d", f.balance(acct), f.grantRefunded("txn_buy"))
 	}
-	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 1000), webhookApplied)
 	f.wantLedger(acct,
 		wantEntry{LedgerManualTopUp, 10 * usd, 10 * usd},
 		wantEntry{LedgerUsage, -4 * usd, 6 * usd},
@@ -71,9 +71,9 @@ func TestWebhookChargebackReversalPaysDebtThenRestoresCredit(t *testing.T) {
 
 	// A replay with a new event ID, and the same event again, change nothing.
 	f.clock.Advance(time.Second)
-	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 1000), webhookIgnored)
+	f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 1000), webhookIgnored)
 	event := polartest.Event("evt_same", polartest.EventAdjustmentUpdated, f.clock.Now(),
-		polartest.Adjustment("adj_rev", "chargeback_reverse", true, "txn_buy", 1000))
+		polartest.Adjustment("adj_cb", "chargeback_reverse", true, "txn_buy", 1000))
 	if code := f.deliver(event, polartest.SignatureHeaders(whSecret, f.clock.Now(), event)); code != http.StatusOK {
 		t.Fatal(code)
 	}
@@ -90,9 +90,9 @@ func TestWebhookChargebackReversalBeforeChargeback(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	f.buy(acct, "txn_buy", 1000)
-	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 1000), webhookPending)
+	f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 1000), webhookPending)
 	// A repeated delivery keeps one pending row.
-	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 1000), webhookPending)
+	f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 1000), webhookPending)
 	if f.pendingCount() != 1 || f.balance(acct) != 10*usd {
 		t.Fatalf("pending %d, balance %d", f.pendingCount(), f.balance(acct))
 	}
@@ -126,7 +126,7 @@ func TestWebhookChargebackReversalBeforePurchase(t *testing.T) {
 	acct := f.account()
 	// The reversal is the oldest row, yet the purchase applies the
 	// chargeback first.
-	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 1000), webhookPending)
+	f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 1000), webhookPending)
 	f.clock.Advance(time.Second)
 	f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 1000), webhookPending)
 	f.clock.Advance(time.Second)
@@ -147,7 +147,7 @@ func TestWebhookChargebackReversalIsCappedByRemovedCredit(t *testing.T) {
 	acct := f.account()
 	f.buy(acct, "txn_buy", 1000)
 	f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 400), webhookApplied)
-	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 1000), webhookApplied)
 	f.wantLedger(acct,
 		wantEntry{LedgerManualTopUp, 10 * usd, 10 * usd},
 		wantEntry{LedgerRefund, -4 * usd, 6 * usd},
@@ -162,7 +162,7 @@ func TestWebhookChargebackReversalOfExpiredGrant(t *testing.T) {
 	f.buy(acct, "txn_buy", 1000)
 	f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 1000), webhookApplied)
 	f.clock.Set(f.grantExpireTime("txn_buy").Add(time.Minute))
-	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_cb", "chargeback_reverse", "approved", "txn_buy", 1000), webhookApplied)
 	f.wantLedger(acct,
 		wantEntry{LedgerManualTopUp, 10 * usd, 10 * usd},
 		wantEntry{LedgerRefund, -10 * usd, 0},
@@ -179,9 +179,12 @@ func TestWebhookChargebackReversalStatusAndSign(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	f.buy(acct, "txn_buy", 1000)
-	f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 1000), webhookApplied)
+	// Two disputes of the purchase. A won dispute reverses its own chargeback,
+	// so the two reversals restore $4 and $6.
+	f.wantResult(f.adjust("adj_first", "chargeback", "approved", "txn_buy", 400), webhookApplied)
+	f.wantResult(f.adjust("adj_second", "chargeback", "approved", "txn_buy", 600), webhookApplied)
 	for _, status := range []string{"pending_approval", "rejected", "reversed"} {
-		f.wantResult(f.adjust("adj_rev", "chargeback_reverse", status, "txn_buy", 1000), webhookIgnored)
+		f.wantResult(f.adjust("adj_first", "chargeback_reverse", status, "txn_buy", 400), webhookIgnored)
 	}
 	if f.balance(acct) != 0 || f.pendingCount() != 0 || f.reversalCount() != 0 {
 		t.Fatalf("balance %d, pending %d, reversals %d", f.balance(acct), f.pendingCount(), f.reversalCount())

@@ -92,7 +92,7 @@ func TestMetadataGrantReversalRemovesOnlyRemainingCredit(t *testing.T) {
 		t.Fatalf("balance %d, refunded %d", f.balance(acct), f.grantRefunded("txn_meta"))
 	}
 	// A won dispute restores only what the chargeback removed.
-	f.wantResult(f.adjust("adj_rev", polar.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_cb", polar.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
 	f.wantLedger(acct,
 		wantEntry{LedgerManualTopUp, 10 * usd, 10 * usd},
 		wantEntry{LedgerManualTopUp, 20 * usd, 30 * usd},
@@ -144,7 +144,7 @@ func TestMetadataGrantShortfallKeepsUnrelatedBalance(t *testing.T) {
 	f.deduct(acct, 7*usd)
 	// The restored credit pays off the debt first, so the grant keeps 3 USD,
 	// and the second chargeback removes only those.
-	f.wantResult(f.adjust("adj_rev", polar.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_first", polar.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
 	f.wantLedger(acct,
 		wantEntry{LedgerManualTopUp, 10 * usd, 10 * usd},
 		wantEntry{LedgerRefund, -10 * usd, 0},

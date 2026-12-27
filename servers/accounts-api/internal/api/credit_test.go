@@ -1572,7 +1572,7 @@ func TestListLedgerEntriesExposesChargebackReversal(t *testing.T) {
 	for _, adj := range []struct {
 		id     string
 		action polar.AdjustmentAction
-	}{{"adj_cb", "chargeback"}, {"adj_rev", "chargeback_reverse"}} {
+	}{{"adj_cb", "chargeback"}, {"adj_cb", "chargeback_reverse"}} {
 		if code := env.Webhook(polartest.EventAdjustmentCreated, polartest.Adjustment(adj.id, adj.action, true, txnID, 1000)); code != http.StatusOK {
 			t.Fatal(code)
 		}

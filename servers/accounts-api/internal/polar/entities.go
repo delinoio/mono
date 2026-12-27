@@ -3,6 +3,7 @@
 package polar
 
 import (
+	"strings"
 	"time"
 )
 
@@ -246,6 +247,20 @@ func (r Refund) Adjustment() (adj Adjustment, ok bool) {
 		r.Status == RefundStatusSucceeded
 }
 
+// ReversalIDSuffix ends the adjustment ID of the reversal of a dispute. The
+// part before it is the ID of the dispute, which is also the adjustment ID of
+// its chargeback.
+const ReversalIDSuffix = "/won"
+
+// ChargebackIDOfReversal returns the adjustment ID of the chargeback that the
+// reversal with the given adjustment ID reverses. ok is false for an ID that
+// is not the ID of a dispute reversal, such as one that an earlier release
+// stored.
+func ChargebackIDOfReversal(reversalID string) (chargebackID string, ok bool) {
+	chargebackID, ok = strings.CutSuffix(reversalID, ReversalIDSuffix)
+	return chargebackID, ok && chargebackID != ""
+}
+
 // Adjustment returns the adjustment of the dispute. The bank pulls the money
 // back when the dispute opens, so an open dispute is a chargeback already, and
 // a lost one is the same chargeback. ok is false for a dispute that moved no
@@ -256,7 +271,7 @@ func (d Dispute) Adjustment() (adj Adjustment, ok bool) {
 	case DisputeStatusNeedsResponse, DisputeStatusUnderReview, DisputeStatusLost:
 		return adj, true
 	case DisputeStatusWon:
-		adj.ID += "/won"
+		adj.ID += ReversalIDSuffix
 		adj.Action = AdjustmentChargebackReverse
 		return adj, true
 	default:
