@@ -8,6 +8,19 @@ on:
       version:
         required: true
         type: string
+    secrets:
+      APPLE_DISTRIBUTION_CERTIFICATE_P12:
+        required: true
+      APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD:
+        required: true
+      LINO_APPLE_APP_STORE_PROVISIONING_PROFILE:
+        required: true
+      APPLE_NOTARY_API_KEY:
+        required: true
+      APPLE_NOTARY_API_KEY_ID:
+        required: true
+      APPLE_NOTARY_API_ISSUER_ID:
+        required: true
   workflow_dispatch:
     inputs:
       export_reviewed:

@@ -1401,6 +1401,13 @@ jobs:
     with:
       revision: ${{ needs.plan.outputs.sha }}
       version: ${{ needs.plan.outputs.lino_version }}
+    secrets:
+      APPLE_DISTRIBUTION_CERTIFICATE_P12: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_P12 }}
+      APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+      LINO_APPLE_APP_STORE_PROVISIONING_PROFILE: ${{ secrets.LINO_APPLE_APP_STORE_PROVISIONING_PROFILE }}
+      APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+      APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+      APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
 
   upload-delidev-testflight:
     name: Upload DeliDev to TestFlight

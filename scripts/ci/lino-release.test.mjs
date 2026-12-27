@@ -273,7 +273,33 @@ test("deployment calls TestFlight only after tagging a Lino release", () => {
   assert.match(job, /uses: \.\/\.github\/workflows\/lino-ios\.yml/);
   assert.match(job, /revision: \$\{\{ needs.plan.outputs.sha \}\}/);
   assert.match(job, /version: \$\{\{ needs.plan.outputs.lino_version \}\}/);
-  assert.doesNotMatch(job, /secrets:|export_reviewed/);
+  assert.doesNotMatch(job, /export_reviewed/);
+});
+
+test("Deploy passes only the required Lino signing and upload secrets", () => {
+  const deploy = readFileSync(
+    new URL("../../.github/workflows/deploy.yml", import.meta.url),
+    "utf8",
+  );
+  const workflow = readFileSync(
+    new URL("../../.github/workflows/lino-ios.yml", import.meta.url),
+    "utf8",
+  );
+  const job = deploy.split("\n  upload-lino-testflight:\n")[1].split("\n\n")[0];
+  const call = workflow
+    .split("\n  workflow_call:\n")[1]
+    .split("\n  workflow_dispatch:")[0];
+  const sign = workflow.split("\n  testflight:\n")[1];
+  const names = new Set(
+    Array.from(sign.matchAll(/secrets\.(\w+)/g), (match) => match[1]),
+  );
+  assert.match(job, /^    secrets:$/m);
+  assert.match(call, /^    secrets:$/m);
+  for (const name of names) {
+    assert.ok(job.includes(`\n      ${name}: \${{ secrets.${name} }}`), name);
+    assert.ok(call.includes(`\n      ${name}:\n        required: true`), name);
+  }
+  assert.equal(job.match(/\$\{\{ secrets\./g)?.length, names.size);
 });
 
 test("TestFlight checks deployment inputs or manual review before building and signing", () => {
