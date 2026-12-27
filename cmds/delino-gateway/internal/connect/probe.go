@@ -70,7 +70,7 @@ func (k *Connector) TestAccount(ctx context.Context, name, model string) (Result
 	if err != nil {
 		return Result{}, err
 	}
-	results := []Result{{Name: name, Service: target.Service.ID, Pool: strings.Join(target.Pools, ", "), Status: Unverified, CheckedBy: Unchecked, Providers: target.Providers, NextSteps: []Step{}}}
+	results := []Result{{Name: name, Service: target.Service.ID, Pool: strings.Join(target.Pools, ", "), Status: Unverified, CheckedBy: Unchecked, Providers: target.Providers, NextSteps: []Step{}, service: target.Service}}
 	k.Check(ctx, results, false)
 	k.Test(ctx, &results[0], model)
 	return results[0], nil

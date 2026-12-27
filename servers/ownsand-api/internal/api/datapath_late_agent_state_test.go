@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,6 +109,32 @@ func TestLateSignalingAnswerIsRevoked(t *testing.T) {
 				t.Fatalf("tracked sessions = %d, want the live one", n)
 			}
 		})
+	}
+}
+
+// An agent may echo the offered session ID in uppercase. That answer opens
+// the pending session and is not reported state of an ended one.
+func TestUppercaseSignalingAnswerOpensSession(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org, agent, sandboxID := runningSandbox(t, env)
+	agent.SetOnOffer(func(o *ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer {
+		return &ownsandv1.SignalingAnswer{SessionId: strings.ToUpper(o.GetSessionId()), Sdp: "v=0 uppercase"}
+	})
+	opened, err := org.OwnerClient.DataPath.OpenSession(t.Context(), openSessionRequest(org.ID, sandboxID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID := opened.Msg.GetSessionId()
+	if sessionID != strings.ToLower(sessionID) || opened.Msg.GetSdpAnswer() != "v=0 uppercase" {
+		t.Fatalf("OpenSession response = %q %q", sessionID, opened.Msg.GetSdpAnswer())
+	}
+	syncAgentChannel(agent, lateAnswerCheckpointSequence)
+	if n := len(revocationsOf(agent, sessionID)); n != 0 || env.App.Plane.PendingRevocations() != 0 {
+		t.Fatalf("revocations of the live session: sent %d, pending %d, want none", n, env.App.Plane.PendingRevocations())
+	}
+	if n := env.App.Plane.OpenSessionCount(); n != 1 {
+		t.Fatalf("tracked sessions = %d, want 1", n)
 	}
 }
 

@@ -4,8 +4,10 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/grants"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
@@ -261,5 +264,59 @@ func TestRelayReplacementWithoutSwapAtPrincipalLimit(t *testing.T) {
 	}
 	if env.App.Plane.Grants.Admittable(grantIDs[0]) == nil {
 		t.Fatal("the predecessor was removed")
+	}
+}
+
+// TestRelayReplacementWithoutSwapAtDeviceLimit checks that a replacement that
+// the agent accepts without naming the swap fails like another grant limit
+// rejection when the device has no slot for a second grant.
+func TestRelayReplacementWithoutSwapAtDeviceLimit(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org, agent, sandboxID := runningSandbox(t, env)
+	c := org.OwnerClient
+	request := newExec(org.ID, sandboxID)
+	predecessor, err := authorizeExec(t, c, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fill the other slots of the device in the registry: the principal limit
+	// and the request rate do not let one caller fill a device over the API.
+	for i := 1; i < grants.MaxPerDevice; i++ {
+		id := fmt.Sprintf("filler-%d", i)
+		if _, _, err := env.App.Plane.Grants.Reserve(grants.Request{AuthorizationID: id, DeviceID: agent.Device.ID,
+			Principal: auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER, ID: id}}, func() string { return id }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	successor := make(chan string, 1)
+	agent.SetOnGrant(func(g *ownsandv1.RelayGrant) *ownsandv1.RelayGrantAck {
+		successor <- g.GetGrantId()
+		return &ownsandv1.RelayGrantAck{GrantId: g.GetGrantId(), Result: ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED}
+	})
+	env.Clock.Advance(2 * time.Second)
+	authID, _ := uuidv7.NewString()
+	predecessorID := predecessor.GetGrantId()
+	_, err = c.DataPath.AuthorizeRelay(t.Context(), connect.NewRequest(&ownsandv1.AuthorizeRelayRequest{
+		OrganizationId: org.ID, SandboxId: sandboxID, OperationKind: ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC,
+		OperationId: request.GetExecId(), RequestDigest: relaybinding.ExecDigest(request), AuthorizationId: authID,
+		ReplacesGrantId: &predecessorID,
+	}))
+	if testenv.Code(err) != connect.CodeResourceExhausted || errDetail(err).GetRetryAfter() == nil {
+		t.Fatalf("replacement without the swap at the device limit: %v", err)
+	}
+	if n := env.App.Plane.Grants.Len(); n != grants.MaxPerDevice {
+		t.Fatalf("grants = %d, want %d", n, grants.MaxPerDevice)
+	}
+	if env.App.Plane.Grants.Admittable(predecessorID) == nil {
+		t.Fatal("the predecessor was removed")
+	}
+	// The agent installed the successor, so it is revoked there.
+	successorID := <-successor
+	agent.WaitFor("successor revocation", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetSessionRevocation().GetRelayGrantId() == successorID
+	})
+	if !strings.Contains(env.Logs.String(), `"grant_limit_reached":true`) {
+		t.Fatal("relay_grant_ack does not record the limit rejection")
 	}
 }

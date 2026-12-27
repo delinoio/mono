@@ -3375,3 +3375,61 @@ test("disables profile Save until GetProfile completes and preserves username an
     avatarUrl: "https://example.com/ada.png",
   });
 });
+
+function openSession(
+  permissionMode: string,
+  state: string,
+  initial?: Parameters<typeof renderApp>[2],
+) {
+  const session = {
+    sessionId: "s-mode",
+    label: "Mode check",
+    vendor: "AGENT_VENDOR_CLAUDE_CODE",
+    permissionMode,
+    state,
+  };
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [session] }),
+    GetSession: () => ({ session }),
+    ListSessionEvents: () => ({ events: [] }),
+  });
+  return renderApp(backend, "#/sessions/org/s-mode", initial);
+}
+
+async function expectPermissionLabel(container: HTMLElement, label: string) {
+  await waitFor(() =>
+    expect(container.querySelector(".chat-meta")?.textContent).toBe(
+      `Cloud · Claude Code · ${label}`,
+    ),
+  );
+  const inspector = container.querySelector<HTMLElement>(".cockpit-inspector")!;
+  expect(within(inspector).getByText(label)).toBeTruthy();
+}
+
+test.each([
+  ["PERMISSION_MODE_READ_ONLY", "SESSION_STATE_RUNNING", "Read-only"],
+  ["PERMISSION_MODE_READ_ONLY", "SESSION_STATE_PAUSED", "Read-only"],
+  ["PERMISSION_MODE_READ_ONLY", "SESSION_STATE_DISCONNECTED", "Read-only"],
+  ["PERMISSION_MODE_READ_ONLY", "SESSION_STATE_ENDED", "Read-only"],
+  ["PERMISSION_MODE_ASK", "SESSION_STATE_RUNNING", "Ask before tools run"],
+  ["PERMISSION_MODE_AUTO_APPROVE", "SESSION_STATE_RUNNING", "Auto-approve"],
+  ["PERMISSION_MODE_AUTO_APPROVE", "SESSION_STATE_ENDED", "Auto-approve"],
+])("labels a %s session in %s as %s", async (mode, state, label) => {
+  const { container } = openSession(mode, state);
+  await expectPermissionLabel(container, label);
+});
+
+test.each(["en", "ko", "ja", "zh-Hans", "es", "fr", "de", "pt-BR"])(
+  "translates the read-only permission label in %s",
+  async (lang) => {
+    const { default: messages } = await import(`../i18n/messages/${lang}.json`);
+    const label: string = messages["enum.permissionMode.readOnly"];
+    expect(label).toBeTruthy();
+    const { container } = openSession(
+      "PERMISSION_MODE_READ_ONLY",
+      "SESSION_STATE_RUNNING",
+      { lang, messages },
+    );
+    await expectPermissionLabel(container, label);
+  },
+);

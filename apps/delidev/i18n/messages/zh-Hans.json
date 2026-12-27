@@ -51,6 +51,7 @@
   "enum.sessionState.ended": "已结束",
   "enum.permissionMode.autoApprove": "自动批准",
   "enum.permissionMode.ask": "运行工具前询问",
+  "enum.permissionMode.readOnly": "只读",
   "errors.permissionDenied": "您没有执行此操作的权限。",
   "session.untitled": "未命名会话",
   "auth.signIn": "使用 Delino 登录",
