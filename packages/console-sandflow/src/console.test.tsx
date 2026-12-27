@@ -39,6 +39,7 @@ import { MemoryPanel } from "./Memory.tsx";
 import { Timeline } from "./Runs.tsx";
 import { I18nProvider } from "./i18n.ts";
 import messages from "../i18n/messages/en.json";
+import registry from "../i18n/locales.json";
 
 const originalMatchMedia = window.matchMedia;
 const originalConfirm = window.confirm;
@@ -671,6 +672,81 @@ test("saves twice in a row and keeps the view that the owner chose during a save
   await waitFor(() => expect(pressed(messages.runs)).toBe("true"));
 });
 
+test("tells an event delivery apart from a manual start when the event has the manual label", async () => {
+  mount(<Workflows />, {
+    listWorkflows: () => ({
+      workflows: [
+        { workflowId: "one", name: "Check", eventName: messages.manual },
+      ],
+    }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByText(messages.noRuns);
+  const select = screen.getByLabelText(messages.triggers) as HTMLSelectElement;
+  expect([...select.options].map((option) => option.textContent)).toEqual([
+    messages.manual,
+    messages.eventOption.replace("{name}", messages.manual),
+  ]);
+});
+
+test.each(registry.locales.map((locale) => locale.lang))(
+  "keeps the manual and event trigger labels distinct in %s",
+  (lang) => {
+    const catalog = JSON.parse(
+      readFileSync(
+        new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+        "utf8",
+      ),
+    ) as typeof messages;
+    expect(catalog.eventOption).toContain("{name}");
+    expect(catalog.eventOption.replace("{name}", catalog.manual)).not.toBe(
+      catalog.manual,
+    );
+  },
+);
+
+test("labels the manual result field with catalog text alone", async () => {
+  const korean = JSON.parse(
+    readFileSync(new URL("../i18n/messages/ko.json", import.meta.url), "utf8"),
+  ) as typeof messages;
+  const transport = createRouterTransport((router) =>
+    router.service(WorkflowService, {
+      getRun: () => ({
+        run: {
+          runId: "run",
+          status: Status.PAUSED,
+          steps: [
+            {
+              stepId: "agent",
+              name: "Agent",
+              kind: Kind.AGENT,
+              status: Status.PAUSED,
+            },
+          ],
+        },
+      }),
+    }),
+  );
+  const client = new QueryClient();
+  clients.add(client);
+  render(
+    <I18nProvider initial={{ lang: "ko", messages: korean }}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={client}>
+          <Timeline runId="run" organizationId="org" />
+        </QueryClientProvider>
+      </TransportProvider>
+    </I18nProvider>,
+  );
+  const summary = await screen.findByText(korean.resolve, {
+    selector: "summary",
+  });
+  // The first node of the label is its text. The textarea follows it.
+  expect(
+    summary.parentElement?.querySelector("label")?.firstChild?.textContent,
+  ).toBe(korean.resolveResult);
+});
+
 test("reuses a delivery ID when retrying a lost start response", async () => {
   const ids: string[] = [];
   mount(<Workflows />, {
@@ -966,6 +1042,14 @@ test("scopes all SandFlow CSS under .sandflow-root and scrolls code horizontally
   );
   expect(css).toMatch(
     /\.sandflow-root \.code\s*\{[^}]*white-space:\s*pre;[^}]*overflow-x:\s*auto;[^}]*overflow-wrap:\s*normal;/s,
+  );
+
+  // Long names stay inside their own buttons in a height-capped list.
+  expect(css).toMatch(
+    /\.sandflow-root \.choices > \*\s*\{[^}]*flex-shrink:\s*0;/s,
+  );
+  expect(css).toMatch(
+    /\.sandflow-root \.choices button\s*\{[^}]*overflow-wrap:\s*anywhere;/s,
   );
 
   mount(<App config={readConfig({})} />);

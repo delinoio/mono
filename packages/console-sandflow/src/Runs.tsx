@@ -230,7 +230,9 @@ function Start({
               onChange={(e) => setEvent(e.target.value === "event")}
             >
               <option value="manual">{t("manual")}</option>
-              <option value="event">{eventName}</option>
+              <option value="event">
+                {t("eventOption", { name: eventName })}
+              </option>
             </select>
           </label>
         )}
@@ -677,7 +679,7 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
       <div className="stack compact">
         <small>{t("resolveHint")}</small>
         <label>
-          {t("result")} (JSON, ≤ 64 KiB)
+          {t("resolveResult")}
           <textarea
             className="code"
             rows={5}
