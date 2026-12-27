@@ -279,9 +279,12 @@ function CredentialDialog({
           onClose();
         }
       }}
-      title={t("credentials.dialogTitle", {
-        vendor: vendor === undefined ? "" : vendorName(vendor, t),
-      })}
+      title={t(
+        scope === CredentialScope.ORGANIZATION
+          ? "credentials.dialogTitle.organization"
+          : "credentials.dialogTitle.user",
+        { vendor: vendor === undefined ? "" : vendorName(vendor, t) },
+      )}
       description={t("credentials.dialogDescription")}
       submitLabel={t("credentials.save")}
       onSubmit={async (opening) => {

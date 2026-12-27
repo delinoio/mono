@@ -5848,6 +5848,27 @@ describe("settings", () => {
     ).toBeTruthy();
   });
 
+  test.each([
+    ["personal", `/orgs/${ACME}/settings`, "Your Claude Code credential"],
+    [
+      "organization",
+      `/orgs/${ACME}/settings/organization`,
+      "Organization Claude Code credential",
+    ],
+  ])(
+    "names the %s scope in the credential dialog",
+    async (_scope, path, title) => {
+      renderConsole(path);
+      await click(
+        await screen.findByRole("button", {
+          // The mock seeds an organization credential and no personal one.
+          name: /^(Set|Replace) the Claude Code credential$/,
+        }),
+      );
+      expect(await screen.findByRole("dialog", { name: title })).toBeTruthy();
+    },
+  );
+
   test("ties the file error to the auth.json input while it shows", async () => {
     renderConsole(`/orgs/${ACME}/settings`);
     await click(
