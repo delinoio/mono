@@ -443,6 +443,7 @@ test("the Lino build matrix checks all hosts and returns one unsigned artifact p
   assert.match(build, /VERSION: \$\{\{ inputs\.version \}\}/);
   assert.match(build, /native-version\.mjs set @apps\/lino/);
   assert.match(build, /tauri ios build --ci --archive-only --no-sign/);
+  assert.match(build, /sdkmanager" --install "platforms;android-37\.0"/);
   assert.match(build, /tauri android build --ci --aab/);
   assert.match(build, /--bundles nsis/);
   assert.match(build, /--bundles deb,rpm/);
