@@ -397,6 +397,7 @@
   "invitations.createDialog.role": "角色",
   "invitations.secret.title": "您的邀请链接",
   "invitations.secret.label": "邀请链接",
+  "apiKeys.personal": "个人 API 密钥",
   "apiKeys.title": "API 密钥",
   "apiKeys.description": "CI 作业、AI 智能体等程序通过 API 密钥管理沙箱。API 密钥不能用于读取成员信息。",
   "apiKeys.create": "创建 API 密钥",

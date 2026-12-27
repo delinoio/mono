@@ -397,6 +397,7 @@
   "invitations.createDialog.role": "Rôle",
   "invitations.secret.title": "Votre lien d’invitation",
   "invitations.secret.label": "Lien d’invitation",
+  "apiKeys.personal": "Clés API personnelles",
   "apiKeys.title": "Clés API",
   "apiKeys.description": "Des programmes comme les tâches de CI et les agents d’IA utilisent des clés API pour gérer les bacs à sable. Une clé API ne donne pas accès aux informations sur les membres.",
   "apiKeys.create": "Créer une clé API",

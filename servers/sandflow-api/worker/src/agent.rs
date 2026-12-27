@@ -171,7 +171,7 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
                     }
                     res.output = Some(if manager {
                         serde_json::from_str(turn.text.trim())
-                            .map_err(|_| "The orchestrator did not return a JSON decision.")?
+                            .map_err(|_| "The manager did not return a JSON decision.")?
                     } else {
                         encode(json!({"text":turn.text,"sessionId":id}))
                     });

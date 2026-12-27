@@ -14,6 +14,7 @@
   "name": "Organisationsname",
   "create": "Organisation erstellen",
   "invite": "Einladung",
+  "inviteMember": "Einladen",
   "inviteLink": "Einladungslink",
   "accept": "Einladung annehmen",
   "revoke": "Widerrufen",
@@ -39,5 +40,8 @@
   "confirm": "Bestätigen",
   "browser.open": "Im Browser öffnen",
   "browser.continue": "Hier fortfahren",
-  "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“."
+  "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“.",
+  "confirmTransfer": "Inhaberschaft an {user} übertragen?",
+  "confirmRemove": "{user} entfernen?",
+  "confirmDelete": "{name} ({slug}) löschen?"
 }

@@ -65,7 +65,7 @@ SandRun records these actions:
 - changes to runner profiles
 - requests that a user canceled and runners that a user deleted
 - creating and revoking personal API keys
-- creating and deleting dev sessions
+- creating, pausing, resuming and deleting dev sessions
 
 SandRun does not record the commands or file transfers of dev sessions. Audit events never contain credentials, commands, output or files.
 

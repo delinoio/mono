@@ -397,6 +397,7 @@
   "invitations.createDialog.role": "Função",
   "invitations.secret.title": "Seu link de convite",
   "invitations.secret.label": "Link de convite",
+  "apiKeys.personal": "Chaves de API pessoais",
   "apiKeys.title": "Chaves de API",
   "apiKeys.description": "Programas como tarefas de CI e agentes de IA usam chaves de API para gerenciar sandboxes. Uma chave não permite consultar dados dos membros.",
   "apiKeys.create": "Criar chave de API",

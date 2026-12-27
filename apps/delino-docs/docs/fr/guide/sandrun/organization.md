@@ -65,7 +65,7 @@ SandRun enregistre les actions suivantes :
 - les modifications des profils d’exécuteur
 - les demandes annulées et les exécuteurs supprimés par un utilisateur
 - la création et la révocation de clés API personnelles
-- la création et la suppression de sessions de développement
+- la création, la mise en pause, la reprise et la suppression de sessions de développement
 
 SandRun n’enregistre pas les commandes ni les transferts de fichiers des sessions de développement. Les événements d’audit ne contiennent jamais d’identifiants d’accès, de commandes, de sorties ni de fichiers.
 

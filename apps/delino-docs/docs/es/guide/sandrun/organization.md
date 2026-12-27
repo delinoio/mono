@@ -65,7 +65,7 @@ SandRun registra las siguientes acciones:
 - los cambios en los perfiles de ejecutor
 - las solicitudes canceladas por un usuario y los ejecutores eliminados por un usuario
 - la creación y revocación de claves de API personales
-- la creación y eliminación de sesiones de desarrollo
+- la creación, la pausa, la reanudación y la eliminación de sesiones de desarrollo
 
 SandRun no registra los comandos ni las transferencias de archivos de las sesiones de desarrollo. Los eventos de auditoría nunca contienen credenciales, comandos, resultados de comandos ni archivos.
 

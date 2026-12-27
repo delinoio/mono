@@ -354,7 +354,7 @@
   "common.decrease": "Diminuir",
   "common.increase": "Aumentar",
   "members.title": "Membros",
-  "members.description": "Pessoas que podem usar esta organização do SandRun. A participação no SandRun é independente da participação no OwnSand. Os perfis vêm da sua conta Delino.",
+  "members.description": "Pessoas que podem usar esta organização do SandRun. A participação no SandRun é independente da participação no OwnSand. Os nomes dos membros vêm das contas Delino deles.",
   "members.leave": "Sair da organização",
   "members.joined": "Entrou {time}",
   "members.roleOf": "Função de {name}",

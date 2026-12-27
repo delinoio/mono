@@ -14,6 +14,7 @@
   "name": "Nombre de la organización",
   "create": "Crear organización",
   "invite": "Invitación",
+  "inviteMember": "Invitar",
   "inviteLink": "Enlace de invitación",
   "accept": "Aceptar invitación",
   "revoke": "Revocar",
@@ -39,5 +40,8 @@
   "confirm": "Confirmar",
   "browser.open": "Abrir en el navegador",
   "browser.continue": "Continuar aquí",
-  "browser.help": "Si la página no se abre, seleccione «Abrir en el navegador» en el menú de la aplicación."
+  "browser.help": "Si la página no se abre, seleccione «Abrir en el navegador» en el menú de la aplicación.",
+  "confirmTransfer": "¿Transferir la propiedad a {user}?",
+  "confirmRemove": "¿Quitar a {user}?",
+  "confirmDelete": "¿Eliminar {name} ({slug})?"
 }
