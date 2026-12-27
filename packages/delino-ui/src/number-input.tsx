@@ -157,6 +157,73 @@ function hasFraction(
   return [...fraction].some((char) => nonzeroDigits.has(char));
 }
 
+/**
+ * Whether the text has digit group separators where the locale does not write
+ * them, such as "1,2,3" or "12,5" in English. `parseNumber` removes every
+ * group separator and space, so it reads such a draft as a larger number.
+ */
+function hasMalformedGrouping(
+  text: string,
+  locale: string,
+  format?: Intl.NumberFormatOptions,
+) {
+  const parts = numberFormatter(locale, {
+    numberingSystem: format?.numberingSystem,
+  }).formatToParts(1234567890.1);
+  const group = parts.find((part) => part.type === "group")?.value;
+  if (!group) return false;
+  // Treat every kind of space alike, as keyboards type a plain space where the
+  // locale writes a no-break one, and both apostrophes of Swiss locales alike.
+  // Direction marks carry no meaning here.
+  const normalize = (value: string) =>
+    value
+      .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
+      .replaceAll("\u2019", "'")
+      .replace(/\s/g, " ");
+  const draft = normalize(text).trim();
+  const match = /\p{Nd}(?:.*\p{Nd})?/u.exec(draft);
+  if (!match) return false;
+  const [digits] = match;
+  const separator = normalize(group);
+  // A separator next to the number, such as ",5" or "12,", groups nothing.
+  // Spaces there belong to a unit or a currency.
+  if (
+    separator !== " " &&
+    (draft[match.index - 1] === separator ||
+      draft[match.index + digits.length] === separator)
+  ) {
+    return true;
+  }
+
+  const decimal = parts.find((part) => part.type === "decimal")?.value;
+  // As in `hasFraction`, an ASCII dot can end the integer part unless it
+  // groups digits in this locale.
+  const ends = [decimal, separator === "." ? undefined : "."]
+    .map((mark) => (mark ? digits.indexOf(mark) : -1))
+    .filter((index) => index >= 0);
+  const end = Math.min(digits.length, ...ends);
+  if (digits.slice(end + 1).includes(separator)) return true;
+
+  // A space also groups digits for the parser in every locale.
+  const integer = digits.slice(0, end);
+  const groups = integer.split(integer.includes(separator) ? separator : " ");
+  if (groups.length === 1) return false;
+
+  // The sample has the group sizes of the locale: the last group and the ones
+  // before it differ in locales such as "en-IN".
+  const sizes = parts
+    .filter((part) => part.type === "integer")
+    .map((part) => [...part.value].length);
+  const lastSize = sizes.at(-1)!;
+  const otherSize = sizes.at(-2)!;
+  return groups.some((digitGroup, index) => {
+    if (!/^\p{Nd}+$/u.test(digitGroup)) return true;
+    const size = [...digitGroup].length;
+    if (index === groups.length - 1) return size !== lastSize;
+    return index === 0 ? size > otherSize : size !== otherSize;
+  });
+}
+
 function isOutsideBounds(
   value: number,
   min: number | undefined,
@@ -352,7 +419,8 @@ export function NumberInput({
               value,
               checkBounds === "max" ? undefined : min,
               max,
-            ))) ||
+            ) ||
+            hasMalformedGrouping(text, inputLocale, format))) ||
         hasFraction(text, value, inputLocale, format)
       );
     },
