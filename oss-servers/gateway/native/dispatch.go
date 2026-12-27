@@ -275,11 +275,7 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		return res
 	}
 	if err != nil {
-		// A dial error establishes that no connection was made. Other
-		// transport failures can follow a partial write even without a trace.
-		var op *net.OpError
-		var dns *net.DNSError
-		if ctx.Err() == nil && !sent.Load() && (errors.As(err, &op) && op.Op == "dial" || errors.As(err, &dns)) {
+		if ctx.Err() == nil && !sent.Load() && neverConnected(err) {
 			return failure(http.StatusBadGateway, "upstream_failure", true)
 		}
 		return interrupted()
@@ -404,6 +400,14 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 		return interrupted()
 	}
 	return res
+}
+
+// A dial or DNS error establishes that no connection was made. Other transport
+// failures can follow a partial write even without a trace.
+func neverConnected(err error) bool {
+	var op *net.OpError
+	var dns *net.DNSError
+	return errors.As(err, &op) && op.Op == "dial" || errors.As(err, &dns)
 }
 
 // Preserve event bytes, including comments and CRLF delimiters. A partial

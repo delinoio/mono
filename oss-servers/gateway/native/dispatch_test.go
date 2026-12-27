@@ -489,10 +489,33 @@ func TestUnaryFilterFinalization(t *testing.T) {
 
 func TestConnectionFailureBeforeDispatch(t *testing.T) {
 	r, q := parsed(t, "/v1/chat/completions", `{"model":"code"}`)
+	live := httptest.NewRequest("GET", "/v1/realtime?model=code", nil)
+	live.Header.Set("Upgrade", "websocket")
+	session, err := Parse(live, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An HTTP request and a Realtime handshake classify a connection that was
+	// never made in the same way, so that both can fall back.
+	dispatch := func(target Target) []Result {
+		return []Result{
+			Dispatch(t.Context(), httptest.NewRecorder(), r, q, target),
+			Dispatch(t.Context(), httptest.NewRecorder(), live, session, target),
+		}
+	}
 	for _, cause := range []error{&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}, &net.DNSError{IsNotFound: true, Name: "provider.invalid"}} {
 		client := &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, cause }}}
-		res := Dispatch(t.Context(), httptest.NewRecorder(), r, q, Target{BaseURL: "https://provider.invalid", Client: client})
-		if !res.Retryable || res.Uncertain || res.Committed || res.Status != 502 {
+		for _, res := range dispatch(Target{BaseURL: "https://provider.invalid", Client: client}) {
+			if !res.Retryable || res.Uncertain || res.Committed || res.Status != 502 || res.Code != "upstream_failure" {
+				t.Fatal(cause, res)
+			}
+		}
+	}
+	// A closed listener refuses the connection through the default transport.
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for _, res := range dispatch(Target{BaseURL: closed.URL}) {
+		if !res.Retryable || res.Uncertain || res.Committed || res.Status != 502 || res.Code != "upstream_failure" {
 			t.Fatal(res)
 		}
 	}
@@ -505,9 +528,11 @@ func TestConnectionFailureBeforeDispatch(t *testing.T) {
 		conn.Close()
 	}))
 	defer srv.Close()
-	res := Dispatch(t.Context(), httptest.NewRecorder(), r, q, Target{BaseURL: srv.URL})
-	if res.Retryable || !res.Uncertain {
-		t.Fatal(res)
+	// The server received the request before it closed the connection.
+	for _, res := range dispatch(Target{BaseURL: srv.URL}) {
+		if res.Retryable || !res.Uncertain {
+			t.Fatal(res)
+		}
 	}
 }
 
