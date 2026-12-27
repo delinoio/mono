@@ -1047,7 +1047,7 @@ function CreateSandboxDialog({
   const [diskGib, setDiskGib] = useState<number | null>(40);
 
   const create = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const payload = {
         organizationId,
         baseImage,
@@ -1056,9 +1056,10 @@ function CreateSandboxDialog({
         memoryGib: memoryGib ?? 8,
         diskGib: diskGib ?? 40,
       };
-      return sandboxService.createSandbox({
+      const key = JSON.stringify(payload);
+      const res = await sandboxService.createSandbox({
         organizationId,
-        idempotencyKey: ids.forInput(JSON.stringify(payload)),
+        idempotencyKey: ids.forInput(key),
         source: { source: { case: "baseImage", value: baseImage } },
         resources: {
           vcpuCount: payload.vcpu,
@@ -1069,6 +1070,8 @@ function CreateSandboxDialog({
         placement: deviceId ? { deviceId } : undefined,
         network: { mode: NetworkMode.OUTBOUND },
       });
+      ids.done(key);
+      return res;
     },
     onSuccess: () => {
       onOpenChange(false);

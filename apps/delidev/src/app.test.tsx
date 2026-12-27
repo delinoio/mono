@@ -251,6 +251,41 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   expect(screen.getByText(/macOS/)).toBeTruthy();
 });
 
+test("reuses the sandbox idempotency key on failure and consumes it after success", async () => {
+  const keys: string[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListDevices: () => ({ devices: [] }),
+    ListSandboxes: () => ({ sandboxes: [] }),
+    CreateSandbox: (body) => {
+      keys.push(String(body.idempotencyKey));
+      if (keys.length === 1) throw { code: "timed-out" };
+      return { sandbox: { sandboxId: `box-${keys.length}` } };
+    },
+  });
+  renderApp(backend, "#/environments/org");
+  const openBtn = (
+    await screen.findAllByRole("button", { name: /Create Sandbox/ })
+  )[0]!;
+  fireEvent.click(openBtn);
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(keys).toHaveLength(1));
+
+  // Retry after uncertain failure reuses the same key.
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(keys).toHaveLength(2));
+  expect(keys[1]).toBe(keys[0]);
+
+  // Reopening after confirmed success issues a fresh key.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(openBtn);
+  const reopened = await screen.findByRole("dialog");
+  fireEvent.click(within(reopened).getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(keys).toHaveLength(3));
+  expect(keys[2]).not.toBe(keys[1]);
+});
+
 test("creates a SandRun runner profile from the Compute workspace", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
