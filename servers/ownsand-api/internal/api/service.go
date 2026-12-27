@@ -81,12 +81,14 @@ func DefaultLimits(now func() time.Time) Limits {
 
 // Service holds the dependencies of every handler.
 type Service struct {
-	DB           *db.DB
-	Logger       *slog.Logger
-	Now          func() time.Time
-	Nonces       *auth.NonceIssuer
-	Limits       Limits
-	DisplayNames DisplayNameSource
+	Directory       Directory
+	SandRunClientID string
+	DB              *db.DB
+	Logger          *slog.Logger
+	Now             func() time.Time
+	Nonces          *auth.NonceIssuer
+	Limits          Limits
+	DisplayNames    DisplayNameSource
 	// Notify, when set, tells the lease holder's event processor that a
 	// transaction wrote control events, so it does not wait for its next
 	// poll.
@@ -602,6 +604,9 @@ func (s *Service) authorizeOrganization(ctx context.Context, q db.Querier, orgID
 		return p, 0, err
 	}
 	setRPCOrganization(ctx, orgID)
+	if s.Directory != nil {
+		return s.authorizeShared(ctx, q, p, orgID, action, membership)
+	}
 	switch p.Kind {
 	case ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER:
 		var role int16
@@ -648,7 +653,7 @@ func (s *Service) reauthorizeDataPath(ctx context.Context, q db.Querier, orgID, 
 	if p.IsUser() && membership.ID != membershipID {
 		return errNotFound("organization")
 	}
-	if !p.IsAPIKey() {
+	if !p.IsAPIKey() || p.ManagedClient != "" {
 		return nil
 	}
 	var live bool

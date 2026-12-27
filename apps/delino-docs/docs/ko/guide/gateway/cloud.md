@@ -21,6 +21,8 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 
 **설치 환경** 페이지에서 [Hybrid](#hybrid)용 설치 환경을 등록하고 관리합니다.
 
+콘솔에는 아직 **상태**와 **구성** 페이지가 없으며, 서비스 토큰을 만들 수 없습니다. 알림, 감사 로그, [워크스페이스 구성](/ko/guide/gateway/configuration), [서비스 토큰](#service-tokens)은 명령줄 도구를 사용하세요.
+
 다음 섹션에서는 같은 작업을 명령어로 하는 방법을 설명합니다.
 
 ## 명령어 사용 준비 {#before-you-start}
@@ -134,7 +136,7 @@ Hybrid에서도 자체 설치 환경이 모든 요청을 처리하고 제공업�
 ### 설치 환경 연결
 
 1. 설치 환경에서 제공업체, 제공업체 키, 라우트를 구성합니다. [로컬 관리 세션](/ko/guide/gateway/cli#session)은 `DELINO_GATEWAY_TOKEN`과 `DELINO_GATEWAY_WORKSPACE`에, 클라우드 토큰은 `DELINO_GATEWAY_CLOUD_TOKEN`에 보관합니다.
-2. 설치 환경을 등록합니다. 이름은 사람이 설치 환경을 식별하는 데 사용합니다. 각 설치 환경은 해지할 때까지 서로 다른 이름이 필요합니다. 또한 Gateway Cloud는 해지된 설치 환경을 포함하여 계정별 설치 환경 수를 제한합니다.
+2. 설치 환경을 등록합니다. 이름은 사람이 설치 환경을 식별하는 데 사용합니다. 각 설치 환경은 폐기할 때까지 서로 다른 이름이 필요합니다. 또한 Gateway Cloud는 폐기한 설치 환경을 포함해 계정별 설치 환경 수를 제한합니다.
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"

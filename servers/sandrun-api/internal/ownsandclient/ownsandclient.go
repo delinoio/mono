@@ -93,6 +93,8 @@ type Factory interface {
 
 // SDKFactory builds clients on the OwnSand Go SDK.
 type SDKFactory struct {
+	// TokenSource supplies the SandRun machine token in shared mode.
+	TokenSource ownsand.TokenSource
 	// BaseURL is the OwnSand API origin.
 	BaseURL string
 	// Logger receives the SDK's own debug records (no secrets).
@@ -104,7 +106,12 @@ type SDKFactory struct {
 // operation per RPC, so a peer-to-peer session per call would only add setup
 // time.
 func (f SDKFactory) New(ownsandOrganizationID, apiKey string) (Client, error) {
+	client := newHTTPClient(f.BaseURL, ownsandOrganizationID, f.Logger)
+	if f.TokenSource != nil {
+		client.Transport = managedTransport{client.Transport, ownsandOrganizationID}
+	}
 	c, err := ownsand.New(ownsand.Options{
+		TokenSource:    f.TokenSource,
 		BaseURL:        f.BaseURL,
 		APIKey:         apiKey,
 		OrganizationID: ownsandOrganizationID,
@@ -112,7 +119,7 @@ func (f SDKFactory) New(ownsandOrganizationID, apiKey string) (Client, error) {
 		Transport:      ownsand.TransportRelay,
 		// The transport keeps an intermediary's JSON 401 from looking like
 		// an answer of OwnSand.
-		HTTPClient: newHTTPClient(f.BaseURL, ownsandOrganizationID, f.Logger),
+		HTTPClient: client,
 		// Never read OWNSAND_API_KEY or OWNSAND_ORG from the server
 		// environment.
 		LookupEnv: func(string) (string, bool) { return "", false },

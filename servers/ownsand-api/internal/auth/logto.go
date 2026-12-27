@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/delinoio/mono/servers/internal/logtojwt"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 )
 
 // RequiredScope is the scope that every OwnSand user RPC requires in the
@@ -48,4 +49,13 @@ func (v *LogtoValidator) Validate(ctx context.Context, raw string) (string, erro
 		return "", ErrInvalidToken
 	}
 	return token.Subject, nil
+}
+
+// ValidateManaged accepts only the configured machine on the OwnSand audience.
+func (v *LogtoValidator) ValidateManaged(ctx context.Context, raw, client string) error {
+	token, err := v.validator.Validate(ctx, raw)
+	if err != nil || !token.MachineToMachine() || client == "" || token.ClientID != client || !token.HasScope(productaccess.ManagedScope) {
+		return ErrInvalidToken
+	}
+	return nil
 }

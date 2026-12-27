@@ -21,6 +21,8 @@ Sie benötigen ein [Delino-Konto](/de/guide/accounts-billing/account).
 
 Auf der Seite **Installationen** registrieren und verwalten Sie die Installationen für [Hybrid](#hybrid).
 
+Die Konsole hat noch keine Seiten **Zustand** und **Konfiguration** und kann keine Diensttokens erstellen. Verwenden Sie für Warnmeldungen, das Audit-Protokoll, die [Arbeitsbereichskonfiguration](/de/guide/gateway/configuration) und [Diensttokens](#service-tokens) das Befehlszeilenwerkzeug.
+
 Die nächsten Abschnitte beschreiben dieselben Aufgaben auf der Befehlszeile.
 
 ## Befehlszeile vorbereiten {#before-you-start}

@@ -26,13 +26,13 @@ Success criterion: a SandRun organization is linked to an OwnSand organization t
 Every path below exists. A new path starts as `planned` and changes to an actual path in the change that creates it, together with its workspace membership and its validation scripts.
 
 - `servers/sandrun-api/`: Go control plane on Fly.io in Ashburn, served at `https://sandrun.api.delino.io`. It owns the queue, the dispatcher and the GitHub App integration.
-- `apps/sandrun/`: Rsbuild React web console (workspace package `@apps/sandrun`) served at `https://sandrun.delino.io`.
+- `packages/console-sandrun/`: private React module for [Console](project-console.md) (workspace package `@console/sandrun`) served at `https://console.delino.io/{slug}/sandrun`.
 - `cmds/delino/internal/sandruncmd/`, `cmds/delino/internal/mcpserver/` and `cmds/delino/internal/syncpath/`: the `delino sandrun` commands of the [`delino` command](project-delino-cli.md) and the `delino sandrun mcp` MCP server for coding agents.
 - `protos/delino/sandrun/`: the workspace package `@delino/sandrun-protos` with the Connect RPC schemas in `v1/`, the committed Go bindings and the committed TypeScript bindings.
 - `packages/sandrun-sdk/`: TypeScript SDK (workspace package `sandrun-sdk`).
 - `go/sandrun/`: Go SDK, with the test fake `go/sandrun/sandruntest`. It is under `go/` because external users import it (see the [workflow contract](repository-workflow-contract.md#public-go-packages)).
 
-The project has one hosted server deployable (the control plane on Fly.io in Ashburn), one static site (the web console) and one distributed program (the CLI). SandRun distributes no device program: OwnSand owns every program that runs on a device. The project has no `crates` paths.
+The project has one hosted server deployable (the control plane on Fly.io in Ashburn), one module in Delino Console and one distributed program (the CLI). SandRun distributes no device program: OwnSand owns every program that runs on a device. The project has no `crates` paths.
 
 ## Domain Contract Documents
 
@@ -46,13 +46,13 @@ The project has one hosted server deployable (the control plane on Fly.io in Ash
 
 ### Components
 
-| Component ID      | Path                        | Kind                  | Production origin or distribution       |
-| ----------------- | --------------------------- | --------------------- | --------------------------------------- |
-| `sandrun-api`     | `servers/sandrun-api/`      | Fly Machine           | `https://sandrun.api.delino.io`         |
-| `sandrun-console` | `apps/sandrun/`             | Cloudflare Pages site | `https://sandrun.delino.io`             |
-| `sandrun-sdk-ts`  | `packages/sandrun-sdk/`     | TypeScript package    | Private workspace package (unpublished) |
-| `sandrun-sdk-go`  | `go/sandrun/`               | Go package            | Root Go module import path              |
-| `sandrun-protos`  | `protos/delino/sandrun/v1/` | Schemas and bindings  | Root Go module and generated TS code    |
+| Component ID      | Path                        | Kind                 | Production origin or distribution          |
+| ----------------- | --------------------------- | -------------------- | ------------------------------------------ |
+| `sandrun-api`     | `servers/sandrun-api/`      | Fly Machine          | `https://sandrun.api.delino.io`            |
+| `sandrun-console` | `packages/console-sandrun/` | Console module       | `https://console.delino.io/{slug}/sandrun` |
+| `sandrun-sdk-ts`  | `packages/sandrun-sdk/`     | TypeScript package   | Private workspace package (unpublished)    |
+| `sandrun-sdk-go`  | `go/sandrun/`               | Go package           | Root Go module import path                 |
+| `sandrun-protos`  | `protos/delino/sandrun/v1/` | Schemas and bindings | Root Go module and generated TS code       |
 
 ### Layering on OwnSand
 
@@ -89,6 +89,8 @@ The project has one hosted server deployable (the control plane on Fly.io in Ash
 - Inbound webhooks from GitHub use a plain HTTP `POST` endpoint because GitHub does not call Connect RPC. The webhook endpoint verifies the sender's signature before it reads the payload. The [control plane contract](servers-sandrun-api-foundation.md#webhooks) owns them.
 
 ### Identity and access
+
+- In [shared mode](servers-sandrun-api-foundation.md#shared-directory), Accounts supplies membership and SandRun connects to OwnSand in the same organization with a machine token. The local directory and organization API key requirements below apply to standalone installations.
 
 - People authenticate with Logto access tokens according to the [authentication contract](repository-auth-contract.md). The Logto user ID (`sub`) is the user ID in every SandRun table.
 - SandRun stores its own organizations, memberships and invitations. It shares OwnSand's `owner`, `admin` and `member` roles. SandRun also revokes a user's pending invitations in the organization when the user leaves, is removed or loses member-management permission. The [control plane contract](servers-sandrun-api-foundation.md#authorization) owns the authorization matrix.

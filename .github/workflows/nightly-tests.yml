@@ -196,4 +196,4 @@ jobs:
             echo "::notice::No model key available. Excluding agent-tagged browser tests."
             args+=(--exclude-tag agent)
           fi
-          bash scripts/ci/repeat-tests.sh pnpm exec turbo run test:e2e --continue --cache=local:,remote: -- "${args[@]}"
+          bash scripts/ci/repeat-tests.sh pnpm test:e2e:ui --continue --cache=local:,remote: -- "${args[@]}"

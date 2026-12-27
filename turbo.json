@@ -20,12 +20,34 @@
       "dependsOn": ["^build"]
     },
     "test:e2e": {
+      "dependsOn": ["^build"],
       "cache": false,
       "passThroughEnv": [
         "AI_GATEWAY_API_KEY",
         "VERCEL_OIDC_TOKEN",
         "CI",
-        "E2E_*",
+        "E2E_TELEMETRY_DISABLED",
+        "PLAYWRIGHT_BROWSERS_PATH"
+      ]
+    },
+    "test:e2e:mock": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "passThroughEnv": [
+        "AI_GATEWAY_API_KEY",
+        "VERCEL_OIDC_TOKEN",
+        "CI",
+        "E2E_TELEMETRY_DISABLED",
+        "PLAYWRIGHT_BROWSERS_PATH"
+      ]
+    },
+    "test:e2e:site": {
+      "cache": false,
+      "passThroughEnv": [
+        "AI_GATEWAY_API_KEY",
+        "VERCEL_OIDC_TOKEN",
+        "CI",
+        "E2E_TELEMETRY_DISABLED",
         "PLAYWRIGHT_BROWSERS_PATH"
       ]
     },

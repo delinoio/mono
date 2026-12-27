@@ -21,6 +21,8 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
 
 **安装实例** 页面用于注册和管理 [Hybrid](#hybrid) 的安装实例。
 
+控制台目前没有**健康状态**和**配置**页面，也无法创建服务令牌。如需处理告警、审计日志、[工作区配置](/zh-Hans/guide/gateway/configuration)和[服务令牌](#service-tokens)，请使用命令行工具。
+
 以下各节介绍如何使用命令行完成相同的任务。
 
 ## 准备命令行工具 {#before-you-start}

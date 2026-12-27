@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+
+	"github.com/delinoio/mono/servers/internal/productaccess"
 )
 
 // newHTTPClient returns the HTTP client that SDKFactory gives to the OwnSand
@@ -143,4 +145,15 @@ func hasConnectCode(contentEncoding string, body []byte) bool {
 	// code of the HTTP status.
 	var code connect.Code
 	return code.UnmarshalText([]byte(wire.Code)) == nil && code != 0
+}
+
+type managedTransport struct {
+	next         http.RoundTripper
+	organization string
+}
+
+func (t managedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	copy := req.Clone(req.Context())
+	copy.Header.Set(productaccess.ManagedOrganizationHeader, t.organization)
+	return t.next.RoundTrip(copy)
 }

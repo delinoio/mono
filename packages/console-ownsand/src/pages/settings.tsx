@@ -1,0 +1,579 @@
+// SPDX-License-Identifier: Apache-2.0
+import { create } from "@bufbuild/protobuf";
+import {
+  createConnectQueryKey,
+  useMutation,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { Button, ButtonVariant } from "delino-ui/button";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "delino-ui/segmented-control";
+import { Select, SelectOption } from "delino-ui/select";
+import { TextField } from "delino-ui/text-field";
+import { toast } from "delino-ui/toast";
+import { BillingService } from "@delino/ownsand-protos/v1/billing_pb";
+import {
+  AgentVersionPolicyMode,
+  Role,
+} from "@delino/ownsand-protos/v1/common_pb";
+import {
+  type AgentVersionPolicy,
+  DeviceService,
+  type GetAgentVersionPolicyResponse,
+  GetAgentVersionPolicyResponseSchema,
+} from "@delino/ownsand-protos/v1/device_pb";
+import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
+import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
+import {
+  type FormEvent,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { invalidateServices } from "../api.ts";
+import { focusPageHeading } from "../components/focus.ts";
+import { useOrg } from "../components/shell.tsx";
+import {
+  ConfirmDialog,
+  Detail,
+  ErrorNotice,
+  ListNoun,
+  MorePagesNotice,
+  PageHeader,
+  QueryBoundary,
+  useActionSignInNotice,
+  isTerminalError,
+} from "../components/ui.tsx";
+import { formatTime, labels } from "../format.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
+import { membersBoundary, useMembers } from "../members.ts";
+import { distinctLabels } from "../revocation.ts";
+import { can, Permission } from "../roles.ts";
+import { RouteId, routePath, useRouter } from "../router.tsx";
+import { enumText } from "../text.ts";
+import { BillingSection } from "./billing-settings.tsx";
+
+const MODES = [
+  AgentVersionPolicyMode.FOLLOW_DEFAULT,
+  AgentVersionPolicyMode.PIN,
+  AgentVersionPolicyMode.HOLD,
+] as const;
+
+// Widest viewport that stacks the update modes. The longest localized labels
+// (German) need over 300 px side by side, which does not fit a 320 px screen.
+const NARROW_MODES_QUERY = "(max-width: 480px)";
+
+// Widest viewport that stacks the Settings tabs. Long localized labels
+// (German) need over 450 px side by side.
+const NARROW_TABS_QUERY = "(max-width: 560px)";
+
+/**
+ * Whether `mediaQuery` matches the current viewport. It is `false` where
+ * `matchMedia` is missing (server rendering, unit tests).
+ */
+function useMediaQuery(mediaQuery: string): boolean {
+  return useSyncExternalStore(
+    (notify) => {
+      if (typeof window.matchMedia !== "function") {
+        return () => {};
+      }
+      const query = window.matchMedia(mediaQuery);
+      query.addEventListener("change", notify);
+      return () => query.removeEventListener("change", notify);
+    },
+    () =>
+      typeof window.matchMedia === "function" &&
+      window.matchMedia(mediaQuery).matches,
+    () => false,
+  );
+}
+
+enum SettingsTab {
+  General = "general",
+  Billing = "billing",
+  Danger = "danger",
+}
+
+function settingsTabFromSearch(
+  search: string,
+  canBilling: boolean,
+  canDanger: boolean,
+): SettingsTab {
+  const param = new URLSearchParams(search).get("tab");
+  if (param === SettingsTab.Billing && canBilling) return SettingsTab.Billing;
+  if (param === SettingsTab.Danger && canDanger) return SettingsTab.Danger;
+  return SettingsTab.General;
+}
+
+/**
+ * Route `settings`: the agent version policy (read for members, changed by
+ * admins), billing (owner and admins; linking by the owner), ownership
+ * transfer and organization deletion (owner).
+ */
+export function SettingsPage() {
+  const { organizationId, name, role } = useOrg();
+  const { search, navigate, mount } = useRouter();
+  const i18n = useI18n();
+  const { t } = i18n;
+  const canViewBilling = can(role, Permission.ViewBilling);
+  const canTransfer = !mount && can(role, Permission.TransferOwnership);
+  const narrowTabs = useMediaQuery(NARROW_TABS_QUERY);
+  const effectiveTab = settingsTabFromSearch(
+    search,
+    canViewBilling,
+    canTransfer,
+  );
+  // Set while a confirmed ownership transfer is under way. The role refresh
+  // can remove the owner section, with its open dialog, before the dialog
+  // reports that it closed, so the dialog cannot restore the focus. This
+  // page survives the refresh and does it when the section is gone.
+  const transferConfirmed = useRef(false);
+  useEffect(() => {
+    if (canTransfer || !transferConfirmed.current) return;
+    transferConfirmed.current = false;
+    focusPageHeading();
+  }, [canTransfer]);
+  const copyOrgId = async () => {
+    try {
+      await navigator.clipboard.writeText(organizationId);
+      toast.success(t("secret.copied"));
+    } catch {
+      toast.error(t("secret.copyFailed"));
+    }
+  };
+  return (
+    <>
+      <PageHeader
+        title={t("settings.title")}
+        description={t("settings.description")}
+      />
+      {canViewBilling || canTransfer ? (
+        <div className="subnav-bar">
+          <SegmentedControl
+            className="subnav-control"
+            orientation={narrowTabs ? "vertical" : "horizontal"}
+            aria-label={t("settings.tabs.label")}
+            value={effectiveTab}
+            onValueChange={(next) => {
+              if (
+                next === SettingsTab.General ||
+                next === SettingsTab.Billing ||
+                next === SettingsTab.Danger
+              ) {
+                const base = routePath({
+                  id: RouteId.Settings,
+                  organizationId,
+                });
+                const params = new URLSearchParams(search);
+                if (next === SettingsTab.General) {
+                  params.delete("tab");
+                } else {
+                  params.set("tab", next);
+                }
+                const query = params.toString();
+                navigate(query ? `${base}?${query}` : base, { replace: true });
+              }
+            }}
+          >
+            <SegmentedControlItem value={SettingsTab.General}>
+              {t("settings.tabs.general")}
+            </SegmentedControlItem>
+            {canViewBilling ? (
+              <SegmentedControlItem value={SettingsTab.Billing}>
+                {t("settings.tabs.billing")}
+              </SegmentedControlItem>
+            ) : null}
+            {canTransfer ? (
+              <SegmentedControlItem value={SettingsTab.Danger}>
+                {t("settings.tabs.danger")}
+              </SegmentedControlItem>
+            ) : null}
+          </SegmentedControl>
+        </div>
+      ) : null}
+      {effectiveTab === SettingsTab.General ? (
+        <>
+          <dl className="details">
+            <Detail term={t("settings.organization")}>{name}</Detail>
+            <Detail term={t("settings.organizationId")}>
+              <span className="list-title-row">
+                <code>{organizationId}</code>
+                <Button
+                  type="button"
+                  variant={ButtonVariant.Secondary}
+                  onClick={copyOrgId}
+                >
+                  {t("secret.copy")}
+                </Button>
+              </span>
+            </Detail>
+            <Detail term={t("settings.yourRole")}>
+              {enumText(i18n, labels.role, role)}
+            </Detail>
+          </dl>
+          <AgentPolicy />
+        </>
+      ) : effectiveTab === SettingsTab.Billing && canViewBilling ? (
+        <BillingSection />
+      ) : canTransfer ? (
+        <OwnerActions transferConfirmed={transferConfirmed} />
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Whether `cached` was committed after `response`. The server revision orders
+ * two policies exactly. `update_time` can be the same for two commits, so it
+ * decides only when an older server sends no revision. A policy without an
+ * update time is then never newer, so a response still seeds an empty or
+ * timeless cache.
+ */
+function isNewerPolicy(
+  cached: AgentVersionPolicy | undefined,
+  response: AgentVersionPolicy,
+): boolean {
+  if (cached?.revision !== undefined && response.revision !== undefined) {
+    return cached.revision > response.revision;
+  }
+  if (cached?.updateTime === undefined || response.updateTime === undefined) {
+    return false;
+  }
+  const { seconds: cachedSeconds, nanos: cachedNanos } = cached.updateTime;
+  const { seconds, nanos } = response.updateTime;
+  return (
+    cachedSeconds > seconds ||
+    (cachedSeconds === seconds && cachedNanos > nanos)
+  );
+}
+
+function AgentPolicy() {
+  const { organizationId, role } = useOrg();
+  const { signInError, startAction } = useActionSignInNotice();
+  const i18n = useI18n();
+  const { t, lang } = i18n;
+  // Feedback after an awaited request uses the language active at that time.
+  const latestT = useLatestTranslate();
+  const queryClient = useQueryClient();
+  const transport = useTransport();
+  const policy = useQuery(DeviceService.method.getAgentVersionPolicy, {
+    organizationId,
+  });
+  const update = useMutation(DeviceService.method.updateAgentVersionPolicy, {
+    onSuccess: ({ policy }, { organizationId }) => {
+      if (policy !== undefined) {
+        // Use the confirmed policy if the readback fails, unless the cache
+        // already holds a newer one. A delayed response must not replace a
+        // policy that a refresh or another save has cached since.
+        const key = createConnectQueryKey({
+          schema: DeviceService.method.getAgentVersionPolicy,
+          input: { organizationId },
+          transport,
+          cardinality: "finite",
+        });
+        queryClient.setQueryData<GetAgentVersionPolicyResponse>(
+          key,
+          (cached) =>
+            isNewerPolicy(cached?.policy, policy)
+              ? cached
+              : create(GetAgentVersionPolicyResponseSchema, { policy }),
+        );
+      }
+      return invalidateServices(queryClient, DeviceService);
+    },
+  });
+  const [draft, setDraft] = useState<{
+    mode?: AgentVersionPolicyMode;
+    version?: string;
+  }>({});
+  const [missingVersion, setMissingVersion] = useState(false);
+  const editable = can(role, Permission.ChangeAgentVersionPolicy);
+  const current = policy.data?.policy;
+  const mode =
+    draft.mode ?? (current?.mode || AgentVersionPolicyMode.FOLLOW_DEFAULT);
+  const version = draft.version ?? current?.pinnedVersion ?? "";
+  const pinnedVersion = version.trim();
+  const isPin = mode === AgentVersionPolicyMode.PIN;
+  const narrowModes = useMediaQuery(NARROW_MODES_QUERY);
+  // The mutation stays pending through the readback. The fields stay disabled
+  // until the submitted draft is cleared. The ref guards a second submission
+  // in the same tick, before React disables the button.
+  const saving = useRef(false);
+  const pending = update.isPending;
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (saving.current) return;
+    if (isPin && pinnedVersion === "") {
+      setMissingVersion(true);
+      return;
+    }
+    saving.current = true;
+    const action = startAction();
+    try {
+      await update.mutateAsync({
+        organizationId,
+        mode,
+        pinnedVersion: isPin ? pinnedVersion : "",
+      });
+      action.reportSuccess();
+      setDraft({});
+      setMissingVersion(false);
+      toast.success(latestT("agentPolicy.saved"));
+    } catch (error) {
+      // The draft stays as the user left it and the form is usable again.
+      action.reportActionError(error);
+    } finally {
+      saving.current = false;
+    }
+  };
+
+  return (
+    <section className="section" aria-labelledby="policy-title">
+      <h2 id="policy-title">{t("agentPolicy.title")}</h2>
+      <p className="muted">{t("agentPolicy.description")}</p>
+      {signInError ? <ErrorNotice error={signInError} /> : null}
+      <QueryBoundary query={policy} loading={t("agentPolicy.loading")}>
+        {() => (
+          <form className="form" onSubmit={save}>
+            <SegmentedControl
+              className="mode-control"
+              orientation={narrowModes ? "vertical" : "horizontal"}
+              aria-label={t("agentPolicy.mode")}
+              value={String(mode)}
+              onValueChange={(value) => {
+                const selectedMode = MODES.find(
+                  (candidate) => String(candidate) === value,
+                );
+                if (selectedMode !== undefined) {
+                  setDraft((draft) => ({ ...draft, mode: selectedMode }));
+                }
+              }}
+              disabled={!editable || pending}
+            >
+              {MODES.map((m) => (
+                <SegmentedControlItem key={m} value={String(m)}>
+                  {enumText(i18n, labels.policyMode, m)}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+            {isPin ? (
+              <TextField
+                label={t("agentPolicy.pinnedVersion")}
+                value={version}
+                onValueChange={(v) => {
+                  setDraft((draft) => ({ ...draft, version: v }));
+                  setMissingVersion(false);
+                }}
+                error={
+                  missingVersion && pinnedVersion === ""
+                    ? t("agentPolicy.versionRequired", { example: "1.4.2" })
+                    : undefined
+                }
+                disabled={!editable || pending}
+              />
+            ) : null}
+            {current?.updateTime ? (
+              <p className="muted">
+                {t("agentPolicy.lastChanged", {
+                  time: formatTime(current.updateTime, lang),
+                })}
+              </p>
+            ) : null}
+            {editable ? (
+              <div className="actions">
+                <Button type="submit" disabled={pending}>
+                  {t("agentPolicy.save")}
+                </Button>
+              </div>
+            ) : (
+              <p className="muted">{t("agentPolicy.adminsOnly")}</p>
+            )}
+          </form>
+        )}
+      </QueryBoundary>
+    </section>
+  );
+}
+
+function OwnerActions({
+  transferConfirmed,
+}: {
+  transferConfirmed: RefObject<boolean>;
+}) {
+  const { organizationId, name } = useOrg();
+  const { t } = useI18n();
+  const { navigate } = useRouter();
+  const queryClient = useQueryClient();
+  // Read every page: the new owner can be a member that sorts after the
+  // first 200.
+  const members = useMembers(organizationId);
+  const transfer = useMutation(OrganizationService.method.transferOwnership, {
+    onSuccess: () =>
+      invalidateServices(
+        queryClient,
+        OrganizationService,
+        MemberService,
+        BillingService,
+      ),
+  });
+  // No `onSuccess` refetch: a refetch of the deleted organization's queries
+  // fails with `not_found` and would render that error before the
+  // navigation. The confirmation refreshes the cache after it navigates.
+  const remove = useMutation(OrganizationService.method.deleteOrganization);
+  const [target, setTarget] = useState<string | null>(null);
+  const [confirmTransfer, setConfirmTransfer] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const terminalMembersError = isTerminalError(members.error);
+  const candidates = useMemo(() => {
+    const eligible = members.members
+      .filter(({ role }) => role !== Role.OWNER)
+      .map(({ displayName, userId }) => ({
+        userId,
+        name: displayName || userId,
+      }));
+    const finalLabels = distinctLabels(
+      eligible.map(({ userId, name }) => ({ id: userId, label: name })),
+    );
+    return eligible.map(({ userId }) => ({
+      userId,
+      label: finalLabels.get(userId) ?? userId,
+    }));
+  }, [members.members]);
+  const selectedMember = candidates.find((m) => m.userId === target);
+  const hasCompleteRoster =
+    members.isLoaded &&
+    !members.isFetching &&
+    !members.isIncomplete &&
+    members.error === null;
+  if (
+    target !== null &&
+    (terminalMembersError ||
+      (hasCompleteRoster && selectedMember === undefined))
+  ) {
+    // A partial refresh can move the selected member to a page still loading.
+    setTarget(null);
+    setConfirmTransfer(false);
+  }
+
+  return (
+    <>
+      <section className="section" aria-labelledby="transfer-title">
+        <h2 id="transfer-title">{t("ownership.title")}</h2>
+        <p className="muted">{t("ownership.description")}</p>
+        <QueryBoundary
+          query={membersBoundary(members)}
+          loading={t("members.loading")}
+        >
+          {() => (
+            <>
+              <div className="inline-form">
+                <Select
+                  label={t("ownership.newOwner")}
+                  placeholder={t("ownership.chooseMember")}
+                  value={selectedMember?.userId ?? null}
+                  onValueChange={(userId) => {
+                    setTarget(userId);
+                    setConfirmTransfer(false);
+                  }}
+                >
+                  {candidates.map((m) => (
+                    <SelectOption key={m.userId} value={m.userId}>
+                      {m.label}
+                    </SelectOption>
+                  ))}
+                </Select>
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  disabled={selectedMember === undefined}
+                  onClick={() => setConfirmTransfer(true)}
+                >
+                  {t("ownership.transfer")}
+                </Button>
+              </div>
+              <MorePagesNotice noun={ListNoun.Members} pages={members} />
+            </>
+          )}
+        </QueryBoundary>
+      </section>
+      <section className="section danger-zone" aria-labelledby="delete-title">
+        <div className="danger-zone-row">
+          <div className="danger-zone-copy">
+            <h2 id="delete-title">{t("deleteOrganization.title")}</h2>
+            <p className="muted">{t("deleteOrganization.description")}</p>
+          </div>
+          <Button
+            variant={ButtonVariant.Danger}
+            onClick={() => setConfirmDelete(true)}
+          >
+            {t("deleteOrganization.title")}
+          </Button>
+        </div>
+      </section>
+      <ConfirmDialog
+        open={
+          confirmTransfer &&
+          !terminalMembersError &&
+          selectedMember !== undefined
+        }
+        onOpenChange={setConfirmTransfer}
+        title={
+          selectedMember === undefined
+            ? t("ownership.title")
+            : t("ownership.dialog.title", {
+                name: selectedMember.label,
+              })
+        }
+        description={t("ownership.dialog.description")}
+        confirmLabel={t("ownership.title")}
+        onConfirm={async () => {
+          if (target === null) return false;
+          // A roster response can update the cache before React renders the
+          // open confirmation, so resolve the target from the current cache.
+          // A terminal error or a removed or owner member retires the
+          // confirmation without a request.
+          const current = members.getCurrentMember(target);
+          if (current === undefined || current.role === Role.OWNER) {
+            setTarget(null);
+            setConfirmTransfer(false);
+            return false;
+          }
+          transferConfirmed.current = true;
+          try {
+            await transfer.mutateAsync({
+              organizationId,
+              userId: current.userId,
+            });
+          } catch (error) {
+            // A failed transfer keeps the owner section and its focus.
+            transferConfirmed.current = false;
+            throw error;
+          }
+        }}
+      />
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={t("deleteOrganization.dialog.title", { name })}
+        description={t("deleteOrganization.dialog.description")}
+        confirmLabel={t("deleteOrganization.title")}
+        onConfirm={async (opening) => {
+          await remove.mutateAsync({ organizationId });
+          // Only the opening that asked for the deletion redirects; after a
+          // dismissal the user stays on the page they went to. The refresh
+          // runs either way, after the navigation decision, so a redirected
+          // user does not refetch the deleted organization's queries.
+          if (opening.isCurrent()) navigate("/");
+          void invalidateServices(queryClient, OrganizationService);
+        }}
+      />
+    </>
+  );
+}

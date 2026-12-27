@@ -20,6 +20,7 @@ import (
 
 // sandboxRow is a stored sandbox with the state of its device.
 type sandboxRow struct {
+	Managed             bool
 	ID, OrgID, DeviceID string
 	AgentState          ownsandv1.SandboxState
 	EndReason           ownsandv1.SandboxEndReason
@@ -56,13 +57,13 @@ type sandboxRow struct {
 // default track_activity_query_size, pg_stat_activity shows only the first
 // 1023 bytes of a statement, and operators and lock tests identify a blocked
 // statement by the condition that follows this text.
-const sandboxSelect = `SELECT s.sandbox_id::text, s.organization_id::text, s.device_id::text, s.agent_state, COALESCE(s.end_reason, 0),
-	s.revision_epoch, s.revision_counter, s.delete_pending, COALESCE(s.delete_end_reason, 0), COALESCE(s.delete_actor_kind, 0), COALESCE(s.delete_actor_id, ''),
-	COALESCE(s.source_base_image, 0), COALESCE(s.source_snapshot_id::text, ''), COALESCE(s.source_template_id::text, ''), COALESCE(s.resolved_snapshot_id::text, ''),
+const sandboxSelect = `SELECT s.sandbox_id::text, s.organization_id::text, s.device_id::text, s.agent_state, COALESCE(s.end_reason,0),
+	s.revision_epoch, s.revision_counter, s.delete_pending, COALESCE(s.delete_end_reason,0), COALESCE(s.delete_actor_kind,0), COALESCE(s.delete_actor_id,''),
+	COALESCE(s.source_base_image,0), COALESCE(s.source_snapshot_id::text,''), COALESCE(s.source_template_id::text,''), COALESCE(s.resolved_snapshot_id::text,''),
 	s.vcpu_count, s.memory_mib, s.disk_gib, s.guest_os, s.host_os, s.arch, s.network_mode, s.labels,
-	COALESCE(s.idle_ttl_ns, s.idle_ttl_ms * 1000000), COALESCE(s.max_ttl_ns, s.max_ttl_ms * 1000000), s.idle_deadline, s.idle_deadline_ns_remainder,
-	s.no_max_ttl, s.max_deadline, s.max_deadline_ns_remainder, s.restore_path, COALESCE(s.machine_lineage::text, ''),
-	s.created_by_kind, s.created_by_id, s.create_time, s.create_time_ns_remainder, s.end_time, COALESCE(d.state, 3) FROM sandboxes s LEFT JOIN devices d USING (device_id)`
+	COALESCE(s.idle_ttl_ns,s.idle_ttl_ms*1000000), COALESCE(s.max_ttl_ns,s.max_ttl_ms*1000000), s.idle_deadline, s.idle_deadline_ns_remainder,
+	s.no_max_ttl, s.max_deadline, s.max_deadline_ns_remainder, s.restore_path, COALESCE(s.machine_lineage::text,''),
+	s.created_by_kind, s.created_by_id, s.create_time, s.create_time_ns_remainder, s.end_time, COALESCE(d.state,3), s.managed FROM sandboxes s LEFT JOIN devices d USING (device_id)`
 
 // noMaxTTLPlaceholder is the maximum TTL that the NOT NULL columns max_ttl_ms
 // and max_deadline of a sandbox without a maximum lifetime describe: 100 years
@@ -86,7 +87,7 @@ func scanSandbox(row pgx.Row) (*sandboxRow, error) {
 	if err := row.Scan(&r.ID, &r.OrgID, &r.DeviceID, &agentState, &endReason, &r.Epoch, &counter, &r.DeletePending, &delReason, &delKind, &r.DeleteActor.ID,
 		&base, &r.SourceSnapshotID, &r.SourceTemplateID, &r.ResolvedSnapshotID, &r.VCPUCount, &r.MemoryMiB, &r.DiskGiB, &guest, &host, &arch, &network, &labels,
 		&idleNs, &maxNs, &r.IdleDeadline, &idleRemainder, &noMaxTTL, &maxDeadline, &maxRemainder, &restore, &r.MachineLineage,
-		&createdKind, &r.CreatedBy.ID, &r.CreateTime, &createdRemainder, &r.EndTime, &devState); err != nil {
+		&createdKind, &r.CreatedBy.ID, &r.CreateTime, &createdRemainder, &r.EndTime, &devState, &r.Managed); err != nil {
 		return nil, err
 	}
 	r.AgentState = ownsandv1.SandboxState(agentState)
@@ -132,6 +133,13 @@ func loadSandbox(ctx context.Context, q db.Querier, orgID, sandboxID string, loc
 	r, err := scanSandbox(q.QueryRow(ctx, sql, orgID, sandboxID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errNotFound("sandbox")
+	}
+	// Internal reconciliation and billing see both pools. Every caller
+	// lookup, including a replay or a data path check, stays in its pool.
+	if err == nil {
+		if p, ok := auth.PrincipalFrom(ctx); ok && (p.IsUser() || p.IsAPIKey()) && r.Managed != (p.ManagedClient != "") {
+			return nil, errNotFound("sandbox")
+		}
 	}
 	return r, err
 }

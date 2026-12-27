@@ -99,7 +99,7 @@ jobs:
         env:
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           # Vercel Remote Cache for the cached dependency builds of the app
-          # suites (`test:e2e` itself is uncached). Same policy as the
+          # suites (the browser tests are uncached). Same policy as the
           # workspace-packages job: only runs on main write the remote cache.
           TURBO_CACHE: ${{ github.ref == 'refs/heads/main' && 'local:rw,remote:rw' || 'local:rw,remote:r' }}
         shell: bash
@@ -109,18 +109,18 @@ jobs:
           # The exclusions keep new suites in CI without a second app list.
           case "$SUITE" in
             ownsand-[123])
-              filters=(--filter=./apps/ownsand)
+              filters=(--filter=./packages/console-ownsand)
               args+=(--shard "${SUITE##*-}/3")
               ;;
             sandrun-[1234])
-              filters=(--filter=./apps/sandrun)
+              filters=(--filter=./packages/console-sandrun)
               args+=(--shard "${SUITE##*-}/4")
               ;;
             accounts) filters=(--filter=./apps/accounts) ;;
             delino-docs) filters=(--filter=./apps/delino-docs) ;;
             other)
               filters=(
-                '--filter=!./apps/ownsand' '--filter=!./apps/sandrun'
+                '--filter=!./packages/console-ownsand' '--filter=!./packages/console-sandrun'
                 '--filter=!./apps/accounts' '--filter=!./apps/delino-docs'
               )
               ;;
@@ -135,8 +135,8 @@ jobs:
             echo "::notice::AI_GATEWAY_API_KEY is not available; tests tagged agent are excluded."
             args+=(--exclude-tag agent)
           fi
-          echo "Test command: pnpm test:e2e ${filters[*]} -- ${args[*]}" >> "$GITHUB_STEP_SUMMARY"
-          pnpm test:e2e "${filters[@]}" -- "${args[@]}"
+          echo "Test command: pnpm test:e2e:ui ${filters[*]} -- ${args[*]}" >> "$GITHUB_STEP_SUMMARY"
+          pnpm test:e2e:ui "${filters[@]}" -- "${args[@]}"
       - name: Upload e2e results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -150,6 +150,10 @@ jobs:
             apps/*/.e2e/junit.xml
             apps/*/.e2e/results
             apps/*/.e2e/logs
+            packages/console-*/.e2e/report.json
+            packages/console-*/.e2e/junit.xml
+            packages/console-*/.e2e/results
+            packages/console-*/.e2e/logs
           if-no-files-found: warn
           retention-days: 7
       - name: Record validation result
@@ -243,11 +247,11 @@ jobs:
           restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install Chromium
-        run: pnpm --filter @apps/ownsand exec e2e-web install chromium --with-deps
+        run: pnpm --filter @console/ownsand exec e2e-web install chromium --with-deps
       - name: Build console dependencies
         run: >-
-          pnpm exec turbo run build --filter='@apps/accounts^...' --filter='@apps/ownsand^...'
-          --filter='@apps/sandrun^...' --filter='@apps/sandcrew^...'
+          pnpm exec turbo run build --filter='@apps/accounts^...' --filter='@console/ownsand^...'
+          --filter='@console/sandrun^...' --filter='@console/sandcrew^...'
       - name: Run the consoles against their APIs
         env:
           E2E_TELEMETRY_DISABLED: "1"
@@ -266,6 +270,10 @@ jobs:
             apps/*/.e2e/api/junit.xml
             apps/*/.e2e/api/results
             apps/*/.e2e/api/logs
+            packages/console-*/.e2e/api/report.json
+            packages/console-*/.e2e/api/junit.xml
+            packages/console-*/.e2e/api/results
+            packages/console-*/.e2e/api/logs
           if-no-files-found: warn
           retention-days: 7
       - name: Record validation result

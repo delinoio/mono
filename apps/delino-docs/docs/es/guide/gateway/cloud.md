@@ -21,6 +21,8 @@ Necesita una [cuenta de Delino](/es/guide/accounts-billing/account).
 
 La página **Instalaciones** permite registrar y administrar las instalaciones de [Hybrid](#hybrid).
 
+La consola todavía no tiene las páginas **Estado** ni **Configuración** y no puede crear tokens de servicio. Para las alertas, el registro de auditoría, la [configuración del espacio de trabajo](/es/guide/gateway/configuration) y los [tokens de servicio](#service-tokens), use la herramienta de línea de comandos.
+
 En las siguientes secciones se describe cómo realizar las mismas tareas desde la línea de comandos.
 
 ## Preparar la línea de comandos {#before-you-start}

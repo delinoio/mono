@@ -1407,3 +1407,18 @@ func (r *Registry) CloseChannel(deviceID string, gen uint64) {
 		c.Close(errors.New("the agent channel closed"))
 	}
 }
+
+// RevokeGrant closes only streams admitted under the revoked grant.
+func (c *Conn) RevokeGrant(id string) {
+	c.mu.Lock()
+	var streams []*Stream
+	for _, stream := range c.streams {
+		if stream.GrantID == id {
+			streams = append(streams, stream)
+		}
+	}
+	c.mu.Unlock()
+	for _, stream := range streams {
+		stream.Close(true)
+	}
+}

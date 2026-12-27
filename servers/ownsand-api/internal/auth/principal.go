@@ -17,6 +17,10 @@ type Principal struct {
 	// OrganizationID is set for API keys and devices, which belong to one
 	// organization.
 	OrganizationID string
+	// ManagedClient is the authenticated SandRun machine, never a user claim.
+	ManagedClient string
+	KeyCreator    string
+	KeyMembership string
 }
 
 // MembershipSnapshot is the membership and last control event visible when

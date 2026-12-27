@@ -21,6 +21,8 @@ Você precisa de uma [conta Delino](/pt-BR/guide/accounts-billing/account).
 
 Na página **Instalações**, você registra e gerencia as instalações do [Hybrid](#hybrid).
 
+O console ainda não tem as páginas **Integridade** e **Configuração** e não pode criar tokens de serviço. Para alertas, o log de auditoria, as [configurações do espaço de trabalho](/pt-BR/guide/gateway/configuration) e os [tokens de serviço](#service-tokens), use a ferramenta de linha de comando.
+
 As próximas seções descrevem como realizar as mesmas tarefas pela linha de comando.
 
 ## Preparar a linha de comando {#before-you-start}

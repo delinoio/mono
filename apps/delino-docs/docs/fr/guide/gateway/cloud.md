@@ -21,6 +21,8 @@ Vous avez besoin d’un [compte Delino](/fr/guide/accounts-billing/account).
 
 La page **Installations** permet d’enregistrer et de gérer les installations de [Hybrid](#hybrid).
 
+La console n’a pas encore de page **Santé** ni **Configuration**, et elle ne permet pas de créer des jetons de service. Pour les alertes, le journal d’audit, la [configuration de l’espace de travail](/fr/guide/gateway/configuration) et les [jetons de service](#service-tokens), utilisez l’outil en ligne de commande.
+
 Les sections suivantes décrivent les mêmes tâches en ligne de commande.
 
 ## Préparer la ligne de commande {#before-you-start}

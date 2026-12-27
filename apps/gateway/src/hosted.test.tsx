@@ -109,6 +109,7 @@ test("a shared console scopes all management calls to its organization", async (
   setHost({ ...getHost()!, organizationId: "studio" });
   open();
   await screen.findByText("https://api.example/v1");
+  expect(screen.queryByRole("combobox", { name: "Language" })).toBeNull();
   expect(calls.length).toBeGreaterThan(0);
   for (const { init } of calls) {
     expect(new Headers(init.headers).get("Delino-Organization-Id")).toBe(

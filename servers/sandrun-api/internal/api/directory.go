@@ -147,7 +147,9 @@ func (s *Service) syncGrant(ctx context.Context, p auth.Principal, grant product
 	}
 	var member, name string
 	var stored int16
-	err := s.DB.Pool.QueryRow(ctx, `SELECT m.membership_id::text,m.role,o.name FROM memberships m JOIN organizations o USING(organization_id) WHERE organization_id=$1 AND user_id=$2`, org, p.UserID).Scan(&member, &stored, &name)
+	err := s.DB.Pool.QueryRow(ctx, `SELECT m.membership_id::text,m.role,o.name FROM memberships m
+		JOIN organizations o USING(organization_id) JOIN ownsand_links l USING(organization_id)
+		WHERE organization_id=$1 AND user_id=$2 AND l.ownsand_organization_id=$1 AND l.api_key_key_id='' AND octet_length(l.api_key_ciphertext)=0`, org, p.UserID).Scan(&member, &stored, &name)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -166,6 +168,12 @@ func (s *Service) syncGrant(ctx context.Context, p auth.Principal, grant product
 	return s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO organizations(organization_id,name,create_time) VALUES($1,$2,$3)
             ON CONFLICT(organization_id) DO UPDATE SET name=excluded.name WHERE organizations.name<>excluded.name`, org, grant.Name, grant.Created); err != nil {
+			return err
+		}
+		// Dispatch and cleanup lock the link and compare its revision. Keep
+		// that lifecycle without storing a credential for the managed link.
+		if _, err := tx.Exec(ctx, `INSERT INTO ownsand_links(organization_id,ownsand_organization_id,ownsand_link_id,state,api_key_key_id,api_key_ciphertext,credential_set_time,create_time,credential_revision)
+			VALUES($1,$1,$2,$3,'','',now(),now(),$4) ON CONFLICT(organization_id) DO NOTHING`, org, NewID(), pb.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE, NewID()); err != nil {
 			return err
 		}
 		result, err := tx.Exec(ctx, `INSERT INTO memberships(membership_id,organization_id,user_id,role,join_time) VALUES($1,$2,$3,$4,now())

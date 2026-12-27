@@ -72,6 +72,8 @@ Owners have administrative access to every product. Other roles, including organ
 
 On a delegated operation only, the receiving server may pass the machine client ID it verified in `CheckProductAccess.delegating_client_id`. Accept SandFlow to SandCrew or SandRun, and SandCrew to SandRun. Check the originating product grant. Return at most member access with no owner flag. This does not grant direct access, allow organization discovery or activate the receiving product. A client ID from a browser, command argument or request body cannot establish delegation.
 
+For [managed sandboxes](servers-ownsand-api-foundation.md#managed-sandboxes), only the registered OwnSand server may call `CheckProductAccess` with an empty `user_id` and the verified SandRun machine ID in `delegating_client_id`. Check the product pair and the live organization. Return only the organization creation time. This service operation permits no user grant, discovery or activation. Reject any other pair or a user delegation from SandRun to OwnSand.
+
 ### Services and scopes
 
 The server is the Logto API resource `https://accounts.api.delino.io`. Each service requires one scope:

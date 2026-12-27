@@ -115,7 +115,7 @@ The server serializes mutations on the organization row and checks the caller af
 
 `PRODUCT_ACCESS_CLIENTS` is an optional comma-separated list of `<Logto client ID>=<product>` entries. Product names are `ownsand`, `sandrun`, `sandcrew`, `sandflow` and `gateway`. An empty list denies all machine calls. Each client maps to one product. An unknown name or duplicate client prevents startup. First-use notifications name an active membership and require a current grant. The first timestamp survives retries.
 
-The same registration maps the verified machine ID of a delegating caller to its product. Only the [documented delegation pairs](protos-accounts-api-contract.md#shared-organizations) are valid. Do not return administrative authority for delegated calls. Product organization lists use only the requesting machine's own product and never expose peer grants.
+The same registration maps the verified machine ID of a delegating caller to its product. Only the [documented delegation pairs](protos-accounts-api-contract.md#shared-organizations) are valid. For SandRun jobs and sessions, verify the machine-only SandRun to OwnSand pair and return no user membership. Do not return administrative authority for delegated calls. Product organization lists use only the requesting machine's own product and never expose peer grants.
 
 [SandFlow](servers-sandflow-api-foundation.md#shared-directory) uses the shared `servers/internal/productaccess` client. It caches the Logto machine token for the Accounts audience, never a membership decision. A missing grant denies access. Treat transport errors, malformed responses and machine authorization failures as unavailable, not as evidence of a removed member.
 

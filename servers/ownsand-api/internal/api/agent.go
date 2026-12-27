@@ -18,7 +18,9 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/internal/connectcode"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 )
 
 // AgentHandler serves the unary AgentService RPCs. Channel is served by the
@@ -125,14 +127,14 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		if err != nil {
 			return err
 		}
-		var tokenID, orgID, deviceID string
+		var tokenID, orgID, deviceID, creator, member string
 		var stored, usedKey []byte
 		var expires time.Time
 		var expiresRemainder int16
 		var used, revoked *time.Time
 		err = tx.QueryRow(ctx, `SELECT enrollment_token_id::text, organization_id::text, secret_sha256, expire_time, expire_time_ns_remainder, use_time, revoke_time,
-			COALESCE(device_id::text, ''), device_public_key FROM enrollment_tokens WHERE secret_sha256 = $1 FOR UPDATE`, hash).
-			Scan(&tokenID, &orgID, &stored, &expires, &expiresRemainder, &used, &revoked, &deviceID, &usedKey)
+			COALESCE(device_id::text, ''), device_public_key,created_by_id, COALESCE(membership_id::text,'') FROM enrollment_tokens WHERE secret_sha256 = $1 FOR UPDATE`, hash).
+			Scan(&tokenID, &orgID, &stored, &expires, &expiresRemainder, &used, &revoked, &deviceID, &usedKey, &creator, &member)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!auth.HashEqual(stored, hash) || orgID != preOrgID)) {
 			return errEnrollmentInvalid()
 		}
@@ -155,6 +157,18 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		retry := used != nil && deviceID != "" && auth.HashEqual(usedKey, m.GetPublicKey())
 		if used != nil && !retry {
 			return errEnrollmentInvalid()
+		}
+		if h.Directory != nil {
+			grant, err := h.Directory.Check(ctx, creator, orgID)
+			if err != nil && !errors.Is(err, productaccess.ErrDenied) {
+				return errUnavailable("organization directory unavailable")
+			}
+			if err != nil || member == "" || grant.MembershipID != member || !authz.RoleAllowed(sharedRole(grant), authz.ActionManageDevices) {
+				return errEnrollmentInvalid()
+			}
+			if !h.now().Before(expires) {
+				return errEnrollmentInvalid()
+			}
 		}
 		// Billing enforcement for the token's organization; the token was
 		// validated above, and no record changed yet.
@@ -181,6 +195,15 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		}
 		created := deviceID == ""
 		if created {
+			if h.Directory != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO ownsand_activations(organization_id,membership_id)
+					SELECT $1,$2 WHERE NOT EXISTS (
+						SELECT 1 FROM ownsand_activations WHERE organization_id=$1 AND retry_at IS NULL)
+					ON CONFLICT (organization_id,membership_id) DO UPDATE SET retry_at=excluded.retry_at
+					WHERE ownsand_activations.retry_at IS NOT NULL`, orgID, member); err != nil {
+					return err
+				}
+			}
 			deviceID = newID()
 			if _, err := tx.Exec(ctx, `INSERT INTO devices (device_id, organization_id, public_key, name, host_os, arch, agent_version, state, create_time)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,

@@ -99,6 +99,8 @@ The control plane serves every public service at `https://sandrun.api.delino.io`
 
 ### OwnSand link and GitHub messages
 
+In [shared mode](servers-sandrun-api-foundation.md#shared-directory), `GetOwnSandLink` returns an active link to the same organization with `credential_set=false` and no `credential_set_at`. Do not prompt for a key. Set and remove calls return `failed_precondition`. The manual link rules below apply to standalone mode.
+
 - `SetOwnSandLinkRequest` carries `ownsand_organization_id` and the credential `ownsand_api_key`. `OwnSandLink` carries the immutable UUID v7 `ownsand_link_id`, the state, `credential_set` and `credential_set_at`. `GetOwnSandLinkResponse` has no `link` when the organization has no link.
 - `SetOwnSandLinkRequest` accepts an optional `expected_ownsand_link_id`. A supplied ID must be a UUID v7 and limits the write to an existing link with that ID and the requested OwnSand organization. If the link is missing, has changed, or is being removed, the RPC returns `failed_precondition` and records no link change or audit event. With the field absent, callers can create a link or replace the key on the current link to the requested OwnSand organization.
 - A `failed_precondition` from `SetOwnSandLink` for a link that SandRun is removing carries the empty typed detail `OwnSandLinkRemovalInProgress`. A missing or different link returns the same code without a detail, so callers can tell a removal in progress from a changed link without parsing the message.

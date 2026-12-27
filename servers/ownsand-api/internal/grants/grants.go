@@ -487,3 +487,15 @@ func (r *Registry) Len() int {
 	defer r.mu.Unlock()
 	return len(r.byID)
 }
+
+// Requests snapshots the immutable authorization fields for a directory
+// check. No network I/O occurs under the registry lock.
+func (r *Registry) Requests() []Request {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]Request, 0, len(r.byID))
+	for _, g := range r.byID {
+		out = append(out, g.Request)
+	}
+	return out
+}

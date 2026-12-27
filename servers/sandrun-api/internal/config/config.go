@@ -277,6 +277,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		cfg.MetricsAddr = v
 	}
 	if v := get(EnvOwnSandAPIOrigin); v != "" {
+		if cfg.AccountsURL != "" {
+			target, err := url.Parse(v)
+			if err != nil || (target.Scheme != "https" && (target.Scheme != "http" || target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback())) {
+				return Config{}, errors.New("shared OwnSand origin requires HTTPS or loopback")
+			}
+		}
 		if cfg.OwnSandAPIOrigin, err = parseOrigin(EnvOwnSandAPIOrigin, v, "https://ownsand.api.delino.io"); err != nil {
 			return Config{}, err
 		}

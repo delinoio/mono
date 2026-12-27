@@ -94,7 +94,7 @@ byoa serve --stdio [flags]
 byoa version
 ```
 
-`0.2.3`와 같이 버전만 출력합니다. `byoa --version`도 동일하게 작동합니다.
+`0.2.3`과 같이 버전만 출력합니다. `byoa --version`도 동일하게 작동합니다.
 
 ## 종료 코드 {#exit-codes}
 

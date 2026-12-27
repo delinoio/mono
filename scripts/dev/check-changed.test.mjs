@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -12,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { isolateGitEnvironment } from "../ci/git-fixture-env.mjs";
+import { consoles } from "./e2e-api/issuer.ts";
 import {
   changedGoPackages,
   changedPaths,
@@ -114,11 +116,39 @@ test("repository rules always run, other steps follow the planner", () => {
       .find((s) => s.step === Step.Workspace)
       .command.includes("--filter=...[b]"),
   );
-  assert.ok(
-    selectSteps(all, { base: "b", paths: [], goPackages: [], e2e: true }).some(
-      (s) => s.step === Step.E2e,
-    ),
-  );
+  const browser = selectSteps(all, {
+    base: "b",
+    paths: [],
+    goPackages: [],
+    e2e: true,
+  }).find((step) => step.step === Step.E2e);
+  assert.deepEqual(browser.command.slice(4, 6), [
+    "test:e2e:mock",
+    "test:e2e:site",
+  ]);
+});
+
+test("the database-free checks cover the same apps as the default browser tasks", () => {
+  for (const app of [...consoles, "delino-docs", "delino-site"]) {
+    const site = app === "delino-docs" || app === "delino-site";
+    const directory =
+      site || app === "accounts" ? `apps/${app}` : `packages/console-${app}`;
+    const manifest = new URL(
+      `../../${directory}/package.json`,
+      import.meta.url,
+    );
+    const { scripts } = JSON.parse(readFileSync(manifest, "utf8"));
+    if (site) {
+      assert.equal(scripts["test:e2e"], "e2e run");
+      assert.equal(scripts["test:e2e:site"], scripts["test:e2e"]);
+    } else {
+      assert.equal(
+        scripts["test:e2e"],
+        `node ../../scripts/dev/e2e-api/run.ts ${app}`,
+      );
+      assert.equal(scripts["test:e2e:mock"], "e2e run");
+    }
+  }
 });
 
 test("local checks use the planned tests and changeset selection", () => {

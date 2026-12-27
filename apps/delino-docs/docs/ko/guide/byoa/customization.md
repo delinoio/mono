@@ -163,6 +163,13 @@ export function AgentCards() {
 | `Run.Status`, `Run.Detail`, `Run.Cancel`                        | 실행 상태, 종료된 실행에 대한 설명, 실행 중지 컨트롤을 제공합니다.                                                                |
 | `Run.useCurrentRun()`, `Run.useToolTitle(call)`                 | 가장 가까운 `Run.Root`의 실행과 상대 경로를 사용하는 도구 호출 제목을 제공합니다.                                                 |
 
+### 애플리케이션이 관리하는 실행
+
+`Run.PermissionOptions`, `Run.CancelButton`, `Run.Diff`는 `ByoaProvider`와 `useRun` 없이도 작동합니다. 예를 들어 원격 세션의 실행을 표시할 때 사용할 수 있습니다. 이 경우 연결과 오류 처리는 애플리케이션이 담당합니다.
+
+- `Run.PermissionOptions`는 `options`의 항목마다 버튼 하나를 표시하고, 선택한 옵션의 ID를 전달하여 `onAnswer`를 호출합니다. `onAnswer`가 반환한 Promise가 완료될 때까지 모든 버튼이 비활성화됩니다. 직접 만든 버튼을 사용하려면 `renderButton`을 전달하세요.
+- `Run.CancelButton`은 `status`가 `Starting`, `Running` 또는 `WaitingForPermission`인 동안 자식 요소를 버튼으로 표시하고, 사용자가 선택하면 `onCancel`을 호출합니다.
+
 ### 요소 변경
 
 각 컴포넌트는 해당 요소의 일반 속성과 `render` 속성을 받습니다. `render`에는 요소 또는 속성을 받는 함수를 지정합니다.

@@ -221,6 +221,26 @@ func TestLogtoValidator(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
+	machine := base()
+	machine["scope"] = "ownsand:run-sandboxes"
+	if err := v.ValidateManaged(ctx, f.sign(t, "at+jwt", machine), "app-1"); err == nil {
+		t.Fatal("user token accepted as machine")
+	}
+	machine["sub"] = "app-1"
+	raw := f.sign(t, "at+jwt", machine)
+	if err := v.ValidateManaged(ctx, raw, "app-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.ValidateManaged(ctx, raw, "another"); err == nil {
+		t.Fatal("wrong machine accepted")
+	}
+	if _, err := v.Validate(ctx, raw); err == nil {
+		t.Fatal("machine token accepted for direct access")
+	}
+	machine["scope"] = RequiredScope
+	if err := v.ValidateManaged(ctx, f.sign(t, "at+jwt", machine), "app-1"); err == nil {
+		t.Fatal("user scope accepted as machine")
+	}
 	sub, err := v.Validate(ctx, f.sign(t, "at+jwt", base()))
 	if err != nil || sub != "user-1" {
 		t.Fatalf("valid token: %q %v", sub, err)

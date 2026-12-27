@@ -6,13 +6,14 @@ export const DEFAULT_ACCOUNTS_API_ORIGIN = "https://accounts.api.delino.io";
 
 export interface SuiteAppUrls {
   accounts: string;
+  console: string;
   ownsand: string;
   sandrun: string;
   sandcrew: string;
 }
 
 /**
- * Origins of the four Delino web consoles. Uses `.delino.localhost` when the
+ * Accounts and product entry points. Uses `.delino.localhost` when the
  * current host is a local `.delino.localhost` development origin and
  * `.delino.io` everywhere else.
  */
@@ -25,10 +26,11 @@ export function suiteAppUrls(
     ? "delino.localhost"
     : "delino.io";
   return {
+    console: `https://console.${domain}`,
     accounts: `https://accounts.${domain}`,
-    ownsand: `https://ownsand.${domain}`,
-    sandrun: `https://sandrun.${domain}`,
-    sandcrew: `https://sandcrew.${domain}`,
+    ownsand: `https://console.${domain}/products/ownsand`,
+    sandrun: `https://console.${domain}/products/sandrun`,
+    sandcrew: `https://console.${domain}/products/sandcrew`,
   };
 }
 

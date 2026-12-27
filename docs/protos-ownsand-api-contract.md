@@ -45,6 +45,12 @@ The schemas are the single source of truth for the public API, the agent channel
 
 ## Interfaces and Contracts
 
+### Shared directory
+
+In [shared mode](servers-ownsand-api-foundation.md#shared-directory), use the Accounts UUID in `organization_id`. `ListOrganizations` and `GetOrganization` return direct OwnSand access. Local organization mutations and `MemberService` return `failed_precondition`. Manage them in Accounts.
+
+For `ApiKeyService`, set the request header `Delino-Key-Scope` to `personal` to create, list or revoke the caller's keys for this membership. Omit the header or use `organization` for admin-managed organization keys. Both use the existing secret format and API key permissions. A personal key needs the current product grant and original membership. An organization key remains valid after the creator leaves. Direct sandbox operations never include [managed sandboxes](servers-ownsand-api-foundation.md#managed-sandboxes).
+
 ### General rules
 
 - Package: `delino.ownsand.v1`. A breaking change needs a new package version (`v2`). Within `v1`, do not reuse or renumber fields, do not change field types, and reserve the numbers and names of removed fields.

@@ -1070,3 +1070,27 @@ func TestLoadOutboundEndpointPorts(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedDirectory(t *testing.T) {
+	v := minimal()
+	v["SANDRUN_CLIENT_ID"] = "sandrun"
+	if _, err := Load(env(v)); err == nil {
+		t.Fatal("missing directory credential")
+	}
+	v[EnvAccountsM2MClientID] = "ownsand"
+	v[EnvAccountsM2MClientSecret] = "test"
+	v[EnvLogtoTokenEndpoint] = "https://tenant.example/oidc/token"
+	cfg, err := Load(env(v))
+	if err != nil || !slices.Contains(cfg.CORSOrigins, "https://console.delino.io") {
+		t.Fatalf("shared CORS: %v %v", cfg.CORSOrigins, err)
+	}
+	v[EnvCORSOrigins] = "https://custom.example"
+	cfg, err = Load(env(v))
+	if err != nil || !slices.Equal(cfg.CORSOrigins, []string{"https://custom.example"}) {
+		t.Fatalf("explicit CORS: %v %v", cfg.CORSOrigins, err)
+	}
+	v[EnvAccountsAPIOrigin] = "http://accounts.example"
+	if _, err := Load(env(v)); err == nil {
+		t.Fatal("insecure directory origin")
+	}
+}

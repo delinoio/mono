@@ -89,6 +89,9 @@ func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.R
 		if err := lockOrganizationShare(ctx, tx, orgID); err != nil {
 			return err
 		}
+		if err := h.checkIssuer(ctx, tx, orgID, p.ID, authz.ActionManageDevices); err != nil {
+			return err
+		}
 		secret, err := auth.NewSecret(auth.SecretEnrollmentToken)
 		if err != nil {
 			return err
@@ -102,11 +105,11 @@ func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.R
 		expires := now.Add(req.Msg.GetTtl().AsDuration())
 		// PostgreSQL timestamps store whole microseconds. Store each timestamp's remaining nanoseconds separately.
 		token, err := h.scanEnrollmentToken(tx.QueryRow(ctx, `INSERT INTO enrollment_tokens (enrollment_token_id, organization_id, secret_sha256, token_prefix, created_by_kind, created_by_id,
-			create_time, create_time_ns_remainder, expire_time, expire_time_ns_remainder)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+enrollmentTokenColumns,
+			create_time, create_time_ns_remainder, expire_time, expire_time_ns_remainder,membership_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,NULLIF($11,'')::uuid) RETURNING `+enrollmentTokenColumns,
 			id, orgID, secret.Hash, secret.DisplayPrefix, int16(p.Kind), p.ID,
 			now.Truncate(time.Microsecond), int16(now.Nanosecond()%int(time.Microsecond)),
-			expires.Truncate(time.Microsecond), int16(expires.Nanosecond()%int(time.Microsecond))))
+			expires.Truncate(time.Microsecond), int16(expires.Nanosecond()%int(time.Microsecond)), sharedGrant(ctx).MembershipID))
 		if err != nil {
 			return err
 		}

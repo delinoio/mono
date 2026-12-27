@@ -24,7 +24,7 @@ Users can connect their [own accounts and pools](servers-delino-gateway-contract
 
 ### Shared directory
 
-For the [shared Console](project-console.md), set `ACCOUNTS_API_URL` to the HTTPS origin of Accounts and configure `LOGTO_M2M_CLIENT_ID` and `LOGTO_M2M_CLIENT_SECRET` for the Gateway machine client with `accounts:product-access`. Set these together on every replica. The default browser origin then becomes `https://console.delino.io`. Without this mode a user request with an organization header fails. Switch traffic only after the internal reset; do not reuse the old hosted store.
+For the [shared Console](project-console.md), set `ACCOUNTS_API_URL` to the HTTPS origin of Accounts and configure `LOGTO_M2M_CLIENT_ID` and `LOGTO_M2M_CLIENT_SECRET` for the Gateway machine client with `accounts:product-access`. Set these together on every replica. The default browser origin is `https://console.delino.io`. Without this mode a user request with an organization header fails. Switch traffic only after the internal reset; do not reuse the old hosted store.
 
 In this mode the following rules replace personal provisioning. Every Logto management request must specify one `Delino-Organization-Id` UUID. Check the Gateway grant with Accounts on each call. The membership ID identifies the actor and owns private Hybrid registrations. Gateway admins manage teams and workspaces. Members can view and use them. `identity.list` shows the organization but does not create a team or workspace. `team.create` creates the first workspace. Commit a pending activation with each successful team or workspace creation. Retry unacknowledged notifications every 15 seconds. Accounts keeps the first activation only.
 
@@ -64,7 +64,7 @@ Register the Logto API resource `https://gateway.api.delino.io` with the user sc
 
 Configure `DATABASE_URL`, base64 `MASTER_KEY` and HTTPS `LOGTO_ISSUER` (tenant origin plus `/oidc`) through Infisical at `/servers/gateway-api`. The deployment supplies `ADDR`. Set `PROVIDER_ORIGINS` to a comma-separated list of trusted public HTTPS origins for real providers. The value replaces the default, which is the HTTPS origin of every [curated preset](servers-delino-gateway-contract.md#interfaces-and-contracts). A provider's base URL can have a path. Its origin must equal a listed origin exactly as written. Reject user information, a query, a fragment, dot segments, encoded paths, another spelling of the host and a port that the list does not name. Loopback presets are never approved. Use the same list on every replica. Removing an origin prevents new registrations. Remove existing routes and credentials before retiring an origin. Set `MODELS_DEV_URL` to an HTTPS mirror of the models.dev catalog or to `off` to stop the [daily download](servers-delino-gateway-contract.md#interfaces-and-contracts). The default is `https://models.dev/api.json`. Only Mock can run without a provider key. Supply `Secret` in `credential.set`. Keep keys out of command arguments, logs and configuration documents.
 
-Browsers can call the Connect services only from the origins in `CORS_ORIGINS`. The default is the console origin `https://gateway.delino.io`. The development listener also allows `https://gateway.delino.localhost` and `http://127.0.0.1:13900`. A comma-separated list replaces the default. Write each HTTP or HTTPS origin exactly as a browser sends it. The server stops at startup on any other form. A preflight from another origin gets 403. Responses expose `X-Request-ID`, allow no cookies and carry `Vary: Origin`. Inference paths return no CORS headers. An allowed origin grants no access without a valid token.
+Browsers can call the Connect services only from the origins in `CORS_ORIGINS`. The default is the console origin `https://console.delino.io`. The development listener also allows `https://console.delino.localhost` and `http://127.0.0.1:14100`. A comma-separated list replaces the default. Write each HTTP or HTTPS origin exactly as a browser sends it. The server stops at startup on any other form. A preflight from another origin gets 403. Responses expose `X-Request-ID`, allow no cookies and carry `Vary: Origin`. Inference paths return no CORS headers. An allowed origin grants no access without a valid token.
 
 ## Logging
 
@@ -72,7 +72,7 @@ Use shared telemetry for structured logs, runtime metrics and error reports. Ena
 
 ## Build and Test
 
-Run `pnpm dev` or `pnpm --filter @servers/gateway-api dev` to serve the Cloud API at `http://127.0.0.1:18800`. The [web console](apps-delino-gateway-cloud-foundation.md) uses `https://gateway.delino.localhost`. The [self-hosted Gateway](servers-delino-gateway-contract.md#build-and-test) uses `https://gateway.oss.localhost`.
+Run `pnpm dev` or `pnpm --filter @servers/gateway-api dev` to serve the Cloud API at `http://127.0.0.1:18800`. The [web console](apps-delino-gateway-cloud-foundation.md) uses `https://console.delino.localhost`. The [self-hosted Gateway](servers-delino-gateway-contract.md#build-and-test) uses `https://gateway.oss.localhost`.
 
 The development task skips startup if any of `DATABASE_URL`, `MASTER_KEY` or `LOGTO_ISSUER` is missing. The production command fails closed.
 
