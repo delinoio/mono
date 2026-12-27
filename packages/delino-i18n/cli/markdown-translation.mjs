@@ -912,6 +912,11 @@ function editOutsideCode(text, edit) {
   return edit(maskRanges(text, scan.code), scan);
 }
 
+// The text with its code blocks and code spans masked at the original offsets.
+export function maskMarkdownCode(text) {
+  return editOutsideCode(text, (masked) => masked);
+}
+
 function maskCode(text, replace) {
   const bodyStart = text.match(FRONTMATTER)?.[0].length ?? 0;
   const { code: ranges } = scanMarkdown(text, bodyStart);

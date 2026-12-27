@@ -450,6 +450,7 @@ export async function inspect(project, lang) {
           unit.text,
           value,
           locale.lang,
+          { markdown: unit.markdown },
         ))
           issues.push(
             `${locale.lang}: ${unit.id}: uses "${word}" for "${en}"; the glossary word is "${preferred}".`,

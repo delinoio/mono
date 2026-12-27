@@ -29,6 +29,10 @@ describe("glossary", () => {
     const source = "Start the gateway and open the sandbox snapshot.";
     for (const translation of [
       "```sh\ngateway start\n```",
+      "~~~sh\ngateway start\n~~~~",
+      "> ```sh\n> gateway start\n> ```",
+      "- Ejecute:\n\n  ````sh\n  gateway start\n  `````",
+      "Ejecute:\n\n    gateway start",
       "Ejecute `gateway start`.",
       "Abra [la guía](/es/guide/gateway).",
       "Instantánea {snapshot} en delino-gateway.",
@@ -36,6 +40,13 @@ describe("glossary", () => {
     ])
       assert.deepEqual(words(source, translation, "es"), [], translation);
     assert.deepEqual(words(source, "Inicie el gateway.", "es"), ["gateway"]);
+  });
+
+  it("checks the prose between two code blocks", () => {
+    const translation = "```sh\na\n````\n\nInicie el gateway.\n\n```sh\nb\n```";
+    assert.deepEqual(words("Start the gateway.", translation, "es"), [
+      "gateway",
+    ]);
   });
 
   it("allows a listed compound", () => {

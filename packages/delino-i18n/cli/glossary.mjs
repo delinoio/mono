@@ -2,6 +2,8 @@
 
 import { readFileSync } from "node:fs";
 
+import { maskMarkdownCode } from "./markdown-translation.mjs";
+
 /** One word per concept and language, shared by every app and guide. */
 export const glossary = JSON.parse(
   readFileSync(new URL("./glossary.json", import.meta.url), "utf8"),
@@ -10,7 +12,6 @@ export const glossary = JSON.parse(
 // Text in which a word is not prose of the reader's language. A rule must not
 // reject a command, an identifier, a link target or a product name.
 const notProse = [
-  /^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]*\1[ \t]*$/gmu,
   /^[ \t]*link:.*$/gmu,
   /^[ \t]*\[[^\]\n]+\]:[ \t]*\S.*$/gmu,
   /(`+)[^\n]*?\1/gu,
@@ -20,8 +21,13 @@ const notProse = [
   /https?:\/\/[^\s)]+/gu,
   /Delino Gateway(?: Cloud)?|Gateway Cloud|Delino Accounts/gu,
 ];
-const prose = (text) =>
-  notProse.reduce((rest, pattern) => rest.replace(pattern, " "), text);
+// The Markdown scanner finds the code of a page, so that a fence in a block
+// quote or with a longer closing run is code here as it is for the renderer.
+const prose = (text, markdown) =>
+  notProse.reduce(
+    (rest, pattern) => rest.replace(pattern, " "),
+    markdown ? maskMarkdownCode(text) : text,
+  );
 
 // Identifiers such as delino-gateway. Only translations drop them, because
 // English terms such as "top-up" have the same shape.
@@ -29,11 +35,17 @@ const identifiers = /[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+/gu;
 
 /**
  * Lists the avoided words that a translation uses for a term of its English
- * source. A page or message without the term is not checked for it.
+ * source. A page or message without the term is not checked for it. A catalog
+ * message is not Markdown, so `markdown` is false for it.
  */
-export function glossaryViolations(source, translation, lang) {
-  const english = prose(source);
-  const translated = prose(translation).replace(identifiers, " ");
+export function glossaryViolations(
+  source,
+  translation,
+  lang,
+  { markdown = true } = {},
+) {
+  const english = prose(source, markdown);
+  const translated = prose(translation, markdown).replace(identifiers, " ");
   const violations = [];
   for (const entry of glossary) {
     const avoided = entry.avoid?.[lang];
