@@ -14,6 +14,7 @@ func TestConsoleRoutes(t *testing.T) {
 		"/":                    "text/html",
 		"/console/console.js":  "javascript",
 		"/console/console.css": "text/css",
+		"/console/icon.svg":    "image/svg+xml",
 		"/console/notices.txt": "text/plain",
 	}
 	languages := []string{"ko", "ja", "zh-Hans", "es", "fr", "de", "pt-BR"}

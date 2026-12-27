@@ -27,7 +27,7 @@ export function ConsentScreen() {
   return (
     <section className="consent-card" aria-labelledby="consent-title">
       <div className="card-brand-header">
-        <DelinoLogoMark className="card-brand-logo" />
+        <DelinoLogoMark product="DeliDev" className="card-brand-logo" />
         <h1
           id="consent-title"
           className="card-brand-title"
