@@ -89,6 +89,11 @@ function sandboxStateTone(state: SandboxState): BadgeVariant {
   return BadgeVariant.Neutral;
 }
 
+function enrollmentCommand(token: string): string {
+  // ownsand-agent enroll reads the token from stdin or --token-file, never as a flag.
+  return `printf '%s\\n' '${token.replaceAll("'", "'\\''")}' | ownsand-agent enroll`;
+}
+
 export function EnvironmentsWorkspace({
   organizationId,
   organizationName,
@@ -821,13 +826,15 @@ export function EnvironmentsWorkspace({
           >
             {newTokenSecret ? (
               <div className="callout">
-                <code className="mono">{`ownsand-agent enroll --token ${newTokenSecret}`}</code>
+                <code className="mono">
+                  {enrollmentCommand(newTokenSecret)}
+                </code>
                 <Button
                   size={ButtonSize.Small}
                   variant={ButtonVariant.Secondary}
                   onClick={() => {
                     void navigator.clipboard?.writeText(
-                      `ownsand-agent enroll --token ${newTokenSecret}`,
+                      enrollmentCommand(newTokenSecret),
                     );
                     toast.success(t("common.copied"));
                   }}

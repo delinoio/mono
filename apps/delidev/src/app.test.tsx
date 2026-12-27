@@ -350,6 +350,24 @@ test("offers the Export action to retry a failed snapshot export", async () => {
   );
 });
 
+test("displays an enrollment command that passes the token over stdin", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListDevices: () => ({ devices: [] }),
+    ListSandboxes: () => ({ sandboxes: [] }),
+    CreateEnrollmentToken: () => ({ enrollmentToken: "ose_test_secret_123" }),
+  });
+  renderApp(backend, "#/environments/org");
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Create Enrollment Token/ }),
+  );
+  const cmd = await screen.findByText(/ownsand-agent enroll/);
+  expect(cmd.textContent).toBe(
+    "printf '%s\\n' 'ose_test_secret_123' | ownsand-agent enroll",
+  );
+  expect(cmd.textContent).not.toContain("--token");
+});
+
 test("creates a SandRun runner profile from the Compute workspace", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
