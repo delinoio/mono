@@ -331,6 +331,7 @@
   "compute.noRunners": "Aucun exécuteur actif.",
   "compute.notConnected": "Non connecté",
   "compute.ownsandApiKey": "Clé API OwnSand",
+  "compute.ownsandManaged": "Delino Accounts gère automatiquement cette connexion OwnSand.",
   "compute.ownsandOrgId": "ID d'organisation OwnSand",
   "compute.profileCreated": "Profil d'exécuteur créé.",
   "compute.profileDeleted": "Profil d'exécuteur supprimé.",

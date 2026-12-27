@@ -605,6 +605,31 @@ test("creates a SandRun runner profile from the Compute workspace", async () => 
   );
 });
 
+test("renders managed OwnSand links as read-only without manual save or remove controls", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    GetOwnSandLink: () => ({
+      link: {
+        ownsandLinkId: "link-managed",
+        organizationId: "org",
+        ownsandOrganizationId: "org",
+        state: "OWN_SAND_LINK_STATE_ACTIVE",
+        credentialSet: false,
+      },
+    }),
+  });
+  renderApp(backend, "#/compute/org/integrations");
+  expect(
+    await screen.findByText(
+      "Delino Accounts manages this OwnSand connection automatically.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByLabelText("OwnSand API key")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+});
+
 test("omits unsupported Windows from the runner profile guest OS selector", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),

@@ -396,7 +396,8 @@
     "messages/workflows.tab.editor": "936a161c39314b0540fe7415d2ad16cadb631568c4ebc57d6cff60f14edc099d",
     "messages/workflows.tab.memory": "c3963aedaac6c83c04cf8fb997b479c61e66b3caeecfadd2f2d4bd5b0aef1778",
     "messages/workflows.tab.runs": "848f54e89660cea4357644039ac5d7146f76c8e85df5c04076e08feb7e7547f0",
-    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae"
+    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae",
+    "messages/compute.ownsandManaged": "f1df5d74a74763d45cc47d0f573bed27356462bfa7729c54813ee7e5288438a7"
   },
   "ja": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -795,7 +796,8 @@
     "messages/workflows.tab.editor": "936a161c39314b0540fe7415d2ad16cadb631568c4ebc57d6cff60f14edc099d",
     "messages/workflows.tab.memory": "c3963aedaac6c83c04cf8fb997b479c61e66b3caeecfadd2f2d4bd5b0aef1778",
     "messages/workflows.tab.runs": "848f54e89660cea4357644039ac5d7146f76c8e85df5c04076e08feb7e7547f0",
-    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae"
+    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae",
+    "messages/compute.ownsandManaged": "f1df5d74a74763d45cc47d0f573bed27356462bfa7729c54813ee7e5288438a7"
   },
   "zh-Hans": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1194,7 +1196,8 @@
     "messages/workflows.tab.editor": "936a161c39314b0540fe7415d2ad16cadb631568c4ebc57d6cff60f14edc099d",
     "messages/workflows.tab.memory": "c3963aedaac6c83c04cf8fb997b479c61e66b3caeecfadd2f2d4bd5b0aef1778",
     "messages/workflows.tab.runs": "848f54e89660cea4357644039ac5d7146f76c8e85df5c04076e08feb7e7547f0",
-    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae"
+    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae",
+    "messages/compute.ownsandManaged": "f1df5d74a74763d45cc47d0f573bed27356462bfa7729c54813ee7e5288438a7"
   },
   "es": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1593,7 +1596,8 @@
     "messages/workflows.tab.editor": "936a161c39314b0540fe7415d2ad16cadb631568c4ebc57d6cff60f14edc099d",
     "messages/workflows.tab.memory": "c3963aedaac6c83c04cf8fb997b479c61e66b3caeecfadd2f2d4bd5b0aef1778",
     "messages/workflows.tab.runs": "848f54e89660cea4357644039ac5d7146f76c8e85df5c04076e08feb7e7547f0",
-    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae"
+    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae",
+    "messages/compute.ownsandManaged": "f1df5d74a74763d45cc47d0f573bed27356462bfa7729c54813ee7e5288438a7"
   },
   "fr": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1992,7 +1996,8 @@
     "messages/workflows.tab.editor": "936a161c39314b0540fe7415d2ad16cadb631568c4ebc57d6cff60f14edc099d",
     "messages/workflows.tab.memory": "c3963aedaac6c83c04cf8fb997b479c61e66b3caeecfadd2f2d4bd5b0aef1778",
     "messages/workflows.tab.runs": "848f54e89660cea4357644039ac5d7146f76c8e85df5c04076e08feb7e7547f0",
-    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae"
+    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae",
+    "messages/compute.ownsandManaged": "f1df5d74a74763d45cc47d0f573bed27356462bfa7729c54813ee7e5288438a7"
   },
   "de": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -2391,7 +2396,8 @@
     "messages/workflows.tab.editor": "936a161c39314b0540fe7415d2ad16cadb631568c4ebc57d6cff60f14edc099d",
     "messages/workflows.tab.memory": "c3963aedaac6c83c04cf8fb997b479c61e66b3caeecfadd2f2d4bd5b0aef1778",
     "messages/workflows.tab.runs": "848f54e89660cea4357644039ac5d7146f76c8e85df5c04076e08feb7e7547f0",
-    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae"
+    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae",
+    "messages/compute.ownsandManaged": "f1df5d74a74763d45cc47d0f573bed27356462bfa7729c54813ee7e5288438a7"
   },
   "pt-BR": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -2790,6 +2796,7 @@
     "messages/workflows.tab.editor": "936a161c39314b0540fe7415d2ad16cadb631568c4ebc57d6cff60f14edc099d",
     "messages/workflows.tab.memory": "c3963aedaac6c83c04cf8fb997b479c61e66b3caeecfadd2f2d4bd5b0aef1778",
     "messages/workflows.tab.runs": "848f54e89660cea4357644039ac5d7146f76c8e85df5c04076e08feb7e7547f0",
-    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae"
+    "messages/workflows.trigger.manual": "b0b9fe24ffa9629125bdc59b122f80d605ab604eb1b74485c2f2ecfde26576ae",
+    "messages/compute.ownsandManaged": "f1df5d74a74763d45cc47d0f573bed27356462bfa7729c54813ee7e5288438a7"
   }
 }

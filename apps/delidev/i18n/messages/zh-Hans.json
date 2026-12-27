@@ -331,6 +331,7 @@
   "compute.noRunners": "没有活动运行器。",
   "compute.notConnected": "未连接",
   "compute.ownsandApiKey": "OwnSand API 密钥",
+  "compute.ownsandManaged": "Delino Accounts 会自动管理此 OwnSand 连接。",
   "compute.ownsandOrgId": "OwnSand 组织 ID",
   "compute.profileCreated": "运行器配置文件已创建。",
   "compute.profileDeleted": "运行器配置文件已删除。",

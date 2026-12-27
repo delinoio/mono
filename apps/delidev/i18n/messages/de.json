@@ -331,6 +331,7 @@
   "compute.noRunners": "Keine aktiven Runner.",
   "compute.notConnected": "Nicht verbunden",
   "compute.ownsandApiKey": "OwnSand-API-Schlüssel",
+  "compute.ownsandManaged": "Delino Accounts verwaltet diese OwnSand-Verbindung automatisch.",
   "compute.ownsandOrgId": "OwnSand-Organisations-ID",
   "compute.profileCreated": "Runner-Profil erstellt.",
   "compute.profileDeleted": "Runner-Profil gelöscht.",

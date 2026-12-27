@@ -898,8 +898,10 @@ export function ComputeWorkspace({
             </SectionCard>
 
             <OwnSandLinkCard
+              key={organizationId}
               organizationId={organizationId}
               currentLink={ownsandLink.data ?? null}
+              isLoading={ownsandLink.isPending}
               onChanged={() =>
                 void queryClient.invalidateQueries({
                   queryKey: ["compute-ownsand-link", organizationId],
@@ -1016,6 +1018,7 @@ export function ComputeWorkspace({
 function OwnSandLinkCard({
   organizationId,
   currentLink,
+  isLoading,
   onChanged,
 }: {
   organizationId: string;
@@ -1023,7 +1026,9 @@ function OwnSandLinkCard({
     ownsandLinkId: string;
     ownsandOrganizationId: string;
     state: OwnSandLinkState;
+    credentialSet: boolean;
   } | null;
+  isLoading: boolean;
   onChanged: () => void;
 }) {
   const { t } = useI18n();
@@ -1032,6 +1037,10 @@ function OwnSandLinkCard({
     () => createClient(OwnSandLinkService, transport),
     [transport],
   );
+  // In shared-directory mode, SandRun provisions the same-organization link
+  // automatically without a stored API key (credentialSet === false) and
+  // rejects manual SetOwnSandLink / RemoveOwnSandLink calls.
+  const isManaged = currentLink !== null && !currentLink.credentialSet;
   const [ownsandOrgId, setOwnsandOrgId] = useState(
     currentLink?.ownsandOrganizationId ?? organizationId,
   );
@@ -1063,6 +1072,43 @@ function OwnSandLinkCard({
       onChanged();
     },
   });
+
+  if (isLoading) {
+    return (
+      <SectionCard title="OwnSand Link">
+        <LoadingList rows={2} />
+      </SectionCard>
+    );
+  }
+
+  if (isManaged) {
+    return (
+      <SectionCard
+        title="OwnSand Link"
+        action={
+          <Badge
+            variant={
+              currentLink.state === OwnSandLinkState.ACTIVE
+                ? BadgeVariant.Success
+                : BadgeVariant.Warning
+            }
+          >
+            {currentLink.state === OwnSandLinkState.ACTIVE
+              ? t("compute.connected")
+              : t("compute.notConnected")}
+          </Badge>
+        }
+      >
+        <div className="section-stack">
+          <div className="inspector-kv">
+            <span className="muted">{t("compute.ownsandOrgId")}</span>
+            <span className="mono">{currentLink.ownsandOrganizationId}</span>
+          </div>
+          <p className="muted">{t("compute.ownsandManaged")}</p>
+        </div>
+      </SectionCard>
+    );
+  }
 
   return (
     <SectionCard title="OwnSand Link">
