@@ -181,6 +181,56 @@ func (LedgerEntryKind) EnumDescriptor() ([]byte, []int) {
 	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{1}
 }
 
+// Why CreateTopUp rejected a replay-only request.
+type TopUpReplayRejectionReason int32
+
+const (
+	TopUpReplayRejectionReason_TOP_UP_REPLAY_REJECTION_REASON_UNSPECIFIED TopUpReplayRejectionReason = 0
+	// No top-up of the billing account and key is inside the replay window. The
+	// request started no charge. It does not tell whether an earlier request
+	// with the key charged.
+	TopUpReplayRejectionReason_TOP_UP_REPLAY_REJECTION_REASON_NOT_AVAILABLE TopUpReplayRejectionReason = 1
+)
+
+// Enum value maps for TopUpReplayRejectionReason.
+var (
+	TopUpReplayRejectionReason_name = map[int32]string{
+		0: "TOP_UP_REPLAY_REJECTION_REASON_UNSPECIFIED",
+		1: "TOP_UP_REPLAY_REJECTION_REASON_NOT_AVAILABLE",
+	}
+	TopUpReplayRejectionReason_value = map[string]int32{
+		"TOP_UP_REPLAY_REJECTION_REASON_UNSPECIFIED":   0,
+		"TOP_UP_REPLAY_REJECTION_REASON_NOT_AVAILABLE": 1,
+	}
+)
+
+func (x TopUpReplayRejectionReason) Enum() *TopUpReplayRejectionReason {
+	p := new(TopUpReplayRejectionReason)
+	*p = x
+	return p
+}
+
+func (x TopUpReplayRejectionReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TopUpReplayRejectionReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_delino_accounts_v1_credit_proto_enumTypes[2].Descriptor()
+}
+
+func (TopUpReplayRejectionReason) Type() protoreflect.EnumType {
+	return &file_delino_accounts_v1_credit_proto_enumTypes[2]
+}
+
+func (x TopUpReplayRejectionReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TopUpReplayRejectionReason.Descriptor instead.
+func (TopUpReplayRejectionReason) EnumDescriptor() ([]byte, []int) {
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{2}
+}
+
 // One change of the balance. The ledger is append-only; entries are kept for
 // 7 years, also after the billing account is deleted.
 type LedgerEntry struct {
@@ -1339,13 +1389,23 @@ type CreateTopUpRequest struct {
 	// outcome that is still unknown returns `unavailable`, including after the
 	// timeout.
 	// If the server removes the top-up because Polar left the charge unapplied,
-	// a retry with the same key can start a new charge.
+	// a request with the same key and without replay_only can start a new
+	// charge.
 	IdempotencyKey string `protobuf:"bytes,2,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	// At least 25 USD (25,000,000) and at most 10,000 USD (10,000,000,000),
 	// whole cents. Other values fail with `invalid_argument`.
 	AmountUsdMicros int64 `protobuf:"varint,3,opt,name=amount_usd_micros,json=amountUsdMicros,proto3" json:"amount_usd_micros,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Set it on every retry of a request that the caller already sent. A
+	// replay-only request returns the recorded outcome of a stored top-up and
+	// never records or charges a new one. Without a stored top-up of the billing
+	// account and key inside the 24 hours, it fails with `not_found` and a
+	// TopUpReplayRejection error detail. That happens when the window ended,
+	// when the first request never reached the server or is not recorded yet,
+	// and when the server removed the top-up. To buy credit again, the caller
+	// sends a new request with a new key and without this field.
+	ReplayOnly    bool `protobuf:"varint,4,opt,name=replay_only,json=replayOnly,proto3" json:"replay_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateTopUpRequest) Reset() {
@@ -1399,6 +1459,60 @@ func (x *CreateTopUpRequest) GetAmountUsdMicros() int64 {
 	return 0
 }
 
+func (x *CreateTopUpRequest) GetReplayOnly() bool {
+	if x != nil {
+		return x.ReplayOnly
+	}
+	return false
+}
+
+// Error detail of a replay-only CreateTopUp failure with `not_found`. It tells
+// the failure from a missing billing account, which has no such detail. The
+// server attaches it with connect.NewErrorDetail.
+type TopUpReplayRejection struct {
+	state         protoimpl.MessageState     `protogen:"open.v1"`
+	Reason        TopUpReplayRejectionReason `protobuf:"varint,1,opt,name=reason,proto3,enum=delino.accounts.v1.TopUpReplayRejectionReason" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TopUpReplayRejection) Reset() {
+	*x = TopUpReplayRejection{}
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TopUpReplayRejection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TopUpReplayRejection) ProtoMessage() {}
+
+func (x *TopUpReplayRejection) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TopUpReplayRejection.ProtoReflect.Descriptor instead.
+func (*TopUpReplayRejection) Descriptor() ([]byte, []int) {
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *TopUpReplayRejection) GetReason() TopUpReplayRejectionReason {
+	if x != nil {
+		return x.Reason
+	}
+	return TopUpReplayRejectionReason_TOP_UP_REPLAY_REJECTION_REASON_UNSPECIFIED
+}
+
 // Without payment_url, Polar accepted the charge. The credit arrives later
 // with the verified payment webhook; the ledger and ListInvoices then show the
 // order.
@@ -1416,7 +1530,7 @@ type CreateTopUpResponse struct {
 
 func (x *CreateTopUpResponse) Reset() {
 	*x = CreateTopUpResponse{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[19]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1428,7 +1542,7 @@ func (x *CreateTopUpResponse) String() string {
 func (*CreateTopUpResponse) ProtoMessage() {}
 
 func (x *CreateTopUpResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[19]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1441,7 +1555,7 @@ func (x *CreateTopUpResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTopUpResponse.ProtoReflect.Descriptor instead.
 func (*CreateTopUpResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{19}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *CreateTopUpResponse) GetPaymentUrl() string {
@@ -1460,7 +1574,7 @@ type GetAutoTopUpSettingsRequest struct {
 
 func (x *GetAutoTopUpSettingsRequest) Reset() {
 	*x = GetAutoTopUpSettingsRequest{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[20]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1472,7 +1586,7 @@ func (x *GetAutoTopUpSettingsRequest) String() string {
 func (*GetAutoTopUpSettingsRequest) ProtoMessage() {}
 
 func (x *GetAutoTopUpSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[20]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1485,7 +1599,7 @@ func (x *GetAutoTopUpSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAutoTopUpSettingsRequest.ProtoReflect.Descriptor instead.
 func (*GetAutoTopUpSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{20}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *GetAutoTopUpSettingsRequest) GetBillingAccountId() string {
@@ -1504,7 +1618,7 @@ type GetAutoTopUpSettingsResponse struct {
 
 func (x *GetAutoTopUpSettingsResponse) Reset() {
 	*x = GetAutoTopUpSettingsResponse{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[21]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1516,7 +1630,7 @@ func (x *GetAutoTopUpSettingsResponse) String() string {
 func (*GetAutoTopUpSettingsResponse) ProtoMessage() {}
 
 func (x *GetAutoTopUpSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[21]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1529,7 +1643,7 @@ func (x *GetAutoTopUpSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAutoTopUpSettingsResponse.ProtoReflect.Descriptor instead.
 func (*GetAutoTopUpSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{21}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetAutoTopUpSettingsResponse) GetSettings() *AutoTopUpSettings {
@@ -1556,7 +1670,7 @@ type UpdateAutoTopUpSettingsRequest struct {
 
 func (x *UpdateAutoTopUpSettingsRequest) Reset() {
 	*x = UpdateAutoTopUpSettingsRequest{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[22]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1568,7 +1682,7 @@ func (x *UpdateAutoTopUpSettingsRequest) String() string {
 func (*UpdateAutoTopUpSettingsRequest) ProtoMessage() {}
 
 func (x *UpdateAutoTopUpSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[22]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1581,7 +1695,7 @@ func (x *UpdateAutoTopUpSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAutoTopUpSettingsRequest.ProtoReflect.Descriptor instead.
 func (*UpdateAutoTopUpSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{22}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *UpdateAutoTopUpSettingsRequest) GetBillingAccountId() string {
@@ -1607,7 +1721,7 @@ type UpdateAutoTopUpSettingsResponse struct {
 
 func (x *UpdateAutoTopUpSettingsResponse) Reset() {
 	*x = UpdateAutoTopUpSettingsResponse{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[23]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1619,7 +1733,7 @@ func (x *UpdateAutoTopUpSettingsResponse) String() string {
 func (*UpdateAutoTopUpSettingsResponse) ProtoMessage() {}
 
 func (x *UpdateAutoTopUpSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[23]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1632,7 +1746,7 @@ func (x *UpdateAutoTopUpSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAutoTopUpSettingsResponse.ProtoReflect.Descriptor instead.
 func (*UpdateAutoTopUpSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{23}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *UpdateAutoTopUpSettingsResponse) GetSettings() *AutoTopUpSettings {
@@ -1651,7 +1765,7 @@ type GetAlertSettingsRequest struct {
 
 func (x *GetAlertSettingsRequest) Reset() {
 	*x = GetAlertSettingsRequest{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[24]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1663,7 +1777,7 @@ func (x *GetAlertSettingsRequest) String() string {
 func (*GetAlertSettingsRequest) ProtoMessage() {}
 
 func (x *GetAlertSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[24]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1676,7 +1790,7 @@ func (x *GetAlertSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAlertSettingsRequest.ProtoReflect.Descriptor instead.
 func (*GetAlertSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{24}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GetAlertSettingsRequest) GetBillingAccountId() string {
@@ -1695,7 +1809,7 @@ type GetAlertSettingsResponse struct {
 
 func (x *GetAlertSettingsResponse) Reset() {
 	*x = GetAlertSettingsResponse{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[25]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1707,7 +1821,7 @@ func (x *GetAlertSettingsResponse) String() string {
 func (*GetAlertSettingsResponse) ProtoMessage() {}
 
 func (x *GetAlertSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[25]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1720,7 +1834,7 @@ func (x *GetAlertSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAlertSettingsResponse.ProtoReflect.Descriptor instead.
 func (*GetAlertSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{25}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *GetAlertSettingsResponse) GetSettings() *AlertSettings {
@@ -1742,7 +1856,7 @@ type UpdateAlertSettingsRequest struct {
 
 func (x *UpdateAlertSettingsRequest) Reset() {
 	*x = UpdateAlertSettingsRequest{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[26]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1754,7 +1868,7 @@ func (x *UpdateAlertSettingsRequest) String() string {
 func (*UpdateAlertSettingsRequest) ProtoMessage() {}
 
 func (x *UpdateAlertSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[26]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1767,7 +1881,7 @@ func (x *UpdateAlertSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAlertSettingsRequest.ProtoReflect.Descriptor instead.
 func (*UpdateAlertSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{26}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *UpdateAlertSettingsRequest) GetBillingAccountId() string {
@@ -1793,7 +1907,7 @@ type UpdateAlertSettingsResponse struct {
 
 func (x *UpdateAlertSettingsResponse) Reset() {
 	*x = UpdateAlertSettingsResponse{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[27]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1805,7 +1919,7 @@ func (x *UpdateAlertSettingsResponse) String() string {
 func (*UpdateAlertSettingsResponse) ProtoMessage() {}
 
 func (x *UpdateAlertSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[27]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1818,7 +1932,7 @@ func (x *UpdateAlertSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAlertSettingsResponse.ProtoReflect.Descriptor instead.
 func (*UpdateAlertSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{27}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *UpdateAlertSettingsResponse) GetSettings() *AlertSettings {
@@ -1840,7 +1954,7 @@ type ListInvoicesRequest struct {
 
 func (x *ListInvoicesRequest) Reset() {
 	*x = ListInvoicesRequest{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[28]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1852,7 +1966,7 @@ func (x *ListInvoicesRequest) String() string {
 func (*ListInvoicesRequest) ProtoMessage() {}
 
 func (x *ListInvoicesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[28]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1865,7 +1979,7 @@ func (x *ListInvoicesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInvoicesRequest.ProtoReflect.Descriptor instead.
 func (*ListInvoicesRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{28}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ListInvoicesRequest) GetBillingAccountId() string {
@@ -1899,7 +2013,7 @@ type ListInvoicesResponse struct {
 
 func (x *ListInvoicesResponse) Reset() {
 	*x = ListInvoicesResponse{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[29]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1911,7 +2025,7 @@ func (x *ListInvoicesResponse) String() string {
 func (*ListInvoicesResponse) ProtoMessage() {}
 
 func (x *ListInvoicesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[29]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1924,7 +2038,7 @@ func (x *ListInvoicesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInvoicesResponse.ProtoReflect.Descriptor instead.
 func (*ListInvoicesResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{29}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ListInvoicesResponse) GetInvoices() []*Invoice {
@@ -1951,7 +2065,7 @@ type GetInvoiceUrlRequest struct {
 
 func (x *GetInvoiceUrlRequest) Reset() {
 	*x = GetInvoiceUrlRequest{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[30]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1963,7 +2077,7 @@ func (x *GetInvoiceUrlRequest) String() string {
 func (*GetInvoiceUrlRequest) ProtoMessage() {}
 
 func (x *GetInvoiceUrlRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[30]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1976,7 +2090,7 @@ func (x *GetInvoiceUrlRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInvoiceUrlRequest.ProtoReflect.Descriptor instead.
 func (*GetInvoiceUrlRequest) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{30}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *GetInvoiceUrlRequest) GetBillingAccountId() string {
@@ -2003,7 +2117,7 @@ type GetInvoiceUrlResponse struct {
 
 func (x *GetInvoiceUrlResponse) Reset() {
 	*x = GetInvoiceUrlResponse{}
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[31]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2015,7 +2129,7 @@ func (x *GetInvoiceUrlResponse) String() string {
 func (*GetInvoiceUrlResponse) ProtoMessage() {}
 
 func (x *GetInvoiceUrlResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_accounts_v1_credit_proto_msgTypes[31]
+	mi := &file_delino_accounts_v1_credit_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2028,7 +2142,7 @@ func (x *GetInvoiceUrlResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInvoiceUrlResponse.ProtoReflect.Descriptor instead.
 func (*GetInvoiceUrlResponse) Descriptor() ([]byte, []int) {
-	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{31}
+	return file_delino_accounts_v1_credit_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *GetInvoiceUrlResponse) GetInvoiceUrl() string {
@@ -2119,11 +2233,15 @@ const file_delino_accounts_v1_credit_proto_rawDesc = "" +
 	"\x19ResumeSubscriptionRequest\x12,\n" +
 	"\x12billing_account_id\x18\x01 \x01(\tR\x10billingAccountId\"b\n" +
 	"\x1aResumeSubscriptionResponse\x12D\n" +
-	"\fsubscription\x18\x01 \x01(\v2 .delino.accounts.v1.SubscriptionR\fsubscription\"\x97\x01\n" +
+	"\fsubscription\x18\x01 \x01(\v2 .delino.accounts.v1.SubscriptionR\fsubscription\"\xb8\x01\n" +
 	"\x12CreateTopUpRequest\x12,\n" +
 	"\x12billing_account_id\x18\x01 \x01(\tR\x10billingAccountId\x12'\n" +
 	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\x12*\n" +
-	"\x11amount_usd_micros\x18\x03 \x01(\x03R\x0famountUsdMicros\"6\n" +
+	"\x11amount_usd_micros\x18\x03 \x01(\x03R\x0famountUsdMicros\x12\x1f\n" +
+	"\vreplay_only\x18\x04 \x01(\bR\n" +
+	"replayOnly\"^\n" +
+	"\x14TopUpReplayRejection\x12F\n" +
+	"\x06reason\x18\x01 \x01(\x0e2..delino.accounts.v1.TopUpReplayRejectionReasonR\x06reason\"6\n" +
 	"\x13CreateTopUpResponse\x12\x1f\n" +
 	"\vpayment_url\x18\x01 \x01(\tR\n" +
 	"paymentUrl\"K\n" +
@@ -2174,7 +2292,10 @@ const file_delino_accounts_v1_credit_proto_rawDesc = "" +
 	"\x17LEDGER_ENTRY_KIND_USAGE\x10\x04\x12\x1c\n" +
 	"\x18LEDGER_ENTRY_KIND_EXPIRY\x10\x05\x12\x1c\n" +
 	"\x18LEDGER_ENTRY_KIND_REFUND\x10\x06\x12)\n" +
-	"%LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL\x10\a2\xb6\v\n" +
+	"%LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL\x10\a*~\n" +
+	"\x1aTopUpReplayRejectionReason\x12.\n" +
+	"*TOP_UP_REPLAY_REJECTION_REASON_UNSPECIFIED\x10\x00\x120\n" +
+	",TOP_UP_REPLAY_REJECTION_REASON_NOT_AVAILABLE\x10\x012\xb6\v\n" +
 	"\rCreditService\x12[\n" +
 	"\n" +
 	"GetBalance\x12%.delino.accounts.v1.GetBalanceRequest\x1a&.delino.accounts.v1.GetBalanceResponse\x12p\n" +
@@ -2203,100 +2324,103 @@ func file_delino_accounts_v1_credit_proto_rawDescGZIP() []byte {
 	return file_delino_accounts_v1_credit_proto_rawDescData
 }
 
-var file_delino_accounts_v1_credit_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_delino_accounts_v1_credit_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_delino_accounts_v1_credit_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_delino_accounts_v1_credit_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_delino_accounts_v1_credit_proto_goTypes = []any{
 	(SubscriptionStatus)(0),                 // 0: delino.accounts.v1.SubscriptionStatus
 	(LedgerEntryKind)(0),                    // 1: delino.accounts.v1.LedgerEntryKind
-	(*LedgerEntry)(nil),                     // 2: delino.accounts.v1.LedgerEntry
-	(*CreditGrant)(nil),                     // 3: delino.accounts.v1.CreditGrant
-	(*Subscription)(nil),                    // 4: delino.accounts.v1.Subscription
-	(*AutoTopUpSettings)(nil),               // 5: delino.accounts.v1.AutoTopUpSettings
-	(*AlertSettings)(nil),                   // 6: delino.accounts.v1.AlertSettings
-	(*Invoice)(nil),                         // 7: delino.accounts.v1.Invoice
-	(*GetBalanceRequest)(nil),               // 8: delino.accounts.v1.GetBalanceRequest
-	(*GetBalanceResponse)(nil),              // 9: delino.accounts.v1.GetBalanceResponse
-	(*ListLedgerEntriesRequest)(nil),        // 10: delino.accounts.v1.ListLedgerEntriesRequest
-	(*ListLedgerEntriesResponse)(nil),       // 11: delino.accounts.v1.ListLedgerEntriesResponse
-	(*GetSubscriptionRequest)(nil),          // 12: delino.accounts.v1.GetSubscriptionRequest
-	(*GetSubscriptionResponse)(nil),         // 13: delino.accounts.v1.GetSubscriptionResponse
-	(*StartSubscriptionRequest)(nil),        // 14: delino.accounts.v1.StartSubscriptionRequest
-	(*StartSubscriptionResponse)(nil),       // 15: delino.accounts.v1.StartSubscriptionResponse
-	(*CancelSubscriptionRequest)(nil),       // 16: delino.accounts.v1.CancelSubscriptionRequest
-	(*CancelSubscriptionResponse)(nil),      // 17: delino.accounts.v1.CancelSubscriptionResponse
-	(*ResumeSubscriptionRequest)(nil),       // 18: delino.accounts.v1.ResumeSubscriptionRequest
-	(*ResumeSubscriptionResponse)(nil),      // 19: delino.accounts.v1.ResumeSubscriptionResponse
-	(*CreateTopUpRequest)(nil),              // 20: delino.accounts.v1.CreateTopUpRequest
-	(*CreateTopUpResponse)(nil),             // 21: delino.accounts.v1.CreateTopUpResponse
-	(*GetAutoTopUpSettingsRequest)(nil),     // 22: delino.accounts.v1.GetAutoTopUpSettingsRequest
-	(*GetAutoTopUpSettingsResponse)(nil),    // 23: delino.accounts.v1.GetAutoTopUpSettingsResponse
-	(*UpdateAutoTopUpSettingsRequest)(nil),  // 24: delino.accounts.v1.UpdateAutoTopUpSettingsRequest
-	(*UpdateAutoTopUpSettingsResponse)(nil), // 25: delino.accounts.v1.UpdateAutoTopUpSettingsResponse
-	(*GetAlertSettingsRequest)(nil),         // 26: delino.accounts.v1.GetAlertSettingsRequest
-	(*GetAlertSettingsResponse)(nil),        // 27: delino.accounts.v1.GetAlertSettingsResponse
-	(*UpdateAlertSettingsRequest)(nil),      // 28: delino.accounts.v1.UpdateAlertSettingsRequest
-	(*UpdateAlertSettingsResponse)(nil),     // 29: delino.accounts.v1.UpdateAlertSettingsResponse
-	(*ListInvoicesRequest)(nil),             // 30: delino.accounts.v1.ListInvoicesRequest
-	(*ListInvoicesResponse)(nil),            // 31: delino.accounts.v1.ListInvoicesResponse
-	(*GetInvoiceUrlRequest)(nil),            // 32: delino.accounts.v1.GetInvoiceUrlRequest
-	(*GetInvoiceUrlResponse)(nil),           // 33: delino.accounts.v1.GetInvoiceUrlResponse
-	(*timestamppb.Timestamp)(nil),           // 34: google.protobuf.Timestamp
+	(TopUpReplayRejectionReason)(0),         // 2: delino.accounts.v1.TopUpReplayRejectionReason
+	(*LedgerEntry)(nil),                     // 3: delino.accounts.v1.LedgerEntry
+	(*CreditGrant)(nil),                     // 4: delino.accounts.v1.CreditGrant
+	(*Subscription)(nil),                    // 5: delino.accounts.v1.Subscription
+	(*AutoTopUpSettings)(nil),               // 6: delino.accounts.v1.AutoTopUpSettings
+	(*AlertSettings)(nil),                   // 7: delino.accounts.v1.AlertSettings
+	(*Invoice)(nil),                         // 8: delino.accounts.v1.Invoice
+	(*GetBalanceRequest)(nil),               // 9: delino.accounts.v1.GetBalanceRequest
+	(*GetBalanceResponse)(nil),              // 10: delino.accounts.v1.GetBalanceResponse
+	(*ListLedgerEntriesRequest)(nil),        // 11: delino.accounts.v1.ListLedgerEntriesRequest
+	(*ListLedgerEntriesResponse)(nil),       // 12: delino.accounts.v1.ListLedgerEntriesResponse
+	(*GetSubscriptionRequest)(nil),          // 13: delino.accounts.v1.GetSubscriptionRequest
+	(*GetSubscriptionResponse)(nil),         // 14: delino.accounts.v1.GetSubscriptionResponse
+	(*StartSubscriptionRequest)(nil),        // 15: delino.accounts.v1.StartSubscriptionRequest
+	(*StartSubscriptionResponse)(nil),       // 16: delino.accounts.v1.StartSubscriptionResponse
+	(*CancelSubscriptionRequest)(nil),       // 17: delino.accounts.v1.CancelSubscriptionRequest
+	(*CancelSubscriptionResponse)(nil),      // 18: delino.accounts.v1.CancelSubscriptionResponse
+	(*ResumeSubscriptionRequest)(nil),       // 19: delino.accounts.v1.ResumeSubscriptionRequest
+	(*ResumeSubscriptionResponse)(nil),      // 20: delino.accounts.v1.ResumeSubscriptionResponse
+	(*CreateTopUpRequest)(nil),              // 21: delino.accounts.v1.CreateTopUpRequest
+	(*TopUpReplayRejection)(nil),            // 22: delino.accounts.v1.TopUpReplayRejection
+	(*CreateTopUpResponse)(nil),             // 23: delino.accounts.v1.CreateTopUpResponse
+	(*GetAutoTopUpSettingsRequest)(nil),     // 24: delino.accounts.v1.GetAutoTopUpSettingsRequest
+	(*GetAutoTopUpSettingsResponse)(nil),    // 25: delino.accounts.v1.GetAutoTopUpSettingsResponse
+	(*UpdateAutoTopUpSettingsRequest)(nil),  // 26: delino.accounts.v1.UpdateAutoTopUpSettingsRequest
+	(*UpdateAutoTopUpSettingsResponse)(nil), // 27: delino.accounts.v1.UpdateAutoTopUpSettingsResponse
+	(*GetAlertSettingsRequest)(nil),         // 28: delino.accounts.v1.GetAlertSettingsRequest
+	(*GetAlertSettingsResponse)(nil),        // 29: delino.accounts.v1.GetAlertSettingsResponse
+	(*UpdateAlertSettingsRequest)(nil),      // 30: delino.accounts.v1.UpdateAlertSettingsRequest
+	(*UpdateAlertSettingsResponse)(nil),     // 31: delino.accounts.v1.UpdateAlertSettingsResponse
+	(*ListInvoicesRequest)(nil),             // 32: delino.accounts.v1.ListInvoicesRequest
+	(*ListInvoicesResponse)(nil),            // 33: delino.accounts.v1.ListInvoicesResponse
+	(*GetInvoiceUrlRequest)(nil),            // 34: delino.accounts.v1.GetInvoiceUrlRequest
+	(*GetInvoiceUrlResponse)(nil),           // 35: delino.accounts.v1.GetInvoiceUrlResponse
+	(*timestamppb.Timestamp)(nil),           // 36: google.protobuf.Timestamp
 }
 var file_delino_accounts_v1_credit_proto_depIdxs = []int32{
 	1,  // 0: delino.accounts.v1.LedgerEntry.kind:type_name -> delino.accounts.v1.LedgerEntryKind
-	34, // 1: delino.accounts.v1.LedgerEntry.create_time:type_name -> google.protobuf.Timestamp
-	34, // 2: delino.accounts.v1.LedgerEntry.window_start:type_name -> google.protobuf.Timestamp
+	36, // 1: delino.accounts.v1.LedgerEntry.create_time:type_name -> google.protobuf.Timestamp
+	36, // 2: delino.accounts.v1.LedgerEntry.window_start:type_name -> google.protobuf.Timestamp
 	1,  // 3: delino.accounts.v1.CreditGrant.source:type_name -> delino.accounts.v1.LedgerEntryKind
-	34, // 4: delino.accounts.v1.CreditGrant.create_time:type_name -> google.protobuf.Timestamp
-	34, // 5: delino.accounts.v1.CreditGrant.expire_time:type_name -> google.protobuf.Timestamp
+	36, // 4: delino.accounts.v1.CreditGrant.create_time:type_name -> google.protobuf.Timestamp
+	36, // 5: delino.accounts.v1.CreditGrant.expire_time:type_name -> google.protobuf.Timestamp
 	0,  // 6: delino.accounts.v1.Subscription.status:type_name -> delino.accounts.v1.SubscriptionStatus
-	34, // 7: delino.accounts.v1.Subscription.current_period_end:type_name -> google.protobuf.Timestamp
+	36, // 7: delino.accounts.v1.Subscription.current_period_end:type_name -> google.protobuf.Timestamp
 	1,  // 8: delino.accounts.v1.Invoice.kind:type_name -> delino.accounts.v1.LedgerEntryKind
-	34, // 9: delino.accounts.v1.Invoice.create_time:type_name -> google.protobuf.Timestamp
-	3,  // 10: delino.accounts.v1.GetBalanceResponse.credit_grants:type_name -> delino.accounts.v1.CreditGrant
-	2,  // 11: delino.accounts.v1.ListLedgerEntriesResponse.ledger_entries:type_name -> delino.accounts.v1.LedgerEntry
-	4,  // 12: delino.accounts.v1.GetSubscriptionResponse.subscription:type_name -> delino.accounts.v1.Subscription
-	4,  // 13: delino.accounts.v1.StartSubscriptionResponse.subscription:type_name -> delino.accounts.v1.Subscription
-	4,  // 14: delino.accounts.v1.CancelSubscriptionResponse.subscription:type_name -> delino.accounts.v1.Subscription
-	4,  // 15: delino.accounts.v1.ResumeSubscriptionResponse.subscription:type_name -> delino.accounts.v1.Subscription
-	5,  // 16: delino.accounts.v1.GetAutoTopUpSettingsResponse.settings:type_name -> delino.accounts.v1.AutoTopUpSettings
-	5,  // 17: delino.accounts.v1.UpdateAutoTopUpSettingsRequest.settings:type_name -> delino.accounts.v1.AutoTopUpSettings
-	5,  // 18: delino.accounts.v1.UpdateAutoTopUpSettingsResponse.settings:type_name -> delino.accounts.v1.AutoTopUpSettings
-	6,  // 19: delino.accounts.v1.GetAlertSettingsResponse.settings:type_name -> delino.accounts.v1.AlertSettings
-	6,  // 20: delino.accounts.v1.UpdateAlertSettingsRequest.settings:type_name -> delino.accounts.v1.AlertSettings
-	6,  // 21: delino.accounts.v1.UpdateAlertSettingsResponse.settings:type_name -> delino.accounts.v1.AlertSettings
-	7,  // 22: delino.accounts.v1.ListInvoicesResponse.invoices:type_name -> delino.accounts.v1.Invoice
-	8,  // 23: delino.accounts.v1.CreditService.GetBalance:input_type -> delino.accounts.v1.GetBalanceRequest
-	10, // 24: delino.accounts.v1.CreditService.ListLedgerEntries:input_type -> delino.accounts.v1.ListLedgerEntriesRequest
-	12, // 25: delino.accounts.v1.CreditService.GetSubscription:input_type -> delino.accounts.v1.GetSubscriptionRequest
-	14, // 26: delino.accounts.v1.CreditService.StartSubscription:input_type -> delino.accounts.v1.StartSubscriptionRequest
-	16, // 27: delino.accounts.v1.CreditService.CancelSubscription:input_type -> delino.accounts.v1.CancelSubscriptionRequest
-	18, // 28: delino.accounts.v1.CreditService.ResumeSubscription:input_type -> delino.accounts.v1.ResumeSubscriptionRequest
-	20, // 29: delino.accounts.v1.CreditService.CreateTopUp:input_type -> delino.accounts.v1.CreateTopUpRequest
-	22, // 30: delino.accounts.v1.CreditService.GetAutoTopUpSettings:input_type -> delino.accounts.v1.GetAutoTopUpSettingsRequest
-	24, // 31: delino.accounts.v1.CreditService.UpdateAutoTopUpSettings:input_type -> delino.accounts.v1.UpdateAutoTopUpSettingsRequest
-	26, // 32: delino.accounts.v1.CreditService.GetAlertSettings:input_type -> delino.accounts.v1.GetAlertSettingsRequest
-	28, // 33: delino.accounts.v1.CreditService.UpdateAlertSettings:input_type -> delino.accounts.v1.UpdateAlertSettingsRequest
-	30, // 34: delino.accounts.v1.CreditService.ListInvoices:input_type -> delino.accounts.v1.ListInvoicesRequest
-	32, // 35: delino.accounts.v1.CreditService.GetInvoiceUrl:input_type -> delino.accounts.v1.GetInvoiceUrlRequest
-	9,  // 36: delino.accounts.v1.CreditService.GetBalance:output_type -> delino.accounts.v1.GetBalanceResponse
-	11, // 37: delino.accounts.v1.CreditService.ListLedgerEntries:output_type -> delino.accounts.v1.ListLedgerEntriesResponse
-	13, // 38: delino.accounts.v1.CreditService.GetSubscription:output_type -> delino.accounts.v1.GetSubscriptionResponse
-	15, // 39: delino.accounts.v1.CreditService.StartSubscription:output_type -> delino.accounts.v1.StartSubscriptionResponse
-	17, // 40: delino.accounts.v1.CreditService.CancelSubscription:output_type -> delino.accounts.v1.CancelSubscriptionResponse
-	19, // 41: delino.accounts.v1.CreditService.ResumeSubscription:output_type -> delino.accounts.v1.ResumeSubscriptionResponse
-	21, // 42: delino.accounts.v1.CreditService.CreateTopUp:output_type -> delino.accounts.v1.CreateTopUpResponse
-	23, // 43: delino.accounts.v1.CreditService.GetAutoTopUpSettings:output_type -> delino.accounts.v1.GetAutoTopUpSettingsResponse
-	25, // 44: delino.accounts.v1.CreditService.UpdateAutoTopUpSettings:output_type -> delino.accounts.v1.UpdateAutoTopUpSettingsResponse
-	27, // 45: delino.accounts.v1.CreditService.GetAlertSettings:output_type -> delino.accounts.v1.GetAlertSettingsResponse
-	29, // 46: delino.accounts.v1.CreditService.UpdateAlertSettings:output_type -> delino.accounts.v1.UpdateAlertSettingsResponse
-	31, // 47: delino.accounts.v1.CreditService.ListInvoices:output_type -> delino.accounts.v1.ListInvoicesResponse
-	33, // 48: delino.accounts.v1.CreditService.GetInvoiceUrl:output_type -> delino.accounts.v1.GetInvoiceUrlResponse
-	36, // [36:49] is the sub-list for method output_type
-	23, // [23:36] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	36, // 9: delino.accounts.v1.Invoice.create_time:type_name -> google.protobuf.Timestamp
+	4,  // 10: delino.accounts.v1.GetBalanceResponse.credit_grants:type_name -> delino.accounts.v1.CreditGrant
+	3,  // 11: delino.accounts.v1.ListLedgerEntriesResponse.ledger_entries:type_name -> delino.accounts.v1.LedgerEntry
+	5,  // 12: delino.accounts.v1.GetSubscriptionResponse.subscription:type_name -> delino.accounts.v1.Subscription
+	5,  // 13: delino.accounts.v1.StartSubscriptionResponse.subscription:type_name -> delino.accounts.v1.Subscription
+	5,  // 14: delino.accounts.v1.CancelSubscriptionResponse.subscription:type_name -> delino.accounts.v1.Subscription
+	5,  // 15: delino.accounts.v1.ResumeSubscriptionResponse.subscription:type_name -> delino.accounts.v1.Subscription
+	2,  // 16: delino.accounts.v1.TopUpReplayRejection.reason:type_name -> delino.accounts.v1.TopUpReplayRejectionReason
+	6,  // 17: delino.accounts.v1.GetAutoTopUpSettingsResponse.settings:type_name -> delino.accounts.v1.AutoTopUpSettings
+	6,  // 18: delino.accounts.v1.UpdateAutoTopUpSettingsRequest.settings:type_name -> delino.accounts.v1.AutoTopUpSettings
+	6,  // 19: delino.accounts.v1.UpdateAutoTopUpSettingsResponse.settings:type_name -> delino.accounts.v1.AutoTopUpSettings
+	7,  // 20: delino.accounts.v1.GetAlertSettingsResponse.settings:type_name -> delino.accounts.v1.AlertSettings
+	7,  // 21: delino.accounts.v1.UpdateAlertSettingsRequest.settings:type_name -> delino.accounts.v1.AlertSettings
+	7,  // 22: delino.accounts.v1.UpdateAlertSettingsResponse.settings:type_name -> delino.accounts.v1.AlertSettings
+	8,  // 23: delino.accounts.v1.ListInvoicesResponse.invoices:type_name -> delino.accounts.v1.Invoice
+	9,  // 24: delino.accounts.v1.CreditService.GetBalance:input_type -> delino.accounts.v1.GetBalanceRequest
+	11, // 25: delino.accounts.v1.CreditService.ListLedgerEntries:input_type -> delino.accounts.v1.ListLedgerEntriesRequest
+	13, // 26: delino.accounts.v1.CreditService.GetSubscription:input_type -> delino.accounts.v1.GetSubscriptionRequest
+	15, // 27: delino.accounts.v1.CreditService.StartSubscription:input_type -> delino.accounts.v1.StartSubscriptionRequest
+	17, // 28: delino.accounts.v1.CreditService.CancelSubscription:input_type -> delino.accounts.v1.CancelSubscriptionRequest
+	19, // 29: delino.accounts.v1.CreditService.ResumeSubscription:input_type -> delino.accounts.v1.ResumeSubscriptionRequest
+	21, // 30: delino.accounts.v1.CreditService.CreateTopUp:input_type -> delino.accounts.v1.CreateTopUpRequest
+	24, // 31: delino.accounts.v1.CreditService.GetAutoTopUpSettings:input_type -> delino.accounts.v1.GetAutoTopUpSettingsRequest
+	26, // 32: delino.accounts.v1.CreditService.UpdateAutoTopUpSettings:input_type -> delino.accounts.v1.UpdateAutoTopUpSettingsRequest
+	28, // 33: delino.accounts.v1.CreditService.GetAlertSettings:input_type -> delino.accounts.v1.GetAlertSettingsRequest
+	30, // 34: delino.accounts.v1.CreditService.UpdateAlertSettings:input_type -> delino.accounts.v1.UpdateAlertSettingsRequest
+	32, // 35: delino.accounts.v1.CreditService.ListInvoices:input_type -> delino.accounts.v1.ListInvoicesRequest
+	34, // 36: delino.accounts.v1.CreditService.GetInvoiceUrl:input_type -> delino.accounts.v1.GetInvoiceUrlRequest
+	10, // 37: delino.accounts.v1.CreditService.GetBalance:output_type -> delino.accounts.v1.GetBalanceResponse
+	12, // 38: delino.accounts.v1.CreditService.ListLedgerEntries:output_type -> delino.accounts.v1.ListLedgerEntriesResponse
+	14, // 39: delino.accounts.v1.CreditService.GetSubscription:output_type -> delino.accounts.v1.GetSubscriptionResponse
+	16, // 40: delino.accounts.v1.CreditService.StartSubscription:output_type -> delino.accounts.v1.StartSubscriptionResponse
+	18, // 41: delino.accounts.v1.CreditService.CancelSubscription:output_type -> delino.accounts.v1.CancelSubscriptionResponse
+	20, // 42: delino.accounts.v1.CreditService.ResumeSubscription:output_type -> delino.accounts.v1.ResumeSubscriptionResponse
+	23, // 43: delino.accounts.v1.CreditService.CreateTopUp:output_type -> delino.accounts.v1.CreateTopUpResponse
+	25, // 44: delino.accounts.v1.CreditService.GetAutoTopUpSettings:output_type -> delino.accounts.v1.GetAutoTopUpSettingsResponse
+	27, // 45: delino.accounts.v1.CreditService.UpdateAutoTopUpSettings:output_type -> delino.accounts.v1.UpdateAutoTopUpSettingsResponse
+	29, // 46: delino.accounts.v1.CreditService.GetAlertSettings:output_type -> delino.accounts.v1.GetAlertSettingsResponse
+	31, // 47: delino.accounts.v1.CreditService.UpdateAlertSettings:output_type -> delino.accounts.v1.UpdateAlertSettingsResponse
+	33, // 48: delino.accounts.v1.CreditService.ListInvoices:output_type -> delino.accounts.v1.ListInvoicesResponse
+	35, // 49: delino.accounts.v1.CreditService.GetInvoiceUrl:output_type -> delino.accounts.v1.GetInvoiceUrlResponse
+	37, // [37:50] is the sub-list for method output_type
+	24, // [24:37] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_delino_accounts_v1_credit_proto_init() }
@@ -2309,8 +2433,8 @@ func file_delino_accounts_v1_credit_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_accounts_v1_credit_proto_rawDesc), len(file_delino_accounts_v1_credit_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   32,
+			NumEnums:      3,
+			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

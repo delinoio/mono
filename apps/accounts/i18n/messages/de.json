@@ -136,6 +136,7 @@
   "topUp.confirmationNeeded": "Ihre Bank verlangt eine Bestätigung der Zahlung über {amount}. Vor der Bestätigung auf der Zahlungsseite wird nichts abgebucht. Danach wird das Guthaben hier angezeigt.",
   "topUp.confirmPayment": "Zahlung bestätigen",
   "topUp.expired": "Die Frist für einen sicheren erneuten Versuch ist abgelaufen. Prüfen Sie Ihre Rechnungen vor einer weiteren Aufladung.",
+  "topUp.replayUnavailable": "Diese Aufladung kann nicht mehr erneut versucht werden, und der erneute Versuch hat keine Zahlung ausgelöst. Prüfen Sie Ihre Rechnungen vor einer weiteren Aufladung.",
   "topUp.rejected": "Die Aufladung wurde abgelehnt.",
   "topUp.retry": "Aufladung erneut versuchen",
   "topUp.additional": "Weitere Aufladung vornehmen",

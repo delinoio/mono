@@ -4,11 +4,14 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+
+	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 )
 
 // A retry that starts inside the replay window and waits for the account lock
@@ -52,7 +55,7 @@ func TestManualTopUpRetryBeforeLockStaysOnOriginalWindow(t *testing.T) {
 
 			done := make(chan error, 1)
 			go func() {
-				_, err := f.s.CreateTopUp(runCtx, acct, "admin-user", topUpKey, tc.retryAmount,
+				_, err := f.s.CreateTopUp(runCtx, acct, "admin-user", topUpKey, tc.retryAmount, TopUpNewCharge,
 					func(pgx.Tx) error { return nil }, nil, nil)
 				done <- err
 			}()
@@ -92,7 +95,7 @@ func TestManualTopUpRetryBeforeLockStaysOnOriginalWindow(t *testing.T) {
 
 			// A request that starts after the window ended binds to the
 			// second generation instead of the expired top-up.
-			_, err = f.s.CreateTopUp(ctx(), acct, "admin-user", topUpKey, tc.laterAmount,
+			_, err = f.s.CreateTopUp(ctx(), acct, "admin-user", topUpKey, tc.laterAmount, TopUpNewCharge,
 				func(pgx.Tx) error { return nil }, nil, nil)
 			wantConnectCode(t, "replay of the second generation", err, connect.CodeUnavailable)
 		})
@@ -122,4 +125,67 @@ func TestManualTopUpKeyReuseAfterWindowRecordsNewTopUp(t *testing.T) {
 	if n := len(f.polar.Charges()); n != 2 {
 		t.Fatalf("charges after the replay = %d, want 2", n)
 	}
+}
+
+// A replay-only request returns the stored outcome inside the window and never
+// records or charges a top-up without one, for example a retry that the caller
+// sent in time and that arrives after the window.
+func TestManualTopUpReplayOnlyNeverStartsCharge(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.activate(acct)
+	replay := func(key string, amount int64) error {
+		_, err := f.s.CreateTopUp(ctx(), acct, "admin-user", key, amount, TopUpReplayOnly,
+			func(pgx.Tx) error { return nil }, nil, nil)
+		return err
+	}
+	wantReplayNotAvailable := func(label string, err error) {
+		t.Helper()
+		wantConnectCode(t, label, err, connect.CodeNotFound)
+		var connectErr *connect.Error
+		if !errors.As(err, &connectErr) || len(connectErr.Details()) != 1 {
+			t.Fatalf("%s: error = %v, want one error detail", label, err)
+		}
+		value, err := connectErr.Details()[0].Value()
+		if err != nil {
+			t.Fatalf("%s: detail: %v", label, err)
+		}
+		detail, ok := value.(*accountsv1.TopUpReplayRejection)
+		if !ok || detail.GetReason() != accountsv1.TopUpReplayRejectionReason_TOP_UP_REPLAY_REJECTION_REASON_NOT_AVAILABLE {
+			t.Fatalf("%s: detail = %v", label, value)
+		}
+	}
+	wantCharges := func(label string, want int) {
+		t.Helper()
+		if n := len(f.polar.Charges()); n != want {
+			t.Fatalf("%s: charges = %d, want %d", label, n, want)
+		}
+		if n := len(f.topUpStatuses(acct)); n != want {
+			t.Fatalf("%s: top-ups = %d, want %d", label, n, want)
+		}
+	}
+
+	wantReplayNotAvailable("replay of a key that never arrived", replay(topUpKey, 25*usd))
+	wantCharges("after the replay of an unknown key", 0)
+
+	if err := f.manualTopUp(acct, topUpKey); err != nil {
+		t.Fatalf("first CreateTopUp: %v", err)
+	}
+	f.clock.Advance(TopUpIdempotencyWindow - time.Second)
+	if err := replay(topUpKey, 25*usd); err != nil {
+		t.Fatalf("replay inside the window: %v", err)
+	}
+	wantConnectCode(t, "replay with another amount", replay(topUpKey, 50*usd), connect.CodeInvalidArgument)
+	wantCharges("after the replays inside the window", 1)
+
+	f.clock.Advance(time.Second)
+	wantReplayNotAvailable("replay at the end of the window", replay(topUpKey, 25*usd))
+	wantCharges("after the replay outside the window", 1)
+
+	// A separate top-up has its own key and starts its own charge.
+	if err := f.manualTopUp(acct, "01890000-0000-7000-8000-0000000000aa"); err != nil {
+		t.Fatalf("new top-up after the window: %v", err)
+	}
+	wantCharges("after the new top-up", 2)
 }

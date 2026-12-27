@@ -38,6 +38,8 @@ import {
   type LedgerEntry,
   LedgerEntryKind,
   SubscriptionStatus,
+  TopUpReplayRejectionReason,
+  TopUpReplayRejectionSchema,
 } from "@delino/accounts-protos/v1/credit_pb";
 import {
   BillingStatus,
@@ -1426,14 +1428,31 @@ export function createFakeApi({
         return { subscription: subscription(account) };
       },
       async createTopUp(req) {
-        record("CreateTopUp", req);
-        await awaitDeferredCall(api, "CreateTopUp");
-        const { account } = load(req.billingAccountId, PAYMENT_ROLES);
-        const accepted = acceptedTopUpKeys.get(account.id) ?? new Set<string>();
-        // Mirrors accounts-api: a key that the service already recorded replays
-        // its outcome without a subscription check, so a retry still succeeds
-        // after the subscription ends. Only a new charge needs ACTIVE.
-        if (!accepted.has(req.idempotencyKey)) {
+        // accounts-api records a top-up before it charges it, so a call that
+        // ends `unavailable` here leaves one that a retry can replay.
+        const recordTopUp = () => {
+          const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+          const accepted =
+            acceptedTopUpKeys.get(account.id) ?? new Set<string>();
+          // Mirrors accounts-api: a key that the service already recorded
+          // replays its outcome without a subscription check, so a retry still
+          // succeeds after the subscription ends. Only a new charge needs
+          // ACTIVE.
+          if (accepted.has(req.idempotencyKey)) return;
+          // A replay-only retry never starts a new charge.
+          if (req.replayOnly) {
+            throw new ConnectError(
+              "there is no top-up to replay",
+              Code.NotFound,
+              undefined,
+              [
+                {
+                  desc: TopUpReplayRejectionSchema,
+                  value: { reason: TopUpReplayRejectionReason.NOT_AVAILABLE },
+                },
+              ],
+            );
+          }
           if (account.subscription.status !== SubscriptionStatus.ACTIVE) {
             throw new ConnectError(
               "the subscription is not active",
@@ -1442,7 +1461,15 @@ export function createFakeApi({
           }
           accepted.add(req.idempotencyKey);
           acceptedTopUpKeys.set(account.id, accepted);
+        };
+        try {
+          record("CreateTopUp", req);
+          await awaitDeferredCall(api, "CreateTopUp");
+        } catch (error) {
+          if (ConnectError.from(error).code === Code.Unavailable) recordTopUp();
+          throw error;
         }
+        recordTopUp();
         return { paymentUrl: api.topUpPaymentUrls.shift() ?? "" };
       },
       async getAutoTopUpSettings(req) {

@@ -118,7 +118,7 @@ func TestDrainManualTopUpsWaitsForCommittedCharge(t *testing.T) {
 		close(handlerEntered)
 		defer close(handlerDone)
 		// Like the Connect handler, the top-up outlives the request context.
-		_, err := f.s.CreateTopUp(r.Context(), acct, "admin-user", topUpKey, 25*usd, func(pgx.Tx) error { return nil }, nil, nil)
+		_, err := f.s.CreateTopUp(r.Context(), acct, "admin-user", topUpKey, 25*usd, TopUpNewCharge, func(pgx.Tx) error { return nil }, nil, nil)
 		if err != nil {
 			t.Errorf("CreateTopUp: %v", err)
 		}

@@ -136,6 +136,7 @@
   "topUp.confirmationNeeded": "Su banco le pide que confirme el pago de {amount}. No se hará ningún cargo hasta que lo confirme en la página de pago. Después, el crédito aparecerá aquí.",
   "topUp.confirmPayment": "Confirmar el pago",
   "topUp.expired": "El plazo para reintentar con seguridad ha terminado. Revise sus facturas antes de hacer otra recarga.",
+  "topUp.replayUnavailable": "Esta recarga ya no se puede reintentar y el reintento no ha iniciado ningún cargo. Revise sus facturas antes de hacer otra recarga.",
   "topUp.rejected": "Se rechazó la recarga.",
   "topUp.retry": "Reintentar recarga",
   "topUp.additional": "Hacer otra recarga",
