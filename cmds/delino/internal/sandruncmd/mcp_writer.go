@@ -4,6 +4,7 @@ package sandruncmd
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -64,6 +65,10 @@ type abandonableWriter struct {
 	// does not change the measured stall interval.
 	progress atomic.Pointer[time.Time]
 }
+
+// errStalledWrite is the error of the write that was abandoned because it made
+// no progress after the input ended.
+var errStalledWrite = fmt.Errorf("response write stalled after the input ended: %w", io.ErrClosedPipe)
 
 type writeRequest struct {
 	data   []byte
@@ -216,7 +221,8 @@ func (a *abandonableWriter) awaitAfterInputEnd(req writeRequest) (int, error) {
 			if idle >= a.grace {
 				// Fail the later frames at once instead of stalling again.
 				_ = a.Close()
-				return req.abandon()
+				n, _ := req.abandon()
+				return n, errStalledWrite
 			}
 			timer.Reset(a.grace - idle)
 		}
