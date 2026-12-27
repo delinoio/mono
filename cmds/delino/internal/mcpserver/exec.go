@@ -227,7 +227,7 @@ func (s *Server) exec(ctx context.Context, _ *mcp.CallToolRequest, in execArgs) 
 		}
 		s.cfg.Logger.WarnContext(ctx, "delino sandrun mcp exec start unconfirmed", "dev_session_id", in.SessionID, "exec_id", execID)
 		return nil, execResult{}, toolError(connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf(
-			"exec %s did not confirm its start before the wait expired, so it may not run; exec_output with this exec_id returns not_found if it did not start", execID)))
+			"exec %s did not confirm its start before the wait expired, so it may or may not have started; exec_output with this exec_id returns not_found if it did not start", execID)))
 	}
 	if err != nil {
 		var streamErr *sandrun.ExecStreamError

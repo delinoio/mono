@@ -267,7 +267,7 @@ func (s *Server) overview(ctx context.Context, _ none) (overviewOutput, error) {
 		}
 	}
 	if len(reports) == 0 {
-		step := connect.Step{Code: connect.StepReconnect, Text: "No account is connected. Find a service with search_services and connect an account of the person."}
+		step := connect.Step{Code: connect.StepReconnect, Text: "No account is connected. Find a service with search_services and connect one of the person's accounts."}
 		if s.cfg.Level.includes(Manage) {
 			step.Tool = "connect_account"
 		} else {
@@ -392,7 +392,7 @@ type poolInput struct {
 	Name     string              `json:"name"`
 	Strategy string              `json:"strategy,omitempty" jsonschema:"reset_soonest (default), balanced or ordered"`
 	Members  []poolMember        `json:"members" jsonschema:"all accounts of the pool. A higher Tier serves only when no lower one can"`
-	Models   map[string][]string `json:"models,omitempty" jsonschema:"upstream model IDs by the model name that a route uses. Omit it to keep the present names. An empty object removes them"`
+	Models   map[string][]string `json:"models,omitempty" jsonschema:"upstream model IDs by the model name that a route uses. Omit it to keep the current names. An empty object removes them"`
 }
 
 type changed struct {
@@ -631,7 +631,7 @@ func (s *Server) registerConfigure() {
 				raw, _ := json.Marshal(query)
 				subject = string(raw)
 			}
-			p := preview{"Replace the access policy and the limits of " + subject + "?", []string{"New policy: " + string(next), "Present policy: " + cmp.Or(string(present), "none")}}
+			p := preview{"Replace the access policy and the limits of " + subject + "?", []string{"New policy: " + string(next), "Current policy: " + cmp.Or(string(present), "none")}}
 			confirmation := in.Confirmation
 			in.Confirmation = ""
 			res, out, ok, err := approve[changed](ctx, s, req, in, present, confirmation, p)

@@ -319,7 +319,7 @@ func startFailureIn(err error, dir string) *ownsandv1.ExecEvent {
 	case errors.Is(err, fs.ErrPermission), isNotExecutable(err):
 		return failedEvent(ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PERMISSION_DENIED, "program cannot be executed")
 	case isOutOfMemory(err):
-		return failedEvent(ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_RESOURCE_EXHAUSTED, "guest has no resources to start the process")
+		return failedEvent(ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_RESOURCE_EXHAUSTED, "guest does not have enough resources to start the process")
 	}
 	return failedEvent(ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER, "process could not start")
 }

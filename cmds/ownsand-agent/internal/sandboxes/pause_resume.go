@@ -5,6 +5,7 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
@@ -101,7 +102,7 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 	switch {
 	case state != from && state != to:
 		m.mu.Unlock()
-		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox is %s", state)
+		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox is %s", strings.ToLower(strings.TrimPrefix(state.String(), "SANDBOX_STATE_")))
 	case vm == nil && !savedPause:
 		// A record kept live for a pending restart cleanup has no VM.
 		m.mu.Unlock()

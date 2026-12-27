@@ -165,7 +165,7 @@ func probeMacOSImage(ctx context.Context, dir string, modelSupported func([]byte
 	case images.ProbeDeferred:
 		slog.Debug("macOS base image probe deferred", "image_dir", dir, "error", res.Err)
 		return macOSImageState{state: images.ProbeDeferred, cause: res.Err,
-			detail: fmt.Sprintf("the macOS base image was not sampled because an image build or recovery is in progress or the probe was canceled; the previous result stays until the next probe: %v", res.Err)}
+			detail: fmt.Sprintf("the macOS base image was not checked because an image build or recovery is in progress or the probe was canceled; the previous result stays until the next probe: %v", res.Err)}
 	}
 	if errors.Is(res.Err, images.ErrIncompleteBaseImage) {
 		return macOSImageState{state: images.ProbeAbsent, detail: macOSIncompleteDetail(dir)}

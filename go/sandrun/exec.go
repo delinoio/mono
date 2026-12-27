@@ -205,8 +205,8 @@ func (e *ExecStreamError) Unwrap() error { return e.Err }
 // *ExecStreamError with the last accepted offsets. It wraps
 // [context.DeadlineExceeded] for a deadline.
 // During recovery, the SDK also discards events received at or after the
-// recovery deadline. An event admitted before the deadline keeps its
-// callback semantics. Command progress clears the deadline for the stream.
+// recovery deadline. An event received before the deadline is passed to
+// the callbacks as usual. Command progress clears the deadline for the stream.
 //
 // The SDK also checks the caller context before it sends each continuation
 // request, and the retry backoff ends at the caller's absolute deadline. If

@@ -43,10 +43,10 @@ The flags are listed in [macOS devices](/guide/ownsand/macos-devices#macos-base-
 ```text
 Enrollment: enrolled (device <device-id>, organization <organization-id>)
 Control plane: https://ownsand-relay.api.delino.io
-Connection: connected (status of 2026-01-15 09:30:12)
+Connection: connected (as of 2026-01-15 09:30:12)
 Agent: 0.1.3, runtime firecracker
-Update: AGENT_UPDATE_STATE_UP_TO_DATE
-Capabilities: guest OSes GUEST_OS_LINUX; base images BASE_IMAGE_LINUX (report of 2026-01-15 09:30:10)
+Update: up to date
+Capabilities: guest OSes linux; base images linux (reported 2026-01-15 09:30:10)
   kvm-access: passed (/dev/kvm is readable and writable)
   firecracker-binary: passed (Firecracker v1.17.0)
   linux-base-image: passed (kernel and root file system are present)

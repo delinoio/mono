@@ -30,7 +30,7 @@ func (a *app) progress(prefix string) func(sandrun.TransferProgress) {
 
 func (a *app) sessionSync(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	force := fs.Bool("force", false, "remove a sync lock that a stopped sync left")
+	force := fs.Bool("force", false, "remove the sync lock that a stopped sync left behind")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
