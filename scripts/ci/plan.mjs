@@ -137,6 +137,11 @@ const nativeVersionInput =
 const realApiSuiteInput =
   /^(?:apps|packages)\/[^/]+\/(?:e2e-api\/|e2e-api\.config\.ts$)/;
 
+// The configuration loader of accounts-api. The Turbo environment test checks
+// that the `dev` task passes every variable that it reads.
+const envLoaderInput =
+  /^servers\/accounts-api\/internal\/config\/(?![^/]*_test\.go$)[^/]+\.go$/;
+
 // Publish only fixed test paths. A shared or unknown tooling input selects
 // the complete suite, even if another file selected a narrower set.
 function planFixtures(paths) {
@@ -145,7 +150,7 @@ function planFixtures(paths) {
     for (const test of fixtureTestInputs.get(path) ?? []) tests.add(test);
     if (nativeVersionInput.test(path))
       tests.add("scripts/ci/native-version.test.mjs");
-    if (realApiSuiteInput.test(path))
+    if (realApiSuiteInput.test(path) || envLoaderInput.test(path))
       tests.add("scripts/ci/turbo-env.test.mjs");
     if (
       path.startsWith(".agents/skills/") ||
