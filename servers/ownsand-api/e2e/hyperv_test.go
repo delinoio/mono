@@ -24,8 +24,8 @@ import (
 // test process must run elevated, because the agent calls the Host Compute
 // Service. It also checks the reconnect after a control plane restart, the
 // reconciliation after an agent crash and the clean-up of a device removal:
-// no compute system is left, and the removal leaves the state directory
-// empty.
+// no compute system is left, and the removal leaves only the
+// empty enrollment lock in the state directory.
 func TestLifecycleHyperV(t *testing.T) {
 	t.Parallel()
 	requireE2E(t)
@@ -316,15 +316,35 @@ func hyperVDeviceRemoval(t *testing.T, s *stack) {
 		t.Fatalf("agent exit code after the removal = %d, want 3", code)
 	}
 	requireNoComputeSystem(t, sb.ID())
-	// A finished removal leaves the state directory empty: no VM disk,
-	// snapshot, image, record or device key.
-	left, err := remainingStatePaths(s.agents[0].stateDir)
+	// A finished removal leaves only the empty enrollment lock in the state
+	// directory: no VM disk, snapshot, image, record or device key.
+	if err := checkRemovedStateDir(s.agents[0].stateDir); err != nil {
+		t.Fatalf("the state directory after the removal: %v", err)
+	}
+}
+
+// checkRemovedStateDir reports an error unless the only path below the state
+// directory is the enrollment lock that the agent keeps, as an empty regular
+// file.
+func checkRemovedStateDir(root string) error {
+	left, err := remainingStatePaths(root)
 	if err != nil {
-		t.Fatalf("inspect the state directory %s: %v", s.agents[0].stateDir, err)
+		return fmt.Errorf("inspect %s: %w", root, err)
 	}
-	if len(left) != 0 {
-		t.Fatalf("the state directory is not empty after the removal: %v", left)
+	// The name is store.EnrollmentLockFile of the agent, whose internal
+	// package this test cannot import.
+	lock := filepath.Join(root, "enrollment.lock")
+	if len(left) != 1 || left[0] != lock {
+		return fmt.Errorf("want only %s, found %d paths: %q", lock, len(left), left)
 	}
+	info, err := os.Lstat(lock)
+	if err != nil {
+		return fmt.Errorf("inspect the enrollment lock: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Size() != 0 {
+		return fmt.Errorf("%s has mode %v and size %d, want an empty regular file", lock, info.Mode(), info.Size())
+	}
+	return nil
 }
 
 // remainingStatePaths lists the paths below a directory. It excludes the root
