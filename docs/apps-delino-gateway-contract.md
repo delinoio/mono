@@ -93,7 +93,7 @@ A [host](#hosted-use) wraps the pages in `ConsoleLanguage` with its own language
 
 ## Storage
 
-The browser keeps the selected language under the `localStorage` keys of the localization contract. For local password login, store only the session ID in the tab's session storage. The browser sends the matching HttpOnly cookie to the management endpoint. On reload or history restoration, fetch the current directory and permissions with `identity.list`. Clear the ID on sign-out, self-revocation or authentication failure. If tab storage is unavailable, keep the ID in memory for the current page.
+The browser keeps the selected language under the `localStorage` keys of the localization contract. For local password login, store only the session ID in the tab's session storage. The browser sends the matching HttpOnly cookie to the management endpoint. On reload or history restoration, fetch the current directory and permissions with `identity.list`. Clear the ID on sign-out, self-revocation or authentication failure. An `unauthenticated` answer to any management request of the signed-in session counts as an authentication failure, whether the page loader, a dialog or a page tab sent it, also when the request shows no error. Clear the ID and return to the sign-in form with the sanitized message. Ignore the answer to a request of an earlier session. A failed sign-in request keeps the form and its own error. If tab storage is unavailable, keep the ID in memory for the current page.
 
 Keep bearer tokens and temporary secrets in memory only. Never cache authenticated responses.
 
