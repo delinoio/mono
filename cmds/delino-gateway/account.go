@@ -384,11 +384,26 @@ func (o options) printResults(out io.Writer, results []connect.Result, list bool
 			bad++
 		}
 	}
-	if bad > 0 {
-		return fmt.Errorf("accounts that need attention: %d of %d. See the result", bad, len(results))
+	if bad == 0 {
+		return nil
 	}
-	return nil
+	err = fmt.Errorf("accounts that need attention: %d of %d. See the result", bad, len(results))
+	// One account that is not a batch has one failed call, so its diagnostic
+	// names that call like the one of every other failed call.
+	if !list && results[0].Error != nil {
+		return accountFailure{err, results[0].Error}
+	}
+	return err
 }
+
+// accountFailure keeps the summary of a result as its text and carries the
+// failed call, so that main prints the code, request ID and field.
+type accountFailure struct {
+	error
+	problem *connect.Problem
+}
+
+func (f accountFailure) Unwrap() error { return f.problem }
 
 func (o options) removeAccount(ctx context.Context, k *connect.Connector, args accountOptions, in io.Reader, out, notice io.Writer) error {
 	target, err := k.Find(ctx, args.target)
@@ -977,7 +992,10 @@ func printResult(out io.Writer, r connect.Result) error {
 		b.WriteString("The key of the existing account was replaced.\n")
 	}
 	if r.Error != nil {
-		fmt.Fprintf(&b, "Error: %s\n", escapedText(r.Error.Error()))
+		fmt.Fprintf(&b, "Error: %s\nCode: %s\n", escapedText(r.Error.Error()), escapedText(r.Error.Code))
+		if r.Error.Field != "" {
+			fmt.Fprintf(&b, "Field: %s\n", escapedText(r.Error.Field))
+		}
 	}
 	if r.Overview != nil {
 		writeOverview(&b, *r.Overview)
