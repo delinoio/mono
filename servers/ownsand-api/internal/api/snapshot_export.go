@@ -401,7 +401,15 @@ func partKey(prefix string, part int32) string {
 // the snapshot row only: the signer takes no device or organization row
 // lock.
 func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r *ownsandv1.SignedUrlRequest) error {
-	grant := &ownsandv1.SignedUrlGrant{RequestId: r.GetRequestId(), SnapshotId: r.GetSnapshotId(), Operation: r.GetOperation()}
+	// A valid snapshot ID is normalized once, so the lookup, the log and every
+	// grant (granted or denied) carry the lowercase text whatever hex case the
+	// agent sent. An invalid ID is echoed as received and logged as empty.
+	snapshotID := r.GetSnapshotId()
+	snapshotIDValid := validID(snapshotID)
+	if snapshotIDValid {
+		snapshotID = canonicalID(snapshotID)
+	}
+	grant := &ownsandv1.SignedUrlGrant{RequestId: r.GetRequestId(), SnapshotId: snapshotID, Operation: r.GetOperation()}
 	envelope := &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SignedUrlGrant{SignedUrlGrant: grant}}
 	send := func() error { return conn.Send(ctx, envelope) }
 	// deny is the one path of every refusal, early or in the transaction: it
@@ -409,8 +417,8 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 	// is a fixed message. A snapshot ID that fails validation is raw client
 	// input, so it is logged as empty; no URL or credential is logged.
 	deny := func(code ownsandv1.ErrorCode, msg string) error {
-		loggedSnapshotID := r.GetSnapshotId()
-		if !validID(loggedSnapshotID) {
+		loggedSnapshotID := snapshotID
+		if !snapshotIDValid {
 			loggedSnapshotID = ""
 		}
 		s.Logger.WarnContext(ctx, "signed_url_denied", slog.String("device_id", conn.DeviceID), slog.String("snapshot_id", loggedSnapshotID),
@@ -422,7 +430,7 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 	if s.Objects == nil {
 		return deny(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "snapshot export storage is not configured")
 	}
-	if !validID(r.GetSnapshotId()) || len(r.GetPartNumbers()) == 0 || len(r.GetPartNumbers()) > maxSnapshotParts {
+	if !snapshotIDValid || len(r.GetPartNumbers()) == 0 || len(r.GetPartNumbers()) > maxSnapshotParts {
 		return deny(ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "invalid signed URL request")
 	}
 	// denied carries a refusal out of the transaction, which ends before the
@@ -436,7 +444,7 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 	// DOWNLOAD grant; the send checks the assignment again with it.
 	var importSnapshotID string
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		sn, err := loadSnapshotShared(ctx, tx, conn.OrganizationID, r.GetSnapshotId())
+		sn, err := loadSnapshotShared(ctx, tx, conn.OrganizationID, snapshotID)
 		if err != nil {
 			if connect.CodeOf(err) == connect.CodeNotFound {
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "snapshot not found")
