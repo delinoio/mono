@@ -17,6 +17,7 @@ import {
   execute,
   friendly,
   supports,
+  teamLabel,
   type Values,
 } from "../operations";
 import { plural, rich, t } from "../i18n";
@@ -556,6 +557,11 @@ export function AccessPage({
                     <div className="inset-row" key={ws.ID}>
                       <div className="cell-stack">
                         <span className="cell-strong">{ws.Name}</span>
+                        <span className="caption">
+                          {t("access.team", {
+                            name: teamLabel(directory, ws.Team),
+                          })}
+                        </span>
                         <span className="caption cell-mono">{ws.ID}</span>
                       </div>
                       <div className="pill-list">

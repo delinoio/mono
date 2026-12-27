@@ -19,6 +19,7 @@ import {
   type Directory,
   type Page,
   type Session,
+  workspaceLabels,
 } from "./operations";
 import { PageContent } from "./page-content";
 import type { PageNavigateOptions } from "./pages/types";
@@ -447,6 +448,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const directory = snapshot?.directory;
   const workspace = snapshot?.session.Workspace ?? "";
   const permissions = directory?.Permissions?.[workspace] ?? [];
+  const labels = directory && workspaceLabels(directory);
   const noWorkspace =
     !loading &&
     !problem &&
@@ -492,7 +494,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
       >
         {directory?.Workspaces?.map((w) => (
           <option key={w.ID} value={w.ID}>
-            {w.Name}
+            {labels?.get(w.ID)}
           </option>
         ))}
       </select>
