@@ -147,6 +147,7 @@ Estas limitações se aplicam a uma política com regras de conteúdo ou de ferr
 - O gateway retém partes de um fluxo até conseguir verificá-las, portanto o primeiro texto pode demorar mais para chegar.
 - Se uma regra bloquear uma resposta, o provedor já terá realizado o trabalho. A solicitação passa para o estado `uncertain`, e você precisa [liquidar o custo](/pt-BR/guide/gateway/usage#settle).
 - Com regras de conteúdo, nas versões posteriores à 0.6.4, uma solicitação de saída de áudio recebe o status 403, e o gateway bloqueia respostas que contêm áudio, porque não consegue inspecioná-lo. Uma política que só tem regras de ferramentas mantém a saída de áudio.
+- Nas versões posteriores à 0.6.4, se uma regra `mask` corresponder a argumentos de ferramenta em JSON com chaves duplicadas ou mais de 128 níveis de aninhamento, o gateway bloqueará a chamada em vez de mascará-la.
 
 O gateway nunca executa ferramentas. O programa que executa a ferramenta deve fazer sua própria verificação de autorização. O log de solicitações registra o ID da regra e o resultado, mas não o texto correspondente.
 
