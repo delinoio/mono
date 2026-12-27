@@ -13,6 +13,8 @@ pnpm qa:bash
 
 Use `codex login` to sign in with ChatGPT if needed. Exploration consumes that account's Codex usage. The launcher checks the login, clears API key overrides for the adapter and refuses CI. No Infisical login or cloud service credentials are needed. Browser observations go to Codex. Use synthetic data only.
 
+Every area uses `gpt-6-luna` with `xhigh` reasoning effort, independent of local Codex defaults. If the ACP session cannot confirm both settings, exploration fails rather than falling back to a different model or effort.
+
 - `pnpm qa:bash` starts a fresh environment if one is not running, checks it, explores it and removes the environment it created. A stack already running in this checkout is reused and kept, including any changes from the exploration.
 - `pnpm qa:bash --product sandflow` selects one area. The choices are `console`, `accounts`, `ownsand`, `sandrun`, `sandcrew`, `sandflow` and `gateway`.
 - `pnpm qa:up` creates a stack, builds the current checkout and runs deterministic browser checks without invoking Codex. `pnpm qa:status` lists its containers and checks the HTTPS endpoints.

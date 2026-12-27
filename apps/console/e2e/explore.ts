@@ -48,6 +48,8 @@ const result = await explore({
     agents: {
       default: {
         executor: codex({
+          model: "gpt-6-luna",
+          reasoningEffort: "xhigh",
           system:
             "Write findings and summaries in English. Use only this local QA console and its linked local Accounts application. The user is signed in. Do not sign out, follow external links, enter credentials, send mail, make purchases or start workers. External services and compute are intentionally offline.",
           env: {
