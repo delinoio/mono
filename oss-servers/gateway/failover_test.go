@@ -3,7 +3,9 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/ledger"
 	"github.com/delinoio/mono/oss-servers/gateway/native"
@@ -424,6 +427,98 @@ func TestMockFailover(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A Realtime upstream that was never reached leaves a certain outcome. The
+// session can use another route, and the attempt leaves no hold.
+func TestRealtimeFailoverAfterFailedConnection(t *testing.T) {
+	t.Parallel()
+	for _, down := range []string{"http://127.0.0.1:1", "https://realtime.invalid"} {
+		for _, fallback := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s fallback=%t", down, fallback), func(t *testing.T) {
+				t.Parallel()
+				g, person, token := operationTestDB(t)
+				g.idempotencyTTL = time.Hour
+				up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					conn, err := websocket.Accept(w, r, nil)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					_ = conn.Close(websocket.StatusNormalClosure, "")
+				}))
+				defer up.Close()
+				routes := `{"Provider":"down","Model":"m","Key":"down","Context":2048,"Features":["streaming"],"InputUSD":"0.000001","OutputUSD":"0.000001"}`
+				if fallback {
+					routes += `,{"Provider":"up","Model":"m","Key":"up","Context":2048,"Features":["streaming"],"Priority":1,"InputUSD":"0.000001","OutputUSD":"0.000001"}`
+				}
+				if err := g.db.Update(t.Context(), func(s *state) error {
+					for _, in := range []struct{ action, raw string }{
+						{"provider.set", `{"Name":"down","RequiresKey":true,"Operations":["/v1/realtime"],"BaseURL":"` + down + `"}`},
+						{"provider.set", `{"Name":"up","RequiresKey":true,"Operations":["/v1/realtime"],"BaseURL":"` + up.URL + `"}`},
+						{"credential.set", `{"Name":"down","Provider":"down","Secret":"secret-down"}`},
+						{"credential.set", `{"Name":"up","Provider":"up","Secret":"secret-up"}`},
+						{"alias.set", `{"Name":"coding","Routes":[` + routes + `]}`},
+					} {
+						if _, err := g.configure(s, person.Actor, person.Workspace, in.action, []byte(in.raw), time.Now()); err != nil {
+							return err
+						}
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				done := make(chan struct{})
+				handler := g.handler(http.NotFoundHandler())
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					defer close(done)
+					handler.ServeHTTP(w, r)
+				}))
+				defer server.Close()
+				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+				defer cancel()
+				client, resp, err := websocket.Dial(ctx, server.URL+"/v1/realtime?model=coding", &websocket.DialOptions{
+					HTTPHeader: http.Header{"Authorization": {"Bearer " + token}},
+				})
+				if fallback {
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer client.CloseNow()
+					if _, _, err := client.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+						t.Fatal(err)
+					}
+				} else if err == nil || resp == nil || resp.StatusCode != 502 || resp.Header.Get("X-Delino-Gateway-Code") != "upstream_failure" || resp.Header.Get("X-Delino-Gateway-Retryable") != "true" {
+					t.Fatal(resp, err)
+				}
+				select {
+				case <-done:
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+				if err := g.db.View(t.Context(), func(s *state) error {
+					if len(s.Requests) != 1 {
+						t.Fatal("expected one request", len(s.Requests))
+					}
+					for _, row := range s.Requests {
+						want := 1
+						if fallback {
+							want = 2
+						}
+						if len(row.Attempts) != want || row.Attempts[0].Status != 502 || row.Attempts[0].Code != "upstream_failure" || row.Unsettled || len(s.Ledger.Active) != 0 {
+							t.Fatalf("settlement %+v", row)
+						}
+						if fallback && (row.Attempts[1].Provider != "up" || row.Attempts[1].Status != http.StatusSwitchingProtocols || row.Status != "completed") || !fallback && row.Status != "failed" {
+							t.Fatalf("settlement %+v", row)
+						}
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	}
 }
 

@@ -69,8 +69,12 @@ func (a *Authenticator) managed(ctx context.Context, procedure, org, header stri
 		ValidateManaged(context.Context, string, string) error
 	})
 	raw, bearer := strings.CutPrefix(header, "Bearer ")
-	if s == nil || s.Directory == nil || s.SandRunClientID == "" || !ok || !bearer || v.ValidateManaged(ctx, raw, s.SandRunClientID) != nil {
-		return auth.Principal{}, errUnauthenticated("invalid service credential")
+	const rejected = "invalid service credential"
+	if s == nil || s.Directory == nil || s.SandRunClientID == "" || !ok || !bearer {
+		return auth.Principal{}, errUnauthenticated(rejected)
+	}
+	if err := v.ValidateManaged(ctx, raw, s.SandRunClientID); err != nil {
+		return auth.Principal{}, tokenError(err, rejected)
 	}
 	if !managedProcedure(procedure) {
 		return auth.Principal{}, errPermission("unsupported managed operation")

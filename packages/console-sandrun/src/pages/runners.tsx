@@ -57,6 +57,7 @@ import {
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
+import { FilterParam, useListFilters } from "../use-list-filters.ts";
 import { useMobileTableLayout } from "../use-media-query.ts";
 import { useRefreshRejectedLink } from "../use-refresh-rejected-link.ts";
 
@@ -94,9 +95,10 @@ export function RunnersPage() {
   const { lang, t } = useI18n();
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
-  const [state, setState] = useState<string>(ALL);
-  const [profileId, setProfileId] = useState("");
-  const [includeEnded, setIncludeEnded] = useState(false);
+  const filters = useListFilters();
+  const state = filters.readChoice(FilterParam.State, STATES) ?? ALL;
+  const profileId = filters.read(FilterParam.Profile) ?? "";
+  const includeEnded = filters.read(FilterParam.Ended) === "1";
   const [deletingId, setDeletingId] = useState<string>();
   const { query: profiles, profileNames } =
     useWorkRunnerProfiles(organizationId);
@@ -223,7 +225,11 @@ export function RunnersPage() {
         <Select
           label={t("common.column.state")}
           value={state}
-          onValueChange={(v) => setState(v ?? ALL)}
+          onValueChange={(v) =>
+            filters.write({
+              [FilterParam.State]: v === ALL ? undefined : (v ?? undefined),
+            })
+          }
         >
           <SelectOption value={ALL}>
             {t("common.filter.allStates")}
@@ -237,23 +243,29 @@ export function RunnersPage() {
         <RunnerProfileFilter
           profileNames={profileNames}
           value={effectiveProfileId}
-          onValueChange={setProfileId}
+          onValueChange={(v) => filters.write({ [FilterParam.Profile]: v })}
         />
         <Checkbox
           label={t("runners.filter.showEnded")}
           checked={effectiveIncludeEnded}
           disabled={hasStateFilter}
-          onCheckedChange={(checked) => setIncludeEnded(checked === true)}
+          onCheckedChange={(checked) =>
+            filters.write({
+              [FilterParam.Ended]: checked === true ? "1" : undefined,
+            })
+          }
         />
         {hasActiveFilters ? (
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
-            onClick={() => {
-              setState(ALL);
-              setProfileId("");
-              setIncludeEnded(false);
-            }}
+            onClick={() =>
+              filters.write({
+                [FilterParam.State]: undefined,
+                [FilterParam.Profile]: undefined,
+                [FilterParam.Ended]: undefined,
+              })
+            }
           >
             {t("common.clearFilters")}
           </Button>

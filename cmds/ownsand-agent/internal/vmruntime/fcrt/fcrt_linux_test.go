@@ -1198,11 +1198,18 @@ func TestDeleteRemovesFilesOfSandboxWithoutProcess(t *testing.T) {
 
 // TestCopyDiskEndsWithItsContext checks that a canceled context stops a disk
 // copy and leaves no partial destination file, and that a live context copies
-// the whole file.
+// the whole file, including its final partial chunk.
 func TestCopyDiskEndsWithItsContext(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
-	if err := os.WriteFile(src, bytes.Repeat([]byte{7}, 3*diskCopyChunk+5), 0o600); err != nil {
+	// Every byte is nonzero and depends on its position, and the period of 251
+	// does not divide the chunk size. A lost, zeroed or misplaced chunk or
+	// tail therefore changes the content, even when the length stays right.
+	want := make([]byte, 3*diskCopyChunk+5)
+	for i := range want {
+		want[i] = byte(i%251) + 1
+	}
+	if err := os.WriteFile(src, want, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	canceled, cancel := context.WithCancel(context.Background())
@@ -1268,12 +1275,18 @@ func TestCopyDiskEndsWithItsContext(t *testing.T) {
 	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("destination remains after a copy canceled after its last chunk: %v", err)
 	}
-	if err := copyDisk(context.Background(), src, dst); err != nil {
+	// The reflink step fails here too, so that the chunked path copies the
+	// partial chunk on every file system.
+	if err := copyDiskWith(context.Background(), src, dst, noClone, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(dst)
-	if err != nil || len(got) != 3*diskCopyChunk+5 {
-		t.Fatalf("copy = %d bytes, %v", len(got), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("copy = %d bytes ending in %v, want the %d source bytes ending in %v",
+			len(got), got[max(len(got)-5, 0):], len(want), want[len(want)-5:])
 	}
 }
 

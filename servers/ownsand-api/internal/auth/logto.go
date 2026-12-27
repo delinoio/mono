@@ -52,9 +52,16 @@ func (v *LogtoValidator) Validate(ctx context.Context, raw string) (string, erro
 }
 
 // ValidateManaged accepts only the configured machine on the OwnSand audience.
+// It reports the caller's own context error as Validate does.
 func (v *LogtoValidator) ValidateManaged(ctx context.Context, raw, client string) error {
 	token, err := v.validator.Validate(ctx, raw)
-	if err != nil || !token.MachineToMachine() || client == "" || token.ClientID != client || !token.HasScope(productaccess.ManagedScope) {
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			return ctxErr
+		}
+		return ErrInvalidToken
+	}
+	if !token.MachineToMachine() || client == "" || token.ClientID != client || !token.HasScope(productaccess.ManagedScope) {
 		return ErrInvalidToken
 	}
 	return nil

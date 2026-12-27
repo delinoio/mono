@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMutation, useInfiniteQuery } from "@connectrpc/connect-query";
+import { Code } from "@connectrpc/connect";
+import {
+  createConnectQueryKey,
+  useMutation,
+  useInfiniteQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -11,8 +17,10 @@ import {
 import { Button, ButtonVariant } from "delino-ui/button";
 import {
   WorkflowService,
+  type ListMemoryResponse,
   type Memory,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useState } from "react";
 import { useI18n } from "./i18n.ts";
 import {
@@ -22,16 +30,47 @@ import {
   Problem,
   shouldAutoFocus,
   useRefresh,
+  useResume,
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
+// ListMemory limits a query to 512 UTF-8 bytes, not characters.
+const queryByteLimit = 512;
 
-export function MemoryPanel({ workflowId }: { workflowId: string }) {
+// Adds a revision that the server confirmed to the cached history.
+function withRevision(
+  data: InfiniteData<ListMemoryResponse>,
+  saved: Memory,
+): InfiniteData<ListMemoryResponse> {
+  const [first, ...rest] = data.pages;
+  // A read that ran after the save can already hold this or a newer revision.
+  if (!first || (first.memories[0]?.revision ?? 0) >= saved.revision)
+    return data;
+  // A deletion removes the earlier revisions.
+  if (!saved.markdown)
+    return {
+      pages: [{ ...first, memories: [saved], nextPageToken: "" }],
+      pageParams: data.pageParams.slice(0, 1),
+    };
+  return {
+    ...data,
+    pages: [{ ...first, memories: [saved, ...first.memories] }, ...rest],
+  };
+}
+
+export function MemoryPanel({
+  workflowId,
+  visible = true,
+}: {
+  workflowId: string;
+  visible?: boolean;
+}) {
   const { t, lang } = useI18n();
   const [autoFocus] = useState(shouldAutoFocus);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
+  const tooLong = new TextEncoder().encode(search).length > queryByteLimit;
   const current = useInfiniteQuery(
     methods.listMemory,
     { workflowId, pageToken: "" },
@@ -40,9 +79,14 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
   const matches = useInfiniteQuery(
     methods.listMemory,
     { workflowId, query: search, pageToken: "" },
-    { ...pagination, enabled: !!search },
+    { ...pagination, enabled: !!search && !tooLong },
   );
   const revisions = search ? matches : current;
+  useResume(visible, () => {
+    void current.refetch();
+    // An active search shows its own result, so read that result again too.
+    if (search && !tooLong) void matches.refetch();
+  });
   const [draft, edit] = useState<Pick<Memory, "markdown" | "revision">>();
   const latest = current.data?.pages[0]?.memories[0];
   const history =
@@ -52,18 +96,57 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
   const text = draft?.markdown ?? latest?.markdown ?? "";
   const revision = draft?.revision ?? latest?.revision ?? 0;
   const refresh = useRefresh();
-  const save = useMutation(methods.saveMemory, { onSuccess: refresh });
+  const client = useQueryClient();
+  const transport = useTransport();
+  const save = useMutation(methods.saveMemory, {
+    onSuccess: async ({ memory }) => {
+      // Show the confirmed revision even if the following read fails.
+      await client.cancelQueries();
+      if (memory)
+        client.setQueryData<InfiniteData<ListMemoryResponse>>(
+          createConnectQueryKey({
+            schema: methods.listMemory,
+            input: { workflowId, pageToken: "" },
+            pageParamKey: pagination.pageParamKey,
+            cardinality: "infinite",
+            transport,
+          }),
+          (data) => data && withRevision(data, memory),
+        );
+      edit(undefined);
+      await client.invalidateQueries();
+    },
+    // A conflict means the cached head is stale. Read the newer revision.
+    onError: (error) => (error.code === Code.Aborted ? refresh() : undefined),
+  });
   function submit(markdown: string) {
-    if (!save.isPending)
-      save.mutate(
-        { workflowId, revision, markdown },
-        { onSuccess: () => edit(undefined) },
-      );
+    if (!save.isPending) save.mutate({ workflowId, revision, markdown });
   }
+  function discard() {
+    edit(undefined);
+    // Only a rejected save has an error that belongs to the discarded draft.
+    if (save.isError) save.reset();
+    // The draft can hide a revision that another client saved.
+    void current.refetch();
+  }
+  const unrefreshed = save.isSuccess && current.isRefetchError;
   return (
     <div className="stack">
       <small>{t("memoryHint")}</small>
-      <Problem error={save.error ?? current.error} />
+      {unrefreshed ? (
+        <div className="row">
+          <p role="alert">{t("savedNotRefreshed")}</p>
+          <Button
+            variant={ButtonVariant.Secondary}
+            disabled={current.isFetching}
+            onClick={() => void current.refetch()}
+          >
+            {t("retry")}
+          </Button>
+        </div>
+      ) : (
+        <Problem error={save.error ?? current.error} />
+      )}
       {current.data && (
         <>
           <label>
@@ -90,7 +173,7 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
               <Button
                 variant={ButtonVariant.Secondary}
                 disabled={save.isPending}
-                onClick={() => edit(undefined)}
+                onClick={discard}
               >
                 {t("discard")}
               </Button>
@@ -149,8 +232,8 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
           className="grow"
           type="search"
           value={query}
-          maxLength={512}
           aria-label={t("search")}
+          aria-invalid={tooLong || undefined}
           onChange={(e) => {
             setQuery(e.target.value);
             if (!e.target.value) setSearch("");
@@ -160,23 +243,30 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
           {t("search")}
         </Button>
       </form>
-      {search && <Problem error={matches.error} />}
-      {revisions.isPending ? (
-        <p role="status">{t("loading")}</p>
-      ) : history.length ? (
-        history.map((m) => (
-          <details key={m.revision}>
-            <summary>
-              #{m.revision.toLocaleString(lang)} ·{" "}
-              <DateTime value={m.createdAt} />
-            </summary>
-            <pre>{m.markdown}</pre>
-          </details>
-        ))
+      {tooLong ? (
+        <p role="alert">{t("searchTooLong")}</p>
       ) : (
-        <small>{t("empty")}</small>
+        <>
+          {search && <Problem error={matches.error} />}
+          {revisions.isPending ? (
+            <p role="status">{t("loading")}</p>
+          ) : history.length ? (
+            history.map((m) => (
+              <details key={m.revision}>
+                <summary>
+                  #{m.revision.toLocaleString(lang)} ·{" "}
+                  <DateTime value={m.createdAt} />
+                </summary>
+                <pre>{m.markdown}</pre>
+              </details>
+            ))
+          ) : (
+            // A failed read has no result, so it is not an empty result.
+            revisions.isSuccess && <small>{t("empty")}</small>
+          )}
+          <More list={revisions} />
+        </>
       )}
-      <More list={revisions} />
     </div>
   );
 }

@@ -78,6 +78,49 @@ describe("billing account switcher", () => {
     ).toBeTruthy();
   });
 
+  test("tells same-named accounts apart and marks the current one", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 2);
+    const [twinId, twin] = [...api.accounts.entries()].at(-2)!;
+    const [uniqueId] = [...api.accounts.entries()].at(-1)!;
+    // The same visible name in another Unicode spelling and spacing.
+    api.accounts.get(ACCOUNT_ID)!.name = "Caf\u00e9 Labs";
+    twin.name = "Cafe\u0301  Labs ";
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { level: 1 });
+    const trigger = screen.getByRole("button", {
+      name: "Switch billing account",
+    });
+    const item = async (id: string) =>
+      (
+        await screen.findByText(`Account ID: ${id}`, {
+          selector: '[role="menuitem"] *',
+        })
+      ).closest('[role="menuitem"]')!;
+
+    await click(trigger);
+    expect((await item(ACCOUNT_ID)).getAttribute("aria-current")).toBe("true");
+    expect((await item(twinId)).getAttribute("aria-current")).toBeNull();
+    // A name that no other account has needs no ID.
+    expect(screen.queryByText(`Account ID: ${uniqueId}`)).toBeNull();
+
+    await click(await item(twinId));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(`/billing/${twinId}`),
+    );
+    await click(
+      await screen.findByRole("button", { name: "Switch billing account" }),
+    );
+    expect((await item(twinId)).getAttribute("aria-current")).toBe("true");
+    expect((await item(ACCOUNT_ID)).getAttribute("aria-current")).toBeNull();
+
+    await click(await item(ACCOUNT_ID));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(`/billing/${ACCOUNT_ID}`),
+    );
+  });
+
   test("retries a failed account list read when reopened", async () => {
     const api = createFakeApi();
     addBillingAccounts(api, 1);

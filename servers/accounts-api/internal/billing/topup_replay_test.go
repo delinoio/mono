@@ -75,7 +75,7 @@ func TestManualTopUpReplayAfterAcceptedChargeTimedOutSucceeds(t *testing.T) {
 	if err := f.manualTopUp(acct, topUpKey); err != nil {
 		t.Fatalf("replay after the timeout: %v", err)
 	}
-	_, err := f.s.CreateTopUp(ctx(), acct, "admin-user", topUpKey, 50*usd, func(pgx.Tx) error { return nil }, nil, nil)
+	_, err := f.s.CreateTopUp(ctx(), acct, "admin-user", topUpKey, 50*usd, TopUpNewCharge, func(pgx.Tx) error { return nil }, nil, nil)
 	wantConnectCode(t, "replay with another amount", err, connect.CodeInvalidArgument)
 	if n := len(f.polar.Charges()); n != 1 {
 		t.Fatalf("charges = %d, want 1", n)
@@ -272,7 +272,7 @@ func TestManualTopUpReplayAfterLegacyChargeTimesOut(t *testing.T) {
 			if replayErr != nil {
 				t.Fatalf("replay after legacy acceptance: %v", replayErr)
 			}
-			_, err := f.s.CreateTopUp(ctx(), acct, "admin-user", topUpKey, 50*usd, func(pgx.Tx) error { return nil }, nil, nil)
+			_, err := f.s.CreateTopUp(ctx(), acct, "admin-user", topUpKey, 50*usd, TopUpNewCharge, func(pgx.Tx) error { return nil }, nil, nil)
 			wantConnectCode(t, "replay with another amount", err, connect.CodeInvalidArgument)
 
 			body := polartest.Event("evt_legacy_top_up", polar.EventOrderPaid, f.clock.Now(),

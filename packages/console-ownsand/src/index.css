@@ -176,9 +176,11 @@ h3 {
   padding: var(--app-gap);
 }
 
-/* The heading is a programmatic focus target (tabindex -1) after a dialog
-   closes or the page changes; it is not interactive, so it draws no ring. */
-h1[tabindex="-1"]:focus {
+/* A heading with tabindex -1 is a programmatic focus target (after a dialog
+   closes, the page changes or a section link); it is not interactive, so it
+   draws no ring. */
+h1[tabindex="-1"]:focus,
+h2[tabindex="-1"]:focus {
   outline: none;
 }
 
@@ -651,7 +653,8 @@ h1[tabindex="-1"]:focus {
   position: absolute;
 }
 
-.device-filter-status:not(:empty) {
+.device-filter-status:not(:empty),
+.search-partial-status:not(:empty) {
   margin-bottom: 16px;
   overflow-wrap: anywhere;
 }

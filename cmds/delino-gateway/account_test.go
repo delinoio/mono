@@ -42,6 +42,35 @@ func TestParseAccount(t *testing.T) {
 			t.Errorf("accepted %q", args)
 		}
 	}
+	// Only the OpenRouter sign-in applies the key options. parseAccount refuses
+	// them with every other option that selects the key.
+	for _, option := range [][]string{{"--key-limit", "5"}, {"--key-expiration", "30-days"}} {
+		for _, command := range [][]string{{"connect", "openrouter", "--name", "a", "--pool", "p"}, {"reconnect", "a"}} {
+			for _, source := range []keySource{sourceStdin, sourcePrompt, sourceForm} {
+				args := append(slices.Clone(command), string(source))
+				if _, err := parseAccount(args); err != nil {
+					t.Fatal(args, err)
+				}
+				if _, err := parseAccount(append(args, option...)); err == nil || err.Error() != accountUsage {
+					t.Errorf("%q %q: %v", args, option, err)
+				}
+			}
+			for _, source := range [][]string{nil, {"--oauth"}} {
+				o, err := parseAccount(slices.Concat(command, source, option))
+				if err != nil || o.key == (connect.KeyOptions{}) {
+					t.Errorf("%q %q %q: %+v %v", command, source, option, o.key, err)
+				}
+			}
+		}
+		// A batch connect has no name, so it is otherwise valid.
+		batch := []string{"connect", "openrouter", "--pool", "p", "--batch"}
+		if _, err := parseAccount(batch); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseAccount(append(batch, option...)); err == nil || err.Error() != accountUsage {
+			t.Errorf("batch %q: %v", option, err)
+		}
+	}
 	// The OpenRouter sign-in creates a key, so refuse a wrong account before it.
 	for field, option := range map[string][]string{"/Name": {"--name", " x"}, "/Pool": {"--pool", vendorKey + "\n"}, "/Tier": {"--tier", "101"}} {
 		for _, source := range []string{"--oauth", "--stdin"} {
@@ -103,6 +132,48 @@ func TestReadKey(t *testing.T) {
 			t.Error("accepted", source)
 		}
 	}
+}
+
+// The automatic choice is known only when the command reads the key. Refuse the
+// key options there for every way that cannot apply them.
+func TestReadKeyOptions(t *testing.T) {
+	limited := accountOptions{own: true, key: connect.KeyOptions{LimitUSD: "5"}, noBrowser: true}
+	openRouter := keyInput{args: limited, service: connect.Service{ID: connect.OpenRouterService}, notice: io.Discard}
+	replace, other := openRouter, openRouter
+	replace.replace, other.service.ID = true, "x"
+	refused := func(name, stdin string, input keyInput) {
+		t.Helper()
+		var notice bytes.Buffer
+		input.in, input.notice = strings.NewReader(stdin), &notice
+		if _, err := input.read(t.Context()); !errors.Is(err, errKeyOptions) || notice.Len() != 0 {
+			t.Errorf("%s: %v %q", name, err, notice.String())
+		}
+	}
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_TTY", "")
+	t.Setenv("DISPLAY", ":0")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv(providerKeyVariable, vendorKey)
+	refused("environment", "", openRouter)
+	t.Setenv(providerKeyVariable, "")
+	refused("standard input", vendorKey+"\n", openRouter)
+	// These two would open the local page.
+	refused("reconnect", "", replace)
+	refused("other service", "", other)
+
+	// A new OpenRouter account without another way signs in.
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	var notice bytes.Buffer
+	openRouter.in, openRouter.notice = strings.NewReader(""), &notice
+	if _, err := openRouter.read(ctx); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(notice.String(), "Open this page") {
+		t.Errorf("sign-in: %v %q", err, notice.String())
+	}
+
+	// An SSH session has no browser on every system. macOS and Windows do not
+	// read DISPLAY.
+	t.Setenv("SSH_TTY", "/dev/pts/0")
+	refused("no browser", "", openRouter)
 }
 
 // A program can leave the pipe open after the key. A signal then cancels the
@@ -195,6 +266,93 @@ func TestReadBatch(t *testing.T) {
 	}
 	if _, err := batch(strings.Join(append(lines, "b="+vendorKey), "\n"), true); err == nil {
 		t.Fatal("accepted more accounts than a pool can have")
+	}
+}
+
+// callerFunc is a gateway that a test controls.
+type callerFunc func(ctx context.Context, action string) error
+
+func (f callerFunc) Call(ctx context.Context, action string, _, _ any) error { return f(ctx, action) }
+
+// An interrupt can arrive before, between or during the calls of a batch. Every
+// account has a result in all cases, and the result says which were not sent.
+func TestInterruptedBatch(t *testing.T) {
+	accounts := []connect.Account{{Name: "a"}, {Name: "b"}, {Name: "c"}}
+	for _, tc := range []struct {
+		name string
+		// The interrupt arrives in this call, or before the batch when it is 0.
+		call int
+		// during is true when the interrupt ends the call, and false when the
+		// gateway already answered.
+		during        bool
+		unknown       string
+		notAttempted  []string
+		summaryPrefix string
+	}{
+		{name: "not interrupted", call: -1},
+		{name: "before the first call", notAttempted: []string{"a", "b", "c"}, summaryPrefix: "3 of 3"},
+		{name: "between calls", call: 1, notAttempted: []string{"b", "c"}, summaryPrefix: "2 of 3"},
+		{name: "during a call", call: 2, during: true, unknown: "b", notAttempted: []string{"c"}, summaryPrefix: "2 of 3"},
+		{name: "during the last call", call: 3, during: true, unknown: "c", summaryPrefix: "1 of 3"},
+		{name: "after the last call", call: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.call == 0 {
+				cancel()
+			}
+			calls := 0
+			k := &connect.Connector{Caller: callerFunc(func(ctx context.Context, _ string) error {
+				if calls++; calls == tc.call {
+					cancel()
+					if tc.during {
+						return ctx.Err()
+					}
+				}
+				return nil
+			})}
+			results := k.ConnectBatch(ctx, connect.Service{ID: "x"}, "plans", accounts)
+			if len(results) != len(accounts) {
+				t.Fatalf("%+v", results)
+			}
+			var unknown string
+			var notAttempted []string
+			for i, r := range results {
+				if r.Name != accounts[i].Name || r.Service != "x" || r.Pool != "plans" {
+					t.Errorf("%+v", r)
+				}
+				switch {
+				case r.Status == connect.Unverified:
+				case r.Error.Refused():
+					if r.Error.Code != "not_attempted" || len(r.NextSteps) != 0 || !strings.Contains(r.Failure(), "saved nothing") {
+						t.Errorf("%+v %+v", r, r.Error)
+					}
+					notAttempted = append(notAttempted, r.Name)
+				default:
+					unknown += r.Name
+				}
+			}
+			if unknown != tc.unknown || !slices.Equal(notAttempted, tc.notAttempted) {
+				t.Errorf("unknown %q, not attempted %q", unknown, notAttempted)
+			}
+			var out bytes.Buffer
+			err := options{}.printResults(&out, results, true)
+			want := ""
+			if tc.summaryPrefix != "" {
+				want = "accounts that need attention: " + tc.summaryPrefix + ". See the result"
+			}
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if got != want {
+				t.Errorf("summary %q, want %q", got, want)
+			}
+			if strings.Count(out.String(), "Account: ") != len(accounts) || strings.Count(out.String(), "Not attempted") != len(tc.notAttempted) {
+				t.Error(out.String())
+			}
+		})
 	}
 }
 

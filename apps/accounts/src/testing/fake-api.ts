@@ -38,6 +38,8 @@ import {
   type LedgerEntry,
   LedgerEntryKind,
   SubscriptionStatus,
+  TopUpReplayRejectionReason,
+  TopUpReplayRejectionSchema,
 } from "@delino/accounts-protos/v1/credit_pb";
 import {
   BillingStatus,
@@ -144,6 +146,11 @@ export interface FakeApi {
   nextInvitationFault?: ConnectError;
   /** The signed-in user; change it to switch roles. */
   userId: string;
+  /**
+   * The users who own a team organization. Account deletion is refused for
+   * them, and their deletion status names no team.
+   */
+  teamOwnerIds: Set<string>;
   /**
    * The primary email address of each fixture user. `AcceptInvitation`
    * compares the signed-in user's address with the invitation address; a user
@@ -833,6 +840,7 @@ export function createFakeApi({
   ]);
   const api = {
     userId: OWNER,
+    teamOwnerIds: new Set<string>(),
     userEmails: new Map([
       [OWNER, "owner@example.com"],
       [ADMIN, "admin@example.com"],
@@ -1009,7 +1017,7 @@ export function createFakeApi({
             name: account.name,
           }));
         return {
-          canDelete: blockers.length === 0,
+          canDelete: blockers.length === 0 && !api.teamOwnerIds.has(api.userId),
           blockingBillingAccounts: blockers,
           latestExport: api.accountLatestExport,
         };
@@ -1037,6 +1045,12 @@ export function createFakeApi({
         if (ownsAny) {
           throw new ConnectError(
             "transfer ownership or delete all owned billing accounts before deleting your account",
+            Code.FailedPrecondition,
+          );
+        }
+        if (api.teamOwnerIds.has(api.userId)) {
+          throw new ConnectError(
+            "transfer or delete owned teams before deleting the account",
             Code.FailedPrecondition,
           );
         }
@@ -1426,14 +1440,31 @@ export function createFakeApi({
         return { subscription: subscription(account) };
       },
       async createTopUp(req) {
-        record("CreateTopUp", req);
-        await awaitDeferredCall(api, "CreateTopUp");
-        const { account } = load(req.billingAccountId, PAYMENT_ROLES);
-        const accepted = acceptedTopUpKeys.get(account.id) ?? new Set<string>();
-        // Mirrors accounts-api: a key that the service already recorded replays
-        // its outcome without a subscription check, so a retry still succeeds
-        // after the subscription ends. Only a new charge needs ACTIVE.
-        if (!accepted.has(req.idempotencyKey)) {
+        // accounts-api records a top-up before it charges it, so a call that
+        // ends `unavailable` here leaves one that a retry can replay.
+        const recordTopUp = () => {
+          const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+          const accepted =
+            acceptedTopUpKeys.get(account.id) ?? new Set<string>();
+          // Mirrors accounts-api: a key that the service already recorded
+          // replays its outcome without a subscription check, so a retry still
+          // succeeds after the subscription ends. Only a new charge needs
+          // ACTIVE.
+          if (accepted.has(req.idempotencyKey)) return;
+          // A replay-only retry never starts a new charge.
+          if (req.replayOnly) {
+            throw new ConnectError(
+              "there is no top-up to replay",
+              Code.NotFound,
+              undefined,
+              [
+                {
+                  desc: TopUpReplayRejectionSchema,
+                  value: { reason: TopUpReplayRejectionReason.NOT_AVAILABLE },
+                },
+              ],
+            );
+          }
           if (account.subscription.status !== SubscriptionStatus.ACTIVE) {
             throw new ConnectError(
               "the subscription is not active",
@@ -1442,7 +1473,15 @@ export function createFakeApi({
           }
           accepted.add(req.idempotencyKey);
           acceptedTopUpKeys.set(account.id, accepted);
+        };
+        try {
+          record("CreateTopUp", req);
+          await awaitDeferredCall(api, "CreateTopUp");
+        } catch (error) {
+          if (ConnectError.from(error).code === Code.Unavailable) recordTopUp();
+          throw error;
         }
+        recordTopUp();
         return { paymentUrl: api.topUpPaymentUrls.shift() ?? "" };
       },
       async getAutoTopUpSettings(req) {

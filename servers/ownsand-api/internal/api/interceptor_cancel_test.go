@@ -20,7 +20,9 @@ import (
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/internal/clientaddr"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 )
@@ -41,6 +43,20 @@ type streamConn struct {
 func (c streamConn) Spec() connect.Spec         { return connect.Spec{Procedure: "/test/Stream"} }
 func (c streamConn) Peer() connect.Peer         { return connect.Peer{} }
 func (c streamConn) RequestHeader() http.Header { return c.header }
+
+// managedRequest and managedStreamConn name a procedure that accepts managed
+// SandRun requests.
+type managedRequest struct{ connect.AnyRequest }
+
+func (managedRequest) Spec() connect.Spec {
+	return connect.Spec{Procedure: ownsandv1connect.DeviceServiceListDevicesProcedure}
+}
+
+type managedStreamConn struct{ streamConn }
+
+func (managedStreamConn) Spec() connect.Spec {
+	return connect.Spec{Procedure: ownsandv1connect.RelayServiceExecProcedure}
+}
 
 // codeLog collects the `code` attribute of every "rpc" log record.
 type codeLog struct {
@@ -75,14 +91,22 @@ func (l *codeLog) all() []string {
 // cancelFixture wires the real Logto validator to a test-owned key server
 // that answers only after release is called.
 type cancelFixture struct {
+	managed      bool
 	interceptors []connect.Interceptor
 	token        string
+	// otherClient and userToken are signed by the same key with the fixture's
+	// scope, but are not the configured machine.
+	otherClient  string
+	userToken    string
+	organization string
 	arrived      <-chan struct{}
 	release      func()
 	logs         *codeLog
 }
 
-func newCancelFixture(t *testing.T) cancelFixture {
+// A managed fixture signs a SandRun machine token and sends the managed
+// organization header. Otherwise it signs a user token.
+func newCancelFixture(t *testing.T, managed bool) cancelFixture {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
@@ -114,28 +138,52 @@ func newCancelFixture(t *testing.T) cancelFixture {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	token, err := jwt.Signed(signer).Claims(map[string]any{
-		"iss": issuer, "aud": cancelTestAudience, "sub": "user-1", "client_id": "app-1",
-		"exp": now.Add(time.Hour).Unix(), "iat": now.Unix(), "scope": "openid " + auth.RequiredScope,
-	}).Serialize()
-	if err != nil {
-		t.Fatal(err)
+	subject, scope := "user-1", "openid "+auth.RequiredScope
+	if managed {
+		subject, scope = "app-1", productaccess.ManagedScope
+	}
+	sign := func(subject, client string) string {
+		token, err := jwt.Signed(signer).Claims(map[string]any{
+			"iss": issuer, "aud": cancelTestAudience, "sub": subject, "client_id": client,
+			"exp": now.Add(time.Hour).Unix(), "iat": now.Unix(), "scope": scope,
+		}).Serialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
 	}
 	validator := auth.NewLogtoValidator(auth.LogtoConfig{Issuer: issuer, Audience: cancelTestAudience, JWKSURL: srv.URL, Now: func() time.Time { return now }})
 	logs := &codeLog{}
 	svc := &api.Service{Logger: slog.New(logs), Now: time.Now}
+	if managed {
+		svc.Directory, svc.SandRunClientID = &testDirectory{}, "app-1"
+	}
 	return cancelFixture{
+		managed:      managed,
 		interceptors: svc.Interceptors(&api.Authenticator{Service: svc, Logto: validator}, clientaddr.ModeDirect),
-		token:        token,
+		token:        sign(subject, "app-1"),
+		otherClient:  sign("app-2", "app-2"),
+		userToken:    sign("user-1", "app-1"),
+		organization: newUUID(t),
 		arrived:      seen,
 		release:      release,
 		logs:         logs,
 	}
 }
 
+func (f cancelFixture) header(header http.Header, bearer string) {
+	header.Set("Authorization", "Bearer "+bearer)
+	if f.managed {
+		header.Set(productaccess.ManagedOrganizationHeader, f.organization)
+	}
+}
+
 func (f cancelFixture) unary(ctx context.Context, bearer string) error {
-	req := connect.NewRequest(&struct{}{})
-	req.Header().Set("Authorization", "Bearer "+bearer)
+	var req connect.AnyRequest = connect.NewRequest(&struct{}{})
+	f.header(req.Header(), bearer)
+	if f.managed {
+		req = managedRequest{req}
+	}
 	next := func(context.Context, connect.AnyRequest) (connect.AnyResponse, error) { return nil, nil }
 	wrapped := connect.UnaryFunc(next)
 	for i := len(f.interceptors) - 1; i >= 0; i-- {
@@ -147,24 +195,34 @@ func (f cancelFixture) unary(ctx context.Context, bearer string) error {
 
 func (f cancelFixture) stream(ctx context.Context, bearer string) error {
 	header := http.Header{}
-	header.Set("Authorization", "Bearer "+bearer)
+	f.header(header, bearer)
 	next := func(context.Context, connect.StreamingHandlerConn) error { return nil }
 	wrapped := connect.StreamingHandlerFunc(next)
 	for i := len(f.interceptors) - 1; i >= 0; i-- {
 		wrapped = f.interceptors[i].WrapStreamingHandler(wrapped)
 	}
-	return wrapped(ctx, streamConn{header: header})
+	var conn connect.StreamingHandlerConn = streamConn{header: header}
+	if f.managed {
+		conn = managedStreamConn{streamConn{header: header}}
+	}
+	return wrapped(ctx, conn)
 }
 
 func TestAuthenticateCallerContextEndsDuringKeyLookup(t *testing.T) {
 	t.Parallel()
-	for name, call := range map[string]func(cancelFixture, context.Context, string) error{
-		"unary":     cancelFixture.unary,
-		"streaming": cancelFixture.stream,
+	for name, c := range map[string]struct {
+		call    func(cancelFixture, context.Context, string) error
+		managed bool
+	}{
+		"unary":             {call: cancelFixture.unary},
+		"streaming":         {call: cancelFixture.stream},
+		"managed unary":     {call: cancelFixture.unary, managed: true},
+		"managed streaming": {call: cancelFixture.stream, managed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newCancelFixture(t)
+			call := c.call
+			f := newCancelFixture(t, c.managed)
 			live := make(chan error, 1)
 			go func() { live <- call(f, context.Background(), f.token) }()
 			// Wait for the shared key fetch. A first call that returns early
@@ -213,13 +271,21 @@ func TestAuthenticateCallerContextEndsDuringKeyLookup(t *testing.T) {
 
 func TestAuthenticateInvalidCredentialsStayUnauthenticated(t *testing.T) {
 	t.Parallel()
-	f := newCancelFixture(t)
-	f.release()
-	for name, call := range map[string]func(context.Context, string) error{"unary": f.unary, "streaming": f.stream} {
-		err := call(context.Background(), "a.b.c")
-		var ce *connect.Error
-		if !errors.As(err, &ce) || ce.Code() != connect.CodeUnauthenticated || ce.Message() != "invalid access token" {
-			t.Fatalf("%s: err = %v, want unauthenticated invalid access token", name, err)
+	for _, managed := range []bool{false, true} {
+		f := newCancelFixture(t, managed)
+		f.release()
+		message, tokens := "invalid access token", []string{"a.b.c"}
+		if managed {
+			message, tokens = "invalid service credential", []string{"a.b.c", f.otherClient, f.userToken}
+		}
+		for _, token := range tokens {
+			for name, call := range map[string]func(context.Context, string) error{"unary": f.unary, "streaming": f.stream} {
+				err := call(context.Background(), token)
+				var ce *connect.Error
+				if !errors.As(err, &ce) || ce.Code() != connect.CodeUnauthenticated || ce.Message() != message {
+					t.Fatalf("%s: err = %v, want unauthenticated %s", name, err, message)
+				}
+			}
 		}
 	}
 }

@@ -218,12 +218,18 @@
   overflow: auto;
   padding: 5px;
 }
+/* A capped list must scroll. A shrinking button spills its text onto the next. */
+.sandflow-root .choices > * {
+  flex-shrink: 0;
+}
 .sandflow-root .choices button {
   display: grid;
   justify-items: start;
   gap: 3px;
   text-align: start;
   width: 100%;
+  /* The compact drawer is outside the app body, so wrap long names here. */
+  overflow-wrap: anywhere;
 }
 .sandflow-root .choices small {
   font-weight: 400;

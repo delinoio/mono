@@ -580,6 +580,21 @@ describe("formatting and form rules", () => {
     );
   });
 
+  test("reports a fractional TTL instead of rounding it", () => {
+    const idle = "Enter the idle TTL as a whole number of minutes.";
+    const max = "Enter the maximum TTL as a whole number of hours.";
+    // `NaN` stands for a typed fraction that does not parse to one.
+    for (const fraction of [1.5, 0.03, -0.5, 168.5, NaN]) {
+      expect(ttlErrors({ idleMinutes: fraction, maxHours: fraction })).toEqual({
+        idle,
+        max,
+      });
+      expect(
+        ttlErrors({ idleMinutes: fraction, maxHours: null, noMaxTtl: true }),
+      ).toEqual({ idle });
+    }
+  });
+
   test("keeps the resources of the create form within the request ranges", () => {
     expect(resourceErrors({ vcpu: 2, memory: 4096, disk: 20 })).toEqual({});
     expect(

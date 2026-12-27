@@ -1,22 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg(any(target_os = "macos", windows, target_os = "ios", target_os = "android"))]
+#![cfg(any(
+    target_os = "macos",
+    windows,
+    target_os = "linux",
+    target_os = "ios",
+    target_os = "android"
+))]
 
 mod auth;
-#[cfg(desktop)]
+#[cfg(any(target_os = "macos", windows))]
 mod desktop;
-#[cfg(desktop)]
+#[cfg(any(target_os = "macos", windows))]
 pub use desktop::run;
 
-#[cfg(mobile)]
-#[tauri::mobile_entry_point]
+#[cfg(desktop)]
+mod files;
+
+#[cfg(any(mobile, target_os = "linux"))]
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[cfg_attr(target_os = "linux", tauri_runtime_cef::cef_entry_point)]
 pub fn run() {
     use tauri::Manager;
 
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
-    tauri::Builder::default()
-        .runtime(tauri_runtime_wry::Wry::default())
+    let builder = tauri::Builder::default();
+    #[cfg(mobile)]
+    let builder = builder.runtime(tauri_runtime_wry::Wry::default());
+    #[cfg(target_os = "linux")]
+    let builder = builder
+        .runtime(tauri_runtime_cef::Cef::default())
+        .plugin(tauri_plugin_notification::init());
+    builder
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
@@ -32,6 +48,10 @@ pub fn run() {
             auth::lino_sign_out,
             auth::lino_rpc,
             auth::lino_open,
+            #[cfg(target_os = "linux")]
+            files::lino_save_file,
+            #[cfg(target_os = "linux")]
+            files::lino_notify,
             #[cfg(target_os = "ios")]
             share::lino_share,
             #[cfg(target_os = "ios")]

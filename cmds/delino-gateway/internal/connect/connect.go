@@ -39,11 +39,15 @@ func (p *Problem) Error() string {
 	return strings.TrimSpace(cmp.Or(p.Message, message) + " " + p.Hint)
 }
 
+// codeNotAttempted is the code of an account of a batch that ended before its
+// call. The command makes this code itself, not the gateway.
+const codeNotAttempted = "not_attempted"
+
 // Refused reports that the gateway did not run the action. After any other
 // failure, for example a lost or incomplete answer, the outcome is unknown.
 func (p *Problem) Refused() bool {
 	switch p.Code {
-	case "unauthenticated", "permission_denied", "invalid_argument", "already_exists", "failed_precondition", "resource_exhausted", "not_found":
+	case "unauthenticated", "permission_denied", "invalid_argument", "already_exists", "failed_precondition", "resource_exhausted", "not_found", codeNotAttempted:
 		return true
 	}
 	return false
@@ -203,6 +207,24 @@ func (k *Connector) Connect(ctx context.Context, service Service, pool string, a
 	err := k.Caller.Call(ctx, "account.connect", input, &answer)
 	out.settle(k, service, a, answer, err)
 	return out
+}
+
+// ConnectBatch connects the accounts one after another. When ctx ends, for
+// example after an interrupt, it makes no more calls. Each account still has one
+// result, so that the person sees which accounts were not sent to the gateway.
+func (k *Connector) ConnectBatch(ctx context.Context, service Service, pool string, accounts []Account) []Result {
+	results := make([]Result, 0, len(accounts))
+	for _, a := range accounts {
+		if ctx.Err() == nil {
+			results = append(results, k.Connect(ctx, service, pool, a))
+			continue
+		}
+		results = append(results, Result{
+			Name: a.Name, Service: service.ID, Pool: pool, Status: Failed, CheckedBy: Unchecked, NextSteps: []Step{},
+			Error: &Problem{Code: codeNotAttempted, Message: "Not attempted, because the command was interrupted before the call for this account. The command saved nothing for it.", Hint: "Repeat the command to connect it."},
+		})
+	}
+	return results
 }
 
 func (r *Result) settle(k *Connector, service Service, a Account, answer saved, err error) {

@@ -26,7 +26,14 @@ import {
   within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import de from "../i18n/messages/de.json";
 import messages from "../i18n/messages/en.json";
+import es from "../i18n/messages/es.json";
+import fr from "../i18n/messages/fr.json";
+import ja from "../i18n/messages/ja.json";
+import ko from "../i18n/messages/ko.json";
+import ptBR from "../i18n/messages/pt-BR.json";
+import zhHans from "../i18n/messages/zh-Hans.json";
 import { App } from "./App.tsx";
 import { callbackTarget, productTarget } from "./catalog.ts";
 import { Directory } from "./Directory.tsx";
@@ -166,6 +173,55 @@ test("selects the personal organization without recording activation", async () 
       .getAttribute("href"),
   ).toBe("/personal-me/gateway");
 });
+
+test.each([
+  [
+    "every product",
+    owner,
+    ["OwnSand", "SandRun", "SandCrew", "SandFlow", "Gateway Cloud"],
+  ],
+  [
+    "a restricted product list",
+    {
+      ...owner,
+      role: OrganizationRole.MEMBER,
+      grants: [
+        { product: Product.SANDRUN, role: ProductRole.MEMBER },
+        { product: Product.SANDFLOW, role: ProductRole.ADMIN },
+      ],
+    },
+    ["SandRun", "SandFlow"],
+  ],
+])(
+  "names each catalog shortcut for its product with %s",
+  async (_case, membership, names) => {
+    mount("/studio/", {
+      listOrganizations: () => ({
+        organizations: [{ ...team, membership }],
+      }),
+    });
+    await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+    const shortcuts = screen.getAllByRole("link", { name: /^Open / });
+    expect(
+      shortcuts.map((link) => link.getAttribute("aria-label")),
+    ).toStrictEqual(names.map((name) => `Open ${name}`));
+    for (const link of shortcuts)
+      expect(link.textContent).toBe(`${messages.open}→`);
+  },
+);
+
+// Speech input matches what the user sees, so each translated shortcut name
+// must contain the translated visible text.
+test.each([de, messages, es, fr, ja, ko, ptBR, zhHans])(
+  "keeps the visible shortcut text in the accessible name: $openProduct",
+  (catalog) => {
+    expect(catalog.openProduct).toContain("{name}");
+    expect(catalog.openProduct.toLowerCase()).toContain(
+      catalog.open.toLowerCase(),
+    );
+  },
+);
 
 test("resolves a later page and preserves the team on switches", async () => {
   mount("/studio/ownsand");
@@ -401,6 +457,101 @@ test("a dismissed pending creation leaves no state in the next dialog", async ()
   expect(name.value).toBe("Next Team");
 });
 
+test("names a taken organization URL at its field until the URL changes", async () => {
+  using replace = rs
+    .spyOn(window.location, "replace")
+    .mockImplementation(() => {});
+  mount("/studio/", {
+    createOrganization: (request) => {
+      if (request.slug === "acme")
+        throw new ConnectError(
+          "organization slug is not available",
+          Code.AlreadyExists,
+        );
+      return { organization: { ...team, slug: request.slug } };
+    },
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  const dialog = await submitCreateOrganization("Acme");
+  const taken = messages.slugTaken.replace("{slug}", "acme");
+  expect((await within(dialog).findByRole("alert")).textContent).toBe(taken);
+  expect(within(dialog).queryByText(messages.failed)).toBeNull();
+  const slug = within(dialog).getByLabelText(messages.slug);
+  expect(slug.getAttribute("aria-invalid")).toBe("true");
+
+  fireEvent.change(slug, { target: { value: "acme-labs" } });
+  expect(within(dialog).queryByText(taken)).toBeNull();
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+  await waitFor(() => expect(replace).toHaveBeenCalledWith("/acme-labs/"));
+});
+
+test("keeps the general message for another creation failure", async () => {
+  mount("/studio/", {
+    createOrganization: () => {
+      throw new ConnectError("database is down", Code.Unavailable);
+    },
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  const dialog = await submitCreateOrganization("Acme");
+  expect((await within(dialog).findByRole("alert")).textContent).toBe(
+    messages.failed,
+  );
+  expect(
+    within(dialog).getByLabelText(messages.slug).getAttribute("aria-invalid"),
+  ).not.toBe("true");
+});
+
+test.each([
+  ["filled from the name", "name", "Personal Team"],
+  ["typed by hand", "slug", "personal-team"],
+] as const)(
+  "explains a reserved personal- URL %s without sending it",
+  (_case, field, value) => {
+    const onSubmit = rs.fn();
+    render(
+      <I18nProvider initial={{ lang: "en", messages }}>
+        <CreateOrganizationDialog
+          open
+          onOpenChange={() => {}}
+          pending={false}
+          error={null}
+          onSubmit={onSubmit}
+        />
+      </I18nProvider>,
+    );
+    const dialog = screen.getByRole("dialog");
+    const name = within(dialog).getByLabelText(messages.name);
+    const slug = within(dialog).getByLabelText(
+      messages.slug,
+    ) as HTMLInputElement;
+    const create = within(dialog).getByRole("button", {
+      name: messages.create,
+    });
+    if (field === "slug")
+      fireEvent.change(name, { target: { value: "Operations" } });
+
+    fireEvent.change(field === "name" ? name : slug, { target: { value } });
+    expect(slug.value).toBe("personal-team");
+    expect(within(dialog).getByText(messages.slugReserved)).toBeTruthy();
+    expect(slug.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(create);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(slug);
+
+    fireEvent.change(slug, { target: { value: "personal" } });
+    expect(within(dialog).queryByText(messages.slugReserved)).toBeNull();
+    fireEvent.click(create);
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ slug: "personal" }),
+    );
+  },
+);
+
 test("does not fall back to a personal product on an inaccessible route", async () => {
   mount("/studio/ownsand", {
     listOrganizations: () => ({
@@ -480,6 +631,18 @@ test("resolves only a granted product under the current slug", () => {
 for (const [incoming, canonical] of [
   ["/products/sandflow", "/personal-me/sandflow"],
   ["/orgs/shared/ownsand/settings", "/studio/ownsand/settings"],
+  [
+    "/orgs/shared/ownsand/settings?tab=billing",
+    "/studio/ownsand/settings?tab=billing",
+  ],
+  [
+    "/orgs/shared/ownsand/snapshots?tab=templates",
+    "/studio/ownsand/snapshots?tab=templates",
+  ],
+  [
+    "/products/ownsand/snapshots?tab=templates#list",
+    "/personal-me/ownsand/snapshots?tab=templates#list",
+  ],
   ["/orgs/shared/sessions/abc", "/studio/sandcrew/sessions/abc"],
   ["/orgs/shared/sandcrew/sessions/abc", "/studio/sandcrew/sessions/abc"],
 ]) {
@@ -734,7 +897,7 @@ test.each([
         open
         onOpenChange={() => {}}
         pending={false}
-        error={false}
+        error={null}
         onSubmit={onSubmit}
       />
     </I18nProvider>,
@@ -760,7 +923,7 @@ test("keeps a manually edited team slug and rejects a trailing hyphen", () => {
         open
         onOpenChange={() => {}}
         pending={false}
-        error={false}
+        error={null}
         onSubmit={() => {}}
       />
     </I18nProvider>,
@@ -790,7 +953,7 @@ test.each([
           open
           onOpenChange={() => {}}
           pending={false}
-          error={false}
+          error={null}
           onSubmit={onSubmit}
         />
       </I18nProvider>,

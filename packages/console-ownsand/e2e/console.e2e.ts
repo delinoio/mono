@@ -503,7 +503,7 @@ describe("sandboxes", () => {
         ).toBeVisible();
       }
       await expect(
-        table.getByRole("cell", "20 of 0 GiB", { exact: true }),
+        table.getByRole("cell", "20 of 200 GiB", { exact: true }),
       ).toBeVisible();
       await app.screenshot(`device-allocation-list-${phase}`);
 
@@ -555,6 +555,10 @@ describe("sandboxes", () => {
   }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("ownsand-e2e-unbounded-devices", "true");
+      return true;
+    });
     await app.open(`/orgs/${ACME}/sandboxes`);
     await screen.getByRole("button", "Create sandbox").tap();
     await trackResourceMutation(browser, "CreateSandbox");
@@ -945,7 +949,9 @@ describe("devices", () => {
     await app.open(`/orgs/${ACME}/devices`);
     await expect(screen.getByText("build-box-1").first()).toBeVisible();
     await expect(screen.getByText("studio-mac").first()).toBeVisible();
-    const studioDisk = screen.getByRole("cell", "20 of 0 GiB", { exact: true });
+    const studioDisk = screen.getByRole("cell", "20 of 200 GiB", {
+      exact: true,
+    });
     await expect(studioDisk).toBeVisible();
 
     await app.open(`/orgs/${ACME}/devices/${BUILD_BOX}`);
