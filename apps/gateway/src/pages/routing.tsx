@@ -5,6 +5,7 @@ import {
   asArray,
   asRecord,
   BadgeTone,
+  dateTimeInputValue,
   formatCompactTokens,
   formatDateShort,
   formatDateTime,
@@ -910,12 +911,19 @@ export function ModelsPage({
     new Set(rows.map((r) => String(r.Provider ?? "")).filter(Boolean)),
   ).sort();
 
-  const soonThreshold = Date.now() + 30 * 86_400_000;
+  // The catalog and `model.retirements` also return retirements that already
+  // happened, so count and list only the later ones.
+  const now = Date.now();
+  const soonThreshold = now + 30 * 86_400_000;
+  const retirementTime = (value: unknown) =>
+    isZeroTime(value) ? Number.NaN : new Date(String(value)).getTime();
   const retiringSoon = rows.filter((r) => {
-    if (isZeroTime(r.RetiresAt)) return false;
-    const t = new Date(String(r.RetiresAt)).getTime();
-    return Number.isFinite(t) && t <= soonThreshold;
+    const t = retirementTime(r.RetiresAt);
+    return t > now && t <= soonThreshold;
   });
+  const upcomingRetirements = retirements?.filter(
+    (item) => retirementTime(asRecord(item.Model ?? item).RetiresAt) > now,
+  );
 
   function keyOf(row: Values) {
     return `${String(row.Provider ?? "")}\0${String(row.ID ?? "")}`;
@@ -1001,9 +1009,10 @@ export function ModelsPage({
 
   useEffect(() => {
     // Each visit reads the list again, because the provider filter that
-    // scopes it changes on another tab.
+    // scopes it changes on another tab. A workspace refresh reads it again
+    // too, so that it agrees with the count from the new page data.
     if (tab === "retirements") void loadRetirements(days);
-  }, [tab]);
+  }, [tab, data]);
 
   // A workspace refresh can add providers while this page stays open.
   const providerSet = providers.join("\0");
@@ -1293,6 +1302,9 @@ export function ModelsPage({
                                             ? String(row.Context)
                                             : "",
                                         "Features?": features.join(", "),
+                                        "RetiresAt?": dateTimeInputValue(
+                                          row.RetiresAt,
+                                        ),
                                         "Replacement?": String(
                                           row.Replacement ?? "",
                                         ),
@@ -1372,9 +1384,9 @@ export function ModelsPage({
             <p className="caption" role="status">
               {t("models.checkingRetirements")}
             </p>
-          ) : retirements && retirements.length > 0 ? (
+          ) : upcomingRetirements && upcomingRetirements.length > 0 ? (
             <div className="inset-list">
-              {retirements.map((item, idx) => {
+              {upcomingRetirements.map((item, idx) => {
                 const model = asRecord(item.Model ?? item);
                 const aliases = asArray<string>(item.Aliases);
                 return (
@@ -1411,7 +1423,7 @@ export function ModelsPage({
                 );
               })}
             </div>
-          ) : retirements && !retireError ? (
+          ) : upcomingRetirements && !retireError ? (
             // Only a successful reply can report that nothing retires.
             <EmptyState
               title={t("models.noRetirementsInThisWindow")}
