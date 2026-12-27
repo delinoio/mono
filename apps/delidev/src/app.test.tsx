@@ -80,6 +80,34 @@ test("pages through the caller's sessions and clears the workspace on sign-out",
   expect(screen.queryByText("Review tests")).toBeNull();
 });
 
+test("hides the workspace during sign-out and retries failed storage deletion before sign-in", async () => {
+  const deletion = Promise.withResolvers<void>();
+  const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [{ sessionId: "s", label: "Private work" }],
+    }),
+  }).on("sand_sign_out", () => deletion.promise);
+  renderApp(backend, "#/sessions/org");
+  await screen.findByText("Private work");
+  backend.on("sand_status", () => {
+    throw { code: "storage-failed" };
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await waitFor(() => expect(screen.queryByText("Private work")).toBeNull());
+  expect(screen.queryByText("Sign in with Delino")).toBeNull();
+
+  deletion.reject({ code: "storage-failed" });
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.queryByText("Private work")).toBeNull();
+  expect(screen.queryByText("Sign in with Delino")).toBeNull();
+
+  backend.on("sand_status", () => ({ configured: true, session: null }));
+  fireEvent.click(retry);
+  await screen.findByText("Sign in with Delino");
+  expect(backend.argsOf("sand_sign_out")).toHaveLength(1);
+});
+
 test("keeps the draft and request ID when a message reply is lost", async () => {
   const sent: unknown[] = [];
   const backend = signedIn({

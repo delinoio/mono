@@ -106,7 +106,7 @@ export function Sand({
 }) {
   const { t } = useI18n();
   const client = useQueryClient();
-  const status = useQuery({
+  const status = useQuery<Status | null>({
     queryKey: statusKey,
     queryFn: () => call<Status>("sand_status"),
     staleTime: 0,
@@ -116,7 +116,7 @@ export function Sand({
     () =>
       session
         ? sandTransport(session, () => {
-            client.setQueryData<Status>(statusKey, (old) =>
+            client.setQueryData<Status | null>(statusKey, (old) =>
               old?.session === session ? { ...old, session: null } : old,
             );
           })
@@ -155,14 +155,17 @@ export function Sand({
 
   async function signOut() {
     ++attempt.current;
+    cache.clear();
+    void client.cancelQueries({ queryKey: statusKey });
+    // Keep both the workspace and sign-in hidden until storage is settled.
+    client.setQueryData(statusKey, null);
+    navigate(hrefOf(tab.id), { replace: true });
     try {
       await call("sand_sign_out");
-      cache.clear();
       client.setQueryData(statusKey, { configured: true, session: null });
-      navigate(hrefOf(tab.id), { replace: true });
     } catch {
-      error();
-      void status.refetch();
+      // Native status retries pending deletion. A failure shows Try again.
+      await status.refetch();
     } finally {
       setBusy(false);
       setCode("");
