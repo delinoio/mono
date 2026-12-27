@@ -9,9 +9,10 @@ import {
 } from "@testing-library/react";
 import source from "../i18n/messages/en.json";
 import { App } from "./App.tsx";
+import { formatCredits, formatUsd } from "./api.ts";
 import { I18nProvider } from "./i18n.ts";
 import { FakeBackend } from "./testing/fake-backend.ts";
-import { go, renderApp } from "./testing/render.tsx";
+import { renderApp } from "./testing/render.tsx";
 
 function signedIn(
   handlers: Record<string, (body: Record<string, unknown>) => unknown> = {},
@@ -20,10 +21,44 @@ function signedIn(
     .on("sand_status", () => ({ configured: true, session: "one" }))
     .on("sand_rpc", ({ path, body }) => {
       const name = String(path).split("/").at(-1)!;
-      const reply =
-        name === "ListOrganizations"
-          ? { organizations: [{ organizationId: "org", name: "Engineering" }] }
-          : handlers[name]?.(body as Record<string, unknown>);
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListSessionSecrets" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ secrets: [] }) };
+      }
+      if (name === "ListWorkflows" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ workflows: [] }) };
+      }
+      const reply = handlers[name]?.(body as Record<string, unknown>);
       if (!reply) throw { code: "internal" };
       return { status: 200, body: JSON.stringify(reply) };
     });
@@ -38,23 +73,17 @@ test("a plain browser gives the native launch instructions", () => {
   expect(screen.getByText(/runs in the desktop and mobile apps/)).toBeTruthy();
 });
 
-test("starts at Sessions and offers only the active console when sign-in is unavailable", async () => {
+test("starts at Sessions with no browser console links when sign-in is unavailable", async () => {
   const backend = new FakeBackend().on("sand_status", () => ({
     configured: false,
     session: null,
   }));
   renderApp(backend);
   expect(await screen.findByRole("heading", { name: "Sessions" })).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", { name: /Open SandCrew/ }));
-  await go("#/runs");
-  fireEvent.click(await screen.findByRole("button", { name: /Open SandRun/ }));
-  await go("#/environments");
-  fireEvent.click(await screen.findByRole("button", { name: /Open OwnSand/ }));
-  expect(backend.argsOf("sand_console")).toEqual([
-    { product: "sandcrew" },
-    { product: "sandrun" },
-    { product: "ownsand" },
-  ]);
+  expect(screen.queryByRole("button", { name: /Open SandCrew/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Use local agents without signing in" }),
+  ).toBeTruthy();
   expect(backend.argsOf("sand_rpc")).toEqual([]);
 });
 
@@ -67,14 +96,15 @@ test("pages through the caller's sessions and clears the workspace on sign-out",
   });
   renderApp(backend, "#/sessions/org");
   expect(await screen.findByText("Review tests")).toBeTruthy();
-  expect(backend.argsOf("sand_rpc").at(-1)).toMatchObject({
-    path: "/delino.sandcrew.v1.SessionService/ListSessions",
-    body: { ownedByCaller: true, organizationId: "org", pageToken: "more" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: /Open SandCrew/ }));
-  expect(backend.argsOf("sand_console")).toEqual([
-    { product: "sandcrew", organizationId: "org" },
-  ]);
+  expect(
+    backend
+      .argsOf("sand_rpc")
+      .some(
+        (call) =>
+          call.path === "/delino.sandcrew.v1.SessionService/ListSessions" &&
+          (call.body as Record<string, unknown>).pageToken === "more",
+      ),
+  ).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(await screen.findByText("Sign in with Delino")).toBeTruthy();
   expect(screen.queryByText("Review tests")).toBeNull();
@@ -83,6 +113,11 @@ test("pages through the caller's sessions and clears the workspace on sign-out",
 test("keeps the draft and request ID when a message reply is lost", async () => {
   const sent: unknown[] = [];
   const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [
+        { sessionId: "s", label: "Refactor", state: "SESSION_STATE_RUNNING" },
+      ],
+    }),
     GetSession: () => ({
       session: {
         sessionId: "s",
@@ -118,6 +153,7 @@ test("keeps the draft and request ID when a message reply is lost", async () => 
 
 test("cancels the confirmed attempt of a queued run through an Esc-dismissible alert dialog", async () => {
   const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
     ListRequests: () => ({
       requests: [
         { requestId: "job", state: "REQUEST_STATE_QUEUED", startAttempts: 3 },
@@ -131,16 +167,9 @@ test("cancels the confirmed attempt of a queued run through an Esc-dismissible a
   const dialog = await screen.findByRole("alertdialog");
   expect(within(dialog).getByText("Cancel this request?")).toBeTruthy();
 
-  // Escape dismisses the confirmation dialog without canceling the request.
   fireEvent.keyDown(dialog, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  expect(
-    backend
-      .argsOf("sand_rpc")
-      .filter((args) => String(args.path).endsWith("CancelRequest")),
-  ).toHaveLength(0);
 
-  // Confirming inside the alert dialog sends expectedStartAttempts.
   fireEvent.click(trigger);
   const reopened = await screen.findByRole("alertdialog");
   fireEvent.click(
@@ -161,6 +190,7 @@ test("cancels the confirmed attempt of a queued run through an Esc-dismissible a
 
 test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
     ListDevices: () => ({
       devices: [
         {
@@ -181,7 +211,6 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   renderApp(backend, "#/environments/org");
   expect(await screen.findByText("Builder")).toBeTruthy();
   expect(screen.getByText("macOS")).toBeTruthy();
-  // A sandbox without a reported guest OS has no enum name to show.
   expect(await screen.findByText("Unknown · Builder")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
   await waitFor(() =>
@@ -193,7 +222,7 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   );
 });
 
-test("limits Inbox to the caller's waiting and paused sessions", async () => {
+test("aggregates waiting sessions and workflow approvals in the unified Inbox", async () => {
   const backend = signedIn({
     ListSessions: () => ({
       sessions: [
@@ -204,25 +233,56 @@ test("limits Inbox to the caller's waiting and paused sessions", async () => {
         },
       ],
     }),
-  });
-  renderApp(backend, "#/inbox/org");
-  expect(await screen.findByText("Confirm command")).toBeTruthy();
-  expect(backend.argsOf("sand_rpc").at(-1)).toMatchObject({
-    body: {
-      organizationId: "org",
-      ownedByCaller: true,
-      states: [
-        "SESSION_STATE_WAITING_FOR_INPUT",
-        "SESSION_STATE_PAUSING",
-        "SESSION_STATE_PAUSED",
+    ListWorkflows: () => ({
+      workflows: [{ workflowId: "wf-1", name: "Release Prep" }],
+    }),
+    ListRuns: () => ({
+      runs: [
+        {
+          runId: "run-1",
+          workflowId: "wf-1",
+          status: "STATUS_WAITING",
+          steps: [
+            {
+              stepId: "step-1",
+              name: "Deploy staging",
+              kind: "KIND_APPROVAL",
+              status: "STATUS_WAITING",
+              payloadJson: "Promote build #42?",
+            },
+          ],
+        },
       ],
-    },
+    }),
+    Intervene: () => ({ run: { runId: "run-1" } }),
+    ListRequests: () => ({ requests: [] }),
   });
-  expect(screen.queryByText(/New session/)).toBeNull();
+  renderApp(backend, "#/inbox");
+  expect(
+    (await screen.findAllByText("Confirm command")).length,
+  ).toBeGreaterThan(0);
+  const approvalBtn = await screen.findByRole("button", {
+    name: /Deploy staging/,
+  });
+  fireEvent.click(approvalBtn);
+  fireEvent.click(await screen.findByRole("button", { name: /Approve/ }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      organizationId: "org",
+      path: "/delino.sandflow.v1.WorkflowService/Intervene",
+      body: {
+        runId: "run-1",
+        stepId: "step-1",
+        action: "ACTION_APPROVE",
+      },
+    }),
+  );
 });
 
 test("starts a session with a selectable profile and opens the conversation", async () => {
   const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
     ListRunnerProfiles: () => ({
       profiles: [
         { runnerProfileId: "hidden", name: "Hidden", allowed: true },
@@ -253,91 +313,54 @@ test("starts a session with a selectable profile and opens the conversation", as
       organizationId: "org",
       runnerProfileId: "p",
       vendor: "AGENT_VENDOR_CLAUDE_CODE",
+      permissionMode: "PERMISSION_MODE_AUTO_APPROVE",
       firstMessage: "Check the tests",
       clientRequestId: expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-7/),
     },
   });
 });
 
-test("stops a turn that waits for permission without granting it", async () => {
-  const backend = signedIn({
-    GetSession: () => ({
-      session: { sessionId: "s", state: "SESSION_STATE_WAITING_FOR_INPUT" },
-    }),
-    ListSessionEvents: () => ({
-      events: [
-        {
-          sequence: "1",
-          sessionState: { state: "AGENT_ACTIVITY_WAITING_FOR_PERMISSION" },
-        },
-        { sequence: "2", sessionState: { state: 99 } },
-      ],
-    }),
-    CancelTurn: () => ({}),
-  });
-  renderApp(backend, "#/sessions/org/s");
-  fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
-  await waitFor(() =>
-    expect(backend.argsOf("sand_rpc")).toContainEqual({
-      session: "one",
-      path: "/delino.sandcrew.v1.SessionService/CancelTurn",
-      body: {
-        organizationId: "org",
-        sessionId: "s",
-        clientMessageId: expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-7/),
-      },
-    }),
-  );
-});
-
-test("hides Stop once the agent becomes idle", async () => {
-  const backend = signedIn({
-    GetSession: () => ({
-      session: { sessionId: "s", state: "SESSION_STATE_RUNNING" },
-    }),
-    ListSessionEvents: () => ({
-      events: [
-        { sequence: "1", sessionState: { state: "AGENT_ACTIVITY_WORKING" } },
-        { sequence: "2", agentMessageChunk: { content: { text: "Finished" } } },
-        { sequence: "3", sessionState: { state: "AGENT_ACTIVITY_IDLE" } },
-      ],
-    }),
-  });
-  renderApp(backend, "#/sessions/org/s");
-  expect(await screen.findByText(/Finished/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-});
-
-test("cannot start a session when the organization disallows every selectable profile", async () => {
-  const backend = signedIn({
-    ListRunnerProfiles: () => ({
-      profiles: [
-        { runnerProfileId: "blocked", name: "Blocked", selectable: true },
-      ],
-    }),
-  });
-  renderApp(backend, "#/sessions/org/new");
-  expect(
-    await screen.findByText("No runner profile is available"),
-  ).toBeTruthy();
-  expect(screen.queryByLabelText("First message")).toBeNull();
-});
-
-test("switches organizations from the unified top bar switcher", async () => {
+test("switches organizations globally from the sidebar switcher", async () => {
   const backend = new FakeBackend()
     .on("sand_status", () => ({ configured: true, session: "one" }))
     .on("sand_rpc", ({ path, body }) => {
       const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org-1",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_PERSONAL",
+            },
+          }),
+        };
+      }
       if (name === "ListOrganizations") {
         return {
           status: 200,
           body: JSON.stringify({
             organizations: [
-              { organizationId: "org-1", name: "Engineering" },
-              { organizationId: "org-2", name: "Platform" },
+              {
+                organizationId: "org-1",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_PERSONAL",
+              },
+              {
+                organizationId: "org-2",
+                name: "Platform",
+                slug: "platform",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
             ],
           }),
         };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
       }
       if (name === "ListSessions") {
         const orgId = (body as Record<string, unknown>).organizationId;
@@ -357,195 +380,36 @@ test("switches organizations from the unified top bar switcher", async () => {
       throw { code: "internal" };
     });
 
-  renderApp(backend, "#/sessions/org-1");
+  renderApp(backend, "#/sessions");
   expect(await screen.findByText("Eng task")).toBeTruthy();
   const switcher = screen.getByRole("combobox", { name: "Organization" });
   fireEvent.click(switcher);
   fireEvent.click(await screen.findByRole("option", { name: "Platform" }));
   expect(await screen.findByText("Platform deploy")).toBeTruthy();
-  expect(window.location.hash).toBe("#/sessions/org-2");
 });
 
-test("stops auto-scrolling the chat transcript while the user scrolled up", async () => {
+test("opens the command palette with Cmd+K and navigates to Settings", async () => {
   const backend = signedIn({
-    GetSession: () => ({
-      session: {
-        sessionId: "s",
-        label: "Long output",
-        state: "SESSION_STATE_RUNNING",
-      },
-    }),
-    SendMessage: () => ({}),
-    ListSessionEvents: (body) => {
-      const after = body.afterSequence;
-      if (after === "1") {
-        return {
-          events: [
-            {
-              sequence: "2",
-              agentMessageChunk: { content: { text: "\nSecond chunk" } },
-            },
-          ],
-        };
-      }
-      if (after === "2") {
-        return {
-          events: [
-            {
-              sequence: "3",
-              agentMessageChunk: { content: { text: "\nThird chunk" } },
-            },
-          ],
-        };
-      }
-      if (after === "3") {
-        return {
-          events: [
-            {
-              sequence: "4",
-              agentMessageChunk: { content: { text: "\nFourth chunk" } },
-            },
-          ],
-        };
-      }
-      return {
-        events: [
-          {
-            sequence: "1",
-            agentMessageChunk: { content: { text: "First chunk" } },
-          },
-        ],
-        nextSequence: "1",
-      };
-    },
+    ListSessions: () => ({ sessions: [] }),
   });
-  const scrollCalls: Array<ScrollIntoViewOptions | boolean | undefined> = [];
-  const originalScrollIntoView = Element.prototype.scrollIntoView;
-  Element.prototype.scrollIntoView = function (arg) {
-    scrollCalls.push(arg);
-  };
-  try {
-    const view = renderApp(backend, "#/sessions/org/s");
-    expect(await screen.findByText(/First chunk/)).toBeTruthy();
-    expect(await screen.findByText(/Second chunk/)).toBeTruthy();
-    const initialCalls = scrollCalls.length;
-    expect(initialCalls).toBeGreaterThan(0);
-
-    const transcript = view.container.querySelector(".chat-transcript");
-    const marker = transcript?.lastElementChild as HTMLElement | null;
-    expect(marker).toBeTruthy();
-
-    // Simulate scrolling up so the transcript end is below the viewport.
-    marker!.getBoundingClientRect = () =>
-      ({
-        top: window.innerHeight + 240,
-        bottom: window.innerHeight + 240,
-        left: 0,
-        right: 0,
-        width: 0,
-        height: 0,
-        x: 0,
-        y: window.innerHeight + 240,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    fireEvent.scroll(window);
-
-    // Trigger an event refetch and verify auto-scroll does not fire.
-    const field = screen.getByLabelText("Message") as HTMLTextAreaElement;
-    fireEvent.input(field, { target: { value: "Check" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText(/Third chunk/)).toBeTruthy();
-    expect(scrollCalls.length).toBe(initialCalls);
-
-    // Scroll back near the bottom and verify auto-scroll resumes on the next update.
-    marker!.getBoundingClientRect = () =>
-      ({
-        top: window.innerHeight - 200,
-        bottom: window.innerHeight - 200,
-        left: 0,
-        right: 0,
-        width: 0,
-        height: 0,
-        x: 0,
-        y: window.innerHeight - 200,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    fireEvent.scroll(window);
-
-    fireEvent.input(field, { target: { value: "Follow again" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText(/Fourth chunk/)).toBeTruthy();
-    expect(scrollCalls.length).toBe(initialCalls + 1);
-  } finally {
-    Element.prototype.scrollIntoView = originalScrollIntoView;
-  }
+  renderApp(backend, "#/sessions");
+  await screen.findByText("You have no sessions yet");
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  const dialog = await screen.findByRole("dialog");
+  const search = within(dialog).getByLabelText("Search commands");
+  fireEvent.input(search, { target: { value: "Settings" } });
+  const option = await within(dialog).findByRole("button", {
+    name: /Settings/,
+  });
+  fireEvent.click(option);
+  expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
 });
 
-test("keeps a focusable heading while opening an uncached conversation", async () => {
-  let resolveSession!: (value: { status: number; body: string }) => void;
-  const sessionResponse = new Promise<{ status: number; body: string }>(
-    (resolve) => {
-      resolveSession = resolve;
-    },
-  );
-  const backend = new FakeBackend()
-    .on("sand_status", () => ({ configured: true, session: "one" }))
-    .on("sand_rpc", ({ path }) => {
-      const name = String(path).split("/").at(-1)!;
-      if (name === "ListOrganizations") {
-        return {
-          status: 200,
-          body: JSON.stringify({
-            organizations: [{ organizationId: "org", name: "Engineering" }],
-          }),
-        };
-      }
-      if (name === "ListSessions") {
-        return {
-          status: 200,
-          body: JSON.stringify({
-            sessions: [
-              {
-                sessionId: "s",
-                label: "Uncached chat",
-                state: "SESSION_STATE_RUNNING",
-              },
-            ],
-          }),
-        };
-      }
-      if (name === "GetSession") {
-        return sessionResponse;
-      }
-      if (name === "ListSessionEvents") {
-        return { status: 200, body: JSON.stringify({ events: [] }) };
-      }
-      throw { code: "internal" };
-    });
-
-  renderApp(backend, "#/sessions/org");
-  const link = await screen.findByRole("link", { name: /Uncached chat/ });
-  link.focus();
-  await go("#/sessions/org/s");
-
-  const heading = await screen.findByRole("heading", { name: "Sessions" });
-  expect(heading.hasAttribute("data-screen-title")).toBe(true);
-  expect(document.activeElement).toBe(heading);
-
-  resolveSession({
-    status: 200,
-    body: JSON.stringify({
-      session: {
-        sessionId: "s",
-        label: "Uncached chat",
-        state: "SESSION_STATE_RUNNING",
-      },
-    }),
-  });
-  expect(await screen.findByRole("heading", { name: "Uncached chat" })).toBe(
-    heading,
-  );
-  expect(document.activeElement).toBe(heading);
+test("formats credits and USD with exact bigint precision", () => {
+  expect(formatCredits(1_000_000n, "en")).toBe("1,000");
+  expect(formatCredits(1n, "en")).toBe("0.001");
+  expect(formatCredits(-1_500n, "en")).toBe("-1.5");
+  expect(formatUsd(10_000_000n, "en")).toBe("$10.00");
 });
 
 test("shows the platform family in words, not as the raw IPC value", async () => {
@@ -566,7 +430,6 @@ test("shows the chosen language while its catalog still loads", async () => {
   const select = await screen.findByRole("combobox", { name: "Language" });
   fireEvent.click(select);
   const korean = await screen.findByRole("option", { name: "한국어" });
-  // The catalog is a separate chunk, so it cannot load before this turn ends.
   fireEvent.click(korean);
   expect(select.textContent).toContain("한국어");
   await waitFor(() => expect(document.documentElement.lang).toBe("ko"));

@@ -252,12 +252,30 @@ importers:
       '@connectrpc/connect-web':
         specifier: 2.3.0
         version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
+      '@delino/accounts-protos':
+        specifier: workspace:*
+        version: link:../../protos/delino/accounts
+      '@delino/byoa-protocol':
+        specifier: workspace:*
+        version: link:../../protos/delino/byoa
+      '@delino/byoa-react':
+        specifier: workspace:*
+        version: link:../../packages/byoa-react
+      '@delino/byoa-tauri':
+        specifier: workspace:*
+        version: link:../../packages/byoa-tauri
+      '@delino/gateway-protos':
+        specifier: workspace:*
+        version: link:../../protos/delino/gateway
       '@delino/ownsand-protos':
         specifier: workspace:*
         version: link:../../protos/delino/ownsand
       '@delino/sandcrew-protos':
         specifier: workspace:*
         version: link:../../protos/delino/sandcrew
+      '@delino/sandflow-protos':
+        specifier: workspace:*
+        version: link:../../protos/delino/sandflow
       '@delino/sandrun-protos':
         specifier: workspace:*
         version: link:../../protos/delino/sandrun

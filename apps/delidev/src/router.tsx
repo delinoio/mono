@@ -11,9 +11,15 @@ import {
  * origins and without a fallback for unknown paths. The history of the webview
  * also makes the back button of Android work.
  */
+const listeners = new Set<() => void>();
+
 function subscribe(listener: () => void) {
+  listeners.add(listener);
   window.addEventListener("hashchange", listener);
-  return () => window.removeEventListener("hashchange", listener);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("hashchange", listener);
+  };
 }
 
 /** Decodes the segments of a fragment such as `#/sessions/ORG/ID`. */
@@ -39,6 +45,7 @@ export function hrefOf(...segments: string[]): string {
 export function navigate(href: string, options?: { replace?: boolean }) {
   if (options?.replace) window.location.replace(href);
   else window.location.hash = href;
+  for (const listener of listeners) listener();
 }
 
 export function useHash(): string {

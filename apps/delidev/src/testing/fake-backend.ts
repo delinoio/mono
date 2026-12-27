@@ -39,7 +39,11 @@ export class FakeBackend implements Backend {
       }),
       sand_status: () => ({ configured: true, session: null }),
       sand_console: () => null,
+      sand_open_external: () => null,
       sand_sign_out: () => null,
+      byoa_dirs_read: () => [],
+      byoa_dirs_add: ({ path }) => [String(path)],
+      byoa_dirs_remove: () => [],
       telemetry_read: () => ({
         answered: true,
         analytics: false,
