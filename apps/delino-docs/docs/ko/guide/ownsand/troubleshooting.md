@@ -77,7 +77,7 @@
 | `the device is offline`                                                                                                             | [기기가 오프라인 상태임](#offline)을 참조하세요                                                                |
 | `running sandboxes hold the vCPU capacity` 및 메모리와 디스크에 관한 같은 형식의 메시지                                             | 기다리거나 샌드박스를 삭제하세요. 일시 중지된 샌드박스도 용량을 사용합니다                                     |
 | `the device does not have enough free disk space`                                                                                   | 스냅샷을 삭제하거나 기기의 디스크 공간을 확보하세요                                                            |
-| `the device runs two macOS guests`                                                                                                  | 기다리거나 macOS 샌드박스를 삭제하세요                                                                         |
+| `the device already runs two macOS guests`                                                                                          | 기다리거나 macOS 샌드박스를 삭제하세요                                                                         |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 동일한 원본에서 만든 macOS 샌드박스는 한 번에 하나만 실행할 수 있습니다. 기다리거나 다른 샌드박스를 삭제하세요 |
 | `the device has not reported its capabilities`                                                                                      | 에이전트가 연결된 지 얼마 되지 않았습니다. 1분 후에 다시 시도하세요                                            |
 | `the device is draining for an agent update`, `the device is installing an agent update`, `the device runs a revoked agent version` | 실행 중인 샌드박스가 종료되고 [업데이트](/ko/guide/ownsand/manage-devices#updates)가 설치될 때까지 기다리세요  |

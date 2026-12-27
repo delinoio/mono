@@ -404,7 +404,7 @@ func (h *Handler) CancelRequest(ctx context.Context, req *connect.Request[sandru
 		// A requeue increments the count, so a mismatch means the caller
 		// confirmed an earlier attempt of this request.
 		if req.Msg.ExpectedStartAttempts != nil && cur.StartAttempts != req.Msg.GetExpectedStartAttempts() {
-			return api.ErrPrecondition("the request start attempts changed since the confirmation")
+			return api.ErrPrecondition("the request was requeued after you confirmed this action")
 		}
 		out, _, err = e.endRequestTx(ctx, tx, id, RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER})
 		if err != nil {
