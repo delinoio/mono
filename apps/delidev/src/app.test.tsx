@@ -3033,3 +3033,86 @@ test("displays prepaid credits in Account & Billing and opens Polar checkout on 
     expect(openedUrls).toContain("https://polar.sh/checkout/topup-1"),
   );
 });
+
+test("uses credits with 10-credit increments for auto top-up and alert thresholds", async () => {
+  const autoUpdates: Record<string, unknown>[] = [];
+  const alertUpdates: Record<string, unknown>[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListBillingAccounts: () => ({
+      billingAccounts: [{ billingAccountId: "ba-1", name: "Primary Billing" }],
+    }),
+    GetBalance: () => ({ balanceUsdMicros: "50000000", creditGrants: [] }),
+    GetSubscription: () => ({
+      subscription: {
+        status: "SUBSCRIPTION_STATUS_ACTIVE",
+        priceUsdMicros: "10000000",
+      },
+    }),
+    GetAutoTopUpSettings: () => ({
+      settings: {
+        enabled: true,
+        thresholdUsdMicros: "12500000",
+        amountUsdMicros: "25000000",
+        monthlyCapUsdMicros: "250000000",
+      },
+    }),
+    GetAlertSettings: () => ({
+      settings: { lowBalanceThresholdUsdMicros: "10000000" },
+    }),
+    ListLedgerEntries: () => ({ ledgerEntries: [] }),
+    ListInvoices: () => ({ invoices: [] }),
+    ListLinkedOrganizations: () => ({ linkedOrganizations: [] }),
+    UpdateAutoTopUpSettings: (body) => {
+      autoUpdates.push(body);
+      return { settings: body.settings };
+    },
+    UpdateAlertSettings: (body) => {
+      alertUpdates.push(body);
+      return { settings: body.settings };
+    },
+  });
+
+  renderApp(backend, "#/billing");
+  const thresholdInput = (await screen.findByLabelText(
+    "Trigger below (credits)",
+  )) as HTMLInputElement;
+  await waitFor(() => expect(thresholdInput.value).toBe("12,500"));
+
+  // Non-multiple of 10 credits shows an error and disables Save.
+  fireEvent.input(thresholdInput, { target: { value: "12505" } });
+  expect(
+    await screen.findByText("Enter a whole multiple of 10 credits."),
+  ).toBeTruthy();
+  const saveButton = screen.getByRole("button", {
+    name: "Save",
+  }) as HTMLButtonElement;
+  expect(saveButton.disabled).toBe(true);
+
+  // Valid multiple of 10 credits converts cleanly to micro-USD.
+  fireEvent.input(thresholdInput, { target: { value: "15010" } });
+  const alertInput = screen.getByLabelText(
+    "Low-balance alert threshold (credits)",
+  );
+  fireEvent.input(alertInput, { target: { value: "5020" } });
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+  fireEvent.click(saveButton);
+
+  await waitFor(() => expect(autoUpdates).toHaveLength(1));
+  expect(autoUpdates[0]).toMatchObject({
+    billingAccountId: "ba-1",
+    settings: {
+      enabled: true,
+      thresholdUsdMicros: "15010000",
+      amountUsdMicros: "25000000",
+      monthlyCapUsdMicros: "250000000",
+    },
+  });
+  await waitFor(() => expect(alertUpdates).toHaveLength(1));
+  expect(alertUpdates[0]).toMatchObject({
+    billingAccountId: "ba-1",
+    settings: {
+      lowBalanceThresholdUsdMicros: "5020000",
+    },
+  });
+});
