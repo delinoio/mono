@@ -5,6 +5,7 @@ package lease
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"strings"
@@ -281,5 +282,110 @@ func TestLeaseRunDrainTimeoutDoesNotWaitForBlockedLog(t *testing.T) {
 				t.Fatalf("the released row blocked the successor: held=%v err=%v", held, err)
 			}
 		})
+	}
+}
+
+// TestLeaseRunDrainRenewalDoesNotWaitForBlockedLog checks that a failed or
+// refused renewal of the drain holds neither the release of the lease nor the
+// return of Run when its warning blocks, and that an available sink still
+// receives the warning.
+func TestLeaseRunDrainRenewalDoesNotWaitForBlockedLog(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// sql changes the database at the start of the drain, so that the only
+		// renewal of the drain fails or is refused.
+		sql    string
+		msg    string
+		fields map[string]string
+	}{
+		{
+			name: "failed renewal",
+			sql: `CREATE FUNCTION fail_renewal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'renewal refused by the test'; END $$;
+				CREATE TRIGGER fail_renewal BEFORE UPDATE ON instance_leases FOR EACH ROW EXECUTE FUNCTION fail_renewal()`,
+			msg:    "lease_renew_failed",
+			fields: map[string]string{"error": "renewal refused by the test"},
+		},
+		{
+			name:   "refused renewal",
+			sql:    "UPDATE instance_leases SET holder = 'b'",
+			msg:    "lease_lost",
+			fields: map[string]string{"instance_id": "a", "reason": reasonNotHolder},
+		},
+	} {
+		for _, block := range []bool{true, false} {
+			sink := "available sink"
+			if block {
+				sink = "blocked sink"
+			}
+			t.Run(tc.name+"/"+sink, func(t *testing.T) {
+				t.Parallel()
+				database := dbtest.New(t)
+				exec := func(sql string) {
+					if _, err := database.Pool.Exec(t.Context(), sql); err != nil {
+						t.Errorf("exec %q: %v", sql, err)
+					}
+				}
+				// A statement trigger also records a release that finds no row
+				// of its holder.
+				exec(`CREATE TABLE release_attempts (attempted_at timestamptz);
+					CREATE FUNCTION record_release() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO release_attempts VALUES (now()); RETURN NULL; END $$;
+					CREATE TRIGGER record_release AFTER DELETE ON instance_leases FOR EACH STATEMENT EXECUTE FUNCTION record_release()`)
+				w := &gatedRecordWriter{record: []byte(`"msg":"` + tc.msg + `"`), block: block,
+					reached: make(chan struct{}, 1), free: make(chan struct{})}
+				free := sync.OnceFunc(func() { close(w.free) })
+				t.Cleanup(free)
+				var logs syncBuffer
+				// The components never report that they stopped.
+				never := make(chan struct{})
+				a := &Lease{DB: database, InstanceID: "a", Logger: slog.New(slog.NewJSONHandler(io.MultiWriter(&logs, w), nil)),
+					OnDrain: func() <-chan struct{} { exec(tc.sql); return never },
+					// Long enough for the delete to complete in the release
+					// reserve. The long interval leaves the drain one renewal.
+					componentDrainTimeout: 2 * time.Second, renewEvery: time.Hour, poll: 5 * time.Millisecond}
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan struct{})
+				go func() { defer close(done); a.Run(ctx) }()
+				t.Cleanup(func() { free(); cancel(); <-done })
+				waitForHeld(t, ctx, a, done)
+
+				cancel()
+				awaitLeaseEvent(t, done, "Run to return at the shutdown deadline")
+				select {
+				case <-w.reached:
+				case <-time.After(5 * time.Second):
+					t.Fatalf("the %s warning never reached the sink", tc.msg)
+				}
+				var releases int
+				if err := database.Pool.QueryRow(t.Context(), "SELECT count(*) FROM release_attempts").Scan(&releases); err != nil || releases != 1 {
+					t.Fatalf("release attempts = %d, error %v, want 1", releases, err)
+				}
+				if block {
+					return
+				}
+				var records []map[string]any
+				eventually(t, "the "+tc.msg+" record", func() bool {
+					records = records[:0]
+					for line := range strings.Lines(logs.String()) {
+						var record map[string]any
+						if err := json.Unmarshal([]byte(line), &record); err != nil {
+							t.Fatalf("decode log line %q: %v", line, err)
+						}
+						if record["msg"] == tc.msg && (tc.fields["reason"] == "" || record["reason"] == tc.fields["reason"]) {
+							records = append(records, record)
+						}
+					}
+					return len(records) > 0
+				})
+				if len(records) != 1 || records[0]["level"] != "WARN" {
+					t.Fatalf("records = %v, want one warning", records)
+				}
+				for key, want := range tc.fields {
+					if got, _ := records[0][key].(string); !strings.Contains(got, want) {
+						t.Fatalf("field %s = %q, want %q", key, got, want)
+					}
+				}
+			})
+		}
 	}
 }
