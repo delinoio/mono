@@ -106,6 +106,21 @@ export function WorkflowsWorkspace({
       }),
   });
 
+  const latestRunSummary = runs.data?.[0];
+
+  const runDetail = useQuery({
+    queryKey: ["sandflow-run", organizationId, latestRunSummary?.runId],
+    enabled: Boolean(service && latestRunSummary),
+    refetchInterval: 10000,
+    queryFn: async ({ signal }) => {
+      const { run } = await service!.getRun(
+        { runId: latestRunSummary!.runId },
+        { signal },
+      );
+      return run ?? null;
+    },
+  });
+
   const memories = useQuery({
     queryKey: ["sandflow-memory", organizationId, activeWorkflow?.workflowId],
     enabled: Boolean(service && activeWorkflow && tab === WorkflowTab.Memory),
@@ -150,6 +165,7 @@ export function WorkflowsWorkspace({
     onSuccess: () => {
       toast.success(t("workflows.interventionSaved"));
       void runs.refetch();
+      void runDetail.refetch();
     },
   });
 
@@ -167,7 +183,7 @@ export function WorkflowsWorkspace({
     },
   });
 
-  const latestRun = runs.data?.[0];
+  const latestRun = runDetail.data ?? latestRunSummary;
 
   return (
     <div className="section-stack">
@@ -330,64 +346,76 @@ export function WorkflowsWorkspace({
                                 {Status[latestRun.status] ?? t("enum.unknown")}
                               </Badge>
                             </div>
-                            <ul className="list">
-                              {latestRun.steps.map((step) => {
-                                const awaiting =
-                                  step.kind === StepKind.APPROVAL &&
-                                  (step.status === Status.WAITING ||
-                                    step.status === Status.PAUSED);
-                                return (
-                                  <li key={step.stepId} className="list-row">
-                                    <div className="list-main">
-                                      <span className="list-title">
-                                        {step.name || StepKind[step.kind]}
-                                      </span>
-                                      <span className="list-sub mono">
-                                        {StepKind[step.kind]}
-                                        {step.error ? ` · ${step.error}` : ""}
-                                      </span>
-                                    </div>
-                                    <div className="list-end">
-                                      <Badge variant={statusTone(step.status)}>
-                                        {Status[step.status] ??
-                                          t("enum.unknown")}
-                                      </Badge>
-                                      {awaiting ? (
-                                        <>
-                                          <Button
-                                            size={ButtonSize.Small}
-                                            disabled={intervene.isPending}
-                                            onClick={() =>
-                                              intervene.mutate({
-                                                runId: latestRun.runId,
-                                                stepId: step.stepId,
-                                                action: WorkflowAction.APPROVE,
-                                              })
-                                            }
-                                          >
-                                            {t("workflows.approve")}
-                                          </Button>
-                                          <Button
-                                            size={ButtonSize.Small}
-                                            variant={ButtonVariant.Danger}
-                                            disabled={intervene.isPending}
-                                            onClick={() =>
-                                              intervene.mutate({
-                                                runId: latestRun.runId,
-                                                stepId: step.stepId,
-                                                action: WorkflowAction.REJECT,
-                                              })
-                                            }
-                                          >
-                                            {t("workflows.reject")}
-                                          </Button>
-                                        </>
-                                      ) : null}
-                                    </div>
-                                  </li>
-                                );
-                              })}
-                            </ul>
+                            {runDetail.isError ? (
+                              <Failure
+                                error={runDetail.error}
+                                retry={runDetail.refetch}
+                              />
+                            ) : !runDetail.data ? (
+                              <LoadingList rows={2} />
+                            ) : (
+                              <ul className="list">
+                                {runDetail.data.steps.map((step) => {
+                                  const awaiting =
+                                    step.kind === StepKind.APPROVAL &&
+                                    (step.status === Status.WAITING ||
+                                      step.status === Status.PAUSED);
+                                  return (
+                                    <li key={step.stepId} className="list-row">
+                                      <div className="list-main">
+                                        <span className="list-title">
+                                          {step.name || StepKind[step.kind]}
+                                        </span>
+                                        <span className="list-sub mono">
+                                          {StepKind[step.kind]}
+                                          {step.error ? ` · ${step.error}` : ""}
+                                        </span>
+                                      </div>
+                                      <div className="list-end">
+                                        <Badge
+                                          variant={statusTone(step.status)}
+                                        >
+                                          {Status[step.status] ??
+                                            t("enum.unknown")}
+                                        </Badge>
+                                        {awaiting ? (
+                                          <>
+                                            <Button
+                                              size={ButtonSize.Small}
+                                              disabled={intervene.isPending}
+                                              onClick={() =>
+                                                intervene.mutate({
+                                                  runId: latestRun.runId,
+                                                  stepId: step.stepId,
+                                                  action:
+                                                    WorkflowAction.APPROVE,
+                                                })
+                                              }
+                                            >
+                                              {t("workflows.approve")}
+                                            </Button>
+                                            <Button
+                                              size={ButtonSize.Small}
+                                              variant={ButtonVariant.Danger}
+                                              disabled={intervene.isPending}
+                                              onClick={() =>
+                                                intervene.mutate({
+                                                  runId: latestRun.runId,
+                                                  stepId: step.stepId,
+                                                  action: WorkflowAction.REJECT,
+                                                })
+                                              }
+                                            >
+                                              {t("workflows.reject")}
+                                            </Button>
+                                          </>
+                                        ) : null}
+                                      </div>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
                           </div>
                         )}
                       </SectionCard>

@@ -301,16 +301,23 @@ test("runs a SandFlow workflow and approves a waiting step inline", async () => 
           runId: "run-9",
           workflowId: "wf-1",
           status: "STATUS_WAITING",
-          steps: [
-            {
-              stepId: "s-approve",
-              name: "Publish release",
-              kind: "KIND_APPROVAL",
-              status: "STATUS_WAITING",
-            },
-          ],
         },
       ],
+    }),
+    GetRun: (body) => ({
+      run: {
+        runId: body.runId,
+        workflowId: "wf-1",
+        status: "STATUS_WAITING",
+        steps: [
+          {
+            stepId: "s-approve",
+            name: "Publish release",
+            kind: "KIND_APPROVAL",
+            status: "STATUS_WAITING",
+          },
+        ],
+      },
     }),
     StartRun: () => ({ run: { runId: "run-10" } }),
     Intervene: () => ({ run: { runId: "run-9" } }),
@@ -319,6 +326,14 @@ test("runs a SandFlow workflow and approves a waiting step inline", async () => 
   expect(
     (await screen.findAllByText("Nightly Release")).length,
   ).toBeGreaterThan(0);
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      organizationId: "org",
+      path: "/delino.sandflow.v1.WorkflowService/GetRun",
+      body: { runId: "run-9" },
+    }),
+  );
   fireEvent.click(await screen.findByRole("button", { name: /Run now/ }));
   await waitFor(() =>
     expect(backend.argsOf("sand_rpc")).toContainEqual(
