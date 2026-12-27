@@ -49,7 +49,7 @@ sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096
 
 Die CLI akzeptiert Zeitangaben wie `90s`, `30m`, `8h` und `7d`.
 
-**Warnung:** Speichern Sie keine Geheimnisse in Labels. Alle Mitglieder und API-Schlüssel können sie lesen.
+**Warnung:** Speichern Sie keine Secrets in Labels. Alle Mitglieder und API-Schlüssel können sie lesen.
 
 Nach dem Erstellen einer Sandbox können Sie ihre Ressourcen, Zeitlimits, Netzwerkeinstellungen und Labels nicht mehr ändern. In der CLI können Sie nicht nach Labels filtern. In der Konsole durchsucht die Suche auf der Seite **Sandboxes** auch die Labels.
 

@@ -87,7 +87,7 @@ Die letzten vier Variablen müssen Sie nicht ändern. Der Wert `process` für `O
 
 Die Agentendaten enthalten den Geräteschlüssel, die Sandbox-Datenträger, Snapshots und Basis-Images. Nur root bzw. unter Windows `SYSTEM` und Administratoren können diese Daten lesen. Sichern Sie `identity.json` nicht, um die Datei auf einem anderen Rechner wiederherzustellen, denn zwei Rechner können sich keine Geräteidentität teilen.
 
-Das Protokoll liegt im JSON-Format vor. Es enthält weder Befehle noch Befehlsausgaben, Dateiinhalte oder Anmeldedaten.
+Das Protokoll liegt im JSON-Format vor. Es enthält weder Befehle noch Befehlsausgaben, Dateiinhalte oder Zugangsdaten.
 
 ## Exitcodes
 

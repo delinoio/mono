@@ -28,7 +28,7 @@ Die Befehle auf dieser Seite sind für Bash geschrieben.
 
    Lassen Sie dieses Terminal geöffnet. Wenn Sie das Gateway mit einem anderen Schlüssel neu starten, kann es die Datenbank nicht mehr lesen.
 
-2. Erstellen Sie das Eigentümerkonto. Verwenden Sie ein Passwort mit mindestens 12 Zeichen.
+2. Erstellen Sie das Inhaberkonto. Verwenden Sie ein Passwort mit mindestens 12 Zeichen.
 
    ```bash
    read -rs -p 'Owner password: ' password
@@ -151,7 +151,7 @@ Die Antwort enthält jetzt `"model":"demo-v2"`.
 ## Aufräumen
 
 1. Widerrufen Sie im zweiten Terminal Ihre Sitzungen, wenn sie nicht bis zu ihrem Ablauf gültig bleiben sollen. Wählen Sie in der Konsole **Abmelden** aus. Eine Sitzung läuft nach 12 Stunden ab.
-2. Entfernen Sie die Anmeldedaten aus dem Terminal:
+2. Entfernen Sie die Zugangsdaten aus dem Terminal:
 
    ```bash
    unset DELINO_GATEWAY_TOKEN DELINO_GATEWAY_WORKSPACE virtual_key

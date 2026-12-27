@@ -27,7 +27,7 @@ Zwei Hilfsmittel beantworten die meisten Fragen zu abgelehnten Anfragen:
 | Meldung                                                                                                  | Ursache und Lösung                                                                                                                                                          |
 | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `incompatible installation state. Use a new database for Delino Gateway`                                 | Die Datenbank gehört zu einem anderen, älteren Produkt. Verwenden Sie eine leere Datenbank.                                                                                 |
-| `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login` | Die Einstellungen sind falsch, das Passwort ist kürzer als 12 Byte, die E-Mail-Adresse ist ungültig oder es gibt bereits einen Eigentümer.                                  |
+| `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login` | Die Einstellungen sind falsch, das Passwort ist kürzer als 12 Byte, die E-Mail-Adresse ist ungültig oder es gibt bereits einen Inhaber.                                     |
 | `This Gateway build includes the API and CLI only.`                                                      | Die ausführbare Datei wurde ohne die Konsole erstellt. Verwenden Sie eine Release-Version oder [kompilieren Sie sie mit der Konsole](/de/guide/gateway/installation#build). |
 
 `GET /readyz` gibt 503 zurück, wenn das Gateway seine Datenbank nicht lesen kann. Mit [Hybrid](/de/guide/gateway/cloud#hybrid) gibt es auch dann 503 zurück, wenn keine gültige Richtlinie vorliegt.
@@ -81,7 +81,7 @@ Ein Budget oder eine Obergrenze für die gesamte Lebensdauer ist ausgeschöpft. 
 
 ### 403 `permission_denied`
 
-- Der Eigentümer des virtuellen Schlüssels hat im Arbeitsbereich nicht mehr die Berechtigung `use`.
+- Der Inhaber des virtuellen Schlüssels hat im Arbeitsbereich nicht mehr die Berechtigung `use`.
 - Eine Inhalts- oder Toolregel hat die Anfrage blockiert. Die `Events` der Anfrage zeigen die Regel an.
 - In der Schlüsselrichtlinie fehlt `TrustedCustomer` für den Kunden-Header oder die Richtlinie erlaubt die Prioritätsklasse nicht.
 - Bei Verwendung von Hybrid ist die Richtlinie abgelaufen.
@@ -103,7 +103,7 @@ Der Alias existiert nicht oder keine Route kann die Anfrage bedienen. Simulieren
 | `credential_unavailable`                                 | Der Anbieterschlüssel fehlt oder sein Secret-Store hat in den letzten 30 Sekunden nicht geantwortet.                                                                                                            |
 | `pool_owner_denied`, `account_owner_denied`              | Der virtuelle Schlüssel und der [Pool oder das Konto](/de/guide/gateway/account-pools#rules) gehören verschiedenen Personen.                                                                                    |
 | `key_holder_denied`                                      | Eine andere Person hat den virtuellen Schlüssel ausgestellt, rotiert oder abgeleitet, oder eine ältere Version hat ihn ausgestellt. [Rotieren Sie den Schlüssel](/de/guide/gateway/virtual-keys#rotate) selbst. |
-| `account_owner_unavailable`                              | Der Eigentümer hat im Arbeitsbereich keine Berechtigung `use` oder hat sein Passwort wiederhergestellt. [Bestätigen Sie das Konto](/de/guide/gateway/account-pools#manage) nach einer Wiederherstellung erneut. |
+| `account_owner_unavailable`                              | Der Inhaber hat im Arbeitsbereich keine Berechtigung `use` oder hat sein Passwort wiederhergestellt. [Bestätigen Sie das Konto](/de/guide/gateway/account-pools#manage) nach einer Wiederherstellung erneut.    |
 | `model_not_offered`                                      | Der Anbieter des Kontos führt das Modell nicht auf. Sehen Sie in `model.list` nach oder fügen Sie den Namen unter `Models` des [Pools](/de/guide/gateway/account-pools#pool) hinzu.                             |
 | `pool_without_accounts`                                  | Der Pool ist leer. [Verbinden Sie ein Konto](/de/guide/gateway/account-pools#connect).                                                                                                                          |
 | `key_unavailable`                                        | Der Anbieterschlüssel ist [gesperrt](/de/guide/gateway/routing#blocked-keys). `Block` in `credential.list` zeigt den Grund und das Ende der Sperre an.                                                          |

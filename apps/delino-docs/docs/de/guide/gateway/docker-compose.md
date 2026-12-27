@@ -31,7 +31,7 @@
    curl --fail --silent --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/readyz
    ```
 
-3. Erstellen Sie einmalig das Eigentümerkonto. Das Passwort muss 12 bis 1024 Byte lang sein.
+3. Erstellen Sie einmalig das Inhaberkonto. Das Passwort muss 12 bis 1024 Byte lang sein.
 
    ```bash
    IFS= read -rs -p 'Owner password: ' password

@@ -36,7 +36,7 @@ Das Ergebnis enthält `KeyID`, `VersionID` und `Token`. Das Gateway speichert nu
 - Wenn Sie `Models` oder `Providers` weglassen, fügt der Schlüssel keine Einschränkung hinzu. Eine leere Liste lässt nichts zu.
 - Ein Limit von null bedeutet, dass es kein Limit gibt. Die Limits werden nie zurückgesetzt. Für ein tägliches, wöchentliches oder monatliches Budget verwenden Sie eine [Richtlinie](/de/guide/gateway/policies#budgets).
 
-Ein Schlüssel funktioniert nur, solange sein Eigentümer im Arbeitsbereich die Berechtigung `use` hat. Verlässt der Eigentümer das Team, erhalten Anfragen mit diesem Schlüssel den Status 403. Verwenden Sie für Anwendungen ein [Dienstkonto](/de/guide/gateway/access#service-accounts) als Eigentümer. Das Dienstkonto benötigt die Berechtigung `use`.
+Ein Schlüssel funktioniert nur, solange sein Inhaber im Arbeitsbereich die Berechtigung `use` hat. Verlässt der Inhaber das Team, erhalten Anfragen mit diesem Schlüssel den Status 403. Verwenden Sie für Anwendungen ein [Dienstkonto](/de/guide/gateway/access#service-accounts) als Inhaber. Das Dienstkonto benötigt die Berechtigung `use`.
 
 Um Ihre [eigenen Konten](/de/guide/gateway/account-pools) zu nutzen, stellen Sie den Schlüssel selbst aus und rotieren Sie ihn selbst. Hat eine andere Person den Schlüssel für Sie ausgestellt, rotiert oder abgeleitet, kann er sie nicht nutzen.
 

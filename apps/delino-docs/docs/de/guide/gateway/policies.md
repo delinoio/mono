@@ -18,7 +18,7 @@ Für Zugriffslisten gilt die Schnittmenge, ein Anbieter muss also in jeder vorha
 
 ## Wirksame Richtlinie anzeigen
 
-Öffnen Sie in der Konsole **Richtlinien**. Wählen Sie **Workspace-Standard** oder **Wirksam für virtuellen Schlüssel**. Die Seite zeigt die Limits, die Zugriffsregeln, die Inhalts- und Toolregeln sowie die geerbten Ebenen an.
+Öffnen Sie in der Konsole **Richtlinien**. Wählen Sie **Arbeitsbereichsstandard** oder **Wirksam für virtuellen Schlüssel**. Die Seite zeigt die Limits, die Zugriffsregeln, die Inhalts- und Toolregeln sowie die geerbten Ebenen an.
 
 Mit der CLI:
 

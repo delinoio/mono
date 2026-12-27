@@ -2,7 +2,7 @@
 
 Ein Anbieter ist ein Upstream-API-Endpunkt. Ein Anbieterschlüssel enthält die Zugangsdaten Ihres Kontos bei diesem Anbieter. Anwendungen erhalten nie einen Anbieterschlüssel.
 
-Um Anbieter und Anbieterschlüssel zu ändern, benötigen Sie die Berechtigung `manage_keys` im Arbeitsbereich. Die [Rollen Eigentümer und Administrator](/de/guide/gateway/access#roles) haben sie.
+Um Anbieter und Anbieterschlüssel zu ändern, benötigen Sie die Berechtigung `manage_keys` im Arbeitsbereich. Die [Rollen Inhaber und Administrator](/de/guide/gateway/access#roles) haben sie.
 
 **Warnung:** Ein Aufruf bei einem echten Anbieter kann Kosten bei diesem Anbieter verursachen. Legen Sie [Limits](/de/guide/gateway/policies) fest, bevor Sie Anwendungen zu ihm leiten.
 

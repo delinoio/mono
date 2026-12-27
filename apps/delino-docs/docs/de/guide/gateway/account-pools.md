@@ -13,7 +13,7 @@ Ein Konto in einem Pool muss Ihr eigenes sein. Wenn Sie es verbinden, erklären 
 
 Das Gateway zeichnet auf, wer diese Erklärung wann abgegeben hat. Es kann sie nicht prüfen, lesen Sie daher zuerst die Bedingungen. Der Anbieter kann seine Regeln ändern oder ein Konto sperren, das sie nicht einhält.
 
-- Nur Ihre eigenen virtuellen Schlüssel und die virtuellen Schlüssel der von Ihnen erstellten Dienstkonten können das Konto nutzen. Niemand sonst kann es nutzen, auch kein Administrator und nicht der Eigentümer der Installation. Diese Personen können nur den Status sehen und das Konto entfernen.
+- Nur Ihre eigenen virtuellen Schlüssel und die virtuellen Schlüssel der von Ihnen erstellten Dienstkonten können das Konto nutzen. Niemand sonst kann es nutzen, auch kein Administrator und nicht der Inhaber der Installation. Diese Personen können nur den Status sehen und das Konto entfernen.
 - Das Gateway verwendet nur dokumentierte APIs des Anbieters mit einem API-Schlüssel, den Sie für diesen Zweck erstellen. Es verwendet nie die gespeicherte Anmeldung eines anderen Werkzeugs.
 
 ### Abonnements mit einer Vorlage {#subscriptions}
@@ -147,7 +147,7 @@ Ein Konto kann mehrere Anbieter haben, einen für jede Basis-URL des Dienstes. D
 
 Eine Route mit `Pool` kann auch `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` und Preise haben. Sie kann `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` und `RetentionDays` nicht haben. Ein Alias mit `LocalOnly` kann keinen Pool verwenden.
 
-Ein Alias kann die Pools mehrerer Personen enthalten. Jede Person erreicht nur den eigenen Pool. Nur der Eigentümer kann einen Pool erstellen oder ändern, ein Administrator kann ihn aber löschen. Wenn Sie [eine Sicherung wiederherstellen](/de/guide/gateway/backup-upgrade#restore), bleiben die Pools anderer Personen in ihrem aktuellen Zustand.
+Ein Alias kann die Pools mehrerer Personen enthalten. Jede Person erreicht nur den eigenen Pool. Nur der Inhaber kann einen Pool erstellen oder ändern, ein Administrator kann ihn aber löschen. Wenn Sie [eine Sicherung wiederherstellen](/de/guide/gateway/backup-upgrade#restore), bleiben die Pools anderer Personen in ihrem aktuellen Zustand.
 
 ## Tarif und Nutzung ansehen {#usage}
 

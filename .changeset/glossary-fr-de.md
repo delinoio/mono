@@ -6,8 +6,11 @@
 "@apps/gateway": patch
 "delino-gateway": patch
 "@apps/gateway-cloud": patch
+"@apps/lino": patch
 "@apps/ownsand": patch
+"@apps/sandcrew": patch
+"@apps/sandflow": patch
 "@apps/sandrun": patch
 ---
 
-Use the glossary terms in the French translations.
+Use the glossary terms in the French and German translations.
