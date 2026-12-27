@@ -93,7 +93,12 @@ export function resolveChildEnv(baseEnv, platform = process.platform) {
       ProductionConsoleOrigin,
       ...DevelopmentConsoleOrigins,
       ...(env.ACCOUNTS_API_URL
-        ? ["https://console.delino.io", "http://127.0.0.1:14100"]
+        ? [
+            "https://console.delino.io",
+            "http://127.0.0.1:14100",
+            "https://console.delino.localhost",
+            "http://console.delino.localhost",
+          ]
         : []),
     ].join(","),
     platform,

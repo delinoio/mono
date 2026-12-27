@@ -201,6 +201,9 @@ func (h OrganizationHandler) ListOrganizations(ctx context.Context, req *connect
 	if err != nil {
 		return nil, err
 	}
+	if h.Directory != nil {
+		return h.listShared(ctx, p.ID, req.Msg)
+	}
 	limit, after, err := pageArgs(req.Msg.GetPageSize(), req.Msg.GetPageToken())
 	if err != nil {
 		return nil, err
@@ -237,6 +240,11 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 	if err != nil {
 		return nil, err
 	}
+	return h.deleteOrganization(ctx, orgID, false)
+}
+
+func (h OrganizationHandler) deleteOrganization(ctx context.Context, orgID string, fromDirectory bool) (*connect.Response[ownsandv1.DeleteOrganizationResponse], error) {
+	var err error
 	var removedDevices []string
 	var exportFailures []snapshotExportOutcome
 	var unlink billing.Change
@@ -248,7 +256,13 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// The organization lock also serializes the deletion with concurrent
 		// creates in the organization and with an ownership transfer.
-		p, _, err := h.authorizeOwnerLocked(ctx, tx, orgID)
+		p := auth.SystemPrincipal
+		var err error
+		if fromDirectory {
+			err = lockOrganization(ctx, tx, orgID)
+		} else {
+			p, _, err = h.authorizeOwnerLocked(ctx, tx, orgID)
+		}
 		if err != nil {
 			return err
 		}

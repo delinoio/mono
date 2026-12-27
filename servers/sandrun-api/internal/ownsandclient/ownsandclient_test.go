@@ -716,3 +716,26 @@ func TestSDKPauseAndResumeSandbox(t *testing.T) {
 		t.Fatalf("ResumeSandbox = %v, %v, want a wire unavailable error", sb, err)
 	}
 }
+
+func TestManagedCredentials(t *testing.T) {
+	const org = "01943da3-1122-7123-8abc-000000000001"
+	procedure := ownsandv1connect.DeviceServiceListDevicesProcedure
+	server := httptest.NewUnstartedServer(connect.NewUnaryHandler(procedure, func(_ context.Context, req *connect.Request[ownsandv1.ListDevicesRequest]) (*connect.Response[ownsandv1.ListDevicesResponse], error) {
+		if req.Msg.OrganizationId != org || req.Header().Get("Delino-Managed-Organization") != org || req.Header().Get("Authorization") != "Bearer machine-token" {
+			t.Error("missing managed organization or machine credential")
+		}
+		return connect.NewResponse(&ownsandv1.ListDevicesResponse{}), nil
+	}))
+	server.Config.Protocols = new(http.Protocols)
+	server.Config.Protocols.SetUnencryptedHTTP2(true)
+	server.Start()
+	defer server.Close()
+	factory := ownsandclient.SDKFactory{BaseURL: server.URL, TokenSource: func(context.Context) (string, error) { return "machine-token", nil }}
+	client, err := factory.New(org, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ListDevices(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}

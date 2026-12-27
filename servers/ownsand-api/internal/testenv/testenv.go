@@ -423,7 +423,7 @@ type Org struct {
 }
 
 // FixtureRPCTimeout bounds each organization fixture helper (NewOrg,
-// NewUnlinkedOrg, Join and allowBilling) and each device fixture helper
+// NewUnlinkedOrg, Join and AllowBilling) and each device fixture helper
 // (EnrollDevice, EnrollDeviceT, SessionCredential and SessionCredentialT) as a
 // whole. The Env clients have no HTTP timeout and the billing update has no
 // statement timeout, so without the bound a stalled control plane or a held
@@ -440,21 +440,21 @@ func (e *Env) fixtureContext(t testing.TB) (context.Context, context.CancelFunc)
 }
 
 // NewOrg creates an organization owned by owner in good billing standing
-// (see allowBilling), invites an admin and a member and creates an API key.
+// (see AllowBilling), invites an admin and a member and creates an API key.
 // The whole setup is bounded by FixtureRPCTimeout.
 func (e *Env) NewOrg(owner string) *Org {
 	e.T.Helper()
 	ctx, cancel := e.fixtureContext(e.T)
 	defer cancel()
 	org := e.newUnlinkedOrg(ctx, owner)
-	e.allowBilling(ctx, org.ID)
+	e.AllowBilling(ctx, org.ID)
 	return org
 }
 
-// TestBillingAccountID is the billing account that allowBilling links.
+// TestBillingAccountID is the billing account that AllowBilling links.
 const TestBillingAccountID = "01900000-0000-7000-8000-00000000b111"
 
-// allowBilling links the organization to TestBillingAccountID in the status
+// AllowBilling links the organization to TestBillingAccountID in the status
 // cache with the status ALLOWED, without Delino Accounts, so the tests that
 // do not test billing run as an organization in good standing.
 //
@@ -463,7 +463,7 @@ const TestBillingAccountID = "01900000-0000-7000-8000-00000000b111"
 // without logging billing_status_stale warnings. Billing tests that need a
 // real sync time link through a fake Delino Accounts instead; remove this
 // when every test environment links through one.
-func (e *Env) allowBilling(ctx context.Context, orgID string) {
+func (e *Env) AllowBilling(ctx context.Context, orgID string) {
 	e.T.Helper()
 	if _, err := e.DB.Pool.Exec(ctx, `UPDATE organization_billing SET billing_account_id = $2, phase = $3, reason = $4,
 		blocked_since = NULL, suspend_time = NULL, remote_blocked_since = NULL, status_sync_time = $5, status_sequence = 0, update_time = $6 WHERE organization_id = $1`,

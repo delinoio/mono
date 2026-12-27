@@ -122,7 +122,9 @@ func Register(r *app.Registry, factory ownsandclient.Factory, m *metrics.Metrics
 			}, nil
 		},
 	})
-	r.AddDailyJob(jobs.Job{Name: "reencrypt_ownsand_links", Run: func(ctx context.Context, _ time.Time) (int64, error) { return l.Reencrypt(ctx, l.svc.Secrets) }})
+	if l.svc.Directory == nil {
+		r.AddDailyJob(jobs.Job{Name: "reencrypt_ownsand_links", Run: func(ctx context.Context, _ time.Time) (int64, error) { return l.Reencrypt(ctx, l.svc.Secrets) }})
+	}
 	return l
 }
 
@@ -197,6 +199,17 @@ func (l *Links) client(ctx context.Context, orgID string, any bool) (ownsandclie
 	l.mu.Unlock()
 	if ok && cached.revision == lk.CredentialRevision {
 		return cached.client, lk, nil
+	}
+	if s.Directory != nil {
+		if lk.OwnSandOrganizationID != orgID || keyID != "" || len(ciphertext) != 0 {
+			return nil, lk, api.ErrPrecondition("invalid managed OwnSand link")
+		}
+		inner, err := l.factory.New(orgID, "")
+		if err != nil {
+			return nil, lk, err
+		}
+		built = cachedClient{revision: lk.CredentialRevision, client: l.instrument(orgID, inner, nil)}
+		return built.client, lk, nil
 	}
 	key, err := s.Secrets.Open(secrets.Sealed{KeyID: keyID, Ciphertext: ciphertext}, associatedData(orgID))
 	if err != nil {
@@ -462,12 +475,12 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 	if err != nil {
 		return nil, err
 	}
+	if s.Directory != nil {
+		return nil, api.ErrPrecondition("Accounts manages the OwnSand connection")
+	}
 	ownsandOrg, err := api.NormalizeID("ownsand_organization_id", req.Msg.GetOwnsandOrganizationId())
 	if err != nil {
 		return nil, err
-	}
-	if s.Directory != nil && ownsandOrg != c.OrganizationID {
-		return nil, api.ErrPermission("select the same OwnSand organization")
 	}
 	key := req.Msg.GetOwnsandApiKey()
 	if err := validateAPIKey(key); err != nil {
@@ -640,6 +653,10 @@ func (h *Handler) GetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 	resp := &sandrunv1.GetOwnSandLinkResponse{}
 	if ok {
 		resp.Link = lk.proto()
+		if s.Directory != nil {
+			resp.Link.CredentialSet = false
+			resp.Link.CredentialSetAt = nil
+		}
 	}
 	return connect.NewResponse(resp), nil
 }
@@ -655,6 +672,9 @@ func (h *Handler) RemoveOwnSandLink(ctx context.Context, req *connect.Request[sa
 	c, err := s.Authorize(ctx, s.DB.Pool, req.Msg.GetOrganizationId(), authz.ActionManageIntegrations)
 	if err != nil {
 		return nil, err
+	}
+	if s.Directory != nil {
+		return nil, api.ErrPrecondition("Accounts manages the OwnSand connection")
 	}
 	expectedID := req.Msg.ExpectedOwnsandLinkId
 	if expectedID != nil {

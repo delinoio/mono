@@ -23,6 +23,7 @@ import (
 
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/internal/flyproxy"
+	"github.com/delinoio/mono/servers/internal/logtomachine"
 	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
@@ -134,8 +135,10 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 		}
 	}
 
+	ownSand := ownsandclient.SDKFactory{BaseURL: cfg.OwnSandAPIOrigin, Logger: logger}
 	var directory api.Directory
 	if cfg.AccountsURL != "" {
+		ownSand.TokenSource = logtomachine.New(cfg.TokenEndpoint, cfg.MachineClientID, cfg.MachineSecret, config.DefaultOwnSandAPIOrigin, productaccess.ManagedScope).Token
 		directory = productaccess.New(cfg.AccountsURL, cfg.TokenEndpoint, cfg.MachineClientID, cfg.MachineSecret, accounts.Product_PRODUCT_SANDRUN)
 	}
 	a, err := app.New(app.Options{
@@ -154,7 +157,7 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 		ClientAddressMode: cfg.ClientAddressMode,
 		Metrics:           tel.MeterProvider,
 		Extensions: layers.Extensions(layers.Options{
-			OwnSand:        ownsandclient.SDKFactory{BaseURL: cfg.OwnSandAPIOrigin, Logger: logger},
+			OwnSand:        ownSand,
 			OwnSandRemoval: link.RemovalOptions{ReclaimLegacy: cfg.ReclaimLegacyOwnSandRemovals},
 			GitHub:         gh,
 		}, &layers.Layers{}),

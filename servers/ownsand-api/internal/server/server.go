@@ -39,5 +39,5 @@ func NewHandler(opts Options) http.Handler {
 		mux.Handle(m.Path, m.Handler)
 	}
 	// The relay reads Ownsand-Relay-Grant-Id from browser clients.
-	return cors.Handler(opts.CORSOrigins, mux, "Ownsand-Relay-Grant-Id")
+	return cors.Handler(opts.CORSOrigins, mux, "Ownsand-Relay-Grant-Id", "Delino-Key-Scope")
 }

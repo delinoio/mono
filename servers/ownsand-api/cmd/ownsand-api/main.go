@@ -19,9 +19,12 @@ import (
 	"syscall"
 	"time"
 
+	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
@@ -164,7 +167,12 @@ func run() (runErr error) {
 	// the signal context and the background workers have stopped.
 	billingUnlinkCtx, stopBillingUnlinks := context.WithCancel(context.Background())
 	defer stopBillingUnlinks()
+	var directory api.Directory
+	if cfg.SandRunClientID != "" {
+		directory = productaccess.New(cfg.Accounts.APIOrigin, cfg.Accounts.TokenEndpoint, cfg.Accounts.ClientID, cfg.Accounts.ClientSecret, accountsv1.Product_PRODUCT_OWNSAND)
+	}
 	a, err := app.New(app.Options{
+		Directory: directory, SandRunClientID: cfg.SandRunClientID,
 		DB:                database,
 		SyncAgentReleases: useTestReleaseCatalog != "1",
 		Logger:            logger,

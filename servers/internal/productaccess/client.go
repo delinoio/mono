@@ -17,8 +17,10 @@ import (
 )
 
 const (
-	Audience           = "https://accounts.api.delino.io"
-	OrganizationHeader = "Delino-Organization-Id"
+	Audience                  = "https://accounts.api.delino.io"
+	ManagedOrganizationHeader = "Delino-Managed-Organization"
+	ManagedScope              = "ownsand:run-sandboxes"
+	OrganizationHeader        = "Delino-Organization-Id"
 )
 
 var (
@@ -140,6 +142,25 @@ func (client *Client) Activate(ctx context.Context, organization, membership str
 		return ErrDenied
 	}
 	if err != nil || response.Msg.GetActivation().GetProduct() != client.product || !response.Msg.Activation.GetActivateTime().IsValid() {
+		return ErrUnavailable
+	}
+	return nil
+}
+
+// CheckService verifies machine-only access without creating a user grant.
+// The receiving server must authenticate clientID before calling this method.
+func (client *Client) CheckService(ctx context.Context, organization, clientID string) error {
+	if client.product != v1.Product_PRODUCT_OWNSAND || clientID == "" {
+		return ErrDenied
+	}
+	response, err := client.service.CheckProductAccess(ctx, connect.NewRequest(&v1.CheckProductAccessRequest{
+		Product: client.product, OrganizationId: organization, DelegatingClientId: clientID,
+	}))
+	switch connect.CodeOf(err) {
+	case connect.CodeNotFound, connect.CodePermissionDenied:
+		return ErrDenied
+	}
+	if err != nil || !response.Msg.CreateTime.IsValid() || response.Msg.MembershipId != "" || response.Msg.Owner || response.Msg.Role != 0 {
 		return ErrUnavailable
 	}
 	return nil

@@ -18,6 +18,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/internal/connectcode"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 )
@@ -186,7 +187,16 @@ func (a *authInterceptor) authenticate(ctx context.Context, procedure string, he
 	if _, ok := auth.PrincipalFrom(ctx); ok {
 		return ctx, nil
 	}
-	p, err := a.authn.Authenticate(ctx, header.Get("Authorization"), clientAddr(ctx))
+	var p auth.Principal
+	var err error
+	if a.authn.Service != nil && a.authn.Service.Directory != nil && header.Get("Delino-Acting-User") != "" {
+		return ctx, errPermission("acting user delegation is not supported")
+	}
+	if org := header.Get(productaccess.ManagedOrganizationHeader); org != "" {
+		p, err = a.authn.managed(ctx, procedure, org, header.Get("Authorization"))
+	} else {
+		p, err = a.authn.Authenticate(ctx, header.Get("Authorization"), clientAddr(ctx))
+	}
 	if err != nil {
 		return ctx, err
 	}
@@ -220,6 +230,12 @@ func (a *authInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 		ctx, err := a.authenticate(ctx, req.Spec().Procedure, req.Header())
 		if err != nil {
 			return nil, err
+		}
+		if s := a.authn.Service; s != nil && s.Directory != nil {
+			ctx, err = s.prepareShared(ctx, req)
+			if err != nil {
+				return nil, err
+			}
 		}
 		return next(ctx, req)
 	}
@@ -318,18 +334,24 @@ func (a *Authenticator) apiKey(ctx context.Context, token, client string) (auth.
 		return fail()
 	}
 	hash := auth.HashSecret(token)
-	var id, orgID string
+	var id, orgID, creator, member string
 	var stored []byte
-	err := s.DB.Pool.QueryRow(ctx, `SELECT k.api_key_id::text, k.organization_id::text, k.secret_sha256
+	err := s.DB.Pool.QueryRow(ctx, `SELECT k.api_key_id::text, k.organization_id::text, k.secret_sha256, k.created_by_id, COALESCE(k.personal_membership_id::text,'')
 		FROM api_keys k JOIN organizations o ON o.organization_id = k.organization_id
-		WHERE k.secret_sha256 = $1 AND k.revoke_time IS NULL`, hash).Scan(&id, &orgID, &stored)
+		WHERE k.secret_sha256 = $1 AND k.revoke_time IS NULL`, hash).Scan(&id, &orgID, &stored, &creator, &member)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !auth.HashEqual(stored, hash)) {
 		return fail()
 	}
 	if err != nil {
 		return auth.Principal{}, s.internal(ctx, "load api key", err)
 	}
-	return auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_API_KEY, ID: id, OrganizationID: orgID}, nil
+	p := auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_API_KEY, ID: id, OrganizationID: orgID}
+	if s.Directory != nil {
+		p.KeyCreator, p.KeyMembership = creator, member
+	} else if member != "" {
+		return fail()
+	}
+	return p, nil
 }
 
 func (a *Authenticator) deviceSession(ctx context.Context, token string) (auth.Principal, error) {

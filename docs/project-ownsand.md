@@ -64,6 +64,8 @@ The project has one hosted server deployable (the control plane on the shared VP
 
 ### Identity and access
 
+- In [shared mode](servers-ownsand-api-foundation.md#shared-directory), Accounts supplies the organization and product grant. Personal API keys have the same limited operations as organization keys and require a current membership and grant. SandRun uses its own machine credential for managed sandboxes. The local membership rules below apply to standalone installations.
+
 - People authenticate with Logto access tokens according to the [authentication contract](repository-auth-contract.md). The Logto user ID (`sub`) is the user ID in every OwnSand table.
 - OwnSand stores organizations, memberships and invitations in its own tables. It does not use Logto Organizations.
 - Roles use the enum identifiers `owner`, `admin` and `member`. `admin` includes every permission of `member`, and `owner` every permission of `admin`, except that the `owner` cannot leave the organization without first transferring ownership. The [control plane contract](servers-ownsand-api-foundation.md#authorization) owns the authorization matrix.

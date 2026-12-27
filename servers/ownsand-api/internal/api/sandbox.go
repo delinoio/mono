@@ -123,10 +123,14 @@ func (s *Service) lookupIdempotent(ctx context.Context, q db.Querier, orgID, key
 	if err != nil {
 		return nil, err
 	}
+	sb, err := loadSandbox(ctx, q, orgID, sandboxID, false)
+	if err != nil {
+		return nil, err
+	}
 	if !auth.HashEqual(stored, hashes.canonical) && (hashes.legacy == nil || !auth.HashEqual(stored, hashes.legacy)) {
 		return nil, errAlreadyExists("the idempotency_key was used with other parameters")
 	}
-	return loadSandbox(ctx, q, orgID, sandboxID, false)
+	return sb, nil
 }
 
 // placementDevices locks every non-removed device of the organization in
@@ -489,12 +493,12 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		if _, err := tx.Exec(ctx, `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, source_base_image, source_snapshot_id,
 			source_template_id, resolved_snapshot_id, vcpu_count, memory_mib, disk_gib, guest_os, host_os, arch, network_mode, labels,
 			idle_ttl_ms, max_ttl_ms, idle_ttl_ns, max_ttl_ns, idle_deadline, idle_deadline_ns_remainder, max_deadline, max_deadline_ns_remainder,
-			machine_lineage, created_by_kind, created_by_id, create_time, create_time_ns_remainder, no_max_ttl)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)`,
+			machine_lineage, created_by_kind, created_by_id, create_time, create_time_ns_remainder, no_max_ttl, managed)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)`,
 			sandboxID, orgID, decision.DeviceID, int16(ownsandv1.SandboxState_SANDBOX_STATE_CREATING), base, srcSnapshot, srcTemplate, resolved,
 			sreq.VCPUCount, sreq.MemoryMiB, sreq.DiskGiB, int16(sreq.GuestOS), int16(hostOS), int16(arch), int16(network), string(labels),
 			idle.Milliseconds(), maxTTL.Milliseconds(), idle.Nanoseconds(), maxTTLNs, idleDeadline, idleRemainder, maxDeadline, maxRemainder,
-			machine, int16(p.Kind), p.ID, createdTime, createdRemainder, noMaxTTL); err != nil {
+			machine, int16(p.Kind), p.ID, createdTime, createdRemainder, noMaxTTL, p.ManagedClient != ""); err != nil {
 			return err
 		}
 		expireTime, expireRemainder := db.SplitTimestamp(createdAt.Add(idempotencyLifetime))
@@ -880,8 +884,9 @@ func (h SandboxHandler) ListSandboxes(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, err
 	}
-	where := []string{"s.organization_id = $1", "s.sandbox_id > $2"}
-	args := []any{orgID, afterKey(after)}
+	p, _ := auth.PrincipalFrom(ctx)
+	where := []string{"s.organization_id = $1", "s.sandbox_id > $2", "s.managed = $3"}
+	args := []any{orgID, afterKey(after), p.ManagedClient != ""}
 	if m.DeviceId != nil {
 		deviceID, err := normalizeID("device_id", m.GetDeviceId())
 		if err != nil {
