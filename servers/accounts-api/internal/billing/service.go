@@ -96,6 +96,13 @@ type Service struct {
 	subscriptionCancellationBudget  time.Duration
 	subscriptionCancellationTimeout time.Duration
 
+	// accountDeletionReconcileBudget bounds how long one worker pass spends
+	// reconciling pending account deletions, and accountDeletionCallTimeout
+	// bounds one Logto DeleteUser call. They are fields so tests can shorten
+	// them.
+	accountDeletionReconcileBudget time.Duration
+	accountDeletionCallTimeout     time.Duration
+
 	// wake asks the worker to charge queued automatic top-ups at once.
 	wake chan struct{}
 
@@ -143,6 +150,9 @@ func New(cfg Config) *Service {
 		subscriptionCancellationRun:     make(chan struct{}, 1),
 		subscriptionCancellationBudget:  subscriptionCancellationBudget,
 		subscriptionCancellationTimeout: subscriptionCancellationTimeout,
+
+		accountDeletionReconcileBudget: accountDeletionReconcileBudget,
+		accountDeletionCallTimeout:     accountDeletionCallTimeout,
 	}
 }
 

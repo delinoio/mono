@@ -15,9 +15,23 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 )
 
-// accountDeletionSettleTimeout bounds local cleanup after an external Logto
-// user deletion has succeeded.
-const accountDeletionSettleTimeout = 10 * time.Second
+const (
+	// accountDeletionSettleTimeout bounds local cleanup after an external Logto
+	// user deletion has succeeded.
+	accountDeletionSettleTimeout = 10 * time.Second
+	// accountDeletionReconcileBudget bounds how long one worker pass spends
+	// reconciling pending account deletions so a Logto outage cannot consume
+	// the shared worker deadline and starve later billing tasks.
+	accountDeletionReconcileBudget = 15 * time.Second
+	// accountDeletionReconcilePassShare caps the budget of a pass whose context
+	// has a deadline at this fraction of the remaining pass time.
+	accountDeletionReconcilePassShare = 4
+	// accountDeletionCallTimeout bounds one Logto DeleteUser call during
+	// background reconciliation.
+	accountDeletionCallTimeout = 5 * time.Second
+)
+
+var errAccountDeletionReconcileBudgetSpent = errors.New("account deletion reconcile budget spent")
 
 // ErrAccountDeletionBlocked reports that a pending account deletion cannot
 // finish because the user still owns a live billing account.
@@ -184,38 +198,105 @@ func (s *Service) CompleteAccountDeletion(ctx context.Context, userID string) er
 
 // ReconcilePendingAccountDeletions finishes any durable account_deletions jobs
 // whose Logto deletion or local cleanup did not complete during the request.
+// It bounds its own work budget independently of the parent worker pass so a
+// Logto outage leaves the parent context active for subsequent billing tasks.
 func (s *Service) ReconcilePendingAccountDeletions(ctx context.Context) error {
-	rows, err := s.db.Pool.Query(ctx, `SELECT user_id FROM account_deletions
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	budget := s.accountDeletionReconcileBudget
+	if budget <= 0 {
+		budget = accountDeletionReconcileBudget
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)/accountDeletionReconcilePassShare)
+	}
+	if budget <= 0 {
+		return nil
+	}
+	callTimeout := s.accountDeletionCallTimeout
+	if callTimeout <= 0 {
+		callTimeout = accountDeletionCallTimeout
+	}
+
+	started := s.elapsed()
+	reconcileCtx, cancel := context.WithTimeoutCause(ctx, budget, errAccountDeletionReconcileBudgetSpent)
+	defer cancel()
+
+	rows, err := s.db.Pool.Query(reconcileCtx, `SELECT user_id FROM account_deletions
 		WHERE complete_time IS NULL
 		ORDER BY request_time ASC, user_id ASC
 		LIMIT 100`)
 	if err != nil {
+		if ctx.Err() == nil && errors.Is(context.Cause(reconcileCtx), errAccountDeletionReconcileBudgetSpent) {
+			s.logger.WarnContext(ctx, "account_deletion_reconcile_budget_spent",
+				slog.Int64("elapsed_ms", s.elapsed().Sub(started).Milliseconds()),
+				slog.Int64("budget_ms", budget.Milliseconds()),
+				slog.Int("attempted", 0),
+				slog.Int("failed", 0))
+			return nil
+		}
 		return err
 	}
 	userIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
+		if ctx.Err() == nil && errors.Is(context.Cause(reconcileCtx), errAccountDeletionReconcileBudgetSpent) {
+			s.logger.WarnContext(ctx, "account_deletion_reconcile_budget_spent",
+				slog.Int64("elapsed_ms", s.elapsed().Sub(started).Milliseconds()),
+				slog.Int64("budget_ms", budget.Milliseconds()),
+				slog.Int("attempted", 0),
+				slog.Int("failed", 0))
+			return nil
+		}
 		return err
 	}
+
 	var firstErr error
+	attempted, failed := 0, 0
 	for _, userID := range userIDs {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if reconcileCtx.Err() != nil {
+			s.logger.WarnContext(ctx, "account_deletion_reconcile_budget_spent",
+				slog.Int64("elapsed_ms", s.elapsed().Sub(started).Milliseconds()),
+				slog.Int64("budget_ms", budget.Milliseconds()),
+				slog.Int("attempted", attempted),
+				slog.Int("failed", failed))
+			return firstErr
+		}
+		attempted++
 		if deleter, ok := s.directory.(directory.UserDeleter); ok {
-			if err := deleter.DeleteUser(ctx, userID); err != nil {
+			callCtx, callCancel := context.WithTimeout(reconcileCtx, callTimeout)
+			err := deleter.DeleteUser(callCtx, userID)
+			callCancel()
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				failed++
 				s.logger.WarnContext(ctx, "account_deletion_reconcile_logto_failed",
 					slog.String("user_id", userID),
 					slog.Any("error", err))
 				if firstErr == nil {
 					firstErr = err
 				}
+				if reconcileCtx.Err() != nil {
+					s.logger.WarnContext(ctx, "account_deletion_reconcile_budget_spent",
+						slog.Int64("elapsed_ms", s.elapsed().Sub(started).Milliseconds()),
+						slog.Int64("budget_ms", budget.Milliseconds()),
+						slog.Int("attempted", attempted),
+						slog.Int("failed", failed))
+					return firstErr
+				}
 				continue
 			}
 		}
-		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), accountDeletionSettleTimeout)
+		settleCtx, settleCancel := context.WithTimeout(context.WithoutCancel(ctx), accountDeletionSettleTimeout)
 		err := s.CompleteAccountDeletion(settleCtx, userID)
-		cancel()
+		settleCancel()
 		if err != nil {
+			failed++
 			s.logger.WarnContext(ctx, "account_deletion_reconcile_failed",
 				slog.String("user_id", userID),
 				slog.Any("error", err))

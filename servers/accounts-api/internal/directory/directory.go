@@ -495,13 +495,32 @@ type Fake struct {
 	// onUser, when set, runs at the start of every User call, outside the
 	// lock. Tests use it to move time or hold locks during a lookup.
 	onUser func()
+	// onDeleteUser, when set, runs at the start of every DeleteUser call,
+	// outside the lock. If it returns an error, DeleteUser returns that error.
+	onDeleteUser func(context.Context, string) error
 }
 
 // NewFake returns an empty fake directory.
 func NewFake() *Fake { return &Fake{users: map[string]User{}, deleted: map[string]bool{}} }
 
+// SetOnDeleteUser registers fn to run at the start of every DeleteUser call;
+// nil removes it.
+func (f *Fake) SetOnDeleteUser(fn func(context.Context, string) error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onDeleteUser = fn
+}
+
 // DeleteUser implements UserDeleter.
-func (f *Fake) DeleteUser(_ context.Context, userID string) error {
+func (f *Fake) DeleteUser(ctx context.Context, userID string) error {
+	f.mu.Lock()
+	hook := f.onDeleteUser
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, userID); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.DeleteErr != nil {
