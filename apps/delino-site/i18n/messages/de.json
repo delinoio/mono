@@ -62,7 +62,7 @@
   "home.why.open.body": "Quelloffene Clients, SDKs, BYOA und Delino Gateway unter der Apache-2.0-Lizenz sowie Backend-Dienste mit einsehbarem Quellcode.",
   "home.why.privacyCta": "Datenschutz und Hardware",
   "home.why.aboutCta": "Über Delino",
-  "lino.preview.eyebrow": "Persönlicher Assistent · macOS & Windows",
+  "lino.preview.eyebrow": "Persönlicher Assistent · Desktop und Mobilgeräte",
   "lino.preview.windowLabel": "Vorschau von Lino Desktop",
   "lino.preview.navChat": "Chat",
   "lino.preview.navMemories": "Erinnerungen",
@@ -86,5 +86,12 @@
   "developers.stack.byoaSub": "Coding-Agenten für den Desktop",
   "footer.accounts": "Delino Accounts",
   "footer.copyright": "© Delino",
-  "footer.navLabel": "Fußzeile"
+  "footer.navLabel": "Fußzeile",
+  "developers.stack.automation": "Agenten und Workflows",
+  "developers.stack.sandcrewSub": "Programmiersitzungen",
+  "developers.stack.sandflowSub": "Workflow-Ausführungen und Genehmigungen",
+  "developers.stack.clients": "Verbindungsmöglichkeiten",
+  "developers.stack.consoleSub": "Webbrowser",
+  "developers.stack.delidevSub": "Desktop und Mobilgeräte",
+  "developers.stack.cliSub": "Terminal"
 }

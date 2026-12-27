@@ -7,7 +7,7 @@ outline: false
 
 # Privacy and hardware boundaries
 
-Delino software is designed around a straightforward rule: keep your execution and sensitive data on machines you control, and make every permission boundary explicit.
+Running a sandbox on your machine keeps its disk local. It does not mean every record stays on that machine. Delino services store the information needed to coordinate your work, and model providers process the requests you send to them.
 
 ## Where your data stays
 
@@ -16,10 +16,18 @@ Delino software is designed around a straightforward rule: keep your execution a
 | Lino saved notes, links, files, and generated documents | Stored by Delino under your signed-in account, with access limited to that account. Deleting a memory removes its content, notes, inference, and links in one transaction. |
 | Lino background task execution                          | Runs inside a temporary read-only sandbox on your OwnSand device. Sandboxes have no access to your desktop or other local files.                                           |
 | OwnSand sandbox disks and local snapshots               | Stay on the device that runs the sandbox. A snapshot leaves your device only if you explicitly export it.                                                                  |
-| Command output and sandbox file transfers               | Sent directly between your computer and your device when the network allows it; otherwise forwarded by a Delino relay without storage.                                     |
+| OwnSand command output and sandbox file transfers       | Sent directly between your computer and your device when the network allows it; otherwise forwarded by a Delino relay without storage.                                     |
+| SandRun jobs and dev sessions                           | SandRun manages the queue and session status. The work runs in virtual machines on your OwnSand devices.                                                                   |
+| SandCrew agent conversations                            | SandCrew stores the session transcript. The agent runs in a sandbox and sends requests to the selected model provider.                                                     |
+| SandFlow workflows                                      | SandFlow stores workflow definitions, triggers, memory revisions, and run history, including approvals and step results.                                                   |
 | Self-hosted Delino Gateway database, keys, and logs     | Stay entirely inside your own Delino Gateway installation.                                                                                                                 |
+| Gateway Cloud                                           | The hosted service stores workspace settings, encrypted provider credentials, and usage records.                                                                           |
 | BYOA agent prompts and sessions                         | Stay on the user’s computer and with the agent’s own model provider. Delino receives nothing.                                                                              |
 | Billing accounts, credit, and invoices                  | Managed in [Delino Accounts](https://accounts.delino.io). Polar processes payments and holds payment details.                                                              |
+
+## Access across products
+
+[Delino Accounts](https://accounts.delino.io) manages organization membership and product roles. Signing in to Delino Console or DeliDev does not grant access to every product. The Delino CLI uses a separate API key for each service. Each service checks your permissions before it returns data.
 
 ## Explicit boundaries in Lino
 

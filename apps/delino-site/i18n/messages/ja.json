@@ -62,7 +62,7 @@
   "home.why.open.body": "クライアント、SDK、BYOA、Delino Gateway は Apache 2.0 ライセンスのもとでオープンソースとして公開されており、バックエンドサービスのソースコードも閲覧できます。",
   "home.why.privacyCta": "プライバシーとハードウェア",
   "home.why.aboutCta": "Delino について",
-  "lino.preview.eyebrow": "パーソナルアシスタント · macOS・Windows 対応",
+  "lino.preview.eyebrow": "パーソナルアシスタント · デスクトップ＆モバイル",
   "lino.preview.windowLabel": "Lino デスクトップ版のプレビュー",
   "lino.preview.navChat": "チャット",
   "lino.preview.navMemories": "メモリー",
@@ -86,5 +86,12 @@
   "developers.stack.byoaSub": "デスクトップ向けコーディングエージェント",
   "footer.accounts": "Delino Accounts",
   "footer.copyright": "© Delino",
-  "footer.navLabel": "フッター"
+  "footer.navLabel": "フッター",
+  "developers.stack.automation": "エージェントとワークフロー",
+  "developers.stack.sandcrewSub": "コーディングセッション",
+  "developers.stack.sandflowSub": "ワークフローの実行と承認",
+  "developers.stack.clients": "接続方法",
+  "developers.stack.consoleSub": "Web ブラウザー",
+  "developers.stack.delidevSub": "デスクトップとモバイル",
+  "developers.stack.cliSub": "ターミナル"
 }

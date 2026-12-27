@@ -80,6 +80,37 @@ describe("home", () => {
         await expect(browser.locator(visualSelector)).toBeVisible();
       }
       await expect(browser.locator(".site-footer")).toBeVisible();
+      await expect(
+        browser.locator('.site-footer a[href="https://console.delino.io"]'),
+      ).toHaveText("Delino Console");
+    }
+  });
+
+  test("keeps the developer stack readable on narrow and wide screens", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/ko/developers");
+    const diagram = browser.locator(".site-stack-card");
+    for (const name of [
+      "SandCrew",
+      "SandFlow",
+      "Delino Console",
+      "DeliDev",
+      "Delino CLI",
+    ]) {
+      await expect(diagram).toContainText(name);
+    }
+    for (const width of [360, 768, 1280]) {
+      await browser.setViewport({ width, height: 900 });
+      const fits = await browser.evaluate(() => {
+        const card = document.querySelector(".site-stack-card")!;
+        return (
+          card.scrollWidth <= card.clientWidth &&
+          card.getBoundingClientRect().right <= window.innerWidth
+        );
+      });
+      expect(fits, `developer stack at ${width}px`).toBe(true);
     }
   });
 
@@ -126,6 +157,10 @@ describe("home", () => {
       "Delino Gateway",
       "OwnSand",
       "SandRun",
+      "SandCrew",
+      "SandFlow",
+      "DeliDev",
+      "Delino CLI",
       "BYOA by Delino",
     ]);
     await expect(browser.locator("body")).toContainText(
@@ -146,7 +181,7 @@ describe("home", () => {
       ).toBeVisible();
 
       await agent.assert(
-        "the page highlights Lino and lists four developer product feature cards",
+        "the page highlights Lino and lists eight developer product feature cards",
       );
     },
   );

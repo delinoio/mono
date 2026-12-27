@@ -167,6 +167,30 @@ export function LinoDesktopPreview() {
 
 export function DevelopersStackDiagram() {
   const t = useI18n<CatalogI18n>();
+  const groups = [
+    {
+      label: "developers.stack.automation",
+      tools: [
+        ["SandCrew", "developers.stack.sandcrewSub"],
+        ["SandFlow", "developers.stack.sandflowSub"],
+      ],
+    },
+    {
+      label: "developers.stack.clients",
+      tools: [
+        ["Delino Console", "developers.stack.consoleSub"],
+        ["DeliDev", "developers.stack.delidevSub"],
+        ["Delino CLI", "developers.stack.cliSub"],
+      ],
+    },
+    {
+      label: "developers.stack.standalone",
+      tools: [
+        ["Delino Gateway", "developers.stack.gatewaySub"],
+        ["BYOA by Delino", "developers.stack.byoaSub"],
+      ],
+    },
+  ] as const;
 
   return (
     <div className="site-subpage-visual">
@@ -208,25 +232,21 @@ export function DevelopersStackDiagram() {
               </span>
             </div>
           </div>
-          <div className="site-stack-card__standalone">
-            <p className="site-stack-card__group-label">
-              {t("developers.stack.standalone")}
-            </p>
-            <div className="site-stack-card__standalone-nodes">
-              <div className="site-stack-node">
-                <span className="site-stack-node__name">Delino Gateway</span>
-                <span className="site-stack-node__sub">
-                  {t("developers.stack.gatewaySub")}
-                </span>
-              </div>
-              <div className="site-stack-node">
-                <span className="site-stack-node__name">BYOA by Delino</span>
-                <span className="site-stack-node__sub">
-                  {t("developers.stack.byoaSub")}
-                </span>
+          {groups.map(({ label, tools }) => (
+            <div key={label}>
+              <p className="site-stack-card__group-label">{t(label)}</p>
+              <div className="site-stack-card__nodes">
+                {tools.map(([name, description]) => (
+                  <div key={name} className="site-stack-node">
+                    <span className="site-stack-node__name">{name}</span>
+                    <span className="site-stack-node__sub">
+                      {t(description)}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
-          </div>
+          ))}
         </div>
       </div>
     </div>
@@ -253,6 +273,7 @@ export function SiteFooter() {
             {t("nav.about")}
           </Link>
           <Link href="https://docs.delino.io">{t("nav.docs")}</Link>
+          <Link href="https://console.delino.io">Delino Console</Link>
           <Link href="https://accounts.delino.io">{t("footer.accounts")}</Link>
           <Link href="https://github.com/delinoio">GitHub</Link>
         </nav>

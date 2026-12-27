@@ -171,6 +171,7 @@ Remove `apps/delino-docs/dist/` after validation. CI runs the suite in the `deli
 - [`delino-i18n`](project-delino-i18n.md) for the translation check and generation, a workspace devDependency.
 - Cloudflare Pages: static hosting for `docs.delino.io`. The `deploy` field of `apps/delino-docs/package.json` names the Direct Upload Pages project `delino-docs`. The deployment workflow builds with `pnpm exec turbo run build --filter=@apps/delino-docs` and uploads `apps/delino-docs/dist`.
 - [`delino-site`](project-delino-site.md): linked by absolute URL `https://delino.io`, or `https://delino.io/<lang>/` from a page in another registered language.
+- Delino Site links to `/guide/getting-started` for organization and billing setup and `/guide/getting-started/downloads` for the Delino CLI. Keep both routes available with the same language prefixes as the product guides and preserve the downloads page's `#access` anchor for API key setup in every language.
 
 ## Change Triggers
 

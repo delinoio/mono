@@ -62,7 +62,7 @@
   "home.why.open.body": "클라이언트, SDK, BYOA, Delino Gateway는 Apache 2.0 라이선스에 따라 오픈 소스로 제공되며, 백엔드 서비스의 소스 코드도 열람할 수 있습니다.",
   "home.why.privacyCta": "개인정보 보호 및 하드웨어",
   "home.why.aboutCta": "Delino 소개",
-  "lino.preview.eyebrow": "개인 비서 · macOS 및 Windows",
+  "lino.preview.eyebrow": "개인 비서 · 데스크톱 및 모바일",
   "lino.preview.windowLabel": "Lino 데스크톱 미리보기",
   "lino.preview.navChat": "채팅",
   "lino.preview.navMemories": "기억",
@@ -86,5 +86,12 @@
   "developers.stack.byoaSub": "데스크톱 코딩 에이전트",
   "footer.accounts": "Delino Accounts",
   "footer.copyright": "© Delino",
-  "footer.navLabel": "바닥글"
+  "footer.navLabel": "바닥글",
+  "developers.stack.automation": "에이전트 및 워크플로",
+  "developers.stack.sandcrewSub": "코딩 세션",
+  "developers.stack.sandflowSub": "워크플로 실행 및 승인",
+  "developers.stack.clients": "연결 방법",
+  "developers.stack.consoleSub": "웹 브라우저",
+  "developers.stack.delidevSub": "데스크톱 및 모바일",
+  "developers.stack.cliSub": "터미널"
 }

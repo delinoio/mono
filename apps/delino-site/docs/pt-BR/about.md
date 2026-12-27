@@ -7,18 +7,23 @@ outline: false
 
 # Sobre a Delino
 
-A Delino desenvolve software de IA e infraestrutura de execução que funcionam em hardware que pertence a você e está sob seu controle, tanto para o público em geral quanto para equipes de engenharia.
+A Delino desenvolve um assistente pessoal de IA e ferramentas para equipes de engenharia. Você escolhe as máquinas que executam seus sandboxes. Os serviços hospedados da Delino coordenam o trabalho entre essas máquinas.
 
-## Produtos para pessoas e equipes
+## Produtos para uso individual e em equipe
 
-A Delino quer que as ferramentas de IA sejam convenientes sem que você perca o controle.
+A Delino quer que as ferramentas de IA sejam práticas sem tirar o controle das suas mãos.
 
-- **Para usuários individuais:** o [Lino](/pt-BR/lino) é um assistente pessoal que se lembra do que você compartilha, monitora o que você pede que ele acompanhe e mostra as evidências de cada descoberta.
-- **Para desenvolvedores e equipes:** [Delino Gateway, OwnSand, SandRun e BYOA by Delino](/pt-BR/developers) permitem rotear solicitações a modelos, executar sandboxes isolados em máquinas virtuais nos seus próprios computadores, enfileirar jobs de CI e sessões de desenvolvimento e adicionar agentes de programação locais a aplicativos para desktop.
+- **Para uso individual:** o [Lino](/pt-BR/lino) é um assistente pessoal que se lembra do que você compartilha, monitora o que você pede e apresenta as evidências de cada descoberta.
+- **Para desenvolvedores e equipes:** o [OwnSand e o SandRun](/pt-BR/developers) executam tarefas de CI e sessões de desenvolvimento em máquinas virtuais isoladas. O SandCrew executa agentes de programação nessas sessões. O SandFlow combina comandos, sessões de agentes e aprovações em fluxos de trabalho repetíveis.
+- **Para quem desenvolve aplicativos:** o [Delino Gateway e o BYOA by Delino](/pt-BR/developers) permitem rotear solicitações para modelos ou incorporar agentes de programação locais em aplicativos para desktop.
+
+## Formas de trabalhar com sua equipe
+
+Use o [Delino Console](https://console.delino.io) para alternar entre produtos em uma mesma organização e consultar as tarefas do SandRun. Continue uma sessão de agente no [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) ou use a [Delino CLI](https://docs.delino.io/guide/getting-started/downloads) para gerenciar sandboxes do OwnSand e executar sessões de desenvolvimento do SandRun pelo terminal.
 
 ## Código aberto e código-fonte disponível
 
-A Delino publica seu monorepositório para acesso público em [github.com/delinoio/mono](https://github.com/delinoio/mono). Os aplicativos cliente, a CLI da Delino, os SDKs, o BYOA, os consoles web e o Delino Gateway usam a **Licença Apache 2.0**. Os planos de controle hospedados e o agente de dispositivo do OwnSand usam a **Functional Source License (`FSL-1.1-ALv2`)**, que se converte na Licença Apache 2.0 dois anos após cada lançamento.
+A Delino publica seu monorepositório em [github.com/delinoio/mono](https://github.com/delinoio/mono). Os aplicativos cliente, a Delino CLI, os SDKs, o BYOA, os consoles web e o Delino Gateway auto-hospedado usam a **Licença Apache 2.0**. Os serviços hospedados, o agente do OwnSand para dispositivos e seu utilitário auxiliar para máquinas virtuais convidadas usam a **Functional Source License (`FSL-1.1-ALv2`)**, que se converte na Licença Apache 2.0 dois anos após o lançamento de cada versão.
 
 ## Links
 
@@ -26,5 +31,5 @@ A Delino publica seu monorepositório para acesso público em [github.com/delino
 - **Produtos para desenvolvedores:** [Ferramentas para desenvolvedores](/pt-BR/developers)
 - **Propriedade dos dados:** [Privacidade e hardware](/pt-BR/privacy)
 - **Documentação:** [Delino Docs](https://docs.delino.io)
-- **Conta e cobrança:** [Delino Accounts](https://accounts.delino.io)
+- **Conta e faturamento:** [Delino Accounts](https://accounts.delino.io)
 - **Código-fonte e versões:** [GitHub](https://github.com/delinoio)

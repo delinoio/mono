@@ -1,5 +1,5 @@
 ---
-title: Über uns
+title: Über Delino
 description: Warum Delino persönliche KI-Software und private Infrastruktur für Ihre eigene Hardware entwickelt.
 sidebar: false
 outline: false
@@ -7,23 +7,28 @@ outline: false
 
 # Über Delino
 
-Delino entwickelt KI-Software und Ausführungsinfrastruktur für Hardware, die Ihnen gehört und die Sie selbst kontrollieren – für Privatpersonen ebenso wie für Entwicklungsteams.
+Delino entwickelt einen persönlichen KI-Assistenten und Tools für Entwicklungsteams. Sie entscheiden, auf welchen Rechnern Ihre Sandboxen laufen. Die von Delino gehosteten Dienste koordinieren die Arbeit auf diesen Rechnern.
 
-## Produkte für Privatpersonen und Teams
+## Produkte für Einzelpersonen und Teams
 
-Delino möchte, dass KI-Tools bequem sind, ohne dass Sie die Kontrolle abgeben.
+Delino möchte Ihnen die Nutzung von KI-Tools erleichtern, ohne Ihnen die Kontrolle zu nehmen.
 
-- **Für Privatpersonen:** [Lino](/de/lino) ist ein persönlicher Assistent, der sich merkt, was Sie ihm mitteilen, auf Ihren Wunsch bestimmte Dinge im Blick behält und zu jeder Erkenntnis die Belege zeigt.
-- **Für Entwickler und Teams:** [Delino Gateway, OwnSand, SandRun und BYOA by Delino](/de/developers) ermöglichen es Ihnen, Anfragen an Modelle weiterzuleiten, isolierte VM-Sandboxes auf Ihren eigenen Computern zu betreiben, CI-Jobs und Entwicklungssitzungen in Warteschlangen einzureihen und lokale Coding-Agenten in Desktop-Apps einzubinden.
+- **Für Einzelpersonen:** [Lino](/de/lino) ist ein persönlicher Assistent, der sich merkt, was Sie ihm mitteilen, auf Ihren Wunsch hin Dinge im Blick behält und für jedes Ergebnis die zugehörigen Belege zeigt.
+- **Für Entwickler und Teams:** [OwnSand und SandRun](/de/developers) führen CI-Jobs und Entwicklungssitzungen in isolierten virtuellen Maschinen aus. SandCrew führt in diesen Sitzungen Coding-Agenten aus. SandFlow kombiniert Befehle, Agentensitzungen und Freigaben zu wiederholbaren Workflows.
+- **Für App-Entwickler:** Mit [Delino Gateway und BYOA by Delino](/de/developers) können Sie Modellanfragen weiterleiten oder lokale Coding-Agenten in Desktop-Apps einbetten.
+
+## Möglichkeiten zur Zusammenarbeit im Team
+
+Mit [Delino Console](https://console.delino.io) können Sie innerhalb einer Organisation zwischen Produkten wechseln und SandRun-Jobs überprüfen. Setzen Sie eine Agentensitzung in [DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true) fort oder nutzen Sie die [Delino CLI](https://docs.delino.io/guide/getting-started/downloads), um OwnSand-Sandboxes zu verwalten und SandRun-Entwicklungssitzungen vom Terminal aus zu starten.
 
 ## Open Source und öffentlich einsehbarer Quellcode
 
-Delino veröffentlicht sein Monorepo unter [github.com/delinoio/mono](https://github.com/delinoio/mono). Clientanwendungen, die Delino CLI, SDKs, BYOA, Webkonsolen und Delino Gateway stehen unter der **Apache-Lizenz 2.0**. Die gehosteten Steuerungsebenen und der OwnSand-Geräteagent stehen unter der **Functional Source License (`FSL-1.1-ALv2`)**. Zwei Jahre nach der jeweiligen Veröffentlichung wechselt die Lizenz zu Apache 2.0.
+Delino veröffentlicht sein Monorepo unter [github.com/delinoio/mono](https://github.com/delinoio/mono). Clientanwendungen, die Delino CLI, SDKs, BYOA, Webkonsolen und das selbst gehostete Delino Gateway stehen unter der **Apache License 2.0**. Die gehosteten Dienste, der OwnSand-Geräteagent und sein Hilfsprogramm für das Gastsystem stehen unter der **Functional Source License (`FSL-1.1-ALv2`)**. Zwei Jahre nach der jeweiligen Veröffentlichung wechselt die Lizenz zu Apache 2.0.
 
 ## Links
 
 - **Persönlicher Assistent:** [Lino kennenlernen](/de/lino)
-- **Entwicklerprodukte:** [Entwicklertools](/de/developers)
+- **Produkte für Entwickler:** [Entwicklertools](/de/developers)
 - **Datenhoheit:** [Datenschutz und Hardware](/de/privacy)
 - **Dokumentation:** [Delino Docs](https://docs.delino.io)
 - **Konto und Abrechnung:** [Delino Accounts](https://accounts.delino.io)

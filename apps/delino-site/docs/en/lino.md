@@ -9,7 +9,7 @@ outline: false
 
 Save something for later, find it from a clue, or ask Lino to keep an eye on it. Lino shows the evidence for everything it finds.
 
-[Manage Delino Account](https://accounts.delino.io) · [How your data stays private](/privacy)
+[Set up mobile sharing](https://lino.api.delino.io/share/) · [Manage Delino Account](https://accounts.delino.io) · [How your data stays private](/privacy)
 
 ## Remember things and follow up on them
 
@@ -23,11 +23,17 @@ Search your saved memories by a word, title, file name, link, or note. Your orig
 
 ### Watch for changes quietly
 
-Ask Lino to remind you about something or keep checking a condition on a schedule. Only meaningful findings backed by evidence create a briefing. You can pause, resume, edit, or stop any task at any time. Stopping a task always keeps your saved memories.
+Ask Lino to remind you about something or keep checking a condition on a schedule. Only meaningful findings backed by evidence create a briefing. In Tasks, see the last successful check, any missed checks, and when Lino will try again. You can pause, resume, edit, or stop any task at any time. Stopping a task always keeps your saved memories.
 
-### Share from your phone
+### Get a second look at your plans
 
-On supported phones, you can install Lino’s mobile share page and send links, text, and files straight from other apps. Saving always asks for your explicit confirmation first and never runs background work or opens links automatically.
+Turn on optional research and choose a topic, such as an upcoming trip. Lino can flag a possible conflict between your itinerary and a note you saved, with links to both sources. You decide whether to act. Lino cannot change your calendar.
+
+### Use Lino on your phone
+
+The iOS and Android apps let you chat, search memories, manage tasks, and read briefings. Set up the computer that runs tasks from Lino Desktop, not from your phone.
+
+To save something directly from another app, install the [Lino share page](https://lino.api.delino.io/share/) in a browser that supports sharing to installed web apps. Share a link, text, or files, then check the account and confirm what to save. Sharing never starts a task or opens a link automatically.
 
 ## Runs on your computer without controlling it
 
@@ -41,6 +47,7 @@ Lino Desktop works on macOS and Windows. When you sign in with your Delino accou
 
 1. Create or manage your account and balance in [Delino Accounts](https://accounts.delino.io).
 2. Install Lino Desktop on macOS or Windows and sign in through your browser.
-3. Choose **Chat only** to save and search memories right away, or set up your computer to run private sandboxed tasks in the background. To run tasks, you also need an active subscription and a positive balance in Delino Accounts, and your AI provider connected in SandCrew.
+3. Choose **Chat only** to save and search memories without installing OwnSand. To run tasks, choose **My computer** and follow the setup steps. You need an active subscription and a positive balance in Delino Accounts.
+4. For background work, choose an organization in [Delino Console](https://console.delino.io) with access to OwnSand, SandRun, and SandCrew. Check that SandRun is linked to OwnSand and connect your AI provider in SandCrew. Your computer can keep running checks after you close Lino Desktop if the OwnSand service stays online.
 
 Want to see how Delino handles your files, devices, and permissions? Read [Privacy and hardware](/privacy), or explore [Developer tools](/developers) if you are looking for gateways, sandboxes, and CI runners.

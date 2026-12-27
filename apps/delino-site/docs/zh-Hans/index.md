@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: Delino
   text: 在您自己的硬件上为您工作的 AI
-  tagline: 认识 Lino，一款能记住您分享的内容并留意变化的个人助理。我们还为团队开发了私有 AI 网关和沙箱。
+  tagline: Lino 会记住您分享的内容，并留意变化。对于团队，Delino 可路由模型请求，并在您的设备上运行 CI、编程智能体和工作流。
   actions:
     - theme: brand
       text: 认识 Lino
@@ -17,15 +17,27 @@ hero:
     alt: Delino 标志
 features:
   - title: Delino Gateway
-    details: 让您的应用通过统一端点访问各个模型提供商。无需修改应用，即可更改路由、轮换凭据和设置预算。提供自托管开发预览版和托管预览版。
+    details: 让您的应用通过统一端点接入各家模型提供商。无需修改应用，即可更改路由、轮换凭据和设置预算。提供自托管开发预览版和托管预览版。
     link: https://docs.delino.io/guide/gateway
   - title: OwnSand
     details: 将您的 Linux、macOS 和 Windows 设备打造成私有沙箱云。每个沙箱都是一台虚拟机，其磁盘始终保留在您的设备上。
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: 通过同一个队列运行 GitHub Actions 作业和开发会话。每个作业和会话都会在您的 OwnSand 设备上获得一个全新的沙箱。
+    details: 通过同一个队列运行 GitHub Actions 作业和开发会话。每个作业或会话都会在您的 OwnSand 设备上获得一个全新的沙箱。
     link: https://docs.delino.io/guide/sandrun
+  - title: SandCrew
+    details: 在沙箱中使用 Claude Code 或 OpenAI Codex。您可以审查更改、响应权限请求，稍后还可继续对话。
+    link: https://console.delino.io/products/sandcrew
+  - title: SandFlow
+    details: 描述目标或编写 TypeScript 工作流。您可以安排运行时间、审核审批请求，并追溯失败步骤的每次尝试。
+    link: https://console.delino.io/products/sandflow
+  - title: DeliDev
+    details: 在同一个桌面或移动应用中继续智能体会话、查看队列和管理沙箱。
+    link: https://github.com/delinoio/mono/releases?q=delidev&expanded=true
+  - title: Delino CLI
+    details: 为每项服务使用独立的 API 密钥，在终端中管理 OwnSand 沙箱并运行 SandRun 开发会话。
+    link: https://docs.delino.io/guide/getting-started/downloads
   - title: BYOA by Delino
-    details: 将编程智能体集成到桌面应用中，让每位用户都能使用自己的登录账号和订阅方案运行智能体。
+    details: 将编程智能体集成到桌面应用中，让每位用户都能使用自己的登录账户和套餐运行智能体。
     link: https://docs.delino.io/guide/byoa
 ---
