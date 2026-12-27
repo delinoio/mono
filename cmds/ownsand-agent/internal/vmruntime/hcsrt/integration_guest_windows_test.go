@@ -223,24 +223,24 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if _, ex := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", "exit 7"); ex.GetExitCode() != 7 {
 		t.Fatalf("exit code %v", ex)
 	}
-	out, _ = e.exec(sb.GetSandboxId(), "cmd.exe", "/c", "ver & hostname & whoami")
+	out, ex = e.exec(sb.GetSandboxId(), "cmd.exe", "/c", "ver & hostname & whoami")
 	t.Logf("guest: %s", strings.TrimSpace(out))
-	if !strings.Contains(strings.ToLower(out), "sandbox") || !strings.Contains(strings.ToLower(out), `nt authority\system`) {
-		t.Fatalf("guest identity %q", out)
+	if !execSucceeded(ex) || !strings.Contains(strings.ToLower(out), "sandbox") || !strings.Contains(strings.ToLower(out), `nt authority\system`) {
+		t.Fatalf("guest identity check: output %q, terminal event %v", out, ex)
 	}
 	// The answer file with the administrator password is gone, and the
 	// guest helper runs as the registered auto-start LocalSystem service.
-	if out, _ := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `if exist C:\Windows\Panther\unattend.xml (echo present) else (echo absent)`); out != "absent\r\n" {
-		t.Fatalf("answer file %q", out)
+	if out, ex := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `if exist C:\Windows\Panther\unattend.xml (echo present) else (echo absent)`); !execSucceeded(ex) || out != "absent\r\n" {
+		t.Fatalf("answer file check: output %q, terminal event %v", out, ex)
 	}
-	if out, _ := e.exec(sb.GetSandboxId(), "sc.exe", "qc", "ownsand-guest"); !strings.Contains(out, "AUTO_START") || !strings.Contains(out, "LocalSystem") {
-		t.Fatalf("service configuration %q", out)
+	if out, ex := e.exec(sb.GetSandboxId(), "sc.exe", "qc", "ownsand-guest"); !execSucceeded(ex) || !strings.Contains(out, "AUTO_START") || !strings.Contains(out, "LocalSystem") {
+		t.Fatalf("service configuration query: output %q, terminal event %v", out, ex)
 	}
 	if out, ex := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `echo state> C:\marker.txt`); !execSucceeded(ex) {
 		t.Fatalf("write marker %q exited %q", out, ex)
 	}
-	if out, _ := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
-		t.Fatalf("read marker %q", out)
+	if out, ex := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); !execSucceeded(ex) || out != "state\r\n" {
+		t.Fatalf("initial marker read: output %q, terminal event %v", out, ex)
 	}
 	// The guest file RPCs, not a shell, write and read the second marker. Its
 	// bytes cover CRLF, NUL, a UTF-8 sequence and every byte value, so a text
@@ -275,8 +275,8 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	size := poll.Size
 	t.Logf("C: is %d bytes after %v", size, time.Since(start))
 	// No network adapter in a NONE sandbox.
-	if out, _ := e.exec(sb.GetSandboxId(), "powershell.exe", "-NoProfile", "-Command", "@(Get-NetAdapter).Count"); strings.TrimSpace(out) != "0" {
-		t.Fatalf("NONE Windows sandbox has network adapters: %q", out)
+	if out, ex := e.exec(sb.GetSandboxId(), "powershell.exe", "-NoProfile", "-Command", "@(Get-NetAdapter).Count"); !execSucceeded(ex) || strings.TrimSpace(out) != "0" {
+		t.Fatalf("network adapter count of a NONE Windows sandbox: output %q, terminal event %v, want 0", out, ex)
 	}
 
 	start = time.Now()
@@ -287,8 +287,8 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("pause and resume took %v", time.Since(start))
-	if out, _ := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
-		t.Fatalf("after resume %q", out)
+	if out, ex := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); !execSucceeded(ex) || out != "state\r\n" {
+		t.Fatalf("marker read after resume: output %q, terminal event %v", out, ex)
 	}
 	checkRPCMarker(sb.GetSandboxId(), "after resume")
 	snapID, _ := uuidv7.NewString()
@@ -301,8 +301,8 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if snap.GetHasMemoryState() {
 		t.Fatal("Hyper-V snapshots are disk-only in this version")
 	}
-	if out, _ := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
-		t.Fatalf("after snapshot %q", out)
+	if out, ex := e.exec(sb.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); !execSucceeded(ex) || out != "state\r\n" {
+		t.Fatalf("marker read after snapshot: output %q, terminal event %v", out, ex)
 	}
 	checkRPCMarker(sb.GetSandboxId(), "after snapshot")
 	start = time.Now()
@@ -319,8 +319,8 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	if got := checkSandboxDiskACL(t, filepath.Join(vmsDir, cold.GetSandboxId()), images.WindowsDisk); got == worker {
 		t.Fatalf("source and restored disk grant the same worker SID %s", got)
 	}
-	if out, _ := e.exec(cold.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); out != "state\r\n" {
-		t.Fatalf("sandbox from snapshot %q", out)
+	if out, ex := e.exec(cold.GetSandboxId(), "cmd.exe", "/c", `type C:\marker.txt`); !execSucceeded(ex) || out != "state\r\n" {
+		t.Fatalf("marker read in the sandbox from the snapshot: output %q, terminal event %v", out, ex)
 	}
 	checkRPCMarker(cold.GetSandboxId(), "in the sandbox from the snapshot")
 
