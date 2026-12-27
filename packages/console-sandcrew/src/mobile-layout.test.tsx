@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
+import { create } from "@bufbuild/protobuf";
+import { TranscriptEventSchema } from "@delino/sandcrew-protos/v1/session_pb";
+import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import { QueryClient } from "@tanstack/react-query";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { Console } from "./App.tsx";
+import { type Auth, AuthContextProvider } from "./auth.tsx";
+import { AuthMode } from "./config.ts";
+import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+import { TranscriptView } from "./pages/session-chat.tsx";
+import { QueryClientTracker } from "./testing/query-client-teardown.ts";
+import { buildTranscript } from "./transcript.ts";
+import { COARSE_OR_COMPACT_QUERY, COMPACT_VIEWPORT_QUERY } from "./viewport.ts";
+
+const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+
+const auth: Auth = {
+  isLoading: false,
+  isAuthenticated: true,
+  userId: MOCK_USER,
+  signIn: async () => {},
+  signInFailed: false,
+  signOutFailed: false,
+  signOut: async () => {},
+  getAccessToken: async () => "token",
+};
+
+const queryClients = new QueryClientTracker();
+const originalMatchMedia = window.matchMedia;
+const originalVisualViewport = Object.getOwnPropertyDescriptor(
+  window,
+  "visualViewport",
+);
+
+function stubMatchMedia(matcher: (query: string) => boolean) {
+  window.matchMedia = ((query: string) =>
+    ({
+      matches: matcher(query),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList) as typeof window.matchMedia;
+}
+
+function renderConsoleAt(path: string) {
+  const transport = createMockTransport({ agentStepMs: 5 });
+  window.history.replaceState(null, "", path);
+  return render(
+    <AuthContextProvider value={auth}>
+      <Console
+        config={{
+          apiOrigin: "https://api.test",
+          authMode: AuthMode.Mock,
+          logto: undefined,
+        }}
+        transport={transport}
+        queryClient={queryClients.track(
+          new QueryClient({
+            defaultOptions: {
+              queries: { retry: false },
+              mutations: { retry: false },
+            },
+          }),
+        )}
+      />
+    </AuthContextProvider>,
+  );
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+});
+
+afterEach(async () => {
+  cleanup();
+  await queryClients.dispose();
+  window.matchMedia = originalMatchMedia;
+  if (originalVisualViewport) {
+    Object.defineProperty(window, "visualViewport", originalVisualViewport);
+  } else {
+    Reflect.deleteProperty(window, "visualViewport");
+  }
+});
+
+describe("mobile CSS cascade and responsive layout", () => {
+  test("isolates link styles from delino-ui buttons and clears nested shell min-height", () => {
+    expect(css).toContain("a:where(:not(.dui-button)) {");
+    expect(css).toContain("a:where(:not(.dui-button)):hover {");
+    expect(css).toContain("a:where(:not(.dui-button)):focus-visible {");
+    expect(css).not.toMatch(/(?:^|\n)a\s*\{/);
+    expect(css).toMatch(
+      /\.console-product-shell\s+\.dui-app-shell\s*\{\s*min-height:\s*0;\s*\}/,
+    );
+  });
+
+  test("wraps list rows up to 900px and guards detail/field grids", () => {
+    expect(css).toMatch(
+      /@media \(max-width: 900px\) \{[\s\S]*?\.list-row \{[\s\S]*?flex-wrap:\s*wrap;/,
+    );
+    expect(css).toContain(
+      "grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));",
+    );
+    expect(css).toContain(
+      "grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));",
+    );
+    expect(css).toMatch(
+      /\.tabs-toolbar \{[\s\S]*?overscroll-behavior-x:\s*contain;[\s\S]*?-webkit-overflow-scrolling:\s*touch;/,
+    );
+  });
+
+  test("styles mobile composer safe area, code block height cap, and touch permission buttons", () => {
+    expect(css).toContain(
+      "padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));",
+    );
+    expect(css).toMatch(
+      /@media \(max-width: 600px\) \{[\s\S]*?\.composer \.dui-textarea \{[\s\S]*?max-height:\s*30dvh;/,
+    );
+    expect(css).toMatch(
+      /@media \(max-width: 760px\) \{[\s\S]*?\.code-block,\s*\.diff-lines \{[\s\S]*?max-height:\s*260px;[\s\S]*?overflow:\s*auto;/,
+    );
+    expect(css).toMatch(
+      /@media \(max-width: 760px\), \(pointer: coarse\) \{[\s\S]*?\.chat-permission-options \.dui-button \{[\s\S]*?min-height:\s*44px;/,
+    );
+  });
+});
+
+describe("mobile chat header", () => {
+  test("collapses into a 1-line context bar with back link and actions menu at <= 760px", async () => {
+    stubMatchMedia(
+      (query) =>
+        query === COMPACT_VIEWPORT_QUERY || query === COARSE_OR_COMPACT_QUERY,
+    );
+    renderConsoleAt(
+      `/orgs/${MOCK_IDS.acme}/sessions/${MOCK_IDS.activeSession}`,
+    );
+
+    const back = await screen.findByRole("link", {
+      name: "Back to the sessions",
+    });
+    expect(back.getAttribute("href")).toBe(`/orgs/${MOCK_IDS.acme}/sessions`);
+    expect(screen.queryByRole("button", { name: "Mode and model" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete session" })).toBeNull();
+
+    const trigger = screen.getByRole("button", { name: "Session actions" });
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+
+    const optionsItem = await screen.findByRole("menuitem", {
+      name: "Mode and model",
+    });
+    const deleteItem = screen.getByRole("menuitem", { name: "Delete session" });
+    expect(optionsItem).toBeTruthy();
+    expect(deleteItem.hasAttribute("data-destructive")).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(optionsItem);
+    });
+    const optionsDialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(optionsDialog).getByRole("button", { name: "Done" }),
+      );
+    });
+
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+    const deleteAgain = await screen.findByRole("menuitem", {
+      name: "Delete session",
+    });
+    await act(async () => {
+      fireEvent.click(deleteAgain);
+    });
+    expect(
+      await screen.findByRole("alertdialog", { name: /Delete/ }),
+    ).toBeTruthy();
+  });
+
+  test("keeps direct desktop action buttons above 760px", async () => {
+    stubMatchMedia(() => false);
+    renderConsoleAt(
+      `/orgs/${MOCK_IDS.acme}/sessions/${MOCK_IDS.activeSession}`,
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "Mode and model" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Delete session" })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Session actions" }),
+    ).toBeNull();
+  });
+});
+
+describe("mobile autoFocus suppression", () => {
+  test("does not auto-focus the chat composer on mobile or coarse pointers", async () => {
+    stubMatchMedia((query) => query === COARSE_OR_COMPACT_QUERY);
+    renderConsoleAt(
+      `/orgs/${MOCK_IDS.acme}/sessions/${MOCK_IDS.activeSession}`,
+    );
+
+    const composer = await screen.findByRole("textbox", { name: "Message" });
+    expect(document.activeElement).not.toBe(composer);
+  });
+
+  test("does not auto-focus the ended session restart input on mobile or coarse pointers", async () => {
+    stubMatchMedia((query) => query === COARSE_OR_COMPACT_QUERY);
+    renderConsoleAt(`/orgs/${MOCK_IDS.acme}/sessions/${MOCK_IDS.endedSession}`);
+
+    const firstMessage = await screen.findByRole("textbox", {
+      name: "First message of the new session",
+    });
+    expect(document.activeElement).not.toBe(firstMessage);
+  });
+
+  test("does not auto-focus the new-session first message on mobile or coarse pointers", async () => {
+    stubMatchMedia((query) => query === COARSE_OR_COMPACT_QUERY);
+    renderConsoleAt(`/orgs/${MOCK_IDS.acme}/sessions/new`);
+
+    const firstMessage = await screen.findByRole("textbox", {
+      name: "First message",
+    });
+    expect(document.activeElement).not.toBe(firstMessage);
+  });
+
+  test("focuses the new-session first message on fine-pointer desktops", async () => {
+    stubMatchMedia(() => false);
+    renderConsoleAt(`/orgs/${MOCK_IDS.acme}/sessions/new`);
+
+    const firstMessage = await screen.findByRole("textbox", {
+      name: "First message",
+    });
+    expect(document.activeElement).toBe(firstMessage);
+  });
+});
+
+describe("TranscriptView visualViewport handling", () => {
+  const chunks = (...values: string[]) =>
+    buildTranscript(
+      values.map((value, index) =>
+        create(TranscriptEventSchema, {
+          sequence: BigInt(index + 1),
+          event: {
+            case: "agentMessageChunk",
+            value: { content: { block: { case: "text", value } } },
+          },
+        }),
+      ),
+    );
+
+  test("follows on visualViewport resize and checks scroll position against visualViewport.height", () => {
+    const listeners = new Map<string, Set<EventListener>>();
+    const viewport = {
+      height: 360,
+      addEventListener(type: string, listener: EventListener) {
+        let set = listeners.get(type);
+        if (!set) {
+          set = new Set();
+          listeners.set(type, set);
+        }
+        set.add(listener);
+      },
+      removeEventListener(type: string, listener: EventListener) {
+        listeners.get(type)?.delete(listener);
+      },
+      dispatch(type: string) {
+        for (const listener of listeners.get(type) ?? []) {
+          listener(new Event(type));
+        }
+      },
+    };
+    Object.defineProperty(window, "visualViewport", {
+      configurable: true,
+      value: viewport,
+    });
+
+    const scrolls: unknown[] = [];
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (arg) {
+      scrolls.push(arg);
+    };
+    try {
+      const view = (values: string[]) => (
+        <TranscriptView
+          transcript={chunks(...values)}
+          loaded
+          loadError={undefined}
+          onRetry={() => {}}
+        />
+      );
+      const { rerender, container, unmount } = render(view(["Hi"]));
+      expect(scrolls).toHaveLength(1);
+
+      // Soft keyboard opens and shrinks visualViewport: transcript stays pinned.
+      act(() => {
+        viewport.dispatch("resize");
+      });
+      expect(scrolls).toHaveLength(2);
+
+      // Marker is below visualViewport.height (360) even if inside window.innerHeight.
+      const marker = container.querySelector(".chat")!.lastElementChild!;
+      marker.getBoundingClientRect = () => ({ top: 500 }) as DOMRect;
+      fireEvent.scroll(window);
+
+      rerender(view(["Hi", " more"]));
+      expect(scrolls).toHaveLength(2);
+
+      unmount();
+      expect(listeners.get("resize")?.size ?? 0).toBe(0);
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+});

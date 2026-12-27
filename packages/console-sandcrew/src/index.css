@@ -45,19 +45,23 @@ body {
   line-height: 1.5;
 }
 
-a {
+a:where(:not(.dui-button)) {
   color: var(--dui-color-accent-graphic);
   text-decoration: none;
 }
 
-a:hover {
+a:where(:not(.dui-button)):hover {
   text-decoration: underline;
 }
 
-a:focus-visible {
+a:where(:not(.dui-button)):focus-visible {
   outline: 2px solid var(--dui-color-focus-ring);
   outline-offset: 2px;
   border-radius: 4px;
+}
+
+.console-product-shell .dui-app-shell {
+  min-height: 0;
 }
 
 code {
@@ -283,6 +287,23 @@ h2 {
   margin-bottom: 16px;
   max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.tabs-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.tabs-toolbar .dui-segmented-control {
+  max-width: none;
+}
+
+.tabs-toolbar .dui-segmented-control-item {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* Elevated section cards */
@@ -401,7 +422,7 @@ h2 {
 
 .details {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 16px 24px;
   margin: 0;
   padding: 24px;
@@ -455,7 +476,7 @@ h2 {
 
 .field-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -561,6 +582,13 @@ h2 {
   margin: 0 0 6px;
 }
 
+@media (max-width: 900px) {
+  .list-row {
+    flex-wrap: wrap;
+    gap: 10px 16px;
+  }
+}
+
 @media (max-width: 760px) {
   :root {
     --app-gap: 16px;
@@ -579,6 +607,23 @@ h2 {
   .sign-in {
     margin: 40px 16px 0;
     padding: 24px;
+  }
+
+  .code-block,
+  .diff-lines {
+    max-height: 260px;
+    overflow: auto;
+  }
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .chat-permission-options {
+    gap: 10px;
+  }
+
+  .chat-permission-options .dui-button {
+    min-height: 44px;
+    padding: 0 14px;
   }
 }
 
@@ -686,6 +731,71 @@ h2 {
   border-radius: 20px;
   background: var(--dui-color-surface);
   border: 1px solid var(--dui-color-border-subtle);
+}
+
+.chat-page > .page-header.chat-context-bar {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 16px;
+}
+
+.chat-context-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 10px;
+  color: var(--dui-color-text);
+  font-size: 1.125rem;
+  line-height: 1;
+}
+
+.chat-context-back:hover {
+  background: var(--dui-color-neutral);
+  text-decoration: none;
+}
+
+.chat-context-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.chat-context-title h1 {
+  font-size: 1rem;
+  line-height: 1.35;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow-wrap: anywhere;
+}
+
+.chat-context-description {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.chat-context-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.chat-context-menu-trigger {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  font-size: 1.125rem;
+  line-height: 1;
 }
 
 .state-banner {
@@ -938,6 +1048,7 @@ h2 {
   flex-direction: column;
   gap: 10px;
   padding: 16px 18px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   border-radius: 20px;
   background: var(--dui-color-surface);
   border: 1px solid var(--dui-color-border-subtle);
@@ -969,9 +1080,16 @@ h2 {
   margin: 0;
 }
 
-@media (max-width: 480px) {
-  .topbar-links {
+@media (max-width: 600px) {
+  .composer {
     gap: 8px;
+    padding: 10px 12px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    border-radius: 16px;
+  }
+
+  .composer .dui-textarea {
+    max-height: 30dvh;
   }
 
   /* Keep the sticky composer small on a phone. */
@@ -979,8 +1097,26 @@ h2 {
     display: none;
   }
 
+  .chat-message,
+  .chat-tool,
+  .chat-permission,
+  .chat-plan {
+    padding: 12px 14px;
+    border-radius: 16px;
+  }
+}
+
+@media (max-width: 480px) {
+  .topbar-links {
+    gap: 8px;
+  }
+
+  .tabs-toolbar .dui-segmented-control-item {
+    padding: 0 12px;
+    font-size: 13px;
+  }
+
   .list-row {
-    flex-wrap: wrap;
     padding: 12px 16px;
   }
 

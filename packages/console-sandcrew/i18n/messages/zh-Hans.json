@@ -374,5 +374,6 @@
   "sessions.kpi.loadedOnly": "仅统计已加载会话",
   "browser.open": "在浏览器中打开",
   "browser.continue": "在此处继续",
-  "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。"
+  "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。",
+  "chat.actions": "会话操作"
 }
