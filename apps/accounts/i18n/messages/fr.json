@@ -282,6 +282,7 @@
   "billingAccounts.searchPlaceholder": "Rechercher des comptes de facturation...",
   "billingAccounts.noMatches": "Aucun compte de facturation ne correspond à votre recherche",
   "billingAccounts.created": "Créé le {date}",
+  "billingAccounts.accountId": "ID du compte : {id}",
   "billingAccounts.pricingInfo": "Chaque compte de facturation nécessite un abonnement de {price}/mois et utilise un crédit prépayé, partagé entre les organisations associées. 1 USD hors taxes correspond à 1 000 crédits.",
   "credit.used": "Utilisé",
   "usage.currentMonth": "Mois en cours",

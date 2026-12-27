@@ -9,6 +9,7 @@ import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button } from "delino-ui/button";
 import { TextField } from "delino-ui/text-field";
 import { useState } from "react";
+import { sharedNameAccountIds } from "../account-names.ts";
 import { refreshBillingAccounts } from "../api.ts";
 import { Page } from "../components/shell.tsx";
 import {
@@ -57,6 +58,8 @@ export function BillingAccountsPage() {
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState("");
   const { lang, t } = useI18n();
+  // Judged over every loaded account, so a search does not change a row.
+  const sharedNameIds = sharedNameAccountIds(accounts.items);
   const normalizedQuery = searchKey(query.trim());
   const filtered =
     normalizedQuery === ""
@@ -122,6 +125,13 @@ export function BillingAccountsPage() {
                         <span className="muted">
                           {t("billingAccounts.created", {
                             date: formatDate(account.createTime, lang),
+                          })}
+                        </span>
+                      ) : null}
+                      {sharedNameIds.has(account.billingAccountId) ? (
+                        <span className="muted account-id">
+                          {t("billingAccounts.accountId", {
+                            id: account.billingAccountId,
                           })}
                         </span>
                       ) : null}

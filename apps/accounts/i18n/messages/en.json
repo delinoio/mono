@@ -294,6 +294,7 @@
   "billingAccounts.searchPlaceholder": "Search billing accounts...",
   "billingAccounts.noMatches": "No billing accounts match your search",
   "billingAccounts.created": "Created {date}",
+  "billingAccounts.accountId": "Account ID: {id}",
   "billingAccounts.pricingInfo": "Each billing account requires a {price}/month subscription and shares prepaid credits across linked organizations. 1 USD buys 1,000 credits before tax.",
   "credit.used": "Used",
   "usage.currentMonth": "Current month",

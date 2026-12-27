@@ -282,6 +282,7 @@
   "billingAccounts.searchPlaceholder": "Abrechnungskonten durchsuchen...",
   "billingAccounts.noMatches": "Keine Abrechnungskonten entsprechen Ihrer Suche",
   "billingAccounts.created": "Erstellt am {date}",
+  "billingAccounts.accountId": "Konto-ID: {id}",
   "billingAccounts.pricingInfo": "Jedes Abrechnungskonto erfordert ein Abonnement für {price}/Monat und nutzt vorausbezahltes Guthaben, das sich die verknüpften Organisationen teilen. 1 USD vor Steuern entspricht 1.000 Credits.",
   "credit.used": "Aufgebraucht",
   "usage.currentMonth": "Aktueller Monat",

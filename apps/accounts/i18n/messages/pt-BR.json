@@ -282,6 +282,7 @@
   "billingAccounts.searchPlaceholder": "Pesquisar contas de faturamento...",
   "billingAccounts.noMatches": "Nenhuma conta de faturamento corresponde à sua pesquisa",
   "billingAccounts.created": "Criada em {date}",
+  "billingAccounts.accountId": "ID da conta: {id}",
   "billingAccounts.pricingInfo": "Cada conta de faturamento exige uma assinatura de {price}/mês e usa crédito pré-pago, compartilhado entre as organizações vinculadas. 1 USD antes dos impostos equivale a 1.000 créditos.",
   "credit.used": "Usado",
   "usage.currentMonth": "Mês atual",

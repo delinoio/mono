@@ -282,6 +282,7 @@
   "billingAccounts.searchPlaceholder": "결제 계정 검색...",
   "billingAccounts.noMatches": "검색어와 일치하는 결제 계정이 없습니다",
   "billingAccounts.created": "{date} 생성",
+  "billingAccounts.accountId": "계정 ID: {id}",
   "billingAccounts.pricingInfo": "결제 계정마다 월 {price} 구독이 필요하며, 선불 크레딧은 연결된 조직이 함께 사용합니다. 세전 1 USD당 1,000크레딧입니다.",
   "credit.used": "소진됨",
   "usage.currentMonth": "이번 달",

@@ -282,6 +282,7 @@
   "billingAccounts.searchPlaceholder": "Buscar cuentas de facturación...",
   "billingAccounts.noMatches": "Ninguna cuenta de facturación coincide con su búsqueda",
   "billingAccounts.created": "Creada el {date}",
+  "billingAccounts.accountId": "ID de cuenta: {id}",
   "billingAccounts.pricingInfo": "Cada cuenta de facturación requiere una suscripción de {price}/mes y usa crédito prepagado que comparten las organizaciones vinculadas. 1 USD antes de impuestos equivale a 1.000 créditos.",
   "credit.used": "Usado",
   "usage.currentMonth": "Mes actual",

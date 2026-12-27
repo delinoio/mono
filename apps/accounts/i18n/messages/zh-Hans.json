@@ -282,6 +282,7 @@
   "billingAccounts.searchPlaceholder": "搜索结算账户...",
   "billingAccounts.noMatches": "没有与搜索匹配的结算账户",
   "billingAccounts.created": "创建于 {date}",
+  "billingAccounts.accountId": "账户 ID：{id}",
   "billingAccounts.pricingInfo": "每个结算账户都需要每月 {price} 的订阅，并使用由关联组织共享的预付额度。每 1 USD（税前）可购买 1,000 点额度。",
   "credit.used": "已用完",
   "usage.currentMonth": "本月",
