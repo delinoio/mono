@@ -159,6 +159,7 @@ export function Computer({
     organizations,
     billingAccounts,
     organizationId,
+    runnerOrganizationId,
     error,
   } = setup.state;
   const [uninstall, setUninstall] = useState(false);
@@ -371,7 +372,7 @@ export function Computer({
           {step === "vendor" && (
             <div className="lino-line">
               <External
-                url={`https://console.delino.io/orgs/${encodeURIComponent(organizationId)}/sandcrew/settings`}
+                url={`https://console.delino.io/orgs/${encodeURIComponent(runnerOrganizationId)}/sandcrew/settings`}
                 label={t("setup.openVendor")}
                 button
               />

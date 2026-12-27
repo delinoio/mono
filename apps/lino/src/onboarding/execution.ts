@@ -4,8 +4,10 @@ import { LinoService, Vendor } from "@delino/lino-protos/v1/lino_pb";
 import {
   GuestOs,
   NetworkMode,
+  OwnSandLinkState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
+import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import {
   AgentVendor,
@@ -19,7 +21,17 @@ const name = "lino-assistant";
 
 export async function configuredPool(transport: Transport) {
   const { execution } = await createClient(LinoService, transport).getHome({});
-  return execution?.organizationId;
+  if (!execution?.organizationId) return;
+  const { link } = await createClient(
+    OwnSandLinkService,
+    transport,
+  ).getOwnSandLink({ organizationId: execution.organizationId });
+  if (!link?.ownsandOrganizationId || link.state !== OwnSandLinkState.ACTIVE)
+    throw "configuration";
+  return {
+    poolId: link.ownsandOrganizationId,
+    runnerOrganizationId: execution.organizationId,
+  };
 }
 
 async function ensureProfile(transport: Transport, organizationId: string) {
@@ -101,6 +113,7 @@ async function ensureProfile(transport: Transport, organizationId: string) {
 export async function connectAssistant(
   transport: Transport,
   organizationId: string,
+  configured: boolean,
 ) {
   const runnerProfileId = await ensureProfile(transport, organizationId);
   const credentials = createClient(CredentialService, transport);
@@ -140,6 +153,7 @@ export async function connectAssistant(
       return true;
     return false;
   }
+  if (configured) throw "configuration";
   const result = await lino.configureExecution({
     organizationId,
     runnerProfileId,

@@ -88,6 +88,7 @@ export type SetupState = {
   billingAccounts: Choice[];
   billingLinked: boolean;
   organizationId: string;
+  runnerOrganizationId: string;
   device?: DeviceStatus;
   error?: SetupError;
 };
@@ -101,6 +102,7 @@ export const initialState: SetupState = {
   billingAccounts: [],
   billingLinked: false,
   organizationId: "",
+  runnerOrganizationId: "",
 };
 
 export async function pages<T>(

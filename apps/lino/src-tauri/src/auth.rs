@@ -55,7 +55,8 @@ fn resource(path: &str) -> Option<&'static str> {
             "CreateSandbox" | "GetSandboxByCreateRequest" | "GetSandbox" | "DeleteSandbox",
         ) => Some(OWNSAND),
         #[cfg(desktop)]
-        (
+        ("delino.sandrun.v1.OwnSandLinkService", "GetOwnSandLink")
+        | (
             "delino.sandrun.v1.RunnerProfileService",
             "ListRunnerProfiles" | "CreateRunnerProfile",
         ) => Some(SANDRUN),
@@ -433,6 +434,11 @@ mod tests {
         assert_eq!(
             resource("/delino.ownsand.v1.DeviceService/GetDevice"),
             Some(OWNSAND)
+        );
+        #[cfg(desktop)]
+        assert_eq!(
+            resource("/delino.sandrun.v1.OwnSandLinkService/GetOwnSandLink"),
+            Some(SANDRUN)
         );
         for p in [
             "https://example.org",

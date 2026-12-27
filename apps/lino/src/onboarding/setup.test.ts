@@ -19,6 +19,8 @@ import {
   SandboxService,
   type CreateSandboxRequest,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
+import { OwnSandLinkState } from "@delino/sandrun-protos/v1/common_pb";
+import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import {
   RunnerProfileService,
   type RunnerProfile,
@@ -48,6 +50,8 @@ function fixture(
     loseRegisteredReply?: boolean;
     lostToken?: boolean;
     configured?: boolean;
+    runnerOrganizationId?: string;
+    invalidLink?: boolean;
     loseCreate?: boolean;
     sandboxFailed?: boolean;
     missingVendor?: boolean;
@@ -57,6 +61,7 @@ function fixture(
   } = {},
 ) {
   const organizationId = "designated";
+  const runnerOrganizationId = options.runnerOrganizationId ?? organizationId;
   const deviceId = "computer";
   const org = { organizationId, name: "Personal", callerRole: Role.OWNER };
   const localState: DeviceStatus = {
@@ -202,8 +207,26 @@ function fixture(
         return {};
       },
     });
+    router.service(OwnSandLinkService, {
+      getOwnSandLink: (request) => {
+        if (request.organizationId !== runnerOrganizationId)
+          throw new ConnectError("unknown runner", Code.PermissionDenied);
+        return {
+          link: {
+            ownsandOrganizationId: organizationId,
+            state: options.invalidLink
+              ? OwnSandLinkState.INVALID
+              : OwnSandLinkState.ACTIVE,
+          },
+        };
+      },
+    });
     router.service(RunnerProfileService, {
-      listRunnerProfiles: () => ({ profiles: profile ? [profile] : [] }),
+      listRunnerProfiles: (request) => {
+        if (request.organizationId !== runnerOrganizationId)
+          throw new ConnectError("unknown runner", Code.PermissionDenied);
+        return { profiles: profile ? [profile] : [] };
+      },
       createRunnerProfile: (request) => {
         if (!request.profile) throw new Error("missing profile");
         profile = { ...request.profile, runnerProfileId: "assistant" };
@@ -247,7 +270,7 @@ function fixture(
         if (options.configured)
           return {
             execution: {
-              organizationId,
+              organizationId: runnerOrganizationId,
               runnerProfileId: "assistant",
               vendor: Vendor.CODEX,
             },
@@ -426,6 +449,31 @@ describe("Lino computer setup", () => {
     await conflict.actions.start("worker");
     expect(conflict.snapshot().step).toBe("conflict");
     expect(conflict.requests).toEqual([{ action: "status" }]);
+  });
+  it("keeps a legacy runner and its linked device pool for existing and additional computers", async () => {
+    for (const registered of ["designated", undefined]) {
+      const f = fixture({
+        registered,
+        configured: true,
+        runnerOrganizationId: "legacy",
+      });
+      await f.actions.start("worker");
+      expect(f.snapshot()).toMatchObject({
+        step: "ready",
+        organizationId: "designated",
+        runnerOrganizationId: "legacy",
+      });
+      expect(f.events).not.toContain("legacy-assistant-CODEX");
+      expect(f.requests.filter((r) => r.action === "enroll")).toHaveLength(
+        registered ? 0 : 1,
+      );
+    }
+  });
+  it("stops before enrollment when a configured link is invalid", async () => {
+    const f = fixture({ configured: true, invalidLink: true });
+    await f.actions.start("both");
+    expect(f.snapshot().error).toBe("configuration");
+    expect(f.requests).toEqual([{ action: "status" }]);
   });
   it("keeps the local service unchanged if eligibility or limits fail", async () => {
     const unsupported = fixture();

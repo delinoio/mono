@@ -679,6 +679,7 @@ function makeSetup(
       ...initialState,
       mode: "both",
       organizationId: "workspace",
+      runnerOrganizationId: "runner",
       organizations: [{ id: "workspace", name: "Personal" }],
       device: managedDevice,
       ...patch,
@@ -711,7 +712,7 @@ test("computer setup opens Console for access and the selected SandCrew settings
   rerender(view("vendor"));
   expect(
     screen.getByRole("button", { name: source["setup.openVendor"] }).title,
-  ).toBe("https://console.delino.io/orgs/workspace/sandcrew/settings");
+  ).toBe("https://console.delino.io/orgs/runner/sandcrew/settings");
 });
 
 test("computer resource limits allow arbitrary valid integers while nudging by 512 MiB and 4 GiB", () => {

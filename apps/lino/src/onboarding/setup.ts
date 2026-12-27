@@ -199,7 +199,8 @@ export function createSetup(
     const registered = current.organizationId || current.pendingOrganizationId;
     if (registered && !all.some((o) => o.organizationId === registered))
       throw "organization_conflict";
-    const pool = await configuredPool(guarded);
+    const configured = await configuredPool(guarded);
+    const pool = configured?.poolId;
     if (pool && registered && registered !== pool)
       throw "organization_conflict";
     if (pool && !all.some((o) => o.organizationId === pool))
@@ -213,14 +214,15 @@ export function createSetup(
       if (pool && choice && pool !== choice) throw "organization_conflict";
       const org = all.find((o) => o.organizationId === (choice || pool));
       if (!org) throw "permission_denied";
-      return org;
+      return { org, configured };
     }
     if (all.length === 1 && all[0].callerRole === Role.OWNER) {
       const { members: people, nextPageToken } = await members.listMembers({
         organizationId: all[0].organizationId,
         pageSize: 2,
       });
-      if (people.length === 1 && !nextPageToken) return all[0];
+      if (people.length === 1 && !nextPageToken)
+        return { org: all[0], configured };
     }
     update({ step: "organization" });
   }
@@ -296,6 +298,7 @@ export function createSetup(
       mode,
       step: "checking",
       organizationId: "",
+      runnerOrganizationId: "",
       billingAccounts: [],
       billingLinked: false,
       limits,
@@ -307,11 +310,14 @@ export function createSetup(
     }
     let current = await device({ action: "status" });
     if (!current.supported) throw "unsupported";
-    const org = await select(current, choice);
-    if (!org) return;
+    const selected = await select(current, choice);
+    if (!selected) return;
+    const { org, configured } = selected;
     const { organizationId } = org;
+    const runnerOrganizationId =
+      configured?.runnerOrganizationId ?? organizationId;
     checkOrganization(current, organizationId);
-    update({ organizationId });
+    update({ organizationId, runnerOrganizationId });
     if (
       !current.deviceId &&
       org.callerRole !== Role.OWNER &&
@@ -366,7 +372,11 @@ export function createSetup(
     }
     update({ step: "connecting" });
     if (!current.connected) await managed();
-    const ready = await connectAssistant(guarded, organizationId);
+    const ready = await connectAssistant(
+      guarded,
+      runnerOrganizationId,
+      !!configured,
+    );
     update({ step: ready ? "ready" : "vendor" });
     if (ready) persist();
   }
