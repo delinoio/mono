@@ -486,7 +486,11 @@ func (m *Manager) HoldLink(sandboxID string, index int) error {
 }
 
 // ReleaseLink ends the reservation of HoldLink. The link of an attached
-// sandbox stays in use until Detach.
+// sandbox stays in use until Detach. The link of a detached sandbox also stays
+// in use while its tap device may still exist, for example after a failed
+// deletion (the agent has no retry for it; CleanupHost removes the device at
+// the next agent start) or while Detach still removes the device, which then
+// releases the link.
 func (m *Manager) ReleaseLink(sandboxID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -495,9 +499,15 @@ func (m *Manager) ReleaseLink(sandboxID string) {
 		return
 	}
 	delete(m.held, sandboxID)
-	if m.attached[sandboxID] == nil {
-		delete(m.used, index)
+	if m.attached[sandboxID] != nil {
+		return
 	}
+	// The lookup runs under mu, so that no Attach gets the index in between.
+	if tap := TapName(index); m.tapExists(tap) {
+		m.logger.Info("released link stays reserved while its tap device may exist", "sandbox_id", sandboxID, "tap", tap)
+		return
+	}
+	delete(m.used, index)
 }
 
 // TapMAC returns the MAC address of the tap device of a link. It is locally
