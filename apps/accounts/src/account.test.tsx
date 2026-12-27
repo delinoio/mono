@@ -18,6 +18,8 @@ import {
 describe("account management pages", () => {
   afterEach(() => {
     cleanup();
+    window.localStorage.clear();
+    document.documentElement.lang = "en";
     delete document.documentElement.dataset.theme;
   });
 
@@ -281,6 +283,27 @@ describe("account management pages", () => {
 
     // Reset theme attribute after test.
     delete document.documentElement.dataset.theme;
+  });
+
+  test("Preferences: applies loaded server appearance and language without requiring save", async () => {
+    const api = createFakeApi();
+    api.accountPreferences = {
+      ...api.accountPreferences,
+      appearance: AccountAppearance.DARK,
+      language: "ko",
+    };
+
+    await renderAppWithI18n("/account/preferences", { api });
+
+    await waitFor(() => {
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(window.localStorage.getItem("delino.appearance")).toBe("dark");
+      expect(document.documentElement.lang).toBe("ko");
+      expect(window.localStorage.getItem("delino.language")).toBe("ko");
+    });
+    expect(api.calls.some((call) => call.method === "UpdatePreferences")).toBe(
+      false,
+    );
   });
 
   test("Danger zone: blocks deletion while owning a billing account, exports data, and deletes once blockers clear", async () => {
