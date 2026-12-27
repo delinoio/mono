@@ -46,6 +46,8 @@ The shell calls Accounts for organization state. Each module connects directly t
 
 The SandFlow route loads `@apps/sandflow/embed` with a separate query cache. It requests `sandflow:use` for `https://sandflow.api.delino.io`, sends the verified directory ID in `Delino-Organization-Id` and never sends the Accounts token to SandFlow. `PUBLIC_SANDFLOW_API_ORIGIN` can override the trusted API origin, not the audience. Use this route with the [shared-directory configuration](servers-sandflow-api-foundation.md#shared-directory). A denied check or an unavailable directory removes the workflow view.
 
+Gateway Cloud loads the hosted workspace and Hybrid installation pages at `/{slug}/gateway`. Request `gateway:manage` for `https://gateway.api.delino.io`. `PUBLIC_GATEWAY_API_ORIGIN` can change the trusted API origin, not the audience. Use [shared directory mode](servers-gateway-api-contract.md#shared-directory) on the receiving API. The Access page lets a Gateway administrator create the first team and workspace.
+
 ## Change Triggers
 
 Update this contract when routes, module boundaries or shared session behavior change.

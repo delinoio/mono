@@ -16,6 +16,8 @@ People with a Delino account who route model requests through Gateway Cloud or m
 
 ## Interfaces and Contracts
 
+The `./embed` entry loads the same hosted pages in [Console](apps-console-foundation.md) with its session, language and selected organization. Send the organization ID on both management actions and Hybrid user requests. The standalone entry remains for servers that have not switched to the shared directory.
+
 Before automatic sign-in, run the [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers). Sign-in callbacks stay in the original browser.
 
 The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at its absolute origin. `PUBLIC_API_ORIGIN` replaces the default `https://gateway.api.delino.io`. The API must allow the console origin in `CORS_ORIGINS`.

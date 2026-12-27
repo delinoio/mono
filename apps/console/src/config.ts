@@ -2,6 +2,7 @@
 
 export const resource = "https://accounts.api.delino.io";
 export const sandflowResource = "https://sandflow.api.delino.io";
+export const gatewayResource = "https://gateway.api.delino.io";
 
 export function origin(value: string) {
   const url = new URL(value);
@@ -30,8 +31,12 @@ export function readConfig(
         ? {
             endpoint: origin(endpoint),
             appId,
-            resources: [resource, sandflowResource],
-            scopes: ["accounts:organizations", "sandflow:use"],
+            resources: [resource, sandflowResource, gatewayResource],
+            scopes: [
+              "accounts:organizations",
+              "sandflow:use",
+              "gateway:manage",
+            ],
           }
         : undefined,
   };

@@ -4,6 +4,8 @@ import { type MessageKey, t } from "./i18n";
 
 /** A hosted service that embeds the console and supplies its own sign-in. */
 export interface Host {
+  organizationId?: string;
+  onDirectoryFailure?: () => void;
   /** Origin of the management and inference APIs. */
   origin: string;
   /** The current access token, or undefined after the session ended. */
@@ -878,6 +880,8 @@ export async function execute<T = unknown>(
     if (!token)
       throw new ManagementError("unauthenticated", t("form.sessionEnded"));
     headers.Authorization = "Bearer " + token;
+    if (host.organizationId)
+      headers["Delino-Organization-Id"] = host.organizationId;
   } else if (session.Token) headers.Authorization = "Bearer " + session.Token;
   else if (selector) headers["X-Delino-Gateway-Console"] = selector;
   const response = await fetch(
@@ -917,6 +921,8 @@ export async function execute<T = unknown>(
       problem?.message &&
       problem.message + (problem.field ? ` (${problem.field})` : "");
     const denied = body.code === "permission_denied";
+    if (body.code === "unavailable" || (denied && action === "identity.list"))
+      host?.onDirectoryFailure?.();
     const expired = body.code === "unauthenticated";
     const reason = denied
       ? located || t("form.accessDeniedAskAWorkspace")

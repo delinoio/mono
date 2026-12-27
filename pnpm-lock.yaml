@@ -131,6 +131,9 @@ importers:
 
   apps/console:
     dependencies:
+      '@apps/gateway-cloud':
+        specifier: workspace:*
+        version: link:../gateway-cloud
       '@apps/sandflow':
         specifier: workspace:*
         version: link:../sandflow

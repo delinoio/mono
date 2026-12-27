@@ -83,7 +83,7 @@ func TestResolutionOrder(t *testing.T) {
 	if c := resolve(t, Request{}); c != (Connection{URL: DefaultURL, Source: None}) {
 		t.Fatalf("unexpected default %+v", c)
 	}
-	if c := resolve(t, Request{Kind: Cloud}); c != (Connection{URL: CloudURL, Source: None}) {
+	if c := resolve(t, Request{Kind: Cloud}); c != (Connection{Kind: Cloud, URL: CloudURL, Source: None}) {
 		t.Fatalf("unexpected Cloud default %+v", c)
 	}
 	save(t, s, Login{Kind: Installation, URL: server, Workspace: "saved-ws", Account: "me"}, Secret{Token: "saved"})

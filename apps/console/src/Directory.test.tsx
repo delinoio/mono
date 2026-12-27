@@ -10,6 +10,7 @@ import {
 } from "@delino/accounts-protos/v1/organization_pb";
 import { afterEach, expect, test } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ComponentProps } from "react";
 import {
   cleanup,
   fireEvent,
@@ -53,6 +54,7 @@ afterEach(() => {
 function mount(
   path: string,
   methods: Partial<ServiceImpl<typeof OrganizationService>> = {},
+  modules?: ComponentProps<typeof Directory>["modules"],
 ) {
   window.history.replaceState(null, "", path);
   const transport = createRouterTransport((router) =>
@@ -69,7 +71,7 @@ function mount(
     <I18nProvider initial={{ lang: "en", messages }}>
       <TransportProvider transport={transport}>
         <QueryClientProvider client={client}>
-          <Directory />
+          <Directory modules={modules} />
         </QueryClientProvider>
       </TransportProvider>
     </I18nProvider>,
@@ -122,6 +124,22 @@ test("resolves a later page and preserves the team on switches", async () => {
   expect(
     screen.getByRole("link", { name: "SandCrew" }).getAttribute("href"),
   ).toBe("/studio/sandcrew");
+});
+
+test("mounts only the selected product with the resolved team ID", async () => {
+  mount(
+    "/studio/gateway",
+    {},
+    {
+      gateway: (organization) => <p>Gateway: {organization.organizationId}</p>,
+      sandflow: () => <p>Wrong module</p>,
+    },
+  );
+  await screen.findByText("Gateway: shared");
+  expect(screen.queryByText("Wrong module")).toBeNull();
+  expect(
+    screen.getByRole("link", { name: "SandFlow" }).getAttribute("href"),
+  ).toBe("/studio/sandflow");
 });
 
 test("ignores a selection outside the signed-in directory", async () => {

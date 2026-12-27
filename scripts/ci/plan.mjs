@@ -182,6 +182,7 @@ const e2eInputs = new Set([
 // `packages/ownsand-sdk/` is not an app dependency and stays out.
 export const e2eWorkspacePackages = [
   "apps/gateway/",
+  "apps/gateway-cloud/",
   "apps/sandflow/",
   "packages/byoa-react/",
   "packages/delino-auth/",
