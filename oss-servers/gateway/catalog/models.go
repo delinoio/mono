@@ -101,7 +101,7 @@ func validID(s string) bool {
 	return s != "" && len(s) <= 512 && strings.TrimSpace(s) == s && !strings.ContainsAny(s, "\x00\n\r")
 }
 
-const invalidID = "Use 1 to 512 characters without surrounding spaces or line breaks."
+const invalidID = "Use 1 to 512 bytes without surrounding spaces or line breaks."
 
 func validRate(path, value string) error {
 	if decimal.MatchString(value) {
