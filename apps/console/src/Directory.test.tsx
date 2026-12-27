@@ -630,3 +630,34 @@ test("keeps a manually edited team slug and rejects a trailing hyphen", () => {
   fireEvent.change(slug, { target: { value: "aaa-" } });
   expect(slug.form?.checkValidity()).toBe(false);
 });
+
+test.each([
+  ["sandcrew", "SandCrew"],
+  ["sandrun", "SandRun"],
+  ["ownsand", "OwnSand"],
+] as const)(
+  "reselecting %s returns to its root from a missing page only",
+  async (path, label) => {
+    using assign = rs
+      .spyOn(window.location, "assign")
+      .mockImplementation(() => {});
+    mount(`/studio/${path}/invalid`, {}, { [path]: () => <p>Missing page</p> });
+    await screen.findByText("Missing page");
+    const reselect = async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: `Switch product: ${label}` }),
+      );
+      fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    };
+
+    await reselect();
+    expect(assign).toHaveBeenCalledWith(`/studio/${path}`);
+
+    assign.mockClear();
+    for (const root of [`/studio/${path}`, `/studio/${path}/`]) {
+      window.history.replaceState(null, "", root);
+      await reselect();
+    }
+    expect(assign).not.toHaveBeenCalled();
+  },
+);

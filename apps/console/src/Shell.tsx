@@ -757,8 +757,12 @@ export function ConsoleTopBar({
                     const target = grantedProducts.find(
                       (item) => item.path === value,
                     );
-                    if (target && target.path !== selectedProduct.path) {
-                      window.location.assign(`${base}/${target.path}`);
+                    if (!target) return;
+                    // Reselecting the current product away from its root goes
+                    // back there, so a missing page has a way out.
+                    const root = `${base}/${target.path}`;
+                    if (window.location.pathname.replace(/\/$/, "") !== root) {
+                      window.location.assign(root);
                     }
                   }}
                 >
