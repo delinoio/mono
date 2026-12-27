@@ -1468,3 +1468,94 @@ test("reports an over-limit or failed memory search without an empty result", as
   expect(screen.queryByRole("alert")).toBeNull();
   expect(queries).toEqual(["", "absent", "broken", "한".repeat(170)]);
 });
+
+test("does not start a run with input over 64 KiB of UTF-8", async () => {
+  let starts = 0;
+  mount(<Workflows />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "Check")] }),
+    listRuns: () => ({ runs: [] }),
+    startRun: () => {
+      starts += 1;
+      return {};
+    },
+  });
+  await screen.findByText(messages.noRuns);
+  const input = screen.getByLabelText(messages.input);
+  const start = screen.getByRole("button", {
+    name: messages.start,
+  }) as HTMLButtonElement;
+  // The quotes of a JSON string take two of the bytes.
+  const atLimit = `"${"a".repeat(65534)}"`;
+  for (const value of [atLimit, `"${"é".repeat(32767)}"`]) {
+    enter(messages.input, value);
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(start.disabled).toBe(false);
+    expect(screen.queryByText(messages.inputTooLarge)).toBeNull();
+  }
+  for (const value of [`"${"a".repeat(65535)}"`, `"${"é".repeat(32768)}"`]) {
+    enter(messages.input, value);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(start.disabled).toBe(true);
+    screen.getByText(messages.inputTooLarge);
+    fireEvent.submit(start.form as HTMLFormElement);
+  }
+  await act(async () => {});
+  expect(starts).toBe(0);
+});
+
+test.each([
+  ["wide", false],
+  ["compact", true],
+])("shows the row of a new workflow on a %s screen", async (_, compact) => {
+  stubMatchMedia((query) => compact && query === "(max-width: 900px)");
+  const revealed: Element[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    revealed.push(this);
+  };
+  const stored = [savedWorkflow("old", "Old check")];
+  try {
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [...stored] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      listRuns: () => ({ runs: [] }),
+      saveWorkflow: ({ workflow }) => {
+        if (!workflow) throw new Error("missing workflow");
+        const saved = create(WorkflowSchema, {
+          ...workflow,
+          workflowId: "new",
+          revision: 1,
+        });
+        stored.unshift(saved);
+        return { workflow: saved };
+      },
+    });
+    await screen.findByRole("heading", { name: "Old check" });
+    const library = screen
+      .getByRole("button", { name: /Old check/ })
+      .closest(".choices") as HTMLElement;
+    fireEvent.click(
+      screen.getAllByRole("button", { name: `+ ${messages.new}` })[0],
+    );
+    await screen.findByText("Linux dev");
+    enter(messages.name, "Release check");
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    library.scrollTop = 200;
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    await screen.findByRole("heading", { name: "Release check" });
+
+    const row = within(library).getByRole("button", { name: /Release check/ });
+    expect(row.getAttribute("aria-current")).toBe("true");
+    if (compact) {
+      expect(library.scrollTop).toBe(0);
+      expect(revealed).toEqual([]);
+    } else {
+      expect(revealed).toEqual([row]);
+    }
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});

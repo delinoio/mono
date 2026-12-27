@@ -48,6 +48,7 @@
   "deleteConfirm": "Supprimer ce document et toutes ses versions ? Les exécutions conservent leurs traces.",
   "input": "Entrée (JSON)",
   "invalidJson": "Saisissez du JSON valide.",
+  "inputTooLarge": "L’entrée dépasse 65 536 octets en UTF-8. Raccourcissez-la pour lancer une exécution.",
   "start": "Lancer",
   "noRuns": "Aucune exécution pour le moment.",
   "timeline": "Chronologie",
