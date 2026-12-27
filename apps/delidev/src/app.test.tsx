@@ -852,3 +852,60 @@ test("preserves Enter activation on focused buttons inside Inbox instead of hija
   fireEvent.keyDown(document.body, { key: "Enter" });
   expect(window.location.hash).toBe("#/sessions/org/s-1");
 });
+
+test("surfaces failed resume and approval actions in Inbox", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [
+        {
+          sessionId: "s-paused",
+          label: "Paused task",
+          state: "SESSION_STATE_PAUSED",
+        },
+      ],
+    }),
+    ResumeSession: () => {
+      throw { code: "internal" };
+    },
+    ListWorkflows: () => ({
+      workflows: [{ workflowId: "wf-1", name: "Deploy" }],
+    }),
+    ListRuns: () => ({
+      runs: [{ runId: "run-1", workflowId: "wf-1", status: "STATUS_WAITING" }],
+    }),
+    GetRun: () => ({
+      run: {
+        runId: "run-1",
+        workflowId: "wf-1",
+        status: "STATUS_WAITING",
+        steps: [
+          {
+            stepId: "step-1",
+            name: "Ship prod",
+            kind: "KIND_APPROVAL",
+            status: "STATUS_WAITING",
+            payloadJson: "Proceed?",
+          },
+        ],
+      },
+    }),
+    Intervene: () => {
+      throw { code: "internal" };
+    },
+    ListRequests: () => ({ requests: [] }),
+  });
+
+  renderApp(backend, "#/inbox");
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  expect(
+    (await screen.findAllByText("DeliDev could not do this. Try again."))
+      .length,
+  ).toBeGreaterThan(0);
+
+  fireEvent.click(await screen.findByRole("button", { name: /Ship prod/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Approve/ }));
+  expect(
+    (await screen.findAllByText("DeliDev could not do this. Try again."))
+      .length,
+  ).toBeGreaterThan(0);
+});

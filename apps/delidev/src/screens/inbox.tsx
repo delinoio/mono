@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import { Product as AccountsProduct } from "@delino/accounts-protos/v1/organization_pb";
 import { SessionState } from "@delino/sandcrew-protos/v1/common_pb";
@@ -279,6 +279,15 @@ export function Inbox({
       void waitingSessions.refetch();
       void queryClient.invalidateQueries({ queryKey: ["inbox-badge"] });
     },
+    onError: (error) => {
+      toast.error(
+        t(
+          error instanceof ConnectError && error.code === Code.PermissionDenied
+            ? "errors.permissionDenied"
+            : "error.internal",
+        ),
+      );
+    },
   });
 
   const intervene = useMutation({
@@ -300,7 +309,24 @@ export function Inbox({
       toast.success(t("workflows.interventionSaved"));
       void pendingApprovals.refetch();
     },
+    onError: (error) => {
+      toast.error(
+        t(
+          error instanceof ConnectError && error.code === Code.PermissionDenied
+            ? "errors.permissionDenied"
+            : "error.internal",
+        ),
+      );
+    },
   });
+
+  const resetResume = resumeSession.reset;
+  const resetIntervene = intervene.reset;
+  const currentSelectedId = selected?.id;
+  useEffect(() => {
+    resetResume();
+    resetIntervene();
+  }, [currentSelectedId, resetResume, resetIntervene]);
 
   // Keyboard triage: J/K navigate, A approve, D deny, Enter open.
   useEffect(() => {
@@ -548,6 +574,9 @@ export function Inbox({
                           : "enum.sessionState.waitingForInput",
                       )}
                     </Badge>
+                    {resumeSession.isError ? (
+                      <Failure error={resumeSession.error} />
+                    ) : null}
                     <div className="form-actions">
                       {selected.state === SessionState.PAUSED ? (
                         <Button
@@ -576,6 +605,9 @@ export function Inbox({
                 ) : selected.category === InboxFilter.Approvals ? (
                   <div className="inbox-detail-actions">
                     <pre className="code-block">{selected.prompt}</pre>
+                    {intervene.isError ? (
+                      <Failure error={intervene.error} />
+                    ) : null}
                     <div className="form-actions">
                       <Button
                         disabled={intervene.isPending}
