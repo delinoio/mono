@@ -52,6 +52,20 @@ The schemas are the single source of truth for the API of [`accounts-api`](serve
 - Errors use Connect error codes. Messages never contain secrets, tokens or payment data.
 - Request size: a request message is limited to 1 MiB after decompression, for every RPC. A larger message, or a compressed message that inflates over 1 MiB, fails with `resource_exhausted` (HTTP `429` over Connect) before the server checks the credential, so such a request gets no `unauthenticated`. The largest valid request, `ReportUsage` with 500 reports, has about 77 KiB in binary and about 207 KiB in protojson (128-byte organization IDs made only of characters that JSON escapes, which doubles their size, and large `int64` values; allow for encoder whitespace), far under the limit.
 
+### Shared organizations
+
+`organization.proto` defines the common directory for [Delino Console](project-console.md). Its UUID v7 organization IDs are global, not the service-local strings of legacy usage reports. `Product` identifies an independent product, not a billable meter. The bindings can ship before a server mounts these services.
+
+`OrganizationService` requires a user access token with `accounts:organizations`. `EnsurePersonalOrganization` returns the same private organization for a subject on every attempt. It cannot accept invitations, transfer ownership or be deleted independently of its user. `CreateOrganization` creates a team with the caller as its only owner. Names are trimmed to 1–100 characters without control characters. Slugs contain 3–63 lowercase ASCII letters, digits and internal hyphens. Reserve `personal-` and application routes. A slug conflict returns `already_exists`.
+
+`ListOrganizations` returns only the caller's organizations, including their role, product grants and activation history. `GetOrganization` takes one ID or slug. `ListOrganizationMembers` returns the current roster. List cursors are bound to the subject and, for members, organization. A nonmember gets `not_found`. The owner can rename the organization, transfer team ownership and request team deletion. Deleted organizations immediately deny access. Never reuse an old slug for a different organization.
+
+Owners and admins can invite members. Acceptance requires the verified primary email of the signed-in user and an unexpired, unrevoked, single-use invitation. Invitations expire after seven days. Only owners can appoint admins, change an admin's rights or transfer ownership. Admins may remove ordinary members. Nonowners may leave. Removing a member removes product grants and cancels their pending invitations. Rejoining creates a fresh membership ID. Mutations target membership IDs, not user IDs.
+
+Owners have administrative access to every product. Other roles, including organization admins, need explicit product grants. Only owners may change product grants. `RevokeProductAccess` removes one grant without removing membership. `SetProductAccess` accepts only member and admin roles. A grant does not activate a product. Activation does not grant access.
+
+`ProductAccessService` is for product servers only. It requires a machine token with `accounts:product-access` and the requested product must match the authenticated client registration. `CheckProductAccess` takes the subject verified by that product, returning the membership ID and effective product role or `not_found` for absent access. Resource authorization stays with the product. `RecordProductActivation` records the first committed use exactly once, not a page view or access check. It does not authorize the original operation.
+
 ### Services and scopes
 
 The server is the Logto API resource `https://accounts.api.delino.io`. Each service requires one scope:

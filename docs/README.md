@@ -22,6 +22,11 @@
 
 ## Project catalog
 
+### console
+
+- [Project index](project-console.md)
+- [Shared console](apps-console-foundation.md)
+
 ### delino-cli
 
 - [Project index](project-delino-cli.md)
