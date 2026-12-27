@@ -38,6 +38,16 @@ import (
 // The file name carries the phase. A timeout that fires renames its record, so
 // that a full disk does not stop the change. The command of a terminating
 // record can have ended while other members of its group still run.
+//
+// The disk never delays the timeout, the escalation or the result of a
+// command. A record method only notes the change that it wants (a phase
+// change or a retirement) and one worker goroutine per record applies the
+// changes to the files in order, so a stalled rename, unlink or write delays
+// nothing but the record itself. A helper that exits before a phase change
+// reached the disk leaves the armed file of a timeout that already fired. The
+// replacement helper treats it as unfired: it sends SIGTERM again when the
+// command still runs, records the phase and schedules the SIGKILL from the
+// original deadline, so the grace period does not start again.
 
 // execPhase is the state of the timeout of a recorded command.
 type execPhase int
@@ -81,6 +91,26 @@ type execRecordData struct {
 type execRecords struct {
 	dir    string
 	bootID string
+	// fs holds the file operations of the records. Tests replace them to stall
+	// a rename or a removal.
+	fs recordFS
+}
+
+// recordFS is the set of file operations that change a record.
+type recordFS struct {
+	write  func(path string, data []byte) error
+	rename func(oldPath, newPath string) error
+	remove func(path string) error
+}
+
+func defaultRecordFS() recordFS {
+	return recordFS{
+		write: func(path string, data []byte) error {
+			return writeStateFile(path, data, atomicfile.Options{Perm: 0o600, TempPath: path + ".tmp"})
+		},
+		rename: os.Rename,
+		remove: os.Remove,
+	}
 }
 
 // openExecRecords returns nil when the helper cannot keep records. That does
@@ -96,20 +126,36 @@ func openExecRecords(stateDir string, logger *slog.Logger) *execRecords {
 		logger.Warn("exec timeouts are not recorded; a helper restart does not enforce them", "error", sanitizedError(pathFree(err)))
 		return nil
 	}
-	return &execRecords{dir: dir, bootID: strings.TrimSpace(string(bootID))}
+	return &execRecords{dir: dir, bootID: strings.TrimSpace(string(bootID)), fs: defaultRecordFS()}
 }
 
 // execRecord is the record of one running command. Its methods accept nil, do
-// not wait for persist and can run in any order with it.
+// not wait for the disk (except persist) and can run in any order.
 type execRecord struct {
 	base   string
 	data   execRecordData
 	logger *slog.Logger
+	fs     recordFS
 
-	mu        sync.Mutex
-	phase     execPhase
-	persisted bool
-	removed   bool
+	// mu guards the fields below. It is never held across a file operation.
+	mu sync.Mutex
+	// phase and removed are the state that the record wants on disk.
+	phase   execPhase
+	removed bool
+	// writeWanted is set by persist. written is set once the write was
+	// attempted, skipped or failed, and writtenCh closes with it.
+	writeWanted bool
+	written     bool
+	writtenCh   chan struct{}
+	// onDisk is the phase of the file that exists, or zero.
+	onDisk execPhase
+	// failed means that the write failed, so no file exists and none is
+	// changed. renameFailed means that the phase change failed once: the
+	// armed file stays and is not renamed again.
+	failed       bool
+	renameFailed bool
+	// working is true while a worker goroutine applies changes.
+	working bool
 }
 
 // prepare describes the command with process ID pid. It must run before the
@@ -129,9 +175,11 @@ func (r *execRecords) prepare(execID string, pid int, timeout time.Duration, log
 		deadline = now + int64(timeout)
 	}
 	return &execRecord{
-		base:   filepath.Join(r.dir, rand.Text()),
-		logger: logger,
-		phase:  execPhaseArmed,
+		base:      filepath.Join(r.dir, rand.Text()),
+		logger:    logger,
+		fs:        r.fs,
+		phase:     execPhaseArmed,
+		writtenCh: make(chan struct{}),
 		data: execRecordData{
 			Version: execRecordVersion, ExecID: execID, BootID: r.bootID,
 			PID: pid, StartTicks: stat.startTicks, DeadlineNanos: deadline,
@@ -139,73 +187,166 @@ func (r *execRecords) prepare(execID string, pid int, timeout time.Duration, log
 	}
 }
 
-// persist writes the record. It does not sync: the record only has to survive
-// the helper process, and a new boot ends the command anyway.
+// recordAction is the next file operation of a record.
+type recordAction int
+
+const (
+	recordIdle recordAction = iota
+	recordWrite
+	recordRename
+	recordUnlink
+)
+
+// next returns the next file operation, with r.mu held. The write goes to the
+// file of the phase that the record wants now, so a timeout that fired before
+// the write leaves a terminating record at once. A retired record is never
+// written, and a removal that follows a write that was in flight removes it.
+func (r *execRecord) next() recordAction {
+	switch {
+	case r.failed:
+		return recordIdle
+	case r.removed:
+		if r.onDisk != 0 {
+			return recordUnlink
+		}
+		r.markWritten()
+		return recordIdle
+	case r.writeWanted && !r.written:
+		return recordWrite
+	case r.onDisk == execPhaseArmed && r.phase == execPhaseTerminating && !r.renameFailed:
+		return recordRename
+	}
+	return recordIdle
+}
+
+// markWritten records that the write will not happen later, with r.mu held.
+func (r *execRecord) markWritten() {
+	if !r.written {
+		r.written = true
+		close(r.writtenCh)
+	}
+}
+
+// work applies the wanted changes in order until the record is as wanted. The
+// caller set r.working.
+func (r *execRecord) work() {
+	for {
+		r.mu.Lock()
+		action := r.next()
+		phase, onDisk := r.phase, r.onDisk
+		if action == recordIdle {
+			r.working = false
+			r.mu.Unlock()
+			return
+		}
+		r.mu.Unlock()
+
+		switch action {
+		case recordWrite:
+			err := r.writeFile(phase)
+			r.mu.Lock()
+			if err != nil {
+				r.failed = true
+			} else {
+				r.onDisk = phase
+			}
+			r.markWritten()
+			r.mu.Unlock()
+		case recordRename:
+			err := r.fs.rename(r.base+execPhaseArmed.suffix(), r.base+execPhaseTerminating.suffix())
+			r.mu.Lock()
+			if err != nil {
+				// The armed file stays. A replacement helper treats it as an
+				// unfired timeout (see the header comment).
+				r.renameFailed = true
+			} else {
+				r.onDisk = execPhaseTerminating
+			}
+			r.mu.Unlock()
+			if err != nil {
+				go r.logger.Warn("record exec timeout termination failed", "error", sanitizedError(pathFree(err)))
+			}
+		case recordUnlink:
+			err := r.fs.remove(r.base + onDisk.suffix())
+			r.mu.Lock()
+			r.onDisk = 0
+			r.mu.Unlock()
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				go r.logger.Warn("remove exec timeout record failed", "error", sanitizedError(pathFree(err)))
+			}
+		}
+	}
+}
+
+// writeFile writes the file of the record in phase.
+func (r *execRecord) writeFile(phase execPhase) error {
+	data, err := json.Marshal(r.data)
+	if err == nil {
+		err = r.fs.write(r.base+phase.suffix(), data)
+	}
+	if err != nil {
+		go r.logger.Warn("exec timeout is not recorded; a helper restart does not enforce it", "error", sanitizedError(pathFree(err)))
+	}
+	return err
+}
+
+// kick starts the worker unless one runs. It returns whether it started one.
+func (r *execRecord) kick() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.working {
+		return false
+	}
+	r.working = true
+	return true
+}
+
+// persist writes the record and returns when the write was attempted,
+// skipped because the record was retired, or failed. It does not sync: the
+// record only has to survive the helper process, and a new boot ends the
+// command anyway. A stalled disk blocks only this call, which its caller runs
+// aside.
 func (r *execRecord) persist() {
 	if r == nil {
 		return
 	}
-	data, err := json.Marshal(r.data)
-	if err == nil {
-		path := r.base + execPhaseArmed.suffix()
-		err = writeStateFile(path, data, atomicfile.Options{Perm: 0o600, TempPath: path + ".tmp"})
-	}
-	if err != nil {
-		r.logger.Warn("exec timeout is not recorded; a helper restart does not enforce it", "error", sanitizedError(pathFree(err)))
-		return
-	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.persisted = true
-	// The timeout fired, or the command ended, during the write.
-	if r.phase == execPhaseTerminating {
-		r.rename()
+	r.writeWanted = true
+	r.mu.Unlock()
+	if r.kick() {
+		r.work()
 	}
-	if r.removed {
-		r.unlink()
-	}
+	<-r.writtenCh
 }
 
-// terminating records that the timeout fired.
+// terminating records that the timeout fired. It does no file operation.
 func (r *execRecord) terminating() {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.phase == execPhaseTerminating {
-		return
-	}
 	r.phase = execPhaseTerminating
-	if r.persisted {
-		r.rename()
-	}
+	r.mu.Unlock()
+	r.apply()
 }
 
-// remove retires the record of a command that needs no enforcement.
+// remove retires the record of a command that needs no enforcement. It does
+// no file operation.
 func (r *execRecord) remove() {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.removed = true
-	if r.persisted {
-		r.unlink()
-	}
+	r.mu.Unlock()
+	r.apply()
 }
 
-// rename and unlink run with r.mu held. The logger may block, so they report
-// from another goroutine.
-func (r *execRecord) rename() {
-	if err := os.Rename(r.base+execPhaseArmed.suffix(), r.base+execPhaseTerminating.suffix()); err != nil {
-		go r.logger.Warn("record exec timeout termination failed", "error", sanitizedError(pathFree(err)))
-	}
-}
-
-func (r *execRecord) unlink() {
-	if err := os.Remove(r.base + r.phase.suffix()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		go r.logger.Warn("remove exec timeout record failed", "error", sanitizedError(pathFree(err)))
+// apply starts a worker for a change that was just noted. The worker runs on
+// its own goroutine, so the caller never waits for the disk.
+func (r *execRecord) apply() {
+	if r.kick() {
+		go r.work()
 	}
 }
 
@@ -250,8 +391,11 @@ func (r *execRecords) load(logger *slog.Logger) []*execRecord {
 			}
 			continue
 		}
+		written := make(chan struct{})
+		close(written)
 		records = append(records, &execRecord{
-			base: strings.TrimSuffix(path, phase.suffix()), data: data, phase: phase, persisted: true,
+			base: strings.TrimSuffix(path, phase.suffix()), data: data, phase: phase, fs: r.fs,
+			onDisk: phase, written: true, writtenCh: written,
 			logger: logger.With("exec_id", data.ExecID),
 		})
 	}

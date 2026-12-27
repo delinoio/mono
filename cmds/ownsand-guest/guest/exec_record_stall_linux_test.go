@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+//go:build linux
+
+package guest
+
+import (
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/types/known/durationpb"
+
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+)
+
+// stalledRecordFS replaces one file operation of the timeout records with a
+// call that blocks until release, and reports when it was entered.
+type stalledRecordFS struct {
+	entered chan struct{}
+	release func()
+	once    sync.Once
+}
+
+func stallRecordFS(t *testing.T, ops *recordFS, which string) *stalledRecordFS {
+	t.Helper()
+	gate := make(chan struct{})
+	s := &stalledRecordFS{entered: make(chan struct{}), release: sync.OnceFunc(func() { close(gate) })}
+	t.Cleanup(s.release)
+	block := func() {
+		s.once.Do(func() { close(s.entered) })
+		<-gate
+	}
+	switch which {
+	case "write":
+		next := ops.write
+		ops.write = func(path string, data []byte) error { block(); return next(path, data) }
+	case "rename":
+		next := ops.rename
+		ops.rename = func(oldPath, newPath string) error { block(); return next(oldPath, newPath) }
+	case "remove":
+		next := ops.remove
+		ops.remove = func(path string) error { block(); return next(path) }
+	default:
+		t.Fatalf("unknown file operation %q", which)
+	}
+	return s
+}
+
+func (s *stalledRecordFS) waitEntered(t *testing.T, what string) {
+	t.Helper()
+	select {
+	case <-s.entered:
+	case <-time.After(execFixtureBound):
+		t.Fatalf("%s did not reach the stalled file operation", what)
+	}
+}
+
+const ignoreTermScript = `trap "" TERM; exec sleep 60`
+
+// A stalled record rename, unlink or write delays neither the timeout, nor its
+// escalation, nor the terminal event of the command. Once the disk answers,
+// the record is retired and no late write recreates it.
+func TestExecTimeoutIsIndependentOfRecordFilesystem(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		stall    string
+		script   string
+		timeout  time.Duration
+		timedOut bool
+		// wantEntered is false when the operation cannot be reached before
+		// the terminal event.
+		sawBefore bool
+	}{
+		{name: "rename of the fired timeout", stall: "rename", script: ignoreTermScript, timeout: 500 * time.Millisecond, timedOut: true, sawBefore: true},
+		{name: "unlink after completion", stall: "remove", script: "exit 0", timeout: time.Minute, sawBefore: true},
+		{name: "write of the record", stall: "write", script: ignoreTermScript, timeout: 500 * time.Millisecond, timedOut: true, sawBefore: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, func(cfg *Config) { cfg.execKillGrace = 300 * time.Millisecond })
+			stall := stallRecordFS(t, &h.srv.execs.records.fs, tc.stall)
+			req := &ownsandv1.ExecRequest{
+				SandboxId: testSandbox, ExecId: newID(t),
+				Command: []string{"/bin/sh", "-c", tc.script},
+				Timeout: durationpb.New(tc.timeout),
+			}
+			collect := h.startExecWithin(req)
+			if tc.stall != "rename" {
+				stall.waitEntered(t, tc.stall)
+			}
+			// The disk stays stalled until the terminal event arrived.
+			evs := collect()
+			exited := evs[len(evs)-1].GetExited()
+			if exited == nil || exited.GetTimedOut() != tc.timedOut {
+				t.Fatalf("terminal event = %v, want timed_out %v", evs[len(evs)-1], tc.timedOut)
+			}
+			if tc.timedOut && exited.GetSignal() == 0 {
+				t.Fatalf("exited = %v, want the command killed by the escalation", exited)
+			}
+			if tc.stall == "rename" {
+				stall.waitEntered(t, tc.stall)
+			}
+			stall.release()
+			eventually(t, "the record removal", func() bool { return len(execRecordNames(t, h.srv.cfg.StateDir)) == 0 })
+			// A write that was in flight must not leave its file behind.
+			time.Sleep(100 * time.Millisecond)
+			if names := execRecordNames(t, h.srv.cfg.StateDir); len(names) != 0 {
+				t.Fatalf("records after the retirement = %v, want none", names)
+			}
+		})
+	}
+}
