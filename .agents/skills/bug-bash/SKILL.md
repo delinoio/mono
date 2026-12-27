@@ -10,7 +10,7 @@ Run only on explicit human request. A full run includes **one Linear AI Triage i
 
 ## Set the scope and budget
 
-Use the repository root and Python 3.9+. Read the [QA contract](../../../docs/repository-qa-contract.md) and find the relevant product contracts in the [catalog](../../../docs/README.md). Default to the local Console suite and up to 12 concurrent agents. Use the requested scope and concurrency when specified.
+Run from the repository root with the Node.js version pinned in `.nvmrc`. Read the [QA contract](../../../docs/repository-qa-contract.md) and find the relevant product contracts in the [catalog](../../../docs/README.md). Default to the local Console suite and up to 12 concurrent agents. Use the requested scope and concurrency when specified.
 
 - With no stopping condition, stop at **500 distinct verified findings or 1 hour**, whichever comes first. Explicit conditions replace both defaults. Apply the first limit reached across all workers combined.
 - For example, `$bug-bash 40 findings` uses `--count 40` alone. `$bug-bash SandRun for 20 minutes or 75 findings with 4 agents` uses `--scope SandRun --duration 20m --count 75 --workers 4`.
@@ -26,10 +26,10 @@ Use synthetic data and local endpoints only. Keep the private QA state, credenti
 Start the clock once, immediately before exploration. Setup and Linear publication are outside this budget. Append the selected options to `start`. Save the printed path for recovery.
 
 ```sh
-helper=.agents/skills/bug-bash/scripts/bash_run.py
-run=$(python3 "$helper" start)
+helper=.agents/skills/bug-bash/scripts/bash-run.mjs
+run=$(node "$helper" start)
 printf '%s\n' "$run"
-python3 "$helper" status "$run"
+node "$helper" status "$run"
 ```
 
 ## Explore and verify continuously
@@ -45,14 +45,14 @@ python3 "$helper" status "$run"
 ```
 
 ```sh
-python3 "$helper" accept "$run" "$run/reviewed.jsonl"
-python3 "$helper" status "$run"
+node "$helper" accept "$run" "$run/reviewed.jsonl"
+node "$helper" status "$run"
 ```
 
 The helper checks the count and deadline on each admission and skips repeated titles within a domain after case and whitespace normalization. It does not judge evidence, merge different titles or stop processes. Check `stop` after each batch and limit every wait to the remaining time, including while the launcher runs. Stop all exploration started by this run when a limit fires. For a custom condition, accept only through the triggering item. If coverage is exhausted or blocked, record that limitation and report the shortfall.
 
 ## Freeze and publish
 
-Run `python3 "$helper" finish "$run"`. For a custom stop or early finish also pass `--reason "…"` with the observed reason. This freezes the register and exports `findings.md`, `findings.csv`, `findings.jsonl` and `drafts.jsonl`. Preserve partial results. Stop owned workers and run `pnpm qa:down` only for a stack this run created, including on failure.
+Run `node "$helper" finish "$run"`. For a custom stop or early finish also pass `--reason "…"` with the observed reason. This freezes the register and exports `findings.md`, `findings.csv`, `findings.jsonl` and `drafts.jsonl`. Preserve partial results. Stop owned workers and run `pnpm qa:down` only for a stack this run created, including on failure.
 
 For a full run with findings, follow [Linear publication and recovery](references/linear.md) now. Respect cancellation and discovery-only requests. Report the revision, coverage, stop reason, accepted count, verified AI Triage count and any unresolved writes or omissions. Provide the issue index or links. Keep the run available for recovery within the worktree. Outside T3, deliver the requested outputs before cleaning temporary files.

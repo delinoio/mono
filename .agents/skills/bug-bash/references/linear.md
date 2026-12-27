@@ -16,7 +16,7 @@ Inspect the frozen `drafts.jsonl` for accurate English issue text, safe evidence
 4. Write a fresh `$run/snapshot.jsonl` with one JSON object per remote match and string fields `marker`, `key` (Linear identifier), `url`, `title` and `status` (state name). An empty file is valid only after a complete search with no matches. Run the following command and stop on any error.
 
 ```sh
-python3 "$helper" reconcile "$run" "$run/snapshot.jsonl"
+node "$helper" reconcile "$run" "$run/snapshot.jsonl"
 ```
 
 The helper checks the frozen drafts, rejects duplicate or lost mappings, and writes `linear.csv` plus `unmatched.jsonl`. An unmatched marker alone does not prove a previous create failed.
