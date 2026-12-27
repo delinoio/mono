@@ -171,5 +171,7 @@
   "memory.attachment": "Contenido del archivo",
   "task.running": "En ejecución",
   "settings.utc": "Los recuentos diarios se restablecen a medianoche (UTC).",
-  "setup.console": "Abrir Delino Console"
+  "setup.console": "Abrir Delino Console",
+  "share.review": "¿Desea guardar los elementos compartidos en {account}?",
+  "share.discard": "¿Desea descartar estos elementos compartidos de este iPhone?"
 }

@@ -30,6 +30,8 @@ zeroize = { version = "1", features = ["serde"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+base64 = "0.22"
+objc2-foundation = { version = "0.3", features = ["NSFileManager", "NSURL", "NSString"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # Remove these roots and Auth's tls_certs_only override when the Android host

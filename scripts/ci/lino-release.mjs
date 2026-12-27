@@ -31,6 +31,12 @@ const licenses = ["LICENSE-APACHE", "NOTICE"];
 const ios = {
   product: "Lino",
   identifier: "io.delino.lino",
+  extension: {
+    product: "LinoShare",
+    identifier: "io.delino.lino.share",
+    group: "group.io.delino.lino",
+    profileSecret: "LINO_SHARE_APPLE_APP_STORE_PROVISIONING_PROFILE",
+  },
   archive: "lino_iOS.xcarchive",
   checkArchive: checkIosArchive,
 };
@@ -113,16 +119,19 @@ function checkNotices(directory) {
 export function checkIosArchive(archive, version, runner = run) {
   const applications = join(archive, "Products/Applications");
   const app = join(applications, "Lino.app");
-  const plist = (field, ...options) =>
-    runner("plutil", [
-      "-extract",
-      field,
-      "raw",
-      ...options,
-      "-o",
-      "-",
-      join(app, "Info.plist"),
-    ]);
+  const read =
+    (bundle) =>
+    (field, ...options) =>
+      runner("plutil", [
+        "-extract",
+        field,
+        "raw",
+        ...options,
+        "-o",
+        "-",
+        join(bundle, "Info.plist"),
+      ]);
+  const plist = read(app);
   if (
     readdirSync(applications).length !== 1 ||
     readdirSync(archive, { recursive: true, withFileTypes: true }).some(
@@ -136,6 +145,22 @@ export function checkIosArchive(archive, version, runner = run) {
     runner("lipo", ["-archs", join(app, ios.product)]) !== "arm64"
   )
     throw new Error("Unexpected Lino iOS application, version or architecture");
+  const plugins = join(app, "PlugIns");
+  const extension = join(plugins, `${ios.extension.product}.appex`);
+  const share = read(extension);
+  if (
+    readdirSync(plugins).length !== 1 ||
+    share("CFBundleIdentifier") !== ios.extension.identifier ||
+    share("CFBundleExecutable") !== ios.extension.product ||
+    share("CFBundleShortVersionString") !== version ||
+    share("CFBundleVersion") !== version ||
+    share("CFBundleSupportedPlatforms.0") !== "iPhoneOS" ||
+    share("NSExtension.NSExtensionPointIdentifier") !==
+      "com.apple.share-services" ||
+    runner("lipo", ["-archs", join(extension, ios.extension.product)]) !==
+      "arm64"
+  )
+    throw new Error("Unexpected Lino share extension, version or architecture");
   const directory = checkNotices(join(app, "assets/licenses"));
   const crates = readFileSync(join(directory, "rust/LICENSES.txt"), "utf8");
   if (

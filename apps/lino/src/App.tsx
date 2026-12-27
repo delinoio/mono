@@ -8,6 +8,8 @@ import {
 import {
   QueryClient,
   QueryClientProvider,
+  useMutation,
+  useQuery as useNativeQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
@@ -16,7 +18,7 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Card } from "delino-ui/card";
 import { Progress } from "delino-ui/progress";
 import { Separator } from "delino-ui/separator";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Chat } from "./Chat.tsx";
 import { Computer } from "./Computer.tsx";
 import { useI18n, type MessageKey } from "./i18n.ts";
@@ -30,7 +32,7 @@ import {
 } from "./ipc.ts";
 import { Memories } from "./Memories.tsx";
 import { useOnboarding, type SetupState } from "./onboarding/index.ts";
-import { Failure, Icon, IconName, LanguageMenu } from "./shared.tsx";
+import { Confirm, Failure, Icon, IconName, LanguageMenu } from "./shared.tsx";
 import { Briefing, Settings, Tasks } from "./Work.tsx";
 
 enum ComputerTone {
@@ -418,14 +420,93 @@ function computerStatus(state: SetupState) {
   return { computerStatusKey, computerTone, workspaceName };
 }
 
+function ShareInbox({
+  sessionId,
+  account,
+}: {
+  sessionId: string;
+  account: string;
+}) {
+  const { t } = useI18n();
+  const cache = useQueryClient();
+  const [discard, setDiscard] = useState<string>();
+  const inbox = useNativeQuery({
+    queryKey: ["lino_share", sessionId, account],
+    queryFn: () => native.share(sessionId),
+    refetchInterval: 15000,
+  });
+  const finish = useMutation({
+    mutationFn: ({ id, save }: { id: string; save: boolean }) =>
+      native.finishShare(sessionId, account, id, save),
+    onSuccess: () => cache.invalidateQueries(),
+    onError: () => void inbox.refetch(),
+  });
+  const { reset, isSuccess } = finish;
+  useEffect(() => {
+    if (!isSuccess) return;
+    const timer = setTimeout(reset, 4000);
+    return () => clearTimeout(timer);
+  }, [isSuccess, reset]);
+  const draft = inbox.data;
+  if (inbox.isError) return <Failure retry={inbox.refetch} />;
+  if (!draft)
+    return isSuccess && finish.variables.save ? (
+      <div className="lino-global-banner" role="status">
+        {t("chat.saved")}
+      </div>
+    ) : null;
+  return (
+    <section className="lino-share-inbox">
+      <strong>{t("share.review", { account })}</strong>
+      <ul>
+        {draft.items.map((item, index) => (
+          <li key={index} dir="auto">
+            {item}
+          </li>
+        ))}
+      </ul>
+      {finish.isError && finish.variables.id === draft.id && <Failure />}
+      <div className="dui-dialog-actions">
+        <Button
+          type="button"
+          size={ButtonSize.Small}
+          variant={ButtonVariant.Secondary}
+          disabled={finish.isPending}
+          onClick={() => setDiscard(draft.id)}
+        >
+          {t("common.delete")}
+        </Button>
+        <Button
+          type="button"
+          size={ButtonSize.Small}
+          disabled={finish.isPending}
+          onClick={() => finish.mutate({ id: draft.id, save: true })}
+        >
+          {t("chat.save")}
+        </Button>
+      </div>
+      {discard === draft.id && (
+        <Confirm
+          title={t("share.discard")}
+          action={t("common.delete")}
+          close={() => setDiscard(undefined)}
+          confirm={() => finish.mutate({ id: draft.id, save: false })}
+        />
+      )}
+    </section>
+  );
+}
+
 function Assistant({
   data,
+  sessionId,
   stale,
   signOut,
   refresh,
   setup,
 }: AssistantProps & { setup?: ReturnType<typeof useOnboarding> }) {
   const { t, lang } = useI18n();
+  const platform = useContext(PlatformContext);
   const desktop = Boolean(setup);
   const computer = setup && computerStatus(setup.state);
   const [page, setPage] = useState<Page>();
@@ -559,6 +640,9 @@ function Assistant({
             {t("common.refresh")}
           </Button>
         </header>
+        {platform === "ios" && (
+          <ShareInbox sessionId={sessionId} account={data.userId} />
+        )}
         {stale && (
           <div className="lino-global-banner">
             <Banner variant={BannerVariant.Warning} role="alert">

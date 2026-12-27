@@ -171,5 +171,7 @@
   "memory.attachment": "文件内容",
   "task.running": "正在运行",
   "settings.utc": "每日计数在协调世界时（UTC）午夜重置。",
-  "setup.console": "打开 Delino Console"
+  "setup.console": "打开 Delino Console",
+  "share.review": "要将共享项目保存到 {account} 吗？",
+  "share.discard": "要从这台 iPhone 上丢弃这些共享项目吗？"
 }
