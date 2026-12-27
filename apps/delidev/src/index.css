@@ -902,6 +902,7 @@ code {
   }
 
   .composer {
+    bottom: calc(68px + max(8px, env(safe-area-inset-bottom, 0px)));
     padding: 14px 16px;
   }
 
