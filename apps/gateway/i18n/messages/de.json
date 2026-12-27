@@ -657,7 +657,7 @@
   "usage.acrossAccount.one": "Über {count} Konto",
   "usage.acrossAccount.other": "Über {count} Konten",
   "usage.spendByCustomer": "Ausgaben nach Kunde",
-  "usage.acrossCustomer.one": "Über {count} Kunden",
+  "usage.acrossCustomer.one": "Über {count} Kunde",
   "usage.acrossCustomer.other": "Über {count} Kunden",
   "usage.spendByRun": "Ausgaben nach Lauf",
   "usage.acrossRun.one": "Über {count} Lauf",
