@@ -16,7 +16,7 @@ Você não precisa do Firecracker nem de outro hipervisor.
 
 ## Instalar o agente
 
-1. Crie uma organização e vincule uma conta de faturamento. O [guia de início rápido](/pt-BR/guide/ownsand/quickstart#create-an-organization) explica as etapas.
+1. Selecione sua organização → [OwnSand](/pt-BR/guide/ownsand/quickstart#create-an-organization) → [Faturamento](/pt-BR/guide/ownsand/quickstart#link-billing)
 2. Baixe `ownsand-agent-darwin-arm64` e `SHA256SUMS` da [versão mais recente do agente de dispositivos](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
 3. Verifique o arquivo e instale-o:
 

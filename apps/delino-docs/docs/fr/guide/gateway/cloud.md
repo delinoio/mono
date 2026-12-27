@@ -11,7 +11,10 @@ Vous avez besoin d’un [compte Delino](/fr/guide/accounts-billing/account).
 
 ## Utiliser la console web {#console}
 
-1. Ouvrez la [console Gateway Cloud](https://gateway.delino.io) et connectez-vous avec votre compte Delino. Votre espace de travail privé est prêt dès votre première visite.
+1. Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement. Les liens des produits ouvrent votre organisation personnelle. Pour travailler en équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez le produit depuis cette organisation.
+
+   [Gateway Cloud](https://console.delino.io/products/gateway) → **Vue d’ensemble**. Dans Gateway Cloud, un administrateur Gateway crée la première équipe et le premier espace de travail sous **Accès**.
+
 2. Ajoutez un fournisseur, une clé de fournisseur et un alias. Les pages sont les mêmes que dans la console de votre propre installation, à l’exception des [fonctionnalités indisponibles dans Gateway Cloud](#differences).
 3. Créez une clé virtuelle. La page **Vue d’ensemble** affiche l’URL de base à utiliser avec les SDK.
 4. Pour utiliser plusieurs de vos propres abonnements, ouvrez **Comptes**. **Modèles** affiche les changements de tarif importants qui attendent votre décision.
@@ -30,10 +33,11 @@ Les sections suivantes décrivent les mêmes tâches en ligne de commande.
 
 ## Se connecter en ligne de commande {#sign-in}
 
-1. Définissez les deux valeurs :
+1. Définissez les paramètres de connexion et l’ID de l’organisation pour Gateway Cloud.
 
    ```bash
    export DELINO_GATEWAY_LOGTO_ENDPOINT=<sign-in-endpoint>
+   export DELINO_GATEWAY_CLOUD_ORGANIZATION_ID=<organization-id>
    export DELINO_GATEWAY_LOGTO_APP_ID=<application-id>
    ```
 
@@ -56,7 +60,7 @@ Ce jeton a une courte durée de validité. Lorsqu’une commande renvoie `unauth
 
 ## Utiliser l’inférence hébergée {#hosted}
 
-1. Récupérez l’ID de votre espace de travail. Le premier appel crée une organisation, une équipe et un espace de travail privés pour votre compte.
+1. Récupérez l’ID de l’espace de travail créé dans Gateway Cloud.
 
    ```bash
    workspace="$(delino-gateway cloud rpc identity.list --json | jq -er '.Workspaces[0].ID')"
@@ -96,7 +100,7 @@ L’interface en ligne de commande n’utilise ni `DELINO_GATEWAY_WORKSPACE`, ni
 
 - Un fournisseur réel doit exiger une clé et son URL de base doit avoir une origine HTTPS approuvée par Delino. Pour toute autre origine, `provider.set` échoue avec l’erreur `permission_denied`. Par défaut, les origines de tous les préréglages dotés d’une URL de base publique sont approuvées. Un fournisseur situé sur votre propre réseau n’est pas utilisable.
 - Indiquez la clé de fournisseur dans `Secret`. Les références à des coffres de secrets ne sont pas disponibles.
-- Vous pouvez créer des équipes, des espaces de travail et des [jetons de service](#service-tokens), mais vous ne pouvez pas inviter de personnes ni attribuer de rôles.
+- Vous pouvez créer des équipes, des espaces de travail et des [jetons de service](#service-tokens). Le propriétaire administre tous les produits. Dans **Paramètres** → **Autorisations**, il accorde aux autres membres, y compris aux administrateurs de l’organisation, un accès par produit.
 - Les fonctionnalités suivantes ne sont pas disponibles : sauvegarde et restauration, exécutions d’agents, rotation planifiée des clés, webhooks, page d’état publique, relevés des fournisseurs et connexion OIDC.
 - Vous pouvez modifier l’intégralité de la [configuration de l’espace de travail](/fr/guide/gateway/configuration) avec `config.preview`, `config.apply`, `config.history` et `config.rollback`. Chaque fournisseur de cette configuration doit être un fournisseur simulé ou utiliser une origine approuvée et exiger une clé. `config.import` supprime les autres points de terminaison et signale un avertissement.
 - La valeur de `Health.ProbeInterval` doit être égale à 0 ou correspondre à une durée d’au moins une minute. Sans sondes, un [modèle défaillant](/fr/guide/gateway/routing#health) ne se rétablit pas.

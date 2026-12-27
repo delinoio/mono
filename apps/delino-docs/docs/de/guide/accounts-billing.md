@@ -4,12 +4,12 @@ Sie verwenden ein einziges Delino-Konto für alle gehosteten Delino-Dienste. Abr
 
 ## Begriffe
 
-- Ein **Delino-Konto** gehört zu einer Person. Damit melden Sie sich bei Delino Accounts, der OwnSand-Konsole und der SandRun-Konsole an.
-- Eine **Organisation** gehört zu einem Dienst. Eine OwnSand-Organisation umfasst Geräte und Sandboxes. Eine SandRun-Organisation umfasst Runner-Profile und Integrationen.
+- Ein Delino-Konto identifiziert Sie in [Delino Console](https://console.delino.io) und [Delino Accounts](https://accounts.delino.io).
+- Alle Produkte einer Organisation nutzen dieselbe Mitgliederliste. OwnSand verwaltet Geräte und Sandboxes. SandRun verwaltet Runner-Profile und Integrationen.
 - Ein **Abrechnungskonto** enthält Prepaid-Guthaben und hat eigene Mitglieder. Es bezahlt für die damit verknüpften OwnSand-Organisationen. 1 USD vor Steuern entspricht 1.000 Credits.
 - **Guthaben** ist Geld, das Sie im Voraus bezahlen. Die Nutzung durch die verknüpften Organisationen verringert es.
 
-OwnSand-Organisationen, SandRun-Organisationen und Abrechnungskonten haben jeweils eigene Mitglieder und Rollen. Ein Mitglied einer OwnSand-Organisation kann deren Abrechnungskonto nur sehen, wenn Sie die Person auch zum Abrechnungskonto einladen.
+Abrechnungskonten haben eigene Mitglieder und Rollen. Laden Sie das Teammitglied zum Abrechnungskonto ein, damit es das Konto sehen kann.
 
 Ein Abrechnungskonto kann für mehrere Organisationen bezahlen, aber jede Organisation hat höchstens ein Abrechnungskonto.
 
@@ -33,7 +33,7 @@ Sie benötigen ein Delino-Konto. Um eine Organisation zu verknüpfen, müssen Si
 2. Wählen Sie **Abrechnungskonto erstellen**, geben Sie einen Namen ein und wählen Sie **Erstellen**. Die Seite des neuen Abrechnungskontos öffnet sich, und Sie sind der Inhaber.
 3. Wählen Sie unter **Übersicht** die Option **Abonnement abschließen**. Schließen Sie die Zahlung im Checkout von Polar ab.
 4. Warten Sie, bis das Abonnement den Status **Aktiv** anzeigt. Die Seite wird aktualisiert, sobald Polar die Zahlung bestätigt. Der Betrag erscheint unter **Guthaben**, manchmal erst kurz nach der Statusänderung.
-5. Öffnen Sie in der [OwnSand-Konsole](https://ownsand.delino.io) die Organisation, dann **Einstellungen** und anschließend **Abrechnung & Nutzung**.
+5. Öffnen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) die Organisation, dann **Einstellungen** und anschließend **Abrechnung & Nutzung**. Produktlinks öffnen Ihre persönliche Organisation. Wählen Sie für die Teamarbeit zuerst die Teamorganisation in Delino Console und öffnen Sie dort das Produkt.
 6. Wählen Sie **Abrechnungskonto verknüpfen**, wählen Sie das Abrechnungskonto aus und klicken Sie auf **Verknüpfen**.
 
 Unter **Abrechnung & Nutzung** werden jetzt der Status **Aktiv**, der Name des Abrechnungskontos und der Kontostand angezeigt. In Delino Accounts erscheint die Organisation unter **Organisationen**.

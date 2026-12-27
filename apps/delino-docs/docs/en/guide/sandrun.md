@@ -13,7 +13,7 @@ SandRun is for teams that already own a few machines and want every machine to t
 
 ## Concepts
 
-- An **organization** holds the members, the settings and the queue. It links to one OwnSand organization, which owns the devices.
+- SandRun uses the OwnSand devices in the same organization. You do not need to share an OwnSand API key with SandRun.
 - A **runner profile** describes one kind of runner: the type of work, the guest operating system, the image, the resources, the time limits and the priority.
 - A **request** is one unit of work: one job or one dev session. It waits in the queue until a device has capacity.
 - A **runner** is one OwnSand sandbox that SandRun creates from a runner profile. It serves at most one request and is never used again.
@@ -49,18 +49,18 @@ SandRun itself is free of charge in this version. OwnSand charges its usual [usa
 
 ## Find a page
 
-| Task                                                | Page                                              |
-| --------------------------------------------------- | ------------------------------------------------- |
-| Set up SandRun and run a first command              | [Quickstart](/guide/sandrun/quickstart)           |
-| Connect or change the OwnSand organization          | [OwnSand link](/guide/sandrun/ownsand-link)       |
-| Build an image with the tools your work needs       | [Runner images](/guide/sandrun/images)            |
-| Set resources, time limits and priorities           | [Runner profiles](/guide/sandrun/profiles)        |
-| Run CI jobs                                         | [GitHub Actions](/guide/sandrun/github-actions)   |
-| Build and test on another system from your computer | [Dev sessions](/guide/sandrun/dev-sessions)       |
-| Let a coding agent use dev sessions                 | [MCP server](/guide/sandrun/mcp)                  |
-| Understand why work waits or ended                  | [Queue and runners](/guide/sandrun/queue)         |
-| Manage people, keys and settings                    | [Organization](/guide/sandrun/organization)       |
-| Look up commands and flags                          | [CLI reference](/guide/sandrun/cli)               |
-| Use dev sessions from a Go program                  | [Go SDK](/guide/sandrun/go-sdk)                   |
-| Review what SandRun stores and who can read it      | [Security and data](/guide/sandrun/security)      |
-| Fix a problem                                       | [Troubleshooting](/guide/sandrun/troubleshooting) |
+| Task                                                | Page                                               |
+| --------------------------------------------------- | -------------------------------------------------- |
+| Set up SandRun and run a first command              | [Quickstart](/guide/sandrun/quickstart)            |
+| Check the device pool                               | [Use OwnSand devices](/guide/sandrun/ownsand-link) |
+| Build an image with the tools your work needs       | [Runner images](/guide/sandrun/images)             |
+| Set resources, time limits and priorities           | [Runner profiles](/guide/sandrun/profiles)         |
+| Run CI jobs                                         | [GitHub Actions](/guide/sandrun/github-actions)    |
+| Build and test on another system from your computer | [Dev sessions](/guide/sandrun/dev-sessions)        |
+| Let a coding agent use dev sessions                 | [MCP server](/guide/sandrun/mcp)                   |
+| Understand why work waits or ended                  | [Queue and runners](/guide/sandrun/queue)          |
+| Manage people, keys and settings                    | [Organization](/guide/sandrun/organization)        |
+| Look up commands and flags                          | [CLI reference](/guide/sandrun/cli)                |
+| Use dev sessions from a Go program                  | [Go SDK](/guide/sandrun/go-sdk)                    |
+| Review what SandRun stores and who can read it      | [Security and data](/guide/sandrun/security)       |
+| Fix a problem                                       | [Troubleshooting](/guide/sandrun/troubleshooting)  |

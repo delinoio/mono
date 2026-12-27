@@ -7,23 +7,20 @@
 您需要：
 
 - 一个拥有在线 Linux 设备的 OwnSand 组织。设备必须具有 Linux 基础镜像，且其资源限制必须允许使用 2 个 vCPU、2048 MiB 内存和 10 GiB 磁盘空间。[OwnSand 快速入门](/zh-Hans/guide/ownsand/quickstart)介绍了如何添加设备和关联结算账户。
-- 在 OwnSand 组织中拥有所有者或管理员角色，以便创建 API 密钥。
+- 您需要该组织的 SandRun 管理员权限。
 - 计算机上已安装 `git`。
 
-## 1. 创建组织
+## 1. 选择组织
 
-1. 打开 [SandRun 控制台](https://sandrun.delino.io)，选择**使用 Delino 登录**。
-2. 选择**创建组织**，输入名称，然后选择**创建**。
+请登录 [Delino Console](https://console.delino.io)。系统会自动创建您的个人组织。 请选择拥有设备的组织。
 
-您是新组织的所有者。**概览**页面上的**设置 SandRun** 卡片会显示后续步骤。
+所有者拥有所有产品的管理权限。对于包括组织管理员在内的其他成员，所有者需在**设置** → **权限**中逐个授予产品访问权限。
 
-## 2. 关联 OwnSand
+## 2. 检查设备池
 
-1. 在 [OwnSand 控制台](https://ownsand.delino.io)中，打开 **API 密钥**，选择**创建 API 密钥**，然后复制密钥。密钥以 `osk_` 开头。
-2. 在 SandRun 控制台中，打开**集成**，选择**关联 OwnSand**。
-3. 输入 **OwnSand 组织 ID** 和 **OwnSand API 密钥**，然后选择**关联**。组织 ID 是 OwnSand 控制台地址中 `/orgs/` 后面的 UUID。
+SandRun 使用同一组织中的 OwnSand 设备。您无需向 SandRun 提供 OwnSand API 密钥。
 
-关联状态显示为**有效**，**概览**页面的**设备池**中会列出您的设备。
+**SandRun** → **概览**. 请在 SandRun 设备池中确认 Linux 设备在线。
 
 ## 3. 创建运行器配置
 
@@ -68,7 +65,7 @@ delino version
 
 ## 6. 将密钥提供给 CLI
 
-组织 ID 是 SandRun 控制台地址中 `/orgs/` 后面的 UUID。
+请从设置中复制组织 ID。网址中的组织名称是短名称，并非 ID。
 
 在 Bash 中：
 

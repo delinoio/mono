@@ -7,23 +7,20 @@ This guide sets up SandRun and runs a command in a dev session.
 You need:
 
 - An OwnSand organization with an online Linux device. The device needs the Linux base image, and its limits must allow 2 vCPUs, 2048 MiB of memory and 10 GiB of disk. The [OwnSand quickstart](/guide/ownsand/quickstart) explains how to add a device and link a billing account.
-- The owner or admin role in the OwnSand organization, so that you can create an API key.
+- Admin access to SandRun in that organization.
 - `git` on your computer.
 
-## 1. Create an organization
+## 1. Select your organization
 
-1. Open the [SandRun console](https://sandrun.delino.io) and select **Sign in with Delino**.
-2. Select **Create organization**, enter a name and select **Create**.
+Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically. Select the organization that owns the devices.
 
-You are the owner of the new organization. The **Set up SandRun** card on the **Overview** page shows the next steps.
+The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
 
-## 2. Link OwnSand
+## 2. Check the device pool
 
-1. In the [OwnSand console](https://ownsand.delino.io), open **API keys**, select **Create API key** and copy the key. It starts with `osk_`.
-2. In the SandRun console, open **Integrations** and select **Link OwnSand**.
-3. Enter the **OwnSand organization ID** and the **OwnSand API key**, and select **Link**. The organization ID is the UUID in the address of the OwnSand console after `/orgs/`.
+SandRun uses the OwnSand devices in the same organization. You do not need to share an OwnSand API key with SandRun.
 
-The link shows **Active**, and the **Overview** page lists your devices in **Device pool**.
+**SandRun** → **Overview**. Check that the Linux device is online in SandRun’s device pool.
 
 ## 3. Create a runner profile
 
@@ -68,7 +65,7 @@ On Windows, rename `delino-windows-<architecture>.exe` to `delino.exe`, and move
 
 ## 6. Give the key to the CLI
 
-The organization ID is the UUID in the address of the SandRun console after `/orgs/`.
+Use the organization ID from Settings. The organization name in the URL is a slug, not the ID.
 
 In Bash:
 

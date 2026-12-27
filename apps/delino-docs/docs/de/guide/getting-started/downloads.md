@@ -142,8 +142,8 @@ Der Geräteagent wird als Windows-Dienst ausgeführt. Die Installation ist im [O
 
 Die Delino CLI verwendet für jeden Dienst einen eigenen API-Schlüssel:
 
-- **OwnSand:** Erstellen Sie in der [OwnSand-Konsole](https://ownsand.delino.io) unter **API-Schlüssel** einen Organisationsschlüssel und legen Sie ihn als Wert von `OWNSAND_API_KEY` fest.
-- **SandRun:** Erstellen Sie in der [SandRun-Konsole](https://sandrun.delino.io) unter **API-Schlüssel** einen persönlichen Schlüssel und legen Sie ihn als Wert von `SANDRUN_API_KEY` fest. Dieser Schlüssel funktioniert nur für Entwicklungssitzungen und den MCP-Server.
+- **OwnSand:** Erstellen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) unter **API-Schlüssel** einen Organisationsschlüssel und legen Sie ihn als Wert von `OWNSAND_API_KEY` fest.
+- **SandRun:** Erstellen Sie in der [SandRun-Konsole](https://console.delino.io/products/sandrun) unter **API-Schlüssel** einen persönlichen Schlüssel und legen Sie ihn als Wert von `SANDRUN_API_KEY` fest. Dieser Schlüssel funktioniert nur für Entwicklungssitzungen und den MCP-Server.
 
 In Bash liest der folgende Befehl den Schlüssel ein, ohne ihn anzuzeigen:
 

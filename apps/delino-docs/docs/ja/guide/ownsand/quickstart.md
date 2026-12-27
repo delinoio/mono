@@ -18,10 +18,10 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 この確認は root として実行してください。何も表示されない場合は、マシンのファームウェアまたはハイパーバイザーの設定で仮想化を有効にしてください。
 
-## 1. 組織を作成する {#create-an-organization}
+## 1. 組織の選択 {#create-an-organization}
 
-1. [OwnSand コンソール](https://ownsand.delino.io)にログインします。
-2. **組織を作成**を選択し、名前を入力して**作成**を選択します。作成した組織のオーナーになります。
+1. [Delino Console](https://console.delino.io) にログインしてください。個人組織が自動的に作成されます。
+2. チームで使うには、**組織を作成** を選択し、名前と URL を入力してください。作成者がオーナーになります。 組織の選択 → **OwnSand**.
 3. **設定**を開き、**組織 ID** をコピーします。後の手順で使用します。
 
 ## 2. 請求先アカウントをリンクする {#link-billing}

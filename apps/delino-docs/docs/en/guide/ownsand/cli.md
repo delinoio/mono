@@ -96,6 +96,10 @@ Each command accepts `--help`. Use the full IDs that the CLI and the console sho
 
 ### Organization
 
+Manage team members in [Delino Console](https://console.delino.io) under **Settings** → **Members**. Only the owner can appoint admins or transfer ownership. An admin can remove ordinary members. The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
+
+On hosted Delino, use Console for team creation, transfers, deletion and invitations. The CLI commands for these operations apply to standalone deployments.
+
 | Command                                                   | Access  | Flags                                                  |
 | --------------------------------------------------------- | ------- | ------------------------------------------------------ |
 | `delino ownsand billing status`                           | API key | With an API key, it does not show the balance or usage |

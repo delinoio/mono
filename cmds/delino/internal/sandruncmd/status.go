@@ -94,11 +94,11 @@ func (a *app) status(ctx context.Context, name string, args []string) error {
 		fmt.Fprintf(w, "\n%s\n", a.bold("Devices"))
 		switch {
 		case link == nil:
-			fmt.Fprintln(w, "  An admin must link an OwnSand organization to see devices.")
+			fmt.Fprintln(w, "  Check OwnSand setup in the same organization in Delino Console.")
 		case link.GetState() == sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_INVALID:
-			fmt.Fprintln(w, "  An admin must replace the OwnSand API key to see devices.")
+			fmt.Fprintln(w, "  Ask an admin to check OwnSand access in Delino Console.")
 		default:
-			fmt.Fprintln(w, "  An admin must restore the OwnSand link to see devices.")
+			fmt.Fprintln(w, "  Ask an admin to check OwnSand setup in Delino Console.")
 		}
 		return w.Err
 	}

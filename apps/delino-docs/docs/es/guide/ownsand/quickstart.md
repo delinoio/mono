@@ -18,10 +18,10 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 Ejecute la comprobación como root. Si no aparece ningún mensaje, habilite la virtualización en el firmware del equipo o en la configuración de su hipervisor.
 
-## 1. Crear una organización {#create-an-organization}
+## 1. Seleccione su organización {#create-an-organization}
 
-1. Inicie sesión en la [consola de OwnSand](https://ownsand.delino.io).
-2. Seleccione **Crear organización**, introduzca un nombre y seleccione **Crear**. Pasará a ser el propietario de la organización.
+1. Inicie sesión en [Delino Console](https://console.delino.io). Su organización personal se crea automáticamente.
+2. Para un equipo, seleccione **Crear organización** e indique un nombre y una URL. Usted será el propietario. Seleccione su organización → **OwnSand**.
 3. Abra **Configuración** y copie el **ID de la organización**. Lo necesitará más adelante.
 
 ## 2. Vincular una cuenta de facturación {#link-billing}

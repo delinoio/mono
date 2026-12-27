@@ -11,7 +11,10 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
 
 ## Web コンソールを使用する {#console}
 
-1. [Gateway Cloud コンソール](https://gateway.delino.io)を開き、Delino アカウントでログインします。初回アクセス時にプライベートワークスペースが用意されます。
+1. [Delino Console](https://console.delino.io) にログインしてください。個人組織が自動的に作成されます。 製品リンクは個人組織を開きます。チームで作業するには、Delino Console でチームの組織を選択してから、その組織で製品を開いてください。
+
+   [Gateway Cloud](https://console.delino.io/products/gateway) → **概要**. Gateway Cloud の **アクセス** で Gateway 管理者が最初のチームとワークスペースを作成します。
+
 2. プロバイダー、プロバイダーキー、エイリアスを追加します。各ページは、[Gateway Cloud で利用できない機能](#differences)を除き、自分のインストール環境のコンソールと同じです。
 3. 仮想キーを発行します。**概要**に SDK 用のベース URL が表示されます。
 4. 自分のサブスクリプションを複数使用するには、**アカウント** を開きます。**モデル** には、判断待ちの大きな料金変更が表示されます。
@@ -30,10 +33,11 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
 
 ## コマンドでログインする {#sign-in}
 
-1. 次の 2 つの値を設定します。
+1. Gateway Cloud のログイン情報と組織 ID を設定してください。
 
    ```bash
    export DELINO_GATEWAY_LOGTO_ENDPOINT=<sign-in-endpoint>
+   export DELINO_GATEWAY_CLOUD_ORGANIZATION_ID=<organization-id>
    export DELINO_GATEWAY_LOGTO_APP_ID=<application-id>
    ```
 
@@ -56,7 +60,7 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 ## ホスト型推論を使用する {#hosted}
 
-1. ワークスペースの ID を取得します。初回の呼び出し時に、アカウント用のプライベートな組織、チーム、ワークスペースが作成されます。
+1. Gateway Cloud で作成したワークスペースの ID を取得してください。
 
    ```bash
    workspace="$(delino-gateway cloud rpc identity.list --json | jq -er '.Workspaces[0].ID')"
@@ -96,7 +100,7 @@ CLI は `cloud` コマンドで `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEWAY_TOK
 
 - 実際のプロバイダーはキーを必須とし、ベース URL のオリジンは Delino が承認した HTTPS オリジンでなければなりません。それ以外のオリジンでは、`provider.set` が `permission_denied` で失敗します。デフォルトでは、公開されたベース URL を持つすべてのプリセットのオリジンが承認されています。自分のネットワーク上のプロバイダーは使用できません。
 - プロバイダーキーは `Secret` に指定してください。シークレットストアへの参照は使用できません。
-- チーム、ワークスペース、[サービストークン](#service-tokens)は作成できますが、ユーザーの招待やロールの割り当てはできません。
+- チーム、ワークスペース、[サービストークン](#service-tokens)を作成できます。 オーナーはすべての製品の管理者です。組織の管理者を含むほかのメンバーには、オーナーが **設定** → **権限** で製品ごとにアクセス権を付与します。
 - バックアップと復元、エージェントの実行、スケジュールに基づくキーのローテーション、Webhook、ステータスの公開、プロバイダーの明細書、OIDC ログインは利用できません。
 - `config.preview`、`config.apply`、`config.history`、`config.rollback` を使用して、[ワークスペース設定](/ja/guide/gateway/configuration)全体を変更できます。設定に含める各プロバイダーは、モックプロバイダーであるか、承認済みのオリジンを使用してキーを必須とするプロバイダーである必要があります。`config.import` はそれ以外のエンドポイントを削除し、警告を表示します。
 - `Health.ProbeInterval` は 0 または 1 分以上に設定する必要があります。プローブがない場合、[異常な状態のモデル](/ja/guide/gateway/routing#health)は復旧しません。

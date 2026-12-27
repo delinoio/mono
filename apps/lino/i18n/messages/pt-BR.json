@@ -102,10 +102,7 @@
   "setup.workerHint": "As tarefas continuam em execução depois que você fecha esta janela.",
   "setup.checking": "Verificando este computador…",
   "setup.organization": "Escolha um espaço de trabalho",
-  "setup.warning": "Outros membros podem acessar os sandboxes de um espaço de trabalho compartilhado. Use um espaço de trabalho pessoal para tarefas privadas.",
-  "setup.personal": "Criar um espaço de trabalho pessoal",
-  "setup.invite": "Link de convite",
-  "setup.accept": "Aceitar convite",
+  "setup.warning": "Entre no Delino Console para acessar sua organização pessoal. Para trabalhar em equipe, peça ao proprietário acesso ao OwnSand, SandRun e SandCrew. Outros membros do OwnSand podem acessar os sandboxes compartilhados.",
   "setup.billing": "Conectar uma conta de faturamento",
   "setup.billingHelp": "O OwnSand precisa de uma assinatura ativa e de saldo positivo no Delino Accounts.",
   "setup.installing": "Instalando o OwnSand…",
@@ -174,5 +171,5 @@
   "memory.attachment": "Conteúdo do arquivo",
   "task.running": "Em execução agora",
   "settings.utc": "As contagens diárias são zeradas à meia-noite (UTC).",
-  "setup.acceptHelp": "Ao aceitar um convite, você entra no espaço de trabalho. Antes de compartilhar seu computador, verifique quais membros da equipe podem acessar seus sandboxes."
+  "setup.console": "Abrir o Delino Console"
 }

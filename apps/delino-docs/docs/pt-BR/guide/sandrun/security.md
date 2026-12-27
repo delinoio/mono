@@ -13,9 +13,8 @@ O SandRun controla o trabalho, e seus dispositivos o executam. Esta página expl
 
 | Dados                                                                                        | Armazenamento pelo SandRun                             |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Organização, membros, convites, configurações e perfis de executor                           | Até você excluir esses dados ou a organização          |
-| Chave de API do OwnSand                                                                      | Criptografada, até você substituí-la ou removê-la      |
-| Chaves de API pessoais e links de convite                                                    | Apenas um hash e os primeiros caracteres para exibição |
+| Configurações e perfis de runner                                                             | Até você excluir esses dados ou a organização          |
+| Chave de API pessoal                                                                         | Apenas um hash e os primeiros caracteres para exibição |
 | Solicitações e executores: horários, estados, dispositivo, nome do repositório e nome do job | Por pelo menos 30 dias após o término                  |
 | Rótulos de sessões de desenvolvimento                                                        | Junto com a solicitação                                |
 | Eventos de auditoria                                                                         | 90 dias                                                |
@@ -30,11 +29,10 @@ Os comandos, as saídas e os arquivos das sessões de desenvolvimento passam pel
 
 ## Credenciais
 
-| Credencial                        | Quem pode lê-la                                                                                        |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Chave de API do OwnSand           | Ninguém, depois que você a salva. O SandRun a usa para criar sandboxes. Ela nunca fica em um executor. |
-| Registro de um executor no GitHub | Código executado no job. O registro é válido para apenas um executor e um job.                         |
-| Chave de API pessoal              | A pessoa que a criou, somente no momento da criação                                                    |
+| Credencial                        | Quem pode lê-la                                                                |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| Registro de um executor no GitHub | Código executado no job. O registro é válido para apenas um executor e um job. |
+| Chave de API pessoal              | A pessoa que a criou, somente no momento da criação                            |
 
 Uma sessão de desenvolvimento não recebe nenhuma credencial do SandRun. Ela contém apenas o que você copia ou envia para ela.
 
@@ -46,7 +44,7 @@ Uma sessão de desenvolvimento não recebe nenhuma credencial do SandRun. Ela co
 
 ## Recomendações
 
-1. Use uma chave de API do OwnSand exclusiva para o SandRun.
+1. O SandRun usa os dispositivos do OwnSand da mesma organização. Você não precisa fornecer uma chave de API do OwnSand ao SandRun.
 2. Não salve credenciais em modelos. Qualquer trabalho que use o modelo pode lê-las.
 3. Defina prazos de validade curtos para as chaves de API pessoais e use uma chave para cada programa.
 4. Não execute jobs de repositórios públicos, a menos que você aceite que um fork possa executar código nos seus dispositivos. Consulte [GitHub Actions](/pt-BR/guide/sandrun/github-actions).
@@ -54,11 +52,10 @@ Uma sessão de desenvolvimento não recebe nenhuma credencial do SandRun. Ela co
 
 ## Substituir uma credencial
 
-| Credencial              | Etapas                                                                                                                                                                                         |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Chave de API do OwnSand | Crie uma nova chave no OwnSand, selecione **Substituir chave de API** em **Integrações** e depois revogue a chave antiga. Consulte [Vínculo com o OwnSand](/pt-BR/guide/sandrun/ownsand-link). |
-| Chave de API pessoal    | Crie uma nova chave, faça seus programas usarem a nova e depois revogue a chave antiga. Consulte [Organização](/pt-BR/guide/sandrun/organization).                                             |
-| GitHub App              | Nenhuma ação necessária. O SandRun cria um novo registro para cada executor.                                                                                                                   |
+| Credencial           | Etapas                                                                                                                                             |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Chave de API pessoal | Crie uma nova chave, faça seus programas usarem a nova e depois revogue a chave antiga. Consulte [Organização](/pt-BR/guide/sandrun/organization). |
+| GitHub App           | Nenhuma ação necessária. O SandRun cria um novo registro para cada executor.                                                                       |
 
 Se uma credencial tiver vazado, revogue-a primeiro. O trabalho então fica interrompido até você inserir a nova credencial.
 
@@ -67,7 +64,7 @@ Se uma credencial tiver vazado, revogue-a primeiro. O trabalho então fica inter
 | Origem                         | Destino                                                                                    |
 | ------------------------------ | ------------------------------------------------------------------------------------------ |
 | Seu computador (CLI, MCP, SDK) | `https://sandrun.api.delino.io`                                                            |
-| Navegador                      | `https://sandrun.delino.io`, `https://sandrun.api.delino.io` e a página de login da Delino |
+| Navegador                      | `https://console.delino.io`, `https://sandrun.api.delino.io` e a página de login da Delino |
 | Executor do GitHub Actions     | GitHub e os servidores que seus jobs usam                                                  |
 
 O SandRun nunca se conecta diretamente à sua rede. Ele usa a conexão aberta pelo agente do OwnSand no dispositivo.

@@ -102,10 +102,7 @@
   "setup.workerHint": "이 창을 닫아도 작업은 계속 실행됩니다.",
   "setup.checking": "이 컴퓨터 확인 중…",
   "setup.organization": "워크스페이스 선택",
-  "setup.warning": "공유 워크스페이스에서는 다른 멤버도 샌드박스에 접근할 수 있습니다. 비공개 작업에는 개인 워크스페이스를 사용하세요.",
-  "setup.personal": "개인 워크스페이스 만들기",
-  "setup.invite": "초대 링크",
-  "setup.accept": "초대 수락",
+  "setup.warning": "Delino Console에 로그인하면 개인 조직이 자동으로 생성됩니다. 팀에서 사용하려면 소유자에게 OwnSand, SandRun, SandCrew 액세스 권한을 요청하세요. 다른 OwnSand 멤버도 공유 샌드박스에 액세스할 수 있습니다.",
   "setup.billing": "결제 계정 연결",
   "setup.billingHelp": "OwnSand를 사용하려면 Delino Accounts에서 구독이 활성화되어 있고 잔액이 0보다 커야 합니다.",
   "setup.installing": "OwnSand 설치 중…",
@@ -174,5 +171,5 @@
   "memory.attachment": "파일 내용",
   "task.running": "현재 실행 중",
   "settings.utc": "일일 집계는 UTC 기준 자정에 초기화됩니다.",
-  "setup.acceptHelp": "초대를 수락하면 워크스페이스에 가입됩니다. 컴퓨터를 공유하기 전에 어떤 팀 멤버가 내 샌드박스에 액세스할 수 있는지 확인하세요."
+  "setup.console": "Delino Console 열기"
 }

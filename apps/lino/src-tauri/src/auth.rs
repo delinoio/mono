@@ -40,8 +40,7 @@ fn resource(path: &str) -> Option<&'static str> {
         #[cfg(desktop)]
         ("delino.lino.v1.LinoService", "ConfigureExecution") => Some(LINO),
         #[cfg(desktop)]
-        ("delino.ownsand.v1.OrganizationService", "CreateOrganization" | "ListOrganizations")
-        | ("delino.ownsand.v1.MemberService", "ListMembers" | "AcceptInvitation")
+        ("delino.ownsand.v1.OrganizationService", "ListOrganizations")
         | (
             "delino.ownsand.v1.BillingService",
             "GetBillingStatus" | "ListLinkableBillingAccounts" | "LinkBillingAccount",
@@ -53,16 +52,13 @@ fn resource(path: &str) -> Option<&'static str> {
         | (
             "delino.ownsand.v1.SandboxService",
             "CreateSandbox" | "GetSandboxByCreateRequest" | "GetSandbox" | "DeleteSandbox",
-        )
-        | ("delino.ownsand.v1.ApiKeyService", "CreateApiKey" | "RevokeApiKey") => Some(OWNSAND),
+        ) => Some(OWNSAND),
         #[cfg(desktop)]
-        ("delino.sandrun.v1.OrganizationService", "CreateOrganization" | "ListOrganizations")
-        | ("delino.sandrun.v1.OwnSandLinkService", "GetOwnSandLink" | "SetOwnSandLink")
+        ("delino.sandrun.v1.OwnSandLinkService", "GetOwnSandLink")
         | (
             "delino.sandrun.v1.RunnerProfileService",
             "ListRunnerProfiles" | "CreateRunnerProfile",
-        )
-        | ("delino.sandrun.v1.MemberService", "ListMembers") => Some(SANDRUN),
+        ) => Some(SANDRUN),
         #[cfg(desktop)]
         ("delino.sandcrew.v1.CredentialService", "ListVendorCredentials")
         | (
@@ -438,10 +434,21 @@ mod tests {
             resource("/delino.ownsand.v1.DeviceService/GetDevice"),
             Some(OWNSAND)
         );
+        #[cfg(desktop)]
+        assert_eq!(
+            resource("/delino.sandrun.v1.OwnSandLinkService/GetOwnSandLink"),
+            Some(SANDRUN)
+        );
         for p in [
             "https://example.org",
             "/delino.lino.v1.LinoService/GetHome?x",
             "/delino.ownsand.v1.DeviceService/RemoveDevice",
+            "/delino.ownsand.v1.OrganizationService/CreateOrganization",
+            "/delino.ownsand.v1.MemberService/ListMembers",
+            "/delino.ownsand.v1.MemberService/AcceptInvitation",
+            "/delino.ownsand.v1.ApiKeyService/CreateApiKey",
+            "/delino.sandrun.v1.OrganizationService/CreateOrganization",
+            "/delino.sandrun.v1.OwnSandLinkService/SetOwnSandLink",
             "//delino.lino.v1.LinoService/GetHome",
         ] {
             assert_eq!(resource(p), None)

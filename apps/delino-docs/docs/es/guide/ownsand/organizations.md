@@ -14,27 +14,21 @@ Una organización contiene dispositivos, sandboxes, instantáneas, miembros y cl
 | Crear tokens de registro, establecer límites de dispositivos y eliminar dispositivos | Sí          | Sí            | No      | No           |
 | Cambiar la política de versiones del agente                                          | Sí          | Sí            | No      | No           |
 | Crear y revocar claves de API                                                        | Sí          | Sí            | No      | No           |
-| Invitar y eliminar miembros, cambiar roles                                           | Sí          | Sí            | No      | No           |
 | Ver el saldo y el uso                                                                | Sí          | Sí            | No      | No           |
 | Vincular y desvincular una cuenta de facturación                                     | Sí          | No            | No      | No           |
 | Transferir la propiedad y eliminar la organización                                   | Sí          | No            | No      | No           |
 
-Una organización tiene exactamente un propietario. Un administrador no puede eliminar al propietario ni cambiar su rol.
+El propietario administra todos los productos. En **Configuración** → **Permisos**, el propietario concede acceso a cada producto a los demás miembros, incluidos los administradores de la organización.
 
 Los sandboxes, las instantáneas y las plantillas pertenecen a la organización, no a la persona que los creó. Cualquier miembro puede usarlos y eliminarlos. Si los miembros no deben ver los sandboxes de los demás, utilice organizaciones separadas.
 
 ## Invitar a un miembro {#invite}
 
-1. En la consola, abra **Miembros**.
-2. En **Invitaciones**, seleccione **Invitar a alguien**, elija el rol y seleccione **Crear enlace**.
-3. Copie el enlace y envíeselo a la persona. La consola solo lo muestra una vez.
-4. La persona abre el enlace, inicia sesión y selecciona **Aceptar invitación**.
-
-El enlace es de un solo uso y tiene una validez de 7 días. OwnSand no envía ningún correo electrónico ni comprueba quién usa el enlace, así que envíelo por un canal privado. Para cancelarlo, seleccione **Revocar** en la lista de invitaciones pendientes.
+En **Configuración** → **Miembros**, el propietario o un administrador del equipo introduce el correo del miembro y comparte el enlace de invitación. El destinatario debe iniciar sesión con ese correo principal verificado y aceptar en 7 días.
 
 ## Cambiar el rol de un miembro o eliminarlo {#members}
 
-En **Miembros**, el propietario o un administrador puede cambiar el rol en la lista o seleccionar **Quitar**. Usted puede salir de una organización con **Salir de la organización**. El propietario debe transferir la propiedad primero.
+Gestione los miembros del equipo en [Delino Console](https://console.delino.io), en **Configuración** → **Miembros**. Solo el propietario puede nombrar administradores o transferir la propiedad. Un administrador puede eliminar miembros ordinarios.
 
 Cuando usted elimina a un miembro:
 
@@ -68,17 +62,16 @@ No puede restaurar una clave revocada.
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | **General y política**       | ID de la organización, su rol y la [política de versiones del agente](/es/guide/ownsand/manage-devices#updates) |
 | **Facturación y uso**        | Cuenta de facturación, saldo y uso del mes. Para propietarios y administradores                                 |
-| **Zona peligrosa**           | Transferir la propiedad y eliminar la organización. Para el propietario                                         |
 
 ### Transferir la propiedad
 
-El nuevo propietario ya debe ser miembro de la organización. En **Zona peligrosa**, elija al miembro en **Nuevo propietario** y seleccione **Transferir**. Usted pasará a ser administrador.
+En **Configuración** → **Miembros**, el propietario puede transferir el equipo a otro miembro. El propietario anterior pasa a ser administrador de la organización. Compruebe los permisos de los productos tras la transferencia.
 
 **Advertencia:** Al transferir la propiedad, se desvincula la cuenta de facturación. La organización queda bloqueada hasta que el nuevo propietario vincule una cuenta de facturación. Si pasan 3 días sin que se vincule una cuenta, OwnSand pausa los sandboxes en ejecución.
 
 ### Eliminar la organización
 
-En **Zona peligrosa**, seleccione **Eliminar organización**. Esta acción finaliza todos los sandboxes, elimina todos los dispositivos, las claves de API y los miembros, y borra las instantáneas exportadas. Usted no puede deshacerla. El uso pendiente de pago sigue asociado a la cuenta de facturación.
+Solo el propietario puede eliminar el equipo en **Configuración** → **Miembros**. Se pierde definitivamente el acceso a la organización en todos los productos. No se puede eliminar una organización personal por separado.
 
 ## Eventos de auditoría {#audit}
 

@@ -14,27 +14,21 @@ An organization holds devices, sandboxes, snapshots, members and API keys. Membe
 | Create enrollment tokens, set device limits, remove devices | Yes   | Yes   | No     | No      |
 | Change the agent version policy                             | Yes   | Yes   | No     | No      |
 | Create and revoke API keys                                  | Yes   | Yes   | No     | No      |
-| Invite and remove members, change roles                     | Yes   | Yes   | No     | No      |
 | See the balance and usage                                   | Yes   | Yes   | No     | No      |
 | Link and unlink a billing account                           | Yes   | No    | No     | No      |
 | Transfer ownership, delete the organization                 | Yes   | No    | No     | No      |
 
-An organization has exactly one owner. An admin cannot remove the owner or change the owner's role.
+The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
 
 Sandboxes, snapshots and templates belong to the organization, not to the person who created them. Any member can use and delete them. If people must not see each other's sandboxes, use separate organizations.
 
 ## Invite a member {#invite}
 
-1. In the console, open **Members**.
-2. In **Invitations**, select **Invite someone**, choose the role, and select **Create link**.
-3. Copy the link, and send it to the person. The console shows it only once.
-4. The person opens the link, signs in, and selects **Accept invitation**.
-
-A link works once and expires after 7 days. OwnSand does not send an email or check who uses the link, so send it through a private channel. To cancel a link, select **Revoke** in the list of pending invitations.
+In **Settings** → **Members**, a team owner or admin enters the member’s email address and shares the invitation link. The recipient must sign in with that verified primary email address and accept within 7 days.
 
 ## Change or remove a member {#members}
 
-In **Members**, an owner or admin can change a member's role in the list or select **Remove**. You can leave an organization with **Leave organization**. The owner must transfer ownership first.
+Manage team members in [Delino Console](https://console.delino.io) under **Settings** → **Members**. Only the owner can appoint admins or transfer ownership. An admin can remove ordinary members.
 
 When you remove a member:
 
@@ -68,17 +62,16 @@ You cannot restore a revoked key.
 | -------------------- | ------------------------------------------------------------------------------------------------- |
 | **General & Policy** | Organization ID, your role, and the [agent version policy](/guide/ownsand/manage-devices#updates) |
 | **Billing & Usage**  | Billing account, balance and this month's usage. For owners and admins                            |
-| **Danger Zone**      | Transfer ownership or delete the organization. For the owner                                      |
 
 ### Transfer the ownership
 
-The new owner must already be a member. In **Danger Zone**, choose the member in **New owner**, and select **Transfer**. You become an admin.
+Under **Settings** → **Members**, the owner can transfer the team to another member. The former owner becomes an organization admin. Check product access after the transfer.
 
 **Warning:** Transferring ownership unlinks the billing account. The organization is blocked until the new owner links a billing account. After 3 days without a link, OwnSand pauses the running sandboxes.
 
 ### Delete the organization
 
-In **Danger Zone**, select **Delete organization**. This ends all sandboxes, removes all devices, API keys and members, and deletes the exported snapshots. You cannot undo this. Unpaid usage stays on the billing account.
+Only the owner can delete a team under **Settings** → **Members**. This permanently removes access to the organization across all products. You cannot delete a personal organization separately.
 
 ## Audit events {#audit}
 

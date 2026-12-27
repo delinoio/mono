@@ -25,10 +25,10 @@ Es gelten folgende Einschränkungen:
 | Exportierte Snapshots                                                  | Im Cloud-Speicher von Delino (Cloudflare R2), bis Sie sie löschen            |
 | Befehlsausgabe                                                         | Im Arbeitsspeicher des Geräts, bis 10 Minuten nach Befehlsende               |
 | Privater Schlüssel des Geräts                                          | Nur auf dem Gerät                                                            |
-| Organisation, Mitglieder, Rollen sowie Geräte- und Schlüsselnamen      | OwnSand-Steuerungsebene                                                      |
+| Organisation, Mitglieder, Rollen sowie Geräte- und Schlüsselnamen      | Delino Accounts, OwnSand                                                     |
 | Status, Ressourcen, Labels und Zeitangaben von Sandboxes und Snapshots | OwnSand-Steuerungsebene. Beendete Sandboxes bleiben 30 Tage lang gespeichert |
 | Audit-Ereignisse                                                       | OwnSand-Steuerungsebene, 90 Tage lang                                        |
-| API-Schlüssel, Registrierungstoken und Einladungen                     | OwnSand-Steuerungsebene, nur als Hashwerte und kurze Präfixe                 |
+| API-Schlüssel und Registrierungstoken                                  | OwnSand-Steuerungsebene, nur als Hashwerte und kurze Präfixe                 |
 
 OwnSand verschlüsselt die Festplatten, Snapshots und Images auf dem Gerät nicht. Aktivieren Sie die Festplattenverschlüsselung des Betriebssystems, etwa LUKS, FileVault oder BitLocker.
 
@@ -48,10 +48,11 @@ Die Protokolle des Agenten und der CLI enthalten keine Befehle, Ausgaben, Dateii
 | ------------------- | ------------------- | ---------------------------------------------- | ---------------------------------------------------------------------- |
 | API-Schlüssel       | Beginnt mit `osk_`  | Bis zum Widerruf                               | Sandboxes, Snapshots und Vorlagen verwenden; Geräteinformationen lesen |
 | Registrierungstoken | Beginnt mit `ose_`  | Einmal verwendbar, höchstens 24 Stunden        | Ein Gerät hinzufügen                                                   |
-| Einladungslink      | Link                | Einmal verwendbar, 7 Tage                      | Der Organisation mit der in der Einladung angegebenen Rolle beitreten  |
 | Geräteschlüssel     | Datei auf dem Gerät | Bis das Gerät entfernt oder zurückgesetzt wird | Eine Verbindung als dieses Gerät herstellen                            |
 
-Die Konsole zeigt API-Schlüssel, Token und Links jeweils nur einmal an. Wenn Sie sie verlieren, erstellen Sie neue.
+Unter **Einstellungen** → **Mitglieder** gibt der Inhaber oder ein Administrator des Teams die E-Mail-Adresse des Mitglieds ein und teilt den Einladungslink. Der Empfänger muss sich mit dieser bestätigten primären E-Mail-Adresse anmelden und die Einladung innerhalb von 7 Tagen annehmen.
+
+Kopieren Sie neue API-Schlüssel oder Registrierungstoken sofort. Sie werden nur einmal angezeigt.
 
 ### Zugangsdaten ersetzen {#rotate}
 

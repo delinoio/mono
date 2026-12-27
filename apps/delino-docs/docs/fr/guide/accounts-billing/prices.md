@@ -105,7 +105,7 @@ Sur la même page, le **Registre** affiche tous les mouvements du solde, du plus
 
 Les propriétaires et les administrateurs d’une organisation OwnSand peuvent également consulter son utilisation pour le mois en cours :
 
-- Dans la [console OwnSand](https://ownsand.delino.io), ouvrez **Paramètres**, puis **Facturation et consommation**. Cette page affiche les valeurs en Gio et en Gio-mois.
+- Dans la [console OwnSand](https://console.delino.io/products/ownsand), ouvrez **Paramètres**, puis **Facturation et consommation**. Cette page affiche les valeurs en Gio et en Gio-mois.
 - La commande `delino ownsand billing status` indique si l’organisation est autorisée, bloquée ou suspendue. Avec une clé API, elle n’affiche ni le solde ni l’utilisation.
 
 L’utilisation des 10 dernières minutes environ n’est pas encore prise en compte. Le solde et les frais sont indiqués en crédits exacts avec trois décimales au maximum.

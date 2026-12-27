@@ -14,27 +14,21 @@ Une organisation regroupe des appareils, des bacs à sable, des instantanés, de
 | Créer des jetons d’inscription, définir les limites des appareils et retirer des appareils | Oui          | Oui            | Non    | Non     |
 | Modifier la politique de gestion des versions de l’agent                                   | Oui          | Oui            | Non    | Non     |
 | Créer et révoquer des clés API                                                             | Oui          | Oui            | Non    | Non     |
-| Inviter et retirer des membres, modifier les rôles                                         | Oui          | Oui            | Non    | Non     |
 | Consulter le solde et la consommation                                                      | Oui          | Oui            | Non    | Non     |
 | Associer et dissocier un compte de facturation                                             | Oui          | Non            | Non    | Non     |
 | Transférer la propriété, supprimer l’organisation                                          | Oui          | Non            | Non    | Non     |
 
-Une organisation a un seul propriétaire. Un administrateur ne peut pas retirer le propriétaire ni modifier son rôle.
+Le propriétaire administre tous les produits. Dans **Paramètres** → **Autorisations**, il accorde aux autres membres, y compris aux administrateurs de l’organisation, un accès par produit.
 
 Les bacs à sable, les instantanés et les modèles appartiennent à l’organisation, et non à la personne qui les a créés. Chaque membre peut les utiliser et les supprimer. Si les membres ne doivent pas voir les bacs à sable des autres, utilisez des organisations distinctes.
 
 ## Inviter un membre {#invite}
 
-1. Dans la console, ouvrez **Membres**.
-2. Dans **Invitations**, sélectionnez **Inviter quelqu’un**, choisissez le rôle, puis sélectionnez **Créer le lien**.
-3. Copiez le lien et envoyez-le à la personne. La console ne l’affiche qu’une seule fois.
-4. La personne ouvre le lien, se connecte et sélectionne **Accepter l’invitation**.
-
-Un lien ne fonctionne qu’une seule fois et expire au bout de 7 jours. OwnSand n’envoie pas d’e-mail et ne vérifie pas qui utilise le lien. Envoyez-le donc par un canal privé. Pour l’annuler, sélectionnez **Révoquer** dans la liste des invitations en attente.
+Dans **Paramètres** → **Membres**, le propriétaire ou un administrateur de l’équipe saisit l’adresse e-mail du membre et partage le lien d’invitation. Le destinataire doit se connecter avec cette adresse principale vérifiée et accepter sous 7 jours.
 
 ## Modifier le rôle d’un membre ou le retirer {#members}
 
-Dans **Membres**, un propriétaire ou un administrateur peut modifier le rôle dans la liste ou sélectionner **Retirer**. Vous pouvez quitter une organisation en sélectionnant **Quitter l’organisation**. Le propriétaire doit d’abord transférer la propriété.
+Gérez les membres de l’équipe dans [Delino Console](https://console.delino.io) sous **Paramètres** → **Membres**. Seul le propriétaire peut nommer des administrateurs ou transférer la propriété. Un administrateur peut retirer des membres ordinaires.
 
 Lorsque vous retirez un membre :
 
@@ -68,17 +62,16 @@ Vous ne pouvez pas restaurer une clé révoquée.
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | **Général et politique**        | Identifiant de l’organisation, votre rôle et [politique de gestion des versions de l’agent](/fr/guide/ownsand/manage-devices#updates) |
 | **Facturation et consommation** | Compte de facturation, solde et consommation du mois. Réservé aux propriétaires et aux administrateurs                                |
-| **Zone de danger**              | Transfert de la propriété et suppression de l’organisation. Réservé au propriétaire                                                   |
 
 ### Transférer la propriété
 
-Le nouveau propriétaire doit déjà être membre de l’organisation. Dans **Zone de danger**, choisissez le membre dans **Nouveau propriétaire**, puis sélectionnez **Transférer**. Vous devenez administrateur.
+Sous **Paramètres** → **Membres**, le propriétaire peut transférer l’équipe à un autre membre. L’ancien propriétaire devient administrateur de l’organisation. Vérifiez les accès aux produits après le transfert.
 
 **Avertissement :** Le transfert de la propriété dissocie le compte de facturation. L’organisation reste bloquée jusqu’à ce que le nouveau propriétaire associe un compte de facturation. Si aucun compte n’est associé au bout de 3 jours, OwnSand met en pause les bacs à sable en cours d’exécution.
 
 ### Supprimer l’organisation
 
-Dans **Zone de danger**, sélectionnez **Supprimer l’organisation**. Cette action met fin à tous les bacs à sable, retire tous les appareils, toutes les clés API et tous les membres, et supprime les instantanés exportés. Elle est irréversible. Les frais de consommation impayés restent à la charge du compte de facturation.
+Seul le propriétaire peut supprimer l’équipe sous **Paramètres** → **Membres**. Cette action supprime définitivement l’accès à l’organisation pour tous les produits. Vous ne pouvez pas supprimer une organisation personnelle séparément.
 
 ## Événements d’audit {#audit}
 

@@ -835,6 +835,23 @@ export function extractHintPaths(hint: string): string[] {
     .sort();
 }
 
+async function checkConsoleLinks(outDir: string) {
+  for (const lang of languages) {
+    const file = `${bundleDirectory(lang)}llms-full.txt`;
+    const bundle = await readFile(join(outDir, file), "utf8");
+    assert.doesNotMatch(
+      bundle,
+      /https:\/\/(?:ownsand|sandrun|sandcrew|sandflow|gateway)\.delino\.io\b/,
+      file,
+    );
+    for (const product of ["ownsand", "sandrun", "gateway"]) {
+      const url = `https://console.delino.io/products/${product}`;
+      assert.ok(bundle.includes(`](${url})`), `${file} must link to ${url}`);
+    }
+    assert.ok(bundle.includes("](https://console.delino.io)"), file);
+  }
+}
+
 describe("production Markdown discovery", () => {
   test("advertises Markdown on content pages and omits discovery from the 404 page", async () => {
     test.setTimeout(PRODUCTION_BUILD_TEST_TIMEOUT);
@@ -860,6 +877,7 @@ describe("production Markdown discovery", () => {
       await checkLlmsTxtLocalization(outDir);
       await checkBundleContent(outDir);
       await checkHomeSiblingLinks(outDir);
+      await checkConsoleLinks(outDir);
       await checkDescriptionMeta(outDir);
     } finally {
       await rm(outDir, { recursive: true, force: true });

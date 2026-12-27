@@ -16,7 +16,7 @@ Firecracker などのハイパーバイザーは必要ありません。
 
 ## エージェントのインストール
 
-1. 組織を作成し、請求先アカウントをリンクします。手順は[クイックスタート](/ja/guide/ownsand/quickstart#create-an-organization)を参照してください。
+1. 組織の選択 → [OwnSand](/ja/guide/ownsand/quickstart#create-an-organization) → [請求](/ja/guide/ownsand/quickstart#link-billing)
 2. 最新の[デバイスエージェントのリリース](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)から `ownsand-agent-darwin-arm64` と `SHA256SUMS` をダウンロードします。
 3. ファイルを検証してインストールします。
 

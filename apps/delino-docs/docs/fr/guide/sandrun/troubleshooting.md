@@ -1,16 +1,12 @@
 # Dépannage
 
-Recherchez l’état ou le message qui s’affiche. Les pages **Demandes** et **Exécuteurs** de la [console SandRun](https://sandrun.delino.io) indiquent le **Motif de fin** des tâches qui ont échoué. La page [File d’attente et exécuteurs](/fr/guide/sandrun/queue) explique tous les états et motifs.
+Recherchez l’état ou le message qui s’affiche. Les pages **Demandes** et **Exécuteurs** de la [console SandRun](https://console.delino.io/products/sandrun) indiquent le **Motif de fin** des tâches qui ont échoué. La page [File d’attente et exécuteurs](/fr/guide/sandrun/queue) explique tous les états et motifs.
 
 ## Configuration
 
 | Message ou problème                                                                                       | Cause et solution                                                                                                                                                                                              |
 | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid ownsand_api_key: must be an OwnSand organization API key (osk_...)`                              | Vous avez saisi un autre type de clé. Créez une clé dans la console OwnSand, et non dans SandRun.                                                                                                              |
-| `invalid ownsand_api_key: OwnSand rejected the key`                                                       | La clé est incorrecte ou a été révoquée. Créez une nouvelle clé.                                                                                                                                               |
-| `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                            | L’ID d’organisation et la clé proviennent d’organisations différentes.                                                                                                                                         |
-| `this OwnSand organization is already linked to another SandRun organization`                             | Une organisation OwnSand ne peut être liée qu’à une seule organisation SandRun. Supprimez d’abord l’autre liaison.                                                                                             |
-| **Les exécuteurs ne démarrent pas**                                                                       | OwnSand a rejeté la clé API enregistrée. [Remplacez la clé](/fr/guide/sandrun/ownsand-link).                                                                                                                   |
+| **Les exécuteurs ne démarrent pas**                                                                       | Sélectionnez l’organisation propriétaire des appareils. [Vérification du parc d’appareils](/fr/guide/sandrun/ownsand-link).                                                                                    |
 | **Aucun appareil** dans **Parc d’appareils**                                                              | L’organisation OwnSand ne possède aucun appareil. [Ajoutez un appareil](/fr/guide/ownsand/quickstart).                                                                                                         |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...`           | Le lien d’installation GitHub date de plus de 10 minutes ou a déjà été utilisé. Sélectionnez de nouveau **Connecter GitHub**.                                                                                  |
 | **Vous n’avez pas l’autorisation d’effectuer cette action.** après votre retour de GitHub vers la console | Votre compte GitHub ne dispose pas d’un accès administrateur à l’organisation GitHub. Une personne disposant de cet accès doit désinstaller l’application dans GitHub, puis sélectionner **Connecter GitHub**. |
@@ -20,7 +16,7 @@ Recherchez l’état ou le message qui s’affiche. Les pages **Demandes** et **
 
 ## Une demande reste en file d’attente
 
-1. Si la console affiche **Les exécuteurs ne démarrent pas**, remplacez la clé API OwnSand.
+1. Sélectionnez l’organisation propriétaire des appareils.
 2. Sur la page **Vue d’ensemble**, consultez le **Parc d’appareils**. Un appareil doit être **En ligne** et disposer de suffisamment de vCPU, de mémoire et d’espace disque libres pour le profil. Les bacs à sable que SandRun n’a pas créés consomment également des ressources.
 3. Pour macOS, comptez les bacs à sable macOS sur le Mac. La limite est de deux. Avec un modèle macOS, un seul bac à sable de cette origine peut fonctionner à la fois, et le bac à sable à partir duquel vous avez créé le modèle compte également. Consultez la page [Images d’exécuteur](/fr/guide/sandrun/images).
 4. Si un exécuteur reste à l’état **Création en cours**, vérifiez l’état de la facturation dans OwnSand. Sans crédit ni abonnement actif, OwnSand refuse de créer de nouveaux bacs à sable. Le traitement de la demande reprend une fois le problème de [facturation](/fr/guide/accounts-billing/non-payment) résolu.

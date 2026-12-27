@@ -679,6 +679,7 @@ function makeSetup(
       ...initialState,
       mode: "both",
       organizationId: "workspace",
+      runnerOrganizationId: "runner",
       organizations: [{ id: "workspace", name: "Personal" }],
       device: managedDevice,
       ...patch,
@@ -686,7 +687,6 @@ function makeSetup(
     start: noop,
     chooseOrganization: noop,
     linkBilling: noop,
-    acceptInvitation: noop,
     retry: noop,
     refresh: noop,
     pause: noop,
@@ -698,6 +698,26 @@ function makeSetup(
     ...overrides,
   };
 }
+
+test("computer setup opens Console for access and the selected SandCrew settings for credentials", () => {
+  const view = (step: "organization" | "vendor") => (
+    <I18nProvider initial={{ lang: "en", messages: source }}>
+      <Computer
+        setup={makeSetup({ step, organizations: [] })}
+        chat={() => {}}
+      />
+    </I18nProvider>
+  );
+  const { rerender } = render(view("organization"));
+  expect(screen.getByText(source["setup.warning"])).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: source["setup.console"] }).title,
+  ).toBe("https://console.delino.io/");
+  rerender(view("vendor"));
+  expect(
+    screen.getByRole("button", { name: source["setup.openVendor"] }).title,
+  ).toBe("https://console.delino.io/orgs/runner/sandcrew/settings");
+});
 
 test("computer resource limits allow arbitrary valid integers while nudging by 512 MiB and 4 GiB", () => {
   let saved: Limits | undefined;

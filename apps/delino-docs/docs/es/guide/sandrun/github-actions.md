@@ -7,12 +7,12 @@ SandRun ejecuta trabajos de GitHub Actions en sus dispositivos. Cuando GitHub po
 Necesita:
 
 - Una organización de GitHub en github.com y una cuenta de GitHub con acceso de administrador a ella, por ejemplo, la de un propietario de la organización. SandRun solo conecta la organización para una cuenta de este tipo. No se admiten las cuentas personales ni GitHub Enterprise Server.
-- El rol de propietario o administrador en la organización de SandRun y un [vínculo con OwnSand](/es/guide/sandrun/ownsand-link) activo.
+- Acceso de administrador a SandRun en su organización de Delino. [Usar dispositivos de OwnSand](/es/guide/sandrun/ownsand-link).
 - Una imagen que cumpla los [requisitos para los trabajos de GitHub Actions](/es/guide/sandrun/images). La imagen base de BusyBox no los cumple.
 
 ## Conectar una organización de GitHub
 
-1. En la [consola de SandRun](https://sandrun.delino.io), abra **Integraciones** y seleccione **Conectar GitHub**.
+1. En la [consola de SandRun](https://console.delino.io/products/sandrun), abra **Integraciones** y seleccione **Conectar GitHub**.
 2. En GitHub, seleccione la organización. Seleccione todos los repositorios o solo aquellos cuyos trabajos quiera ejecutar con SandRun. Instale la aplicación y apruebe la solicitud.
 3. GitHub le devuelve a la consola de SandRun y la consola vincula la instalación. Si la consola le pide que elija una organización, seleccione la organización de SandRun en la que usted inició el proceso y seleccione **Vincular instalación**.
 

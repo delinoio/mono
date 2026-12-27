@@ -105,7 +105,7 @@ OwnSand 以 5 分钟为一个周期，精确统计字节数和调用次数。每
 
 OwnSand 组织的所有者和管理员还可以查看该组织当月的用量：
 
-- 在 [OwnSand 控制台](https://ownsand.delino.io) 中，依次打开**设置**和**计费与用量**。此页面以 GiB 和 GiB·月为单位显示用量。
+- 在 [OwnSand 控制台](https://console.delino.io/products/ownsand) 中，依次打开**设置**和**计费与用量**。此页面以 GiB 和 GiB·月为单位显示用量。
 - `delino ownsand billing status` 命令会显示组织处于允许使用、封锁还是暂停状态。使用 API 密钥时，该命令不会显示余额和用量。
 
 最近约 10 分钟的用量尚未计入。 余额和使用费以额度精确显示，最多保留三位小数。

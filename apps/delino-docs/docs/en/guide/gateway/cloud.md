@@ -11,7 +11,10 @@ You need a [Delino account](/guide/accounts-billing/account).
 
 ## Use the web console {#console}
 
-1. Open the [Gateway Cloud console](https://gateway.delino.io), and sign in with your Delino account. Your private workspace is ready on your first visit.
+1. Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically. Product links open your personal organization. To work with a team, select its organization in Delino Console first, then open the product there.
+
+   [Gateway Cloud](https://console.delino.io/products/gateway) → **Overview**. In Gateway Cloud, a Gateway admin creates the first team and workspace under **Access**.
+
 2. Add a provider, a provider key and an alias. The pages are the same as in your own installation's console, except for the features that [Gateway Cloud does not have](#differences).
 3. Issue a virtual key. **Overview** shows the base URL for the SDKs.
 4. To use several of your own subscriptions, open **Accounts**. **Models** shows large price changes that are waiting for your decision.
@@ -30,10 +33,11 @@ The next sections describe the same tasks with the command-line tool.
 
 ## Sign in with the command {#sign-in}
 
-1. Set the two values:
+1. Set the sign-in values and the organization ID for Gateway Cloud.
 
    ```bash
    export DELINO_GATEWAY_LOGTO_ENDPOINT=<sign-in-endpoint>
+   export DELINO_GATEWAY_CLOUD_ORGANIZATION_ID=<organization-id>
    export DELINO_GATEWAY_LOGTO_APP_ID=<application-id>
    ```
 
@@ -56,7 +60,7 @@ This token is valid only for a short time. When a command reports `unauthenticat
 
 ## Use hosted inference {#hosted}
 
-1. Get the ID of your workspace. The first call creates a private organization, team and workspace for your account.
+1. Get the ID of the workspace you created in Gateway Cloud.
 
    ```bash
    workspace="$(delino-gateway cloud rpc identity.list --json | jq -er '.Workspaces[0].ID')"
@@ -96,7 +100,7 @@ The CLI does not use `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` or `DELI
 
 - A real provider must require a key, and its base URL must have an HTTPS origin that Delino approved. For another origin, `provider.set` fails with `permission_denied`. By default, the origins of all presets with a public base URL are approved. A provider on your own network is not available.
 - Supply the provider key in `Secret`. References to secret stores are not available.
-- You can create teams, workspaces and [service tokens](#service-tokens), but you cannot invite people or assign roles.
+- You can create teams, workspaces and [service tokens](#service-tokens). The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
 - These features are not available: backup and restore, agent runs, scheduled key rotation, webhooks, public status, provider statements and OIDC sign-in.
 - You can change the entire [workspace configuration](/guide/gateway/configuration) with `config.preview`, `config.apply`, `config.history` and `config.rollback`. Each provider in it must be a mock provider, or use an approved origin and require a key. `config.import` removes other endpoints and reports a warning.
 - `Health.ProbeInterval` must be 0 or at least one minute. Without probes, an [unhealthy model](/guide/gateway/routing#health) does not recover.

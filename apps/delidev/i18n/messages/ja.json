@@ -108,7 +108,7 @@
   "nav.sandboxes": "サンドボックス",
   "nav.devices": "デバイス",
   "topBar.chooseOrganization": "組織を選択",
-  "organizations.empty.title": "まだどの組織にも所属していません",
+  "organizations.empty.title": "この製品にアクセスできる組織がありません",
   "sandboxes.empty.title": "条件に一致するサンドボックスがありません",
   "sandbox.pause": "一時停止",
   "sandbox.resume": "再開",

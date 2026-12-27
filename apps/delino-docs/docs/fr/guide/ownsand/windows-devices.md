@@ -30,7 +30,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 Effectuez toutes les étapes dans PowerShell en tant qu’administrateur.
 
-1. Créez une organisation et associez-lui un compte de facturation. Le [guide de démarrage rapide](/fr/guide/ownsand/quickstart#create-an-organization) détaille les étapes.
+1. Sélection de votre organisation → [OwnSand](/fr/guide/ownsand/quickstart#create-an-organization) → [Facturation](/fr/guide/ownsand/quickstart#link-billing)
 2. Téléchargez `ownsand-agent-windows-amd64.exe` et `SHA256SUMS` depuis la [dernière version de l’agent pour appareils](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
 3. Comparez le hachage à l’entrée correspondante dans `SHA256SUMS` :
 

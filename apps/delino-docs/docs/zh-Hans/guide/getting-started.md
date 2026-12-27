@@ -26,18 +26,17 @@
 
 ## 登录 {#sign-in}
 
-1. 打开 [OwnSand 控制台](https://ownsand.delino.io)或 [SandRun 控制台](https://sandrun.delino.io)。
-2. 如果未打开登录页面，请选择**使用 Delino 登录**。
-3. 登录或创建账户。同一个账户可用于这两个控制台和 [Delino Accounts](https://accounts.delino.io)。
+请登录 [Delino Console](https://console.delino.io)。系统会自动创建您的个人组织。
 
 登录后，控制台会显示您所属的组织。登录方式请参阅 [Delino 账户](/zh-Hans/guide/accounts-billing/account)。
 
 ## 创建或加入组织 {#organization}
 
-组织包含设备或运行器，以及组织的成员。OwnSand 和 SandRun 的组织和成员列表相互独立。
+组织中的所有产品共用一份成员列表。OwnSand 管理设备和沙箱，SandRun 管理运行器配置文件和集成。 产品链接会打开您的个人组织。如需团队协作，请先在 Delino Console 中选择团队组织，再从该组织打开产品。
 
-- **创建组织：** 选择**创建组织**并输入名称。您将成为该组织的所有者。
-- **加入组织：** 打开管理员发来的邀请链接，接受邀请。您也可以将链接粘贴到控制台的组织列表中。
+- 如需团队组织，请选择**创建组织**，输入名称和网址。您将成为所有者。
+- 团队所有者或管理员在**设置** → **成员**中输入成员的电子邮件地址并分享邀请链接。收件人须使用该地址作为已验证的主邮箱登录，并在 7 天内接受邀请。
+- 所有者拥有所有产品的管理权限。对于包括组织管理员在内的其他成员，所有者需在**设置** → **权限**中逐个授予产品访问权限。
 
 OwnSand 组织从一开始就需要结算账户。如果没有结算账户，OwnSand 会拒绝新设备、新沙箱和新快照。请按以下步骤准备结算账户：
 
@@ -48,7 +47,7 @@ OwnSand 组织从一开始就需要结算账户。如果没有结算账户，Own
 
 ## 安装命令行工具
 
-大多数任务都可以在控制台中完成，无需使用命令行工具。以下情况需要下载相应工具：
+您可以在 Delino Console 中完成大部分任务。请根据需要下载以下工具。
 
 - **OwnSand 设备代理程序：** 每台运行沙箱的计算机都需要安装。
 - **Delino CLI：** 用于运行脚本、传输文件、使用开发会话和 SandRun 的 MCP 服务器。
@@ -59,7 +58,7 @@ OwnSand 组织从一开始就需要结算账户。如果没有结算账户，Own
 ## 继续阅读产品指南
 
 1. **OwnSand：** [添加设备并创建沙箱](/zh-Hans/guide/ownsand)。
-2. **SandRun：** [关联 OwnSand 并创建运行器配置文件](/zh-Hans/guide/sandrun)。
+2. **SandRun:** [创建运行器配置文件](/zh-Hans/guide/sandrun).
 3. **Delino Gateway：** [启动网关并发送测试请求](/zh-Hans/guide/gateway)。
 4. **BYOA：** [构建一个运行智能体的小型应用](/zh-Hans/guide/byoa/quickstart)。
 

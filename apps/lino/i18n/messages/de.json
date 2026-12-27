@@ -102,10 +102,7 @@
   "setup.workerHint": "Aufgaben werden auch nach dem Schließen dieses Fensters weiter ausgeführt.",
   "setup.checking": "Dieser Computer wird überprüft…",
   "setup.organization": "Arbeitsbereich auswählen",
-  "setup.warning": "Andere Mitglieder können auf Sandboxes in einem gemeinsam genutzten Arbeitsbereich zugreifen. Verwenden Sie für private Aufgaben einen persönlichen Arbeitsbereich.",
-  "setup.personal": "Persönlichen Arbeitsbereich erstellen",
-  "setup.invite": "Einladungslink",
-  "setup.accept": "Einladung annehmen",
+  "setup.warning": "Melden Sie sich für Ihre persönliche Organisation bei Delino Console an. Bitten Sie für ein Team den Inhaber um Zugriff auf OwnSand, SandRun und SandCrew. Andere OwnSand-Mitglieder können auf gemeinsame Sandboxes zugreifen.",
   "setup.billing": "Abrechnungskonto verbinden",
   "setup.billingHelp": "OwnSand benötigt ein aktives Abonnement und ein positives Guthaben in Delino Accounts.",
   "setup.installing": "OwnSand wird installiert…",
@@ -174,5 +171,5 @@
   "memory.attachment": "Dateiinhalt",
   "task.running": "Wird gerade ausgeführt",
   "settings.utc": "Die Tageszähler werden um Mitternacht (UTC) zurückgesetzt.",
-  "setup.acceptHelp": "Wenn Sie eine Einladung annehmen, treten Sie dem Arbeitsbereich bei. Prüfen Sie vor der Freigabe Ihres Computers, welche Teammitglieder auf Ihre Sandboxes zugreifen können."
+  "setup.console": "Delino Console öffnen"
 }

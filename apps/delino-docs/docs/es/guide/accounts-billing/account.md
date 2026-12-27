@@ -1,10 +1,10 @@
 # Cuenta de Delino
 
-Su cuenta de Delino sirve para todos los servicios alojados de Delino. Usted la crea una sola vez y la usa en [Delino Accounts](https://accounts.delino.io), la [consola de OwnSand](https://ownsand.delino.io) y la [consola de SandRun](https://sandrun.delino.io).
+Una cuenta de Delino le identifica en [Delino Console](https://console.delino.io) y [Delino Accounts](https://accounts.delino.io).
 
 ## Crear una cuenta
 
-1. Abra una de las consolas. Si no se abre la página de inicio de sesión, seleccione **Iniciar sesión con Delino**.
+1. [Delino Console](https://console.delino.io) → **Iniciar sesión con Delino**
 2. En la página de inicio de sesión, cree una cuenta. Puede usar una cuenta de Google o introducir un nombre de usuario, una contraseña y una dirección de correo electrónico.
 3. Si ha introducido una dirección de correo electrónico, confírmela con el código que reciba.
 
@@ -22,7 +22,7 @@ Use uno de estos métodos:
 
 La página de inicio de sesión también puede pedirle que configure un segundo factor de autenticación: una aplicación de autenticación, una clave de acceso o códigos de respaldo.
 
-Las consolas comparten el inicio de sesión. Después de iniciar sesión en una, las demás usan la misma sesión de Delino en ese navegador.
+Inicie sesión en [Delino Console](https://console.delino.io). Su organización personal se crea automáticamente.
 
 Si ha olvidado su contraseña, inicie sesión con su dirección de correo electrónico y un código. En la página de inicio de sesión no puede restablecer la contraseña.
 
@@ -49,7 +49,7 @@ Puede hacer lo siguiente por su cuenta:
 
 - **Salir de una cuenta de facturación:** Consulte [Miembros y roles](/es/guide/accounts-billing/members#leave).
 - **Eliminar una cuenta de facturación:** Consulte [Miembros y roles](/es/guide/accounts-billing/members#delete).
-- **Salir de una organización o eliminarla:** Use la consola del servicio. Consulte [OwnSand](/es/guide/ownsand) y [SandRun](/es/guide/sandrun).
+- Gestione los miembros del equipo en [Delino Console](https://console.delino.io), en **Configuración** → **Miembros**. Solo el propietario puede nombrar administradores o transferir la propiedad. Un administrador puede eliminar miembros ordinarios.
 
 ## Datos en Delino Accounts
 

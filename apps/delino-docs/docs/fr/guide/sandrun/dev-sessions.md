@@ -37,7 +37,7 @@ Une session peut se trouver dans les états suivants :
 | `resume-queued` | Vous avez repris la session, qui attend que son appareil puisse la poursuivre.                                                                               |
 | `resuming`      | La session reprend.                                                                                                                                          |
 | `ended`         | Vous avez supprimé la session ou elle a atteint une limite de durée.                                                                                         |
-| `canceled`      | La session a été supprimée avant son démarrage, ou son profil ou la liaison OwnSand a été supprimé.                                                          |
+| `canceled`      | La session a été supprimée avant son démarrage ou son profil a été supprimé.                                                                                 |
 | `expired`       | La session a dépassé le délai d’attente maximal dans la file d’attente.                                                                                      |
 | `failed`        | Le bac à sable n’a pas pu démarrer, aucun appareil ne peut exécuter le profil, une session en pause n’a pas pu être restaurée ou le bac à sable a été perdu. |
 

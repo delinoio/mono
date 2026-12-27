@@ -1,21 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import {
-  createClient,
-  Code,
-  ConnectError,
-  type Transport,
-} from "@connectrpc/connect";
+import { createClient, type Transport } from "@connectrpc/connect";
 import { LinoService, Vendor } from "@delino/lino-protos/v1/lino_pb";
-import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
 import {
   GuestOs,
   NetworkMode,
   OwnSandLinkState,
-  Role,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
-import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
-import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import {
@@ -28,97 +19,23 @@ import { minimum, pages, resources } from "./types.ts";
 
 const name = "lino-assistant";
 
-export async function configuredPool(transport: Transport) {
-  const { execution } = await createClient(LinoService, transport).getHome({});
-  if (!execution?.organizationId) return;
+export async function linkedPool(transport: Transport, organizationId: string) {
   const { link } = await createClient(
     OwnSandLinkService,
     transport,
-  ).getOwnSandLink({ organizationId: execution.organizationId });
+  ).getOwnSandLink({ organizationId });
   if (!link?.ownsandOrganizationId || link.state !== OwnSandLinkState.ACTIVE)
     throw "configuration";
   return link.ownsandOrganizationId;
 }
 
-async function runnerOrganization(
-  transport: Transport,
-  ownsandOrganizationId: string,
-) {
-  const organizations = createClient(OrganizationService, transport);
-  const links = createClient(OwnSandLinkService, transport);
-  const keys = createClient(ApiKeyService, transport);
-  const all = await pages(async (pageToken) => {
-    const { organizations: items, nextPageToken } =
-      await organizations.listOrganizations({ pageToken, pageSize: 200 });
-    return { items, nextPageToken };
-  });
-
-  // A link is unique across SandRun. A retry can also find a private
-  // organization created just before the connection was lost.
-  const personalName = "Lino " + ownsandOrganizationId;
-  let pending: string | undefined;
-  for (const org of all) {
-    const { organizationId } = org;
-    const { link } = await links.getOwnSandLink({ organizationId });
-    if (link?.ownsandOrganizationId === ownsandOrganizationId) {
-      if (link.state !== OwnSandLinkState.ACTIVE) throw "configuration";
-      return organizationId;
-    }
-    if (!link && org.name === personalName && org.callerRole === Role.OWNER) {
-      const { members, nextPageToken } = await createClient(
-        MemberService,
-        transport,
-      ).listMembers({ organizationId, pageSize: 2 });
-      if (members.length === 1 && !nextPageToken) pending = organizationId;
-    }
-  }
-  const organizationId =
-    pending ??
-    (await organizations.createOrganization({ name: personalName }))
-      .organization?.organizationId;
-  if (!organizationId) throw "configuration";
-  const { apiKey, apiKeySecret } = await keys.createApiKey({
-    organizationId: ownsandOrganizationId,
-    name: "Lino · SandRun",
-  });
-  if (!apiKey?.apiKeyId || !apiKeySecret) throw "configuration";
-  try {
-    const { link } = await links.setOwnSandLink({
-      organizationId,
-      ownsandOrganizationId,
-      ownsandApiKey: apiKeySecret,
-      createOnly: true,
-    });
-    if (
-      link?.ownsandOrganizationId !== ownsandOrganizationId ||
-      link.state !== OwnSandLinkState.ACTIVE
-    )
-      throw "configuration";
-  } catch (error) {
-    // A transport failure may hide a committed link. Never revoke its key
-    // unless SandRun definitively rejected the command or has no such link.
-    const definite =
-      error instanceof ConnectError &&
-      [
-        Code.InvalidArgument,
-        Code.AlreadyExists,
-        Code.FailedPrecondition,
-        Code.PermissionDenied,
-        Code.NotFound,
-      ].includes(error.code);
-    if (
-      definite ||
-      (await links.getOwnSandLink({ organizationId })).link
-        ?.ownsandOrganizationId !== ownsandOrganizationId
-    ) {
-      await keys.revokeApiKey({
-        organizationId: ownsandOrganizationId,
-        apiKeyId: apiKey.apiKeyId,
-      });
-    }
-    throw error;
-  }
-  return organizationId;
+export async function configuredPool(transport: Transport) {
+  const { execution } = await createClient(LinoService, transport).getHome({});
+  if (!execution?.organizationId) return;
+  return {
+    poolId: await linkedPool(transport, execution.organizationId),
+    runnerOrganizationId: execution.organizationId,
+  };
 }
 
 async function ensureProfile(transport: Transport, organizationId: string) {
@@ -199,12 +116,9 @@ async function ensureProfile(transport: Transport, organizationId: string) {
 
 export async function connectAssistant(
   transport: Transport,
-  ownsandOrganizationId: string,
+  organizationId: string,
+  configured: boolean,
 ) {
-  const organizationId = await runnerOrganization(
-    transport,
-    ownsandOrganizationId,
-  );
   const runnerProfileId = await ensureProfile(transport, organizationId);
   const credentials = createClient(CredentialService, transport);
   const available = await pages(async (pageToken) => {
@@ -224,7 +138,7 @@ export async function connectAssistant(
     : vendors.includes(AgentVendor.CLAUDE_CODE)
       ? Vendor.CLAUDE
       : undefined;
-  if (!vendor) return { organizationId, ready: false };
+  if (!vendor) return false;
   const lino = createClient(LinoService, transport);
   const { execution } = await lino.getHome({});
   if (execution?.organizationId) {
@@ -240,9 +154,10 @@ export async function connectAssistant(
       (execution.vendor === Vendor.CODEX &&
         vendors.includes(AgentVendor.OPENAI_CODEX))
     )
-      return { organizationId, ready: true };
-    return { organizationId, ready: false };
+      return true;
+    return false;
   }
+  if (configured) throw "configuration";
   const result = await lino.configureExecution({
     organizationId,
     runnerProfileId,
@@ -254,5 +169,5 @@ export async function connectAssistant(
     result.execution.vendor !== vendor
   )
     throw "configuration";
-  return { organizationId, ready: true };
+  return true;
 }

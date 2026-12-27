@@ -107,7 +107,7 @@ The table shows the service, organization, type of usage, quantity and cost, and
 
 Owners and admins of an OwnSand organization can also see its usage for the current month:
 
-- In the [OwnSand console](https://ownsand.delino.io), open **Settings**, then **Billing & Usage**. This page shows GiB and GiB-months.
+- In the [OwnSand console](https://console.delino.io/products/ownsand), open **Settings**, then **Billing & Usage**. This page shows GiB and GiB-months.
 - The command `delino ownsand billing status` shows whether the organization is allowed, blocked or suspended. With an API key, it does not show the balance or the usage.
 
 Usage from about the last 10 minutes is not included yet. Balances and costs show the exact number of credits with up to three decimal places.

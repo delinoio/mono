@@ -16,7 +16,7 @@ You do not need Firecracker or another hypervisor.
 
 ## Install the agent
 
-1. Create an organization and link a billing account. The [quickstart](/guide/ownsand/quickstart#create-an-organization) has the steps.
+1. Select your organization → [OwnSand](/guide/ownsand/quickstart#create-an-organization) → [Billing](/guide/ownsand/quickstart#link-billing)
 2. Download `ownsand-agent-darwin-arm64` and `SHA256SUMS` from the newest [device agent release](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
 3. Check the file, and install it:
 

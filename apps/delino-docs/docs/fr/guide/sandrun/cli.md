@@ -38,19 +38,21 @@ Une clé API personnelle ne fonctionne qu’avec `delino sandrun session` et `de
 error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
 ```
 
-Utilisez la [console](https://sandrun.delino.io) pour ces tâches :
+Utilisez la [console](https://console.delino.io/products/sandrun) pour ces tâches :
 
 | Commandes                              | Page de la console                               |
 | -------------------------------------- | ------------------------------------------------ |
 | `org create`, `org list`, `org delete` | **Organisations** et **Paramètres**              |
 | `org-settings`                         | **Paramètres**                                   |
 | `member`                               | **Membres**                                      |
-| `ownsand`, `github`                    | **Intégrations**                                 |
+| `github`                               | **Intégrations**                                 |
 | `profile`                              | **Profils d’exécuteur**                          |
 | `request`, `runner`, `status`          | **Demandes**, **Exécuteurs**, **Vue d’ensemble** |
 | `api-key`                              | **Clés API**                                     |
 
 ## Sélectionner l’organisation
+
+Copiez l’ID de l’organisation dans les paramètres. Le nom dans l’URL ne correspond pas à l’ID.
 
 La CLI utilise la première valeur disponible parmi les suivantes :
 

@@ -41,11 +41,15 @@ impl Product {
         }
     }
 
-    fn console(self) -> &'static str {
-        match self {
-            Self::SandCrew => "https://sandcrew.delino.io/",
-            Self::SandRun => "https://sandrun.delino.io/",
-            Self::OwnSand => "https://ownsand.delino.io/",
+    fn console(self, organization_id: Option<Uuid>) -> String {
+        let product = match self {
+            Self::SandCrew => "sandcrew",
+            Self::SandRun => "sandrun",
+            Self::OwnSand => "ownsand",
+        };
+        match organization_id {
+            Some(id) => format!("https://console.delino.io/orgs/{id}/{product}"),
+            None => format!("https://console.delino.io/products/{product}"),
         }
     }
 
@@ -383,9 +387,9 @@ pub async fn sand_sign_out(sand: State<'_, Sand>) -> Result<()> {
 }
 
 #[tauri::command]
-pub fn sand_console(app: AppHandle, product: Product) -> Result<()> {
+pub fn sand_console(app: AppHandle, product: Product, organization_id: Option<Uuid>) -> Result<()> {
     app.opener()
-        .open_url(product.console(), None::<&str>)
+        .open_url(product.console(organization_id), None::<&str>)
         .map_err(|_| ErrorCode::BrowserUnavailable.into())
 }
 
@@ -443,6 +447,25 @@ mod tests {
         Limits,
         testing::{Fixture, ok, respond},
     };
+
+    #[test]
+    fn console_preserves_the_selected_organization() {
+        let id = Uuid::nil();
+        for (product, path) in [
+            (Product::SandCrew, "sandcrew"),
+            (Product::SandRun, "sandrun"),
+            (Product::OwnSand, "ownsand"),
+        ] {
+            assert_eq!(
+                product.console(None),
+                format!("https://console.delino.io/products/{path}")
+            );
+            assert_eq!(
+                product.console(Some(id)),
+                format!("https://console.delino.io/orgs/{id}/{path}")
+            );
+        }
+    }
 
     fn sand(fixture: &Fixture) -> Sand {
         let mut sand = Sand::new(HttpClient::new(Limits::default()));

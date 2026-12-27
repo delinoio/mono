@@ -13,7 +13,7 @@ SandRun은 이미 기기를 여러 대 보유하고 있고 모든 기기를 모�
 
 ## 개념
 
-- **조직**에는 멤버, 설정, 대기열이 있습니다. 조직은 기기를 소유한 OwnSand 조직 하나에 연결됩니다.
+- SandRun은 같은 조직의 OwnSand 기기를 사용합니다. SandRun에 OwnSand API 키를 전달할 필요가 없습니다.
 - **러너 프로필**은 러너 한 종류의 작업 유형, 게스트 운영 체제, 이미지, 리소스, 시간 제한, 우선순위를 정의합니다.
 - **요청**은 작업 또는 개발 세션 하나에 해당하는 작업 단위입니다. 여유가 있는 기기가 생길 때까지 대기열에서 기다립니다.
 - **러너**는 SandRun이 러너 프로필에 따라 만드는 OwnSand 샌드박스 하나입니다. 요청을 최대 하나만 처리하며 다시 사용하지 않습니다.
@@ -49,18 +49,18 @@ SandRun은 이미 기기를 여러 대 보유하고 있고 모든 기기를 모�
 
 ## 페이지 찾기
 
-| 작업                                               | 페이지                                             |
-| -------------------------------------------------- | -------------------------------------------------- |
-| SandRun을 설정하고 첫 명령어 실행                  | [빠른 시작](/ko/guide/sandrun/quickstart)          |
-| OwnSand 조직 연결 또는 변경                        | [OwnSand 연결](/ko/guide/sandrun/ownsand-link)     |
-| 작업에 필요한 도구가 포함된 이미지 빌드            | [러너 이미지](/ko/guide/sandrun/images)            |
-| 리소스, 시간 제한, 우선순위 설정                   | [러너 프로필](/ko/guide/sandrun/profiles)          |
-| CI 작업 실행                                       | [GitHub Actions](/ko/guide/sandrun/github-actions) |
-| 내 컴퓨터에서 다른 시스템으로 빌드하고 테스트      | [개발 세션](/ko/guide/sandrun/dev-sessions)        |
-| 코딩 에이전트가 개발 세션을 사용하도록 설정        | [MCP 서버](/ko/guide/sandrun/mcp)                  |
-| 작업이 대기하거나 끝난 이유 파악                   | [대기열과 러너](/ko/guide/sandrun/queue)           |
-| 멤버, 키, 설정 관리                                | [조직](/ko/guide/sandrun/organization)             |
-| 명령어와 플래그 찾아보기                           | [CLI 레퍼런스](/ko/guide/sandrun/cli)              |
-| Go 프로그램에서 개발 세션 사용                     | [Go SDK](/ko/guide/sandrun/go-sdk)                 |
-| SandRun이 무엇을 저장하고 누가 읽을 수 있는지 확인 | [보안 및 데이터](/ko/guide/sandrun/security)       |
-| 문제 해결                                          | [문제 해결](/ko/guide/sandrun/troubleshooting)     |
+| 작업                                               | 페이지                                              |
+| -------------------------------------------------- | --------------------------------------------------- |
+| SandRun을 설정하고 첫 명령어 실행                  | [빠른 시작](/ko/guide/sandrun/quickstart)           |
+| 기기 풀 확인                                       | [OwnSand 기기 사용](/ko/guide/sandrun/ownsand-link) |
+| 작업에 필요한 도구가 포함된 이미지 빌드            | [러너 이미지](/ko/guide/sandrun/images)             |
+| 리소스, 시간 제한, 우선순위 설정                   | [러너 프로필](/ko/guide/sandrun/profiles)           |
+| CI 작업 실행                                       | [GitHub Actions](/ko/guide/sandrun/github-actions)  |
+| 내 컴퓨터에서 다른 시스템으로 빌드하고 테스트      | [개발 세션](/ko/guide/sandrun/dev-sessions)         |
+| 코딩 에이전트가 개발 세션을 사용하도록 설정        | [MCP 서버](/ko/guide/sandrun/mcp)                   |
+| 작업이 대기하거나 끝난 이유 파악                   | [대기열과 러너](/ko/guide/sandrun/queue)            |
+| 멤버, 키, 설정 관리                                | [조직](/ko/guide/sandrun/organization)              |
+| 명령어와 플래그 찾아보기                           | [CLI 레퍼런스](/ko/guide/sandrun/cli)               |
+| Go 프로그램에서 개발 세션 사용                     | [Go SDK](/ko/guide/sandrun/go-sdk)                  |
+| SandRun이 무엇을 저장하고 누가 읽을 수 있는지 확인 | [보안 및 데이터](/ko/guide/sandrun/security)        |
+| 문제 해결                                          | [문제 해결](/ko/guide/sandrun/troubleshooting)      |

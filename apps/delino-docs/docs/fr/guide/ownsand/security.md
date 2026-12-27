@@ -25,10 +25,10 @@ Les limites suivantes s’appliquent :
 | Instantanés exportés                                                            | Dans le stockage cloud de Delino (Cloudflare R2), jusqu’à ce que vous les supprimiez |
 | Sortie des commandes                                                            | En mémoire sur l’appareil, jusqu’à 10 minutes après la fin de la commande            |
 | Clé privée de l’appareil                                                        | Sur l’appareil uniquement                                                            |
-| Organisation, membres, rôles et noms des appareils et des clés                  | Plan de contrôle d’OwnSand                                                           |
+| Organisation, membres, rôles et noms des appareils et des clés                  | Delino Accounts, OwnSand                                                             |
 | État, ressources, étiquettes et horodatages des bacs à sable et des instantanés | Plan de contrôle d’OwnSand. Les bacs à sable terminés y restent pendant 30 jours     |
 | Événements d’audit                                                              | Plan de contrôle d’OwnSand, pendant 90 jours                                         |
-| Clés API, jetons d’inscription et invitations                                   | Plan de contrôle d’OwnSand, uniquement sous forme de hachages et de préfixes courts  |
+| Clés API et jetons d’enregistrement                                             | Plan de contrôle d’OwnSand, uniquement sous forme de hachages et de préfixes courts  |
 
 OwnSand ne chiffre pas les disques, les instantanés et les images sur l’appareil. Activez le chiffrement de disque du système d’exploitation, par exemple LUKS, FileVault ou BitLocker.
 
@@ -48,10 +48,11 @@ Les journaux de l’agent et de la CLI ne contiennent ni commandes, ni sorties, 
 | ------------------- | ---------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | Clé API             | Commence par `osk_`    | Jusqu’à sa révocation                                   | Utiliser les bacs à sable, les instantanés et les modèles ; consulter les appareils |
 | Jeton d’inscription | Commence par `ose_`    | Usage unique, 24 heures maximum                         | Ajouter un appareil                                                                 |
-| Lien d’invitation   | Lien                   | Usage unique, 7 jours                                   | Rejoindre l’organisation avec le rôle indiqué dans l’invitation                     |
 | Clé de l’appareil   | Fichier sur l’appareil | Jusqu’au retrait ou à la réinitialisation de l’appareil | Se connecter en tant que cet appareil                                               |
 
-La console n’affiche une clé API, un jeton ou un lien qu’une seule fois. En cas de perte, créez-en un autre.
+Dans **Paramètres** → **Membres**, le propriétaire ou un administrateur de l’équipe saisit l’adresse e-mail du membre et partage le lien d’invitation. Le destinataire doit se connecter avec cette adresse principale vérifiée et accepter sous 7 jours.
+
+Copiez la clé API ou le jeton d’enregistrement dès son affichage. Il ne s’affiche qu’une fois.
 
 ### Remplacer un identifiant {#rotate}
 

@@ -11,7 +11,10 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 
 ## 웹 콘솔 사용 {#console}
 
-1. [Gateway Cloud 콘솔](https://gateway.delino.io)을 열고 Delino 계정으로 로그인합니다. 처음 방문하면 개인 워크스페이스가 바로 준비됩니다.
+1. [Delino Console](https://console.delino.io)에 로그인하세요. 개인 조직이 자동으로 생성됩니다. 제품 링크는 개인 조직을 엽니다. 팀에서 작업하려면 Delino Console에서 팀 조직을 먼저 선택한 다음 해당 조직에서 제품을 여세요.
+
+   [Gateway Cloud](https://console.delino.io/products/gateway) → **개요**. Gateway Cloud에서 Gateway 관리자가 **액세스**에서 첫 팀과 워크스페이스를 만듭니다.
+
 2. 제공업체, 제공업체 키, 별칭을 추가합니다. [Gateway Cloud에서 지원하지 않는 기능](#differences)을 제외하면 자체 설치 환경의 콘솔과 같은 페이지입니다.
 3. 가상 키를 발급합니다. **개요**에 SDK용 기본 URL이 표시됩니다.
 4. 본인 구독을 여러 개 사용하려면 **계정**을 엽니다. **모델**에는 결정을 기다리는 큰 가격 변경이 표시됩니다.
@@ -30,10 +33,11 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 
 ## 명령어로 로그인 {#sign-in}
 
-1. 두 값을 설정합니다.
+1. Gateway Cloud 로그인 설정과 조직 ID를 지정하세요.
 
    ```bash
    export DELINO_GATEWAY_LOGTO_ENDPOINT=<sign-in-endpoint>
+   export DELINO_GATEWAY_CLOUD_ORGANIZATION_ID=<organization-id>
    export DELINO_GATEWAY_LOGTO_APP_ID=<application-id>
    ```
 
@@ -56,7 +60,7 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 ## 호스팅 추론 사용 {#hosted}
 
-1. 워크스페이스 ID를 가져옵니다. 처음 호출하면 계정에 비공개 조직, 팀, 워크스페이스가 생성됩니다.
+1. Gateway Cloud에서 만든 워크스페이스의 ID를 가져오세요.
 
    ```bash
    workspace="$(delino-gateway cloud rpc identity.list --json | jq -er '.Workspaces[0].ID')"
@@ -96,7 +100,7 @@ CLI는 `cloud` 명령어에 `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN`, 
 
 - 실제 제공업체는 키를 요구해야 하며, 기본 URL의 출처는 Delino가 승인한 HTTPS 출처여야 합니다. 다른 출처를 사용하면 `provider.set`이 `permission_denied` 오류와 함께 실패합니다. 기본적으로 공개 기본 URL이 있는 모든 프리셋의 출처가 승인되어 있습니다. 자체 네트워크에 있는 제공업체는 사용할 수 없습니다.
 - `Secret`에 제공업체 키를 입력합니다. 시크릿 저장소 참조는 사용할 수 없습니다.
-- 팀, 워크스페이스, [서비스 토큰](#service-tokens)을 생성할 수 있지만 사용자를 초대하거나 역할을 할당할 수는 없습니다.
+- 팀, 워크스페이스, [서비스 토큰](#service-tokens)을 만들 수 있습니다. 소유자는 모든 제품의 관리자입니다. 조직 관리자를 포함한 다른 멤버에게는 소유자가 **설정** → **권한**에서 제품별로 접근 권한을 부여합니다.
 - 백업과 복원, 에이전트 실행, 예약된 키 교체, 웹훅, 공개 상태, 제공업체 명세서, OIDC 로그인 기능은 사용할 수 없습니다.
 - `config.preview`, `config.apply`, `config.history`, `config.rollback`으로 전체 [워크스페이스 구성](/ko/guide/gateway/configuration)을 변경할 수 있습니다. 구성의 각 제공업체는 모의 제공업체이거나, 승인된 출처를 사용하고 키를 요구해야 합니다. `config.import`는 그 외의 엔드포인트를 제거하고 경고를 표시합니다.
 - `Health.ProbeInterval`은 0이거나 1분 이상이어야 합니다. 프로브가 없으면 [비정상 상태의 모델](/ko/guide/gateway/routing#health)이 복구되지 않습니다.

@@ -13,7 +13,7 @@ SandRun richtet sich an Teams, die bereits einige Rechner besitzen und alle für
 
 ## Konzepte
 
-- Eine **Organisation** umfasst die Mitglieder, die Einstellungen und die Warteschlange. Sie ist mit einer OwnSand-Organisation verknüpft, der die Geräte gehören.
+- SandRun nutzt die OwnSand-Geräte derselben Organisation. Sie müssen keinen OwnSand-API-Schlüssel an SandRun weitergeben.
 - Ein **Runner-Profil** beschreibt eine Art von Runner: die Art der Aufgabe, das Gastbetriebssystem, das Image, die Ressourcen, die Zeitlimits und die Priorität.
 - Eine **Anfrage** steht für eine einzelne Aufgabe: einen Job oder eine Entwicklungssitzung. Sie bleibt in der Warteschlange, bis ein Gerät über freie Kapazitäten verfügt.
 - Ein **Runner** ist eine einzelne OwnSand-Sandbox, die SandRun anhand eines Runner-Profils erstellt. Er bearbeitet höchstens eine Anfrage und wird nie wiederverwendet.
@@ -49,18 +49,18 @@ SandRun ist in dieser Version kostenlos. OwnSand berechnet für die von SandRun 
 
 ## Die passende Seite finden
 
-| Aufgabe                                                                      | Seite                                                   |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------- |
-| SandRun einrichten und einen ersten Befehl ausführen                         | [Schnellstart](/de/guide/sandrun/quickstart)            |
-| OwnSand-Organisation verknüpfen oder wechseln                                | [OwnSand-Verknüpfung](/de/guide/sandrun/ownsand-link)   |
-| Ein Image mit den für Ihre Aufgaben benötigten Tools erstellen               | [Runner-Images](/de/guide/sandrun/images)               |
-| Ressourcen, Zeitlimits und Prioritäten festlegen                             | [Runner-Profile](/de/guide/sandrun/profiles)            |
-| CI-Jobs ausführen                                                            | [GitHub Actions](/de/guide/sandrun/github-actions)      |
-| Vom eigenen Computer aus Builds und Tests auf einem anderen System ausführen | [Entwicklungssitzungen](/de/guide/sandrun/dev-sessions) |
-| Einem Coding-Agenten die Nutzung von Entwicklungssitzungen ermöglichen       | [MCP-Server](/de/guide/sandrun/mcp)                     |
-| Verstehen, warum eine Aufgabe wartet oder beendet wurde                      | [Warteschlange und Runner](/de/guide/sandrun/queue)     |
-| Mitglieder, Schlüssel und Einstellungen verwalten                            | [Organisation](/de/guide/sandrun/organization)          |
-| Befehle und Optionen nachschlagen                                            | [CLI-Referenz](/de/guide/sandrun/cli)                   |
-| Entwicklungssitzungen aus einem Go-Programm heraus nutzen                    | [Go-SDK](/de/guide/sandrun/go-sdk)                      |
-| Prüfen, welche Daten SandRun speichert und wer sie lesen kann                | [Sicherheit und Daten](/de/guide/sandrun/security)      |
-| Ein Problem beheben                                                          | [Fehlerbehebung](/de/guide/sandrun/troubleshooting)     |
+| Aufgabe                                                                      | Seite                                                      |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| SandRun einrichten und einen ersten Befehl ausführen                         | [Schnellstart](/de/guide/sandrun/quickstart)               |
+| Gerätepool prüfen                                                            | [OwnSand-Geräte verwenden](/de/guide/sandrun/ownsand-link) |
+| Ein Image mit den für Ihre Aufgaben benötigten Tools erstellen               | [Runner-Images](/de/guide/sandrun/images)                  |
+| Ressourcen, Zeitlimits und Prioritäten festlegen                             | [Runner-Profile](/de/guide/sandrun/profiles)               |
+| CI-Jobs ausführen                                                            | [GitHub Actions](/de/guide/sandrun/github-actions)         |
+| Vom eigenen Computer aus Builds und Tests auf einem anderen System ausführen | [Entwicklungssitzungen](/de/guide/sandrun/dev-sessions)    |
+| Einem Coding-Agenten die Nutzung von Entwicklungssitzungen ermöglichen       | [MCP-Server](/de/guide/sandrun/mcp)                        |
+| Verstehen, warum eine Aufgabe wartet oder beendet wurde                      | [Warteschlange und Runner](/de/guide/sandrun/queue)        |
+| Mitglieder, Schlüssel und Einstellungen verwalten                            | [Organisation](/de/guide/sandrun/organization)             |
+| Befehle und Optionen nachschlagen                                            | [CLI-Referenz](/de/guide/sandrun/cli)                      |
+| Entwicklungssitzungen aus einem Go-Programm heraus nutzen                    | [Go-SDK](/de/guide/sandrun/go-sdk)                         |
+| Prüfen, welche Daten SandRun speichert und wer sie lesen kann                | [Sicherheit und Daten](/de/guide/sandrun/security)         |
+| Ein Problem beheben                                                          | [Fehlerbehebung](/de/guide/sandrun/troubleshooting)        |

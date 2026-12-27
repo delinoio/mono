@@ -13,9 +13,8 @@ SandRun steuert die Arbeit, Ihre Geräte führen sie aus. Auf dieser Seite erfah
 
 | Daten                                                                   | Speicherung durch SandRun                           |
 | ----------------------------------------------------------------------- | --------------------------------------------------- |
-| Organisation, Mitglieder, Einladungen, Einstellungen und Runner-Profile | Bis Sie sie oder die Organisation löschen           |
-| OwnSand-API-Schlüssel                                                   | Verschlüsselt, bis Sie ihn ersetzen oder entfernen  |
-| Persönliche API-Schlüssel und Einladungslinks                           | Nur ein Hashwert und die ersten Zeichen zur Anzeige |
+| Einstellungen und Runner-Profile                                        | Bis Sie sie oder die Organisation löschen           |
+| Persönlicher API-Schlüssel                                              | Nur ein Hashwert und die ersten Zeichen zur Anzeige |
 | Anfragen und Runner: Zeiten, Status, Gerät, Repository-Name und Jobname | Mindestens 30 Tage nach ihrem Ende                  |
 | Bezeichnungen von Entwicklungssitzungen                                 | Zusammen mit der Anfrage                            |
 | Audit-Ereignisse                                                        | 90 Tage                                             |
@@ -30,11 +29,10 @@ Die Befehle, Ausgaben und Dateien von Entwicklungssitzungen werden über den San
 
 ## Zugangsdaten
 
-| Zugangsdaten                       | Wer sie lesen kann                                                                                                            |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| OwnSand-API-Schlüssel              | Niemand, sobald Sie ihn gespeichert haben. SandRun verwendet ihn zum Erstellen von Sandboxes. Er gelangt nie in einen Runner. |
-| GitHub-Registrierung eines Runners | Code im Job. Die Registrierung gilt für einen einzigen Runner und einen einzigen Job.                                         |
-| Persönlicher API-Schlüssel         | Die Person, die ihn erstellt hat, nur bei der Erstellung                                                                      |
+| Zugangsdaten                       | Wer sie lesen kann                                                                    |
+| ---------------------------------- | ------------------------------------------------------------------------------------- |
+| GitHub-Registrierung eines Runners | Code im Job. Die Registrierung gilt für einen einzigen Runner und einen einzigen Job. |
+| Persönlicher API-Schlüssel         | Die Person, die ihn erstellt hat, nur bei der Erstellung                              |
 
 Eine Entwicklungssitzung erhält keine Zugangsdaten von SandRun. Sie enthält nur das, was Sie hineinkopieren oder an sie übergeben.
 
@@ -46,7 +44,7 @@ Eine Entwicklungssitzung erhält keine Zugangsdaten von SandRun. Sie enthält nu
 
 ## Empfehlungen
 
-1. Verwenden Sie für SandRun einen eigenen OwnSand-API-Schlüssel.
+1. SandRun nutzt die OwnSand-Geräte derselben Organisation. Sie müssen keinen OwnSand-API-Schlüssel an SandRun weitergeben.
 2. Speichern Sie keine Zugangsdaten in Vorlagen. Alle Jobs und Sitzungen, die die Vorlage verwenden, können diese Daten lesen.
 3. Wählen Sie für persönliche API-Schlüssel kurze Gültigkeitszeiträume und verwenden Sie für jedes Programm einen eigenen Schlüssel.
 4. Führen Sie keine Jobs für öffentliche Repositorys aus, es sei denn, Sie nehmen in Kauf, dass über einen Fork Code auf Ihren Geräten ausgeführt werden kann. Siehe [GitHub Actions](/de/guide/sandrun/github-actions).
@@ -54,11 +52,10 @@ Eine Entwicklungssitzung erhält keine Zugangsdaten von SandRun. Sie enthält nu
 
 ## Zugangsdaten ersetzen
 
-| Zugangsdaten               | Schritte                                                                                                                                                                                                                                   |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| OwnSand-API-Schlüssel      | Erstellen Sie in OwnSand einen neuen Schlüssel, wählen Sie unter **Integrationen** die Option **API-Schlüssel ersetzen** und widerrufen Sie anschließend den alten Schlüssel. Siehe [OwnSand-Verknüpfung](/de/guide/sandrun/ownsand-link). |
-| Persönlicher API-Schlüssel | Erstellen Sie einen neuen Schlüssel, stellen Sie Ihre Programme darauf um und widerrufen Sie anschließend den alten Schlüssel. Siehe [Organisation](/de/guide/sandrun/organization).                                                       |
-| GitHub App                 | Sie müssen nichts tun. SandRun erstellt für jeden Runner eine neue Registrierung.                                                                                                                                                          |
+| Zugangsdaten               | Schritte                                                                                                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Persönlicher API-Schlüssel | Erstellen Sie einen neuen Schlüssel, stellen Sie Ihre Programme darauf um und widerrufen Sie anschließend den alten Schlüssel. Siehe [Organisation](/de/guide/sandrun/organization). |
+| GitHub App                 | Sie müssen nichts tun. SandRun erstellt für jeden Runner eine neue Registrierung.                                                                                                    |
 
 Wenn Zugangsdaten bekannt geworden sind, widerrufen Sie sie zuerst. Die Arbeit steht dann still, bis Sie die neuen Zugangsdaten eingegeben haben.
 
@@ -67,7 +64,7 @@ Wenn Zugangsdaten bekannt geworden sind, widerrufen Sie sie zuerst. Die Arbeit s
 | Von                            | Zu                                                                                       |
 | ------------------------------ | ---------------------------------------------------------------------------------------- |
 | Ihrem Computer (CLI, MCP, SDK) | `https://sandrun.api.delino.io`                                                          |
-| Browser                        | `https://sandrun.delino.io`, `https://sandrun.api.delino.io` und der Delino-Anmeldeseite |
+| Browser                        | `https://console.delino.io`, `https://sandrun.api.delino.io` und der Delino-Anmeldeseite |
 | Runner für GitHub Actions      | GitHub und den Servern, die Ihre Jobs verwenden                                          |
 
 SandRun stellt nie eine direkte Verbindung zu Ihrem Netzwerk her. Es verwendet die Verbindung, die der OwnSand-Geräteagent geöffnet hat.

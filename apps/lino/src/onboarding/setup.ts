@@ -11,7 +11,6 @@ import {
 } from "@delino/ownsand-protos/v1/billing_pb";
 import { Role } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
-import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import {
   OrganizationService,
   type Organization,
@@ -22,7 +21,7 @@ import {
   replaceLimits,
   testDevice,
 } from "./device.ts";
-import { configuredPool, connectAssistant } from "./execution.ts";
+import { configuredPool, connectAssistant, linkedPool } from "./execution.ts";
 import {
   failures,
   initialState,
@@ -62,21 +61,6 @@ function checkOrganization(device: DeviceStatus, organizationId: string) {
       device.pendingOrganizationId !== organizationId)
   )
     throw "organization_conflict";
-}
-
-function invitationSecret(input: string) {
-  let secret = input.trim();
-  if (secret.startsWith("https://")) {
-    const url = new URL(secret);
-    if (
-      url.origin !== "https://ownsand.delino.io" ||
-      url.pathname !== "/invitations/accept"
-    )
-      throw "configuration";
-    secret = new URLSearchParams(url.hash.slice(1)).get("secret") ?? "";
-  }
-  if (!/^osi_[A-Za-z0-9_-]{43}$/.test(secret)) throw "configuration";
-  return secret;
 }
 
 export function createSetup(
@@ -169,7 +153,6 @@ export function createSetup(
     },
   };
   const organizations = createClient(OrganizationService, guarded);
-  const members = createClient(MemberService, guarded);
   const accounts = createClient(BillingService, guarded);
   const devices = createClient(DeviceService, guarded);
   async function device(request: LocalRequest) {
@@ -214,7 +197,8 @@ export function createSetup(
     const registered = current.organizationId || current.pendingOrganizationId;
     if (registered && !all.some((o) => o.organizationId === registered))
       throw "organization_conflict";
-    const pool = await configuredPool(guarded);
+    const configured = await configuredPool(guarded);
+    const pool = configured?.poolId;
     if (pool && registered && registered !== pool)
       throw "organization_conflict";
     if (pool && !all.some((o) => o.organizationId === pool))
@@ -224,27 +208,14 @@ export function createSetup(
         .filter((o) => !pool || o.organizationId === pool)
         .map((o) => ({ id: o.organizationId, name: o.name })),
     });
-    if (choice === "personal" || (!choice && !all.length)) {
-      if (registered || pool) throw "organization_conflict";
-      const { organization } = await organizations.createOrganization({
-        name: "Personal",
-      });
-      if (!organization?.organizationId) throw "configuration";
-      return organization;
-    }
     if (choice || pool) {
       if (pool && choice && pool !== choice) throw "organization_conflict";
       const org = all.find((o) => o.organizationId === (choice || pool));
       if (!org) throw "permission_denied";
-      return org;
+      return { org, configured };
     }
-    if (all.length === 1 && all[0].callerRole === Role.OWNER) {
-      const { members: people, nextPageToken } = await members.listMembers({
-        organizationId: all[0].organizationId,
-        pageSize: 2,
-      });
-      if (people.length === 1 && !nextPageToken) return all[0];
-    }
+    // OwnSand does not distinguish a personal organization from a sole team.
+    // Let the user choose before granting the organization access to this device.
     update({ step: "organization" });
   }
 
@@ -319,9 +290,9 @@ export function createSetup(
       mode,
       step: "checking",
       organizationId: "",
+      runnerOrganizationId: "",
       billingAccounts: [],
       billingLinked: false,
-      runnerOrganizationId: "",
       limits,
     });
     if (mode === "chat") {
@@ -331,17 +302,25 @@ export function createSetup(
     }
     let current = await device({ action: "status" });
     if (!current.supported) throw "unsupported";
-    const org = await select(current, choice);
-    if (!org) return;
+    const selected = await select(current, choice);
+    if (!selected) return;
+    const { org, configured } = selected;
     const { organizationId } = org;
+    const runnerOrganizationId =
+      configured?.runnerOrganizationId ?? organizationId;
     checkOrganization(current, organizationId);
-    update({ organizationId });
+    update({ organizationId, runnerOrganizationId });
     if (
       !current.deviceId &&
       org.callerRole !== Role.OWNER &&
       org.callerRole !== Role.ADMIN
     )
       throw "permission_denied";
+    if (
+      !configured &&
+      (await linkedPool(guarded, organizationId)) !== organizationId
+    )
+      throw "configuration";
     if (!(await billing(org, accountId))) return;
 
     if (!current.installed || current.needsRepair) {
@@ -390,12 +369,13 @@ export function createSetup(
     }
     update({ step: "connecting" });
     if (!current.connected) await managed();
-    const link = await connectAssistant(guarded, organizationId);
-    update({
-      step: link.ready ? "ready" : "vendor",
-      runnerOrganizationId: link.organizationId,
-    });
-    if (link.ready) persist();
+    const ready = await connectAssistant(
+      guarded,
+      runnerOrganizationId,
+      !!configured,
+    );
+    update({ step: ready ? "ready" : "vendor" });
+    if (ready) persist();
   }
 
   async function managed() {
@@ -485,13 +465,6 @@ export function createSetup(
           )
             throw "permission_denied";
           await setup(state.mode, state.organizationId, id);
-        }),
-      acceptInvitation: (input: string) =>
-        action(async () => {
-          await members.acceptInvitation({
-            invitationSecret: invitationSecret(input),
-          });
-          await setup(state.mode);
         }),
       retry: () => action(() => setup(state.mode, state.organizationId)),
       refresh,

@@ -1,16 +1,12 @@
 # 문제 해결
 
-화면에 보이는 상태나 메시지를 찾으세요. [SandRun 콘솔](https://sandrun.delino.io)의 **요청**과 **러너** 페이지에서 실패한 작업의 **종료 사유**를 볼 수 있습니다. 모든 상태와 사유는 [대기열과 러너](/ko/guide/sandrun/queue)에서 설명합니다.
+화면에 보이는 상태나 메시지를 찾으세요. [SandRun 콘솔](https://console.delino.io/products/sandrun)의 **요청**과 **러너** 페이지에서 실패한 작업의 **종료 사유**를 볼 수 있습니다. 모든 상태와 사유는 [대기열과 러너](/ko/guide/sandrun/queue)에서 설명합니다.
 
 ## 설정
 
 | 메시지 또는 문제                                                                                | 원인 및 해결 방법                                                                                                                               |
 | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid ownsand_api_key: must be an OwnSand organization API key (osk_...)`                    | 다른 유형의 키를 입력했습니다. 키는 SandRun이 아니라 OwnSand 콘솔에서 만드세요.                                                                 |
-| `invalid ownsand_api_key: OwnSand rejected the key`                                             | 키가 올바르지 않거나 폐기되었습니다. 새 키를 만드세요.                                                                                          |
-| `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | 조직 ID와 키가 서로 다른 조직의 것입니다.                                                                                                       |
-| `this OwnSand organization is already linked to another SandRun organization`                   | OwnSand 조직 하나는 SandRun 조직 하나에만 연결할 수 있습니다. 다른 연결을 먼저 해제하세요.                                                      |
-| **요청 배정이 중단되었습니다**                                                                  | 저장된 API 키를 OwnSand가 거부했습니다. [키를 교체하세요](/ko/guide/sandrun/ownsand-link).                                                      |
+| **요청 배정이 중단되었습니다**                                                                  | 기기를 소유한 조직을 선택하세요. [기기 풀 확인](/ko/guide/sandrun/ownsand-link).                                                                |
 | **기기 풀**에 **기기 없음** 표시                                                                | OwnSand 조직에 기기가 없습니다. [기기를 추가하세요](/ko/guide/ownsand/quickstart).                                                              |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | GitHub 설치 링크를 만든 지 10분이 넘었거나 이미 사용한 링크입니다. **GitHub 연결**을 다시 선택하세요.                                           |
 | GitHub에서 콘솔로 돌아온 후 **이 작업을 수행할 권한이 없습니다.**                               | GitHub 계정에 GitHub 조직의 관리자 액세스 권한이 없습니다. 해당 권한이 있는 사람이 GitHub에서 앱을 제거한 후 **GitHub 연결**을 선택해야 합니다. |
@@ -20,7 +16,7 @@
 
 ## 요청이 대기열에 계속 남아 있는 경우
 
-1. 콘솔에 **요청 배정이 중단되었습니다** 메시지가 표시되면 OwnSand API 키를 교체하세요.
+1. 기기를 소유한 조직을 선택하세요.
 2. **개요** 페이지에서 **기기 풀**을 확인하세요. **온라인** 상태이고 프로필에 필요한 만큼 vCPU, 메모리, 디스크 여유가 있는 기기가 있어야 합니다. SandRun이 만들지 않은 샌드박스도 리소스를 사용합니다.
 3. macOS라면 Mac에 있는 macOS 샌드박스 수를 세어 보세요. 최대 두 개입니다. macOS 템플릿을 사용하면 원본이 같은 샌드박스는 하나만 실행할 수 있고, 템플릿을 만든 샌드박스도 여기에 들어갑니다. [러너 이미지](/ko/guide/sandrun/images)를 참조하세요.
 4. 러너가 **생성 중** 상태에 머물러 있으면 OwnSand에서 결제 상태를 확인하세요. 크레딧이나 활성 구독이 없으면 OwnSand가 새 샌드박스를 거부합니다. [결제 문제](/ko/guide/accounts-billing/non-payment)를 해결하면 요청이 계속 진행됩니다.

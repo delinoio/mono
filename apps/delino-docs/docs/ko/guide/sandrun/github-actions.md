@@ -7,12 +7,12 @@ SandRun은 보유한 기기에서 GitHub Actions 작업을 실행합니다. GitH
 다음이 필요합니다.
 
 - github.com의 GitHub 조직과, 조직 소유자처럼 그 조직의 관리자 액세스 권한이 있는 GitHub 계정. SandRun은 이러한 계정에만 조직을 연결합니다. 개인 계정과 GitHub Enterprise Server는 지원하지 않습니다.
-- SandRun 조직의 소유자 또는 관리자 역할과 활성 상태인 [OwnSand 연결](/ko/guide/sandrun/ownsand-link).
+- Delino 조직에서 SandRun 관리자 권한이 필요합니다. [OwnSand 기기 사용](/ko/guide/sandrun/ownsand-link).
 - [GitHub Actions 작업 요구 사항](/ko/guide/sandrun/images)을 충족하는 이미지. BusyBox 기본 이미지는 충족하지 않습니다.
 
 ## GitHub 조직 연결
 
-1. [SandRun 콘솔](https://sandrun.delino.io)에서 **연동**을 열고 **GitHub 연결**을 선택합니다.
+1. [SandRun 콘솔](https://console.delino.io/products/sandrun)에서 **연동**을 열고 **GitHub 연결**을 선택합니다.
 2. GitHub에서 조직을 선택합니다. 모든 저장소를 선택하거나, SandRun으로 작업을 실행할 저장소만 선택합니다. 앱을 설치하고 요청을 승인합니다.
 3. GitHub에서 SandRun 콘솔로 돌아오면 콘솔이 앱 설치를 연결합니다. 콘솔이 조직을 물으면 처음에 시작한 SandRun 조직을 선택하고 **설치 연결**을 선택합니다.
 

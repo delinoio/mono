@@ -1,10 +1,10 @@
 # Delino-Konto
 
-Ihr Delino-Konto gilt für alle gehosteten Delino-Dienste. Sie erstellen es einmal und verwenden es in [Delino Accounts](https://accounts.delino.io), der [OwnSand-Konsole](https://ownsand.delino.io) und der [SandRun-Konsole](https://sandrun.delino.io).
+Ein Delino-Konto identifiziert Sie in [Delino Console](https://console.delino.io) und [Delino Accounts](https://accounts.delino.io).
 
 ## Konto erstellen
 
-1. Öffnen Sie eine der Konsolen. Wenn die Anmeldeseite nicht angezeigt wird, wählen Sie **Mit Delino anmelden**.
+1. [Delino Console](https://console.delino.io) → **Mit Delino anmelden**
 2. Erstellen Sie auf der Anmeldeseite ein Konto. Sie können ein Google-Konto verwenden oder einen Benutzernamen, ein Passwort und eine E-Mail-Adresse eingeben.
 3. Wenn Sie eine E-Mail-Adresse eingegeben haben, bestätigen Sie diese mit dem Code, den Sie erhalten.
 
@@ -22,7 +22,7 @@ Verwenden Sie eine der folgenden Methoden:
 
 Auf der Anmeldeseite werden Sie möglicherweise auch aufgefordert, einen zweiten Faktor einzurichten: eine Authentifizierungs-App, einen Passkey oder Sicherungscodes.
 
-Die Anmeldung gilt für alle Konsolen. Nachdem Sie sich bei einer Konsole angemeldet haben, verwenden die anderen Konsolen im selben Browser dieselbe Delino-Sitzung.
+Melden Sie sich bei [Delino Console](https://console.delino.io) an. Ihre persönliche Organisation wird automatisch erstellt.
 
 Wenn Sie Ihr Passwort vergessen haben, melden Sie sich mit Ihrer E-Mail-Adresse und einem Code an. Auf der Anmeldeseite können Sie das Passwort nicht zurücksetzen.
 
@@ -49,7 +49,7 @@ Folgendes können Sie selbst erledigen:
 
 - **Ein Abrechnungskonto verlassen:** Siehe [Mitglieder und Rollen](/de/guide/accounts-billing/members#leave).
 - **Ein Abrechnungskonto löschen:** Siehe [Mitglieder und Rollen](/de/guide/accounts-billing/members#delete).
-- **Eine Organisation verlassen oder löschen:** Verwenden Sie die Konsole des jeweiligen Dienstes. Siehe [OwnSand](/de/guide/ownsand) und [SandRun](/de/guide/sandrun).
+- Verwalten Sie Teammitglieder in [Delino Console](https://console.delino.io) unter **Einstellungen** → **Mitglieder**. Nur der Inhaber kann Administratoren ernennen oder die Inhaberschaft übertragen. Administratoren können einfache Mitglieder entfernen.
 
 ## Daten in Delino Accounts
 

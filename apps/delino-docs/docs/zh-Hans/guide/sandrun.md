@@ -13,7 +13,7 @@ SandRun 适合已经拥有几台机器、希望将所有机器用于各类工作
 
 ## 基本概念
 
-- **组织**包含成员、设置和队列。每个组织关联一个 OwnSand 组织，设备归该 OwnSand 组织所有。
+- SandRun 使用同一组织中的 OwnSand 设备。您无需向 SandRun 提供 OwnSand API 密钥。
 - **运行器配置**描述一种运行器，包括工作类型、客户机操作系统、镜像、资源、时间限制和优先级。
 - **请求**是一个工作单元，即一个作业或一个开发会话。请求在队列中等待，直到有设备具备足够的可用资源。
 - **运行器**是 SandRun 根据运行器配置创建的一个 OwnSand 沙箱。每个运行器最多处理一个请求，且不会重复使用。
@@ -49,18 +49,18 @@ SandRun 适合已经拥有几台机器、希望将所有机器用于各类工作
 
 ## 查找页面
 
-| 任务                                            | 页面                                                    |
-| ----------------------------------------------- | ------------------------------------------------------- |
-| 设置 SandRun 并运行第一条命令                   | [快速入门](/zh-Hans/guide/sandrun/quickstart)           |
-| 关联或更换 OwnSand 组织                         | [OwnSand 关联](/zh-Hans/guide/sandrun/ownsand-link)     |
-| 构建包含工作所需工具的镜像                      | [运行器镜像](/zh-Hans/guide/sandrun/images)             |
-| 设置资源、时间限制和优先级                      | [运行器配置](/zh-Hans/guide/sandrun/profiles)           |
-| 运行 CI 作业                                    | [GitHub Actions](/zh-Hans/guide/sandrun/github-actions) |
-| 从您的计算机在另一个系统上进行构建和测试        | [开发会话](/zh-Hans/guide/sandrun/dev-sessions)         |
-| 让编程智能体使用开发会话                        | [MCP 服务器](/zh-Hans/guide/sandrun/mcp)                |
-| 了解工作等待或结束的原因                        | [队列和运行器](/zh-Hans/guide/sandrun/queue)            |
-| 管理成员、密钥和设置                            | [组织](/zh-Hans/guide/sandrun/organization)             |
-| 查阅命令和选项                                  | [CLI 参考](/zh-Hans/guide/sandrun/cli)                  |
-| 在 Go 程序中使用开发会话                        | [Go SDK](/zh-Hans/guide/sandrun/go-sdk)                 |
-| 查看 SandRun 存储哪些数据以及谁可以读取这些数据 | [安全与数据](/zh-Hans/guide/sandrun/security)           |
-| 解决问题                                        | [故障排查](/zh-Hans/guide/sandrun/troubleshooting)      |
+| 任务                                            | 页面                                                     |
+| ----------------------------------------------- | -------------------------------------------------------- |
+| 设置 SandRun 并运行第一条命令                   | [快速入门](/zh-Hans/guide/sandrun/quickstart)            |
+| 检查设备池                                      | [使用 OwnSand 设备](/zh-Hans/guide/sandrun/ownsand-link) |
+| 构建包含工作所需工具的镜像                      | [运行器镜像](/zh-Hans/guide/sandrun/images)              |
+| 设置资源、时间限制和优先级                      | [运行器配置](/zh-Hans/guide/sandrun/profiles)            |
+| 运行 CI 作业                                    | [GitHub Actions](/zh-Hans/guide/sandrun/github-actions)  |
+| 从您的计算机在另一个系统上进行构建和测试        | [开发会话](/zh-Hans/guide/sandrun/dev-sessions)          |
+| 让编程智能体使用开发会话                        | [MCP 服务器](/zh-Hans/guide/sandrun/mcp)                 |
+| 了解工作等待或结束的原因                        | [队列和运行器](/zh-Hans/guide/sandrun/queue)             |
+| 管理成员、密钥和设置                            | [组织](/zh-Hans/guide/sandrun/organization)              |
+| 查阅命令和选项                                  | [CLI 参考](/zh-Hans/guide/sandrun/cli)                   |
+| 在 Go 程序中使用开发会话                        | [Go SDK](/zh-Hans/guide/sandrun/go-sdk)                  |
+| 查看 SandRun 存储哪些数据以及谁可以读取这些数据 | [安全与数据](/zh-Hans/guide/sandrun/security)            |
+| 解决问题                                        | [故障排查](/zh-Hans/guide/sandrun/troubleshooting)       |

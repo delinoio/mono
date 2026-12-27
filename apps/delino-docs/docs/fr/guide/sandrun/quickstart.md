@@ -7,23 +7,20 @@ Ce guide explique comment configurer SandRun et exécuter une commande dans une 
 Vous avez besoin des éléments suivants :
 
 - Une organisation OwnSand disposant d’un appareil Linux en ligne. L’appareil doit disposer de l’image de base Linux et ses limites doivent autoriser 2 vCPU, 2048 Mio de mémoire et 10 Gio d’espace disque. Le [guide de démarrage rapide d’OwnSand](/fr/guide/ownsand/quickstart) explique comment ajouter un appareil et associer un compte de facturation.
-- Le rôle de propriétaire ou d’administrateur dans l’organisation OwnSand pour créer une clé API.
+- Un accès administrateur à SandRun dans cette organisation.
 - `git` sur votre ordinateur.
 
-## 1. Créer une organisation
+## 1. Sélection de votre organisation
 
-1. Ouvrez la [console SandRun](https://sandrun.delino.io) et sélectionnez **Se connecter avec Delino**.
-2. Sélectionnez **Créer une organisation**, saisissez un nom et sélectionnez **Créer**.
+Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement. Sélectionnez l’organisation propriétaire des appareils.
 
-Vous êtes propriétaire de la nouvelle organisation. La page **Vue d’ensemble** affiche la carte **Configurer SandRun** avec les étapes suivantes.
+Le propriétaire administre tous les produits. Dans **Paramètres** → **Autorisations**, il accorde aux autres membres, y compris aux administrateurs de l’organisation, un accès par produit.
 
-## 2. Associer OwnSand
+## 2. Vérification du parc d’appareils
 
-1. Dans la [console OwnSand](https://ownsand.delino.io), ouvrez **Clés API**, sélectionnez **Créer une clé API** et copiez la clé. Elle commence par `osk_`.
-2. Dans la console SandRun, ouvrez **Intégrations** et sélectionnez **Associer OwnSand**.
-3. Saisissez l’**ID de l’organisation OwnSand** et la **Clé API OwnSand**, puis sélectionnez **Associer**. L’ID de l’organisation est l’UUID qui figure dans l’adresse de la console OwnSand après `/orgs/`.
+SandRun utilise les appareils OwnSand de la même organisation. Vous n’avez pas à fournir de clé API OwnSand à SandRun.
 
-L’association affiche le statut **Active** et la page **Vue d’ensemble** répertorie vos appareils dans **Parc d’appareils**.
+**SandRun** → **Vue d’ensemble**. Dans le parc d’appareils de SandRun, vérifiez que l’appareil Linux est en ligne.
 
 ## 3. Créer un profil d’exécuteur
 
@@ -68,7 +65,7 @@ Sous Windows, renommez `delino-windows-<architecture>.exe` en `delino.exe`, puis
 
 ## 6. Fournir la clé à la CLI
 
-L’ID de l’organisation est l’UUID qui figure dans l’adresse de la console SandRun après `/orgs/`.
+Copiez l’ID de l’organisation dans les paramètres. Le nom dans l’URL ne correspond pas à l’ID.
 
 Dans Bash :
 

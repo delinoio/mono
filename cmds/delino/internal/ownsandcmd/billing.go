@@ -21,9 +21,8 @@ import (
 // BillingURL is where users pay, top up and manage billing accounts.
 const BillingURL = "https://accounts.delino.io"
 
-// ConsoleURL is the OwnSand web console, where the organization owner links
-// a billing account on the organization settings page.
-const ConsoleURL = "https://ownsand.delino.io"
+// ConsoleURL is the origin of Delino Console.
+const ConsoleURL = "https://console.delino.io"
 
 // Display units of the billing meters.
 var (
@@ -186,7 +185,7 @@ func (a *app) printBillingText(w *term.StickyWriter, org string, billing *ownsan
 // caller's to read from w, as for printBillingText.
 func (a *app) billingNotes(w io.Writer, org string, billing *ownsandv1.OrganizationBilling, usageDenied, accountChanged bool) {
 	if !billing.GetLinked() {
-		fmt.Fprintf(w, "No billing account is linked. The organization owner can link one on the organization settings page of the console: %s/orgs/%s/settings\n", ConsoleURL, org)
+		fmt.Fprintf(w, "No billing account is linked. The organization owner can link one on the organization settings page of the console: %s/orgs/%s/ownsand/settings\n", ConsoleURL, org)
 		fmt.Fprintf(w, "Create or manage billing accounts at %s\n", BillingURL)
 	}
 	switch billing.GetPhase() {

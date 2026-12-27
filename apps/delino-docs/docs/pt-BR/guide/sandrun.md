@@ -13,7 +13,7 @@ O SandRun é voltado para equipes que já têm algumas máquinas e querem usar t
 
 ## Conceitos
 
-- Uma **organização** reúne os membros, as configurações e a fila. Ela está vinculada a uma organização do OwnSand, que é proprietária dos dispositivos.
+- O SandRun usa os dispositivos do OwnSand da mesma organização. Você não precisa fornecer uma chave de API do OwnSand ao SandRun.
 - Um **perfil de executor** descreve um tipo de executor: o tipo de trabalho, o sistema operacional convidado, a imagem, os recursos, os limites de tempo e a prioridade.
 - Uma **solicitação** é uma unidade de trabalho: um job ou uma sessão de desenvolvimento. Ela aguarda na fila até que um dispositivo tenha capacidade disponível.
 - Um **executor** é um sandbox do OwnSand que o SandRun cria a partir de um perfil de executor. Ele atende a no máximo uma solicitação e nunca é reutilizado.
@@ -49,18 +49,18 @@ O SandRun não cobra pelo uso nesta versão. O OwnSand cobra seus [preços de us
 
 ## Encontre uma página
 
-| Tarefa                                                               | Página                                                          |
-| -------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Configurar o SandRun e executar o primeiro comando                   | [Início rápido](/pt-BR/guide/sandrun/quickstart)                |
-| Vincular ou alterar a organização do OwnSand                         | [Vínculo com o OwnSand](/pt-BR/guide/sandrun/ownsand-link)      |
-| Criar uma imagem com as ferramentas necessárias para o trabalho      | [Imagens de executores](/pt-BR/guide/sandrun/images)            |
-| Definir recursos, limites de tempo e prioridades                     | [Perfis de executor](/pt-BR/guide/sandrun/profiles)             |
-| Executar jobs de CI                                                  | [GitHub Actions](/pt-BR/guide/sandrun/github-actions)           |
-| Compilar e testar em outro sistema a partir do seu computador        | [Sessões de desenvolvimento](/pt-BR/guide/sandrun/dev-sessions) |
-| Permitir que um agente de programação use sessões de desenvolvimento | [Servidor MCP](/pt-BR/guide/sandrun/mcp)                        |
-| Entender por que um trabalho está aguardando ou terminou             | [Fila e executores](/pt-BR/guide/sandrun/queue)                 |
-| Gerenciar pessoas, chaves e configurações                            | [Organização](/pt-BR/guide/sandrun/organization)                |
-| Consultar comandos e opções                                          | [Referência da CLI](/pt-BR/guide/sandrun/cli)                   |
-| Usar sessões de desenvolvimento em um programa em Go                 | [SDK para Go](/pt-BR/guide/sandrun/go-sdk)                      |
-| Verificar o que o SandRun armazena e quem pode ler esses dados       | [Segurança e dados](/pt-BR/guide/sandrun/security)              |
-| Resolver um problema                                                 | [Solução de problemas](/pt-BR/guide/sandrun/troubleshooting)    |
+| Tarefa                                                               | Página                                                            |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Configurar o SandRun e executar o primeiro comando                   | [Início rápido](/pt-BR/guide/sandrun/quickstart)                  |
+| Verifique o grupo de dispositivos                                    | [Usar dispositivos do OwnSand](/pt-BR/guide/sandrun/ownsand-link) |
+| Criar uma imagem com as ferramentas necessárias para o trabalho      | [Imagens de executores](/pt-BR/guide/sandrun/images)              |
+| Definir recursos, limites de tempo e prioridades                     | [Perfis de executor](/pt-BR/guide/sandrun/profiles)               |
+| Executar jobs de CI                                                  | [GitHub Actions](/pt-BR/guide/sandrun/github-actions)             |
+| Compilar e testar em outro sistema a partir do seu computador        | [Sessões de desenvolvimento](/pt-BR/guide/sandrun/dev-sessions)   |
+| Permitir que um agente de programação use sessões de desenvolvimento | [Servidor MCP](/pt-BR/guide/sandrun/mcp)                          |
+| Entender por que um trabalho está aguardando ou terminou             | [Fila e executores](/pt-BR/guide/sandrun/queue)                   |
+| Gerenciar pessoas, chaves e configurações                            | [Organização](/pt-BR/guide/sandrun/organization)                  |
+| Consultar comandos e opções                                          | [Referência da CLI](/pt-BR/guide/sandrun/cli)                     |
+| Usar sessões de desenvolvimento em um programa em Go                 | [SDK para Go](/pt-BR/guide/sandrun/go-sdk)                        |
+| Verificar o que o SandRun armazena e quem pode ler esses dados       | [Segurança e dados](/pt-BR/guide/sandrun/security)                |
+| Resolver um problema                                                 | [Solução de problemas](/pt-BR/guide/sandrun/troubleshooting)      |

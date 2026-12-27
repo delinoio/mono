@@ -1,16 +1,12 @@
 # 故障排查
 
-查找您看到的状态或消息。[SandRun 控制台](https://sandrun.delino.io)的**请求**和**运行器**页面会显示失败任务的**结束原因**。[队列和运行器](/zh-Hans/guide/sandrun/queue)介绍了所有状态和原因。
+查找您看到的状态或消息。[SandRun 控制台](https://console.delino.io/products/sandrun)的**请求**和**运行器**页面会显示失败任务的**结束原因**。[队列和运行器](/zh-Hans/guide/sandrun/queue)介绍了所有状态和原因。
 
 ## 设置
 
 | 消息或问题                                                                                      | 原因和解决方法                                                                                                              |
 | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `invalid ownsand_api_key: must be an OwnSand organization API key (osk_...)`                    | 您输入了其他类型的密钥。请在 OwnSand 控制台中创建密钥，而不是在 SandRun 中创建。                                            |
-| `invalid ownsand_api_key: OwnSand rejected the key`                                             | 密钥不正确或已被撤销。请创建新密钥。                                                                                        |
-| `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | 组织 ID 和密钥属于不同的组织。                                                                                              |
-| `this OwnSand organization is already linked to another SandRun organization`                   | 一个 OwnSand 组织只能关联一个 SandRun 组织。请先解除另一项关联。                                                            |
-| **运行器无法启动**                                                                              | OwnSand 拒绝了已保存的 API 密钥。请[更换密钥](/zh-Hans/guide/sandrun/ownsand-link)。                                        |
+| **运行器无法启动**                                                                              | 请选择拥有设备的组织。 [检查设备池](/zh-Hans/guide/sandrun/ownsand-link).                                                   |
 | **设备池**中显示**无设备**                                                                      | OwnSand 组织中没有设备。请[添加设备](/zh-Hans/guide/ownsand/quickstart)。                                                   |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | GitHub 安装链接已生成超过 10 分钟或已被使用。请再次选择**连接 GitHub**。                                                    |
 | 从 GitHub 返回控制台后显示 **您没有权限执行此操作。**                                           | 您的 GitHub 账号对该 GitHub 组织没有管理员访问权限。请让具有此权限的人员先在 GitHub 中卸载该应用，然后选择**连接 GitHub**。 |
@@ -20,7 +16,7 @@
 
 ## 请求一直在排队
 
-1. 如果控制台显示**运行器无法启动**，请更换 OwnSand API 密钥。
+1. 请选择拥有设备的组织。
 2. 在**概览**页面检查**设备池**。设备必须处于**在线**状态，且可用的 vCPU、内存和磁盘空间必须满足配置要求。并非由 SandRun 创建的沙箱也会占用资源。
 3. 对于 macOS，请检查 Mac 上的 macOS 沙箱数量。上限为两个。使用 macOS 模板时，同一来源的沙箱只能同时运行一个，用于创建该模板的沙箱也计入其中。请参阅[运行器镜像](/zh-Hans/guide/sandrun/images)。
 4. 如果运行器一直处于**创建中**状态，请检查 OwnSand 中的计费状态。如果没有可用余额或有效订阅，OwnSand 会拒绝创建新沙箱。解决[计费](/zh-Hans/guide/accounts-billing/non-payment)问题后，请求会继续执行。

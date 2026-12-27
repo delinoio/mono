@@ -102,10 +102,7 @@
   "setup.workerHint": "Tasks keep running after you close this window.",
   "setup.checking": "Checking this computer…",
   "setup.organization": "Choose a workspace",
-  "setup.warning": "Other members can access sandboxes in a shared workspace. Use a personal workspace for private tasks.",
-  "setup.personal": "Create a personal workspace",
-  "setup.invite": "Invitation link",
-  "setup.accept": "Accept invitation",
+  "setup.warning": "Sign in to Delino Console for your personal organization. For a team, ask the owner for OwnSand, SandRun and SandCrew access. Other OwnSand members can access shared sandboxes.",
   "setup.billing": "Connect a billing account",
   "setup.billingHelp": "OwnSand needs an active subscription and a positive balance in Delino Accounts.",
   "setup.installing": "Installing OwnSand…",
@@ -174,5 +171,5 @@
   "memory.attachment": "File contents",
   "task.running": "Running now",
   "settings.utc": "Daily counts reset at midnight UTC.",
-  "setup.acceptHelp": "Accepting an invitation joins the workspace. Before sharing your computer, check which team members can access your sandboxes."
+  "setup.console": "Open Delino Console"
 }

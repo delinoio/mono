@@ -25,10 +25,10 @@ Se aplican las siguientes limitaciones:
 | Instantáneas exportadas                                                            | En el almacenamiento en la nube de Delino (Cloudflare R2), hasta que usted las elimine |
 | Salida de los comandos                                                             | En la memoria del dispositivo, hasta 10 minutos después de que finalice el comando     |
 | Clave privada del dispositivo                                                      | Solo en el dispositivo                                                                 |
-| Organización, miembros, roles y nombres de dispositivos y claves                   | Plano de control de OwnSand                                                            |
+| Organización, miembros, roles y nombres de dispositivos y claves                   | Delino Accounts, OwnSand                                                               |
 | Estado, recursos, etiquetas y marcas de tiempo de los sandboxes y las instantáneas | Plano de control de OwnSand. Los sandboxes finalizados se conservan durante 30 días    |
 | Eventos de auditoría                                                               | Plano de control de OwnSand, durante 90 días                                           |
-| Claves de API, tokens de registro e invitaciones                                   | Plano de control de OwnSand, solo como hashes y prefijos cortos                        |
+| Claves de API y tokens de registro                                                 | Plano de control de OwnSand, solo como hashes y prefijos cortos                        |
 
 OwnSand no cifra los discos, las instantáneas ni las imágenes del dispositivo. Active el cifrado de disco del sistema operativo, como LUKS, FileVault o BitLocker.
 
@@ -48,10 +48,11 @@ Los registros del agente y de la CLI no contienen comandos, salidas, contenido d
 | --------------------- | ------------------------- | ------------------------------------------------ | ----------------------------------------------------------------- |
 | Clave de API          | Empieza por `osk_`        | Hasta que usted la revoque                       | Usar sandboxes, instantáneas y plantillas; consultar dispositivos |
 | Token de registro     | Empieza por `ose_`        | Un solo uso, 24 horas como máximo                | Añadir un dispositivo                                             |
-| Enlace de invitación  | Enlace                    | Un solo uso, 7 días                              | Unirse a la organización con el rol de la invitación              |
 | Clave del dispositivo | Archivo en el dispositivo | Hasta que se retire o restablezca el dispositivo | Conectarse como este dispositivo                                  |
 
-La consola muestra cada clave de API, token o enlace una sola vez. Si pierde alguno, cree uno nuevo.
+En **Configuración** → **Miembros**, el propietario o un administrador del equipo introduce el correo del miembro y comparte el enlace de invitación. El destinatario debe iniciar sesión con ese correo principal verificado y aceptar en 7 días.
+
+Copie cada clave de API o token de registro nuevo cuando aparezca. Solo se muestra una vez.
 
 ### Sustituir una credencial {#rotate}
 

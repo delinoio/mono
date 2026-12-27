@@ -26,18 +26,17 @@ Si ha seleccionado Delino Gateway o BYOA, vaya ahora a la [guía de Delino Gatew
 
 ## Inicie sesión {#sign-in}
 
-1. Abra la [consola de OwnSand](https://ownsand.delino.io) o la [consola de SandRun](https://sandrun.delino.io).
-2. Si no se abre la página de inicio de sesión, seleccione **Iniciar sesión con Delino**.
-3. Inicie sesión o cree una cuenta. La misma cuenta funciona en ambas consolas y en [Delino Accounts](https://accounts.delino.io).
+Inicie sesión en [Delino Console](https://console.delino.io). Su organización personal se crea automáticamente.
 
 Una vez que inicie sesión, la consola mostrará sus organizaciones. Consulte [Cuenta de Delino](/es/guide/accounts-billing/account) para conocer los métodos de inicio de sesión.
 
 ## Cree una organización o únase a una {#organization}
 
-Una organización agrupa los dispositivos o los ejecutores y sus miembros. OwnSand y SandRun tienen organizaciones y listas de miembros independientes.
+La organización comparte una lista de miembros entre productos. OwnSand gestiona dispositivos y sandboxes. SandRun gestiona perfiles de runner e integraciones. Los enlaces de productos abren su organización personal. Para trabajar en equipo, seleccione primero la organización del equipo en Delino Console y abra el producto desde allí.
 
-- **Para crear una organización:** seleccione **Crear organización** e introduzca un nombre. Usted pasará a ser el propietario de la organización.
-- **Para unirse a una organización:** abra el enlace de invitación que le haya enviado un administrador y acepte la invitación. También puede pegar el enlace en la lista de organizaciones de la consola.
+- Para un equipo, seleccione **Crear organización** e indique un nombre y una URL. Usted será el propietario.
+- En **Configuración** → **Miembros**, el propietario o un administrador del equipo introduce el correo del miembro y comparte el enlace de invitación. El destinatario debe iniciar sesión con ese correo principal verificado y aceptar en 7 días.
+- El propietario administra todos los productos. En **Configuración** → **Permisos**, el propietario concede acceso a cada producto a los demás miembros, incluidos los administradores de la organización.
 
 Una organización de OwnSand necesita una cuenta de facturación desde el principio. Sin ella, OwnSand rechaza los nuevos dispositivos, sandboxes e instantáneas. Para prepararla:
 
@@ -48,7 +47,7 @@ Consulte el procedimiento completo en [Cuentas y facturación](/es/guide/account
 
 ## Instale las herramientas de línea de comandos
 
-Puede hacer la mayoría de las tareas en las consolas, sin herramientas de línea de comandos. Solo necesita una descarga en estos casos:
+Puede realizar la mayoría de las tareas en Delino Console. Descargue estas herramientas cuando las necesite.
 
 - **Agente de dispositivo de OwnSand:** en cada equipo que ejecute sandboxes.
 - **CLI de Delino:** para scripts, transferencias de archivos, sesiones de desarrollo y el servidor MCP de SandRun.
@@ -59,7 +58,7 @@ En [Descargas](/es/guide/getting-started/downloads) encontrará los archivos y l
 ## Continúe con un producto
 
 1. **OwnSand:** [Añada un dispositivo y cree un sandbox](/es/guide/ownsand).
-2. **SandRun:** [Vincule OwnSand y cree un perfil de ejecutor](/es/guide/sandrun).
+2. **SandRun:** [Crear un perfil de runner](/es/guide/sandrun).
 3. **Delino Gateway:** [Inicie la puerta de enlace y envíe una solicitud de prueba](/es/guide/gateway).
 4. **BYOA:** [Cree una pequeña aplicación que ejecute un agente](/es/guide/byoa/quickstart).
 

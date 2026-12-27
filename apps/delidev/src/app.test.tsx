@@ -71,6 +71,10 @@ test("pages through the caller's sessions and clears the workspace on sign-out",
     path: "/delino.sandcrew.v1.SessionService/ListSessions",
     body: { ownedByCaller: true, organizationId: "org", pageToken: "more" },
   });
+  fireEvent.click(screen.getByRole("button", { name: /Open SandCrew/ }));
+  expect(backend.argsOf("sand_console")).toEqual([
+    { product: "sandcrew", organizationId: "org" },
+  ]);
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(await screen.findByText("Sign in with Delino")).toBeTruthy();
   expect(screen.queryByText("Review tests")).toBeNull();

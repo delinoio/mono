@@ -102,10 +102,7 @@
   "setup.workerHint": "このウィンドウを閉じても、タスクの実行は続きます。",
   "setup.checking": "このコンピューターを確認中…",
   "setup.organization": "ワークスペースを選択",
-  "setup.warning": "共有ワークスペースでは、他のメンバーもサンドボックスにアクセスできます。非公開のタスクには個人用ワークスペースを使用してください。",
-  "setup.personal": "個人用ワークスペースを作成",
-  "setup.invite": "招待リンク",
-  "setup.accept": "招待を承諾",
+  "setup.warning": "Delino Console にログインすると個人組織が作成されます。チームで使う場合は、オーナーに OwnSand、SandRun、SandCrew へのアクセス権を依頼してください。ほかの OwnSand メンバーも共有サンドボックスにアクセスできます。",
   "setup.billing": "請求先アカウントを接続",
   "setup.billingHelp": "OwnSandを使用するには、Delino Accountsで有効なサブスクリプションがあり、残高が0を上回っている必要があります。",
   "setup.installing": "OwnSandをインストール中…",
@@ -174,5 +171,5 @@
   "memory.attachment": "ファイルの内容",
   "task.running": "実行中",
   "settings.utc": "1 日ごとのカウントは UTC の午前 0 時にリセットされます。",
-  "setup.acceptHelp": "招待を承諾すると、ワークスペースに参加します。コンピューターを共有する前に、どのチームメンバーがご自身のサンドボックスにアクセスできるかを確認してください。"
+  "setup.console": "Delino Console を開く"
 }

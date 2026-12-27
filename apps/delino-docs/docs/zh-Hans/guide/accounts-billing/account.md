@@ -1,10 +1,10 @@
 # Delino 账户
 
-所有 Delino 托管服务都使用同一个 Delino 账户。只需创建一次，即可在 [Delino Accounts](https://accounts.delino.io)、[OwnSand 控制台](https://ownsand.delino.io)和 [SandRun 控制台](https://sandrun.delino.io)中使用。
+一个 Delino 账户即可登录 [Delino Console](https://console.delino.io) 和 [Delino Accounts](https://accounts.delino.io)。
 
 ## 创建账户
 
-1. 打开任一控制台。如果未显示登录页面，请选择**使用 Delino 登录**。
+1. [Delino Console](https://console.delino.io) → **使用 Delino 登录**
 2. 在登录页面创建账户。您可以使用 Google 账户，也可以输入用户名、密码和电子邮箱地址。
 3. 如果您输入了电子邮箱地址，请使用收到的验证码进行验证。
 
@@ -22,7 +22,7 @@
 
 登录页面还可能要求您设置第二重验证方式：身份验证器应用、通行密钥或备用验证码。
 
-各控制台共享登录状态。登录一个控制台后，其他控制台会在同一浏览器中使用相同的 Delino 会话。
+请登录 [Delino Console](https://console.delino.io)。系统会自动创建您的个人组织。
 
 如果忘记了密码，请使用电子邮箱地址和验证码登录。登录页面无法重置密码。
 
@@ -49,7 +49,7 @@
 
 - **退出结算账户：**请参阅[成员和角色](/zh-Hans/guide/accounts-billing/members#leave)。
 - **删除结算账户：**请参阅[成员和角色](/zh-Hans/guide/accounts-billing/members#delete)。
-- **退出或删除组织：**请使用相应服务的控制台。请参阅 [OwnSand](/zh-Hans/guide/ownsand) 和 [SandRun](/zh-Hans/guide/sandrun)。
+- 请在 [Delino Console](https://console.delino.io) 的**设置** → **成员**中管理团队成员。只有所有者可以指定管理员或转让所有权。管理员可以移除普通成员。
 
 ## Delino Accounts 中的数据
 

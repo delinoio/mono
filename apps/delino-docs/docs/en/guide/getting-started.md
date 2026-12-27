@@ -26,18 +26,17 @@ If you selected Delino Gateway or BYOA, go to the [Delino Gateway guide](/guide/
 
 ## Sign in {#sign-in}
 
-1. Open the [OwnSand console](https://ownsand.delino.io) or the [SandRun console](https://sandrun.delino.io).
-2. If the sign-in page does not open, select **Sign in with Delino**.
-3. Sign in, or create an account. The same account works in both consoles and in [Delino Accounts](https://accounts.delino.io).
+Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically.
 
 After you sign in, the console shows your organizations. See [Delino account](/guide/accounts-billing/account) for the sign-in methods.
 
 ## Create or join an organization {#organization}
 
-An organization holds devices or runners, and its members. OwnSand and SandRun have separate organizations and member lists.
+An organization has one member list across products. OwnSand manages devices and sandboxes. SandRun manages runner profiles and integrations. Product links open your personal organization. To work with a team, select its organization in Delino Console first, then open the product there.
 
-- **To create an organization:** Select **Create organization** and enter a name. You become its owner.
-- **To join an organization:** Open the invitation link from an admin and accept the invitation. You can also paste the link into the console's organization list.
+- For a team, select **Create organization** and enter a name and URL. You become the owner.
+- In **Settings** → **Members**, a team owner or admin enters the member’s email address and shares the invitation link. The recipient must sign in with that verified primary email address and accept within 7 days.
+- The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
 
 An OwnSand organization needs a billing account from the start. Without one, OwnSand rejects new devices, sandboxes and snapshots. To prepare it:
 
@@ -48,7 +47,7 @@ See [Accounts and billing](/guide/accounts-billing#set-up-billing) for the full 
 
 ## Install the command-line tools
 
-You can do most tasks in the consoles, without a command-line tool. You need a download in these cases:
+You can do most tasks in Delino Console. Download these tools when you need them.
 
 - **OwnSand device agent:** On each computer that runs sandboxes.
 - **Delino CLI:** For scripts, file transfers, dev sessions and the SandRun MCP server.
@@ -59,7 +58,7 @@ You can do most tasks in the consoles, without a command-line tool. You need a d
 ## Continue with a product
 
 1. **OwnSand:** [Add a device and create a sandbox](/guide/ownsand).
-2. **SandRun:** [Link OwnSand and create a runner profile](/guide/sandrun).
+2. **SandRun:** [Create a runner profile](/guide/sandrun).
 3. **Delino Gateway:** [Start the gateway and send a test request](/guide/gateway).
 4. **BYOA:** [Build a small application that runs an agent](/guide/byoa/quickstart).
 

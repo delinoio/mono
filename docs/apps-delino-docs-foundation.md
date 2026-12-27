@@ -54,6 +54,8 @@ Each product section covers the released product completely for its users: setup
 
 The guides cover only products that have a public release: Delino Gateway, OwnSand, SandRun and BYOA. Add a section for another product in the change that releases it. The guides describe the released behavior and its limits, and the contracts of each product own the facts. The prices on the `/guide/accounts-billing/prices` page repeat the [OwnSand meters](project-ownsand.md#billing) and the [billing model](project-accounts.md).
 
+Hosted product guides link to [Delino Console](https://console.delino.io) for organization selection and to `https://console.delino.io/products/{product}` for a product in the personal organization. Explain automatic personal organization creation, team invitations, explicit product grants and use of OwnSand devices in the same organization without sharing API keys. Keep personal account and billing account management in [Delino Accounts](https://accounts.delino.io). Self-hosted Gateway uses its installation console.
+
 Each route also exists at `/<lang>` followed by its path in every other registered language, for example `/ko/` and `/ko/guide/introduction`, from `docs/<lang>/` and the same relative page path.
 
 `themeConfig.locales` in `rspress.config.ts` owns the navbar and the sidebar of every language, with the `/<lang>` route prefix. The navbar entries are `Guide` (`nav.guide`, linking to `/guide/introduction` and active under `/guide/`) and `delino.io`. The site does not use `_nav.json` or `_meta.json` files.

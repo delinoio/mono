@@ -25,10 +25,10 @@ Aplicam-se as seguintes limitações:
 | Snapshots exportados                                           | No armazenamento em nuvem da Delino (Cloudflare R2), até você excluí-los    |
 | Saída dos comandos                                             | Na memória do dispositivo, até 10 minutos após o término do comando         |
 | Chave privada do dispositivo                                   | Somente no dispositivo                                                      |
-| Organização, membros, funções e nomes de dispositivos e chaves | Plano de controle do OwnSand                                                |
+| Organização, membros, funções e nomes de dispositivos e chaves | Delino Accounts, OwnSand                                                    |
 | Estado, recursos, rótulos e horários de sandboxes e snapshots  | Plano de controle do OwnSand. Sandboxes encerrados são mantidos por 30 dias |
 | Eventos de auditoria                                           | Plano de controle do OwnSand, por 90 dias                                   |
-| Chaves de API, tokens de registro e convites                   | Plano de controle do OwnSand, apenas como hashes e prefixos curtos          |
+| Chaves de API e tokens de registro                             | Plano de controle do OwnSand, apenas como hashes e prefixos curtos          |
 
 O OwnSand não criptografa os discos, snapshots e imagens no dispositivo. Ative a criptografia de disco do sistema operacional, como LUKS, FileVault ou BitLocker.
 
@@ -48,10 +48,11 @@ Os logs do agente e da CLI não contêm comandos, saídas, conteúdo de arquivos
 | -------------------- | ---------------------- | ------------------------------------------------- | ----------------------------------------------------------- |
 | Chave de API         | Começa com `osk_`      | Até você revogá-la                                | Usar sandboxes, snapshots e modelos; consultar dispositivos |
 | Token de registro    | Começa com `ose_`      | Uso único, por no máximo 24 horas                 | Adicionar um dispositivo                                    |
-| Link de convite      | Link                   | Uso único, por 7 dias                             | Entrar na organização com a função especificada no convite  |
 | Chave do dispositivo | Arquivo no dispositivo | Até que o dispositivo seja removido ou redefinido | Conectar-se como esse dispositivo                           |
 
-O console exibe uma chave de API, um token ou um link apenas uma vez. Se você perder uma dessas credenciais, crie outra.
+Em **Configurações** → **Membros**, o proprietário ou um administrador da equipe informa o e-mail do membro e compartilha o link de convite. O destinatário deve entrar com esse e-mail principal verificado e aceitar em até 7 dias.
+
+Copie a nova chave de API ou o token de registro assim que aparecer. A exibição ocorre uma única vez.
 
 ### Substituir uma credencial {#rotate}
 

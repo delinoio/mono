@@ -25,10 +25,10 @@ These limits apply:
 | Exported snapshots                                            | In Delino's cloud storage (Cloudflare R2), until you delete them |
 | Command output                                                | In memory on the device, until 10 minutes after the command ends |
 | Private key of the device                                     | On the device only                                               |
-| Organization, members, roles, and names of devices and keys   | OwnSand control plane                                            |
+| Organization, members, roles, and names of devices and keys   | Delino Accounts, OwnSand                                         |
 | State, resources, labels and times of sandboxes and snapshots | OwnSand control plane. Ended sandboxes stay for 30 days          |
 | Audit events                                                  | OwnSand control plane, for 90 days                               |
-| API keys, enrollment tokens and invitations                   | OwnSand control plane, only as hashes and short prefixes         |
+| API keys and enrollment tokens                                | OwnSand control plane, only as hashes and short prefixes         |
 
 OwnSand does not encrypt the disks, snapshots and images on the device. Turn on the operating system's disk encryption, such as LUKS, FileVault or BitLocker.
 
@@ -44,14 +44,15 @@ The logs of the agent and the CLI do not contain commands, output, file contents
 
 ## Credentials {#credentials}
 
-| Credential       | Form               | Lifetime                             | Permission                                            |
-| ---------------- | ------------------ | ------------------------------------ | ----------------------------------------------------- |
-| API key          | Starts with `osk_` | Until you revoke it                  | Use sandboxes, snapshots and templates; read devices  |
-| Enrollment token | Starts with `ose_` | One use, at most 24 hours            | Add one device                                        |
-| Invitation link  | Link               | One use, 7 days                      | Join the organization with the role in the invitation |
-| Device key       | File on the device | Until the device is removed or reset | Connect as this device                                |
+| Credential       | Form               | Lifetime                             | Permission                                           |
+| ---------------- | ------------------ | ------------------------------------ | ---------------------------------------------------- |
+| API key          | Starts with `osk_` | Until you revoke it                  | Use sandboxes, snapshots and templates; read devices |
+| Enrollment token | Starts with `ose_` | One use, at most 24 hours            | Add one device                                       |
+| Device key       | File on the device | Until the device is removed or reset | Connect as this device                               |
 
-The console shows an API key, a token or a link only once. If you lose it, create a new one.
+In **Settings** → **Members**, a team owner or admin enters the member’s email address and shares the invitation link. The recipient must sign in with that verified primary email address and accept within 7 days.
+
+Copy each new API key or enrollment token when it appears. You can only see it once.
 
 ### Replace a credential {#rotate}
 

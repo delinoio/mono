@@ -53,7 +53,7 @@ Eine große Anfrage kann lange warten, während kleine Anfragen die freie Kapazi
 | **Runner-Start fehlgeschlagen**                      | Drei Versuche, einen Runner zu starten, sind fehlgeschlagen.                                                      | Testen Sie das Image. Siehe [Runner-Images](/de/guide/sandrun/images).                                             |
 | **Runner verloren**                                  | Die Sandbox wurde unerwartet beendet.                                                                             | Prüfen Sie den **Beendigungsgrund** des Runners. Wenn es ein Zeitlimit ist, erhöhen Sie die maximale TTL.          |
 | **Profil gelöscht**                                  | Jemand hat das Runner-Profil gelöscht.                                                                            | Erstellen Sie das Profil erneut und starten Sie die Aufgabe noch einmal.                                           |
-| **Integration entfernt**                             | Jemand hat die OwnSand-Verknüpfung oder die GitHub-Installation entfernt oder GitHub hat die App ausgesetzt.      | Stellen Sie die Verbindung wieder her und starten Sie die Aufgabe erneut.                                          |
+| **Integration entfernt**                             | Die GitHub-Installation wurde entfernt oder gesperrt.                                                             | Stellen Sie die Verbindung wieder her und starten Sie die Aufgabe erneut.                                          |
 | **Sitzung gelöscht**                                 | Jemand hat die Entwicklungssitzung oder ihren Runner gelöscht.                                                    | —                                                                                                                  |
 | **Sitzungslebensdauer abgelaufen**                   | Die Entwicklungssitzung hat ihre Leerlauf-TTL oder ihre maximale TTL erreicht.                                    | Erhöhen Sie die Zeitlimits des Profils.                                                                            |
 | **Wiederherstellung fehlgeschlagen**                 | OwnSand konnte die pausierte Entwicklungssitzung nicht wiederherstellen.                                          | Erstellen Sie eine neue Sitzung.                                                                                   |
@@ -101,7 +101,7 @@ Organisationsinhaber und Administratoren können auf der Seite **Runner** einen 
 
 ## Gerätepool
 
-Der Bereich **Gerätepool** auf der Seite **Übersicht** zeigt für jedes Gerät die genutzten und zulässigen Ressourcen (vCPUs, Arbeitsspeicher und Festplattenspeicher) sowie die Anzahl der SandRun-Runner nach Zustand an. Die genutzten Ressourcen umfassen alle Sandboxes der OwnSand-Organisation. Wenn das vCPU-Limit die Anzahl der vCPUs übersteigt, nutzt das Gerät Overcommit. Die Limits ändern Sie in der [OwnSand-Konsole](https://ownsand.delino.io).
+Der Bereich **Gerätepool** auf der Seite **Übersicht** zeigt für jedes Gerät die genutzten und zulässigen Ressourcen (vCPUs, Arbeitsspeicher und Festplattenspeicher) sowie die Anzahl der SandRun-Runner nach Zustand an. Die genutzten Ressourcen umfassen alle Sandboxes der OwnSand-Organisation. Wenn das vCPU-Limit die Anzahl der vCPUs übersteigt, nutzt das Gerät Overcommit. Die Limits ändern Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand).
 
 ## Nächste Schritte
 

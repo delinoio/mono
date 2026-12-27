@@ -129,7 +129,7 @@ func SystemdUnit(exe string, env []string) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, `[Unit]
 Description=OwnSand device agent
-Documentation=https://ownsand.delino.io
+Documentation=https://console.delino.io/products/ownsand
 After=network-online.target
 Wants=network-online.target
 

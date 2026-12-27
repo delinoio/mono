@@ -1,10 +1,10 @@
 # Delino 계정
 
-Delino 계정은 Delino가 호스팅하는 모든 서비스에서 쓰는 개인 계정입니다. 계정을 한 번 만들면 [Delino Accounts](https://accounts.delino.io), [OwnSand 콘솔](https://ownsand.delino.io), [SandRun 콘솔](https://sandrun.delino.io)에서 사용할 수 있습니다.
+하나의 Delino 계정으로 [Delino Console](https://console.delino.io)와 [Delino Accounts](https://accounts.delino.io)에 로그인합니다.
 
 ## 계정 만들기
 
-1. 콘솔 중 하나를 엽니다. 로그인 페이지가 열리지 않으면 **Delino로 로그인**을 선택합니다.
+1. [Delino Console](https://console.delino.io) → **Delino로 로그인**
 2. 로그인 페이지에서 계정을 만듭니다. Google 계정을 사용하거나 사용자 이름, 비밀번호, 이메일 주소를 입력할 수 있습니다.
 3. 이메일 주소를 입력했다면 받은 코드로 이메일 주소를 확인합니다.
 
@@ -22,7 +22,7 @@ Delino 계정은 Delino가 호스팅하는 모든 서비스에서 쓰는 개인 
 
 로그인 페이지에서 인증 앱, 패스키, 백업 코드 같은 2차 인증 수단을 설정하라고 요청할 수도 있습니다.
 
-로그인 상태는 콘솔끼리 공유됩니다. 한 콘솔에 로그인하면 같은 브라우저의 다른 콘솔도 같은 Delino 세션을 사용합니다.
+[Delino Console](https://console.delino.io)에 로그인하세요. 개인 조직이 자동으로 생성됩니다.
 
 비밀번호를 잊었다면 이메일 주소와 코드로 로그인하세요. 로그인 페이지에서는 비밀번호를 재설정할 수 없습니다.
 
@@ -49,7 +49,7 @@ Delino 계정은 Delino가 호스팅하는 모든 서비스에서 쓰는 개인 
 
 - **결제 계정에서 나가기:** [멤버 및 역할](/ko/guide/accounts-billing/members#leave)을 참조하세요.
 - **결제 계정 삭제:** [멤버 및 역할](/ko/guide/accounts-billing/members#delete)을 참조하세요.
-- **조직에서 나가기 또는 조직 삭제:** 해당 서비스의 콘솔을 사용하세요. [OwnSand](/ko/guide/ownsand)와 [SandRun](/ko/guide/sandrun)을 참조하세요.
+- [Delino Console](https://console.delino.io)의 **설정** → **멤버**에서 팀 멤버를 관리하세요. 소유자만 관리자를 지정하거나 소유권을 이전할 수 있습니다. 관리자는 일반 멤버를 삭제할 수 있습니다.
 
 ## Delino Accounts의 데이터
 

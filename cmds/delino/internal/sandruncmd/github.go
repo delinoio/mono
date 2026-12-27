@@ -16,7 +16,7 @@ import (
 
 // GitHub.
 
-const githubInstallBrowserSignIn = "Before you open the URL, sign in to the SandRun console in the browser you will use. Use the same SandRun account you used to generate the URL."
+const githubInstallBrowserSignIn = "Before you open the URL, sign in to Delino Console at https://console.delino.io in the same browser. Use the Delino account and organization that generated the URL."
 
 func (a *app) githubInstallURL(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
@@ -40,7 +40,7 @@ func (a *app) githubInstallURL(ctx context.Context, name string, args []string) 
 	if _, err := fmt.Fprintln(a.env.Stderr, githubInstallBrowserSignIn); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(a.env.Stderr, "Open the URL before %s. The SandRun console completes the link.\n", protoview.Time(res.Msg.GetExpireTime())); err != nil {
+	if _, err := fmt.Fprintf(a.env.Stderr, "Open the URL before %s. Delino Console completes the link.\n", protoview.Time(res.Msg.GetExpireTime())); err != nil {
 		return err
 	}
 	return nil

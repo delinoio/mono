@@ -337,15 +337,11 @@ export function Computer({
                     {org.name}
                   </Button>
                 ))}
-                {!device?.organizationId && !device?.pendingOrganizationId && (
-                  <Button
-                    type="button"
-                    variant={ButtonVariant.Primary}
-                    onClick={() => setup.chooseOrganization("personal")}
-                  >
-                    {t("setup.personal")}
-                  </Button>
-                )}
+                <External
+                  url="https://console.delino.io"
+                  label={t("setup.console")}
+                  button
+                />
               </div>
             </div>
           )}
@@ -376,14 +372,14 @@ export function Computer({
           {step === "vendor" && (
             <div className="lino-line">
               <External
-                url={`https://sandcrew.delino.io/orgs/${encodeURIComponent(runnerOrganizationId)}/settings`}
+                url={`https://console.delino.io/orgs/${encodeURIComponent(runnerOrganizationId)}/sandcrew/settings`}
                 label={t("setup.openVendor")}
                 button
               />
             </div>
           )}
 
-          {["billing", "vendor", "error"].includes(step) && (
+          {["organization", "billing", "vendor", "error"].includes(step) && (
             <div>
               <Button
                 type="button"
@@ -502,45 +498,6 @@ export function Computer({
               </div>
             </fieldset>
           </form>
-        </Card>
-      )}
-
-      {(step === "organization" || step === "idle") && (
-        <Card className="lino-section-card">
-          <details className="lino-disclosure lino-disclosure-plain">
-            <summary>{t("setup.accept")}</summary>
-            <p className="lino-muted">{t("setup.acceptHelp")}</p>
-            <form
-              className="lino-stack"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const input = new FormData(e.currentTarget);
-                e.currentTarget.reset();
-                void setup.acceptInvitation(String(input.get("invite")));
-              }}
-            >
-              <label className="lino-field">
-                <span className="lino-field-label">{t("setup.invite")}</span>
-                <input
-                  className="lino-input"
-                  name="invite"
-                  type="url"
-                  required
-                  autoComplete="off"
-                  autoFocus
-                />
-              </label>
-              <div>
-                <Button
-                  type="submit"
-                  variant={ButtonVariant.Secondary}
-                  disabled={busy}
-                >
-                  {t("setup.accept")}
-                </Button>
-              </div>
-            </form>
-          </details>
         </Card>
       )}
 

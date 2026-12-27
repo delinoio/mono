@@ -43,8 +43,8 @@ Utilisez BYOA de Delino (« Bring Your Own Agent ») lorsque vous développez un
 
 Une équipe dispose d’un serveur Linux et de deux Mac. Elle souhaite les utiliser pour la CI, les agents de programmation et les tests d’une application de bureau.
 
-1. Un administrateur crée une organisation OwnSand, y associe un compte de facturation et ajoute les trois ordinateurs comme appareils. Il définit la part des ressources de chaque ordinateur que les bacs à sable peuvent utiliser.
-2. L’administrateur crée une organisation SandRun, l’associe à l’organisation OwnSand et connecte GitHub.
+1. Le propriétaire crée une équipe dans Delino Console, associe un compte de facturation dans OwnSand et ajoute les trois ordinateurs avec leurs limites.
+2. Le propriétaire accorde à un membre les droits d’administrateur de SandRun. Cet administrateur connecte GitHub dans la même organisation.
 3. L’administrateur crée des profils d’exécuteur, par exemple `linux-build` avec une priorité élevée et `mac-test` avec une priorité plus faible.
 4. Un développeur pousse un commit. Le workflow utilise l’étiquette `sandrun-linux-build`. SandRun crée donc un bac à sable sur le serveur Linux et y exécute la tâche.
 5. Un agent de programmation sur un ordinateur portable doit tester une modification sous macOS. Il crée une session de développement, copie le projet dans le bac à sable et exécute les tests sur l’un des Mac.
@@ -62,7 +62,7 @@ Une équipe dispose d’un serveur Linux et de deux Mac. Elle souhaite les utili
 | Disques des bacs à sable et instantanés locaux                     | Sur l’appareil qui exécute le bac à sable.                                                                                                    |
 | Instantanés exportés                                               | Dans un espace de stockage géré par Delino. Un instantané ne quitte un appareil que lorsque vous l’exportez.                                  |
 | Sorties des commandes et contenu des fichiers                      | Transmis directement entre votre ordinateur et l’appareil lorsque le réseau le permet. Sinon, un relais Delino les transmet sans les stocker. |
-| Organisations, membres, appareils et liste des bacs à sable        | Dans les plans de contrôle d’OwnSand et de SandRun, hébergés par Delino.                                                                      |
+| Organisations, membres, appareils et liste des bacs à sable        | Delino Accounts, OwnSand, SandRun                                                                                                             |
 | Comptes de facturation, utilisation, crédit et factures            | Dans Delino Accounts. Polar traite les paiements et conserve les informations de paiement.                                                    |
 
 ## Code source et licences

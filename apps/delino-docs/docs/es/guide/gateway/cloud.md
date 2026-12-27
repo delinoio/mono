@@ -11,7 +11,10 @@ Necesita una [cuenta de Delino](/es/guide/accounts-billing/account).
 
 ## Usar la consola web {#console}
 
-1. Abra la [consola de Gateway Cloud](https://gateway.delino.io) e inicie sesión con su cuenta de Delino. Su espacio de trabajo privado estará listo en su primera visita.
+1. Inicie sesión en [Delino Console](https://console.delino.io). Su organización personal se crea automáticamente. Los enlaces de productos abren su organización personal. Para trabajar en equipo, seleccione primero la organización del equipo en Delino Console y abra el producto desde allí.
+
+   [Gateway Cloud](https://console.delino.io/products/gateway) → **Vista general**. En Gateway Cloud, un administrador de Gateway crea el primer equipo y espacio de trabajo en **Acceso**.
+
 2. Añada un proveedor, una clave de proveedor y un alias. Las páginas son las mismas que en la consola de su propia instalación, salvo por las funciones que [Gateway Cloud no ofrece](#differences).
 3. Emita una clave virtual. **Resumen** muestra la URL base para los SDK.
 4. Para usar varias de sus propias suscripciones, abra **Cuentas**. **Modelos** muestra los cambios de precio importantes que esperan su decisión.
@@ -30,10 +33,11 @@ En las siguientes secciones se describe cómo realizar las mismas tareas desde l
 
 ## Iniciar sesión desde la línea de comandos {#sign-in}
 
-1. Defina los dos valores:
+1. Configure los valores de inicio de sesión y el ID de la organización para Gateway Cloud.
 
    ```bash
    export DELINO_GATEWAY_LOGTO_ENDPOINT=<sign-in-endpoint>
+   export DELINO_GATEWAY_CLOUD_ORGANIZATION_ID=<organization-id>
    export DELINO_GATEWAY_LOGTO_APP_ID=<application-id>
    ```
 
@@ -56,7 +60,7 @@ Este token tiene una validez breve. Cuando un comando devuelva `unauthenticated`
 
 ## Usar la inferencia alojada {#hosted}
 
-1. Obtenga el ID de su espacio de trabajo. La primera llamada crea una organización, un equipo y un espacio de trabajo privados para su cuenta.
+1. Obtenga el ID del espacio de trabajo creado en Gateway Cloud.
 
    ```bash
    workspace="$(delino-gateway cloud rpc identity.list --json | jq -er '.Workspaces[0].ID')"
@@ -96,7 +100,7 @@ La CLI no usa `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` ni `DELINO_GATE
 
 - Un proveedor real debe requerir una clave y su URL base debe tener un origen HTTPS aprobado por Delino. Si se usa otro origen, `provider.set` devuelve el error `permission_denied`. De forma predeterminada, están aprobados los orígenes de todos los preajustes con una URL base pública. No se puede usar un proveedor que esté en su propia red.
 - Proporcione la clave de proveedor en `Secret`. No se admiten referencias a almacenes de secretos.
-- Puede crear equipos, espacios de trabajo y [tokens de servicio](#service-tokens), pero no puede invitar a personas ni asignar roles.
+- Puede crear equipos, espacios de trabajo y [tokens de servicio](#service-tokens). El propietario administra todos los productos. En **Configuración** → **Permisos**, el propietario concede acceso a cada producto a los demás miembros, incluidos los administradores de la organización.
 - Las siguientes funciones no están disponibles: copias de seguridad y restauración, ejecuciones de agentes, rotación programada de claves, webhooks, estado público, extractos de proveedores e inicio de sesión con OIDC.
 - Puede cambiar toda la [configuración del espacio de trabajo](/es/guide/gateway/configuration) con `config.preview`, `config.apply`, `config.history` y `config.rollback`. Cada proveedor de la configuración debe ser un proveedor simulado o usar un origen aprobado y requerir una clave. `config.import` elimina los demás endpoints y muestra una advertencia.
 - `Health.ProbeInterval` debe ser 0 o de al menos un minuto. Sin comprobaciones, un [modelo en mal estado](/es/guide/gateway/routing#health) no se recupera.

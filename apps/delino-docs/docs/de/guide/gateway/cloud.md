@@ -11,7 +11,10 @@ Sie benötigen ein [Delino-Konto](/de/guide/accounts-billing/account).
 
 ## Webkonsole verwenden {#console}
 
-1. Öffnen Sie die [Gateway Cloud-Konsole](https://gateway.delino.io) und melden Sie sich mit Ihrem Delino-Konto an. Ihr privater Arbeitsbereich steht schon beim ersten Besuch bereit.
+1. Melden Sie sich bei [Delino Console](https://console.delino.io) an. Ihre persönliche Organisation wird automatisch erstellt. Produktlinks öffnen Ihre persönliche Organisation. Wählen Sie für die Teamarbeit zuerst die Teamorganisation in Delino Console und öffnen Sie dort das Produkt.
+
+   [Gateway Cloud](https://console.delino.io/products/gateway) → **Übersicht**. In Gateway Cloud erstellt ein Gateway-Administrator unter **Zugriff** das erste Team und den ersten Arbeitsbereich.
+
 2. Fügen Sie einen Anbieter, einen Anbieterschlüssel und einen Alias hinzu. Die Seiten entsprechen denen der Konsole Ihrer eigenen Installation, allerdings ohne die Funktionen, die [in Gateway Cloud nicht verfügbar sind](#differences).
 3. Stellen Sie einen virtuellen Schlüssel aus. Unter **Übersicht** finden Sie die Basis-URL für die SDKs.
 4. Um mehrere Ihrer eigenen Abonnements zu nutzen, öffnen Sie **Konten**. **Modelle** zeigt große Preisänderungen, die auf Ihre Entscheidung warten.
@@ -30,10 +33,11 @@ Die nächsten Abschnitte beschreiben dieselben Aufgaben auf der Befehlszeile.
 
 ## Über die Befehlszeile anmelden {#sign-in}
 
-1. Legen Sie die beiden Werte fest:
+1. Legen Sie die Anmeldedaten und die Organisations-ID für Gateway Cloud fest.
 
    ```bash
    export DELINO_GATEWAY_LOGTO_ENDPOINT=<sign-in-endpoint>
+   export DELINO_GATEWAY_CLOUD_ORGANIZATION_ID=<organization-id>
    export DELINO_GATEWAY_LOGTO_APP_ID=<application-id>
    ```
 
@@ -56,7 +60,7 @@ Dieses Token ist nur kurze Zeit gültig. Wenn ein Befehl `unauthenticated` melde
 
 ## Gehostete Inferenz verwenden {#hosted}
 
-1. Rufen Sie die ID Ihres Arbeitsbereichs ab. Beim ersten Aufruf werden für Ihr Konto eine private Organisation, ein Team und ein Arbeitsbereich erstellt.
+1. Rufen Sie die ID des in Gateway Cloud erstellten Arbeitsbereichs ab.
 
    ```bash
    workspace="$(delino-gateway cloud rpc identity.list --json | jq -er '.Workspaces[0].ID')"
@@ -96,7 +100,7 @@ Die CLI verwendet `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` und `DELINO
 
 - Ein echter Anbieter muss einen Schlüssel erfordern, und seine Basis-URL muss unter einem von Delino genehmigten HTTPS-Ursprung liegen. Bei einem anderen Ursprung schlägt `provider.set` mit `permission_denied` fehl. Standardmäßig sind die Ursprünge aller Vorlagen mit einer öffentlichen Basis-URL genehmigt. Einen Anbieter in Ihrem eigenen Netzwerk können Sie nicht nutzen.
 - Geben Sie den Anbieterschlüssel in `Secret` an. Verweise auf Secret-Stores sind nicht verfügbar.
-- Sie können Teams, Arbeitsbereiche und [Diensttokens](#service-tokens) erstellen, aber keine Personen einladen oder Rollen zuweisen.
+- Sie können Teams, Arbeitsbereiche und [Diensttokens](#service-tokens) erstellen. Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
 - Folgende Funktionen sind nicht verfügbar: Sicherung und Wiederherstellung, Agentenläufe, geplante Schlüsselrotation, Webhooks, öffentlicher Status, Anbieterabrechnungen und OIDC-Anmeldung.
 - Sie können die gesamte [Arbeitsbereichskonfiguration](/de/guide/gateway/configuration) mit `config.preview`, `config.apply`, `config.history` und `config.rollback` ändern. Jeder darin enthaltene Anbieter muss entweder ein Mock-Anbieter sein oder einen genehmigten Ursprung verwenden und einen Schlüssel erfordern. `config.import` entfernt andere Endpunkte und gibt eine Warnung aus.
 - `Health.ProbeInterval` muss 0 oder mindestens eine Minute betragen. Ohne Prüfungen wird ein [nicht funktionsfähiges Modell](/de/guide/gateway/routing#health) nicht wieder verfügbar.

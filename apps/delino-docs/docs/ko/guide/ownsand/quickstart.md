@@ -18,10 +18,10 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 이 명령은 루트 권한으로 실행하세요. 아무것도 출력되지 않으면 머신의 펌웨어나 하이퍼바이저 설정에서 가상화를 활성화하세요.
 
-## 1. 조직 만들기 {#create-an-organization}
+## 1. 조직 선택 {#create-an-organization}
 
-1. [OwnSand 콘솔](https://ownsand.delino.io)에 로그인합니다.
-2. **조직 만들기**를 선택하고 이름을 입력한 다음 **만들기**를 선택합니다. 조직을 만든 사용자가 소유자가 됩니다.
+1. [Delino Console](https://console.delino.io)에 로그인하세요. 개인 조직이 자동으로 생성됩니다.
+2. 팀용 조직은 **조직 만들기**를 선택하고 이름과 URL을 입력하세요. 조직을 만든 사람이 소유자가 됩니다. 조직 선택 → **OwnSand**.
 3. **설정**을 열고 **조직 ID**를 복사합니다. 나중에 필요합니다.
 
 ## 2. 결제 계정 연결하기 {#link-billing}
