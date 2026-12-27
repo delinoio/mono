@@ -283,7 +283,7 @@ func (h OrganizationHandler) DeleteOrganization(ctx context.Context, req *connec
 		organizationDeletionAbort(cleanupCtx, prepared)
 		return nil, h.Internal(ctx, "check organization deletion", err)
 	}
-	err = db.InTxWithContexts(cleanupCtx, deletionCtx, conn.Begin, func(tx pgx.Tx) error {
+	err = db.InTxWithContexts(cleanupCtx, deletionCtx, attempt.begin, func(tx pgx.Tx) error {
 		if err := LockOrganization(cleanupCtx, tx, d.OrganizationID); err != nil {
 			return err
 		}

@@ -43,6 +43,16 @@ type organizationDeletionAttempt struct {
 
 type organizationDeletionContextKey struct{}
 
+// begin starts a transaction on the deletion session, for the cleanup writes
+// and for the final deletion. The session does not go through the request-pool
+// wrapper, so a plain BEGIN would inherit the server or role default
+// isolation. Request READ COMMITTED explicitly: under REPEATABLE READ, a row
+// lock that waits for a concurrent committed change fails with a serialization
+// error (40001) instead of reading the new row.
+func (a *organizationDeletionAttempt) begin(ctx context.Context) (pgx.Tx, error) {
+	return a.conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+}
+
 func (h OrganizationHandler) beginOrganizationDeletion(ctx context.Context, conn *pgx.Conn, orgID string) (OrganizationDeletion, error) {
 	var d OrganizationDeletion
 	// The dedicated session connection does not go through the request-pool
@@ -165,7 +175,7 @@ func OrganizationDeletionQuerier(ctx context.Context, fallback db.Querier) db.Qu
 // that need a transaction.
 func (s *Service) InOrganizationDeletionTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	if a, _ := ctx.Value(organizationDeletionContextKey{}).(*organizationDeletionAttempt); a != nil {
-		return db.InTxWithContexts(ctx, ctx, a.conn.Begin, fn)
+		return db.InTxWithContexts(ctx, ctx, a.begin, fn)
 	}
 	return s.DB.InTx(ctx, fn)
 }
