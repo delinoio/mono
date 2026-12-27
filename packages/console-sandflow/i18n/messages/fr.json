@@ -9,6 +9,7 @@
   "saveCopy": "Enregistrer un autre flux de travail ?",
   "saveCopyConfirm": "L’enregistrement précédent a peut-être créé ce flux de travail. Un nouvel enregistrement peut en créer une seconde copie.",
   "saveAnyway": "Enregistrer quand même",
+  "saveConflict": "Ce flux de travail a été modifié ailleurs. Copiez les modifications que vous souhaitez conserver. Si vous passez à une autre vue, ce brouillon sera abandonné et le flux de travail actuel sera chargé.",
   "mode": "Mode de création",
   "goal": "Objectif",
   "constraints": "Contraintes",

@@ -9,6 +9,7 @@
   "saveCopy": "Save another workflow?",
   "saveCopyConfirm": "The earlier save may have created this workflow. Saving again can create a second copy.",
   "saveAnyway": "Save anyway",
+  "saveConflict": "This workflow changed elsewhere. Copy any changes you want to keep. Switching to another view discards this draft and loads the current workflow.",
   "mode": "Authoring mode",
   "goal": "Goal",
   "constraints": "Constraints",

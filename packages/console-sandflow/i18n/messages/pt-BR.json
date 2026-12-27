@@ -9,6 +9,7 @@
   "saveCopy": "Salvar outro fluxo de trabalho?",
   "saveCopyConfirm": "O salvamento anterior pode ter criado este fluxo de trabalho. Salvar novamente pode criar uma segunda cópia.",
   "saveAnyway": "Salvar mesmo assim",
+  "saveConflict": "Este fluxo de trabalho foi alterado em outro lugar. Copie as alterações que deseja manter. Ao mudar para outra visualização, este rascunho será descartado e o fluxo de trabalho atual será carregado.",
   "mode": "Modo de criação",
   "goal": "Objetivo",
   "constraints": "Restrições",

@@ -357,7 +357,12 @@ test("reopens the editor on the current revision after a save conflict", async (
   head = create(WorkflowSchema, { ...head, revision: 2, name: "Renamed" });
   enter(messages.goal, "Stale change");
   tab(messages.save);
-  await screen.findByText(/workflow changed/);
+  await screen.findByText(/\[aborted\] workflow changed/);
+  // The rejected draft stays for copying, and the editor names its loss.
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
+  ).toBe("Stale change");
   tab(messages.runs);
   tab(messages.edit);
   expect((screen.getByLabelText(messages.name) as HTMLInputElement).value).toBe(
@@ -456,6 +461,125 @@ test("sends a rejected create again without a confirmation", async () => {
   }
   expect(screen.queryByText(messages.saveUncertain)).toBeNull();
   expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+const tab = (name: string) =>
+  fireEvent.click(screen.getByRole("button", { name }));
+const field = (name: string) =>
+  (screen.getByLabelText(name) as HTMLInputElement).value;
+const savedWorkflow = (workflowId: string, name: string) =>
+  create(WorkflowSchema, {
+    workflowId,
+    name,
+    revision: 1,
+    source: name + " goal",
+    mode: Mode.GOAL,
+    organizationId: "studio",
+    runnerProfileId: "linux",
+    eventName: "release",
+  });
+
+test("keeps the drafts of one workflow across views and never gives them to another", async () => {
+  let memory = { revision: 1, markdown: "Notes" };
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({
+      workflows: [
+        savedWorkflow("one", "First"),
+        savedWorkflow("two", "Second"),
+      ],
+    }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: () => ({ memories: [memory] }),
+  });
+  await screen.findByRole("heading", { name: "First" });
+  enter(messages.triggers, "event");
+  enter(messages.input, '{"draft":true}');
+  tab(messages.edit);
+  enter(messages.goal, "Unsaved goal");
+  tab(messages.memory);
+  await screen.findByDisplayValue("Notes");
+  enter("Markdown", "Unsaved notes");
+  tab(messages.runs);
+  expect(field(messages.triggers)).toBe("event");
+  expect(field(messages.input)).toBe('{"draft":true}');
+  tab(messages.edit);
+  expect(field(messages.goal)).toBe("Unsaved goal");
+  tab(messages.memory);
+  expect(field("Markdown")).toBe("Unsaved notes");
+
+  fireEvent.click(screen.getByRole("button", { name: /^Second/ }));
+  await screen.findByRole("heading", { name: "Second" });
+  expect(field(messages.triggers)).toBe("manual");
+  expect(field(messages.input)).toBe("{}");
+  tab(messages.edit);
+  expect(field(messages.goal)).toBe("Second goal");
+  memory = { revision: 2, markdown: "Other notes" };
+  tab(messages.memory);
+  await screen.findByDisplayValue("Other notes");
+});
+
+test("reads the memory again when the owner returns to an unchanged view", async () => {
+  let memory = { revision: 1, markdown: "Before the run" };
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: () => ({ memories: [memory] }),
+  });
+  await screen.findByRole("heading", { name: "First" });
+  tab(messages.memory);
+  await screen.findByDisplayValue("Before the run");
+  tab(messages.runs);
+  memory = { revision: 2, markdown: "After the run" };
+  tab(messages.memory);
+  await screen.findByDisplayValue("After the run");
+});
+
+test("saves twice in a row and keeps the view that the owner chose during a save", async () => {
+  let head = savedWorkflow("one", "First");
+  const revisions: number[] = [];
+  let release = () => {};
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: () => ({ memories: [] }),
+    saveWorkflow: async ({ workflow }) => {
+      if (!workflow) throw new Error("missing workflow");
+      revisions.push(workflow.revision);
+      if (revisions.length === 2)
+        await new Promise<void>((resolve) => (release = resolve));
+      head = create(WorkflowSchema, {
+        ...workflow,
+        revision: workflow.revision + 1,
+      });
+      return { workflow: head };
+    },
+  });
+  await screen.findByRole("heading", { name: "First" });
+  const change = async (goal: string) => {
+    tab(messages.edit);
+    await screen.findByText("Linux dev");
+    enter(messages.goal, goal);
+    tab(messages.save);
+  };
+  const pressed = (name: string) =>
+    screen.getByRole("button", { name }).getAttribute("aria-pressed");
+  await change("One");
+  await waitFor(() => expect(pressed(messages.runs)).toBe("true"));
+  await change("Two");
+  await waitFor(() => expect(revisions).toEqual([1, 2]));
+  tab(messages.memory);
+  await act(async () => release());
+  await waitFor(() => expect(head.revision).toBe(3));
+  expect(pressed(messages.memory)).toBe("true");
+  await change("Three");
+  await waitFor(() => expect(revisions).toEqual([1, 2, 3]));
+  await waitFor(() => expect(pressed(messages.runs)).toBe("true"));
 });
 
 test("reuses a delivery ID when retrying a lost start response", async () => {

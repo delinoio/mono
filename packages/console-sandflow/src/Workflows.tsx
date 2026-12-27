@@ -19,7 +19,7 @@ import {
 } from "delino-ui/alert-dialog";
 import { AppShell, AppSidebar } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { suiteLink } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { MemoryPanel } from "./Memory.tsx";
@@ -71,6 +71,11 @@ export function Workflows({
     select(workflow);
     setCreating(!workflow);
     setView(workflow ? View.Runs : View.Edit);
+  }
+  // A save can finish after the owner opened another view. Stay in that view.
+  function stored(workflow: Workflow) {
+    select(workflow);
+    setView((current) => (current === View.Edit ? View.Runs : current));
   }
   const items = list.data?.pages.flatMap((p) => p.workflows) ?? [];
   const first = items[0];
@@ -171,17 +176,25 @@ export function Workflows({
                   </button>
                 ))}
               </div>
-              {view === View.Edit && (
-                <Editor
-                  initial={active}
-                  saved={open}
-                  organizationId={organizationId}
-                />
-              )}
-              {view === View.Memory && (
-                <MemoryPanel workflowId={active.workflowId} />
-              )}
-              {view === View.Runs && <Runs workflow={active} />}
+              <Views view={view}>
+                {(item, visible) =>
+                  item === View.Edit ? (
+                    <Editor
+                      initial={active}
+                      saved={stored}
+                      visible={visible}
+                      organizationId={organizationId}
+                    />
+                  ) : item === View.Memory ? (
+                    <MemoryPanel
+                      workflowId={active.workflowId}
+                      visible={visible}
+                    />
+                  ) : (
+                    <Runs workflow={active} visible={visible} />
+                  )
+                }
+              </Views>
             </>
           ) : creating || list.isSuccess ? (
             <>
@@ -203,6 +216,25 @@ export function Workflows({
   );
 }
 
+// Keeps each opened view mounted, so that a view change keeps its drafts. The
+// keyed parent discards them when the owner opens another workflow.
+function Views({
+  view,
+  children,
+}: {
+  view: View;
+  children(item: View, visible: boolean): ReactNode;
+}) {
+  const [opened, setOpened] = useState([view]);
+  if (!opened.includes(view)) setOpened([...opened, view]);
+  return opened.map((item) => (
+    // No class here: a layout class would override the hidden attribute.
+    <div key={item} hidden={item !== view}>
+      {children(item, item === view)}
+    </div>
+  ));
+}
+
 const sample = `export default async function workflow(input: unknown) {
   const report = await command('List files', ['ls', '-la'])
   const approved = await approval('Review results', 'Analyze the file list?')
@@ -215,29 +247,35 @@ function Editor({
   saved,
   sending,
   organizationId,
+  visible = true,
 }: {
   initial?: Workflow;
   organizationId?: string;
+  visible?: boolean;
   saved(workflow: Workflow): void;
   sending?(): void;
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
   const [autoFocus] = useState(shouldAutoFocus);
-  const [draft, setDraft] = useState(
-    () =>
-      initial ??
-      create(WorkflowSchema, {
-        mode: Mode.GOAL,
-        vendor: Vendor.OPENAI_CODEX,
-        organizationId,
-      }),
+  const [blank] = useState(() =>
+    create(WorkflowSchema, {
+      mode: Mode.GOAL,
+      vendor: Vendor.OPENAI_CODEX,
+      organizationId,
+    }),
   );
-  const [alternative, setAlternative] = useState(
-    draft.mode === Mode.GOAL ? sample : "",
-  );
-  const update = (change: Partial<Workflow>) =>
-    setDraft({ ...draft, ...change });
+  // Unsaved changes keep their base revision. Without changes, the form shows
+  // the stored workflow and follows its newer revisions.
+  const [edits, edit] = useState<Workflow>();
+  const draft = edits ?? initial ?? blank;
+  // The source of the other authoring mode, after the owner switched modes.
+  const [alternative, setAlternative] = useState<string>();
+  const update = (change: Partial<Workflow>) => edit({ ...draft, ...change });
+  function revert() {
+    edit(undefined);
+    setAlternative(undefined);
+  }
   const goal = draft.mode === Mode.GOAL;
   const nameTooLong =
     new TextEncoder().encode(draft.name).length > nameByteLimit;
@@ -282,11 +320,21 @@ function Editor({
       },
       {
         onSuccess: ({ workflow }) => {
-          if (workflow) saved(workflow);
+          if (!workflow) return;
+          revert();
+          saved(workflow);
         },
       },
     );
   }
+  const conflicted = save.error?.code === Code.Aborted;
+  // The conflict message names this loss. Leaving a conflicted editor drops its
+  // draft, so that the next visit starts from the stored workflow.
+  useEffect(() => {
+    if (visible || !conflicted) return;
+    revert();
+    save.reset();
+  }, [visible]);
   // A small screen does not show the whole form. These effects run after the
   // message renders, so that it is in view together with its target.
   useEffect(() => {
@@ -340,7 +388,7 @@ function Editor({
                 setAlternative(draft.source);
                 update({
                   mode: Number(e.target.value),
-                  source: alternative,
+                  source: alternative ?? (goal ? sample : ""),
                 });
               }}
             >
@@ -460,6 +508,7 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
       {(save.error || uncertain) && (
         <div ref={saveError} className="stack compact" tabIndex={-1}>
           <Problem error={save.error} />
+          {conflicted && <p role="alert">{t("saveConflict")}</p>}
           {uncertain && <p role="alert">{t("saveUncertain")}</p>}
         </div>
       )}

@@ -30,6 +30,7 @@ import {
   Problem,
   shouldAutoFocus,
   useRefresh,
+  useResume,
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
@@ -57,7 +58,13 @@ function withRevision(
   };
 }
 
-export function MemoryPanel({ workflowId }: { workflowId: string }) {
+export function MemoryPanel({
+  workflowId,
+  visible = true,
+}: {
+  workflowId: string;
+  visible?: boolean;
+}) {
   const { t, lang } = useI18n();
   const [autoFocus] = useState(shouldAutoFocus);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -75,6 +82,7 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
     { ...pagination, enabled: !!search && !tooLong },
   );
   const revisions = search ? matches : current;
+  useResume(visible, current.refetch);
   const [draft, edit] = useState<Pick<Memory, "markdown" | "revision">>();
   const latest = current.data?.pages[0]?.memories[0];
   const history =
