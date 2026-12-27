@@ -344,6 +344,79 @@ func TestAccountDataExportAndRateLimit(t *testing.T) {
 	assertCode(t, err, connect.CodeResourceExhausted)
 }
 
+func TestAccountDataExportPreservesIdentityAcrossUncertainOutcome(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := context.Background()
+
+	_ = env.User("usr_alex", "alex@delino.io", "Alex Kim")
+	accountClient := env.AccountClient(env.Issuer.UserToken(t, "usr_alex"))
+
+	// A confirmed rejection on a new export marks it failed and does not leave
+	// a pending row or consume the daily limit.
+	env.Email.SetErr(errors.New("provider rejected"))
+	_, err := accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+	assertCode(t, err, connect.CodeUnavailable)
+
+	var failedCount, pendingCount int
+	if err := env.DB.Pool.QueryRow(ctx, `SELECT
+		count(*) FILTER (WHERE status = 'failed'),
+		count(*) FILTER (WHERE status = 'pending')
+		FROM account_data_exports WHERE user_id = 'usr_alex'`).Scan(&failedCount, &pendingCount); err != nil {
+		t.Fatalf("query export counts after rejection: %v", err)
+	}
+	if failedCount != 1 || pendingCount != 0 {
+		t.Fatalf("after confirmed rejection: failed=%d pending=%d, want 1 and 0", failedCount, pendingCount)
+	}
+
+	// An uncertain provider acknowledgement (ErrAcceptanceUnknown) preserves
+	// the persisted pending export ID and reuses the exact same idempotency key
+	// on retry instead of creating a new export.
+	env.Email.SetErr(email.ErrAcceptanceUnknown)
+	_, err = accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+	assertCode(t, err, connect.CodeUnavailable)
+
+	var pendingID string
+	if err := env.DB.Pool.QueryRow(ctx, `SELECT export_id::text FROM account_data_exports
+		WHERE user_id = 'usr_alex' AND status = 'pending'`).Scan(&pendingID); err != nil {
+		t.Fatalf("expected persisted pending export after ErrAcceptanceUnknown: %v", err)
+	}
+
+	// GetAccountDeletionStatus only reports completed exports.
+	status, err := accountClient.GetAccountDeletionStatus(ctx, connect.NewRequest(&accountsv1.GetAccountDeletionStatusRequest{}))
+	if err != nil {
+		t.Fatalf("GetAccountDeletionStatus: %v", err)
+	}
+	if status.Msg.LatestExport != nil {
+		t.Fatalf("expected no completed export yet, got %+v", status.Msg.LatestExport)
+	}
+
+	// Retry after provider recovers reuses the persisted export ID and
+	// idempotency key and marks the export completed.
+	env.Email.SetErr(nil)
+	resp, err := accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+	if err != nil {
+		t.Fatalf("retry RequestDataExport: %v", err)
+	}
+	if resp.Msg.Export.ExportId != pendingID {
+		t.Fatalf("retry export_id = %q, want reused %q", resp.Msg.Export.ExportId, pendingID)
+	}
+	msgs := env.Email.Messages()
+	if len(msgs) != 1 || msgs[0].IdempotencyKey != "account-data-export/"+pendingID {
+		t.Fatalf("expected 1 export message with reused key %q, got %+v", "account-data-export/"+pendingID, msgs)
+	}
+
+	// That completed export plus 2 more reach the 3/day limit, and the earlier
+	// confirmed rejection does not consume a slot.
+	for i := 0; i < 2; i++ {
+		if _, err := accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{})); err != nil {
+			t.Fatalf("RequestDataExport #%d: %v", i+2, err)
+		}
+	}
+	_, err = accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+	assertCode(t, err, connect.CodeResourceExhausted)
+}
+
 func TestAccountDeletionPreconditionsAndCleanup(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)

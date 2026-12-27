@@ -32,7 +32,9 @@ CREATE TABLE account_preferences (
 CREATE TABLE account_data_exports (
     export_id uuid PRIMARY KEY,
     user_id text NOT NULL,
-    status text NOT NULL CHECK (status IN ('completed')),
+    status text NOT NULL CHECK (status IN ('pending', 'completed', 'failed')),
+    recipient_email text NOT NULL DEFAULT '',
+    payload text NOT NULL DEFAULT '',
     create_time timestamptz NOT NULL
 );
 

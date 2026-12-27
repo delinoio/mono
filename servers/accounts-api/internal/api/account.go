@@ -565,9 +565,9 @@ func (h *AccountHandler) GetAccountDeletionStatus(ctx context.Context, _ *connec
 	var latest *accountsv1.AccountDataExport
 	var exportID, status string
 	var createTime time.Time
-	err = tx.QueryRow(ctx, `SELECT export_id, status, create_time
+	err = tx.QueryRow(ctx, `SELECT export_id::text, status, create_time
 		FROM account_data_exports
-		WHERE user_id = $1
+		WHERE user_id = $1 AND status = 'completed'
 		ORDER BY create_time DESC, export_id DESC
 		LIMIT 1`, userID).
 		Scan(&exportID, &status, &createTime)
@@ -608,6 +608,14 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 		return nil, failedPrecondition("a primary email address is required to export account data")
 	}
 
+	// Persist the export request and its delivery identity before contacting
+	// the email provider, or reuse an existing unconfirmed pending export so
+	// retries share the exact same idempotency key and payload and count toward
+	// the daily rate limit.
+	var exportID, recipientEmail, payload string
+	var exportTime time.Time
+	reused := false
+
 	tx, err := h.db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, h.internal(ctx, "request_data_export.begin", err)
@@ -619,53 +627,102 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 	}
 
 	now := h.timestamp()
-	var recentCount int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM account_data_exports
-		WHERE user_id = $1 AND create_time > $2`, userID, now.Add(-dataExportRateWindow)).
-		Scan(&recentCount); err != nil {
-		return nil, h.internal(ctx, "request_data_export.rate", err)
-	}
-	if recentCount >= dataExportRateLimit {
-		return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("too many data export requests; try again later"))
-	}
-
-	payload, err := h.buildDataExportPayload(ctx, tx, userID, dirUser, now)
-	if err != nil {
-		return nil, h.internal(ctx, "request_data_export.payload", err)
+	err = tx.QueryRow(ctx, `SELECT export_id::text, recipient_email, payload, create_time
+		FROM account_data_exports
+		WHERE user_id = $1 AND status = 'pending' AND create_time > $2
+		ORDER BY create_time DESC, export_id DESC
+		LIMIT 1`, userID, now.Add(-dataExportRateWindow)).
+		Scan(&exportID, &recipientEmail, &payload, &exportTime)
+	if err == nil {
+		reused = true
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, h.internal(ctx, "request_data_export.load_pending", err)
 	}
 
-	exportID, err := newID()
-	if err != nil {
-		return nil, h.internal(ctx, "request_data_export.id", err)
+	if !reused {
+		var recentCount int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM account_data_exports
+			WHERE user_id = $1 AND status IN ('pending', 'completed') AND create_time > $2`,
+			userID, now.Add(-dataExportRateWindow)).
+			Scan(&recentCount); err != nil {
+			return nil, h.internal(ctx, "request_data_export.rate", err)
+		}
+		if recentCount >= dataExportRateLimit {
+			return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("too many data export requests; try again later"))
+		}
+
+		payload, err = h.buildDataExportPayload(ctx, tx, userID, dirUser, now)
+		if err != nil {
+			return nil, h.internal(ctx, "request_data_export.payload", err)
+		}
+		exportID, err = newID()
+		if err != nil {
+			return nil, h.internal(ctx, "request_data_export.id", err)
+		}
+		recipientEmail = dirUser.PrimaryEmail
+		exportTime = now
+
+		if _, err := tx.Exec(ctx, `INSERT INTO account_data_exports
+			(export_id, user_id, status, recipient_email, payload, create_time)
+			VALUES ($1, $2, 'pending', $3, $4, $5)`,
+			exportID, userID, recipientEmail, payload, exportTime); err != nil {
+			return nil, h.internal(ctx, "request_data_export.insert", err)
+		}
 	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, h.internal(ctx, "request_data_export.commit_pending", err)
+	}
+
 	msg, err := email.AccountDataExportMessage(email.AccountDataExport{
 		ExportID:   exportID,
-		To:         dirUser.PrimaryEmail,
-		CreateTime: now,
+		To:         recipientEmail,
+		CreateTime: exportTime,
 		Payload:    payload,
 	})
 	if err != nil {
 		return nil, h.internal(ctx, "request_data_export.email_render", err)
 	}
-	if err := h.email.Send(ctx, msg); err != nil {
+
+	sendErr := h.email.Send(ctx, msg)
+	if errors.Is(sendErr, email.ErrAcceptanceUnknown) && ctx.Err() == nil {
+		// Immediately replay once with the identical export ID, idempotency
+		// key and payload to resolve an interrupted provider acknowledgement.
+		replayErr := h.email.Send(ctx, msg)
+		if replayErr == nil || errors.Is(replayErr, email.ErrIdempotencyPayloadConflict) {
+			sendErr = replayErr
+		} else {
+			// A rejection on replay cannot rule out acceptance of the first
+			// attempt, so keep ErrAcceptanceUnknown semantics and preserve the
+			// pending row.
+			sendErr = email.ErrAcceptanceUnknown
+		}
+	}
+
+	if sendErr != nil && !errors.Is(sendErr, email.ErrIdempotencyPayloadConflict) {
 		h.logger.WarnContext(ctx, "account_data_export_email_failed",
 			slog.String("user_id", userID),
 			slog.String("export_id", exportID),
-			slog.Any("error", err))
+			slog.Bool("reused", reused),
+			slog.Bool("acceptance_unknown", errors.Is(sendErr, email.ErrAcceptanceUnknown)),
+			slog.Any("error", sendErr))
+		// Mark failed only when the provider explicitly rejected a brand-new
+		// export attempt. Keep the row pending whenever acceptance is unknown
+		// or this was a replay of a previously unconfirmed export.
+		if !reused && !errors.Is(sendErr, email.ErrAcceptanceUnknown) {
+			settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			_, _ = h.db.Pool.Exec(settleCtx, `UPDATE account_data_exports
+				SET status = 'failed', recipient_email = '', payload = ''
+				WHERE export_id = $1 AND status = 'pending'`, exportID)
+			cancel()
+		}
 		return nil, unavailable("could not send the data export email; try again in a moment")
 	}
 
-	if _, err := tx.Exec(ctx, `INSERT INTO account_data_exports (export_id, user_id, status, create_time)
-		VALUES ($1, $2, 'completed', $3)`, exportID, userID, now); err != nil {
-		return nil, h.internal(ctx, "request_data_export.insert", err)
-	}
-	if err := h.recordAccountAudit(ctx, tx, userID, "account_data_export_requested", map[string]string{
-		"export_id": exportID,
-	}, now); err != nil {
-		return nil, h.internal(ctx, "request_data_export.audit", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, h.internal(ctx, "request_data_export.commit", err)
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := h.completeDataExport(settleCtx, userID, exportID, exportTime); err != nil {
+		return nil, h.internal(ctx, "request_data_export.complete", err)
 	}
 	h.logger.InfoContext(ctx, "account_data_export_requested",
 		slog.String("user_id", userID),
@@ -675,9 +732,32 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 		Export: &accountsv1.AccountDataExport{
 			ExportId:   exportID,
 			Status:     accountsv1.AccountDataExportStatus_ACCOUNT_DATA_EXPORT_STATUS_COMPLETED,
-			CreateTime: timestamppb.New(now),
+			CreateTime: timestamppb.New(exportTime),
 		},
 	}), nil
+}
+
+func (h *AccountHandler) completeDataExport(ctx context.Context, userID, exportID string, exportTime time.Time) error {
+	tx, err := h.db.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx, `UPDATE account_data_exports
+		SET status = 'completed', recipient_email = '', payload = ''
+		WHERE export_id = $1 AND status = 'pending'`, exportID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		if err := h.recordAccountAudit(ctx, tx, userID, "account_data_export_requested", map[string]string{
+			"export_id": exportID,
+		}, exportTime); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 func (h *AccountHandler) buildDataExportPayload(ctx context.Context, tx pgx.Tx, userID string, dirUser directory.User, generatedAt time.Time) (string, error) {
