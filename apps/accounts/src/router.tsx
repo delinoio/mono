@@ -197,6 +197,32 @@ interface RouterValue {
 
 const RouterContext = createContext<RouterValue | undefined>(undefined);
 
+/** The heading of a page, which takes the focus after an in-app navigation. */
+const PAGE_HEADING = 'main h1[tabindex="-1"]';
+
+/**
+ * Focuses the page heading once it mounts, unless the user has focused
+ * something else meanwhile. Returns the function that stops waiting.
+ */
+function focusLaterHeading(): () => void {
+  const stop = () => {
+    observer.disconnect();
+    document.removeEventListener("focusin", stop);
+  };
+  const observer = new MutationObserver(() => {
+    const heading = document.querySelector<HTMLElement>(PAGE_HEADING);
+    if (heading === null) return;
+    stop();
+    // A focused element that left the page leaves the focus on the body.
+    if (document.activeElement === document.body) {
+      heading.focus({ preventScroll: true });
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("focusin", stop);
+  return stop;
+}
+
 /** Listeners that run before every in-app navigation. */
 type NavigationListener = (from: Route, to: Route) => void;
 
@@ -257,10 +283,14 @@ export function RouterProvider({
   useEffect(() => {
     if (shownPathname.current === pathname) return;
     shownPathname.current = pathname;
-    const heading = document.querySelector<HTMLElement>(
-      'main h1[tabindex="-1"]',
-    );
-    heading?.focus({ preventScroll: true });
+    const heading = document.querySelector<HTMLElement>(PAGE_HEADING);
+    if (heading !== null) {
+      heading.focus({ preventScroll: true });
+      return;
+    }
+    // A billing account page shows its heading only after the account loads.
+    if (parseRoute(pathname).id !== RouteId.BillingAccount) return;
+    return focusLaterHeading();
   }, [pathname]);
   const beginVisit = useCallback(() => {
     const started = visits.current;
