@@ -23,6 +23,7 @@ const CONFIG = {
   logto: { endpoint: "https://logto.test", appId: "app" },
 };
 const SESSION_KEY = "logto:app:signInSession";
+const DESTINATION_KEY = "delino-gateway.sign-in-destination";
 
 let authenticated: boolean;
 let token: () => Promise<string>;
@@ -203,6 +204,54 @@ test("a signed-out visit starts sign-in and keeps the requested page", async () 
     "/#!/usage/records",
   );
   expect(window.location.search).toBe("");
+});
+
+test("a retry after a failed callback keeps the requested page", async () => {
+  authenticated = false;
+  open("/#!/usage/records");
+  await waitFor(() => expect(signIns).toHaveLength(1));
+  cleanup();
+
+  failCallback = true;
+  pendingRedirect();
+  open("/callback?code=fixture&state=fixture");
+  await screen.findByRole("alert");
+  // The first retry cannot start, the second one does.
+  failStart = true;
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with Delino" }));
+  await waitFor(() => expect(signIns).toHaveLength(2));
+  await screen.findByText("Could not start sign-in", { exact: false });
+  failStart = false;
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with Delino" }));
+  await waitFor(() => expect(signIns).toHaveLength(3));
+  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBe(
+    "#!/usage/records",
+  );
+  cleanup();
+
+  failCallback = false;
+  pendingRedirect();
+  open("/callback?code=fixture&state=fixture");
+  await screen.findByRole("heading", { name: "Usage" });
+  expect(window.location.pathname + window.location.hash).toBe(
+    "/#!/usage/records",
+  );
+  expect(window.location.search).toBe("");
+  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+});
+
+test("a fresh sign-in replaces or discards the saved destination", async () => {
+  authenticated = false;
+  window.sessionStorage.setItem(DESTINATION_KEY, "#!/usage/records");
+  open("/#!/providers");
+  await waitFor(() => expect(signIns).toHaveLength(1));
+  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBe("#!/providers");
+  cleanup();
+
+  failStart = true;
+  open("/#!/models");
+  await screen.findByText("Could not start sign-in", { exact: false });
+  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
 });
 
 test("a failed sign-in start offers a retry", async () => {
