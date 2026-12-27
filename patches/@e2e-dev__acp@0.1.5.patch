@@ -1,0 +1,34 @@
+diff --git a/dist/executor.d.ts b/dist/executor.d.ts
+--- a/dist/executor.d.ts
++++ b/dist/executor.d.ts
+@@ -13,2 +13,2 @@
+ /** Codex through its adapter (`@agentclientprotocol/codex-acp`), signed in with your `codex` login, or with `OPENAI_API_KEY` when Codex has none. */
+-export declare function codex(options?: AcpAgentOptions): StepExecutor;
++export declare function codex(options?: AcpAgentOptions & { readonly reasoningEffort?: string }): StepExecutor;
+diff --git a/dist/presets.js b/dist/presets.js
+--- a/dist/presets.js
++++ b/dist/presets.js
+@@ -85,6 +85,7 @@
+             args: [bin],
+             env: { ...options.env, ...auth.env, CODEX_CONFIG: config },
+             model: options.model,
++            reasoningEffort: options.reasoningEffort,
+             mode: 'read-only',
+             signIn: auth.signIn,
+             loginRefused: auth.loginRefused,
+diff --git a/dist/session.js b/dist/session.js
+--- a/dist/session.js
++++ b/dist/session.js
+@@ -130,6 +130,12 @@
+         }
+         if (launch.mode !== undefined)
+             await startup(selectMode(agent, session, launch.mode, methods));
++        if (launch.reasoningEffort !== undefined) {
++            const { configOptions } = await startup(agent.request(methods.agent.session.setConfigOption, { sessionId, configId: 'reasoning_effort', value: launch.reasoningEffort }));
++            const current = (id) => configOptions.find((option) => option.id === id)?.currentValue;
++            if (current('reasoning_effort') !== launch.reasoningEffort || (launch.model !== undefined && current('model') !== launch.model))
++                throw new ConfigurationError('INVALID_CONFIG', `Codex did not confirm model ${modelId} with reasoning effort ${launch.reasoningEffort}`);
++        }
+     }
+     catch (error) {
+         teardown();

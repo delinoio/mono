@@ -141,14 +141,16 @@ describe("AppShell and suite primitives", () => {
           <DelinoLogoMark key={product} product={product} />
         ))}
         <DelinoBrand product="OwnSand" />
+        <DelinoBrand product="Console" />
       </div>,
     );
 
     const marks = [...container.querySelectorAll("svg.dui-brand-mark")];
-    expect(marks.length).toBe(products.length + 1);
+    expect(marks.length).toBe(products.length + 2);
     expect(marks.map((node) => node.getAttribute("data-product"))).toEqual([
       ...products,
       DelinoProduct.OwnSand,
+      DelinoProduct.Console,
     ]);
 
     const defsIds = [...container.querySelectorAll("defs [id]")].map((node) =>

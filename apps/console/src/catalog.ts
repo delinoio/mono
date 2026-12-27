@@ -3,17 +3,52 @@ import {
   OrganizationRole,
   Product,
   ProductRole,
-  type OrganizationMember,
   type Organization,
+  type OrganizationMember,
 } from "@delino/accounts-protos/v1/organization_pb";
+import type { MessageKey } from "./i18n.ts";
+
+export interface ProductEntry {
+  readonly product: Product;
+  readonly path: "ownsand" | "sandrun" | "sandcrew" | "sandflow" | "gateway";
+  readonly name: string;
+  readonly descriptionKey: MessageKey;
+}
 
 export const products = [
-  { product: Product.OWNSAND, path: "ownsand", name: "OwnSand" },
-  { product: Product.SANDRUN, path: "sandrun", name: "SandRun" },
-  { product: Product.SANDCREW, path: "sandcrew", name: "SandCrew" },
-  { product: Product.SANDFLOW, path: "sandflow", name: "SandFlow" },
-  { product: Product.GATEWAY, path: "gateway", name: "Gateway Cloud" },
-] as const;
+  {
+    product: Product.OWNSAND,
+    path: "ownsand",
+    name: "OwnSand",
+    descriptionKey: "product.ownsand.description",
+  },
+  {
+    product: Product.SANDRUN,
+    path: "sandrun",
+    name: "SandRun",
+    descriptionKey: "product.sandrun.description",
+  },
+  {
+    product: Product.SANDCREW,
+    path: "sandcrew",
+    name: "SandCrew",
+    descriptionKey: "product.sandcrew.description",
+  },
+  {
+    product: Product.SANDFLOW,
+    path: "sandflow",
+    name: "SandFlow",
+    descriptionKey: "product.sandflow.description",
+  },
+  {
+    product: Product.GATEWAY,
+    path: "gateway",
+    name: "Gateway Cloud",
+    descriptionKey: "product.gateway.description",
+  },
+] as const satisfies readonly ProductEntry[];
+
+export type ProductPath = (typeof products)[number]["path"];
 
 export function access(member: OrganizationMember, product: Product) {
   if (member.role === OrganizationRole.OWNER) return ProductRole.ADMIN;

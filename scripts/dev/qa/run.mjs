@@ -12,6 +12,7 @@ import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
+import { isWorkspaceCli } from "../../ci/workspace-node.mjs";
 import { configure, products, root } from "./stack.mjs";
 import { report } from "./report.mjs";
 
@@ -23,9 +24,6 @@ const dir = resolve(base, "active");
 const state = resolve(dir, "state.json");
 const appDir = resolve(root, "apps/console");
 const stop = new AbortController();
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => stop.abort(new Error("Console QA interrupted")));
-}
 const load = () => JSON.parse(readFileSync(state, "utf8"));
 const compose = (args, input) =>
   execFileSync(
@@ -203,17 +201,29 @@ function provision() {
     );
   }
 }
-async function bash() {
+export function parseBashArgs(args) {
   const {
-    values: { product },
+    values: { product, model, "reasoning-effort": reasoningEffort },
   } = parseArgs({
-    args: process.argv.slice(3),
-    options: { product: { type: "string" } },
+    args,
+    options: {
+      product: { type: "string" },
+      model: { type: "string", default: "gpt-6-luna" },
+      "reasoning-effort": { type: "string", default: "xhigh" },
+    },
   });
+  if (!model.trim()) throw new Error("--model cannot be empty");
+  if (!reasoningEffort.trim())
+    throw new Error("--reasoning-effort cannot be empty");
   const all = ["console", "accounts", ...products];
   if (product !== undefined && !all.includes(product))
     throw new Error("Choose " + all.join(", "));
-  const areas = product ? [product] : all;
+  return { areas: product ? [product] : all, model, reasoningEffort };
+}
+async function bash() {
+  const { areas, model, reasoningEffort } = parseBashArgs(
+    process.argv.slice(3),
+  );
   const env = {
     ...process.env,
     E2E_TELEMETRY_DISABLED: "1",
@@ -237,7 +247,12 @@ async function bash() {
   );
   try {
     mkdirSync(output, { recursive: true, mode: 0o700 });
-    console.log("Starting", areas.join(", "), output);
+    console.log(
+      "Starting",
+      areas.join(", "),
+      { model, reasoningEffort },
+      output,
+    );
     const todo = [...areas];
     async function worker() {
       while (todo.length && !stop.signal.aborted) {
@@ -245,7 +260,7 @@ async function bash() {
         await new Promise((done) => {
           const child = spawn(
             process.execPath,
-            ["e2e/explore.ts", dir, area, output],
+            ["e2e/explore.ts", dir, area, output, model, reasoningEffort],
             { cwd: appDir, env, stdio: "inherit", signal: stop.signal },
           );
           child.on("error", (error) => console.error(error.message));
@@ -260,26 +275,31 @@ async function bash() {
     if (owned) down();
   }
 }
-if (process.env.CI) throw new Error("Console QA is local only.");
-switch (process.argv[2]) {
-  case "bash":
-    await bash();
-    break;
-  case "status":
-    if (existsSync(state)) {
-      compose(["ps", "-a"]);
-      await ready();
-      console.log("Ready", load().console);
-    } else console.log("QA is down.");
-    break;
-  case "down":
-    down();
-    break;
-  case "reset":
-    down();
-    await up();
-    break;
-  case "up":
-    await up();
-    break;
+if (isWorkspaceCli(import.meta)) {
+  if (process.env.CI) throw new Error("Console QA is local only.");
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, () => stop.abort(new Error("Console QA interrupted")));
+  }
+  switch (process.argv[2]) {
+    case "bash":
+      await bash();
+      break;
+    case "status":
+      if (existsSync(state)) {
+        compose(["ps", "-a"]);
+        await ready();
+        console.log("Ready", load().console);
+      } else console.log("QA is down.");
+      break;
+    case "down":
+      down();
+      break;
+    case "reset":
+      down();
+      await up();
+      break;
+    case "up":
+      await up();
+      break;
+  }
 }
