@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -31,6 +32,9 @@ import {
   parseExport,
   ProjectConfigFile,
   projectConfigFile,
+  StartGateName,
+  StartGateScript,
+  startGateShell,
 } from "./with-infisical.mjs";
 
 const launcherSource = fileURLToPath(
@@ -1368,6 +1372,80 @@ test(
       "if (: <&3) 2>/dev/null; then exit 9; fi",
     ]).exit("the command that checks descriptor 3");
     assert.equal(descriptor.code, 0, descriptor.stderr);
+  },
+);
+
+test(
+  "the start gate leaves an exported release variable as it was",
+  posixOnly,
+  async (t) => {
+    const printRelease = [
+      "--",
+      process.execPath,
+      "-e",
+      "console.log(JSON.stringify(process.env.release ?? null))",
+    ];
+    for (const [name, options, expected] of [
+      [
+        "an exported value",
+        { env: { release: "keep-this-value" } },
+        "keep-this-value",
+      ],
+      ["an empty exported value", { env: { release: "" } }, ""],
+      ["an absent variable", {}, null],
+      [
+        "a value from Infisical",
+        {
+          config: ProjectConfigFile.Yaml,
+          env: {
+            release: "from-shell",
+            FAKE_INFISICAL_OUTPUT: exported([
+              { key: "release", value: "from-infisical" },
+            ]),
+          },
+        },
+        "from-infisical",
+      ],
+    ]) {
+      await t.test(name, async (t) => {
+        const f = fixture(t, options);
+        const result = await startLauncher(f, [
+          "--path=/api",
+          ...printRelease,
+        ]).exit(`the command that prints its release variable (${name})`);
+        assert.equal(result.code, 0, result.stderr);
+        assert.deepEqual(JSON.parse(result.stdout), expected);
+      });
+    }
+  },
+);
+
+test(
+  "the start gate does not start the command without a release line",
+  posixOnly,
+  () => {
+    const [shell, ...options] = startGateShell();
+    const closed = spawnSync(
+      shell,
+      [
+        ...options,
+        "-c",
+        StartGateScript,
+        StartGateName,
+        process.execPath,
+        "-e",
+        "console.log('started')",
+      ],
+      {
+        encoding: "utf8",
+        env: { ...process.env, release: "keep-this-value" },
+        // Descriptor 3 is `/dev/null`: it takes the ready mark and then
+        // ends before any line, so the gate must fail and run nothing.
+        stdio: ["ignore", "pipe", "pipe", "ignore"],
+      },
+    );
+    assert.equal(closed.status, 1, closed.stderr);
+    assert.equal(closed.stdout, "");
   },
 );
 

@@ -138,27 +138,31 @@ const signalExitCode = (signal) => 128 + constants.signals[signal];
 
 // The program of the start gate. It reports on descriptor 3 that it is ready,
 // waits for one line there, closes the descriptor and replaces itself with the
-// command. A closed descriptor without a line prevents the start.
+// command. A closed descriptor without a line prevents the start. A subshell
+// reads the line, so that the variable that holds it never replaces an
+// exported variable of the same name in the command's environment. The gate
+// exits with the status of the subshell, which is 1 at the end of the input
+// and the signal status when a signal ends the wait.
 // Workaround: Bash ignores SIGQUIT itself, so the trap ends the waiting gate
 // with the SIGQUIT status. Resetting it restores the default for the command.
 // Applies to a `/bin/bash` or Bash-based `/bin/sh` gate. Remove it only with
 // the shell gate.
-const StartGateScript = [
+export const StartGateScript = [
   `trap 'exit ${signalExitCode(StopSignal.Quit)}' QUIT`,
   "printf . >&3",
-  "IFS= read -r release <&3 || exit 1",
+  "(IFS= read -r release) <&3 || exit $?",
   "trap - QUIT",
   "exec 3<&-",
   'exec "$@"',
 ].join("; ");
 // `$0` of the gate, which prefixes the shell's own messages.
-const StartGateName = "dev-env-start";
+export const StartGateName = "dev-env-start";
 
 // The shell of the start gate and its options. Bash keeps environment names
 // that are not shell identifiers, which dash drops. `-p` ignores `BASH_ENV`
 // and imported functions, and `--norc` ignores the file that Bash reads when
 // its standard input is a socket.
-function startGateShell() {
+export function startGateShell() {
   return existsSync("/bin/bash") ? ["/bin/bash", "--norc", "-p"] : ["/bin/sh"];
 }
 
