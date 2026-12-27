@@ -30,7 +30,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 すべての手順は、管理者として開いた PowerShell で実行します。
 
-1. 組織の選択 → [OwnSand](/ja/guide/ownsand/quickstart#create-an-organization) → [請求](/ja/guide/ownsand/quickstart#link-billing)
+1. クイックスタートの[手順 1](/ja/guide/ownsand/quickstart#create-an-organization) と[手順 2](/ja/guide/ownsand/quickstart#link-billing) に従って、組織を選択し、請求先アカウントをリンクします。
 2. 最新の[デバイスエージェントのリリース](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)から `ownsand-agent-windows-amd64.exe` と `SHA256SUMS` をダウンロードします。
 3. ハッシュ値を `SHA256SUMS` の該当するエントリと比較します。
 

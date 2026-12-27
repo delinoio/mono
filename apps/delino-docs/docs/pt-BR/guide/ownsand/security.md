@@ -14,7 +14,7 @@ Aplicam-se as seguintes limitações:
 
 - O agente é executado com privilégios de administrador porque inicia máquinas virtuais e define regras de rede. Se você executar código não confiável, use dispositivos que não façam mais nada e não contenham dados importantes.
 - Um sandbox com acesso de saída pode enviar à internet todos os dados que contém. Forneça a ele apenas os dados necessários ou use o modo de rede `none`.
-- Cada membro e cada chave de API podem executar comandos em todos os sandboxes da organização. Use organizações separadas para equipes que não devem ver o trabalho umas das outras.
+- Qualquer pessoa com acesso ao OwnSand, assim como qualquer chave de API, pode executar comandos em todos os sandboxes da organização, exceto nos que o SandRun cria. Use organizações separadas para equipes que não devem ver o trabalho umas das outras.
 
 ## Onde os dados são armazenados {#data}
 
@@ -34,9 +34,9 @@ O OwnSand não criptografa os discos, snapshots e imagens no dispositivo. Ative 
 
 ## O que sai dos seus dispositivos {#transfer}
 
-- **Dados de controle:** O agente envia ao plano de controle o estado do dispositivo e de seus sandboxes: o nome do host, o sistema operacional, a capacidade, os resultados das verificações e os estados dos sandboxes. Ele não envia comandos, saídas nem arquivos.
+- **Dados de controle:** O agente envia ao plano de controle o estado do dispositivo e de seus sandboxes: o nome do host, o sistema operacional, a capacidade, a carga atual da CPU e a memória disponível, os resultados das verificações e os estados dos sandboxes. Ele não envia comandos, saídas nem arquivos.
 - **Comandos, saídas e arquivos:** São enviados ao computador que usa o sandbox. Em uma conexão direta, esses dados são criptografados entre o computador e o dispositivo, e a Delino não os recebe.
-- **Relay:** Se não for possível estabelecer uma conexão direta, o relay encaminha os dados. As conexões com o relay usam TLS, mas ele pode ler os dados que encaminha. Ele não armazena os dados nem os registra em logs. Para nunca usar o relay, defina `OWNSAND_TRANSPORT=peer-to-peer`.
+- **Relay:** Se não for possível estabelecer uma conexão direta, o relay encaminha os dados. As conexões com o relay usam TLS, mas ele pode ler os dados que encaminha. Ele não armazena os dados nem os registra em logs. Para nunca usar o relay, defina `OWNSAND_TRANSPORT=peer-to-peer` na CLI ou `ownsand.TransportPeerToPeer` no SDK Go.
 - **Snapshots exportados:** O dispositivo envia o snapshot completo. O OwnSand nunca exporta um snapshot sem que alguém solicite.
 - **Endereços de rede:** Para estabelecer uma conexão direta, o computador e o dispositivo trocam seus endereços IP por meio do plano de controle.
 
@@ -44,13 +44,13 @@ Os logs do agente e da CLI não contêm comandos, saídas, conteúdo de arquivos
 
 ## Credenciais {#credentials}
 
-| Credencial           | Formato                | Validade                                          | Permissão                                                   |
-| -------------------- | ---------------------- | ------------------------------------------------- | ----------------------------------------------------------- |
-| Chave de API         | Começa com `osk_`      | Até você revogá-la                                | Usar sandboxes, snapshots e modelos; consultar dispositivos |
-| Token de registro    | Começa com `ose_`      | Uso único, por no máximo 24 horas                 | Adicionar um dispositivo                                    |
-| Chave do dispositivo | Arquivo no dispositivo | Até que o dispositivo seja removido ou redefinido | Conectar-se como esse dispositivo                           |
+| Credencial           | Formato                | Validade                                                                               | Permissão                                                   |
+| -------------------- | ---------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Chave de API         | Começa com `osk_`      | Até ser revogada. Uma chave pessoal também exige que o titular tenha acesso ao OwnSand | Usar sandboxes, snapshots e modelos; consultar dispositivos |
+| Token de registro    | Começa com `ose_`      | Uso único, por no máximo 24 horas                                                      | Adicionar um dispositivo                                    |
+| Chave do dispositivo | Arquivo no dispositivo | Até que o dispositivo seja removido ou redefinido                                      | Conectar-se como esse dispositivo                           |
 
-Em **Configurações** → **Membros**, o proprietário ou um administrador da equipe informa o e-mail do membro e compartilha o link de convite. O destinatário deve entrar com esse e-mail principal verificado e aceitar em até 7 dias.
+Para convidar uma pessoa para uma equipe, o proprietário ou um administrador da equipe informa o e-mail dela em **Configurações** → **Membros** e compartilha o link de convite. O destinatário deve entrar com esse e-mail principal verificado e aceitar em até 7 dias.
 
 Copie a nova chave de API ou o token de registro assim que aparecer. A exibição ocorre uma única vez.
 
@@ -62,10 +62,10 @@ Copie a nova chave de API ou o token de registro assim que aparecer. A exibiçã
 
 ### Se uma credencial for roubada
 
-1. Revogue a chave de API ou remova o dispositivo no console. O OwnSand encerra as conexões abertas da chave ou do dispositivo.
+1. Revogue a chave de API ou remova o dispositivo no console. O OwnSand encerra as conexões abertas da chave ou do dispositivo. Só o titular pode revogar uma chave pessoal. Para interromper a chave pessoal de outra pessoa, remova o acesso dela ao OwnSand ou remova-a da organização.
 2. Na lista de sandboxes, selecione **Mostrar sandboxes encerrados**, procure sandboxes que você não reconhece e exclua-os.
 3. Substitua todos os segredos que estavam nos sandboxes e snapshots. Qualquer pessoa com a chave podia lê-los.
-4. Se um membro saiu da organização, revogue as chaves de API que essa pessoa conhecia.
+4. Se um membro saiu da organização, revogue as chaves de API da organização que essa pessoa conhecia.
 
 ## Segredos nos sandboxes {#secrets}
 

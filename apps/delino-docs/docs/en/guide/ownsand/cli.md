@@ -26,7 +26,7 @@ The same file contains the [SandRun commands](/guide/sandrun/cli). `delino versi
 
 ## Sign in {#sign-in}
 
-The CLI uses an [API key](/guide/ownsand/organizations#api-keys) of the organization:
+The CLI uses an organization or personal [API key](/guide/ownsand/organizations#api-keys):
 
 ```bash
 read -rs -p 'API key: ' OWNSAND_API_KEY
@@ -98,7 +98,7 @@ Each command accepts `--help`. Use the full IDs that the CLI and the console sho
 
 Manage team members in [Delino Console](https://console.delino.io) under **Settings** → **Members**. Only the owner can appoint admins or transfer ownership. An admin can remove ordinary members. The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
 
-On hosted Delino, use Console for team creation, transfers, deletion and invitations. The CLI commands for these operations apply to standalone deployments.
+On hosted Delino, manage teams and members in Delino Console. The `member` commands and `org create`, `org transfer` and `org delete` work only with standalone deployments.
 
 | Command                                                   | Access  | Flags                                                  |
 | --------------------------------------------------------- | ------- | ------------------------------------------------------ |

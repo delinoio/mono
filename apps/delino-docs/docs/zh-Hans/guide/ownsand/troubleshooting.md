@@ -61,7 +61,9 @@
 | `no enrolled device`                                                                                                                                                | 添加设备                                                                                             |
 | `the request has more vCPUs than the device vCPU limit`、`the request needs more memory than the device limit`、`the request needs more disk than the device limit` | 减少请求的资源量，或提高[限额](/zh-Hans/guide/ownsand/manage-devices#limits)。新设备的各项限额均为 0 |
 | `the device has not built the base image`                                                                                                                           | 在设备上安装基础镜像                                                                                 |
-| `the device does not support the guest OS`                                                                                                                          | 使用[支持的设备列表](/zh-Hans/guide/ownsand)中的设备，或解决检查未通过的问题                         |
+| `the device does not support the guest OS`, `the device does not support macOS guests`                                                                              | 使用[支持的设备列表](/zh-Hans/guide/ownsand)中的设备，或解决检查未通过的问题                         |
+| `the request needs more disk than a Hyper-V Linux guest supports`, `the request needs more disk than a Hyper-V Windows guest supports`                              | 请申请更小的磁盘。在 Windows 设备上，Linux 沙箱的磁盘最大为 2040 GiB                                 |
+| `the device agent does not support sandboxes without max_ttl; update the agent`                                                                                     | [更新代理程序](/zh-Hans/guide/ownsand/manage-devices#updates)，或设置最大 TTL                        |
 | `the device cannot provide outbound networking`                                                                                                                     | 解决 `outbound-network` 检查未通过的问题，或使用 `--network none`                                    |
 | `Windows guests require NONE networking`                                                                                                                            | 使用 `--network none`                                                                                |
 | `macOS guests need an Apple silicon Mac`                                                                                                                            | 使用 Mac 设备                                                                                        |
@@ -144,15 +146,15 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## 访问 {#access}
 
-| 消息                                                       | 原因和解决方法                                               |
-| ---------------------------------------------------------- | ------------------------------------------------------------ |
-| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | 设置 [`OWNSAND_API_KEY`](/zh-Hans/guide/ownsand/cli#sign-in) |
-| `this command needs an organization`                       | 设置 `OWNSAND_ORG`，或使用 `--org`                           |
-| `invalid organization_id: must be a canonical UUID v7`     | 从**设置**中复制组织 ID。不能使用组织名称                    |
-| `unauthenticated: invalid API key`                         | 密钥不正确或已撤销                                           |
-| `not_found: organization not found`                        | 密钥所属的组织与 `OWNSAND_ORG` 指定的组织不同                |
-| `permission_denied: API keys cannot perform this action`   | 该命令需要已登录的用户。请使用控制台                         |
-| `rate limit exceeded`                                      | 无效请求过多或请求过于频繁。请稍等片刻，并检查密钥           |
+| 消息                                                       | 原因和解决方法                                                                      |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | 设置 [`OWNSAND_API_KEY`](/zh-Hans/guide/ownsand/cli#sign-in)                        |
+| `this command needs an organization`                       | 设置 `OWNSAND_ORG`，或使用 `--org`                                                  |
+| `invalid organization_id: must be a canonical UUID v7`     | 从**设置**中复制组织 ID。不能使用组织名称                                           |
+| `unauthenticated: invalid API key`                         | 密钥不正确或已撤销。个人密钥的所有者离开组织时，OwnSand 会撤销该密钥                |
+| `not_found: organization not found`                        | 密钥所属的组织与 `OWNSAND_ORG` 指定的组织不同，或个人密钥的所有者已无权访问 OwnSand |
+| `permission_denied: API keys cannot perform this action`   | 该命令需要已登录的用户。请使用控制台                                                |
+| `rate limit exceeded`                                      | 无效请求过多或请求过于频繁。请稍等片刻，并检查密钥                                  |
 
 ## 计费 {#billing}
 

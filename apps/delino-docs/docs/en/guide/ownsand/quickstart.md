@@ -21,8 +21,9 @@ Run the check as root. If it prints nothing, enable virtualization in the machin
 ## 1. Select your organization {#create-an-organization}
 
 1. Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically.
-2. For a team, select **Create organization** and enter a name and URL. You become the owner. Select your organization → **OwnSand**.
-3. Open **Settings**, and copy the **Organization ID**. You need it later.
+2. To work with a team, select **Create organization**, and enter a name and URL. You become the owner.
+3. In your organization, open **OwnSand**.
+4. Open **Settings**, and copy the **Organization ID**. You need it later.
 
 ## 2. Link a billing account {#link-billing}
 

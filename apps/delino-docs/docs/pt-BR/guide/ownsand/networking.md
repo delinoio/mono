@@ -48,7 +48,7 @@ A CLI e o SDK usam duas conexões:
 
 Para transferir os dados, a CLI e o SDK primeiro tentam uma conexão direta com o dispositivo. Trata-se de um canal de dados WebRTC criptografado via UDP entre seu computador e o dispositivo. Os dois lados usam o serviço STUN do OwnSand para descobrir seus endereços públicos. Na maioria das redes, não é necessário abrir uma porta de entrada.
 
-Se a conexão direta falhar, a CLI e o SDK usarão o relay. O relay encaminha os dados pelos servidores da Delino via HTTPS. A Delino pode processar os dados nesse trajeto, mas não os armazena nem os registra em logs. O relay é [cobrado por GiB](/pt-BR/guide/accounts-billing/prices). Para nunca usá-lo, defina `OWNSAND_TRANSPORT=peer-to-peer`.
+Se a conexão direta falhar, a CLI e o SDK usarão o relay. O relay encaminha os dados pelos servidores da Delino via HTTPS. A Delino pode processar os dados nesse trajeto, mas não os armazena nem os registra em logs. O relay é [cobrado por GiB](/pt-BR/guide/accounts-billing/prices). Para nunca usá-lo, defina `OWNSAND_TRANSPORT=peer-to-peer` na CLI ou `ownsand.TransportPeerToPeer` no SDK Go.
 
 ## Regras de firewall {#firewall}
 

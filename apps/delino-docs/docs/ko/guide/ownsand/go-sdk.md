@@ -27,7 +27,7 @@ client, err := ownsand.New(ownsand.Options{})
 
 | 옵션             | 기본값                          | 설명                                                         |
 | ---------------- | ------------------------------- | ------------------------------------------------------------ |
-| `APIKey`         | `OWNSAND_API_KEY`               | 조직의 API 키                                                |
+| `APIKey`         | `OWNSAND_API_KEY`               | 조직 또는 개인 API 키                                        |
 | `OrganizationID` | `OWNSAND_ORG`                   | 모든 호출에 사용할 조직                                      |
 | `Transport`      | `ownsand.TransportAuto`         | `TransportAuto`, `TransportPeerToPeer` 또는 `TransportRelay` |
 | `Logger`         | 로깅 안 함                      | `*slog.Logger`. 자격 증명, 명령, 파일 내용은 전달되지 않음   |

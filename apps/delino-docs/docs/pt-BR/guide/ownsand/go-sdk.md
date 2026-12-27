@@ -27,7 +27,7 @@ Sem opções, o cliente lê a chave de API de `OWNSAND_API_KEY` e o ID da organi
 
 | Opção            | Padrão                          | Significado                                                                |
 | ---------------- | ------------------------------- | -------------------------------------------------------------------------- |
-| `APIKey`         | `OWNSAND_API_KEY`               | Chave de API da organização                                                |
+| `APIKey`         | `OWNSAND_API_KEY`               | Chave de API da organização ou pessoal                                     |
 | `OrganizationID` | `OWNSAND_ORG`                   | Organização para todas as chamadas                                         |
 | `Transport`      | `ownsand.TransportAuto`         | `TransportAuto`, `TransportPeerToPeer` ou `TransportRelay`                 |
 | `Logger`         | sem registro de logs            | `*slog.Logger`. Nunca recebe credenciais, comandos ou conteúdo de arquivos |

@@ -48,7 +48,7 @@ La CLI et le SDK utilisent deux connexions :
 
 Pour les données, ils tentent d’abord d’établir une connexion directe à l’appareil. Il s’agit d’un canal de données WebRTC chiffré sur UDP entre votre ordinateur et l’appareil. Les deux parties utilisent le service STUN d’OwnSand pour déterminer leurs adresses publiques. Sur la plupart des réseaux, il n’est pas nécessaire d’ouvrir de port entrant.
 
-Si la connexion directe échoue, ils utilisent le relais. Le relais transmet les données via les serveurs de Delino en HTTPS. Delino peut traiter les données qui transitent par ce chemin, mais ne les stocke pas et ne les consigne pas dans les journaux. Le relais est [facturé au Gio](/fr/guide/accounts-billing/prices). Pour ne jamais l’utiliser, définissez `OWNSAND_TRANSPORT=peer-to-peer`.
+Si la connexion directe échoue, ils utilisent le relais. Le relais transmet les données via les serveurs de Delino en HTTPS. Delino peut traiter les données qui transitent par ce chemin, mais ne les stocke pas et ne les consigne pas dans les journaux. Le relais est [facturé au Gio](/fr/guide/accounts-billing/prices). Pour ne jamais l’utiliser, définissez `OWNSAND_TRANSPORT=peer-to-peer` pour la CLI, ou `ownsand.TransportPeerToPeer` dans le SDK Go.
 
 ## Règles de pare-feu {#firewall}
 

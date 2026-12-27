@@ -26,7 +26,7 @@ O mesmo arquivo contém os [comandos do SandRun](/pt-BR/guide/sandrun/cli). O co
 
 ## Entrar {#sign-in}
 
-A CLI usa uma [chave de API](/pt-BR/guide/ownsand/organizations#api-keys) da organização:
+A CLI usa uma [chave de API](/pt-BR/guide/ownsand/organizations#api-keys) da organização ou pessoal:
 
 ```bash
 read -rs -p 'API key: ' OWNSAND_API_KEY
@@ -98,7 +98,7 @@ O comando `device get --output json` mostra as verificações do hipervisor de u
 
 Gerencie os membros da equipe no [Delino Console](https://console.delino.io) em **Configurações** → **Membros**. Só o proprietário pode nomear administradores ou transferir a propriedade. Um administrador pode remover membros comuns. O proprietário administra todos os produtos. Em **Configurações** → **Permissões**, ele concede acesso por produto aos demais membros, inclusive aos administradores da organização.
 
-No serviço hospedado pela Delino, use o Console para criar, transferir e excluir equipes e enviar convites. Os comandos correspondentes se aplicam a instalações independentes.
+No serviço hospedado pela Delino, gerencie equipes e membros no Delino Console. Os comandos `member` e `org create`, `org transfer` e `org delete` só funcionam em instalações independentes.
 
 | Comando                                                   | Acesso       | Opções                                             |
 | --------------------------------------------------------- | ------------ | -------------------------------------------------- |

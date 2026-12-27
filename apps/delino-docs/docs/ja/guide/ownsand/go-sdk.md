@@ -27,7 +27,7 @@ client, err := ownsand.New(ownsand.Options{})
 
 | オプション       | デフォルト                      | 説明                                                                         |
 | ---------------- | ------------------------------- | ---------------------------------------------------------------------------- |
-| `APIKey`         | `OWNSAND_API_KEY`               | 組織の API キー                                                              |
+| `APIKey`         | `OWNSAND_API_KEY`               | 組織または個人用の API キー                                                  |
 | `OrganizationID` | `OWNSAND_ORG`                   | すべての呼び出しで使用する組織                                               |
 | `Transport`      | `ownsand.TransportAuto`         | `TransportAuto`、`TransportPeerToPeer`、`TransportRelay` のいずれか          |
 | `Logger`         | ログなし                        | `*slog.Logger`。認証情報、コマンド、ファイルの内容が渡されることはありません |

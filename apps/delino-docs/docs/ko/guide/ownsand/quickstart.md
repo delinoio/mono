@@ -21,8 +21,9 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 ## 1. 조직 선택 {#create-an-organization}
 
 1. [Delino Console](https://console.delino.io)에 로그인하세요. 개인 조직이 자동으로 생성됩니다.
-2. 팀용 조직은 **조직 만들기**를 선택하고 이름과 URL을 입력하세요. 조직을 만든 사람이 소유자가 됩니다. 조직 선택 → **OwnSand**.
-3. **설정**을 열고 **조직 ID**를 복사합니다. 나중에 필요합니다.
+2. 팀에서 사용하려면 **조직 만들기**를 선택하고 이름과 URL을 입력하세요. 조직을 만든 사람이 소유자가 됩니다.
+3. 조직에서 **OwnSand**를 엽니다.
+4. **설정**을 열고 **조직 ID**를 복사합니다. 나중에 필요합니다.
 
 ## 2. 결제 계정 연결하기 {#link-billing}
 

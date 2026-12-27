@@ -48,7 +48,7 @@ CLI와 SDK는 두 가지 연결을 사용합니다.
 
 데이터를 전송할 때는 먼저 기기와 직접 연결을 시도합니다. 이 연결은 UDP를 사용하는 WebRTC 데이터 채널이며, 컴퓨터와 기기 사이의 통신은 암호화됩니다. 양쪽 모두 OwnSand의 STUN 서비스로 자신의 공인 주소를 확인합니다. 대부분의 네트워크에서는 인바운드 포트를 열 필요가 없습니다.
 
-직접 연결에 실패하면 릴레이를 사용합니다. 릴레이는 HTTPS로 Delino 서버를 거쳐 데이터를 전달합니다. 이 경로에서는 Delino가 데이터를 처리할 수 있지만 데이터를 저장하거나 로그에 기록하지 않습니다. 릴레이에는 [GiB당 요금](/ko/guide/accounts-billing/prices)이 부과됩니다. 릴레이를 사용하지 않으려면 `OWNSAND_TRANSPORT=peer-to-peer`를 설정하세요.
+직접 연결에 실패하면 릴레이를 사용합니다. 릴레이는 HTTPS로 Delino 서버를 거쳐 데이터를 전달합니다. 이 경로에서는 Delino가 데이터를 처리할 수 있지만 데이터를 저장하거나 로그에 기록하지 않습니다. 릴레이에는 [GiB당 요금](/ko/guide/accounts-billing/prices)이 부과됩니다. 릴레이를 사용하지 않으려면 CLI에서는 `OWNSAND_TRANSPORT=peer-to-peer`를, Go SDK에서는 `ownsand.TransportPeerToPeer`를 설정하세요.
 
 ## 방화벽 규칙 {#firewall}
 

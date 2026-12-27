@@ -61,7 +61,9 @@ These reasons have the code `failed_precondition`. Change the request or the dev
 | `no enrolled device`                                                                                                                                                | Add a device                                                                                              |
 | `the request has more vCPUs than the device vCPU limit`, `the request needs more memory than the device limit`, `the request needs more disk than the device limit` | Request less, or increase the [limits](/guide/ownsand/manage-devices#limits). A new device's limits are 0 |
 | `the device has not built the base image`                                                                                                                           | Install the base image on the device                                                                      |
-| `the device does not support the guest OS`                                                                                                                          | Use a device from the [list of supported devices](/guide/ownsand), or fix a failed check                  |
+| `the device does not support the guest OS`, `the device does not support macOS guests`                                                                              | Use a device from the [list of supported devices](/guide/ownsand), or fix a failed check                  |
+| `the request needs more disk than a Hyper-V Linux guest supports`, `the request needs more disk than a Hyper-V Windows guest supports`                              | Request a smaller disk. On a Windows device, a Linux sandbox's disk can be at most 2040 GiB               |
+| `the device agent does not support sandboxes without max_ttl; update the agent`                                                                                     | [Update the agent](/guide/ownsand/manage-devices#updates), or set a maximum TTL                           |
 | `the device cannot provide outbound networking`                                                                                                                     | Fix the `outbound-network` check, or use `--network none`                                                 |
 | `Windows guests require NONE networking`                                                                                                                            | Use `--network none`                                                                                      |
 | `macOS guests need an Apple silicon Mac`                                                                                                                            | Use a Mac device                                                                                          |
@@ -144,15 +146,15 @@ Common causes:
 
 ## Access {#access}
 
-| Message                                                    | Cause and fix                                                                          |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | Set [`OWNSAND_API_KEY`](/guide/ownsand/cli#sign-in)                                    |
-| `this command needs an organization`                       | Set `OWNSAND_ORG`, or use `--org`                                                      |
-| `invalid organization_id: must be a canonical UUID v7`     | Copy the organization ID from **Settings**. The name of the organization does not work |
-| `unauthenticated: invalid API key`                         | The key is incorrect or revoked                                                        |
-| `not_found: organization not found`                        | The key belongs to a different organization than the one in `OWNSAND_ORG`              |
-| `permission_denied: API keys cannot perform this action`   | The command needs a signed-in user. Use the console                                    |
-| `rate limit exceeded`                                      | Too many invalid requests, or requests sent too fast. Wait, and check the key          |
+| Message                                                    | Cause and fix                                                                                                                             |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | Set [`OWNSAND_API_KEY`](/guide/ownsand/cli#sign-in)                                                                                       |
+| `this command needs an organization`                       | Set `OWNSAND_ORG`, or use `--org`                                                                                                         |
+| `invalid organization_id: must be a canonical UUID v7`     | Copy the organization ID from **Settings**. The name of the organization does not work                                                    |
+| `unauthenticated: invalid API key`                         | The key is incorrect or revoked. OwnSand revokes a personal key when its owner leaves the organization                                    |
+| `not_found: organization not found`                        | The key belongs to a different organization than the one in `OWNSAND_ORG`, or the owner of a personal key no longer has access to OwnSand |
+| `permission_denied: API keys cannot perform this action`   | The command needs a signed-in user. Use the console                                                                                       |
+| `rate limit exceeded`                                      | Too many invalid requests, or requests sent too fast. Wait, and check the key                                                             |
 
 ## Billing {#billing}
 

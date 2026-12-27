@@ -1,6 +1,6 @@
 # Manage devices
 
-Owners and admins of the organization can set a device's limits, control its updates and remove it. All members can see the devices.
+The owner and OwnSand [admins](/guide/ownsand/organizations#roles) can set a device's limits, control its updates and remove it. Everyone with access to OwnSand can see the devices.
 
 ## Device states
 
@@ -43,7 +43,7 @@ OwnSand has no switch to disable a device. To stop new sandboxes, set the limits
 
 1. Write down the current limits.
 2. Set the vCPU, memory and disk limits to `0`, and save them. New sandboxes go to other devices.
-3. Wait until the sandboxes end, or delete them. Filter the sandbox list by device to see them.
+3. Wait until the sandboxes end, or delete them. Filter the sandbox list by device to see them. The list does not show the sandboxes that SandRun creates. Wait for them to end, or cancel their work in SandRun.
 4. Do the maintenance work.
 5. Set the limits back to the old values.
 

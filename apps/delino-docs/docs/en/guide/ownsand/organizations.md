@@ -4,6 +4,8 @@ An organization holds devices, sandboxes, snapshots, members and API keys. Membe
 
 ## Roles {#roles}
 
+The owner has admin access to every product. Everyone else, including organization admins, can use OwnSand only if the owner grants them access under **Settings** → **Permissions** in Delino Console. The owner selects **Admin** or **Member**. These are the roles in the table below.
+
 | Action                                                      | Owner | Admin | Member | API key |
 | ----------------------------------------------------------- | ----- | ----- | ------ | ------- |
 | Create, use, pause and delete sandboxes                     | Yes   | Yes   | Yes    | Yes     |
@@ -13,18 +15,17 @@ An organization holds devices, sandboxes, snapshots, members and API keys. Membe
 | See the organization and its members                        | Yes   | Yes   | Yes    | No      |
 | Create enrollment tokens, set device limits, remove devices | Yes   | Yes   | No     | No      |
 | Change the agent version policy                             | Yes   | Yes   | No     | No      |
-| Create and revoke API keys                                  | Yes   | Yes   | No     | No      |
+| Create and revoke organization API keys                     | Yes   | Yes   | No     | No      |
+| Create and revoke your own personal API keys                | Yes   | Yes   | Yes    | No      |
 | See the balance and usage                                   | Yes   | Yes   | No     | No      |
 | Link and unlink a billing account                           | Yes   | No    | No     | No      |
 | Transfer ownership, delete the organization                 | Yes   | No    | No     | No      |
 
-The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
-
-Sandboxes, snapshots and templates belong to the organization, not to the person who created them. Any member can use and delete them. If people must not see each other's sandboxes, use separate organizations.
+Sandboxes, snapshots and templates belong to the organization, not to the person who created them. Everyone with access to OwnSand, and every API key, can use and delete them. The exception is the sandboxes that [SandRun](/guide/sandrun) creates for its runners and dev sessions, which only SandRun can reach. If people must not see each other's sandboxes, use separate organizations.
 
 ## Invite a member {#invite}
 
-In **Settings** → **Members**, a team owner or admin enters the member’s email address and shares the invitation link. The recipient must sign in with that verified primary email address and accept within 7 days.
+In **Settings** → **Members**, a team owner or admin enters the person's email address and shares the invitation link. The recipient must sign in with that verified primary email address and accept within 7 days.
 
 ## Change or remove a member {#members}
 
@@ -32,19 +33,26 @@ Manage team members in [Delino Console](https://console.delino.io) under **Setti
 
 When you remove a member:
 
-- the person immediately loses access to the organization, and open connections to sandboxes end,
+- the person immediately loses access to the organization, and their open connections to sandboxes end shortly after,
 - pending invitations from this person are revoked,
 - the person's sandboxes keep running,
-- API keys and enrollment tokens that the person created keep working. Revoke any keys that the person knows.
+- the person's personal API keys and unused enrollment tokens stop working,
+- organization API keys that the person created keep working. Revoke any keys that the person knows.
 
 ## API keys {#api-keys}
 
-Programs, CI jobs and the CLI use an API key. A key belongs to the organization, not to a person. It can use devices, sandboxes, snapshots and templates. It cannot manage members, devices or other keys.
+Programs, CI jobs and the CLI use an API key. There are two kinds:
 
-1. In the console, open **API keys**, and select **Create API key**.
-2. Enter a name that tells you which program uses the key, and select **Create key**.
-3. Copy the key. It starts with `osk_`. The console shows it only once.
-4. Store it in the secret store of the program, and supply it as `OWNSAND_API_KEY`.
+- An **organization key** belongs to the organization. Owners and admins manage these keys. A key keeps working after the person who created it leaves.
+- A **personal key** belongs to you. Everyone with access to OwnSand can create and revoke their own. It works only while you have that access, and OwnSand revokes it when you leave the organization.
+
+Both kinds can use sandboxes, snapshots and templates, and read devices. They cannot manage members, devices or other keys.
+
+1. In the console, open **API keys**. Owners and admins see the organization keys first, and can select **Personal API keys** to manage their own. Members see only their personal keys.
+2. Select **Create API key**.
+3. Enter a name that tells you which program uses the key, and select **Create key**.
+4. Copy the key. It starts with `osk_`. The console shows it only once.
+5. Store it in the secret store of the program, and supply it as `OWNSAND_API_KEY`.
 
 A key does not expire, and you cannot limit its permissions. Use a separate key for each program so that you can replace one without affecting the others.
 
@@ -63,7 +71,7 @@ You cannot restore a revoked key.
 | **General & Policy** | Organization ID, your role, and the [agent version policy](/guide/ownsand/manage-devices#updates) |
 | **Billing & Usage**  | Billing account, balance and this month's usage. For owners and admins                            |
 
-### Transfer the ownership
+### Transfer ownership
 
 Under **Settings** → **Members**, the owner can transfer the team to another member. The former owner becomes an organization admin. Check product access after the transfer.
 
@@ -75,7 +83,7 @@ Only the owner can delete a team under **Settings** → **Members**. This perman
 
 ## Audit events {#audit}
 
-OwnSand records changes to members, invitations, devices, enrollment tokens, API keys and policies, as well as when sandboxes start and end. It keeps these records for 90 days. They do not contain commands, output, files or labels. In this version, no page, command or API shows them.
+OwnSand records changes to devices, enrollment tokens, API keys and policies, as well as when sandboxes start and end. It keeps these records for 90 days. They do not contain commands, output, files or labels. In this version, no page, command or API shows them.
 
 ## Next steps
 

@@ -26,7 +26,7 @@ Dieselbe Datei enthält die [SandRun-Befehle](/de/guide/sandrun/cli). `delino ve
 
 ## Anmelden {#sign-in}
 
-Die CLI verwendet einen [API-Schlüssel](/de/guide/ownsand/organizations#api-keys) der Organisation:
+Die CLI verwendet einen [API-Schlüssel](/de/guide/ownsand/organizations#api-keys) der Organisation oder einen persönlichen:
 
 ```bash
 read -rs -p 'API key: ' OWNSAND_API_KEY
@@ -98,7 +98,7 @@ Für `--state` bei `sandbox list` sind die Werte `creating`, `running`, `paused`
 
 Verwalten Sie Teammitglieder in [Delino Console](https://console.delino.io) unter **Einstellungen** → **Mitglieder**. Nur der Inhaber kann Administratoren ernennen oder die Inhaberschaft übertragen. Administratoren können einfache Mitglieder entfernen. Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
 
-Verwenden Sie im gehosteten Dienst von Delino die Console für die Erstellung, Übertragung und Löschung von Teams und für Einladungen. Die entsprechenden CLI-Befehle gelten für eigenständige Installationen.
+Im gehosteten Dienst von Delino verwalten Sie Teams und Mitglieder in Delino Console. Die `member`-Befehle sowie `org create`, `org transfer` und `org delete` funktionieren nur bei eigenständigen Installationen.
 
 | Befehl                                                    | Zugriff       | Optionen                                                                         |
 | --------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------- |

@@ -14,7 +14,7 @@ Se aplican las siguientes limitaciones:
 
 - El agente se ejecuta con permisos de administrador porque inicia máquinas virtuales y configura reglas de red. Si ejecuta código que no es de confianza, utilice dispositivos que no se usen para nada más ni contengan datos importantes.
 - Un sandbox con acceso saliente puede enviar a Internet todos los datos que contiene. Proporciónele solo los datos que necesita o utilice el modo de red `none`.
-- Cada miembro y cada clave de API pueden ejecutar comandos en todos los sandboxes de la organización. Utilice organizaciones independientes para los equipos que no deban ver el trabajo de los demás.
+- Todas las personas con acceso a OwnSand, y todas las claves de API, pueden ejecutar comandos en todos los sandboxes de la organización, excepto en los que crea SandRun. Utilice organizaciones independientes para los equipos que no deban ver el trabajo de los demás.
 
 ## Dónde se almacenan los datos {#data}
 
@@ -34,9 +34,9 @@ OwnSand no cifra los discos, las instantáneas ni las imágenes del dispositivo.
 
 ## Qué datos salen de sus dispositivos {#transfer}
 
-- **Datos de control:** El agente envía al plano de control el estado del dispositivo y de sus sandboxes: el nombre del host, el sistema operativo, la capacidad, los resultados de las comprobaciones y los estados de los sandboxes. No envía comandos, salidas ni archivos.
+- **Datos de control:** El agente envía al plano de control el estado del dispositivo y de sus sandboxes: el nombre del host, el sistema operativo, la capacidad, la carga actual de la CPU y la memoria disponible, los resultados de las comprobaciones y los estados de los sandboxes. No envía comandos, salidas ni archivos.
 - **Comandos, salidas y archivos:** Se transmiten al equipo que utiliza el sandbox. En una conexión directa, se cifran entre este equipo y el dispositivo, y Delino no los recibe.
-- **Servidor de retransmisión:** Si no es posible establecer una conexión directa, el servidor de retransmisión reenvía los datos. Las conexiones con este servidor utilizan TLS, pero el servidor puede leer los datos que reenvía. No almacena los datos ni los escribe en los registros. Para no usarlo nunca, establezca `OWNSAND_TRANSPORT=peer-to-peer`.
+- **Servidor de retransmisión:** Si no es posible establecer una conexión directa, el servidor de retransmisión reenvía los datos. Las conexiones con este servidor utilizan TLS, pero el servidor puede leer los datos que reenvía. No almacena los datos ni los escribe en los registros. Para no usarlo nunca, establezca `OWNSAND_TRANSPORT=peer-to-peer` para la CLI o `ownsand.TransportPeerToPeer` en el SDK de Go.
 - **Instantáneas exportadas:** El dispositivo sube la instantánea completa. OwnSand nunca exporta una instantánea si nadie lo solicita.
 - **Direcciones de red:** Para establecer una conexión directa, su equipo y el dispositivo intercambian sus direcciones IP a través del plano de control.
 
@@ -44,13 +44,13 @@ Los registros del agente y de la CLI no contienen comandos, salidas, contenido d
 
 ## Credenciales {#credentials}
 
-| Credencial            | Formato                   | Vigencia                                         | Permisos                                                          |
-| --------------------- | ------------------------- | ------------------------------------------------ | ----------------------------------------------------------------- |
-| Clave de API          | Empieza por `osk_`        | Hasta que usted la revoque                       | Usar sandboxes, instantáneas y plantillas; consultar dispositivos |
-| Token de registro     | Empieza por `ose_`        | Un solo uso, 24 horas como máximo                | Añadir un dispositivo                                             |
-| Clave del dispositivo | Archivo en el dispositivo | Hasta que se retire o restablezca el dispositivo | Conectarse como este dispositivo                                  |
+| Credencial            | Formato                   | Vigencia                                                                                       | Permisos                                                          |
+| --------------------- | ------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Clave de API          | Empieza por `osk_`        | Hasta que se revoque. Una clave personal requiere además que su titular tenga acceso a OwnSand | Usar sandboxes, instantáneas y plantillas; consultar dispositivos |
+| Token de registro     | Empieza por `ose_`        | Un solo uso, 24 horas como máximo                                                              | Añadir un dispositivo                                             |
+| Clave del dispositivo | Archivo en el dispositivo | Hasta que se retire o restablezca el dispositivo                                               | Conectarse como este dispositivo                                  |
 
-En **Configuración** → **Miembros**, el propietario o un administrador del equipo introduce el correo del miembro y comparte el enlace de invitación. El destinatario debe iniciar sesión con ese correo principal verificado y aceptar en 7 días.
+Para invitar a una persona a un equipo, el propietario o un administrador del equipo introduce su correo en **Configuración** → **Miembros** y comparte el enlace de invitación. El destinatario debe iniciar sesión con ese correo principal verificado y aceptar en 7 días.
 
 Copie cada clave de API o token de registro nuevo cuando aparezca. Solo se muestra una vez.
 
@@ -62,10 +62,10 @@ Copie cada clave de API o token de registro nuevo cuando aparezca. Solo se muest
 
 ### Si le roban una credencial
 
-1. Revoque la clave de API o retire el dispositivo en la consola. OwnSand cierra las conexiones abiertas de la clave o del dispositivo.
+1. Revoque la clave de API o retire el dispositivo en la consola. OwnSand cierra las conexiones abiertas de la clave o del dispositivo. Solo su titular puede revocar una clave personal. Para detener la clave personal de otra persona, retírele el acceso a OwnSand o elimínela de la organización.
 2. En la lista de sandboxes, active **Mostrar sandboxes finalizados**, busque los que no reconozca y elimínelos.
 3. Sustituya todos los secretos que había en los sandboxes y las instantáneas. Cualquier persona con la clave podía leerlos.
-4. Si un miembro ha dejado la organización, revoque las claves de API que conocía.
+4. Si un miembro ha dejado la organización, revoque las claves de API de la organización que conocía.
 
 ## Secretos en los sandboxes {#secrets}
 

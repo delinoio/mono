@@ -1,6 +1,6 @@
 # Sandboxes
 
-Un sandbox es una máquina virtual en uno de sus dispositivos. Todos los miembros y todas las claves de API de una organización pueden crear sandboxes, y usar y eliminar todos los de la organización.
+Un sandbox es una máquina virtual en uno de sus dispositivos. Todas las personas con [acceso a OwnSand](/es/guide/ownsand/organizations#roles), y todas las claves de API de la organización, pueden crear sandboxes, y usar y eliminar los de la organización. No ven los sandboxes que crea [SandRun](/es/guide/sandrun), pero estos ocupan capacidad en los mismos dispositivos.
 
 ## Crear un sandbox {#create}
 

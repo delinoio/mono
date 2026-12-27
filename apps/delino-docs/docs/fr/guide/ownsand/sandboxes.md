@@ -1,6 +1,6 @@
 # Bacs à sable
 
-Un bac à sable est une machine virtuelle sur l’un de vos appareils. Tous les membres et toutes les clés API d’une organisation peuvent créer des bacs à sable, et utiliser ou supprimer tous ceux de l’organisation.
+Un bac à sable est une machine virtuelle sur l’un de vos appareils. Toute personne ayant [accès à OwnSand](/fr/guide/ownsand/organizations#roles), ainsi que toute clé API de l’organisation, peut créer des bacs à sable, et utiliser ou supprimer ceux de l’organisation. Les bacs à sable créés par [SandRun](/fr/guide/sandrun) ne leur sont pas visibles, mais ils occupent de la capacité sur les mêmes appareils.
 
 ## Créer un bac à sable {#create}
 

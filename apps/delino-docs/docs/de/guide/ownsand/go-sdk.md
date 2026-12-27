@@ -27,7 +27,7 @@ Ohne Optionen liest der Client den API-Schlüssel aus `OWNSAND_API_KEY` und die 
 
 | Option           | Standardwert                    | Bedeutung                                                                 |
 | ---------------- | ------------------------------- | ------------------------------------------------------------------------- |
-| `APIKey`         | `OWNSAND_API_KEY`               | API-Schlüssel der Organisation                                            |
+| `APIKey`         | `OWNSAND_API_KEY`               | API-Schlüssel der Organisation oder persönlicher                          |
 | `OrganizationID` | `OWNSAND_ORG`                   | Organisation für alle Aufrufe                                             |
 | `Transport`      | `ownsand.TransportAuto`         | `TransportAuto`, `TransportPeerToPeer` oder `TransportRelay`              |
 | `Logger`         | keine Protokollierung           | `*slog.Logger`. Er erhält niemals Zugangsdaten, Befehle oder Dateiinhalte |

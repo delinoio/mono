@@ -26,7 +26,7 @@
 
 ## 로그인 {#sign-in}
 
-CLI는 조직의 [API 키](/ko/guide/ownsand/organizations#api-keys)를 사용합니다.
+CLI는 조직 또는 개인 [API 키](/ko/guide/ownsand/organizations#api-keys)를 사용합니다.
 
 ```bash
 read -rs -p 'API key: ' OWNSAND_API_KEY
@@ -43,7 +43,7 @@ $env:OWNSAND_ORG = '<organization-id>'
 delino ownsand device list
 ```
 
-일부 명령어는 로그인한 사용자만 실행할 수 있으며, API 키를 사용하면 `permission_denied` 오류로 거부됩니다. 아래 표에서는 이러한 명령어를 **사용자**로 표시합니다. CLI에는 사용자 로그인을 위한 `delino login` 명령어가 있지만, `DELINO_LOGTO_ENDPOINT`와 `DELINO_LOGTO_APP_ID` 설정이 필요하며 Delino는 이 버전에서 해당 설정값을 공개하지 않습니다. 이러한 작업에는 콘솔을 사용하세요.
+일부 명령은 로그인한 사용자만 실행할 수 있으며, API 키를 사용하면 `permission_denied` 오류로 거부됩니다. 아래 표에서는 이러한 명령을 **사용자**로 표시합니다. CLI에는 사용자 로그인을 위한 `delino login` 명령이 있지만, `DELINO_LOGTO_ENDPOINT`와 `DELINO_LOGTO_APP_ID` 설정이 필요하며 Delino는 이 버전에서 해당 설정값을 공개하지 않습니다. 이러한 작업에는 콘솔을 사용하세요.
 
 ## 명령 {#commands}
 
@@ -96,9 +96,9 @@ delino ownsand device list
 
 ### 조직
 
-[Delino Console](https://console.delino.io)의 **설정** → **멤버**에서 팀 멤버를 관리하세요. 소유자만 관리자를 지정하거나 소유권을 이전할 수 있습니다. 관리자는 일반 멤버를 삭제할 수 있습니다. 소유자는 모든 제품의 관리자입니다. 조직 관리자를 포함한 다른 멤버에게는 소유자가 **설정** → **권한**에서 제품별로 접근 권한을 부여합니다.
+[Delino Console](https://console.delino.io)의 **설정** → **멤버**에서 팀 멤버를 관리하세요. 소유자만 관리자를 지정하거나 소유권을 이전할 수 있습니다. 관리자는 일반 멤버를 제거할 수 있습니다. 소유자는 모든 제품의 관리자입니다. 조직 관리자를 포함한 다른 멤버에게는 소유자가 **설정** → **권한**에서 제품별로 접근 권한을 부여합니다.
 
-Delino 호스팅 환경에서는 팀 생성, 소유권 이전, 삭제, 초대에 Console을 사용하세요. 이 작업을 위한 CLI 명령은 독립 실행형 배포에만 적용됩니다.
+Delino 호스팅 환경에서는 Delino Console에서 팀과 멤버를 관리하세요. `member` 명령과 `org create`, `org transfer`, `org delete`는 독립 실행형 배포에서만 작동합니다.
 
 | 명령                                                      | 접근 권한 | 플래그                                              |
 | --------------------------------------------------------- | --------- | --------------------------------------------------- |

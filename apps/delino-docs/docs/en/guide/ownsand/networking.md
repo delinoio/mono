@@ -48,7 +48,7 @@ The CLI and the SDK use two connections:
 
 For the data, they first try a direct connection to the device. It is an encrypted WebRTC data channel over UDP between your computer and the device. Both sides use OwnSand's STUN service to find their public addresses. In most networks, you do not need to open an inbound port.
 
-If the direct connection fails, they use the relay. The relay forwards the data through Delino servers over HTTPS. Delino can process the data on this path, but it does not store it or write it to logs. The relay has a [price for each GiB](/guide/accounts-billing/prices). To never use the relay, set `OWNSAND_TRANSPORT=peer-to-peer`.
+If the direct connection fails, they use the relay. The relay forwards the data through Delino servers over HTTPS. Delino can process the data on this path, but it does not store it or write it to logs. The relay has a [price for each GiB](/guide/accounts-billing/prices). To never use the relay, set `OWNSAND_TRANSPORT=peer-to-peer` for the CLI, or `ownsand.TransportPeerToPeer` in the Go SDK.
 
 ## Firewall rules {#firewall}
 

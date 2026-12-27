@@ -26,7 +26,7 @@
 
 ## ログイン {#sign-in}
 
-CLI では組織の [API キー](/ja/guide/ownsand/organizations#api-keys)を使用します。
+CLI では組織または個人用の [API キー](/ja/guide/ownsand/organizations#api-keys)を使用します。
 
 ```bash
 read -rs -p 'API key: ' OWNSAND_API_KEY
@@ -98,7 +98,7 @@ delino ownsand device list
 
 [Delino Console](https://console.delino.io) の **設定** → **メンバー** でチームのメンバーを管理してください。管理者の指定とオーナー権限の譲渡はオーナーのみ可能です。管理者は一般メンバーを削除できます。 オーナーはすべての製品の管理者です。組織の管理者を含むほかのメンバーには、オーナーが **設定** → **権限** で製品ごとにアクセス権を付与します。
 
-Delino のホスト環境では、チームの作成、譲渡、削除、招待に Console を使ってください。これらの CLI コマンドはスタンドアロン環境用です。
+Delino のホスト環境では、Delino Console でチームとメンバーを管理してください。`member` コマンドと `org create`、`org transfer`、`org delete` は、スタンドアロン環境でのみ使用できます。
 
 | コマンド                                                  | アクセス | フラグ                                                     |
 | --------------------------------------------------------- | -------- | ---------------------------------------------------------- |

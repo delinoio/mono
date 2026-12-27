@@ -52,7 +52,7 @@ The command runs on the device, independently of the connection. If the connecti
 - Ctrl+C ends only the CLI. The command keeps running in the sandbox. To stop a command, use `--timeout`, or stop its process with a second command.
 - The CLI cannot attach to a command that it started earlier. The SDK can do this.
 - When the timeout is reached, OwnSand asks the processes in a Linux or macOS sandbox to stop, and kills them 10 seconds later. In a Windows sandbox, it ends them immediately.
-- In case the connection breaks, the device keeps the last 8 MiB of standard output and of standard error. If the CLI misses more output than that, it prints `warning: output was lost`. If the output is large, write it to a file in the sandbox and read the file.
+- The device keeps the last 8 MiB of standard output and of standard error, so that the CLI can catch up after a broken connection. If the CLI misses more output than that, it prints `warning: output was lost`. If the output is large, write it to a file in the sandbox and read the file.
 
 To start a process that keeps running after the command ends, put it in the background and send its output to a file:
 

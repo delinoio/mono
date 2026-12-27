@@ -1,6 +1,6 @@
 # Gerenciar dispositivos
 
-Os proprietários e administradores da organização podem definir os limites de um dispositivo, controlar suas atualizações e removê-lo. Todos os membros podem ver os dispositivos.
+O proprietário e os [administradores](/pt-BR/guide/ownsand/organizations#roles) do OwnSand podem definir os limites de um dispositivo, controlar suas atualizações e removê-lo. Qualquer pessoa com acesso ao OwnSand pode ver os dispositivos.
 
 ## Estados do dispositivo
 
@@ -43,7 +43,7 @@ O OwnSand não tem uma opção para desativar um dispositivo. Para impedir que e
 
 1. Anote os limites atuais.
 2. Defina os limites de vCPUs, memória e disco como `0` e salve-os. Os novos sandboxes serão encaminhados para outros dispositivos.
-3. Aguarde até que os sandboxes sejam encerrados ou exclua-os. Filtre a lista de sandboxes por dispositivo para vê-los.
+3. Aguarde até que os sandboxes sejam encerrados ou exclua-os. Filtre a lista de sandboxes por dispositivo para vê-los. A lista não mostra os sandboxes que o SandRun cria. Aguarde o encerramento deles ou cancele o trabalho correspondente no SandRun.
 4. Faça a manutenção.
 5. Restaure os valores anteriores dos limites.
 

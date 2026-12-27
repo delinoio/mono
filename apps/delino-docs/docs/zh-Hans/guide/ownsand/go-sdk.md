@@ -27,7 +27,7 @@ client, err := ownsand.New(ownsand.Options{})
 
 | 选项             | 默认值                          | 含义                                                       |
 | ---------------- | ------------------------------- | ---------------------------------------------------------- |
-| `APIKey`         | `OWNSAND_API_KEY`               | 组织的 API 密钥                                            |
+| `APIKey`         | `OWNSAND_API_KEY`               | 组织或个人的 API 密钥                                      |
 | `OrganizationID` | `OWNSAND_ORG`                   | 所有调用使用的组织                                         |
 | `Transport`      | `ownsand.TransportAuto`         | `TransportAuto`、`TransportPeerToPeer` 或 `TransportRelay` |
 | `Logger`         | 不记录日志                      | `*slog.Logger`。它绝不会收到凭据、命令或文件内容           |

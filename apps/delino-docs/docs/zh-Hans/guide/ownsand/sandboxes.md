@@ -1,6 +1,6 @@
 # 沙箱
 
-沙箱是在您的一台设备上运行的虚拟机。组织中的每位成员和每个 API 密钥都可以创建沙箱，也可以使用和删除该组织的所有沙箱。
+沙箱是在您的一台设备上运行的虚拟机。[有权访问 OwnSand](/zh-Hans/guide/ownsand/organizations#roles) 的人和组织的任何 API 密钥都可以创建沙箱，也可以使用和删除该组织的沙箱。他们看不到 [SandRun](/zh-Hans/guide/sandrun) 创建的沙箱，但这些沙箱会占用同一批设备的容量。
 
 ## 创建沙箱 {#create}
 
