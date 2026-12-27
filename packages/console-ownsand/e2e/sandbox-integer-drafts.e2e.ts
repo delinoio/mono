@@ -162,3 +162,25 @@ describe("sandbox create TTL integer drafts", () => {
     }
   }
 });
+
+describe("sandbox create corrected values", () => {
+  testCreateForm(
+    "clears the message and the invalid state after a correction and blur",
+    async ({ browser, screen, attempts }) => {
+      const dialog = screen.getByRole("dialog", "Create a sandbox");
+      const vcpus = dialog.getByLabel("vCPUs");
+      const error = dialog.getByText("Enter at least 1 vCPU.");
+
+      await vcpus.fill("0");
+      await dialog.getByRole("button", "Create").tap();
+      await expect(error).toBeVisible();
+      await expect(vcpus).toHaveAttribute("aria-invalid", "true");
+
+      await vcpus.fill("2");
+      await browser.keyboard.press("Tab");
+      await expect(error).not.toBeVisible();
+      await expect(vcpus).not.toHaveAttribute("aria-invalid", "true");
+      expect(await attempts(), "CreateSandbox attempts").toBe(0);
+    },
+  );
+});
