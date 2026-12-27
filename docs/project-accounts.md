@@ -30,6 +30,8 @@ The project has two deployables. The web app is a static single-page application
 
 ## Cross-Domain Invariants
 
+- Accounts owns the [shared organization directory](protos-accounts-api-contract.md#shared-organizations) for [Delino Console](project-console.md) and product APIs. Billing account membership does not imply product access or organization membership, or conversely.
+
 - Component IDs:
 
 | Component ID   | Path                    | Production origin                |

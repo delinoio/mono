@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package delino.accounts.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/delinoio/mono/protos/delino/accounts/v1;accountsv1";
+
+enum OrganizationKind {
+  ORGANIZATION_KIND_UNSPECIFIED = 0;
+  ORGANIZATION_KIND_PERSONAL = 1;
+  ORGANIZATION_KIND_TEAM = 2;
+}
+
+enum OrganizationRole {
+  ORGANIZATION_ROLE_UNSPECIFIED = 0;
+  ORGANIZATION_ROLE_OWNER = 1;
+  ORGANIZATION_ROLE_ADMIN = 2;
+  ORGANIZATION_ROLE_MEMBER = 3;
+}
+
+enum Product {
+  PRODUCT_UNSPECIFIED = 0;
+  PRODUCT_OWNSAND = 1;
+  PRODUCT_SANDRUN = 2;
+  PRODUCT_SANDCREW = 3;
+  PRODUCT_SANDFLOW = 4;
+  PRODUCT_GATEWAY = 5;
+}
+
+enum ProductRole {
+  PRODUCT_ROLE_UNSPECIFIED = 0;
+  PRODUCT_ROLE_ADMIN = 1;
+  PRODUCT_ROLE_MEMBER = 2;
+}
+
+message ProductGrant {
+  Product product = 1;
+  ProductRole role = 2;
+}
+
+message ProductActivation {
+  Product product = 1;
+  google.protobuf.Timestamp activate_time = 2;
+}
+
+message OrganizationMember {
+  string membership_id = 1;
+  string user_id = 2;
+  OrganizationRole role = 3;
+  repeated ProductGrant grants = 4;
+}
+
+message Organization {
+  string organization_id = 1;
+  string slug = 2;
+  string name = 3;
+  OrganizationKind kind = 4;
+  OrganizationMember membership = 5;
+  repeated ProductActivation activations = 6;
+  google.protobuf.Timestamp create_time = 7;
+}
+
+service OrganizationService {
+  rpc EnsurePersonalOrganization(EnsurePersonalOrganizationRequest) returns (EnsurePersonalOrganizationResponse);
+  rpc CreateOrganization(CreateOrganizationRequest) returns (CreateOrganizationResponse);
+  rpc ListOrganizations(ListOrganizationsRequest) returns (ListOrganizationsResponse);
+  rpc GetOrganization(GetOrganizationRequest) returns (GetOrganizationResponse);
+  rpc RenameOrganization(RenameOrganizationRequest) returns (RenameOrganizationResponse);
+  rpc DeleteOrganization(DeleteOrganizationRequest) returns (DeleteOrganizationResponse);
+  rpc ListOrganizationMembers(ListOrganizationMembersRequest) returns (ListOrganizationMembersResponse);
+  rpc InviteOrganizationMember(InviteOrganizationMemberRequest) returns (InviteOrganizationMemberResponse);
+  rpc RevokeOrganizationInvitation(RevokeOrganizationInvitationRequest) returns (RevokeOrganizationInvitationResponse);
+  rpc AcceptOrganizationInvitation(AcceptOrganizationInvitationRequest) returns (AcceptOrganizationInvitationResponse);
+  rpc SetOrganizationRole(SetOrganizationRoleRequest) returns (SetOrganizationRoleResponse);
+  rpc RemoveOrganizationMember(RemoveOrganizationMemberRequest) returns (RemoveOrganizationMemberResponse);
+  rpc TransferOrganizationOwnership(TransferOrganizationOwnershipRequest) returns (TransferOrganizationOwnershipResponse);
+  rpc SetProductAccess(SetProductAccessRequest) returns (SetProductAccessResponse);
+  rpc RevokeProductAccess(RevokeProductAccessRequest) returns (RevokeProductAccessResponse);
+}
+
+service ProductAccessService {
+  rpc CheckProductAccess(CheckProductAccessRequest) returns (CheckProductAccessResponse);
+  rpc RecordProductActivation(RecordProductActivationRequest) returns (RecordProductActivationResponse);
+}
+
+message EnsurePersonalOrganizationRequest {}
+message EnsurePersonalOrganizationResponse {
+  Organization organization = 1;
+}
+message CreateOrganizationRequest {
+  string name = 1;
+  string slug = 2;
+}
+message CreateOrganizationResponse {
+  Organization organization = 1;
+}
+message ListOrganizationsRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+message ListOrganizationsResponse {
+  repeated Organization organizations = 1;
+  string next_page_token = 2;
+}
+message GetOrganizationRequest {
+  oneof key {
+    string organization_id = 1;
+    string slug = 2;
+  }
+}
+message GetOrganizationResponse {
+  Organization organization = 1;
+}
+message RenameOrganizationRequest {
+  string organization_id = 1;
+  string name = 2;
+}
+message RenameOrganizationResponse {}
+message DeleteOrganizationRequest {
+  string organization_id = 1;
+}
+message DeleteOrganizationResponse {}
+message ListOrganizationMembersRequest {
+  string organization_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+message ListOrganizationMembersResponse {
+  repeated OrganizationMember members = 1;
+  string next_page_token = 2;
+}
+message InviteOrganizationMemberRequest {
+  string organization_id = 1;
+  string email = 2;
+}
+message InviteOrganizationMemberResponse {
+  string invitation_id = 1;
+  google.protobuf.Timestamp expire_time = 2;
+}
+message RevokeOrganizationInvitationRequest {
+  string organization_id = 1;
+  string invitation_id = 2;
+}
+message RevokeOrganizationInvitationResponse {}
+message AcceptOrganizationInvitationRequest {
+  string invitation_id = 1;
+}
+message AcceptOrganizationInvitationResponse {
+  Organization organization = 1;
+}
+message SetOrganizationRoleRequest {
+  string organization_id = 1;
+  string membership_id = 2;
+  OrganizationRole role = 3;
+}
+message SetOrganizationRoleResponse {}
+message RemoveOrganizationMemberRequest {
+  string organization_id = 1;
+  string membership_id = 2;
+}
+message RemoveOrganizationMemberResponse {}
+message TransferOrganizationOwnershipRequest {
+  string organization_id = 1;
+  string membership_id = 2;
+}
+message TransferOrganizationOwnershipResponse {}
+message SetProductAccessRequest {
+  string organization_id = 1;
+  string membership_id = 2;
+  ProductGrant grant = 3;
+}
+message SetProductAccessResponse {}
+message RevokeProductAccessRequest {
+  string organization_id = 1;
+  string membership_id = 2;
+  Product product = 3;
+}
+message RevokeProductAccessResponse {}
+message CheckProductAccessRequest {
+  string organization_id = 1;
+  string user_id = 2;
+  Product product = 3;
+}
+message CheckProductAccessResponse {
+  string membership_id = 1;
+  ProductRole role = 2;
+}
+message RecordProductActivationRequest {
+  string organization_id = 1;
+  string membership_id = 2;
+  Product product = 3;
+}
+message RecordProductActivationResponse {
+  ProductActivation activation = 1;
+}
