@@ -97,6 +97,10 @@ function enrollmentCommand(token: string): string {
   return `printf '%s\\n' '${token.replaceAll("'", "'\\''")}' | ownsand-agent enroll`;
 }
 
+function sandboxExecCommand(sandboxId: string): string {
+  return `delino ownsand sandbox exec ${sandboxId} -- sh`;
+}
+
 function isSnapshotPending(snapshot: {
   state: SnapshotState;
   exportState: SnapshotExportState;
@@ -678,7 +682,7 @@ export function EnvironmentsWorkspace({
                       )}
                     />
                     <div className="terminal-panel">
-                      {`$ ownsand exec ${selectedSandbox.sandboxId} -- sh\n# State: ${t(sandboxLabels[selectedSandbox.state] ?? "enum.unknown")}\n# Disk: ${selectedSandbox.resources?.diskGib ?? 0} GiB · Network: ${NetworkMode[selectedSandbox.network?.mode ?? NetworkMode.OUTBOUND]}`}
+                      {`$ ${sandboxExecCommand(selectedSandbox.sandboxId)}\n# State: ${t(sandboxLabels[selectedSandbox.state] ?? "enum.unknown")}\n# Disk: ${selectedSandbox.resources?.diskGib ?? 0} GiB · Network: ${NetworkMode[selectedSandbox.network?.mode ?? NetworkMode.OUTBOUND]}`}
                     </div>
                     <div className="form-actions">
                       <Button
@@ -686,7 +690,7 @@ export function EnvironmentsWorkspace({
                         variant={ButtonVariant.Secondary}
                         onClick={() => {
                           void navigator.clipboard?.writeText(
-                            `ownsand exec ${selectedSandbox.sandboxId} -- sh`,
+                            sandboxExecCommand(selectedSandbox.sandboxId),
                           );
                           toast.success(t("common.copied"));
                         }}

@@ -251,6 +251,46 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   expect(screen.getByText(/macOS/)).toBeTruthy();
 });
 
+test("displays and copies the supported delino ownsand sandbox exec command", async () => {
+  const copied: string[] = [];
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: (text: string) => {
+        copied.push(text);
+        return Promise.resolve();
+      },
+    },
+  });
+  try {
+    const backend = signedIn({
+      ListSessions: () => ({ sessions: [] }),
+      ListDevices: () => ({ devices: [] }),
+      ListSandboxes: () => ({
+        sandboxes: [
+          {
+            sandboxId: "box-exec",
+            state: "SANDBOX_STATE_RUNNING",
+            deviceId: "d",
+          },
+        ],
+      }),
+    });
+    renderApp(backend, "#/environments/org");
+    expect(
+      await screen.findByText(/\$ delino ownsand sandbox exec box-exec -- sh/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Copy shell command" }));
+    expect(copied).toEqual(["delino ownsand sandbox exec box-exec -- sh"]);
+  } finally {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: originalClipboard,
+    });
+  }
+});
+
 test("reuses the sandbox idempotency key on failure and consumes it after success", async () => {
   const keys: string[] = [];
   const backend = signedIn({
