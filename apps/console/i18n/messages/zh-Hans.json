@@ -54,6 +54,7 @@
   "organizationSettings": "组织设置",
   "manageMembers": "管理成员",
   "open": "打开",
+  "openProduct": "打开 {name}",
   "backToOrganizations": "返回我的组织",
   "backToOverview": "返回概览",
   "languageLoadFailed": "无法加载{language}。请重试。",

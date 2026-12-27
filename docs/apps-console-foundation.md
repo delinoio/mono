@@ -20,7 +20,7 @@ A successful Create organization opens the new team while the dialog that sent t
 
 ## Interfaces and Contracts
 
-The home link in the top bar and the sign-in, loading and authentication error cards show the Delino Console logo. The product switcher and catalog show each product’s own logo.
+The home link in the top bar and the sign-in, loading and authentication error cards show the Delino Console logo. The product switcher and catalog show each product’s own logo. Each catalog shortcut shows “Open”, and its accessible name also contains the product name, so the links list tells the shortcuts apart.
 
 Users can install Delino Console from the browser’s install or Add to Home Screen menu. All Console routes share one app identity and the Console logo. The home screen icon opens a standalone window at `/`, even when the user installed the app from a product or invitation link. The app requires a network connection and follows the usual sign-in and organization selection rules.
 
