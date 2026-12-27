@@ -606,3 +606,17 @@ test("only reuses a local BYOA session ID when agent and directory match", () =>
     ),
   ).toBeUndefined();
 });
+
+test("opens the native BYOA folder picker without requiring a typed path", async () => {
+  const backend = new FakeBackend()
+    .on("byoa_dirs_read", () => [])
+    .on("byoa_dirs_add", () => ["/Users/test/project"]);
+  renderApp(backend, "#/settings");
+  const addButton = await screen.findByRole("button", {
+    name: /\+ Add folder/,
+  });
+  expect((addButton as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(addButton);
+  expect(await screen.findByText("/Users/test/project")).toBeTruthy();
+  expect(backend.argsOf("byoa_dirs_add")).toEqual([{}]);
+});

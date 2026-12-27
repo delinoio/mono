@@ -16,7 +16,6 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { EmptyState } from "delino-ui/empty-state";
 import { PageHeader } from "delino-ui/page-header";
 import { Select, SelectOption } from "delino-ui/select";
-import { TextField } from "delino-ui/text-field";
 import { Textarea } from "delino-ui/textarea";
 import { toast } from "delino-ui/toast";
 import { useCallback, useMemo, useState } from "react";
@@ -41,7 +40,7 @@ export function useAllowedDirs() {
     },
   });
   const add = useMutation({
-    mutationFn: (path: string) => call<string[]>("byoa_dirs_add", { path }),
+    mutationFn: () => call<string[]>("byoa_dirs_add"),
     onSuccess: (next) => queryClient.setQueryData(BYOA_DIRS_KEY, next),
   });
   const remove = useMutation({
@@ -54,41 +53,34 @@ export function useAllowedDirs() {
 export function AllowedFoldersCard() {
   const { t } = useI18n();
   const { list, add, remove } = useAllowedDirs();
-  const [pathInput, setPathInput] = useState("");
   const dirs = list.data ?? [];
 
   return (
-    <SectionCard title={t("byoa.folders.title")} count={dirs.length}>
-      <p className="muted section-lead">{t("byoa.folders.description")}</p>
-      <form
-        className="inline-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const trimmed = pathInput.trim();
-          if (!trimmed || add.isPending) return;
-          add.mutate(trimmed, {
-            onSuccess: () => {
-              setPathInput("");
-              toast.success(t("byoa.folders.added"));
-            },
-            onError: () => toast.error(t("byoa.folders.invalid")),
-          });
-        }}
-      >
-        <TextField
-          label={t("byoa.folders.pathLabel")}
-          placeholder="/Users/you/projects/app"
-          value={pathInput}
-          onValueChange={setPathInput}
-        />
+    <SectionCard
+      title={t("byoa.folders.title")}
+      count={dirs.length}
+      action={
         <Button
-          type="submit"
-          size={ButtonSize.Medium}
-          disabled={add.isPending || !pathInput.trim()}
+          type="button"
+          size={ButtonSize.Small}
+          disabled={add.isPending}
+          onClick={() => {
+            const previous = new Set(dirs);
+            add.mutate(undefined, {
+              onSuccess: (next) => {
+                if (next.some((dir) => !previous.has(dir))) {
+                  toast.success(t("byoa.folders.added"));
+                }
+              },
+              onError: () => toast.error(t("error.internal")),
+            });
+          }}
         >
           + {t("byoa.folders.add")}
         </Button>
-      </form>
+      }
+    >
+      <p className="muted section-lead">{t("byoa.folders.description")}</p>
       {dirs.length === 0 ? (
         <EmptyState title={t("byoa.folders.empty")} />
       ) : (
