@@ -338,6 +338,12 @@ func (e *env) checkBaseDiskSizing(rt vmruntime.Runtime, rootfs, vmsDir string) {
 		entry.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
 		e.t.Fatalf("undersized create: entry %v, error %v", entry, err)
 	}
+	// The generic create failure has the same code and record, so only the
+	// message shows that the agent reports both disk sizes.
+	const wantMessage = "the sandbox disk needs at least 2 GiB, not the requested 1 GiB"
+	if commandErr.Message != wantMessage {
+		e.t.Fatalf("undersized create: message %q, want %q", commandErr.Message, wantMessage)
+	}
 	if ids, err := rt.Running(ctx); err != nil || len(ids) != 0 {
 		e.t.Fatalf("running VMs after undersized create: %v, error %v", ids, err)
 	}
