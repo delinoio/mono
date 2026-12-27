@@ -112,6 +112,14 @@ function rendersDescription(node: React.ReactNode): boolean {
   return false;
 }
 
+/** Whether `render` is an element that carries its own `id`. */
+function renderSetsId(render: unknown): boolean {
+  return (
+    React.isValidElement<{ id?: unknown }>(render) &&
+    render.props.id !== undefined
+  );
+}
+
 /**
  * Returns `elementProps` with `aria-describedby` that names the generated
  * description element.
@@ -121,9 +129,11 @@ function rendersDescription(node: React.ReactNode): boolean {
  * render) has the description paragraph but no reference to it. The wrapper
  * sees the description in the children before the SDK does. This covers only
  * a description that `rendersDescription` finds, and only a sheet with its
- * generated ID (a caller `id` on the content hides the drawer ID). It never
- * replaces a value that the SDK or the caller already set. Remove it when the
- * UI SDK links the description in server markup.
+ * generated ID: `DrawerContent` does not call this when the caller gave the
+ * content an `id`, because an ID that ends with `-content` could be the
+ * caller's own and the suffix cannot prove that the library generated it. It
+ * never replaces a value that the SDK or the caller already set. Remove it
+ * when the UI SDK links the description in server markup.
  */
 function describeSheet<Props extends Record<string, unknown>>(
   elementProps: Props,
@@ -162,9 +172,15 @@ export function DrawerContent<Payload = unknown>({
 }: DrawerContentProps<Payload>) {
   const modal = React.useContext(DrawerModalContext);
   const focus = usePanelInitialFocus(initialFocus, ref);
-  const described = rendersDescription(
-    typeof props.children === "function" ? null : props.children,
-  );
+  // A caller `id` on the content, or on a `render` element that the SDK merges
+  // into the sheet, replaces the generated ID. Then the description ID cannot
+  // be derived from it, so the wrapper leaves the reference to the SDK.
+  const described =
+    props.id === undefined &&
+    !renderSetsId(render) &&
+    rendersDescription(
+      typeof props.children === "function" ? null : props.children,
+    );
   return (
     <>
       {modal === undefined || modal === true ? (
