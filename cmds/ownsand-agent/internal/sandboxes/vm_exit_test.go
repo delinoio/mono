@@ -6,8 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -297,5 +300,124 @@ func TestExitedVMKeepsExpiredIdleDeadline(t *testing.T) {
 				t.Fatalf("end reason %v, want IDLE_TTL_EXPIRED", r)
 			}
 		})
+	}
+}
+
+// loseVMWithFailedSave stops the VM of the sandbox as a lost VM, lets the
+// runtime Delete succeed and fails the following save of the terminal record.
+// It returns when the failed end left the record in DELETING with the ending
+// flag cleared. restore makes the record file writable again.
+func (e *env) loseVMWithFailedSave(id string) (restore func()) {
+	e.t.Helper()
+	started, block := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(block) })
+	// Runs before the manager Close of the environment cleanup.
+	e.t.Cleanup(release)
+	vm := e.vm(id)
+	e.rt.mu.Lock()
+	e.rt.deleteStarted, e.rt.deleteBlock = started, block
+	e.rt.deleteCalls = 0
+	vm.stop()
+	e.rt.mu.Unlock()
+	select {
+	case <-started:
+	case <-time.After(waitStateTimeout):
+		e.t.Fatal("timed out waiting for the runtime Delete of the lost VM")
+	}
+	// DELETING is saved before the runtime Delete, so only the terminal save
+	// fails.
+	restore = breakFile(e.t, e.st.Path(store.SandboxesDir, id+".json"))
+	release()
+	waitFor(e.t, func() bool {
+		e.m.mu.Lock()
+		defer e.m.mu.Unlock()
+		sb := e.m.sandboxes[id]
+		return !sb.ending && sb.stopped
+	})
+	e.rt.mu.Lock()
+	e.rt.deleteBlock = nil
+	e.rt.mu.Unlock()
+	return restore
+}
+
+// TestFailedSaveOfLostVMEndRecordsPassedDeadline checks a lost VM whose stop
+// succeeded and whose terminal save failed. A later retry of the save records
+// the TTL end reason of a deadline that passed meanwhile and LOST_ON_DEVICE
+// otherwise, without a second runtime Delete or exec notification.
+func TestFailedSaveOfLostVMEndRecordsPassedDeadline(t *testing.T) {
+	const (
+		failed  = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
+		deleted = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+		lost    = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
+		idleTTL = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED
+		maxTTL  = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED
+	)
+	for _, tc := range []struct {
+		name      string
+		idle, max time.Duration
+		pause     bool
+		elapsed   time.Duration
+		wantState ownsandv1.SandboxState
+		wantEnd   ownsandv1.SandboxEndReason
+	}{
+		{name: "no deadline passed", idle: 5 * time.Minute, max: time.Hour, wantState: failed, wantEnd: lost},
+		{name: "idle passed", idle: 5 * time.Minute, max: time.Hour, elapsed: 10 * time.Minute, wantState: deleted, wantEnd: idleTTL},
+		{name: "max passed", idle: time.Hour, max: time.Hour, elapsed: 2 * time.Hour, wantState: deleted, wantEnd: maxTTL},
+		{name: "paused idle passed", idle: 5 * time.Minute, max: time.Hour, pause: true, elapsed: 10 * time.Minute, wantState: failed, wantEnd: lost},
+		{name: "paused max passed", idle: 5 * time.Minute, max: time.Hour, pause: true, elapsed: 2 * time.Hour, wantState: deleted, wantEnd: maxTTL},
+	} {
+		for _, retry := range []string{"tick", "delete"} {
+			t.Run(tc.name+"/"+retry, func(t *testing.T) {
+				ctx := context.Background()
+				e := newEnv(t)
+				id := e.create(tc.idle, tc.max).GetSandboxId()
+				if tc.pause {
+					if _, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id}); err != nil {
+						t.Fatalf("pause: %v", err)
+					}
+				}
+				restore := e.loseVMWithFailedSave(id)
+				e.clk.Advance(tc.elapsed)
+
+				// A retry whose save fails again keeps the saved record.
+				e.m.Tick(ctx, false)
+				e.m.bg.Wait()
+				entry := e.m.StateEntry(id)
+				e.m.mu.Lock()
+				reason := e.m.sandboxes[id].rec.EndReason
+				e.m.mu.Unlock()
+				if entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETING || reason != lost {
+					t.Fatalf("after a failed retry: %v %v, want DELETING LOST_ON_DEVICE", entry.GetState(), reason)
+				}
+				restore()
+
+				if retry == "delete" {
+					got, err := e.m.Delete(ctx, &ownsandv1.DeleteSandboxCommand{SandboxId: id})
+					if err != nil || got.GetState() != tc.wantState || got.GetEndReason() != tc.wantEnd {
+						t.Fatalf("delete = %v, %v, want %v %v", got, err, tc.wantState, tc.wantEnd)
+					}
+				} else {
+					e.m.Tick(ctx, false)
+					e.m.bg.Wait()
+				}
+
+				entry = e.m.StateEntry(id)
+				if entry.GetState() != tc.wantState || entry.GetEndReason() != tc.wantEnd {
+					t.Fatalf("state %v %v, want %v %v", entry.GetState(), entry.GetEndReason(), tc.wantState, tc.wantEnd)
+				}
+				if got := e.out.lastEntry(id); !proto.Equal(got, entry) {
+					t.Fatalf("reported entry %v, want %v", got, entry)
+				}
+				if saved := persistedRecord(t, e.st, id); !proto.Equal(saved.Entry(e.m.Epoch()), entry) {
+					t.Fatalf("persisted record %+v, want entry %v", saved, entry)
+				}
+				if calls := e.rt.deleteCallCount(); calls != 1 {
+					t.Fatalf("runtime Delete calls %d, want 1", calls)
+				}
+				if n := e.ex.endedCalls(id); n != 1 {
+					t.Fatalf("exec tracker notified %d times, want 1", n)
+				}
+			})
+		}
 	}
 }
