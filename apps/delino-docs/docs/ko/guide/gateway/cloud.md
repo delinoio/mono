@@ -80,7 +80,7 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
      -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
    ```
 
-실제 제공업체를 사용하려면 `cloud rpc`와 `--workspace`를 사용해 [제공업체 및 키](/ko/guide/gateway/providers)를 따릅니다. 키를 발급하기 전에 [한도](/ko/guide/gateway/policies)를 설정합니다. 애플리케이션에서 OpenAI SDK의 기본 URL은 `https://gateway.api.delino.io/v1`로, Anthropic과 Google SDK의 기본 URL은 `https://gateway.api.delino.io`로 설정합니다.
+실제 제공업체를 사용하려면 `cloud rpc`와 `--workspace`를 사용해 [제공업체 및 키](/ko/guide/gateway/providers)를 따릅니다. 키를 발급하기 전에 [한도](/ko/guide/gateway/policies)를 설정하세요. 애플리케이션에서 OpenAI SDK의 기본 URL은 `https://gateway.api.delino.io/v1`로, Anthropic과 Google SDK의 기본 URL은 `https://gateway.api.delino.io`로 설정하세요.
 
 다음 명령어도 Gateway Cloud에서 작동합니다.
 
@@ -117,7 +117,7 @@ macOS에서는 첫 번째 줄에 `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ`를 사용�
 
 `service.json` 파일에 토큰이 들어 있습니다. `Token` 값을 프로그램의 시크릿 관리자로 옮겨 `DELINO_GATEWAY_CLOUD_TOKEN`으로 저장한 다음 파일을 삭제합니다.
 
-- 프로그램에 컴퓨터의 별도 사용자 계정이 있다면 대신 `delino-gateway cloud login --token --save`로 [토큰을 저장](/ko/guide/gateway/cli#saved-login)할 수 있습니다.
+- 프로그램이 컴퓨터의 별도 사용자 계정에서 실행된다면 대신 `delino-gateway cloud login --token --save`로 [토큰을 저장](/ko/guide/gateway/cli#saved-login)할 수 있습니다.
 - `Scope`는 팀 또는 워크스페이스의 ID입니다. `ExpiresAt`은 선택 사항이며, 최대 365일 후까지 지정할 수 있습니다.
 - `Permissions`에는 `view`, `use`, `manage`, `manage_keys`를 포함할 수 있습니다. 계정을 연결하거나 풀을 변경하는 프로그램에는 `manage_keys`가 필요합니다. 새 계정을 확인하고 상태를 표시하려면 `view`도 필요합니다. 가상 키를 발급하려면 `manage`와 `use`가 필요합니다.
 - 이 토큰은 `cloud rpc`에서 작동하며, `--cloud` 옵션을 지정한 `account`, `setup`, `mcp` 명령어에서도 작동합니다. 추론을 실행하거나 Hybrid 설치 환경을 변경하거나 팀, 워크스페이스 또는 다른 서비스 토큰을 생성할 수 없습니다.
@@ -125,7 +125,7 @@ macOS에서는 첫 번째 줄에 `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ`를 사용�
 
 ## Hybrid로 직접 설치한 게이트웨이 관리 {#hybrid}
 
-Hybrid에서도 직접 설치한 설치 환경이 모든 요청을 처리하고 제공업체 키를 보관합니다. 설치 환경이 Gateway Cloud로 연결을 시작하므로 인바운드 접근을 허용할 필요가 없습니다.
+Hybrid에서도 직접 설치한 게이트웨이가 모든 요청을 처리하고 제공업체 키를 보관합니다. 게이트웨이 쪽에서 Gateway Cloud로 연결을 시작하므로 인바운드 접근을 허용할 필요가 없습니다.
 
 ### 설치 환경 연결
 
@@ -182,7 +182,7 @@ Hybrid에서도 직접 설치한 설치 환경이 모든 요청을 처리하고 
    delino-gateway cloud publish "$installation" <current-version> --input policy.json
    ```
 
-설치 환경은 몇 초 안에 새 버전을 확인하고 적용합니다. 그사이에 다른 사람이 정책을 게시했다면 명령어가 `failed_precondition` 오류와 함께 실패합니다. 이 경우 정책을 다시 확인합니다.
+설치 환경은 몇 초 안에 새 버전을 확인하고 적용합니다. 그사이에 다른 사람이 정책을 게시했다면 명령어가 `failed_precondition` 오류와 함께 실패합니다. 이 경우 정책을 다시 확인하세요.
 
 Hybrid가 활성화된 동안에는 설치 환경에서 제공업체, 별칭, 정책, 구성을 로컬에서 변경하거나 복원할 수 없습니다. 제공업체 키, 가상 키, 역할은 로컬에서 계속 관리되며 변경할 수 있습니다.
 
@@ -204,7 +204,7 @@ delino-gateway cloud list
 delino-gateway cloud get "$installation" --json
 ```
 
-결과에는 마지막으로 보고된 상태, `reportedUnix`에 기록된 보고 시각, 최대 168시간의 시간별 사용량이 포함됩니다. 오래된 상태일 수 있으므로 시각을 확인하세요. 더 오래된 사용량을 확인하려면 반환된 시간대 중 가장 오래된 시간대의 시작 시각을 Unix 초 단위로 설치 환경 ID 뒤에 추가합니다.
+결과에는 마지막으로 보고된 상태, `reportedUnix`에 기록된 보고 시각, 최대 168시간의 시간별 사용량이 포함됩니다. 오래된 상태일 수 있으므로 시각을 확인하세요. 더 오래된 사용량을 확인하려면 반환된 시간별 사용량 중 가장 이른 시각을 Unix 초 단위로 설치 환경 ID 뒤에 추가하세요.
 
 보고서 전송이 여러 번 실패하면 설치 환경이 그 보고서를 보류합니다. 문제를 해결한 다음 **Hybrid** 탭에서 **ID로 전송 재시도**를 사용하거나 `HeldIDs`의 `ID`를 지정해 `hybrid.replay`를 사용합니다.
 
@@ -218,7 +218,7 @@ delino-gateway cloud get "$installation" --json
 
 ### 연결 자격 증명 교체 또는 연결 폐기
 
-- `delino-gateway cloud rotate "$installation" --json`은 토큰과 서명 키를 교체합니다. 기존 값은 즉시 작동을 멈추므로 현재 정책이 만료되기 전에 모든 프로세스에 새 값을 설정합니다.
+- `delino-gateway cloud rotate "$installation" --json`은 토큰과 서명 키를 교체합니다. 기존 값은 즉시 작동을 멈추므로 현재 정책이 만료되기 전에 모든 프로세스에 새 값을 설정하세요.
 - `delino-gateway cloud revoke "$installation"`은 등록을 영구적으로 종료합니다. 설치 환경은 마지막 정책으로 최대 5분 동안 계속 작동할 수 있습니다. Gateway Cloud 없이 설치 환경을 사용하려면 `HYBRID` 관련 설정을 제거하고 설치 환경을 다시 시작합니다. 마지막 정책은 로컬 구성으로 남습니다.
 
 ## 다음 단계

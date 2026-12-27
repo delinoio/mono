@@ -26,7 +26,7 @@
 
 | 메시지                                                                                                   | 원인 및 해결 방법                                                                                                       |
 | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `incompatible installation state. Use a new database for Delino Gateway`                                 | 다른 옛 제품의 데이터베이스입니다. 빈 데이터베이스를 사용하세요.                                                        |
+| `incompatible installation state. Use a new database for Delino Gateway`                                 | 이전에 쓰던 다른 제품의 데이터베이스입니다. 빈 데이터베이스를 사용하세요.                                               |
 | `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login` | 설정이 잘못되었거나, 비밀번호가 12바이트 미만이거나, 이메일 주소가 유효하지 않거나, 소유자가 이미 존재합니다.           |
 | `This Gateway build includes the API and CLI only.`                                                      | 콘솔 없이 빌드된 실행 파일입니다. 릴리스를 사용하거나 [콘솔을 포함해 빌드하세요](/ko/guide/gateway/installation#build). |
 
