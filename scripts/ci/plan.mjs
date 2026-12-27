@@ -183,6 +183,7 @@ const e2eInputs = new Set([
 export const e2eWorkspacePackages = [
   "apps/gateway/",
   "apps/gateway-cloud/",
+  "apps/sandcrew/",
   "apps/sandflow/",
   "packages/byoa-react/",
   "packages/delino-auth/",

@@ -4,11 +4,12 @@ import { useTransport } from "@connectrpc/connect-query";
 import {
   OrganizationKind,
   OrganizationService,
+  Product,
   type Organization,
 } from "@delino/accounts-protos/v1/organization_pb";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useEffect, useMemo } from "react";
 import { access, products } from "./catalog.ts";
 import { useChange } from "./changes.ts";
 import { useI18n } from "./i18n.ts";
@@ -17,6 +18,13 @@ import { Settings } from "./Settings.tsx";
 function openOrganization(org?: Organization) {
   if (!org) throw new Error("Missing organization");
   window.location.replace(`/${org.slug}/`);
+}
+
+function NotificationTarget({ target }: { target: string }) {
+  useEffect(() => {
+    window.location.replace(target);
+  }, [target]);
+  return null;
 }
 
 export function Directory({
@@ -92,13 +100,29 @@ export function Directory({
   const invitation = slug === "invite" && section && !rest.length;
   const selected = products.find((item) => item.path === section);
   const missing = <p role="alert">{t("missing")}</p>;
+  if (slug === "orgs" && rest.length === 2 && rest[0] === "sessions") {
+    const target = directory.data.find(
+      (item) => item.organizationId === section,
+    );
+    if (
+      !target?.membership ||
+      !access(target.membership, Product.SANDCREW) ||
+      !/^[0-9a-f-]+$/i.test(rest[1])
+    )
+      return missing;
+    return (
+      <NotificationTarget
+        target={`/${encodeURIComponent(target.slug)}/sandcrew/sessions/${encodeURIComponent(rest[1])}`}
+      />
+    );
+  }
   const membership = org?.membership;
   const renderProduct = selected && modules?.[selected.path];
   if (
     org &&
     membership &&
     selected &&
-    !rest.length &&
+    (!rest.length || selected.path === "sandcrew") &&
     access(membership, selected.product) &&
     renderProduct
   ) {

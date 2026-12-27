@@ -311,6 +311,7 @@ const expectedPassThroughEnv = {
     "PUBLIC_GATEWAY_API_ORIGIN",
     "PUBLIC_LOGTO_APP_ID",
     "PUBLIC_LOGTO_ENDPOINT",
+    "PUBLIC_SANDCREW_API_ORIGIN",
     "PUBLIC_SANDFLOW_API_ORIGIN",
   ],
   "@apps/sandflow#dev": [

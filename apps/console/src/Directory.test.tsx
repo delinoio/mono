@@ -78,6 +78,27 @@ function mount(
   );
 }
 
+test("a session link resolves the selected team and its current user", async () => {
+  mount(
+    "/studio/sandcrew/sessions/chat",
+    {},
+    {
+      sandcrew: (org) => (
+        <p>
+          {org.organizationId}:{org.membership?.userId}
+        </p>
+      ),
+    },
+  );
+  await screen.findByText("shared:viewer");
+});
+
+test("a notification cannot fall back to another organization", async () => {
+  mount("/orgs/unknown/sessions/01");
+  await screen.findByRole("alert");
+  expect(screen.queryByText("Personal")).toBeNull();
+});
+
 test("restores a local path once, never a different origin or callback", () => {
   for (const value of [
     "//example.com",

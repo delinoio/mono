@@ -175,7 +175,7 @@ function Routes({ config }: { config: ConsoleConfig }) {
   }
 }
 
-function OrgPage({
+export function OrgPage({
   route,
 }: {
   route: Extract<Route, { organizationId: string }>;
