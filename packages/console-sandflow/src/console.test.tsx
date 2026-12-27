@@ -955,6 +955,14 @@ test("scopes all SandFlow CSS under .sandflow-root and scrolls code horizontally
     /\.sandflow-root \.code\s*\{[^}]*white-space:\s*pre;[^}]*overflow-x:\s*auto;[^}]*overflow-wrap:\s*normal;/s,
   );
 
+  // Long names stay inside their own buttons in a height-capped list.
+  expect(css).toMatch(
+    /\.sandflow-root \.choices > \*\s*\{[^}]*flex-shrink:\s*0;/s,
+  );
+  expect(css).toMatch(
+    /\.sandflow-root \.choices button\s*\{[^}]*overflow-wrap:\s*anywhere;/s,
+  );
+
   mount(<App config={readConfig({})} />);
   expect(document.querySelector(".sandflow-root")).not.toBeNull();
   expect(document.querySelector(".sandflow-standalone-topbar")).not.toBeNull();
