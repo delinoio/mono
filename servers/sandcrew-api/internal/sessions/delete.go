@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/events"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
 )
 
 // Delete deletes the dev session, then the session with its transcript in one
@@ -16,6 +17,7 @@ import (
 // every object key in that transaction, so a failed object deletion only
 // leaves work for the sweeper.
 func (s *Service) Delete(ctx context.Context, cur *Session) error {
+	ctx = sandrun.WithOrigin(ctx, cur.Runtime.OriginClientID)
 	if !Terminal(cur.DevState) {
 		if err := s.deleteDev(ctx, cur.OwnerUserID, cur.OrganizationID, cur.DevSessionID); err != nil {
 			return Upstream(err)

@@ -14,7 +14,9 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/delinoio/mono/go/uuidv7"
+	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/internal/logtomachine"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/analytics"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/api"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/auth"
@@ -92,13 +94,17 @@ func New(ctx context.Context, c config.Config, d *db.DB, o Options) (*App, error
 	public := &api.Service{Draining: draining, DB: d, SandRun: client, Sessions: service, Reader: reader, Keys: c.Keys, VAPID: c.VAPID, Hub: hub, Limits: server.NewLimits(time.Now),
 		Analytics: queue, Log: o.Log, InstanceID: instance, Watch: o.Watch, Members: membership.NewCache(client, o.Membership),
 		Tokens: auth.NewLogtoValidator(auth.LogtoConfig{Issuer: c.LogtoIssuer, JWKSURL: c.LogtoJWKSURL, Audience: c.LogtoAudience})}
+	if c.AccountsAPIURL != "" {
+		public.Directory = &membership.Directory{DB: d, Client: productaccess.New(c.AccountsAPIURL, c.LogtoTokenEndpoint, c.SandRunM2MClientID, c.SandRunM2MClientSecret, accounts.Product_PRODUCT_SANDCREW)}
+		service.Directory = public.Directory
+	}
 	return &App{
 		drain:   sync.OnceFunc(func() { close(draining) }),
 		handler: server.NewHandler(c.CORSOrigins, public.Handler()),
 		hub:     hub, pushes: pushes, analytics: queue,
 		lease: &lease.Lease{DB: d, InstanceID: instance, Logger: o.Log},
 		runner: &jobs.Runner{DB: d, Sessions: service, Hub: hub, Keys: c.Keys, Metrics: m, Log: o.Log, Intervals: o.Intervals,
-			Reconciler: &membership.Reconciler{DB: d, API: client, Sessions: service, Log: o.Log}},
+			Reconciler: &membership.Reconciler{DB: d, API: client, Sessions: service, Log: o.Log, Directory: public.Directory}},
 	}, nil
 }
 

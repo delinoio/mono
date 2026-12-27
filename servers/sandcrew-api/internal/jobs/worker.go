@@ -12,6 +12,8 @@ import (
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/collector"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/membership"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sessions"
 )
 
@@ -83,7 +85,7 @@ func (w *worker) run(ctx context.Context) {
 				}
 				next = time.Until(w.ending.at)
 			} else {
-				next = w.step(ctx, cur)
+				next = w.step(sandrun.WithOrigin(ctx, cur.Runtime.OriginClientID), cur)
 			}
 		}
 		timer := time.NewTimer(max(next, time.Millisecond))
@@ -106,7 +108,16 @@ func (w *worker) run(ctx context.Context) {
 // step does the due work and returns how long nothing else is due.
 func (w *worker) step(ctx context.Context, cur *sessions.Session) time.Duration {
 	s, t := w.r.Sessions, w.r.Sessions.Timing
+	if s.Directory != nil {
+		if _, err := s.Directory.Require(ctx, cur.OwnerUserID, cur.OrganizationID, cur.Runtime.OriginClientID, cur.Runtime.MembershipID, membership.Member); err != nil {
+			w.collect(ctx, nil)
+			return membership.TTL
+		}
+	}
 	next := t.Evaluate
+	if s.Directory != nil {
+		next = min(next, membership.TTL)
+	}
 	after := func(at time.Time) { next = min(next, time.Until(at)) }
 	interval := t.Poll
 	if cur.DevState == sandrunv1.RequestState_REQUEST_STATE_PAUSED {

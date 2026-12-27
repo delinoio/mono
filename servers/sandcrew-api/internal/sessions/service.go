@@ -18,6 +18,7 @@ import (
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/events"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/membership"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/metrics"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/notify"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
@@ -50,15 +51,16 @@ func DefaultTiming() Timing {
 
 // Service runs session operations. Every field is required except Notify.
 type Service struct {
-	DB       *db.DB
-	SandRun  sandrun.API
-	Keys     *secrets.Keyring
-	Metrics  *metrics.Metrics
-	Uploader *transcripts.ChunkUploader
-	Reader   *transcripts.Reader
-	Bridges  Bridges
-	Log      *slog.Logger
-	Timing   Timing
+	Directory *membership.Directory
+	DB        *db.DB
+	SandRun   sandrun.API
+	Keys      *secrets.Keyring
+	Metrics   *metrics.Metrics
+	Uploader  *transcripts.ChunkUploader
+	Reader    *transcripts.Reader
+	Bridges   Bridges
+	Log       *slog.Logger
+	Timing    Timing
 	// Notify sends one Web Push notification without blocking.
 	Notify func(session string, reason notify.Reason)
 }

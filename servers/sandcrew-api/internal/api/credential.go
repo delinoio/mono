@@ -107,6 +107,9 @@ func (s credentials) SetVendorCredential(ctx context.Context, r *connect.Request
 		if err := lock(ctx, tx, "vendor_credential", org, binding.OwnerUserID, m.Vendor.String()); err != nil {
 			return err
 		}
+		if err := membership.Lock(ctx, tx, from(ctx).memberID); err != nil {
+			return err
+		}
 		// The encryption binds the value to the row ID, so a replacement keeps it.
 		err := tx.QueryRow(ctx, "SELECT vendor_credential_id::text FROM vendor_credentials WHERE organization_id=$1 AND scope=$2 AND owner_user_id IS NOT DISTINCT FROM $3 AND vendor=$4",
 			org, m.Scope, owner, m.Vendor).Scan(&binding.EntityID)
@@ -125,7 +128,10 @@ func (s credentials) SetVendorCredential(ctx context.Context, r *connect.Request
 			return err
 		}
 		out, err = pgx.CollectExactlyOneRow(rows, scanCredential)
-		return err
+		if err != nil {
+			return err
+		}
+		return membership.QueueActivation(ctx, tx, from(ctx).memberID)
 	})
 	if err != nil {
 		return nil, err
@@ -176,7 +182,7 @@ func (s credentials) DeleteVendorCredential(ctx context.Context, r *connect.Requ
 		return nil, err
 	}
 	if owner == nil {
-		if _, err := s.Members.Require(ctx, user, org, membership.Manager); err != nil {
+		if err := s.require(ctx, membership.Manager); err != nil {
 			return nil, err
 		}
 	}
@@ -231,6 +237,9 @@ func (s credentials) SetSessionSecret(ctx context.Context, r *connect.Request[pb
 	var out *pb.SessionSecret
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := lock(ctx, tx, "session_secret", org, user); err != nil {
+			return err
+		}
+		if err := membership.Lock(ctx, tx, from(ctx).memberID); err != nil {
 			return err
 		}
 		var count int

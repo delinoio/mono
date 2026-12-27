@@ -24,6 +24,7 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	rpc "github.com/delinoio/mono/protos/delino/sandcrew/v1/sandcrewv1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/analytics"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/config"
@@ -57,6 +58,7 @@ type Service struct {
 	DB         *db.DB
 	Tokens     TokenValidator
 	Members    *membership.Cache
+	Directory  *membership.Directory
 	SandRun    sandrun.API
 	Sessions   *sessions.Service
 	Reader     *transcripts.Reader
@@ -107,10 +109,11 @@ func notFound(what string) error {
 
 // caller is the state of one RPC.
 type caller struct {
-	user, procedure string
-	clientID        string // Only for delegated calls.
-	readOnly        bool
-	org             string
+	user, procedure    string
+	clientID           string // Only for delegated calls.
+	readOnly           bool
+	org                string
+	selected, memberID string
 }
 type callerKey struct{}
 
@@ -163,6 +166,15 @@ func (i *interceptor) before(ctx context.Context, procedure, peer string, header
 	}
 	if err := c.bind(claims, header.Values("Delino-Acting-User")); err != nil {
 		return ctx, c, err
+	}
+	if values := header.Values(productaccess.OrganizationHeader); len(values) != 0 {
+		if i.s.Directory == nil || len(values) != 1 || !uuidv7.Valid(values[0]) {
+			return ctx, c, invalidf("invalid organization header")
+		}
+		c.selected = strings.ToLower(values[0])
+	}
+	if i.s.Directory != nil && c.clientID != "" && !c.readOnly {
+		ctx = sandrun.WithOrigin(ctx, c.clientID)
 	}
 	return context.WithValue(ctx, callerKey{}, c), c, nil
 }
@@ -265,10 +277,30 @@ func (s *Service) authorize(ctx context.Context, org string, access membership.A
 		return "", "", err
 	}
 	c.org = id
-	if _, err = s.Members.Require(ctx, c.user, id, access); err != nil {
+	if c.selected != "" && c.selected != id {
+		return "", "", membership.ErrNotMember
+	}
+	if err = s.require(ctx, access); err != nil {
 		return "", "", err
 	}
 	return c.user, id, s.Limits.RPC(c.procedure, c.user, id)
+}
+
+func (s *Service) require(ctx context.Context, access membership.Access) error {
+	actor := from(ctx)
+	if s.Directory == nil {
+		_, err := s.Members.Require(ctx, actor.user, actor.org, access)
+		return err
+	}
+	delegate := actor.clientID
+	if actor.readOnly {
+		delegate = ""
+	}
+	member, err := s.Directory.Require(ctx, actor.user, actor.org, delegate, actor.memberID, access)
+	if err == nil {
+		actor.memberID = member
+	}
+	return err
 }
 
 func canonical(field, id string) (string, error) {

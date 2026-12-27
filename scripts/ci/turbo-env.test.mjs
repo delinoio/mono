@@ -206,6 +206,7 @@ const expectedPassThroughEnv = {
     "no_proxy",
   ],
   "@servers/sandcrew-api#dev": [
+    "ACCOUNTS_API_URL",
     "ADDR",
     "CORS_ORIGINS",
     "DATABASE_URL",

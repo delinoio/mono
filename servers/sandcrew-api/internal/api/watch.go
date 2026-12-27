@@ -25,9 +25,10 @@ type watch struct {
 	user, org string
 	keepalive func() error
 
-	recheck  *time.Timer
-	idle     *time.Timer
-	rotation *time.Timer
+	recheck      *time.Timer
+	idle         *time.Timer
+	rotation     *time.Timer
+	checkedUntil time.Time
 }
 
 func (s *Service) newWatch(ctx context.Context, user, org string, keepalive func() error) *watch {
@@ -39,6 +40,17 @@ func (w *watch) close() { w.recheck.Stop(); w.idle.Stop(); w.rotation.Stop() }
 // check confirms the membership. It reads SandRun again once the last answer
 // expired, so nothing is sent on an older one.
 func (w *watch) check() error {
+	if w.s.Directory != nil {
+		if time.Now().Before(w.checkedUntil) {
+			return nil
+		}
+		w.checkedUntil = time.Now().Add(membership.TTL)
+		if err := w.s.require(w.ctx, membership.Member); err != nil {
+			return err
+		}
+		w.recheck.Reset(time.Until(w.checkedUntil))
+		return nil
+	}
 	_, expires, err := w.s.Members.Check(w.ctx, w.user, w.org)
 	if err != nil {
 		return err

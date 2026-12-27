@@ -34,6 +34,10 @@ const DefaultCorsOrigins = [
   "http://127.0.0.1:13700",
   "https://sandcrew.delino.localhost",
   "http://sandcrew.delino.localhost",
+  "https://console.delino.io",
+  "http://127.0.0.1:14100",
+  "https://console.delino.localhost",
+  "http://console.delino.localhost",
 ].join(",");
 
 const DefaultSettings = {

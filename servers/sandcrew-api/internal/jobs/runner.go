@@ -82,6 +82,9 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 	every("session_creation_recovery", i.Startup, i.Recover, r.Sessions.RecoverIntents)
 	every("membership_reconciliation", i.Startup, i.Reconcile, r.Reconciler.Run)
+	if directory := r.Reconciler.Directory; directory != nil {
+		every("directory_activation", 0, i.Recover, directory.Activate)
+	}
 	every("paused_retention", 0, i.Retention, r.Sessions.ExpirePaused)
 	every("object_deletion", 0, i.Sweep, r.Sessions.Uploader.Sweep)
 	every("reencryption", i.Startup, i.Reencrypt, func(ctx context.Context) error { _, err := r.Keys.ReencryptOldKeys(ctx, r.DB); return err })

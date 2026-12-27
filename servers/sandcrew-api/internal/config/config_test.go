@@ -69,6 +69,7 @@ func TestLoad(t *testing.T) {
 }
 func TestInvalid(t *testing.T) {
 	for k, values := range map[string][]string{
+		"ACCOUNTS_API_URL":     {"https://accounts.example/path"},
 		"ADDR":                 {"invalid"},
 		"METRICS_ADDR":         {":99999"},
 		"LOG_LEVEL":            {"trace", "İNFO"},

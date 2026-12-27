@@ -78,6 +78,8 @@ type Permission struct {
 // Runtime is the bookkeeping of the state machine. It holds identifiers and
 // flags only, never prompt text or agent output.
 type Runtime struct {
+	MembershipID   string `json:"membership_id,omitempty"`
+	OriginClientID string `json:"origin_client_id,omitempty"`
 	// SandRun may omit the device once its dev session ends.
 	OwnSandDeviceID string `json:"ownsand_device_id,omitempty"`
 

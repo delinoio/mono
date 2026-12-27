@@ -31,6 +31,7 @@ Files: `v1/common.proto` holds the enums that the Connect API and the bridge sch
 - Errors use Connect error codes. Detail messages never contain credentials, secrets, prompts or agent output.
 - Credential and secret values exist only in request messages of set operations. Response messages carry `value_set_at` and never the value.
 - Every RPC except `OrganizationService.ListOrganizations` and the `NotificationService` RPCs takes an `organization_id`.
+- In [shared directory mode](servers-sandcrew-api-foundation.md#shared-directory), `ListOrganizations` lists direct SandCrew grants only. The optional `Delino-Organization-Id` header must match the request organization. A server in the old mode rejects this header.
 
 ### Public services
 

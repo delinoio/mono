@@ -116,6 +116,17 @@ func (c *Client) done(ctx context.Context, k call, err error) {
 // Code returns the Connect code of err. A bare context error keeps its code.
 func Code(err error) connect.Code { return connectcode.Of(err) }
 
+type originKey struct{}
+
+func WithOrigin(ctx context.Context, client string) context.Context {
+	return context.WithValue(ctx, originKey{}, client)
+}
+
+func Origin(ctx context.Context) string {
+	client, _ := ctx.Value(originKey{}).(string)
+	return client
+}
+
 func (c *Client) authorize(ctx context.Context, header http.Header, user string) error {
 	token, err := c.tokens.Token(ctx)
 	if err != nil {
@@ -126,6 +137,9 @@ func (c *Client) authorize(ctx context.Context, header http.Header, user string)
 	}
 	header.Set("Authorization", "Bearer "+token)
 	header.Set(ActingUserHeader, user)
+	if origin := Origin(ctx); origin != "" {
+		header.Set("Delino-Origin-Client", origin)
+	}
 	return nil
 }
 
