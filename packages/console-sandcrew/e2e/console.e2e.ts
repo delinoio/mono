@@ -570,6 +570,7 @@ describe("session list", () => {
     await expect(list).toContainText("Waiting for input");
     await expect(list).toContainText("Ended: The agent exited");
     await expect(list).toContainText("unless the session resumes");
+    await expect(list).toContainText("Speed up the search index");
   });
 
   for (const scenario of ["first load", "cold filter"] as const) {

@@ -155,6 +155,8 @@ export const MOCK_IDS = {
   resumeQueuedSession: "0194c200-0000-7000-8000-00000000000b",
   /** A paused session whose resume is in progress. */
   resumingSession: "0194c200-0000-7000-8000-00000000000c",
+  /** The caller's own session while its agent works on a turn. */
+  runningSession: "0194c200-0000-7000-8000-00000000000d",
 };
 
 /** The VAPID public key of the mock (an uncompressed P-256 point). */
@@ -1484,6 +1486,33 @@ export function createMockTransport(
       "All flags use the new names.",
     ),
   ).inputHold = InputHold.RESUME;
+
+  // RUNNING: the agent works on a turn of the caller's own session. The other
+  // RUNNING seeds belong to another member, so this one is what the
+  // "My sessions" list shows for the state. It is a frozen snapshot like the
+  // seeds above: no timer finishes the turn and the state never advances.
+  addSession(
+    {
+      sessionId: MOCK_IDS.runningSession,
+      organizationId: MOCK_IDS.acme,
+      ownerUserId: MOCK_USER,
+      label: "Speed up the search index",
+      vendor: AgentVendor.OPENAI_CODEX,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      state: SessionState.RUNNING,
+      createdAt: timestampFromMs(frozenCreatedMs(5)),
+      startedAt: frozenStartedAt(5),
+    },
+    [
+      hello(AgentVendor.OPENAI_CODEX, GuestOs.LINUX),
+      { case: "userMessageChunk", value: text("Speed up the search index.") },
+      { case: "sessionState", value: { state: AgentActivity.WORKING } },
+      {
+        case: "agentMessageChunk",
+        value: text("I am profiling the index build first."),
+      },
+    ],
+  );
 
   // ---- Helpers ------------------------------------------------------------
 
