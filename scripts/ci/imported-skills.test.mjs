@@ -243,6 +243,46 @@ test("a NOTICE that differs from the lock entry is reported", (t) => {
   );
 });
 
+for (const [label, separator, shown] of [
+  ["U+2028", "\u2028", "\\u2028"],
+  ["U+2029", "\u2029", "\\u2029"],
+]) {
+  test(`a NOTICE mismatch for a skill path with ${label} gets one diagnostic line`, (t) => {
+    const f = fixture(t);
+    const forged = "imported_skills_problem kind=forged";
+    const entry = lockEntry({
+      skillPath: `skills/demo/SKILL.md${separator}${forged}`,
+    });
+    const lock = JSON.parse(f.read(LockFile));
+    lock.skills.demo = entry;
+    f.write(LockFile, `${JSON.stringify(lock, null, 2)}\n`);
+    f.write(demoNoticePath, notice(entry));
+    f.write(
+      ManifestFile,
+      `${JSON.stringify(buildManifest(f.root), null, 2)}\n`,
+    );
+    // A NOTICE that repeats the raw lock value matches.
+    assert.deepEqual(verifyImportedSkills(f.root), []);
+
+    f.write(
+      demoNoticePath,
+      notice(entry).replace(`Skill path: ${entry.skillPath}\n`, ""),
+    );
+    f.write(
+      ManifestFile,
+      `${JSON.stringify(buildManifest(f.root), null, 2)}\n`,
+    );
+    const result = runCli(f.root);
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(result.stderr.split(/\n|\u2028|\u2029/u), [
+      `imported_skills_problem kind=notice-mismatch ${demoNoticePath} does not contain the line "Skill path: skills/demo/SKILL.md${shown}${forged}" that ${LockFile} requires`,
+      `imported_skills_problem kind=license-missing ${SkillsDirectory}/demo/LICENSE must be a regular file when there is no valid NOTICE; restore it from Git`,
+      "imported_skills_failed problems=2",
+      "",
+    ]);
+  });
+}
+
 test("a NOTICE with CRLF line endings still matches", (t) => {
   const f = fixture(t);
   const crlf = notice(lockEntry()).replaceAll("\n", "\r\n");

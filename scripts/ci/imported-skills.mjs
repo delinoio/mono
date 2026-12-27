@@ -585,7 +585,7 @@ export function verifyImportedSkills(root) {
           hasValidNotice = false;
           report(
             ProblemKind.NoticeMismatch,
-            `${shownDirectory}/NOTICE does not contain the line "${line}" that ${LockFile} requires`,
+            `${shownDirectory}/NOTICE does not contain the line "${displayPath(line)}" that ${LockFile} requires`,
             { skill: name, path: "NOTICE" },
           );
         }
