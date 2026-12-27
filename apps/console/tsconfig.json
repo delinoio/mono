@@ -21,6 +21,7 @@
   "include": [
     "src",
     "e2e",
+    "../../packages/console-*/e2e/*-fixture.tsx",
     "e2e.config.ts",
     "rsbuild.config.ts",
     "rstest.config.ts"

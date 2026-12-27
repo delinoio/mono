@@ -36,8 +36,6 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/apps/*/e2e.config.ts",
-        "$TURBO_ROOT$/packages/console-*/e2e.config.ts",
-        "$TURBO_ROOT$/packages/console-ownsand/e2e/rsbuild-bin.ts",
         "$TURBO_ROOT$/apps/*/.env.example"
       ]
     },

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+import { Code } from "@connectrpc/connect";
+import { createMockTransport } from "./mock-api.ts";
+
+function mockSetting(key: string): string | null {
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The response delay of the mock API, so the end-to-end suite can show the
+ * loading states. Only mock builds read it.
+ */
+function mockResponseDelayMs(): number {
+  const value = Number(mockSetting("sandcrew.mock-response-delay-ms"));
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+export function browserTransport() {
+  return createMockTransport({
+    chatActionFixture: () => mockSetting("sandcrew.mock-chat-action"),
+    sessionRefreshFixture: () => mockSetting("sandcrew.mock-session-refresh"),
+    responseDelayMs: mockResponseDelayMs(),
+    singleRowListPages:
+      mockSetting("sandcrew.mock-single-row-list-pages") === "true",
+    vapidPublicKey: () => mockSetting("sandcrew.mock-vapid-public-key"),
+    dropSendMessageResponse: () =>
+      mockSetting("sandcrew.mock-drop-send-response") === "true",
+    failOrganizations: () => {
+      switch (mockSetting("sandcrew.mock-organizations-error")) {
+        case "unavailable":
+          return Code.Unavailable;
+        case "unauthenticated":
+          return Code.Unauthenticated;
+      }
+    },
+    repeatOrganizationsToken: () =>
+      mockSetting("sandcrew.mock-repeat-organizations-token") === "true",
+    failWatchSessions: () => {
+      switch (mockSetting("sandcrew.mock-watch-sessions-error")) {
+        case "not_found":
+          return Code.NotFound;
+        case "unavailable":
+          return Code.Unavailable;
+        case "permission_denied":
+          return Code.PermissionDenied;
+      }
+    },
+    failAgentOptions: () =>
+      mockSetting("sandcrew.mock-agent-options-fail") === "true",
+    removedAgentMode: () => mockSetting("sandcrew.mock-removed-agent-mode"),
+    disallowedRunnerProfile: () =>
+      mockSetting("sandcrew.mock-disallowed-runner-profile"),
+    removedSessionSecret: () =>
+      mockSetting("sandcrew.mock-removed-session-secret"),
+  });
+}

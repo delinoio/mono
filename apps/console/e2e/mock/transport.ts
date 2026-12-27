@@ -16,18 +16,16 @@ import { MOCK_IDS } from "../../../../packages/console-ownsand/src/mock/mock-api
 import { createMockTransport as ownsand } from "../../../../packages/console-ownsand/e2e/pagination-mock.ts";
 import { MOCK_IDS as sandrunIds } from "../../../../packages/console-sandrun/src/mock/mock-api.ts";
 import { createMockTransport as sandrun } from "../../../../packages/console-sandrun/e2e/profile-integration-mock.ts";
-import {
-  createMockTransport as sandcrew,
-  MOCK_IDS as sandcrewIds,
-} from "../../../../packages/console-sandcrew/src/mock/mock-api.ts";
+import { browserTransport as sandcrew } from "../../../../packages/console-sandcrew/src/mock/browser.ts";
+import { MOCK_IDS as sandcrewIds } from "../../../../packages/console-sandcrew/src/mock/mock-api.ts";
 
 // The product seeds predate the shared directory. Give the fixtures the same
 // IDs before seeding until they use one shared set of organizations.
 const shared = { acme: MOCK_IDS.acme, northwind: MOCK_IDS.northwind };
-Object.assign(sandrunIds, shared);
-Object.assign(sandcrewIds, shared);
 
 function directory() {
+  Object.assign(sandrunIds, shared);
+  Object.assign(sandcrewIds, { ...shared, globex: sandrunIds.globex });
   const userId = "mock-user-owner";
   const membership = {
     membershipId: "owner",
@@ -64,16 +62,47 @@ function directory() {
   return createRouterTransport((router) =>
     router.service(OrganizationService, {
       ensurePersonalOrganization: () => ({ organization: personal }),
-      listOrganizations: () => ({ organizations: [personal, acme, northwind] }),
+      listOrganizations: () => ({
+        organizations: [
+          personal,
+          acme,
+          northwind,
+          {
+            ...acme,
+            organizationId: sandrunIds.globex,
+            slug: "globex",
+            name: "Globex",
+            membership: { ...membership, membershipId: "globex" },
+          },
+        ],
+      }),
     }),
   );
 }
+
+// Strict Mode may construct the transport twice. Keep one mock backend per
+// origin for the lifetime of the document, including its request recorders.
+const backends = new Map<string, Transport>();
 
 export function createConnectTransport(
   options: Parameters<typeof realTransport>[0],
 ): Transport {
   const { baseUrl } = options;
-  if (baseUrl === location.origin) return realTransport(options);
+  if (
+    window.moduleFixture ||
+    baseUrl === location.origin ||
+    location.pathname.endsWith(".html")
+  )
+    return realTransport(options);
+  let transport = backends.get(baseUrl);
+  if (!transport) {
+    transport = createBackend(baseUrl);
+    backends.set(baseUrl, transport);
+  }
+  return transport;
+}
+
+function createBackend(baseUrl: string) {
   switch (baseUrl) {
     case resource:
       return directory();

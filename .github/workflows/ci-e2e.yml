@@ -33,13 +33,13 @@ jobs:
       matrix:
         # Give each shard its own job and artifact name.
         suite:
-          - ownsand-1
-          - ownsand-2
-          - ownsand-3
-          - sandrun-1
-          - sandrun-2
-          - sandrun-3
-          - sandrun-4
+          - console-1
+          - console-2
+          - console-3
+          - console-4
+          - console-5
+          - console-6
+          - console-7
           - accounts
           - delino-docs
           - other
@@ -108,19 +108,15 @@ jobs:
           args=(--reporter 'list,junit')
           # The exclusions keep new suites in CI without a second app list.
           case "$SUITE" in
-            ownsand-[123])
-              filters=(--filter=./packages/console-ownsand)
-              args+=(--shard "${SUITE##*-}/3")
-              ;;
-            sandrun-[1234])
-              filters=(--filter=./packages/console-sandrun)
-              args+=(--shard "${SUITE##*-}/4")
+            console-[1-7])
+              filters=(--filter=./apps/console)
+              args+=(--shard "${SUITE##*-}/7")
               ;;
             accounts) filters=(--filter=./apps/accounts) ;;
             delino-docs) filters=(--filter=./apps/delino-docs) ;;
             other)
               filters=(
-                '--filter=!./packages/console-ownsand' '--filter=!./packages/console-sandrun'
+                '--filter=!./apps/console'
                 '--filter=!./apps/accounts' '--filter=!./apps/delino-docs'
               )
               ;;
@@ -150,10 +146,6 @@ jobs:
             apps/*/.e2e/junit.xml
             apps/*/.e2e/results
             apps/*/.e2e/logs
-            packages/console-*/.e2e/report.json
-            packages/console-*/.e2e/junit.xml
-            packages/console-*/.e2e/results
-            packages/console-*/.e2e/logs
           if-no-files-found: warn
           retention-days: 7
       - name: Record validation result

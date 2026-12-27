@@ -207,7 +207,7 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     return withApiKeyCollision(
       createSettingsMock({
         ...options,
-        apiKeyFixtures: apiKeyRevokeFixtures,
+        apiKeyFixtures: apiKeyRevokeFixtures(),
       }),
     );
   }

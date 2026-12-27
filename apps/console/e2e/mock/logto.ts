@@ -13,7 +13,15 @@ export const useHandleSignInCallback = () => ({});
 export function useLogto() {
   return {
     isLoading: false,
-    isAuthenticated: true,
+    isAuthenticated: !sessionStorage.getItem("console.signedOut"),
+    signOutOrThrow: async (origin: string) => {
+      sessionStorage.setItem("console.signedOut", "1");
+      window.location.assign(origin);
+    },
+    signInOrThrow: async () => {
+      sessionStorage.removeItem("console.signedOut");
+      window.location.reload();
+    },
     getAccessTokenOrThrow: async (resource: string) => "fixture:" + resource,
   };
 }
