@@ -1338,6 +1338,11 @@ function CreateProfileDialog({
                 {t("enum.workloadKind.githubJob")}
               </SelectOption>
             </Select>
+            {/* Workaround: sandrun-api rejects WINDOWS runner profiles because
+                OwnSand Windows guests require NONE networking while SandRun
+                requires OUTBOUND. Scope: runner profile creation in Compute.
+                Remove once OwnSand supports OUTBOUND on Windows and
+                sandrun-api enables Windows runner profiles. */}
             <Select
               label={t("environments.guestOs")}
               value={String(guestOs)}
@@ -1347,9 +1352,6 @@ function CreateProfileDialog({
             >
               <SelectOption value={String(GuestOs.LINUX)}>Linux</SelectOption>
               <SelectOption value={String(GuestOs.MACOS)}>macOS</SelectOption>
-              <SelectOption value={String(GuestOs.WINDOWS)}>
-                Windows
-              </SelectOption>
             </Select>
           </div>
           {kind === WorkloadKind.DEV_SESSION ? (

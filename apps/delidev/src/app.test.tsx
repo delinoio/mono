@@ -605,6 +605,20 @@ test("creates a SandRun runner profile from the Compute workspace", async () => 
   );
 });
 
+test("omits unsupported Windows from the runner profile guest OS selector", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+  });
+  renderApp(backend, "#/compute/org");
+  fireEvent.click(await screen.findByRole("button", { name: /New Profile/ }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("combobox", { name: "Guest OS" }));
+  expect(await screen.findByRole("option", { name: "Linux" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "macOS" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "Windows" })).toBeNull();
+});
+
 test("supplies a valid maxTtl when creating a GitHub job runner profile", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
