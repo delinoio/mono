@@ -210,9 +210,8 @@ async fn pick_directory<R: Runtime>(_app: &AppHandle<R>) -> Result<Option<PathBu
 #[cfg(target_os = "linux")]
 async fn pick_directory<R: Runtime>(app: &AppHandle<R>) -> Result<Option<PathBuf>> {
     use gtk4::{
-        FileChooserAction, FileChooserNative, ResponseType,
-        gio::prelude::FileExt,
-        prelude::{FileChooserExt, NativeDialogExt, NativeDialogExtManual},
+        DialogError, FileDialog, Window,
+        gio::{Cancellable, prelude::FileExt},
     };
 
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -222,18 +221,26 @@ async fn pick_directory<R: Runtime>(app: &AppHandle<R>) -> Result<Option<PathBuf
             let _ = tx.send(Err(CommandError::from(ErrorCode::Internal)));
             return;
         }
-        let dialog = FileChooserNative::builder()
-            .action(FileChooserAction::SelectFolder)
-            .modal(true)
-            .build();
-        let keep = dialog.clone();
-        dialog.run_async(move |dlg, response| {
-            let picked = (response == ResponseType::Accept)
-                .then(|| dlg.file().and_then(|file| file.path()))
-                .flatten();
-            dlg.destroy();
-            drop(keep);
-            let _ = tx.send(Ok(picked));
+        let dialog = FileDialog::builder().modal(true).build();
+        dialog.select_folder(Window::NONE, Cancellable::NONE, move |result| {
+            let outcome = match result {
+                Ok(file) => Ok(file.path()),
+                Err(error)
+                    if error.matches(DialogError::Dismissed)
+                        || error.matches(DialogError::Cancelled) =>
+                {
+                    Ok(None)
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        domain = %error.domain().as_str(),
+                        code = error.code(),
+                        "byoa_folder_picker_failed"
+                    );
+                    Err(CommandError::from(ErrorCode::Internal))
+                }
+            };
+            let _ = tx.send(outcome);
         });
     })
     .map_err(|_| {

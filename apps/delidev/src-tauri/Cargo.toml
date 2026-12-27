@@ -64,7 +64,7 @@ tauri-runtime-wry = { version = "=3.0.0-alpha.7" }
 rfd = { version = "0.16", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk4 = "0.11.4"
+gtk4 = { version = "0.11.4", features = ["v4_10"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
