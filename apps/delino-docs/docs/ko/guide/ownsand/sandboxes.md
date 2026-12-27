@@ -91,6 +91,7 @@ OwnSand는 이러한 기기 중 부하가 가장 낮은 기기를 선택합니�
 | **조직 삭제됨**     | `organization-deleted` | 조직이 삭제되었습니다.                                               |
 | **생성 실패**       | `create-failed`        | 기기가 샌드박스를 시작할 수 없었습니다.                              |
 | **기기에서 유실됨** | `lost-on-device`       | 에이전트 또는 컴퓨터가 다시 시작되었거나 가상 머신이 중지되었습니다. |
+| **복원 실패**       | `restore-failed`       | 재개할 때 저장된 메모리 상태를 복원하지 못했습니다.                  |
 
 `sandbox list`는 표에 나오는 축약형 이름을 표시합니다. `sandbox get`과 JSON 출력은 `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`와 같은 전체 이름을 표시합니다.
 

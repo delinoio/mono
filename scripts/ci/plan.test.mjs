@@ -412,6 +412,7 @@ test("files that tooling tests read select those tests", async (t) => {
     ...[
       "apps/accounts/e2e-api/billing.e2e.ts",
       "packages/console-ownsand/e2e-api.config.ts",
+      "servers/accounts-api/internal/config/config.go",
     ].map((path) => [path, ["scripts/ci/turbo-env.test.mjs"]]),
     [
       "apps/accounts/turbo.json",

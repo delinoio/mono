@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package sandruncmd
+package term
 
 import "unicode"
 
+// IsEmojiVariationBase reports whether r is a non-ASCII character with a
+// registered emoji variation sequence, so U+FE0F after it requests emoji
+// presentation and terminals draw the pair two cells wide. The text tables of
+// the service commands use it to measure cells.
+func IsEmojiVariationBase(r rune) bool { return unicode.Is(emojiVariationBases, r) }
+
 // emojiVariationBases lists the non-ASCII characters that have a registered
-// emoji variation sequence, so U+FE0F after them requests emoji presentation.
+// emoji variation sequence.
 // The ranges come from the lines "<code point> FE0F ; emoji style;" of
 // emoji-variation-sequences.txt in Unicode 17.0.0
 // (https://www.unicode.org/Public/17.0.0/ucd/emoji/emoji-variation-sequences.txt).
 // The ASCII bases (digits, # and *) are left out: they start keycap sequences,
-// which displayWidth handles separately, and U+FE0F alone does not widen them.
+// which the displayWidth functions handle separately, and U+FE0F alone does not widen them.
 // A character outside this table, for example U+2801, keeps its width when
 // U+FE0F follows it, because terminals have no emoji glyph for it.
 //

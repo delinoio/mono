@@ -69,7 +69,9 @@ func (a *app) printFields(w io.Writer, m proto.Message) error {
 // displayWidth counts terminal cells in escaped text. It follows the
 // two-cell emoji model that current terminals use, without a grapheme library:
 // a base character with an emoji presentation selector (U+FE0F) or an emoji
-// modifier (U+1F3FB..U+1F3FF) is one two-cell cluster, characters that a zero
+// modifier (U+1F3FB..U+1F3FF) is one two-cell cluster, the selector also widens
+// a narrow character with a registered emoji variation sequence that is not in
+// isEmojiBase (for example U+25B6), characters that a zero
 // width joiner (U+200D) joins to an emoji extend that cluster at no cost, two
 // regional indicators form one two-cell flag, and a fully qualified keycap (a
 // digit, "#" or "*" followed by U+FE0F and U+20E3) is one two-cell cluster. An
@@ -92,10 +94,18 @@ func displayWidth(s string) int {
 	// or continuation jamo, so that a following vowel or trailing jamo continues
 	// the syllable. Combining marks keep it open.
 	inHangul := false
+	// widenable is true when the previous rune is a narrow character with a
+	// registered emoji variation sequence, which U+FE0F makes two cells wide.
+	widenable := false
 	for _, r := range s {
 		wasJoined, wasOpenFlag, wasKeycap, wasHangul := joined, openFlag, keycap, inHangul
-		joined, openFlag, keycap, inHangul = false, false, keycapNone, false
+		wasWidenable := widenable
+		joined, openFlag, keycap, inHangul, widenable = false, false, keycapNone, false, false
 		switch {
+		case r == emojiPresentationSelector && wasWidenable:
+			cells++
+			clusterWidth = 2
+			continue
 		case r == emojiPresentationSelector && wasKeycap == keycapBase:
 			// Wait for U+20E3 before widening: a base and a lone selector
 			// stay one cell wide.
@@ -153,6 +163,7 @@ func displayWidth(s string) int {
 		} else {
 			clusterWidth = 0
 		}
+		widenable = w == 1 && term.IsEmojiVariationBase(r)
 		if isKeycapBase(r) {
 			keycap = keycapBase
 		}

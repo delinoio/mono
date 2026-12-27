@@ -76,7 +76,7 @@ func isKeycapBase(r rune) bool { return (r >= '0' && r <= '9') || r == '#' || r 
 // a character with a registered emoji variation sequence. Other characters,
 // such as U+2801, keep their width because U+FE0F does not change how
 // terminals draw them.
-func isNarrowEmojiBase(r rune) bool { return unicode.Is(emojiVariationBases, r) }
+func isNarrowEmojiBase(r rune) bool { return term.IsEmojiVariationBase(r) }
 
 func isEmojiModifier(r rune) bool { return r >= 0x1f3fb && r <= 0x1f3ff }
 

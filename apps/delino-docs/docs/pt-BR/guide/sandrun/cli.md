@@ -161,7 +161,7 @@ As listas têm um campo com um array:
 delino sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
-`session exec` e `session attach` exibem um objeto por linha. Nesse formato, um comando que foi executado retorna `0`. Leia `exit_code` para saber o resultado.
+`session exec` e `session attach` exibem um objeto por linha. Nesse formato, a CLI retorna `255` após um `stream_error` ou se parte da saída for perdida. Nos demais casos, retorna `0` após um resultado final. Leia `exit_code` para saber o resultado.
 
 ```text
 {"event":"started","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6"}

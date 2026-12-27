@@ -91,6 +91,7 @@ A deleted or failed sandbox has one of these reasons:
 | **Organization deleted** | `organization-deleted` | The organization was deleted                                        |
 | **Create failed**        | `create-failed`        | The device could not start it                                       |
 | **Lost on the device**   | `lost-on-device`       | The agent or the computer restarted, or the virtual machine stopped |
+| **Restore failed**       | `restore-failed`       | The saved memory state could not be restored on resume              |
 
 `sandbox list` shows the short names from the table. `sandbox get` and the JSON output show the full names, such as `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
 

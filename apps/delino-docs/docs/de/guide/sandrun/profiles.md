@@ -51,7 +51,7 @@ Ein vorgewärmter Runner ist eine Sandbox, die bereits einsatzbereit ist, bevor 
 - Bei einem Profil für GitHub-Jobs hält SandRun die Anzahl vorgehaltener Sandboxes für jede verbundene GitHub-Organisation bereit. Bei zwei Organisationen und einer Anzahl von 2 gibt es bis zu 4 vorgewärmte Runner.
 - Wenn ein vorgewärmter Runner ein Zeitlimit erreicht, löscht OwnSand ihn und SandRun erstellt einen neuen. Ein Job, den ein vorgewärmter Runner kurz vor Ablauf seiner maximalen TTL übernimmt, erhält keine zusätzliche Zeit. Legen Sie für Profile mit vorgewärmten Runnern eine lange maximale TTL fest.
 
-Wenn ein vorgewärmter Runner nicht starten kann, wartet SandRun und versucht es erneut. Wenn OwnSand die Sandbox dreimal hintereinander ablehnt, etwa weil die Vorlage nicht existiert, stellt SandRun die Versuche ein. Korrigieren Sie das Profil und speichern Sie es erneut.
+Wenn ein vorgewärmter Runner nicht starten kann, wartet SandRun und versucht es erneut. Bei wiederholten Fehlschlägen wird die Wartezeit länger, bis zu 10 Minuten. Ist beispielsweise kein Gerät für das Profil geeignet, starten vorgewärmte Runner wieder, sobald ein geeignetes Gerät verfügbar ist. SandRun stellt die Versuche nur ein, wenn OwnSand die Sandbox dreimal hintereinander ablehnt, weil die Anfrage ungültig ist, etwas nicht gefunden wurde oder die Berechtigung fehlt, etwa weil die Vorlage nicht existiert. Korrigieren Sie in diesem Fall das Profil und speichern Sie es erneut.
 
 ## Beispiele
 

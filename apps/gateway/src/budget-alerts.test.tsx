@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, test, rs } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -22,10 +23,17 @@ const failure = () =>
   Response.json({ code: "internal", message: "internal" }, { status: 500 });
 
 // Signs in as an owner and opens a Health sub-tab, Budget alerts by default.
-// Each entry of `alerts` after the first answers one later request.
+// Each entry of `alerts` after the first answers one later request. A promise
+// keeps its request pending until the test settles it.
+type Reply = Values[] | Response | Promise<Response>;
+
 function openBudgetAlerts(
-  alerts: Values[] | Response,
-  { route = "health/budgets", later = [] as (Values[] | Response)[] } = {},
+  alerts: Reply,
+  {
+    route = "health/budgets",
+    later = [] as Reply[],
+    audit = failure() as Reply,
+  } = {},
 ) {
   const budgetReplies = [alerts, ...later];
   const results: Values = {
@@ -42,12 +50,13 @@ function openBudgetAlerts(
     },
     "status.get": [],
     "monitor.get": { Config: { Rules: [], Publish: [] }, Deliveries: [] },
-    "audit.list": failure(),
+    "audit.list": audit,
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action } = JSON.parse(String(options?.body));
     const result =
       action === "budget.alerts" ? budgetReplies.shift() : results[action];
+    if (result instanceof Promise) return result;
     if (result instanceof Response) return result.clone();
     return Response.json({
       requestId: "request-1",
@@ -156,3 +165,60 @@ test("a budget alerts retry clears the earlier error", async () => {
   );
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+const emptyReply = () =>
+  Response.json({ requestId: "request-1", resultJson: "[]" });
+
+const pendingReply = () => {
+  let settle = () => {};
+  const reply = new Promise<Response>((resolve) => {
+    settle = () => resolve(emptyReply());
+  });
+  return { reply, settle };
+};
+
+const subTabs = [
+  {
+    name: "Budget alerts",
+    loading: "Loading budget alerts…",
+    empty: "No budget alerts triggered",
+  },
+  {
+    name: "Audit log",
+    loading: "Loading audit log…",
+    empty: "No audit entries",
+  },
+];
+
+for (const [settled, pending] of [subTabs, [...subTabs].reverse()]) {
+  test(`${pending.name} keeps loading after ${settled.name} settles`, async () => {
+    const replies = {
+      "Budget alerts": pendingReply(),
+      "Audit log": pendingReply(),
+    };
+    openBudgetAlerts(replies["Budget alerts"].reply, {
+      route: "health/services",
+      audit: replies["Audit log"].reply,
+    });
+    await screen.findByRole("tab", { name: settled.name });
+    selectTab(settled.name);
+    selectTab(pending.name);
+    expect(screen.getByText(pending.loading)).toBeTruthy();
+
+    // Nothing on this sub-tab changes when the other reply arrives, and a tab
+    // switch would start the pending load again, so wait for the reply here.
+    await act(async () => {
+      replies[settled.name as keyof typeof replies].settle();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.getByText(pending.loading)).toBeTruthy();
+    expect(screen.queryByText(pending.empty)).toBeNull();
+
+    replies[pending.name as keyof typeof replies].settle();
+    await screen.findByText(pending.empty);
+    expect(screen.queryByText(pending.loading)).toBeNull();
+
+    selectTab(settled.name);
+    expect(screen.getByText(settled.empty)).toBeTruthy();
+  });
+}

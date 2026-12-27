@@ -337,9 +337,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if value := lookupNonEmpty(lookup, EnvProductAccessClients); value != "" {
 		cfg.ProductAccessClients = make(map[string]accountsv1.Product)
 		for entry := range strings.SplitSeq(value, ",") {
-			client, product, ok := strings.Cut(strings.TrimSpace(entry), "=")
-			id := accountsv1.Product(accountsv1.Product_value["PRODUCT_"+strings.ToUpper(product)])
-			if !ok || !clientID(client) || id == 0 || cfg.ProductAccessClients[client] != 0 {
+			client, product, ok := strings.Cut(strings.Trim(entry, asciiWhiteSpace), "=")
+			id, known := stableid.ProductFromKey(product)
+			if !ok || !clientID(client) || !known || cfg.ProductAccessClients[client] != 0 {
 				return Config{}, fmt.Errorf("invalid or duplicate mapping in %s", EnvProductAccessClients)
 			}
 			cfg.ProductAccessClients[client] = id

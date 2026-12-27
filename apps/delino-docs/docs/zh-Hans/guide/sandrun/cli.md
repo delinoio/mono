@@ -161,7 +161,7 @@ CLI 按以下顺序使用第一个可用的值：
 delino sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
-`session exec` 和 `session attach` 每行输出一个对象。在此格式下，只要命令已运行，CLI 就会以 `0` 退出。请读取 `exit_code` 以了解命令的执行结果。
+`session exec` 和 `session attach` 每行输出一个对象。在此格式下，出现 `stream_error` 或部分输出丢失时，CLI 以 `255` 退出；否则，在收到最终结果后以 `0` 退出。请读取 `exit_code` 以了解命令的执行结果。
 
 ```text
 {"event":"started","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6"}

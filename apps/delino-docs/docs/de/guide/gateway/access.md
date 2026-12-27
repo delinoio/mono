@@ -51,7 +51,7 @@ Um in einem anderen Arbeitsbereich zu arbeiten, wählen Sie ihn in der Konsole a
    ```
 
 2. Das Ergebnis enthält ein Einladungstoken, das mit `dgi_` beginnt. Das Gateway versendet keine E-Mail. Übermitteln Sie der Person das Token über einen privaten Kanal.
-3. Innerhalb von 24 Stunden öffnet die Person die Konsole, wählt **Einladungstoken annehmen** und gibt das Token sowie ein Passwort mit mindestens 12 Zeichen ein.
+3. Innerhalb von 24 Stunden öffnet die Person die Konsole, wählt **Einladungstoken annehmen** und gibt das Token sowie ein Passwort mit 12 bis 1024 Byte ein.
 
 Eine Einladung funktioniert nur für eine E-Mail-Adresse, für die noch kein Konto existiert. Weisen Sie einer Person, die bereits ein Konto hat, stattdessen eine Rolle zu.
 

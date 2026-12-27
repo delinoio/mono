@@ -161,7 +161,7 @@ API 키를 사용할 때는 키를 만든 조직을 지정하세요. 다른 조�
 delino sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
-`session exec`와 `session attach`는 한 줄에 객체 하나를 출력합니다. 이 형식에서는 명령어가 실행되기만 하면 CLI가 `0`으로 종료됩니다. 명령어의 결과는 `exit_code`에서 확인하세요.
+`session exec`와 `session attach`는 한 줄에 객체 하나를 출력합니다. 이 형식에서는 `stream_error`가 발생했거나 출력의 일부가 유실되면 CLI가 `255`로 종료됩니다. 그 밖의 경우에는 최종 결과를 받은 뒤 `0`으로 종료됩니다. 명령어의 결과는 `exit_code`에서 확인하세요.
 
 ```text
 {"event":"started","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6"}

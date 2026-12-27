@@ -100,6 +100,7 @@ const expectedPassThroughEnv = {
     "POLAR_SUBSCRIPTION_PRODUCT_ID",
     "POLAR_TOP_UP_PRODUCT_ID",
     "POLAR_WEBHOOK_SECRET",
+    "PRODUCT_ACCESS_CLIENTS",
     "PYROSCOPE_*",
     "RESEND_API_KEY",
     "RUN_MIGRATIONS",
@@ -300,6 +301,29 @@ const expectedPassThroughEnv = {
   ],
 };
 
+// The Go configuration loader of a server declares every variable that it reads
+// as an `Env*` constant. Its `dev` task must pass each of them, or a shell
+// value is removed before the server starts.
+const envLoaders = {
+  "@servers/accounts-api#dev": "servers/accounts-api/internal/config",
+};
+
+function loaderSources(base, directory) {
+  return readdirSync(join(base, directory))
+    .filter((name) => name.endsWith(".go") && !name.endsWith("_test.go"))
+    .map((name) => posix.join(directory, name));
+}
+
+function loaderVariables(base, directory) {
+  return loaderSources(base, directory).flatMap((path) =>
+    [
+      ...readFileSync(join(base, path), "utf8").matchAll(
+        /^[ \t]*(?:const[ \t]+)?Env\w*[ \t]*=[ \t]*"([^"]+)"/gm,
+      ),
+    ].map(([, name]) => name),
+  );
+}
+
 // Workspace directories named explicitly or by a single-level workspace glob.
 function workspaceDirectories(base, manifest) {
   const packages = manifest
@@ -352,6 +376,11 @@ function copyTurboConfiguration(
   for (const directory of workspaceDirectories(root, manifest)) {
     copy(`${directory}/package.json`);
     copy(`${directory}/turbo.json`);
+  }
+  for (const directory of Object.values(envLoaders)) {
+    for (const path of loaderSources(root, directory)) {
+      copy(path);
+    }
   }
   return cwd;
 }
@@ -440,6 +469,21 @@ function devTaskProblems(cwd) {
       problems.push(
         `${taskId} must not declare env, which would enter its hash: ${JSON.stringify(definition.env)}`,
       );
+    }
+  }
+  for (const [taskId, directory] of Object.entries(envLoaders)) {
+    const passed =
+      tasks.get(taskId)?.resolvedTaskDefinition.passThroughEnv ?? [];
+    const variables = loaderVariables(cwd, directory);
+    if (variables.length === 0) {
+      problems.push(`${directory} declares no Env* variable`);
+    }
+    for (const name of variables) {
+      if (!passed.some((pattern) => posix.matchesGlob(name, pattern))) {
+        problems.push(
+          `${taskId} does not pass ${name}, which the loader in ${directory} reads`,
+        );
+      }
     }
   }
   for (const taskId of tasks.keys()) {
@@ -591,6 +635,36 @@ test("removing a pass-through entry fails and names the dev task", async (t) => 
       );
     });
   }
+});
+
+test("a loader variable that a dev task does not pass fails and names both", async (t) => {
+  const directory = "servers/accounts-api/internal/config";
+  const problem = (name) =>
+    `@servers/accounts-api#dev does not pass ${name}, which the loader in ${directory} reads`;
+
+  await t.test("a new variable in the loader", (t) => {
+    const cwd = copyTurboConfiguration(t);
+    writeFileSync(
+      join(cwd, directory, "added.go"),
+      'package config\n\nconst EnvNewSetting = "NEW_SETTING"\n',
+    );
+    assert.deepEqual(devTaskProblems(cwd), [problem("NEW_SETTING")]);
+  });
+
+  await t.test("a removed pass-through entry", (t) => {
+    const cwd = copyTurboConfiguration(t);
+    const file = join(cwd, "servers/accounts-api/turbo.json");
+    const config = JSON.parse(readFileSync(file, "utf8"));
+    config.tasks.dev.passThroughEnv = config.tasks.dev.passThroughEnv.filter(
+      (name) => name !== "PRODUCT_ACCESS_CLIENTS",
+    );
+    writeFileSync(file, JSON.stringify(config));
+    const problems = devTaskProblems(cwd);
+    assert.ok(
+      problems.includes(problem("PRODUCT_ACCESS_CLIENTS")),
+      JSON.stringify(problems),
+    );
+  });
 });
 
 // The files outside its package that a cached task reads. Without a declared

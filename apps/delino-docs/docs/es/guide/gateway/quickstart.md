@@ -28,7 +28,7 @@ Los comandos de esta página son para Bash.
 
    Mantenga abierta esta terminal. Si vuelve a iniciar la puerta de enlace con otra clave, esta no podrá leer la base de datos.
 
-2. Cree la cuenta del propietario. Use una contraseña de al menos 12 caracteres.
+2. Cree la cuenta del propietario. La contraseña debe tener entre 12 y 1024 bytes.
 
    ```bash
    read -rs -p 'Owner password: ' password

@@ -51,7 +51,7 @@ Para trabalhar em outro espaço de trabalho, selecione-o na lista **Espaço de t
    ```
 
 2. O resultado contém um token de convite que começa com `dgi_`. O gateway não envia e-mails. Envie o token à pessoa por um canal privado.
-3. Em até 24 horas, a pessoa deve abrir o console, selecionar **Aceitar um token de convite** e inserir o token e uma senha de pelo menos 12 caracteres.
+3. Em até 24 horas, a pessoa deve abrir o console, selecionar **Aceitar um token de convite** e inserir o token e uma senha de 12 a 1024 bytes.
 
 Um convite só funciona para um endereço de e-mail que ainda não tem uma conta. Se a pessoa já tiver uma conta, atribua uma função a ela em vez de enviar um convite.
 

@@ -138,7 +138,7 @@ delino ownsand device list
 
 ## 脚本中的输出 {#scripts}
 
-- 使用 `--output json` 时，CLI 会输出一个 JSON 对象。字段名采用 `sandbox_id` 这样的形式，状态采用 `SANDBOX_STATE_RUNNING` 这样的形式，`memory_mib` 等大整数以字符串形式表示。
+- 使用 `--output json` 时，CLI 会输出一个 JSON 对象。`sandbox exec` 例外：它为每个事件[按行输出 JSON 对象](/zh-Hans/guide/ownsand/commands-and-files#run-a-command)，每行一个，最后一行是结果（`exited`、`failed`、`sandbox_ended` 或 `data_path_error`）。字段名采用 `sandbox_id` 这样的形式，状态采用 `SANDBOX_STATE_RUNNING` 这样的形式，`memory_mib` 等大整数以字符串形式表示。
 - 列表默认最多包含 50 个条目，使用 `--page-size` 可将上限提高到 200 个。如果还有更多条目，JSON 中会包含 `next_page_token` 字段。在文本格式下，CLI 会打印 `More results: pass --page-token <token>`。将此值传给 `--page-token` 即可。
 - 结果写入标准输出。消息和错误写入标准错误。
 

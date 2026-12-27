@@ -624,10 +624,12 @@ export function PoliciesPage({
       : t("common.unlimited");
   const tokenCapDisplay =
     typeof mergedLimits.Tokens === "number" && mergedLimits.Tokens > 0
-      ? formatNumber(mergedLimits.Tokens)
-      : typeof mergedLimits.Requests === "number" && mergedLimits.Requests > 0
-        ? t("policies.req", { requests: formatNumber(mergedLimits.Requests) })
-        : t("common.unlimited");
+      ? plural("policies.tokens", mergedLimits.Tokens)
+      : t("common.unlimited");
+  const requestCapDisplay =
+    typeof mergedLimits.Requests === "number" && mergedLimits.Requests > 0
+      ? plural("policies.requests", mergedLimits.Requests)
+      : t("common.unlimited");
 
   return (
     <>
@@ -770,10 +772,16 @@ export function PoliciesPage({
                   </strong>
                 </div>
                 <div className="stat-tile">
-                  <span className="stat-tile-label">
-                    {t("policies.tokenRequestCap")}
-                  </span>
+                  <span className="stat-tile-label">{t("field.tokenCap")}</span>
                   <strong className="stat-tile-value">{tokenCapDisplay}</strong>
+                </div>
+                <div className="stat-tile">
+                  <span className="stat-tile-label">
+                    {t("field.requestCap")}
+                  </span>
+                  <strong className="stat-tile-value">
+                    {requestCapDisplay}
+                  </strong>
                 </div>
               </div>
             </article>
