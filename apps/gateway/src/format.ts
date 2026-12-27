@@ -102,6 +102,19 @@ export function formatDateShort(value: unknown): string {
   });
 }
 
+/**
+ * The value of a `datetime-local` input for a time, in the local time zone and
+ * to the minute. Empty for a missing time.
+ */
+export function dateTimeInputValue(value: unknown): string {
+  if (isZeroTime(value)) return "";
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (part: number, width = 2) => String(part).padStart(width, "0");
+  const day = `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${day}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 /** `inline` gives the form for the middle of a sentence. */
 export function formatRelativeTime(value: unknown, inline = false): string {
   if (isZeroTime(value)) return t("time.never");

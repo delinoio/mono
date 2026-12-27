@@ -5,6 +5,7 @@ import {
   asArray,
   asRecord,
   BadgeTone,
+  dateTimeInputValue,
   formatCompactTokens,
   formatDateShort,
   formatDateTime,
@@ -1301,6 +1302,9 @@ export function ModelsPage({
                                             ? String(row.Context)
                                             : "",
                                         "Features?": features.join(", "),
+                                        "RetiresAt?": dateTimeInputValue(
+                                          row.RetiresAt,
+                                        ),
                                         "Replacement?": String(
                                           row.Replacement ?? "",
                                         ),

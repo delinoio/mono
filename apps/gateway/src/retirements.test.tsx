@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { Console } from "./console";
 import { rememberSession, type Values } from "./operations";
@@ -332,4 +333,69 @@ test("a page refresh reads the open list again", async () => {
   expect(
     screen.getByRole("tab", { name: /^Upcoming retirements/ }).textContent,
   ).toBe("Upcoming retirements2");
+});
+
+/** Opens **Edit** for a catalog model and returns the retirement input. */
+async function editModel(id: string) {
+  const inspect = await screen.findByRole("button", { name: `Inspect ${id}` });
+  const tableRow = within(inspect.closest("tr")!);
+  fireEvent.click(tableRow.getByRole("button", { name: "Edit" }));
+  return screen.getByLabelText<HTMLInputElement>(/^Retirement/);
+}
+
+test("the model editor keeps or clears the saved retirement", async () => {
+  // A time with seconds, which the input does not show.
+  const scheduled = {
+    Provider: "alpha",
+    ID: "scheduled-model",
+    Context: 10_000,
+    RetiresAt: new Date(2030, 0, 2, 15, 26, 30).toISOString(),
+  };
+  const requests = openRetirements({
+    "model.list": [
+      scheduled,
+      {
+        Provider: "alpha",
+        ID: "open-model",
+        RetiresAt: "0001-01-01T00:00:00Z",
+      },
+    ],
+  });
+  await (await request(requests, 0)).release([]);
+  openTab(/^Catalog/);
+  const fetched = rs.mocked(globalThis.fetch);
+  const saved = () =>
+    fetched.mock.calls
+      .map(([, options]) => JSON.parse(String(options?.body)))
+      .filter(({ action }) => action === "model.set")
+      .map(({ inputJson }) => JSON.parse(inputJson));
+  const save = () =>
+    fireEvent.submit(screen.getByLabelText(/^Retirement/).closest("form")!);
+
+  expect((await editModel("open-model")).value).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+  expect((await editModel("scheduled-model")).value).toBe("2030-01-02T15:26");
+  fireEvent.change(screen.getByLabelText(/^Context limit/), {
+    target: { value: "10001" },
+  });
+  save();
+  await expect.poll(() => saved().length).toBe(1);
+  expect(saved()[0]).toEqual({
+    Provider: "alpha",
+    ID: "scheduled-model",
+    Context: 10_001,
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.change(await editModel("scheduled-model"), {
+    target: { value: "" },
+  });
+  save();
+  await expect.poll(() => saved().length).toBe(2);
+  expect(saved()[1]).toEqual({
+    Provider: "alpha",
+    ID: "scheduled-model",
+    Clear: ["RetiresAt"],
+  });
 });
