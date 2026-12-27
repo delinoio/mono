@@ -1094,3 +1094,57 @@ func TestSharedDirectory(t *testing.T) {
 		t.Fatal("insecure directory origin")
 	}
 }
+
+// TestLoadNonceKeySettings checks the outcomes that the configuration
+// reference documents for the nonce key settings: an omitted, empty or
+// whitespace-only value counts as unset, a nonblank invalid value fails, and a
+// previous key needs a nonblank current key.
+func TestLoadNonceKeySettings(t *testing.T) {
+	valid := strings.Repeat("A", 43)
+	const blank = " \t\n\v\f\r "
+	tests := []struct {
+		name         string
+		key          *string
+		previous     *string
+		wantErr      bool
+		wantKey      bool
+		wantPrevious bool
+	}{
+		{name: "both omitted"},
+		{name: "key empty", key: ptr("")},
+		{name: "key whitespace only", key: ptr(blank)},
+		{name: "key valid", key: ptr(valid), wantKey: true},
+		{name: "key valid with whitespace", key: ptr(" " + valid + "\n"), wantKey: true},
+		{name: "key malformed", key: ptr("c2hvcnQ"), wantErr: true},
+		{name: "key malformed with whitespace", key: ptr(" not a key "), wantErr: true},
+		{name: "previous alone", previous: ptr(valid), wantErr: true},
+		{name: "previous alone with blank key", key: ptr(blank), previous: ptr(valid), wantErr: true},
+		{name: "previous blank", previous: ptr(blank)},
+		{name: "previous blank with valid key", key: ptr(valid), previous: ptr(""), wantKey: true},
+		{name: "previous malformed with valid key", key: ptr(valid), previous: ptr("c2hvcnQ"), wantErr: true},
+		{name: "both valid", key: ptr(valid), previous: ptr(valid), wantKey: true, wantPrevious: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := minimal()
+			if tt.key != nil {
+				v[EnvNonceKey] = *tt.key
+			}
+			if tt.previous != nil {
+				v[EnvNonceKeyPrevious] = *tt.previous
+			}
+			cfg, err := Load(env(v))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Load error = %v, want error %t", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if (cfg.NonceKey != nil) != tt.wantKey || (cfg.NonceKeyPrevious != nil) != tt.wantPrevious {
+				t.Fatalf("NonceKey set = %t, NonceKeyPrevious set = %t, want %t and %t", cfg.NonceKey != nil, cfg.NonceKeyPrevious != nil, tt.wantKey, tt.wantPrevious)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
