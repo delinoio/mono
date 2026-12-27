@@ -171,6 +171,12 @@ func (g *Gate) wait() {
 // New starts a fake. now is its clock; nil selects time.Now.
 func New(t testing.TB, now func() time.Time) *Server {
 	t.Helper()
+	f, closeServer := Start(now)
+	t.Cleanup(closeServer)
+	return f
+}
+
+func Start(now func() time.Time) (*Server, func()) {
 	if now == nil {
 		now = time.Now
 	}
@@ -182,10 +188,9 @@ func New(t testing.TB, now func() time.Time) *Server {
 	prefix, h := accountsv1connect.NewUsageServiceHandler(handler{f}, connect.WithInterceptors(authCheck{}))
 	mux.Handle(prefix, f.gateway(h))
 	f.srv = httptest.NewServer(mux)
-	t.Cleanup(f.srv.Close)
 	f.URL = f.srv.URL
 	f.TokenEndpoint = f.srv.URL + "/oidc/token"
-	return f
+	return f, f.srv.Close
 }
 
 // Client returns a UsageService client that authenticates like the control

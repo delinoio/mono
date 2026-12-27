@@ -748,8 +748,6 @@ type stackOptions struct {
 	// directories with files in the sandbox: an unprivileged process cannot
 	// remove such a file, so the tree outlives an early failure.
 	removeReadOnlyState bool
-	// apiEnv adds settings to the environment of the control plane.
-	apiEnv []string
 }
 
 // agentProc is one enrolled agent process.
@@ -834,7 +832,6 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	// runs as an organization in good standing.
 	s.accounts = accountstest.New(t, nil)
 	apiEnv = append(apiEnv, s.accounts.Env()...)
-	apiEnv = append(apiEnv, o.apiEnv...)
 	s.work = work
 	s.startAPI(apiEnv)
 

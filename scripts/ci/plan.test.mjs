@@ -1777,7 +1777,12 @@ test("console, control plane and agent paths select the real API suite", () => {
     "cmds/ownsand-guest/guest/exec.go",
     "go/ownsand/client.go",
     "go/uuidv7/uuidv7.go",
-    "go/sandrun/client.go",
+    "go/byoa/agent/find.go",
+    "apps/accounts/e2e-api.config.ts",
+    "apps/sandrun/src/App.tsx",
+    "apps/sandcrew/e2e-api/organizations.e2e.ts",
+    "scripts/dev/e2e-api/run.ts",
+    "servers/sandrun-api/internal/api/work.go",
     "protos/delino/sandrun/v1/work.pb.go",
     "internal/procgroup/procgroup.go",
     ".github/workflows/ci-e2e.yml",
@@ -1788,10 +1793,9 @@ test("console, control plane and agent paths select the real API suite", () => {
     assert.equal(isE2eApiInput(path), true, path);
   }
   for (const path of [
-    "apps/sandrun/src/App.tsx",
-    "servers/sandrun-api/internal/api/work.go",
+    "cmds/delino/main.go",
+    "go/sandrun/client.go",
     "cmds/ownsandbox/main.go",
-    "go/byoa/agent/find.go",
     "docs/project-ownsand.md",
     "patches/README.md",
   ]) {
@@ -1799,13 +1803,22 @@ test("console, control plane and agent paths select the real API suite", () => {
   }
 });
 
-test("the real API suite selection covers the packages of the OwnSand console", () => {
+test("the real API suites cover all console dependencies", () => {
   const packages = readWorkspacePackages(root);
-  const { manifest } = packages.find(({ dir }) => dir === "apps/ownsand");
-  for (const [name, spec] of Object.entries(manifest.dependencies)) {
-    if (!spec.startsWith("workspace:")) continue;
-    const dependency = packages.find((entry) => entry.manifest.name === name);
-    assert.ok(isE2eApiInput(`${dependency.dir}/package.json`), dependency.dir);
+  const directories = new Set([
+    "apps/accounts",
+    "apps/ownsand",
+    "apps/sandrun",
+    "apps/sandcrew",
+  ]);
+  for (const directory of directories) {
+    const { manifest } = packages.find(({ dir }) => dir === directory);
+    assert.ok(isE2eApiInput(`${directory}/package.json`), directory);
+    for (const [name, spec] of Object.entries(manifest.dependencies ?? {})) {
+      if (!spec.startsWith("workspace:")) continue;
+      const dependency = packages.find((entry) => entry.manifest.name === name);
+      directories.add(dependency.dir);
+    }
   }
 });
 
@@ -1815,10 +1828,9 @@ test("the real API suite selection covers the packages of the OwnSand console", 
 function goImportClosure(entries) {
   const directories = new Set(entries);
   for (const directory of directories) {
-    const testsToo = directory === "servers/ownsand-api/e2e";
     for (const name of readdirSync(join(root, directory))) {
       if (!name.endsWith(".go")) continue;
-      if (!testsToo && name.endsWith("_test.go")) continue;
+      if (name.endsWith("_test.go")) continue;
       const source = readFileSync(join(root, directory, name), "utf8");
       for (const [, imported] of source.matchAll(
         /^(?:import)?\s*(?:[\w.]+\s+)?"github\.com\/delinoio\/mono\/([^"]+)"$/gm,
@@ -1831,19 +1843,17 @@ function goImportClosure(entries) {
 
 test("the real API suite selection covers the Go packages that it builds", () => {
   const commands = [
+    "servers/accounts-api/cmd/accounts-api",
     "servers/ownsand-api/cmd/ownsand-api",
+    "servers/sandrun-api/cmd/sandrun-api",
+    "servers/sandcrew-api/cmd/sandcrew-api",
+    "servers/ownsand-api/e2e/fixtures/accounts",
+    "servers/sandcrew-api/e2e/fixtures/sandrun",
+    "servers/internal/dbfixture/cmd/e2e-db",
     "cmds/ownsand-agent",
     "cmds/ownsand-guest",
-    "cmds/delino",
   ];
-  const harness = readFileSync(
-    join(root, "servers/ownsand-api/e2e/harness_test.go"),
-    "utf8",
-  );
-  for (const command of commands)
-    assert.ok(harness.includes(`"./${command}"`), command);
-  const directories = goImportClosure(["servers/ownsand-api/e2e", ...commands]);
-  assert.ok(directories.includes("go/sandrun"));
+  const directories = goImportClosure(commands);
   for (const directory of directories)
     assert.ok(isE2eApiInput(`${directory}/example.go`), directory);
 });
