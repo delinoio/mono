@@ -973,7 +973,9 @@ name = "delidev"
 version = "0.3.4"
 dependencies = [
  "getrandom 0.4.3",
+ "gtk4",
  "reqwest",
+ "rfd",
  "rustix",
  "rustls",
  "serde",

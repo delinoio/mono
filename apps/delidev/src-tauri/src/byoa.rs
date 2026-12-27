@@ -8,11 +8,13 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{Manager, Runtime, State, plugin::TauriPlugin, utils::platform::current_exe};
+use tauri::{
+    AppHandle, Manager, Runtime, State, plugin::TauriPlugin, utils::platform::current_exe,
+};
 use tauri_plugin_byoa::Policy;
 use uuid::Uuid;
 
@@ -41,22 +43,25 @@ struct StoredDirs {
 
 /// Manages the local directories that the user explicitly permitted for BYOA
 /// coding agent runs on desktop.
-pub struct AllowedDirs {
+#[derive(Clone)]
+pub struct AllowedDirs(Arc<AllowedDirsInner>);
+
+struct AllowedDirsInner {
     data_dir: PathBuf,
     guard: Mutex<()>,
 }
 
 impl AllowedDirs {
     pub fn new(data_dir: PathBuf) -> Self {
-        Self {
+        Self(Arc::new(AllowedDirsInner {
             data_dir,
             guard: Mutex::new(()),
-        }
+        }))
     }
 
     pub fn list(&self) -> Vec<String> {
-        let _guard = self.guard.lock().unwrap_or_else(|e| e.into_inner());
-        read_stored(&self.data_dir)
+        let _guard = self.0.guard.lock().unwrap_or_else(|e| e.into_inner());
+        read_stored(&self.0.data_dir)
     }
 
     pub fn add(&self, raw_path: &str) -> Result<Vec<String>> {
@@ -75,30 +80,30 @@ impl AllowedDirs {
         }
         let normalized = canonical.to_string_lossy().into_owned();
 
-        let _guard = self.guard.lock().unwrap_or_else(|e| e.into_inner());
-        let _lock = lock_private_file(&self.data_dir, DIRS_LOCK)
+        let _guard = self.0.guard.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = lock_private_file(&self.0.data_dir, DIRS_LOCK)
             .map_err(|_| CommandError::from(ErrorCode::StorageFailed))?;
-        let mut dirs = read_stored(&self.data_dir);
+        let mut dirs = read_stored(&self.0.data_dir);
         if !dirs.iter().any(|entry| entry == &normalized) {
             if dirs.len() >= MAX_ALLOWED_DIRS {
                 return Err(CommandError::invalid(Field::Resource));
             }
             dirs.push(normalized);
-            write_stored(&self.data_dir, &dirs)?;
+            write_stored(&self.0.data_dir, &dirs)?;
         }
         Ok(dirs)
     }
 
     pub fn remove(&self, raw_path: &str) -> Result<Vec<String>> {
         let target = raw_path.trim();
-        let _guard = self.guard.lock().unwrap_or_else(|e| e.into_inner());
-        let _lock = lock_private_file(&self.data_dir, DIRS_LOCK)
+        let _guard = self.0.guard.lock().unwrap_or_else(|e| e.into_inner());
+        let _lock = lock_private_file(&self.0.data_dir, DIRS_LOCK)
             .map_err(|_| CommandError::from(ErrorCode::StorageFailed))?;
-        let mut dirs = read_stored(&self.data_dir);
+        let mut dirs = read_stored(&self.0.data_dir);
         let original_len = dirs.len();
         dirs.retain(|entry| entry != target);
         if dirs.len() != original_len {
-            write_stored(&self.data_dir, &dirs)?;
+            write_stored(&self.0.data_dir, &dirs)?;
         }
         Ok(dirs)
     }
@@ -168,14 +173,84 @@ pub fn byoa_dirs_read(dirs: State<'_, AllowedDirs>) -> Vec<String> {
     dirs.list()
 }
 
+/// Opens the native OS folder picker so only a directory explicitly chosen by
+/// the user is added to the BYOA policy. The webview cannot supply a path.
 #[tauri::command]
-pub fn byoa_dirs_add(dirs: State<'_, AllowedDirs>, path: String) -> Result<Vec<String>> {
-    dirs.add(&path)
+pub async fn byoa_dirs_add(app: AppHandle, dirs: State<'_, AllowedDirs>) -> Result<Vec<String>> {
+    let picked = pick_directory(&app).await?;
+    let dirs = dirs.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || add_picked_directory(&dirs, picked))
+        .await
+        .map_err(|_| CommandError::from(ErrorCode::Internal))?
 }
 
 #[tauri::command]
 pub fn byoa_dirs_remove(dirs: State<'_, AllowedDirs>, path: String) -> Result<Vec<String>> {
     dirs.remove(&path)
+}
+
+fn add_picked_directory(dirs: &AllowedDirs, picked: Option<PathBuf>) -> Result<Vec<String>> {
+    let Some(path) = picked else {
+        return Ok(dirs.list());
+    };
+    let Some(path) = path.to_str() else {
+        return Err(CommandError::invalid(Field::Resource));
+    };
+    dirs.add(path)
+}
+
+#[cfg(any(target_os = "macos", windows))]
+async fn pick_directory<R: Runtime>(_app: &AppHandle<R>) -> Result<Option<PathBuf>> {
+    Ok(rfd::AsyncFileDialog::new()
+        .pick_folder()
+        .await
+        .map(|handle| handle.path().to_path_buf()))
+}
+
+#[cfg(target_os = "linux")]
+async fn pick_directory<R: Runtime>(app: &AppHandle<R>) -> Result<Option<PathBuf>> {
+    use gtk4::{
+        FileChooserAction, FileChooserNative, ResponseType,
+        gio::prelude::FileExt,
+        prelude::{FileChooserExt, NativeDialogExt, NativeDialogExtManual},
+    };
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        if !gtk4::is_initialized_main_thread() {
+            tracing::warn!("byoa_folder_picker_gtk_uninitialized");
+            let _ = tx.send(Err(CommandError::from(ErrorCode::Internal)));
+            return;
+        }
+        let dialog = FileChooserNative::builder()
+            .action(FileChooserAction::SelectFolder)
+            .modal(true)
+            .build();
+        let keep = dialog.clone();
+        dialog.run_async(move |dlg, response| {
+            let picked = (response == ResponseType::Accept)
+                .then(|| dlg.file().and_then(|file| file.path()))
+                .flatten();
+            dlg.destroy();
+            drop(keep);
+            let _ = tx.send(Ok(picked));
+        });
+    })
+    .map_err(|_| {
+        tracing::warn!("byoa_folder_picker_dispatch_failed");
+        CommandError::from(ErrorCode::Internal)
+    })?;
+
+    rx.await.map_err(|_| {
+        tracing::warn!("byoa_folder_picker_channel_closed");
+        CommandError::from(ErrorCode::Internal)
+    })?
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+async fn pick_directory<R: Runtime>(_app: &AppHandle<R>) -> Result<Option<PathBuf>> {
+    tracing::warn!("byoa_folder_picker_unsupported_platform");
+    Err(CommandError::from(ErrorCode::Internal))
 }
 
 /// Finds the sidecar of the app executable `app`.
@@ -319,6 +394,41 @@ mod tests {
             ErrorCode::StorageFailed
         );
         assert_eq!(leftover_temps(&data_dir), 0);
+    }
+
+    #[test]
+    fn add_picked_directory_handles_cancel_and_selection() {
+        let prefix = Prefix::new("picked");
+        let data_dir = prefix.0.join("data");
+        let project = prefix.0.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let file = prefix.0.join("file.txt");
+        fs::write(&file, "x").unwrap();
+
+        let store = AllowedDirs::new(data_dir);
+        assert!(add_picked_directory(&store, None).unwrap().is_empty());
+
+        let canonical = fs::canonicalize(&project)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            add_picked_directory(&store, Some(project)).unwrap(),
+            vec![canonical.clone()]
+        );
+
+        // Canceling a subsequent picker leaves existing entries intact.
+        assert_eq!(
+            add_picked_directory(&store, None).unwrap(),
+            vec![canonical.clone()]
+        );
+
+        // Rejecting a non-directory leaves existing entries intact.
+        assert_eq!(
+            add_picked_directory(&store, Some(file)).unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
+        assert_eq!(store.list(), vec![canonical]);
     }
 
     #[cfg(target_os = "linux")]
