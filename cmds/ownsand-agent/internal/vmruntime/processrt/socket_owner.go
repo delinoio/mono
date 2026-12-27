@@ -96,7 +96,8 @@ func checkSocketDirOwnership(socketDir, sandboxID string) (socketDirOwnership, e
 // removeRecordedSocketDir removes the socket directory that the sandbox
 // directory of sandboxID records, but only when the sandbox owns it:
 //
-//   - a directory with the owner marker of the sandbox is removed recursively;
+//   - a directory with the owner marker of the sandbox is removed recursively,
+//     and its marker last (see removeOwnedSocketDir);
 //   - a directory without a marker (an earlier agent version created it, and
 //     the layout of its contents is known: only the helper socket) loses the
 //     helper socket and is then removed when it is empty, and is left alone
@@ -117,7 +118,7 @@ func removeRecordedSocketDir(logger *slog.Logger, sandboxID, socketDir string) e
 	case socketDirAbsent:
 		return nil
 	case socketDirOwned:
-		return os.RemoveAll(socketDir)
+		return removeOwnedSocketDir(logger, sandboxID, socketDir)
 	case socketDirLegacy:
 		entries, err := os.ReadDir(socketDir)
 		if err != nil {
@@ -140,4 +141,37 @@ func removeRecordedSocketDir(logger *slog.Logger, sandboxID, socketDir string) e
 		logger.Warn("process sandbox socket directory kept: the sandbox does not own it", "sandbox_id", sandboxID, "socket_dir", socketDir)
 		return nil
 	}
+}
+
+// removeOwnedSocketDir removes the content of an owned socket directory, then
+// the owner marker and then the directory. The marker is the only proof of
+// ownership that a retry has, and a recursive removal that fails partway may
+// already have deleted it, so the content goes first and the marker stays
+// until nothing else is left. A failure keeps the marker, so the retry
+// checks ownership again and removes the rest.
+func removeOwnedSocketDir(logger *slog.Logger, sandboxID, socketDir string) error {
+	entries, err := os.ReadDir(socketDir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		if entry.Name() == socketOwnerFile {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(socketDir, entry.Name())); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) > 0 {
+		logger.Warn("process sandbox socket directory kept for a retry: some content could not be removed", "sandbox_id", sandboxID, "socket_dir", socketDir, "failed_entries", len(errs), "error", errors.Join(errs...))
+		return errors.Join(errs...)
+	}
+	if err := os.Remove(filepath.Join(socketDir, socketOwnerFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(socketDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
