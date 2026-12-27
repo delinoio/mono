@@ -134,6 +134,8 @@ export function BillingSection() {
   const { organizationId, role } = useOrg();
   const i18n = useI18n();
   const { t, rich } = i18n;
+  // The unlink error toast follows an await, so it uses the language active then.
+  const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
   const statusOptions = createQueryOptions(
@@ -412,7 +414,7 @@ export function BillingSection() {
                   throw error;
                 }
                 if (opening.isCurrent()) {
-                  toast.error(t("billing.unlinkDialog.accountChanged"));
+                  toast.error(latestT("billing.unlinkDialog.accountChanged"));
                 }
               }
             }}

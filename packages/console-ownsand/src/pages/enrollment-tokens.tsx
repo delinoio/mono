@@ -39,7 +39,7 @@ import {
   isTerminalError,
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
-import { useI18n } from "../i18n.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
 import {
   FOLLOW_ALL_PAGES_OPTIONS,
   boundaryOf,
@@ -111,6 +111,8 @@ export function EnrollmentTokensPage() {
   const [filter, setFilter] = useState<TokenFilter>(TokenFilter.All);
   const i18n = useI18n();
   const { t, lang } = i18n;
+  // The revoke toast follows an await, so it uses the language active then.
+  const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
   const refresh = () => invalidateServices(queryClient, DeviceService);
@@ -343,7 +345,7 @@ export function EnrollmentTokensPage() {
             organizationId,
             enrollmentTokenId: revoking.enrollmentTokenId,
           });
-          toast.success(t("enrollmentTokens.revoked"));
+          toast.success(latestT("enrollmentTokens.revoked"));
         }}
       />
       <FormDialog
