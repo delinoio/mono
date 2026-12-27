@@ -98,6 +98,12 @@ export function Settings({
   const isCompactTable = useMediaQuery("(max-width: 760px)");
   const { organizationId, membership } = org;
   const [inviteEmail, setInviteEmail] = useState("");
+  // Workaround: after a rejected submit, the UI SDK Field keeps showing the
+  // browser's message until its form is reset, so emptying the field after a
+  // success would show "required". Changing this key remounts the invitation
+  // email field only. Remove when the UI SDK clears the state for a value that
+  // the app sets.
+  const [inviteFieldKey, setInviteFieldKey] = useState(0);
   const [invitation, setInvitation] = useState<ActiveInvitation | null>(null);
   const [copied, setCopied] = useState(false);
   // Null until the owner edits the field, so that it follows a rename made
@@ -673,11 +679,13 @@ export function Settings({
                 });
                 setCopied(false);
                 setInviteEmail("");
+                setInviteFieldKey((key) => key + 1);
               });
             }}
           >
             <div className="console-inline-form-field">
               <TextField
+                key={inviteFieldKey}
                 label={t("email")}
                 name="email"
                 type="email"

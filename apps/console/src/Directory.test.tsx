@@ -18,6 +18,7 @@ import {
 import { afterEach, expect, rs, test } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -1113,9 +1114,11 @@ test("keeps the previous invitation when the next invitation fails", async () =>
     },
   });
 
-  const email = await screen.findByLabelText(messages.email);
+  await screen.findByLabelText(messages.email);
   const invite = async (address: string) => {
-    fireEvent.change(email, { target: { value: address } });
+    fireEvent.change(screen.getByLabelText(messages.email), {
+      target: { value: address },
+    });
     fireEvent.click(
       screen.getByRole("button", { name: messages.inviteMember }),
     );
@@ -1140,5 +1143,41 @@ test("keeps the previous invitation when the next invitation fails", async () =>
     expect(
       screen.queryByRole("textbox", { name: messages.inviteLink }),
     ).toBeNull(),
+  );
+});
+
+test("shows no stale email error after a successful invitation", async () => {
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    inviteOrganizationMember: () => ({ invitationId: "first-invitation" }),
+  });
+  const email = () => screen.getByLabelText(messages.email) as HTMLInputElement;
+  const send = () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.inviteMember }),
+    );
+  await screen.findByLabelText(messages.email);
+
+  send();
+  await waitFor(() =>
+    expect(email().getAttribute("aria-invalid")).toBe("true"),
+  );
+
+  fireEvent.change(email(), { target: { value: "qa@example.test" } });
+  send();
+  await screen.findByRole("textbox", { name: messages.inviteLink });
+  await waitFor(() => expect(email().disabled).toBe(false));
+  // Chromium reads the emptied required field again by itself. happy-dom does
+  // not, so this event asks the field to do it.
+  await act(async () => {
+    fireEvent.input(email());
+  });
+  expect(email().value).toBe("");
+  expect(email().getAttribute("aria-invalid")).not.toBe("true");
+
+  // The new field still explains the next rejected submit.
+  send();
+  await waitFor(() =>
+    expect(email().getAttribute("aria-invalid")).toBe("true"),
   );
 });
