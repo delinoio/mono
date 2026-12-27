@@ -59,8 +59,10 @@ jobs:
           cache-directories: ~/.cache/cef
           # The cache key includes the job ID, so the clippy and test jobs,
           # which write different `target/` content, keep separate entries.
-          # Only main pushes save the cache. Pull requests restore the main
-          # cache and do not use the repository cache quota for their builds.
+          # A successful run of this job on main, from a push or a manual
+          # dispatch, saves the cache when the action has a new entry to save.
+          # Pull requests restore the main cache and do not use the repository
+          # cache quota for their builds.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint Rust workspace with clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -124,8 +126,10 @@ jobs:
           cache-directories: ~/.cache/cef
           # The cache key includes the job ID, so the clippy and test jobs,
           # which write different `target/` content, keep separate entries.
-          # Only main pushes save the cache. Pull requests restore the main
-          # cache and do not use the repository cache quota for their builds.
+          # A successful run of this job on main, from a push or a manual
+          # dispatch, saves the cache when the action has a new entry to save.
+          # Pull requests restore the main cache and do not use the repository
+          # cache quota for their builds.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test Rust workspace
         run: cargo test --workspace --locked
@@ -209,8 +213,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # The job ID is the same for every matrix entry, so add the runner
-          # to the key. Only runs on main save the cache; for this job that is
-          # the scheduled run.
+          # to the key. Only runs on main save the cache; for this job those
+          # are scheduled and manual runs.
           key: ${{ matrix.runner }}
           cache-directories: ~/.cache/cef
           save-if: ${{ github.ref == 'refs/heads/main' }}
