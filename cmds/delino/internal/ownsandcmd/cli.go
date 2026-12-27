@@ -727,8 +727,8 @@ Global flags:
   --no-color           disable ANSI color (env NO_COLOR)
   --verbose            write structured logs to standard error
 
-Authentication: OWNSAND_API_KEY selects an organization API key; otherwise
-the CLI uses the sign-in from 'delino login'.
+Authentication: the CLI uses the API key in OWNSAND_API_KEY. Without one, it
+uses the sign-in from 'delino login'.
 `)
 	return w.Err
 }
