@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, describe, expect, test } from "@rstest/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import {
   AppShell,
+  AppShellNavProvider,
   AppSidebar,
   AppSidebarGroup,
   AppSwitcher,
@@ -10,6 +18,8 @@ import {
   DelinoBrand,
   DelinoLogoMark,
   DelinoProduct,
+  MOBILE_NAV_REGISTER_EVENT,
+  MOBILE_NAV_TOGGLE_EVENT,
 } from "./app-shell.tsx";
 import { Banner, BannerVariant } from "./banner.tsx";
 import { DataTableRegion } from "./data-table.tsx";
@@ -158,5 +168,124 @@ describe("AppShell and suite primitives", () => {
     );
     expect(defsIds.length).toBeGreaterThan(0);
     expect(new Set(defsIds).size).toBe(defsIds.length);
+  });
+
+  test("opens AppSidebar in a slide-in Drawer on compact viewports (<= 900px)", async () => {
+    using _matchMedia = rs
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query: string) => ({
+        matches: query === "(max-width: 900px)",
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }));
+
+    render(
+      <AppShell
+        topBar={
+          <AppTopBar
+            menuLabel="Open menu"
+            closeMenuLabel="Close menu"
+            left={<DelinoBrand product="Console" />}
+          />
+        }
+        sidebar={
+          <AppSidebar
+            aria-label="Console navigation"
+            closeLabel="Close menu"
+            footer={<button type="button">Create organization</button>}
+          >
+            <AppSidebarGroup label="Products">
+              <li>
+                <a href="/studio/ownsand" onClick={(e) => e.preventDefault()}>
+                  OwnSand
+                </a>
+              </li>
+            </AppSidebarGroup>
+          </AppSidebar>
+        }
+      >
+        <p>Main content</p>
+      </AppShell>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Open menu" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("link", { name: "OwnSand" })).toBeNull();
+
+    fireEvent.click(trigger);
+
+    const link = await screen.findByRole("link", { name: "OwnSand" });
+    expect(screen.getByText("Products")).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Create organization" }),
+    ).toBeDefined();
+
+    fireEvent.click(link);
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "OwnSand" })).toBeNull(),
+    );
+  });
+
+  test("bridges external mobile navigation registration and toggle events", () => {
+    using _matchMedia = rs
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query: string) => ({
+        matches: query === "(max-width: 900px)",
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }));
+
+    let toggles = 0;
+    const onToggle = () => {
+      toggles += 1;
+    };
+    window.addEventListener(MOBILE_NAV_TOGGLE_EVENT, onToggle);
+
+    try {
+      render(
+        <AppShellNavProvider>
+          <AppTopBar menuLabel="Open product menu" left={<DelinoBrand />} />
+        </AppShellNavProvider>,
+      );
+
+      expect(
+        screen.queryByRole("button", { name: "Open product menu" }),
+      ).toBeNull();
+
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(MOBILE_NAV_REGISTER_EVENT, {
+            detail: { active: true },
+          }),
+        );
+      });
+
+      const trigger = screen.getByRole("button", { name: "Open product menu" });
+      fireEvent.click(trigger);
+      expect(toggles).toBe(1);
+
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(MOBILE_NAV_REGISTER_EVENT, {
+            detail: { active: false },
+          }),
+        );
+      });
+      expect(
+        screen.queryByRole("button", { name: "Open product menu" }),
+      ).toBeNull();
+    } finally {
+      window.removeEventListener(MOBILE_NAV_TOGGLE_EVENT, onToggle);
+    }
   });
 });
