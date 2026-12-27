@@ -19,8 +19,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/delinoio/mono/cmds/internal/loglevel"
 	"github.com/delinoio/mono/cmds/ownsand-agent/releasemanifest"
+	"github.com/delinoio/mono/internal/loglevel"
 )
 
 // Environment variables of the agent.
