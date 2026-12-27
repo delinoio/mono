@@ -89,7 +89,7 @@ const DURATION_FIELDS = [
   number,
 ])[];
 
-/** The priority part of a profile summary, such as "priority high". */
+/** The priority part of a profile summary, such as "high priority". */
 const PRIORITY_SUMMARY = {
   [Priority.UNSPECIFIED]: "profiles.item.priority.unspecified",
   [Priority.HIGH]: "profiles.item.priority.high",
@@ -265,7 +265,7 @@ export function ProfilesPage() {
                               gib: formatNumber(p.resources?.diskGib ?? 0n),
                             }),
                             // An open enum: a priority that this console
-                            // does not know reads "priority unknown".
+                            // does not know reads "unknown priority".
                             t(
                               PRIORITY_SUMMARY[p.priority] ??
                                 PRIORITY_SUMMARY[Priority.UNSPECIFIED],

@@ -536,7 +536,7 @@ export function main(argv, { stdout = process.stdout } = {}) {
   }
   if (selection.e2eApi) {
     stdout.write(
-      "check_changed_note the change selects the real API browser suite; CI runs it, or run TestConsole (docs/project-ownsand.md#end-to-end-test)\n",
+      "check_changed_note the change selects the real API browser suites; CI runs them, or run pnpm test:e2e:api (docs/repository-e2e-contract.md#real-api-suites)\n",
     );
   }
   const failed = [];

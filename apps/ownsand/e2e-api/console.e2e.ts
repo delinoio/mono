@@ -2,8 +2,11 @@
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect, type Screen } from "e2e";
 import { waitForDialogExit } from "../e2e/dialog-exit.ts";
-import { requiredEnv } from "./env.ts";
-import { deviceOwner, newUser, signIn, switchUser } from "./session.ts";
+import {
+  requiredEnv,
+  newUser,
+  signIn,
+} from "../../../scripts/dev/e2e-api/session.ts";
 
 /** The control plane sends a command to the device agent and waits for it. */
 const DEVICE_COMMAND = { timeout: 30_000 };
@@ -28,7 +31,7 @@ async function createOrganization(
 /** Calls the control plane with an API key, as the SDKs do. */
 function listSandboxes(apiKey: string, organizationId: string) {
   return fetch(
-    `${requiredEnv("OWNSAND_E2E_API_URL")}/delino.ownsand.v1.SandboxService/ListSandboxes`,
+    `${requiredEnv("E2E_API_URL")}/delino.ownsand.v1.SandboxService/ListSandboxes`,
     {
       method: "POST",
       headers: {
@@ -48,6 +51,7 @@ describe("organizations", () => {
     screen,
   }) => {
     const user = await newUser();
+    if (!user.billingAccountName) throw new Error("Missing Accounts fixture");
     await signIn(browser, user);
     await app.open("/");
     await expect(
@@ -143,7 +147,10 @@ describe("invitations", () => {
       ),
     );
 
-    await switchUser(browser, invitee);
+    await browser.evaluate((items) => {
+      for (const [key, value] of items) localStorage.setItem(key, value);
+      return true;
+    }, invitee.items);
     await app.open(link.pathname + link.hash);
     await screen.getByRole("button", "Accept invitation").tap();
     await expect(browser).toHaveURL(`/orgs/${organizationId}/sandboxes`);
@@ -164,7 +171,7 @@ describe("sandboxes", () => {
   test.runIf(enabled)(
     "creates, pauses, resumes and deletes a sandbox on a device",
     async ({ app, browser, screen }) => {
-      await signIn(browser, await deviceOwner());
+      await signIn(browser, await newUser("/users/device-owner"));
       await app.open(`/orgs/${requiredEnv("OWNSAND_E2E_ORG")}/sandboxes`);
 
       await screen.getByRole("button", "Create sandbox").first().tap();

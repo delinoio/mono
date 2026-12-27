@@ -59,6 +59,7 @@ Vendored source, imported skills and bundled fonts retain their original license
 - pnpm 10.34.5
 - The Go toolchain that the root `go.mod` selects (Go 1.26.1 or later)
 - Git 2.32 or newer. The tooling tests that `pnpm test` runs isolate their fixture repositories with `GIT_CONFIG_GLOBAL`, which older Git ignores. See [Installation](docs/repository-workflow-contract.md#installation).
+- Git LFS for the Delino site and documentation. If you cloned the repository without Git LFS, install it, then run `git lfs install` and `git lfs pull` from the repository root.
 
 The root `pnpm build`, `pnpm dev`, `pnpm lint` and `pnpm test` tasks also run the Go server scripts in `servers/accounts-api`, `servers/gateway-api`, `servers/lino-api`, `servers/ownsand-api`, `servers/sandcrew-api`, `servers/sandflow-api` and `servers/sandrun-api`. These scripts call `go`.
 

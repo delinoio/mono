@@ -60,6 +60,12 @@ type Fake struct {
 // New starts a fake server for one test. Dev sessions start, pause and resume
 // at once until the test turns that off.
 func New(t testing.TB) *Fake {
+	f, closeServer := Start()
+	t.Cleanup(closeServer)
+	return f
+}
+
+func Start() (*Fake, func()) {
 	f := &Fake{changed: make(chan struct{}), members: map[string]map[string]v1.Role{}, profiles: map[string][]*v1.DevSessionProfile{},
 		devs: map[string]*Guest{}, hooks: map[string]func(context.Context, Call) error{}, after: map[string]func(Call) error{},
 		autoRun: true, autoPause: true, autoResume: true, maxPage: 2}
@@ -67,9 +73,8 @@ func New(t testing.TB) *Fake {
 	mux.Handle(rpc.NewOrganizationServiceHandler(f))
 	mux.Handle(rpc.NewDevSessionServiceHandler(f))
 	s := httptest.NewServer(mux)
-	t.Cleanup(func() { s.CloseClientConnections(); s.Close() })
 	f.URL = s.URL
-	return f
+	return f, func() { s.CloseClientConnections(); s.Close() }
 }
 
 func (f *Fake) locked(fn func()) { f.mu.Lock(); defer f.mu.Unlock(); fn(); f.notify() }

@@ -2442,7 +2442,7 @@ describe("OwnSand link", () => {
     for (const section of ["", "/requests", "/members"]) {
       renderConsole(`/orgs/${MOCK_IDS.northwind}${section}`);
       const banner = await screen.findByRole("alert", { name: "OwnSand link" });
-      expect(banner.textContent).toContain("Dispatch has stopped");
+      expect(banner.textContent).toContain("Runners are not starting");
       expect(
         within(banner)
           .getByRole("link", { name: "Go to integrations" })
@@ -6636,7 +6636,9 @@ describe("overview", () => {
       expect(getCapacity).not.toHaveBeenCalled();
       if (hasInvalidLink) {
         const banner = screen.getByRole("alert", { name: "OwnSand link" });
-        expect(within(banner).getByText("Dispatch has stopped")).toBeTruthy();
+        expect(
+          within(banner).getByText("Runners are not starting"),
+        ).toBeTruthy();
       }
     },
   );
@@ -12790,7 +12792,9 @@ describe("api keys active filter pagination", () => {
     });
     await click(within(filterGroup).getByRole("radio", { name: "Active" }));
 
-    expect(screen.getByText("No active keys in the loaded pages")).toBeTruthy();
+    expect(
+      screen.getByText("No active keys among those loaded so far"),
+    ).toBeTruthy();
     expect(screen.queryByText("No active personal API keys")).toBeNull();
 
     await click(screen.getByRole("button", { name: "Show more" }));

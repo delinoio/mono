@@ -65,14 +65,14 @@ The default version can be older than the newest release on GitHub. If a version
 
 The device list shows the update state next to the agent version:
 
-| State                               | Meaning                                                                                |
-| ----------------------------------- | -------------------------------------------------------------------------------------- |
-| **Up to date**                      | No update is needed                                                                    |
-| **Downloading**                     | The agent is downloading and checking the release                                      |
-| **Waits for idle**                  | The update is ready. The agent installs it when no sandbox exists                      |
-| **Installing**                      | The agent is installing the update. The device gets no sandboxes during this time      |
-| **Update failed**                   | The download, the check or the installation failed. The agent log has the cause        |
-| **Revoked version, waits for idle** | The version is revoked. The device gets no new sandboxes until the update is installed |
+| State                                 | Meaning                                                                                |
+| ------------------------------------- | -------------------------------------------------------------------------------------- |
+| **Up to date**                        | No update is needed                                                                    |
+| **Downloading**                       | The agent is downloading and checking the release                                      |
+| **Waiting for idle**                  | The update is ready. The agent installs it when no sandbox exists                      |
+| **Installing**                        | The agent is installing the update. The device gets no sandboxes during this time      |
+| **Update failed**                     | The download, the check or the installation failed. The agent log has the cause        |
+| **Revoked version, waiting for idle** | The version is revoked. The device gets no new sandboxes until the update is installed |
 
 If a device has been waiting for idle for more than 24 hours, OwnSand sends it no new sandboxes until the update is installed. Sandboxes with a maximum TTL end in at most 7 days. A sandbox [without a maximum TTL](/guide/ownsand/sandboxes#no-maximum-ttl) can delay the update for longer. Delete it to let the agent install the update.
 
