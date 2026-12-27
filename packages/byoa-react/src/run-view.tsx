@@ -113,14 +113,25 @@ function ToolCall({ call }: { call: ToolCallView }) {
 
 /** The diffs, with the path of each file when there are several. */
 function Changes({ call }: { call: ToolCallView }) {
-  return call.diffs.map(({ path, unifiedDiff }, index) => (
-    <div key={`${index}:${path}`}>
-      {call.diffs.length > 1 && <code className="byoa-path">{path}</code>}
-      {unifiedDiff && (
-        <Run.Diff className="byoa-pre" diff={unifiedDiff} aria-label={path} />
-      )}
-    </div>
-  ));
+  const { request } = Run.useCurrentRun();
+  const directory = request?.workingDirectory ?? "";
+  return call.diffs.map(({ path, unifiedDiff }, index) => {
+    const shownPath = Run.relativePath(path, directory);
+    return (
+      <div key={`${index}:${path}`}>
+        {call.diffs.length > 1 && (
+          <code className="byoa-path">{shownPath}</code>
+        )}
+        {unifiedDiff && (
+          <Run.Diff
+            className="byoa-pre"
+            diff={unifiedDiff}
+            aria-label={shownPath}
+          />
+        )}
+      </div>
+    );
+  });
 }
 
 /** Shows everything that the user needs for the decision. */

@@ -458,6 +458,53 @@ describe("RunView", () => {
       "c",
       "This was too long, so only part of it is shown.",
     ]);
+    screen.getByLabelText("c", { selector: "pre" });
+  });
+
+  test("shows diff paths relative to the working directory", async () => {
+    const byoa = new FakeByoa();
+    const { id, container } = await startRun(byoa);
+    const diff = (path: string) => ({ path, unifiedDiff: "+x" });
+    const shown = (parent: Element) => ({
+      paths: [...parent.querySelectorAll(".byoa-path")].map(
+        (element) => element.textContent,
+      ),
+      labels: [...parent.querySelectorAll("pre")].map((element) =>
+        element.getAttribute("aria-label"),
+      ),
+    });
+    const tool = (toolCallId: string, paths: string[]) => ({
+      toolCallId,
+      kind: ToolKind.EDIT,
+      diffs: paths.map(diff),
+    });
+    act(() => {
+      byoa.event(id, {
+        case: "toolCall",
+        value: tool("inside", ["/work/a", "/work/b"]),
+      });
+      byoa.event(id, {
+        case: "toolCall",
+        value: tool("outside", ["/work/a", "/workshop/b.ts"]),
+      });
+      byoa.event(id, {
+        case: "permissionRequest",
+        value: {
+          permissionRequestId: "1",
+          toolCall: tool("ask", ["/work/a", "/work/b"]),
+        },
+      });
+    });
+    const [inside, outside] = container.querySelectorAll(".byoa-tool");
+    expect(shown(inside)).toEqual({ paths: ["a", "b"], labels: ["a", "b"] });
+    expect(shown(outside)).toEqual({
+      paths: ["a", "/workshop/b.ts"],
+      labels: ["a", "/workshop/b.ts"],
+    });
+    expect(shown(screen.getByRole("group"))).toEqual({
+      paths: ["a", "b"],
+      labels: ["a", "b"],
+    });
   });
 
   test("stops a run", async () => {
