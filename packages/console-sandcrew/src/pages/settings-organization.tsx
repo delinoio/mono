@@ -437,6 +437,11 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
             incrementLabel={t("common.increase")}
             description={t("orgSettings.pauseDelayHelp")}
             value={draft.pauseDelayMinutes}
+            // Workaround: the UI SDK reads the page language once, when the
+            // field binds, so without `locale` a language switch would keep
+            // the old separators and read a German "1.200" as 1. Remove when
+            // the SDK follows later page language changes.
+            locale={lang}
             draftRef={pauseDelayInput}
             validateDraftBounds
             onDraftChange={(invalid) =>
@@ -491,6 +496,8 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
             decrementLabel={t("common.decrease")}
             incrementLabel={t("common.increase")}
             value={draft.retentionDays}
+            // Follows a language switch; see the pause delay field.
+            locale={lang}
             draftRef={retentionDaysInput}
             validateDraftBounds
             onDraftChange={(invalid) =>
