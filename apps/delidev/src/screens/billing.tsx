@@ -426,6 +426,7 @@ export function BillingWorkspace() {
   });
 
   // Profile & preferences state
+  const [profileInitialized, setProfileInitialized] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
   const [preferencesInitialized, setPreferencesInitialized] = useState(false);
@@ -433,11 +434,20 @@ export function BillingWorkspace() {
   const [productUpdates, setProductUpdates] = useState(false);
 
   useEffect(() => {
-    if (profile.data) {
-      setDisplayName(profile.data.displayName);
-      setUsername(profile.data.username);
+    if (!profile.data) {
+      setProfileInitialized(false);
+      return;
     }
+    setDisplayName(profile.data.displayName);
+    setUsername(profile.data.username);
+    setProfileInitialized(true);
   }, [profile.data]);
+
+  const profileReady =
+    profileInitialized &&
+    profile.isSuccess &&
+    !profile.isFetching &&
+    Boolean(profile.data);
 
   useEffect(() => {
     if (!preferences.data) {
@@ -456,12 +466,17 @@ export function BillingWorkspace() {
     Boolean(preferences.data);
 
   const saveProfile = useMutation({
-    mutationFn: () =>
-      accountApi.updateProfile({
+    mutationFn: () => {
+      const current = profile.data;
+      if (!current) {
+        throw new Error("Account profile has not loaded");
+      }
+      return accountApi.updateProfile({
         displayName: displayName.trim(),
         username: username.trim(),
-        avatarUrl: profile.data?.avatarUrl ?? "",
-      }),
+        avatarUrl: current.avatarUrl,
+      });
+    },
     onSuccess: () => {
       toast.success(t("billing.profileSaved"));
       void profile.refetch();
@@ -980,8 +995,15 @@ export function BillingWorkspace() {
                   ) : null}
                   <div className="form-actions">
                     <Button
-                      disabled={!displayName.trim() || saveProfile.isPending}
-                      onClick={() => saveProfile.mutate()}
+                      disabled={
+                        !profileReady ||
+                        !displayName.trim() ||
+                        saveProfile.isPending
+                      }
+                      onClick={() => {
+                        if (!profileReady) return;
+                        saveProfile.mutate();
+                      }}
                     >
                       {t("common.save")}
                     </Button>

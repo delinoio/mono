@@ -3524,3 +3524,126 @@ test("waits for account preferences before enabling notification Save and preser
     productUpdatesEnabled: true,
   });
 });
+
+test("disables profile Save until GetProfile completes and preserves username and avatar", async () => {
+  let resolveProfile:
+    ((value: { status: number; body: string }) => void) | undefined;
+  const profileUpdates: Record<string, unknown>[] = [];
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListSessions") {
+        return { status: 200, body: JSON.stringify({ sessions: [] }) };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "GetPreferences") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            preferences: {
+              language: "en",
+              timeZone: "UTC",
+              appearance: "ACCOUNT_APPEARANCE_SYSTEM",
+              billingAndAccountNoticesEnabled: true,
+              productUpdatesEnabled: false,
+            },
+          }),
+        };
+      }
+      if (name === "GetAccountDeletionStatus") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            canDelete: true,
+            blockingBillingAccounts: [],
+          }),
+        };
+      }
+      if (name === "GetProfile") {
+        return new Promise((resolve) => {
+          resolveProfile = resolve;
+        });
+      }
+      if (name === "UpdateProfile") {
+        profileUpdates.push(body as Record<string, unknown>);
+        return {
+          status: 200,
+          body: JSON.stringify({ profile: body }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/billing");
+  fireEvent.click(
+    await screen.findByRole("tab", { name: "Account & Security" }),
+  );
+  const profileSection = (
+    await screen.findByText("Shared Delino profile")
+  ).closest("section")!;
+  const displayNameInput = within(profileSection).getByLabelText(
+    "Display name",
+  ) as HTMLInputElement;
+  const saveButton = within(profileSection).getByRole("button", {
+    name: "Save",
+  }) as HTMLButtonElement;
+
+  fireEvent.input(displayNameInput, { target: { value: "Early Edit" } });
+  expect(displayNameInput.value).toBe("Early Edit");
+  expect(saveButton.disabled).toBe(true);
+  expect(profileUpdates).toHaveLength(0);
+
+  await waitFor(() => expect(resolveProfile).toBeDefined());
+  resolveProfile!({
+    status: 200,
+    body: JSON.stringify({
+      profile: {
+        displayName: "Ada Lovelace",
+        username: "ada",
+        avatarUrl: "https://example.com/ada.png",
+      },
+    }),
+  });
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+  expect(displayNameInput.value).toBe("Ada Lovelace");
+
+  fireEvent.input(displayNameInput, { target: { value: "Ada L." } });
+  fireEvent.click(saveButton);
+  await waitFor(() => expect(profileUpdates).toHaveLength(1));
+  expect(profileUpdates[0]).toMatchObject({
+    displayName: "Ada L.",
+    username: "ada",
+    avatarUrl: "https://example.com/ada.png",
+  });
+});
