@@ -437,6 +437,7 @@ const expectedJobOutputs = {
     "delidev-android": "delidev",
     "delidev-ios": "delidev",
   },
+  lino: { "lino-build": "lino" },
   licenses: { "dependency-licenses": "licenses" },
 };
 
@@ -1139,8 +1140,9 @@ test("CI workflow saves the pnpm store only in the changesets job on main", () =
     const saver = name === "changesets";
     assert.equal(cacheStep("save").test(job), saver, name);
     const install = job.indexOf("run: pnpm install --frozen-lockfile");
-    // The delidev jobs install the workspace without a cache.
-    if (install === -1 || name.startsWith("delidev-")) continue;
+    // The native builds install the workspace without a cache.
+    if (install === -1 || name.startsWith("delidev-") || name === "lino-build")
+      continue;
     const restore = cacheStep("restore").exec(job);
     assert.ok(restore, name);
     assert.ok(restore.index < install, name);

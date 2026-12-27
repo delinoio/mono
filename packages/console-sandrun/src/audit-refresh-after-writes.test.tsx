@@ -96,7 +96,24 @@ async function adaRow() {
   return { roleSelect, row: roleSelect.closest("li")! };
 }
 
-/** The seven console writes that record an audit event. */
+async function profileCard(name: string) {
+  const list = await screen.findByRole("list", { name: "Runner profiles" });
+  return within(list)
+    .getAllByRole("listitem")
+    .find((item) => within(item).queryByText(new RegExp(`^${name} ·`)))!;
+}
+
+async function saveProfileName(dialogName: string, submit: string) {
+  const dialog = await screen.findByRole("dialog", { name: dialogName });
+  await act(async () => {
+    fireEvent.input(within(dialog).getByRole("textbox", { name: "Name" }), {
+      target: { value: "audit-profile" },
+    });
+  });
+  await click(within(dialog).getByRole("button", { name: submit }));
+}
+
+/** The console writes that record an audit event. */
 const WRITES = [
   {
     method: "CancelRequest",
@@ -180,6 +197,42 @@ const WRITES = [
         name: "Pending invitations",
       });
       await click(within(list).getByRole("button", { name: "Revoke" }));
+    },
+  },
+  {
+    method: "CreateRunnerProfile",
+    page: "profiles",
+    events: ["Runner profile created"],
+    submit: async () => {
+      await click(
+        await screen.findByRole("button", { name: "Create runner profile" }),
+      );
+      await saveProfileName("Create a runner profile", "Create profile");
+    },
+  },
+  {
+    method: "UpdateRunnerProfile",
+    page: "profiles",
+    events: ["Runner profile updated"],
+    submit: async () => {
+      const card = await profileCard("linux-build");
+      await click(within(card).getByRole("button", { name: "Edit" }));
+      await saveProfileName("Edit linux-build", "Save changes");
+    },
+  },
+  {
+    method: "DeleteRunnerProfile",
+    page: "profiles",
+    events: ["Runner profile deleted"],
+    submit: async () => {
+      const card = await profileCard("linux-build");
+      await click(within(card).getByRole("button", { name: "Delete" }));
+      const dialog = await screen.findByRole("alertdialog", {
+        name: "Delete linux-build?",
+      });
+      await click(
+        within(dialog).getByRole("button", { name: "Delete profile" }),
+      );
     },
   },
 ] as const;

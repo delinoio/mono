@@ -343,7 +343,11 @@ func (h *CreditHandler) CreateTopUp(ctx context.Context, req *connect.Request[ac
 			Details: map[string]string{"top_up_id": topUpID, "amount_usd_micros": strconv.FormatInt(amount, 10)},
 		})
 	}
-	paymentURL, err := h.billing.CreateTopUp(ctx, accountID, userID, key, amount, authorize, created, func() { h.flushAudit(ctx, audit) })
+	intent := billing.TopUpNewCharge
+	if req.Msg.GetReplayOnly() {
+		intent = billing.TopUpReplayOnly
+	}
+	paymentURL, err := h.billing.CreateTopUp(ctx, accountID, userID, key, amount, intent, authorize, created, func() { h.flushAudit(ctx, audit) })
 	if err != nil {
 		return nil, h.internal(ctx, "create_top_up", err)
 	}

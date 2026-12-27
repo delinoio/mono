@@ -22,6 +22,10 @@ A person signs in with Delino, chooses how this computer will help and talks to 
 - My computer explains the installation and access boundaries before setup, shows progress, provides recovery, and keeps pausing new work separate from stopping an individual task. Removal requires a new confirmation after a review of affected local data. Removing Lino from My computer keeps OwnSand and its work by default. Account and billing links open Delino Accounts.
 - Refresh assistant data while signed in. A failed refresh keeps the last successful view and offers a retry. Signing out, or losing the session, discards the in-memory query cache and drafts for that session.
 
+### Linux desktop
+
+Use desktop navigation, file downloads and urgent notifications. Open Chat directly and put language selection and sign-out in Settings. Omit the computer setup controls, tray events and local text recognition.
+
 ### Native mobile app
 
 The native platform, not the screen width, determines whether to offer computer setup. On iOS and Android, open Chat even when the user has no execution settings. Show Chat, Memories, Tasks, Briefing and Settings in a bottom bar on phones and a sidebar on wider displays. Respect the screen's safe areas. Keep language selection and sign-out in Settings. Do not show My computer, setup prompts, the desktop save dialog or local recognition. Refresh in the foreground without tray events or desktop notifications.

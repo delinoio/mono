@@ -26,7 +26,14 @@ import {
   within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import de from "../i18n/messages/de.json";
 import messages from "../i18n/messages/en.json";
+import es from "../i18n/messages/es.json";
+import fr from "../i18n/messages/fr.json";
+import ja from "../i18n/messages/ja.json";
+import ko from "../i18n/messages/ko.json";
+import ptBR from "../i18n/messages/pt-BR.json";
+import zhHans from "../i18n/messages/zh-Hans.json";
 import { App } from "./App.tsx";
 import { callbackTarget, productTarget } from "./catalog.ts";
 import { Directory } from "./Directory.tsx";
@@ -166,6 +173,55 @@ test("selects the personal organization without recording activation", async () 
       .getAttribute("href"),
   ).toBe("/personal-me/gateway");
 });
+
+test.each([
+  [
+    "every product",
+    owner,
+    ["OwnSand", "SandRun", "SandCrew", "SandFlow", "Gateway Cloud"],
+  ],
+  [
+    "a restricted product list",
+    {
+      ...owner,
+      role: OrganizationRole.MEMBER,
+      grants: [
+        { product: Product.SANDRUN, role: ProductRole.MEMBER },
+        { product: Product.SANDFLOW, role: ProductRole.ADMIN },
+      ],
+    },
+    ["SandRun", "SandFlow"],
+  ],
+])(
+  "names each catalog shortcut for its product with %s",
+  async (_case, membership, names) => {
+    mount("/studio/", {
+      listOrganizations: () => ({
+        organizations: [{ ...team, membership }],
+      }),
+    });
+    await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+    const shortcuts = screen.getAllByRole("link", { name: /^Open / });
+    expect(
+      shortcuts.map((link) => link.getAttribute("aria-label")),
+    ).toStrictEqual(names.map((name) => `Open ${name}`));
+    for (const link of shortcuts)
+      expect(link.textContent).toBe(`${messages.open}→`);
+  },
+);
+
+// Speech input matches what the user sees, so each translated shortcut name
+// must contain the translated visible text.
+test.each([de, messages, es, fr, ja, ko, ptBR, zhHans])(
+  "keeps the visible shortcut text in the accessible name: $openProduct",
+  (catalog) => {
+    expect(catalog.openProduct).toContain("{name}");
+    expect(catalog.openProduct.toLowerCase()).toContain(
+      catalog.open.toLowerCase(),
+    );
+  },
+);
 
 test("resolves a later page and preserves the team on switches", async () => {
   mount("/studio/ownsand");
@@ -575,6 +631,18 @@ test("resolves only a granted product under the current slug", () => {
 for (const [incoming, canonical] of [
   ["/products/sandflow", "/personal-me/sandflow"],
   ["/orgs/shared/ownsand/settings", "/studio/ownsand/settings"],
+  [
+    "/orgs/shared/ownsand/settings?tab=billing",
+    "/studio/ownsand/settings?tab=billing",
+  ],
+  [
+    "/orgs/shared/ownsand/snapshots?tab=templates",
+    "/studio/ownsand/snapshots?tab=templates",
+  ],
+  [
+    "/products/ownsand/snapshots?tab=templates#list",
+    "/personal-me/ownsand/snapshots?tab=templates#list",
+  ],
   ["/orgs/shared/sessions/abc", "/studio/sandcrew/sessions/abc"],
   ["/orgs/shared/sandcrew/sessions/abc", "/studio/sandcrew/sessions/abc"],
 ]) {

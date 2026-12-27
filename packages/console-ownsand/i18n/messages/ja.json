@@ -109,6 +109,7 @@
   "errors.notFound": "対象が見つからないか、アクセス権がなくなりました。",
   "errors.alreadyExists": "すでに存在します。",
   "errors.unavailable": "現在、OwnSand を利用できません。しばらくしてからもう一度お試しください。",
+  "errors.noDeviceAvailable": "現在サンドボックスを実行できるデバイスがないため、サンドボックスは作成されませんでした。サーバーのメッセージ: {message}",
   "errors.billing": "請求に関する問題のため、この操作は実行できません。{url} で請求状況を確認してください。",
   "errors.billingAccountRequired": "この組織には請求先アカウントがリンクされていません。組織のオーナーが「設定」で請求先アカウントをリンクする必要があります。請求の管理は {url} で行えます。",
   "errors.billingBlocked": "リンクされている請求先アカウントに有効なサブスクリプションがないか、残高がありません。請求の管理は {url} で行えます。",
@@ -116,7 +117,9 @@
   "errors.resourceExhausted": "リクエストが多すぎます。しばらく待ってからもう一度お試しください。",
   "errors.invalidRequest": "リクエストが無効です。",
   "forms.ttl.idleRequired": "アイドル TTL には 0 より大きい値を入力してください。",
+  "forms.ttl.idleWholeMinutes": "アイドル TTL は分単位の整数で入力してください。",
   "forms.ttl.maxRequired": "最大 TTL には 0 より大きい値を入力してください。",
+  "forms.ttl.maxWholeHours": "最大 TTL は時間単位の整数で入力してください。",
   "forms.ttl.maxTooLong": "最大 TTL の上限は 7 日（168 時間）です。",
   "forms.ttl.idleLongerThanMax": "アイドル TTL は最大 TTL 以下にしてください。",
   "forms.ttl.idleTooLong": "最大 TTL を設定しない場合、アイドル TTL の上限は 7 日（10,080 分）です。",
@@ -280,6 +283,7 @@
   "sandboxes.createDialog.labelsDescription": "1 行に 1 つずつ key=value 形式で入力します。すべてのメンバーと API キーがラベルを読み取れるため、シークレットは絶対に含めないでください。",
   "sandboxes.createDialog.unconfirmedExpired": "サンドボックスが作成された可能性がありますが、再試行の期限は過ぎています。新しいサンドボックスを作成する前に、サンドボックスの一覧を確認してください。",
   "sandboxes.createDialog.unconfirmedRetry": "サンドボックスが作成された可能性があります。サンドボックスを取得するには、元のリクエストを再試行してください。",
+  "sandboxes.createDialog.retryNoDevice": "サンドボックスを実行できるデバイスがなかったため、直近の再試行は拒否されました。サーバーのメッセージ: {message}",
   "sandboxes.createDialog.reviewEarlier": "以前のリクエストを確認",
   "sandboxes.createDialog.earlierUnconfirmed": "以前のリクエスト（{source}、{time}に送信）の結果が確認できていません。サンドボックスが作成された可能性があります。",
   "sandboxes.createDialog.earlierExpired": "以前のリクエスト（{source}、{time}に送信）でサンドボックスが作成された可能性がありますが、再試行の期限は過ぎています。新しいサンドボックスを作成する前に、サンドボックスの一覧を確認してください。",
@@ -596,5 +600,7 @@
   "browser.continue": "ここで続ける",
   "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。",
   "billing.credits.one": "{count} クレジット",
-  "billing.credits.other": "{count} クレジット"
+  "billing.credits.other": "{count} クレジット",
+  "sandboxes.empty.partialTitle": "読み込んだサンドボックスに一致するものはありません",
+  "sandboxes.search.partial": "検索は一部のみが対象です。これまでに読み込んだサンドボックスだけを検索しています。"
 }

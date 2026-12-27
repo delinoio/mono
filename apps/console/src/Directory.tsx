@@ -279,7 +279,11 @@ export function Directory({
           ? ["sandcrew", ...rest]
           : rest;
     const resolved = productTarget(target, path);
-    if (resolved) return <ProductTarget target={resolved} />;
+    if (resolved) {
+      // The query and fragment select a view in the product, such as a tab.
+      const { search, hash } = window.location;
+      return <ProductTarget target={resolved + search + hash} />;
+    }
     return (
       <AppShell
         narrow
@@ -711,7 +715,11 @@ export function Directory({
                             {hasAccess ? roleLabel : t("noAccess")}
                           </Badge>
                           {hasAccess ? (
-                            <a href={href} className="console-product-open">
+                            <a
+                              href={href}
+                              className="console-product-open"
+                              aria-label={t("openProduct", { name: item.name })}
+                            >
                               <span>{t("open")}</span>
                               <span aria-hidden="true">→</span>
                             </a>

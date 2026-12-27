@@ -20,10 +20,6 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatLicenses, licenseText } from "./third-party-licenses.mjs";
 
-// The resources of the app in the AppImage. The name is the `productName`.
-const resourcesDir = "lib/DeliDev";
-const licensesFile = `${resourcesDir}/licenses/appimage/LICENSES.txt`;
-
 // The script that the pinned Tauri bundler downloads. A different script can
 // add other tools, so it needs a new review of `tools` and `toolFiles`.
 const scriptCommit = "ec3aa2eba9913ff2dfb924471865cb06f6efdf04";
@@ -95,7 +91,7 @@ const toolFiles =
 
 // The executables of the app and of CEF, which have their own license files.
 const ownFiles =
-  /^(?:shared\/)?bin\/(?:delidev|delidev-byoa|chrome-sandbox|libcef\.so|libvk_swiftshader\.so|libvulkan\.so\.1)$/;
+  /^(?:shared\/)?bin\/(?:chrome-sandbox|libcef\.so|libvk_swiftshader\.so|libvulkan\.so\.1)$/;
 
 const triplets = { arm64: "aarch64-linux-gnu", x64: "x86_64-linux-gnu" };
 
@@ -171,7 +167,9 @@ function isRegularFile(path) {
 // The names of the Debian packages that own the files in the AppImage. Fails
 // for an executable or library that has no known owner. Other files without an
 // owner are output of the script, for example caches.
-function copiedPackages(appDir, root, triplet) {
+function copiedPackages(appDir, root, triplet, product) {
+  const resourcesDir = `lib/${product}`;
+  const binaries = product === "Lino" ? ["lino"] : ["delidev", "delidev-byoa"];
   const sharun = readFileSync(join(appDir, "sharun"));
   const files = new Map();
   for (const path of walkFiles(appDir)) {
@@ -183,6 +181,12 @@ function copiedPackages(appDir, root, triplet) {
     const elf = isElf(path);
     if (elf) {
       if (ownFiles.test(file) || toolFiles.test(file)) continue;
+      if (
+        binaries.some(
+          (name) => file === `bin/${name}` || file === `shared/bin/${name}`,
+        )
+      )
+        continue;
       // `sharun` has a link with the name of every program that it starts.
       if (readFileSync(path).equals(sharun)) continue;
     }
@@ -263,9 +267,9 @@ function packageTexts(root, name) {
 // AppImage and of the tools that it added.
 export function appImageLicenses(
   appDir,
-  { root = "/", triplet = triplets[process.arch] } = {},
+  { root = "/", triplet = triplets[process.arch], product = "DeliDev" } = {},
 ) {
-  const packages = copiedPackages(appDir, root, triplet);
+  const packages = copiedPackages(appDir, root, triplet, product);
   const details = dpkgQuery([
     "--show",
     "--showformat=${Package}\\t${Version}\\t${source:Package}\\t${source:Version}\\n",
@@ -298,6 +302,7 @@ export function appImageLicenses(
         texts: [["License", licenseText(file)]],
       })),
     ],
+    product,
   );
 }
 
@@ -326,7 +331,12 @@ export function main(env = process.env, options = {}) {
     }
   }
 
-  const output = join(appDir, licensesFile);
+  const output = join(
+    appDir,
+    "lib",
+    options.product ?? "DeliDev",
+    "licenses/appimage/LICENSES.txt",
+  );
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, appImageLicenses(appDir, options));
 

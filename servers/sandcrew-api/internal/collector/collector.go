@@ -65,6 +65,9 @@ const (
 // errStop ends the collector, because the session ended or was deleted.
 var errStop = errors.New("the session ended")
 
+// errAttachWrite marks a failed write of the attach state.
+var errAttachWrite = errors.New("the attach state was not stored")
+
 // Run collects events until the session ends or ctx is done.
 func (c *Collector) Run(ctx context.Context) {
 	c.starter.Svc = c.Svc
@@ -166,6 +169,12 @@ func (c *Collector) collect(ctx context.Context) error {
 			}
 		}
 		if err != nil {
+			// A commit can apply although its call failed, so BridgeStarted can
+			// be set now. This attach stored nothing, and there was nothing to
+			// recover before it.
+			if errors.Is(err, errAttachWrite) {
+				recovery = false
+			}
 			if err = c.retry(ctx, err); err != nil {
 				return err
 			}
@@ -378,10 +387,11 @@ func (c *Collector) follow(ctx context.Context, stream sandrun.ExecStream) (outc
 		// exists, so a keepalive confirms nothing.
 		if !attached && ev.GetKeepalive() == nil && ev.GetFailed() == nil && ev.GetSandboxEnded() == nil {
 			attached = true
-			c.delay.Reset()
 			if err := c.attached(ctx); err != nil {
 				return 0, err
 			}
+			// Only now, so that the wait grows while the write fails.
+			c.delay.Reset()
 		}
 		switch v := ev.Event.(type) {
 		case *sandrunv1.DevSessionExecEvent_Stdout:
@@ -417,8 +427,11 @@ func (c *Collector) attached(ctx context.Context) error {
 		t.Runtime.BridgeStarted, t.Runtime.CatchingUp = true, false
 		return nil
 	})
-	if err != nil || cur.Ended() {
-		return errors.Join(err, errStop)
+	if err != nil {
+		return errors.Join(err, errAttachWrite)
+	}
+	if cur.Ended() {
+		return errStop
 	}
 	return nil
 }

@@ -5,12 +5,16 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createContext, useContext } from "react";
 
-export type Platform = "macos" | "windows" | "ios" | "android";
+export type Platform = "linux" | "macos" | "windows" | "ios" | "android";
 export const PlatformContext = createContext<Platform | undefined>(undefined);
+
+export function supportsSetup(platform?: Platform) {
+  return platform === "macos" || platform === "windows";
+}
 
 export function useDesktop() {
   const platform = useContext(PlatformContext);
-  return platform === "macos" || platform === "windows";
+  return platform === "linux" || supportsSetup(platform);
 }
 
 export interface Session {

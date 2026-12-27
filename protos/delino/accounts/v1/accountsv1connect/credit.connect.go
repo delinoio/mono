@@ -126,8 +126,10 @@ type CreditServiceClient interface {
 	// matches a recorded top-up (see CreateTopUpRequest.idempotency_key) returns
 	// the recorded outcome without checking the current subscription status, so
 	// it also works after the subscription is canceled; an expired or
-	// mismatched key keeps its documented behavior. The credit arrives with the
-	// verified payment webhook as a MANUAL_TOP_UP ledger entry and credit grant,
+	// mismatched key keeps its documented behavior. A replay-only retry
+	// (CreateTopUpRequest.replay_only) never starts a new charge. The credit
+	// arrives with the verified payment webhook as a MANUAL_TOP_UP ledger entry
+	// and credit grant,
 	// not with the response. A Polar rejection fails with `failed_precondition` and a
 	// message without payment data; Polar unavailability fails with
 	// `unavailable`.
@@ -375,8 +377,10 @@ type CreditServiceHandler interface {
 	// matches a recorded top-up (see CreateTopUpRequest.idempotency_key) returns
 	// the recorded outcome without checking the current subscription status, so
 	// it also works after the subscription is canceled; an expired or
-	// mismatched key keeps its documented behavior. The credit arrives with the
-	// verified payment webhook as a MANUAL_TOP_UP ledger entry and credit grant,
+	// mismatched key keeps its documented behavior. A replay-only retry
+	// (CreateTopUpRequest.replay_only) never starts a new charge. The credit
+	// arrives with the verified payment webhook as a MANUAL_TOP_UP ledger entry
+	// and credit grant,
 	// not with the response. A Polar rejection fails with `failed_precondition` and a
 	// message without payment data; Polar unavailability fails with
 	// `unavailable`.

@@ -483,17 +483,20 @@ describe("create sandbox device select", () => {
   );
 
   test(
-    "locks the original request after Unavailable for a selected offline device",
+    "locks the original request after Unavailable without a reason for a selected offline device",
     async () => {
       const mock = createMockTransport();
       const requests: CreateSandboxRequest[] = [];
       const transport: Transport = {
         ...mock,
-        unary(method, ...rest) {
-          if (method.name === "CreateSandbox") {
-            requests.push(rest[3] as CreateSandboxRequest);
+        async unary(method, ...rest) {
+          if (method.name !== "CreateSandbox") {
+            return mock.unary(method, ...rest);
           }
-          return mock.unary(method, ...rest);
+          requests.push(rest[3] as CreateSandboxRequest);
+          // A proxy or an older control plane sends no placement reason.
+          await mock.unary(method, ...rest).catch(() => {});
+          throw new ConnectError("the device is offline", Code.Unavailable);
         },
       };
       const dialog = await openForm(transport);

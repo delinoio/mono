@@ -6,7 +6,10 @@ import {
   createContextValues,
 } from "@connectrpc/connect";
 import { createConnectQueryKey, useTransport } from "@connectrpc/connect-query";
-import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
+import {
+  CreditService,
+  TopUpReplayRejectionSchema,
+} from "@delino/accounts-protos/v1/credit_pb";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
@@ -75,6 +78,8 @@ interface TopUpAttempt {
    * customer in to Polar for one hour; a retry returns a new one.
    */
   paymentUrl?: string;
+  /** The service has no top-up to replay, so this attempt cannot be retried. */
+  replayUnavailable?: boolean;
 }
 
 /** Milliseconds until the retry window ends; zero or less once it has ended. */
@@ -113,6 +118,19 @@ function notSent(error: unknown): boolean {
   );
 }
 
+/**
+ * Whether the service answered a retry that it has no top-up to replay, for
+ * example because the retry arrived after the replay window. The retry started
+ * no charge, and the result of the first request stays unknown.
+ */
+function replayNotAvailable(error: unknown): boolean {
+  return (
+    error instanceof ConnectError &&
+    error.code === Code.NotFound &&
+    error.findDetails(TopUpReplayRejectionSchema).length > 0
+  );
+}
+
 /** Retains submitted attempts for this billing overview, across dialog openings. */
 export function TopUpActions({
   canPay,
@@ -142,17 +160,21 @@ export function TopUpActions({
       attempt: TopUpAttempt;
       replay: boolean;
     }) =>
-      createClient(CreditService, transport).createTopUp(attempt.request, {
-        // A retry that leaves after the replay window can start a new
-        // charge, so check again at the time of sending. A first submission
-        // opens the window.
-        contextValues: replay
-          ? createContextValues().set(
-              sendAllowedKey,
-              () => replayTimeRemaining(attempt) > 0,
-            )
-          : undefined,
-      }),
+      createClient(CreditService, transport).createTopUp(
+        // The service measures the replay window when a retry arrives, so a
+        // retry asks it never to start a new charge.
+        { ...attempt.request, replayOnly: replay },
+        {
+          // Do not send a retry after the replay window: check again at the
+          // time of sending. A first submission opens the window.
+          contextValues: replay
+            ? createContextValues().set(
+                sendAllowedKey,
+                () => replayTimeRemaining(attempt) > 0,
+              )
+            : undefined,
+        },
+      ),
   });
   const [attempts, setAttempts] = useState<TopUpAttempt[]>([]);
   const [dialog, setDialog] = useState<{
@@ -184,11 +206,15 @@ export function TopUpActions({
           )
         : [...current, attempt],
     );
-    const finish = (status: AttemptStatus, paymentUrl?: string) =>
+    const finish = (
+      status: AttemptStatus,
+      paymentUrl?: string,
+      replayUnavailable?: boolean,
+    ) =>
       setAttempts((current) =>
         current.map((item) =>
           item.request.idempotencyKey === key
-            ? { ...item, status, paymentUrl }
+            ? { ...item, status, paymentUrl, replayUnavailable }
             : item,
         ),
       );
@@ -200,6 +226,8 @@ export function TopUpActions({
         isDefinitiveFailure(error, replay)
           ? AttemptStatus.Rejected
           : AttemptStatus.Unresolved,
+        undefined,
+        replayNotAvailable(error),
       );
       throw error;
     }
@@ -325,14 +353,17 @@ function TopUpForm({
   }, [attemptKeyInUse, expired, waitingForOutcome]);
 
   const replay = attempt !== undefined;
+  // No further retry of this attempt: its window ended, or the service has no
+  // top-up to replay.
+  const retryClosed = expired || attempt?.replayUnavailable === true;
   const canSubmit =
     attempt === undefined
       ? active
-      : attempt.status === AttemptStatus.Unresolved && !expired;
+      : attempt.status === AttemptStatus.Unresolved && !retryClosed;
   const showSubmit =
     attempt === undefined ||
     (waitingForOutcome &&
-      (!expired || attempt.status === AttemptStatus.Pending));
+      (!retryClosed || attempt.status === AttemptStatus.Pending));
   const send = (next: TopUpAttempt) =>
     submit(
       async () => {
@@ -428,8 +459,11 @@ function TopUpForm({
         ) : (
           <p role="status">{topUpStatus(attempt, expired, i18n)}</p>
         )}
-        {/* The expired status already explains a retry that was not sent. */}
-        {error !== undefined && !notSent(error) ? (
+        {/* The status already explains a retry that was not sent or that the
+            service had nothing to replay for. */}
+        {error !== undefined &&
+        !notSent(error) &&
+        !replayNotAvailable(error) ? (
           <ErrorNotice error={error} />
         ) : null}
         {attempt !== undefined
@@ -506,6 +540,7 @@ function topUpStatus(
     case AttemptStatus.Pending:
       return t("topUp.pending");
     case AttemptStatus.Unresolved:
+      if (attempt.replayUnavailable) return t("topUp.replayUnavailable");
       if (expired) return t("topUp.expired");
       if (attempt.paymentUrl === undefined) return t("topUp.unresolved");
       return t("topUp.confirmationNeeded", {

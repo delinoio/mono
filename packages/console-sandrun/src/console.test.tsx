@@ -6198,6 +6198,91 @@ describe("runner profiles", () => {
     );
   });
 
+  test.each(["create", "edit"] as const)(
+    "keeps the %s dialog open for a maximum TTL that is no number",
+    async (mode) => {
+      const mock = createMockTransport();
+      const saves: (CreateRunnerProfileRequest | UpdateRunnerProfileRequest)[] =
+        [];
+      const transport: Transport = {
+        ...mock,
+        unary(method, ...args) {
+          if (
+            method.name ===
+              RunnerProfileService.method.createRunnerProfile.name ||
+            method.name === RunnerProfileService.method.updateRunnerProfile.name
+          ) {
+            saves.push(
+              args[3] as
+                CreateRunnerProfileRequest | UpdateRunnerProfileRequest,
+            );
+          }
+          return mock.unary(method, ...args);
+        },
+      };
+      const creating = mode === "create";
+      // A saved profile without a maximum TTL shows an empty field, so typing
+      // text that is no number is its first change.
+      if (!creating) {
+        await createClient(RunnerProfileService, mock).updateRunnerProfile({
+          organizationId: MOCK_IDS.acme,
+          runnerProfileId: MOCK_IDS.linuxDevProfile,
+          profile: {},
+          updateMask: { paths: ["max_ttl"] },
+        });
+      }
+      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+
+      if (creating) {
+        await click(
+          await screen.findByRole("button", { name: "Create runner profile" }),
+        );
+      } else {
+        const item = (
+          await screen.findByText("linux-check · Dev session · Linux")
+        ).closest("li")!;
+        await click(within(item).getByRole("button", { name: "Edit" }));
+      }
+      const dialog = await screen.findByRole("dialog", {
+        name: creating ? "Create a runner profile" : "Edit linux-check",
+      });
+      const form = within(dialog);
+      if (creating) {
+        await click(form.getByRole("combobox", { name: "Workload kind" }));
+        await click(await screen.findByRole("option", { name: "Dev session" }));
+        await type(form.getByRole("textbox", { name: "Workspace path" }), "/w");
+      }
+      await type(
+        form.getByRole("textbox", { name: "Name" }),
+        "ttl-text-profile",
+      );
+      const maxTtl = form.getByLabelText<HTMLInputElement>(
+        "Maximum TTL (hours)",
+      );
+      await type(maxTtl, "");
+      const submit = form.getByRole("button", {
+        name: creating ? "Create profile" : "Save changes",
+      });
+      for (const text of ["e", "-", " ", "1,5"]) {
+        await type(maxTtl, text);
+        await click(submit);
+        expect(maxTtl.getAttribute("aria-invalid")).toBe("true");
+        expect(
+          form.getByText("Enter a maximum TTL greater than zero."),
+        ).toBeTruthy();
+        expect(screen.getByRole("dialog")).toBe(dialog);
+        expect(saves).toHaveLength(0);
+      }
+
+      // Only an empty field means no maximum lifetime.
+      await type(maxTtl, "");
+      await click(submit);
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(saves).toHaveLength(1);
+      expect(saves[0]!.profile?.maxTtl).toBeUndefined();
+    },
+  );
+
   test("keeps a saved duration and the update mask when its displayed text is retyped", async () => {
     const mock = createMockTransport();
     const profiles = createClient(RunnerProfileService, mock);

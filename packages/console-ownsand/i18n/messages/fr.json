@@ -109,6 +109,7 @@
   "errors.notFound": "La ressource est introuvable ou vous n’y avez plus accès.",
   "errors.alreadyExists": "La ressource existe déjà.",
   "errors.unavailable": "OwnSand est indisponible pour le moment. Réessayez dans un instant.",
+  "errors.noDeviceAvailable": "Aucun appareil ne peut exécuter le bac à sable pour le moment : aucun bac à sable n’a donc été créé. Message du serveur : {message}",
   "errors.billing": "Un problème de facturation empêche cette action. Vérifiez votre facturation à l’adresse {url}.",
   "errors.billingAccountRequired": "Aucun compte de facturation n’est associé à cette organisation. Le propriétaire de l’organisation doit en associer un dans les paramètres. Gérez la facturation à l’adresse {url}.",
   "errors.billingBlocked": "Le compte de facturation associé n’a pas d’abonnement actif ou son solde est nul. Gérez la facturation à l’adresse {url}.",
@@ -116,7 +117,9 @@
   "errors.resourceExhausted": "Trop de requêtes. Patientez un instant, puis réessayez.",
   "errors.invalidRequest": "La requête n’est pas valide.",
   "forms.ttl.idleRequired": "Saisissez un TTL d’inactivité supérieur à zéro.",
+  "forms.ttl.idleWholeMinutes": "Saisissez le TTL d’inactivité sous forme de nombre entier de minutes.",
   "forms.ttl.maxRequired": "Saisissez un TTL maximal supérieur à zéro.",
+  "forms.ttl.maxWholeHours": "Saisissez le TTL maximal sous forme de nombre entier d’heures.",
   "forms.ttl.maxTooLong": "Le TTL maximal ne peut pas dépasser 7 jours (168 heures).",
   "forms.ttl.idleLongerThanMax": "Le TTL d’inactivité ne doit pas dépasser le TTL maximal.",
   "forms.ttl.idleTooLong": "Sans TTL maximal, le TTL d’inactivité ne peut pas dépasser 7 jours (10 080 minutes).",
@@ -280,6 +283,7 @@
   "sandboxes.createDialog.labelsDescription": "Une paire clé=valeur par ligne. Tous les membres et toutes les clés API peuvent lire les étiquettes : n’y ajoutez jamais de secrets.",
   "sandboxes.createDialog.unconfirmedExpired": "Le bac à sable a peut-être été créé, mais le délai pour réessayer est écoulé. Vérifiez la liste des bacs à sable avant d’en créer un autre.",
   "sandboxes.createDialog.unconfirmedRetry": "Le bac à sable a peut-être été créé. Réessayez la requête initiale pour le récupérer.",
+  "sandboxes.createDialog.retryNoDevice": "La dernière tentative a été refusée, car aucun appareil ne pouvait exécuter le bac à sable. Message du serveur : {message}",
   "sandboxes.createDialog.reviewEarlier": "Examiner la requête précédente",
   "sandboxes.createDialog.earlierUnconfirmed": "Le résultat d’une requête précédente ({source}, envoyée le {time}) n’a pas été confirmé. Le bac à sable a peut-être été créé.",
   "sandboxes.createDialog.earlierExpired": "Une requête précédente ({source}, envoyée le {time}) a peut-être créé un bac à sable, mais le délai pour la réessayer est écoulé. Vérifiez la liste des bacs à sable avant d’en créer un autre.",
@@ -596,5 +600,7 @@
   "browser.continue": "Continuer ici",
   "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application.",
   "billing.credits.one": "{count} crédit",
-  "billing.credits.other": "{count} crédits"
+  "billing.credits.other": "{count} crédits",
+  "sandboxes.empty.partialTitle": "Aucune correspondance dans les bacs à sable chargés",
+  "sandboxes.search.partial": "La recherche est partielle. Elle porte uniquement sur les bacs à sable chargés jusqu’à présent."
 }

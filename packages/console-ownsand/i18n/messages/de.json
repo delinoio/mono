@@ -109,6 +109,7 @@
   "errors.notFound": "Die Ressource wurde nicht gefunden oder Sie haben keinen Zugriff mehr darauf.",
   "errors.alreadyExists": "Die Ressource existiert bereits.",
   "errors.unavailable": "OwnSand ist derzeit nicht verfügbar. Versuchen Sie es gleich noch einmal.",
+  "errors.noDeviceAvailable": "Derzeit kann kein Gerät die Sandbox ausführen, daher wurde keine Sandbox erstellt. Servermeldung: {message}",
   "errors.billing": "Diese Aktion ist wegen eines Abrechnungsproblems nicht möglich. Prüfen Sie die Abrechnung unter {url}.",
   "errors.billingAccountRequired": "Mit dieser Organisation ist kein Abrechnungskonto verknüpft. Der Inhaber der Organisation muss in den Einstellungen ein Abrechnungskonto verknüpfen. Verwalten Sie die Abrechnung unter {url}.",
   "errors.billingBlocked": "Das verknüpfte Abrechnungskonto hat kein aktives Abonnement oder kein Guthaben. Verwalten Sie die Abrechnung unter {url}.",
@@ -116,7 +117,9 @@
   "errors.resourceExhausted": "Zu viele Anfragen. Warten Sie kurz und versuchen Sie es erneut.",
   "errors.invalidRequest": "Die Anfrage ist ungültig.",
   "forms.ttl.idleRequired": "Geben Sie eine Leerlauf-TTL größer als null ein.",
+  "forms.ttl.idleWholeMinutes": "Geben Sie die Leerlauf-TTL als ganze Anzahl von Minuten ein.",
   "forms.ttl.maxRequired": "Geben Sie eine maximale TTL größer als null ein.",
+  "forms.ttl.maxWholeHours": "Geben Sie die maximale TTL als ganze Anzahl von Stunden ein.",
   "forms.ttl.maxTooLong": "Die maximale TTL darf 7 Tage (168 Stunden) nicht überschreiten.",
   "forms.ttl.idleLongerThanMax": "Die Leerlauf-TTL darf nicht länger als die maximale TTL sein.",
   "forms.ttl.idleTooLong": "Ohne maximale TTL darf die Leerlauf-TTL 7 Tage (10.080 Minuten) nicht überschreiten.",
@@ -280,6 +283,7 @@
   "sandboxes.createDialog.labelsDescription": "Ein Schlüssel=Wert-Paar pro Zeile. Alle Mitglieder und API-Schlüssel können Labels lesen. Tragen Sie dort deshalb niemals Secrets ein.",
   "sandboxes.createDialog.unconfirmedExpired": "Die Sandbox wurde möglicherweise erstellt, aber die Frist zum Wiederholen der Anfrage ist abgelaufen. Prüfen Sie die Sandbox-Liste, bevor Sie eine weitere Sandbox erstellen.",
   "sandboxes.createDialog.unconfirmedRetry": "Die Sandbox wurde möglicherweise erstellt. Wiederholen Sie die ursprüngliche Anfrage, um die Sandbox abzurufen.",
+  "sandboxes.createDialog.retryNoDevice": "Der letzte Wiederholungsversuch wurde abgelehnt, weil kein Gerät die Sandbox ausführen konnte. Servermeldung: {message}",
   "sandboxes.createDialog.reviewEarlier": "Frühere Anfrage prüfen",
   "sandboxes.createDialog.earlierUnconfirmed": "Das Ergebnis einer früheren Anfrage ({source}, gesendet am {time}) wurde nicht bestätigt. Die Sandbox wurde möglicherweise erstellt.",
   "sandboxes.createDialog.earlierExpired": "Eine frühere Anfrage ({source}, gesendet am {time}) hat möglicherweise eine Sandbox erstellt, aber die Frist zum Wiederholen ist abgelaufen. Prüfen Sie die Sandbox-Liste, bevor Sie eine weitere Sandbox erstellen.",
@@ -596,5 +600,7 @@
   "browser.continue": "Hier fortfahren",
   "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“.",
   "billing.credits.one": "{count} Credit",
-  "billing.credits.other": "{count} Credits"
+  "billing.credits.other": "{count} Credits",
+  "sandboxes.empty.partialTitle": "Keine Treffer in den geladenen Sandboxes",
+  "sandboxes.search.partial": "Die Suche ist unvollständig. Sie umfasst nur die bisher geladenen Sandboxes."
 }

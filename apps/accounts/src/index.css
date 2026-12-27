@@ -104,6 +104,32 @@ h2 {
   white-space: nowrap;
 }
 
+/* The ID of a same-named account takes its own line under the name. */
+.account-switcher-item {
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding-block: 4px;
+}
+
+.account-switcher-current-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dui-color-accent-graphic);
+  flex-shrink: 0;
+}
+
+.account-switcher-id {
+  flex-basis: 100%;
+  color: var(--dui-color-text-muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.account-id {
+  overflow-wrap: anywhere;
+}
+
 .topbar-links {
   display: flex;
   flex-wrap: wrap;

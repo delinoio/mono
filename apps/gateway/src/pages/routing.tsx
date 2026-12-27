@@ -170,292 +170,292 @@ export function ProvidersPage({
         active={tab}
         onChange={setTab}
         tabs={tabs}
-      />
+      >
+        {tab === "configured" ? (
+          <>
+            <div className="kpi-grid">
+              <KpiCard
+                label={t("providers.configuredProviders")}
+                value={formatNumber(rows.length)}
+                caption={t("providers.realLocalMock", {
+                  realCount,
+                  localCount,
+                  mockCount,
+                })}
+              />
+              <KpiCard
+                label={t("providers.observedModels")}
+                value={formatNumber(observedModels)}
+                caption={t("providers.healthyStaleDegraded", {
+                  healthyModels,
+                  staleOrBad,
+                })}
+              />
+              <KpiCard
+                label={t("providers.keyProtected")}
+                value={formatNumber(keyProtected)}
+                caption={t("providers.requireUpstreamCredentials")}
+              />
+            </div>
 
-      {tab === "configured" ? (
-        <>
-          <div className="kpi-grid">
-            <KpiCard
-              label={t("providers.configuredProviders")}
-              value={formatNumber(rows.length)}
-              caption={t("providers.realLocalMock", {
-                realCount,
-                localCount,
-                mockCount,
-              })}
-            />
-            <KpiCard
-              label={t("providers.observedModels")}
-              value={formatNumber(observedModels)}
-              caption={t("providers.healthyStaleDegraded", {
-                healthyModels,
-                staleOrBad,
-              })}
-            />
-            <KpiCard
-              label={t("providers.keyProtected")}
-              value={formatNumber(keyProtected)}
-              caption={t("providers.requireUpstreamCredentials")}
-            />
-          </div>
+            {rows.length === 0 ? (
+              <EmptyState
+                title={t("common.noRecordsYet")}
+                description={
+                  canManageKeys
+                    ? t("providers.selectAddMockProviderFor")
+                    : t("providers.refreshAfterAWorkspaceAdministrator")
+                }
+              />
+            ) : (
+              <>
+                <div className="toolbar-strip">
+                  <SearchInput
+                    id="filter-providers"
+                    label={t("providers.filterProviders")}
+                    placeholder={t("providers.filterProvidersPlaceholder")}
+                    value={filter}
+                    onChange={setFilter}
+                  />
+                  <FilterPills
+                    label={t("providers.providerType")}
+                    value={kind}
+                    onChange={setKind}
+                    options={[
+                      { value: "all", label: t("common.all") },
+                      { value: "real", label: t("providers.real") },
+                      { value: "local", label: t("providers.local") },
+                      { value: "mock", label: t("providers.mock") },
+                    ]}
+                  />
+                </div>
 
-          {rows.length === 0 ? (
-            <EmptyState
-              title={t("common.noRecordsYet")}
-              description={
-                canManageKeys
-                  ? t("providers.selectAddMockProviderFor")
-                  : t("providers.refreshAfterAWorkspaceAdministrator")
-              }
-            />
-          ) : (
-            <>
-              <div className="toolbar-strip">
-                <SearchInput
-                  id="filter-providers"
-                  label={t("providers.filterProviders")}
-                  placeholder={t("providers.filterProvidersPlaceholder")}
-                  value={filter}
-                  onChange={setFilter}
-                />
-                <FilterPills
-                  label={t("providers.providerType")}
-                  value={kind}
-                  onChange={setKind}
-                  options={[
-                    { value: "all", label: t("common.all") },
-                    { value: "real", label: t("providers.real") },
-                    { value: "local", label: t("providers.local") },
-                    { value: "mock", label: t("providers.mock") },
-                  ]}
-                />
-              </div>
+                <div className="section-stack">
+                  {matches.map((row) => {
+                    const name = String(row.Name ?? "");
+                    const isMock = Boolean(row.Mock);
+                    const isLocal = Boolean(row.Local);
+                    const requiresKey = Boolean(row.RequiresKey);
+                    const steps = asArray(row.Steps);
+                    const models = Object.entries(asRecord(row.Models));
 
-              <div className="section-stack">
-                {matches.map((row) => {
-                  const name = String(row.Name ?? "");
-                  const isMock = Boolean(row.Mock);
-                  const isLocal = Boolean(row.Local);
-                  const requiresKey = Boolean(row.RequiresKey);
-                  const steps = asArray(row.Steps);
-                  const models = Object.entries(asRecord(row.Models));
-
-                  return (
-                    <article className="entity-card" key={name}>
-                      <div className="entity-card-head">
-                        <div className="entity-card-title-block">
-                          <div className="row">
-                            <h2 className="entity-name">{name}</h2>
-                            {isMock ? (
-                              <Badge tone={BadgeTone.Accent}>
-                                {t("providers.mock")}
-                              </Badge>
-                            ) : isLocal ? (
-                              <Badge tone={BadgeTone.Success} dot>
-                                {t("providers.local")}
-                              </Badge>
-                            ) : (
-                              <Badge>{t("providers.real")}</Badge>
-                            )}
-                            {requiresKey && (
-                              <Badge tone={BadgeTone.Accent}>
-                                {t("providers.keyRequired")}
-                              </Badge>
-                            )}
+                    return (
+                      <article className="entity-card" key={name}>
+                        <div className="entity-card-head">
+                          <div className="entity-card-title-block">
+                            <div className="row">
+                              <h2 className="entity-name">{name}</h2>
+                              {isMock ? (
+                                <Badge tone={BadgeTone.Accent}>
+                                  {t("providers.mock")}
+                                </Badge>
+                              ) : isLocal ? (
+                                <Badge tone={BadgeTone.Success} dot>
+                                  {t("providers.local")}
+                                </Badge>
+                              ) : (
+                                <Badge>{t("providers.real")}</Badge>
+                              )}
+                              {requiresKey && (
+                                <Badge tone={BadgeTone.Accent}>
+                                  {t("providers.keyRequired")}
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="cell-mono entity-sub">
+                              {isMock
+                                ? plural(
+                                    "providers.scriptedMockStepsCount",
+                                    steps.length,
+                                  )
+                                : String(row.BaseURL || "—")}
+                            </p>
                           </div>
-                          <p className="cell-mono entity-sub">
-                            {isMock
-                              ? plural(
-                                  "providers.scriptedMockStepsCount",
-                                  steps.length,
-                                )
-                              : String(row.BaseURL || "—")}
-                          </p>
-                        </div>
-                        <div className="row">
-                          <button
-                            type="button"
-                            className="small"
-                            aria-label={t("providers.inspect", { name })}
-                            onClick={() => open({ row, page: "Providers" })}
-                          >
-                            {t("common.inspect")}
-                          </button>
-                          {canOperate("provider.delete", permissions) && (
+                          <div className="row">
                             <button
                               type="button"
-                              className="danger-subtle small"
-                              onClick={() =>
-                                open({
-                                  action: "provider.delete",
-                                  initial: { Name: name },
-                                })
-                              }
+                              className="small"
+                              aria-label={t("providers.inspect", { name })}
+                              onClick={() => open({ row, page: "Providers" })}
                             >
-                              {t("providers.delete")}
+                              {t("common.inspect")}
                             </button>
-                          )}
+                            {canOperate("provider.delete", permissions) && (
+                              <button
+                                type="button"
+                                className="danger-subtle small"
+                                onClick={() =>
+                                  open({
+                                    action: "provider.delete",
+                                    initial: { Name: name },
+                                  })
+                                }
+                              >
+                                {t("providers.delete")}
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
 
-                      {models.length > 0 && (
-                        <div className="inset-list">
-                          {models.map(([modelId, rawHealth]) => {
-                            const h = asRecord(rawHealth);
-                            const st = String(h.Status ?? "unknown");
-                            const rate =
-                              typeof h.SuccessRate === "number"
-                                ? t("providers.success", {
-                                    value: formatDecimal(
-                                      h.SuccessRate * 100,
-                                      1,
+                        {models.length > 0 && (
+                          <div className="inset-list">
+                            {models.map(([modelId, rawHealth]) => {
+                              const h = asRecord(rawHealth);
+                              const st = String(h.Status ?? "unknown");
+                              const rate =
+                                typeof h.SuccessRate === "number"
+                                  ? t("providers.success", {
+                                      value: formatDecimal(
+                                        h.SuccessRate * 100,
+                                        1,
+                                      ),
+                                    })
+                                  : t("providers.noSamples");
+                              const latency =
+                                typeof h.MeanLatencyMS === "number"
+                                  ? formatDuration(h.MeanLatencyMS)
+                                  : null;
+                              const attempts =
+                                typeof h.Attempts === "number" && h.Attempts > 0
+                                  ? plural("providers.calls", h.Attempts)
+                                  : null;
+                              const observed = !isZeroTime(h.LastObserved)
+                                ? t("providers.lastObserved", {
+                                    lastObserved: formatRelativeTime(
+                                      h.LastObserved,
                                     ),
                                   })
-                                : t("providers.noSamples");
-                            const latency =
-                              typeof h.MeanLatencyMS === "number"
-                                ? formatDuration(h.MeanLatencyMS)
                                 : null;
-                            const attempts =
-                              typeof h.Attempts === "number" && h.Attempts > 0
-                                ? plural("providers.calls", h.Attempts)
-                                : null;
-                            const observed = !isZeroTime(h.LastObserved)
-                              ? t("providers.lastObserved", {
-                                  lastObserved: formatRelativeTime(
-                                    h.LastObserved,
-                                  ),
-                                })
-                              : null;
 
-                            return (
-                              <div className="inset-row" key={modelId}>
-                                <div className="row">
-                                  <span className="cell-mono cell-strong">
-                                    {modelId}
+                              return (
+                                <div className="inset-row" key={modelId}>
+                                  <div className="row">
+                                    <span className="cell-mono cell-strong">
+                                      {modelId}
+                                    </span>
+                                    <Badge tone={statusTone(st)} dot>
+                                      {healthLabel(st)}
+                                    </Badge>
+                                  </div>
+                                  <span className="caption tabular">
+                                    {[rate, latency, attempts, observed]
+                                      .filter(Boolean)
+                                      .join(" · ")}
                                   </span>
-                                  <Badge tone={statusTone(st)} dot>
-                                    {healthLabel(st)}
-                                  </Badge>
                                 </div>
-                                <span className="caption tabular">
-                                  {[rate, latency, attempts, observed]
-                                    .filter(Boolean)
-                                    .join(" · ")}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                  {matches.length === 0 && (
+                    <EmptyState
+                      title={t("providers.noMatchingProviders")}
+                      description={t("providers.tryClearingYourSearchOr")}
+                    />
+                  )}
+                </div>
+              </>
+            )}
+          </>
+        ) : (
+          <article className="surface-card">
+            <div className="card-header">
+              <div>
+                <h2>{t("providers.providerPresets")}</h2>
+                <p className="card-subtitle">
+                  {t("providers.reviewTheEndpointKeyRequirement")}
+                </p>
+              </div>
+            </div>
+            <form
+              className="inline-form"
+              onSubmit={(event: SubmitEvent<HTMLFormElement>) => {
+                event.preventDefault();
+                void searchPresets(presetQuery);
+              }}
+            >
+              <SearchInput
+                id="preset-search"
+                label={t("providers.searchProviderPresets")}
+                placeholder={t("providers.searchOpenaiAnthropicBedrock")}
+                value={presetQuery}
+                onChange={setPresetQuery}
+              />
+              <button type="submit" className="small" disabled={presetBusy}>
+                {presetBusy
+                  ? t("providers.searching")
+                  : t("providers.findPresets")}
+              </button>
+            </form>
+            {presetError && (
+              <p className="notice" role="alert">
+                {presetError}
+              </p>
+            )}
+            {presets && presets.length > 0 ? (
+              <div className="inset-list">
+                {presets.map((preset) => {
+                  const { ID, Name, BaseURL, RequiresKey, Operations } = preset;
+                  const { Auth, SessionHeader, ForwardUserAgent } = preset;
+                  const ready =
+                    BaseURL &&
+                    Operations?.length &&
+                    typeof RequiresKey === "boolean";
+                  const initial: Record<string, string> = { Name: ID };
+                  if (ready) {
+                    initial.BaseURL = BaseURL;
+                    initial["Operations?"] = Operations.join(", ");
+                    if (RequiresKey) initial["RequiresKey?"] = "on";
+                    if (Auth || SessionHeader || ForwardUserAgent)
+                      initial.Connection = JSON.stringify({
+                        Auth,
+                        SessionHeader,
+                        ForwardUserAgent,
+                      });
+                  }
+                  return (
+                    <div className="inset-row" key={ID}>
+                      <div className="entity-card-title-block">
+                        <span className="cell-strong">{Name}</span>
+                        <span className="cell-mono caption">
+                          {ready
+                            ? BaseURL
+                            : t("providers.manualConfigurationRequired")}
+                        </span>
+                      </div>
+                      {canManageKeys && (
+                        <button
+                          type="button"
+                          className="small"
+                          onClick={() =>
+                            open({ action: "provider.set", initial })
+                          }
+                        >
+                          {ready
+                            ? t("providers.usePreset")
+                            : t("providers.setUpManually")}
+                        </button>
                       )}
-                    </article>
+                    </div>
                   );
                 })}
-                {matches.length === 0 && (
-                  <EmptyState
-                    title={t("providers.noMatchingProviders")}
-                    description={t("providers.tryClearingYourSearchOr")}
-                  />
-                )}
               </div>
-            </>
-          )}
-        </>
-      ) : (
-        <article className="surface-card">
-          <div className="card-header">
-            <div>
-              <h2>{t("providers.providerPresets")}</h2>
-              <p className="card-subtitle">
-                {t("providers.reviewTheEndpointKeyRequirement")}
-              </p>
-            </div>
-          </div>
-          <form
-            className="inline-form"
-            onSubmit={(event: SubmitEvent<HTMLFormElement>) => {
-              event.preventDefault();
-              void searchPresets(presetQuery);
-            }}
-          >
-            <SearchInput
-              id="preset-search"
-              label={t("providers.searchProviderPresets")}
-              placeholder={t("providers.searchOpenaiAnthropicBedrock")}
-              value={presetQuery}
-              onChange={setPresetQuery}
-            />
-            <button type="submit" className="small" disabled={presetBusy}>
-              {presetBusy
-                ? t("providers.searching")
-                : t("providers.findPresets")}
-            </button>
-          </form>
-          {presetError && (
-            <p className="notice" role="alert">
-              {presetError}
-            </p>
-          )}
-          {presets && presets.length > 0 ? (
-            <div className="inset-list">
-              {presets.map((preset) => {
-                const { ID, Name, BaseURL, RequiresKey, Operations } = preset;
-                const { Auth, SessionHeader, ForwardUserAgent } = preset;
-                const ready =
-                  BaseURL &&
-                  Operations?.length &&
-                  typeof RequiresKey === "boolean";
-                const initial: Record<string, string> = { Name: ID };
-                if (ready) {
-                  initial.BaseURL = BaseURL;
-                  initial["Operations?"] = Operations.join(", ");
-                  if (RequiresKey) initial["RequiresKey?"] = "on";
-                  if (Auth || SessionHeader || ForwardUserAgent)
-                    initial.Connection = JSON.stringify({
-                      Auth,
-                      SessionHeader,
-                      ForwardUserAgent,
-                    });
-                }
-                return (
-                  <div className="inset-row" key={ID}>
-                    <div className="entity-card-title-block">
-                      <span className="cell-strong">{Name}</span>
-                      <span className="cell-mono caption">
-                        {ready
-                          ? BaseURL
-                          : t("providers.manualConfigurationRequired")}
-                      </span>
-                    </div>
-                    {canManageKeys && (
-                      <button
-                        type="button"
-                        className="small"
-                        onClick={() =>
-                          open({ action: "provider.set", initial })
-                        }
-                      >
-                        {ready
-                          ? t("providers.usePreset")
-                          : t("providers.setUpManually")}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            // Only a successful search can report that no presets match.
-            presets &&
-            !presetBusy &&
-            !presetError && (
-              <p className="caption">
-                {t("providers.noMatchingProviderPresetsFound")}
-              </p>
-            )
-          )}
-        </article>
-      )}
+            ) : (
+              // Only a successful search can report that no presets match.
+              presets &&
+              !presetBusy &&
+              !presetError && (
+                <p className="caption">
+                  {t("providers.noMatchingProviderPresetsFound")}
+                </p>
+              )
+            )}
+          </article>
+        )}
+      </SubTabs>
     </>
   );
 }
@@ -1093,464 +1093,474 @@ export function ModelsPage({
         active={tab}
         onChange={setTab}
         tabs={tabs}
-      />
-
-      {tab === "catalog" && (
-        <>
-          {retiringSoon.length > 0 && (
-            <div className="banner-warning" role="status">
-              <span>
-                {plural(
-                  "models.modelsAreScheduledToRetireCount",
-                  retiringSoon.length,
-                )}
-              </span>
-              <button
-                type="button"
-                className="text-link text-link-warning"
-                onClick={() => setTab("retirements")}
-              >
-                {t("models.reviewRetirements")}
-              </button>
-            </div>
-          )}
-
-          <PriceReviewCard
-            session={session}
-            permissions={permissions}
-            data={data}
-            refresh={refresh}
-          />
-
-          {compareError && (
-            <p className="notice" role="alert">
-              {compareError}
-            </p>
-          )}
-
-          {rows.length === 0 ? (
-            <EmptyState
-              title={t("common.noRecordsYet")}
-              description={
-                canOperate("model.sync", permissions)
-                  ? t("models.selectSyncModelsToImport")
-                  : t("models.refreshAfterAWorkspaceAdministrator")
-              }
-            />
-          ) : (
-            <article className="table-card">
-              <div className="table-toolbar">
-                <div className="row grow">
-                  <SearchInput
-                    id="filter-models"
-                    label={t("models.filterModels")}
-                    placeholder={t("models.filterModelsPlaceholder")}
-                    value={filter}
-                    onChange={setFilter}
-                  />
-                  <select
-                    aria-label={t("models.filterByProvider")}
-                    className="toolbar-select"
-                    value={providerFilter}
-                    onChange={(e) => setProviderFilter(e.target.value)}
-                  >
-                    <option value={ALL_PROVIDERS}>
-                      {t("common.allProviders")}
-                    </option>
-                    {providers.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="row">
-                  {selected.length > 0 ? (
-                    <>
-                      <Badge tone={BadgeTone.Accent}>
-                        {t("models.selected", { count: selected.length })}
-                      </Badge>
-                      <button
-                        type="button"
-                        className="primary small"
-                        disabled={selected.length < 2 || comparing}
-                        onClick={() => void runCompare()}
-                      >
-                        {comparing
-                          ? t("common.comparing")
-                          : t("models.compareSelected", {
-                              count: selected.length,
-                            })}
-                      </button>
-                      <button
-                        type="button"
-                        className="ghost small"
-                        onClick={() => setSelected([])}
-                      >
-                        {t("models.clear")}
-                      </button>
-                    </>
-                  ) : (
-                    <Badge>
-                      {plural("models.modelsWithCount", matches.length)}
-                    </Badge>
+      >
+        {tab === "catalog" && (
+          <>
+            {retiringSoon.length > 0 && (
+              <div className="banner-warning" role="status">
+                <span>
+                  {plural(
+                    "models.modelsAreScheduledToRetireCount",
+                    retiringSoon.length,
                   )}
-                </div>
+                </span>
+                <button
+                  type="button"
+                  className="text-link text-link-warning"
+                  onClick={() => setTab("retirements")}
+                >
+                  {t("models.reviewRetirements")}
+                </button>
               </div>
+            )}
 
-              <div
-                className="scroll"
-                tabIndex={0}
-                role="region"
-                aria-label={t("models.modelsTable")}
-              >
-                <table>
-                  <thead>
-                    <tr>
-                      <th className="cell-check">
-                        <input
-                          type="checkbox"
-                          aria-label={t("models.selectAllVisibleModels")}
-                          checked={allMatchesSelected}
-                          onChange={(e) => selectMatches(e.target.checked)}
-                        />
-                      </th>
-                      <th>{t("common.model")}</th>
-                      <th>{t("common.provider")}</th>
-                      <th className="cell-numeric">{t("common.context")}</th>
-                      <th className="cell-numeric">{t("common.input1m")}</th>
-                      <th className="cell-numeric">{t("common.output1m")}</th>
-                      <th>{t("common.freshness")}</th>
-                      <th className="cell-actions">{t("common.actions")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {matches.map((row) => {
-                      const k = keyOf(row);
-                      const checked = selected.includes(k);
-                      const id = String(row.ID ?? "");
-                      const provider = String(row.Provider ?? "");
-                      const features = asArray<string>(row.Features);
-                      const stale = Boolean(row.Stale);
-                      const retires = !isZeroTime(row.RetiresAt);
+            <PriceReviewCard
+              session={session}
+              permissions={permissions}
+              data={data}
+              refresh={refresh}
+            />
 
-                      return (
-                        <tr
-                          key={k}
-                          className={checked ? "row-selected" : undefined}
+            {compareError && (
+              <p className="notice" role="alert">
+                {compareError}
+              </p>
+            )}
+
+            {rows.length === 0 ? (
+              <EmptyState
+                title={t("common.noRecordsYet")}
+                description={
+                  canOperate("model.sync", permissions)
+                    ? t("models.selectSyncModelsToImport")
+                    : t("models.refreshAfterAWorkspaceAdministrator")
+                }
+              />
+            ) : (
+              <article className="table-card">
+                <div className="table-toolbar">
+                  <div className="row grow">
+                    <SearchInput
+                      id="filter-models"
+                      label={t("models.filterModels")}
+                      placeholder={t("models.filterModelsPlaceholder")}
+                      value={filter}
+                      onChange={setFilter}
+                    />
+                    <select
+                      aria-label={t("models.filterByProvider")}
+                      className="toolbar-select"
+                      value={providerFilter}
+                      onChange={(e) => setProviderFilter(e.target.value)}
+                    >
+                      <option value={ALL_PROVIDERS}>
+                        {t("common.allProviders")}
+                      </option>
+                      {providers.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="row">
+                    {selected.length > 0 ? (
+                      <>
+                        <Badge tone={BadgeTone.Accent}>
+                          {t("models.selected", { count: selected.length })}
+                        </Badge>
+                        <button
+                          type="button"
+                          className="primary small"
+                          disabled={selected.length < 2 || comparing}
+                          onClick={() => void runCompare()}
                         >
-                          <td className="cell-check">
-                            <input
-                              type="checkbox"
-                              aria-label={t("models.selectForComparison", {
-                                id,
-                                provider,
+                          {comparing
+                            ? t("common.comparing")
+                            : t("models.compareSelected", {
+                                count: selected.length,
                               })}
-                              checked={checked}
-                              onChange={() => toggleSelect(k)}
-                            />
-                          </td>
-                          <td>
-                            <div className="cell-stack">
-                              <span className="cell-mono cell-strong">
-                                {id}
-                              </span>
-                              {(features.length > 0 || retires) && (
-                                <div className="pill-list">
-                                  {features.slice(0, 4).map((f) => (
-                                    <Badge key={f}>{f}</Badge>
-                                  ))}
-                                  {retires && (
-                                    <Badge tone={BadgeTone.Warning}>
-                                      {t("models.retires", {
-                                        retiresAt: formatDateShort(
-                                          row.RetiresAt,
-                                        ),
-                                      })}
-                                    </Badge>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </td>
-                          <td>{provider}</td>
-                          <td className="cell-numeric">
-                            {formatNumber(row.Context)}
-                          </td>
-                          <td className="cell-numeric">
-                            {formatPerMillionUSD(row.InputUSD)}
-                          </td>
-                          <td className="cell-numeric">
-                            {formatPerMillionUSD(row.OutputUSD)}
-                          </td>
-                          <td>
-                            <Badge
-                              tone={
-                                stale ? BadgeTone.Warning : BadgeTone.Success
-                              }
-                              dot
-                            >
-                              {stale ? t("common.stale") : t("common.fresh")}
-                            </Badge>
-                          </td>
-                          <td className="cell-actions">
-                            <div className="row row-end">
-                              {canOperate("model.set", permissions) && (
-                                <button
-                                  type="button"
-                                  className="link"
-                                  aria-label={t("models.edit", {
-                                    id,
-                                    provider,
-                                  })}
-                                  onClick={() =>
-                                    open({
-                                      action: "model.set",
-                                      initial: {
-                                        Provider: provider,
-                                        ID: id,
-                                        "InputUSD?": String(row.InputUSD ?? ""),
-                                        "OutputUSD?": String(
-                                          row.OutputUSD ?? "",
-                                        ),
-                                        "Context?":
-                                          row.Context != null
-                                            ? String(row.Context)
-                                            : "",
-                                        "Features?": features.join(", "),
-                                        "RetiresAt?": dateTimeInputValue(
-                                          row.RetiresAt,
-                                        ),
-                                        "Replacement?": String(
-                                          row.Replacement ?? "",
-                                        ),
-                                      },
-                                    })
-                                  }
-                                >
-                                  {t("common.edit")}
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="link"
-                                aria-label={t("models.inspect", {
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost small"
+                          onClick={() => setSelected([])}
+                        >
+                          {t("models.clear")}
+                        </button>
+                      </>
+                    ) : (
+                      <Badge>
+                        {plural("models.modelsWithCount", matches.length)}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  className="scroll"
+                  tabIndex={0}
+                  role="region"
+                  aria-label={t("models.modelsTable")}
+                >
+                  <table>
+                    <thead>
+                      <tr>
+                        <th className="cell-check">
+                          <input
+                            type="checkbox"
+                            aria-label={t("models.selectAllVisibleModels")}
+                            checked={allMatchesSelected}
+                            onChange={(e) => selectMatches(e.target.checked)}
+                          />
+                        </th>
+                        <th>{t("common.model")}</th>
+                        <th>{t("common.provider")}</th>
+                        <th className="cell-numeric">{t("common.context")}</th>
+                        <th className="cell-numeric">{t("common.input1m")}</th>
+                        <th className="cell-numeric">{t("common.output1m")}</th>
+                        <th>{t("common.freshness")}</th>
+                        <th className="cell-actions">{t("common.actions")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {matches.map((row) => {
+                        const k = keyOf(row);
+                        const checked = selected.includes(k);
+                        const id = String(row.ID ?? "");
+                        const provider = String(row.Provider ?? "");
+                        const features = asArray<string>(row.Features);
+                        const stale = Boolean(row.Stale);
+                        const retires = !isZeroTime(row.RetiresAt);
+
+                        return (
+                          <tr
+                            key={k}
+                            className={checked ? "row-selected" : undefined}
+                          >
+                            <td className="cell-check">
+                              <input
+                                type="checkbox"
+                                aria-label={t("models.selectForComparison", {
                                   id,
                                   provider,
                                 })}
-                                onClick={() => open({ row, page: "Models" })}
+                                checked={checked}
+                                onChange={() => toggleSelect(k)}
+                              />
+                            </td>
+                            <td>
+                              <div className="cell-stack">
+                                <span className="cell-mono cell-strong">
+                                  {id}
+                                </span>
+                                {(features.length > 0 || retires) && (
+                                  <div className="pill-list">
+                                    {features.slice(0, 4).map((f) => (
+                                      <Badge key={f}>{f}</Badge>
+                                    ))}
+                                    {retires && (
+                                      <Badge tone={BadgeTone.Warning}>
+                                        {t("models.retires", {
+                                          retiresAt: formatDateShort(
+                                            row.RetiresAt,
+                                          ),
+                                        })}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                            <td>{provider}</td>
+                            <td className="cell-numeric">
+                              {formatNumber(row.Context)}
+                            </td>
+                            <td className="cell-numeric">
+                              {formatPerMillionUSD(row.InputUSD)}
+                            </td>
+                            <td className="cell-numeric">
+                              {formatPerMillionUSD(row.OutputUSD)}
+                            </td>
+                            <td>
+                              <Badge
+                                tone={
+                                  stale ? BadgeTone.Warning : BadgeTone.Success
+                                }
+                                dot
                               >
-                                {t("common.inspect")}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </article>
-          )}
-        </>
-      )}
+                                {stale ? t("common.stale") : t("common.fresh")}
+                              </Badge>
+                            </td>
+                            <td className="cell-actions">
+                              <div className="row row-end">
+                                {canOperate("model.set", permissions) && (
+                                  <button
+                                    type="button"
+                                    className="link"
+                                    aria-label={t("models.edit", {
+                                      id,
+                                      provider,
+                                    })}
+                                    onClick={() =>
+                                      open({
+                                        action: "model.set",
+                                        initial: {
+                                          Provider: provider,
+                                          ID: id,
+                                          "InputUSD?": String(
+                                            row.InputUSD ?? "",
+                                          ),
+                                          "OutputUSD?": String(
+                                            row.OutputUSD ?? "",
+                                          ),
+                                          "Context?":
+                                            row.Context != null
+                                              ? String(row.Context)
+                                              : "",
+                                          "Features?": features.join(", "),
+                                          "RetiresAt?": dateTimeInputValue(
+                                            row.RetiresAt,
+                                          ),
+                                          "Replacement?": String(
+                                            row.Replacement ?? "",
+                                          ),
+                                        },
+                                      })
+                                    }
+                                  >
+                                    {t("common.edit")}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="link"
+                                  aria-label={t("models.inspect", {
+                                    id,
+                                    provider,
+                                  })}
+                                  onClick={() => open({ row, page: "Models" })}
+                                >
+                                  {t("common.inspect")}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </article>
+            )}
+          </>
+        )}
 
-      {tab === "retirements" && (
-        <article className="surface-card">
-          <div className="card-header">
-            <div>
-              <h2>{t("models.upcomingRetirements")}</h2>
-              <p className="card-subtitle">
-                {t("models.checkScheduledModelRetirementsAnd")}
-              </p>
-              {providerFilter !== ALL_PROVIDERS && (
-                <p className="caption">
-                  {t("models.showingOnlyProvider", {
-                    provider: providerFilter,
-                  })}
+        {tab === "retirements" && (
+          <article className="surface-card">
+            <div className="card-header">
+              <div>
+                <h2>{t("models.upcomingRetirements")}</h2>
+                <p className="card-subtitle">
+                  {t("models.checkScheduledModelRetirementsAnd")}
                 </p>
-              )}
-            </div>
-            <div className="row">
-              <FilterPills
-                label={t("models.retirementWindow")}
-                value={days}
-                onChange={(next) => {
-                  setDays(next);
-                  void loadRetirements(next);
-                }}
-                options={[
-                  { value: "30", label: t("models.n30Days") },
-                  { value: "90", label: t("models.n90Days") },
-                  { value: "365", label: t("models.n365Days") },
-                ]}
-              />
-              <button
-                type="button"
-                className="small"
-                onClick={() => open({ action: "model.retirements" })}
-              >
-                {t("models.customWindow")}
-              </button>
-            </div>
-          </div>
-          {retireError && (
-            <p className="notice" role="alert">
-              {retireError}
-            </p>
-          )}
-          {retireBusy ? (
-            <p className="caption" role="status">
-              {t("models.checkingRetirements")}
-            </p>
-          ) : upcomingRetirements && upcomingRetirements.length > 0 ? (
-            <div className="inset-list">
-              {upcomingRetirements.map((item, idx) => {
-                const model = asRecord(item.Model ?? item);
-                const aliases = asArray<string>(item.Aliases);
-                return (
-                  <div className="inset-row" key={idx}>
-                    <div className="cell-stack">
-                      <div className="row">
-                        <span className="cell-mono cell-strong">
-                          {String(model.Provider ?? "")} /{" "}
-                          {String(model.ID ?? "")}
-                        </span>
-                        <Badge tone={BadgeTone.Warning}>
-                          {t("models.retires", {
-                            retiresAt: formatDateShort(model.RetiresAt),
-                          })}
-                        </Badge>
-                      </div>
-                      <span className="caption">
-                        {[
-                          model.Replacement
-                            ? t("routing.replacement", {
-                                model: String(model.Replacement),
-                              })
-                            : t("routing.noReplacement"),
-                          aliases.length > 0 &&
-                            t("routing.affectedAliases", {
-                              aliases: aliases.join(", "),
-                            }),
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : upcomingRetirements && !retireError ? (
-            // Only a successful reply can report that nothing retires.
-            <EmptyState
-              title={t("models.noRetirementsInThisWindow")}
-              description={
-                providerFilter === ALL_PROVIDERS
-                  ? t("models.noConfiguredModelsAreScheduled", { days })
-                  : t("models.noProviderModelsAreScheduled", {
+                {providerFilter !== ALL_PROVIDERS && (
+                  <p className="caption">
+                    {t("models.showingOnlyProvider", {
                       provider: providerFilter,
-                      days,
-                    })
-              }
-            />
-          ) : null}
-        </article>
-      )}
-
-      {tab === "sync" && (
-        <article className="surface-card">
-          <div className="card-header">
-            <div>
-              <h2>{t("models.catalogSyncStatus")}</h2>
-              <p className="card-subtitle">
-                {t("models.inspectLastSyncAttemptAnd")}
-              </p>
-            </div>
-            <div className="row">
-              <button
-                type="button"
-                className="small"
-                onClick={() => open({ action: "model.status" })}
-              >
-                {t("models.checkProvider")}
-              </button>
-              {providers.length > 0 && (
+                    })}
+                  </p>
+                )}
+              </div>
+              <div className="row">
+                <FilterPills
+                  label={t("models.retirementWindow")}
+                  value={days}
+                  onChange={(next) => {
+                    setDays(next);
+                    void loadRetirements(next);
+                  }}
+                  options={[
+                    { value: "30", label: t("models.n30Days") },
+                    { value: "90", label: t("models.n90Days") },
+                    { value: "365", label: t("models.n365Days") },
+                  ]}
+                />
                 <button
                   type="button"
                   className="small"
-                  disabled={syncBusy}
-                  onClick={() => void loadSyncStatus()}
+                  onClick={() => open({ action: "model.retirements" })}
                 >
-                  {syncBusy ? t("models.checking") : t("common.refreshStatus")}
+                  {t("models.customWindow")}
                 </button>
-              )}
+              </div>
             </div>
-          </div>
-          {providers.length === 0 ? (
-            <EmptyState
-              title={t("models.noSyncedProvidersYet")}
-              description={t("models.useCheckProviderOrSync")}
-            />
-          ) : (
-            <div className="inset-list">
-              {providers.map((provider) => {
-                const entry = syncStatuses[provider];
-                const record = typeof entry === "object" ? entry : null;
-                const failed = Boolean(record?.Failed);
-                return (
-                  <div className="inset-row" key={provider}>
-                    <div className="cell-stack">
-                      <div className="row">
-                        <span className="cell-strong">{provider}</span>
-                        {record ? (
-                          <Badge
-                            tone={failed ? BadgeTone.Danger : BadgeTone.Success}
-                            dot
-                          >
-                            {failed
-                              ? t("models.lastSyncFailed")
-                              : t("models.synced")}
+            {retireError && (
+              <p className="notice" role="alert">
+                {retireError}
+              </p>
+            )}
+            {retireBusy ? (
+              <p className="caption" role="status">
+                {t("models.checkingRetirements")}
+              </p>
+            ) : upcomingRetirements && upcomingRetirements.length > 0 ? (
+              <div className="inset-list">
+                {upcomingRetirements.map((item, idx) => {
+                  const model = asRecord(item.Model ?? item);
+                  const aliases = asArray<string>(item.Aliases);
+                  return (
+                    <div className="inset-row" key={idx}>
+                      <div className="cell-stack">
+                        <div className="row">
+                          <span className="cell-mono cell-strong">
+                            {String(model.Provider ?? "")} /{" "}
+                            {String(model.ID ?? "")}
+                          </span>
+                          <Badge tone={BadgeTone.Warning}>
+                            {t("models.retires", {
+                              retiresAt: formatDateShort(model.RetiresAt),
+                            })}
                           </Badge>
-                        ) : (
-                          <Badge>{t("models.pending")}</Badge>
-                        )}
+                        </div>
+                        <span className="caption">
+                          {[
+                            model.Replacement
+                              ? t("routing.replacement", {
+                                  model: String(model.Replacement),
+                                })
+                              : t("routing.noReplacement"),
+                            aliases.length > 0 &&
+                              t("routing.affectedAliases", {
+                                aliases: aliases.join(", "),
+                              }),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
                       </div>
-                      <span className="caption">
-                        {typeof entry === "string"
-                          ? entry
-                          : record
-                            ? t("models.lastSuccessLastAttempt", {
-                                lastSuccess: formatDateTime(record.LastSuccess),
-                                lastAttempt: formatDateTime(record.LastAttempt),
-                              })
-                            : syncPending.has(provider)
-                              ? t("models.loadingStatus")
-                              : null}
-                      </span>
                     </div>
-                    {canOperate("model.sync", permissions) && (
-                      <button
-                        type="button"
-                        className="small"
-                        onClick={() =>
-                          open({
-                            action: "model.sync",
-                            initial: { Provider: provider },
-                          })
-                        }
-                      >
-                        {t("models.syncNow")}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+            ) : upcomingRetirements && !retireError ? (
+              // Only a successful reply can report that nothing retires.
+              <EmptyState
+                title={t("models.noRetirementsInThisWindow")}
+                description={
+                  providerFilter === ALL_PROVIDERS
+                    ? t("models.noConfiguredModelsAreScheduled", { days })
+                    : t("models.noProviderModelsAreScheduled", {
+                        provider: providerFilter,
+                        days,
+                      })
+                }
+              />
+            ) : null}
+          </article>
+        )}
+
+        {tab === "sync" && (
+          <article className="surface-card">
+            <div className="card-header">
+              <div>
+                <h2>{t("models.catalogSyncStatus")}</h2>
+                <p className="card-subtitle">
+                  {t("models.inspectLastSyncAttemptAnd")}
+                </p>
+              </div>
+              <div className="row">
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => open({ action: "model.status" })}
+                >
+                  {t("models.checkProvider")}
+                </button>
+                {providers.length > 0 && (
+                  <button
+                    type="button"
+                    className="small"
+                    disabled={syncBusy}
+                    onClick={() => void loadSyncStatus()}
+                  >
+                    {syncBusy
+                      ? t("models.checking")
+                      : t("common.refreshStatus")}
+                  </button>
+                )}
+              </div>
             </div>
-          )}
-        </article>
-      )}
+            {providers.length === 0 ? (
+              <EmptyState
+                title={t("models.noSyncedProvidersYet")}
+                description={t("models.useCheckProviderOrSync")}
+              />
+            ) : (
+              <div className="inset-list">
+                {providers.map((provider) => {
+                  const entry = syncStatuses[provider];
+                  const record = typeof entry === "object" ? entry : null;
+                  const failed = Boolean(record?.Failed);
+                  return (
+                    <div className="inset-row" key={provider}>
+                      <div className="cell-stack">
+                        <div className="row">
+                          <span className="cell-strong">{provider}</span>
+                          {record ? (
+                            <Badge
+                              tone={
+                                failed ? BadgeTone.Danger : BadgeTone.Success
+                              }
+                              dot
+                            >
+                              {failed
+                                ? t("models.lastSyncFailed")
+                                : t("models.synced")}
+                            </Badge>
+                          ) : (
+                            <Badge>{t("models.pending")}</Badge>
+                          )}
+                        </div>
+                        <span className="caption">
+                          {typeof entry === "string"
+                            ? entry
+                            : record
+                              ? t("models.lastSuccessLastAttempt", {
+                                  lastSuccess: formatDateTime(
+                                    record.LastSuccess,
+                                  ),
+                                  lastAttempt: formatDateTime(
+                                    record.LastAttempt,
+                                  ),
+                                })
+                              : syncPending.has(provider)
+                                ? t("models.loadingStatus")
+                                : null}
+                        </span>
+                      </div>
+                      {canOperate("model.sync", permissions) && (
+                        <button
+                          type="button"
+                          className="small"
+                          onClick={() =>
+                            open({
+                              action: "model.sync",
+                              initial: { Provider: provider },
+                            })
+                          }
+                        >
+                          {t("models.syncNow")}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </article>
+        )}
+      </SubTabs>
     </>
   );
 }
@@ -1680,285 +1690,290 @@ export function AliasesPage({
         active={tab}
         onChange={setTab}
         tabs={tabs}
-      />
+      >
+        {tab === "aliases" ? (
+          rows.length === 0 ? (
+            <EmptyState
+              title={t("common.noRecordsYet")}
+              description={
+                canManage
+                  ? t("aliases.selectBindAliasAboveTo")
+                  : t("aliases.refreshAfterAWorkspaceAdministrator")
+              }
+            />
+          ) : (
+            <>
+              <div className="toolbar-strip">
+                <SearchInput
+                  id="filter-aliases"
+                  label={t("aliases.filterAliases")}
+                  placeholder={t("aliases.filterAliasesPlaceholder")}
+                  value={filter}
+                  onChange={setFilter}
+                />
+                <Badge>{plural("aliases.aliasesCount", matches.length)}</Badge>
+              </div>
 
-      {tab === "aliases" ? (
-        rows.length === 0 ? (
-          <EmptyState
-            title={t("common.noRecordsYet")}
-            description={
-              canManage
-                ? t("aliases.selectBindAliasAboveTo")
-                : t("aliases.refreshAfterAWorkspaceAdministrator")
-            }
-          />
-        ) : (
-          <>
-            <div className="toolbar-strip">
-              <SearchInput
-                id="filter-aliases"
-                label={t("aliases.filterAliases")}
-                placeholder={t("aliases.filterAliasesPlaceholder")}
-                value={filter}
-                onChange={setFilter}
-              />
-              <Badge>{plural("aliases.aliasesCount", matches.length)}</Badge>
-            </div>
+              <div className="section-stack">
+                {matches.map((row) => {
+                  const name = String(row.Name ?? "");
+                  const routes = asArray<Values>(row.Routes);
+                  const strategy = row.Strategy
+                    ? String(row.Strategy)
+                    : t("aliases.priorityFailover");
+                  const localOnly = Boolean(row.LocalOnly);
 
-            <div className="section-stack">
-              {matches.map((row) => {
-                const name = String(row.Name ?? "");
-                const routes = asArray<Values>(row.Routes);
-                const strategy = row.Strategy
-                  ? String(row.Strategy)
-                  : t("aliases.priorityFailover");
-                const localOnly = Boolean(row.LocalOnly);
-
-                return (
-                  <article className="entity-card" key={name}>
-                    <div className="entity-card-head">
-                      <div className="row">
-                        <h2 className="entity-name mono">{name}</h2>
-                        {localOnly ? (
-                          <Badge tone={BadgeTone.Success}>
-                            {t("aliases.localOnly")}
+                  return (
+                    <article className="entity-card" key={name}>
+                      <div className="entity-card-head">
+                        <div className="row">
+                          <h2 className="entity-name mono">{name}</h2>
+                          {localOnly ? (
+                            <Badge tone={BadgeTone.Success}>
+                              {t("aliases.localOnly")}
+                            </Badge>
+                          ) : (
+                            <Badge tone={BadgeTone.Accent}>{strategy}</Badge>
+                          )}
+                          <Badge>
+                            {plural("aliases.routesCount", routes.length)}
                           </Badge>
-                        ) : (
-                          <Badge tone={BadgeTone.Accent}>{strategy}</Badge>
-                        )}
-                        <Badge>
-                          {plural("aliases.routesCount", routes.length)}
-                        </Badge>
-                      </div>
-                      <div className="row">
-                        {canUse && (
-                          <>
+                        </div>
+                        <div className="row">
+                          {canUse && (
+                            <>
+                              <button
+                                type="button"
+                                className="small"
+                                onClick={() => {
+                                  setSimModel(name);
+                                  setTab("simulator");
+                                }}
+                              >
+                                {t("aliases.simulate")}
+                              </button>
+                              <button
+                                type="button"
+                                className="small"
+                                onClick={() =>
+                                  open({
+                                    action: "estimate",
+                                    initial: { Model: name },
+                                  })
+                                }
+                              >
+                                {t("aliases.estimate")}
+                              </button>
+                            </>
+                          )}
+                          {canManage && (
                             <button
                               type="button"
                               className="small"
-                              onClick={() => {
-                                setSimModel(name);
-                                setTab("simulator");
-                              }}
+                              onClick={() => openEditAlias(row)}
                             >
-                              {t("aliases.simulate")}
+                              {t("common.edit")}
                             </button>
-                            <button
-                              type="button"
-                              className="small"
-                              onClick={() =>
-                                open({
-                                  action: "estimate",
-                                  initial: { Model: name },
-                                })
-                              }
-                            >
-                              {t("aliases.estimate")}
-                            </button>
-                          </>
-                        )}
-                        {canManage && (
+                          )}
                           <button
                             type="button"
                             className="small"
-                            onClick={() => openEditAlias(row)}
+                            aria-label={t("aliases.inspect", { name })}
+                            onClick={() => open({ row, page: "Aliases" })}
                           >
-                            {t("common.edit")}
+                            {t("common.inspect")}
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          className="small"
-                          aria-label={t("aliases.inspect", { name })}
-                          onClick={() => open({ row, page: "Aliases" })}
-                        >
-                          {t("common.inspect")}
-                        </button>
-                        {canOperate("alias.delete", permissions) && (
-                          <button
-                            type="button"
-                            className="danger-subtle small"
-                            onClick={() =>
-                              open({
-                                action: "alias.delete",
-                                initial: { Name: name },
-                              })
-                            }
-                          >
-                            {t("aliases.delete")}
-                          </button>
-                        )}
+                          {canOperate("alias.delete", permissions) && (
+                            <button
+                              type="button"
+                              className="danger-subtle small"
+                              onClick={() =>
+                                open({
+                                  action: "alias.delete",
+                                  initial: { Name: name },
+                                })
+                              }
+                            >
+                              {t("aliases.delete")}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
 
-                    <div
-                      className="route-chain"
-                      role="list"
-                      aria-label={t("aliases.routesFor", { name })}
-                    >
-                      {attemptOrder(routes).map((route, idx) => {
-                        const weight =
-                          typeof route.Weight === "number" && route.Weight > 0
-                            ? t("aliases.weight", { weight: route.Weight })
-                            : idx === 0
-                              ? t("common.n1Primary")
-                              : t("aliases.fallback", { number: idx + 1 });
-                        const meta = [
-                          route.Pool
-                            ? t("aliases.accountPool")
-                            : route.Key
-                              ? t("aliases.key", { key: String(route.Key) })
-                              : t("aliases.noUpstreamKey"),
-                          route.Context
-                            ? t("aliases.ctx", {
-                                context: formatCompactTokens(route.Context),
-                              })
-                            : null,
-                          route.Free
-                            ? t("aliases.free")
-                            : route.InputUSD || route.OutputUSD
-                              ? t("aliases.per1m", {
-                                  inputUSD: formatPerMillionUSD(route.InputUSD),
-                                  outputUSD: formatPerMillionUSD(
-                                    route.OutputUSD,
-                                  ),
+                      <div
+                        className="route-chain"
+                        role="list"
+                        aria-label={t("aliases.routesFor", { name })}
+                      >
+                        {attemptOrder(routes).map((route, idx) => {
+                          const weight =
+                            typeof route.Weight === "number" && route.Weight > 0
+                              ? t("aliases.weight", { weight: route.Weight })
+                              : idx === 0
+                                ? t("common.n1Primary")
+                                : t("aliases.fallback", { number: idx + 1 });
+                          const meta = [
+                            route.Pool
+                              ? t("aliases.accountPool")
+                              : route.Key
+                                ? t("aliases.key", { key: String(route.Key) })
+                                : t("aliases.noUpstreamKey"),
+                            route.Context
+                              ? t("aliases.ctx", {
+                                  context: formatCompactTokens(route.Context),
                                 })
                               : null,
-                        ].filter(Boolean);
+                            route.Free
+                              ? t("aliases.free")
+                              : route.InputUSD || route.OutputUSD
+                                ? t("aliases.per1m", {
+                                    inputUSD: formatPerMillionUSD(
+                                      route.InputUSD,
+                                    ),
+                                    outputUSD: formatPerMillionUSD(
+                                      route.OutputUSD,
+                                    ),
+                                  })
+                                : null,
+                          ].filter(Boolean);
 
-                        return (
-                          <div
-                            className="route-step-wrap"
-                            key={idx}
-                            role="listitem"
-                          >
-                            {idx > 0 && (
-                              <span className="route-arrow" aria-hidden="true">
-                                →
-                              </span>
-                            )}
-                            <div className="route-step-box">
-                              <Badge
-                                tone={
-                                  idx === 0
-                                    ? BadgeTone.Accent
-                                    : BadgeTone.Neutral
-                                }
-                              >
-                                {weight}
-                              </Badge>
-                              <div className="cell-stack">
-                                <span className="cell-strong cell-mono">
-                                  {String(route.Provider || route.Pool || "")} /{" "}
-                                  {String(route.Model ?? "")}
+                          return (
+                            <div
+                              className="route-step-wrap"
+                              key={idx}
+                              role="listitem"
+                            >
+                              {idx > 0 && (
+                                <span
+                                  className="route-arrow"
+                                  aria-hidden="true"
+                                >
+                                  →
                                 </span>
-                                <span className="caption">
-                                  {meta.join(" · ")}
-                                </span>
+                              )}
+                              <div className="route-step-box">
+                                <Badge
+                                  tone={
+                                    idx === 0
+                                      ? BadgeTone.Accent
+                                      : BadgeTone.Neutral
+                                  }
+                                >
+                                  {weight}
+                                </Badge>
+                                <div className="cell-stack">
+                                  <span className="cell-strong cell-mono">
+                                    {String(route.Provider || route.Pool || "")}{" "}
+                                    / {String(route.Model ?? "")}
+                                  </span>
+                                  <span className="caption">
+                                    {meta.join(" · ")}
+                                  </span>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          </>
-        )
-      ) : (
-        <div className="split-2">
-          <article className="surface-card">
-            <h2>{t("aliases.simulateRoutingAndEstimateCost")}</h2>
-            <p className="card-subtitle">
-              {t("aliases.inspectRouteSelectionAndEstimated")}
-            </p>
-            <div className="section-stack mt-md">
-              <label>
-                <span>{t("aliases.virtualKeyId")}</span>
-                <input
-                  spellCheck={false}
-                  placeholder="vk_019b…"
-                  value={simKey}
-                  onChange={(e) => setSimKey(e.target.value)}
-                />
-              </label>
-              <label>
-                <span>{t("aliases.modelAlias")}</span>
-                <input
-                  list="alias-options"
-                  spellCheck={false}
-                  placeholder="coding-primary"
-                  value={simModel}
-                  onChange={(e) => setSimModel(e.target.value)}
-                />
-                <datalist id="alias-options">
-                  {rows.map((r) => (
-                    <option key={String(r.Name)} value={String(r.Name)} />
-                  ))}
-                </datalist>
-              </label>
-              <label>
-                <span>{t("common.input")}</span>
-                <textarea
-                  value={simText}
-                  onChange={(e) => setSimText(e.target.value)}
-                />
-              </label>
-              {simError && (
-                <p className="notice" role="alert">
-                  {simError}
-                </p>
-              )}
-              <div className="row">
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={simBusy}
-                  onClick={() => void runSimulator("simulate")}
-                >
-                  {simBusy
-                    ? t("aliases.running")
-                    : t("aliases.simulateRouting")}
-                </button>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={simBusy}
-                  onClick={() => void runSimulator("estimate")}
-                >
-                  {t("common.estimateCost")}
-                </button>
+                          );
+                        })}
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
-            </div>
-          </article>
+            </>
+          )
+        ) : (
+          <div className="split-2">
+            <article className="surface-card">
+              <h2>{t("aliases.simulateRoutingAndEstimateCost")}</h2>
+              <p className="card-subtitle">
+                {t("aliases.inspectRouteSelectionAndEstimated")}
+              </p>
+              <div className="section-stack mt-md">
+                <label>
+                  <span>{t("aliases.virtualKeyId")}</span>
+                  <input
+                    spellCheck={false}
+                    placeholder="vk_019b…"
+                    value={simKey}
+                    onChange={(e) => setSimKey(e.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>{t("aliases.modelAlias")}</span>
+                  <input
+                    list="alias-options"
+                    spellCheck={false}
+                    placeholder="coding-primary"
+                    value={simModel}
+                    onChange={(e) => setSimModel(e.target.value)}
+                  />
+                  <datalist id="alias-options">
+                    {rows.map((r) => (
+                      <option key={String(r.Name)} value={String(r.Name)} />
+                    ))}
+                  </datalist>
+                </label>
+                <label>
+                  <span>{t("common.input")}</span>
+                  <textarea
+                    value={simText}
+                    onChange={(e) => setSimText(e.target.value)}
+                  />
+                </label>
+                {simError && (
+                  <p className="notice" role="alert">
+                    {simError}
+                  </p>
+                )}
+                <div className="row">
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={simBusy}
+                    onClick={() => void runSimulator("simulate")}
+                  >
+                    {simBusy
+                      ? t("aliases.running")
+                      : t("aliases.simulateRouting")}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={simBusy}
+                    onClick={() => void runSimulator("estimate")}
+                  >
+                    {t("common.estimateCost")}
+                  </button>
+                </div>
+              </div>
+            </article>
 
-          <article className="surface-card">
-            <div className="card-header">
-              <h2>{t("aliases.decisionPreview")}</h2>
-              {simResult?.id && (
-                <Badge mono>
-                  {t("aliases.requestId", { id: simResult.id })}
-                </Badge>
+            <article className="surface-card">
+              <div className="card-header">
+                <h2>{t("aliases.decisionPreview")}</h2>
+                {simResult?.id && (
+                  <Badge mono>
+                    {t("aliases.requestId", { id: simResult.id })}
+                  </Badge>
+                )}
+              </div>
+              {simResult ? (
+                <ResultContent
+                  method={simResult.method}
+                  data={simResult.data}
+                  oneTime={false}
+                />
+              ) : (
+                <EmptyState
+                  title={t("aliases.readyToSimulate")}
+                  description={t("aliases.chooseAVirtualKeyAnd")}
+                />
               )}
-            </div>
-            {simResult ? (
-              <ResultContent
-                method={simResult.method}
-                data={simResult.data}
-                oneTime={false}
-              />
-            ) : (
-              <EmptyState
-                title={t("aliases.readyToSimulate")}
-                description={t("aliases.chooseAVirtualKeyAnd")}
-              />
-            )}
-            {simResult && <RawJsonDetails value={simResult.data} />}
-          </article>
-        </div>
-      )}
+              {simResult && <RawJsonDetails value={simResult.data} />}
+            </article>
+          </div>
+        )}
+      </SubTabs>
     </>
   );
 }

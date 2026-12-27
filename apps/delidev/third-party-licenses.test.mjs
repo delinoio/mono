@@ -253,6 +253,29 @@ test(
   },
 );
 
+test(
+  "includes the upstream MIT notice for both WebView2 crates",
+  unixOnly,
+  async (t) => {
+    const { buildThirdPartyLicenses, rust } = await fixture(
+      t,
+      ["webview2-com", "webview2-com-sys"].map((name) => ({
+        name,
+        version: "0.39.1",
+        license: "MIT",
+        repository: "https://github.com/wravery/webview2-rs",
+      })),
+    );
+    buildThirdPartyLicenses("build", "x86_64-pc-windows-msvc");
+    const text = readFileSync(rust, "utf8");
+    assert.equal(
+      text.match(/Texts: License file of the repository \[1\]/g)?.length,
+      2,
+    );
+    assert.match(text, /^Copyright \(c\) 2021 Bill Avery$/m);
+  },
+);
+
 test("fails for a crate without a license text", unixOnly, async (t) => {
   for (const [license, repository] of [
     ["MIT", "https://example.com/crate"],

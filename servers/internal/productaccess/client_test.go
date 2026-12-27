@@ -34,6 +34,11 @@ func (directory) CheckProductAccess(_ context.Context, req *connect.Request[v1.C
 	if req.Header().Get("Authorization") == "Bearer test-token" && req.Msg.Product == v1.Product_PRODUCT_OWNSAND && req.Msg.UserId == "" && req.Msg.DelegatingClientId == "run" {
 		return connect.NewResponse(&v1.CheckProductAccessResponse{CreateTime: timestamppb.Now()}), nil
 	}
+	// accounts-api answers these machine authorization and mapping failures
+	// with permission_denied.
+	if req.Msg.UserId == "" && req.Msg.DelegatingClientId == "unassigned" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("unsupported service delegation"))
+	}
 	if req.Header().Get("Authorization") != "Bearer test-token" || req.Msg.Product != v1.Product_PRODUCT_SANDFLOW || req.Msg.OrganizationId != "team" || req.Msg.UserId != "user" {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("no grant"))
 	}
@@ -82,7 +87,10 @@ func TestMachineAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := own.CheckService(t.Context(), "team", "other"); !errors.Is(err, ErrDenied) {
-		t.Fatalf("unknown service: %v", err)
+		t.Fatalf("missing organization: %v", err)
+	}
+	if err := own.CheckService(t.Context(), "team", "unassigned"); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrDenied) {
+		t.Fatalf("machine authorization failure: %v", err)
 	}
 	if _, err := own.CheckDelegated(t.Context(), "", "team", "run"); err == nil {
 		t.Fatal("service check returned user grant")

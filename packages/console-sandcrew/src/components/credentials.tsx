@@ -14,7 +14,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { PasswordInput } from "delino-ui/password-input";
 import { Select, SelectOption } from "delino-ui/select";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import {
   formatTime,
@@ -254,6 +254,7 @@ function CredentialDialog({
   const [value, setValue] = useState("");
   const [file, setFile] = useState<CredentialFile>();
   const [error, setError] = useState<MessageKey>();
+  const fileErrorId = useId();
   // Counts file selections and resets. A file read applies only when no
   // newer selection, kind change or dismissal happened while it ran.
   const fileReads = useRef(0);
@@ -278,9 +279,12 @@ function CredentialDialog({
           onClose();
         }
       }}
-      title={t("credentials.dialogTitle", {
-        vendor: vendor === undefined ? "" : vendorName(vendor, t),
-      })}
+      title={t(
+        scope === CredentialScope.ORGANIZATION
+          ? "credentials.dialogTitle.organization"
+          : "credentials.dialogTitle.user",
+        { vendor: vendor === undefined ? "" : vendorName(vendor, t) },
+      )}
       description={t("credentials.dialogDescription")}
       submitLabel={t("credentials.save")}
       onSubmit={async (opening) => {
@@ -355,6 +359,8 @@ function CredentialDialog({
             id="codex-auth-json"
             type="file"
             accept="application/json,.json"
+            aria-invalid={fileError === undefined ? undefined : true}
+            aria-describedby={fileError === undefined ? undefined : fileErrorId}
             // Takes focus when this field replaces the kind select's focus
             // after a kind change. Focusing a file input never opens the
             // native picker.
@@ -401,7 +407,7 @@ function CredentialDialog({
             </p>
           ) : null}
           {fileError !== undefined ? (
-            <p className="field-error" role="alert">
+            <p id={fileErrorId} className="field-error" role="alert">
               {t(fileError)}
             </p>
           ) : null}

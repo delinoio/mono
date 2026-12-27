@@ -368,7 +368,8 @@ describe("top-up dialog idempotency", () => {
       billingAccountId: ACCOUNT_ID,
       amountUsdMicros: 30_000_000n,
     });
-    expect(requests[1]).toEqual(requests[0]);
+    // The retry differs only in the replay-only intent.
+    expect(requests[1]).toEqual({ ...requests[0], replayOnly: true });
     expect(calls(api, form.refreshMethod).length).toBeGreaterThan(refreshes);
     await form.expectCurrentSuccess(form.firstDraft);
     expect(screen.queryByRole("dialog")).toBeNull();

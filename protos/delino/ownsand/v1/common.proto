@@ -243,6 +243,16 @@ enum ErrorCode {
   ERROR_CODE_UNAUTHENTICATED = 16;
 }
 
+// Why a public RPC could not place a sandbox. A value other than UNSPECIFIED
+// means that the request was refused before any reservation, so this request
+// created no sandbox.
+enum PlacementFailureReason {
+  PLACEMENT_FAILURE_REASON_UNSPECIFIED = 0;
+  // No device can run the sandbox now: each candidate is offline, paused,
+  // full or in another transient condition.
+  PLACEMENT_FAILURE_REASON_NO_DEVICE_AVAILABLE = 1;
+}
+
 // Why billing enforcement rejected a public RPC. Each value except
 // UNSPECIFIED is terminal: clients must not retry the RPC until the
 // organization's billing changes, and they show the billing link
@@ -315,6 +325,10 @@ message ErrorDetail {
   // `https://accounts.delino.io`. Unlike a capacity RESOURCE_EXHAUSTED, a
   // billing error has no retry_after and is never retried.
   BillingReason billing_reason = 5;
+  // Set when placement refused the RPC with UNAVAILABLE before any
+  // reservation, so this request created no sandbox. It does not say anything
+  // about an earlier delivery of the same request.
+  PlacementFailureReason placement_failure_reason = 6;
 }
 
 // Sent when the agent accepted an Exec, AttachExec or ReadFile request. It
