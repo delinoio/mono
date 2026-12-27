@@ -9,14 +9,19 @@ import {
   within,
 } from "@testing-library/react";
 import { Console } from "./console";
+import { LanguageProvider, loadInitialLanguage } from "./language";
 import { rememberSession, type Values } from "./operations";
 
 afterEach(() => {
   cleanup();
   window.history.replaceState(null, "", window.location.href.split("#")[0]);
   window.sessionStorage.clear();
+  window.localStorage.clear();
   rs.restoreAllMocks();
 });
+
+const korean: Record<string, string> =
+  await import("../i18n/messages/ko.json").then((module) => module.default);
 
 const guard = {
   Rules: [{ ID: "r1", Pattern: "secret-[0-9]+", Action: "mask" }],
@@ -91,7 +96,11 @@ async function openForm(stored: { workspace: Values; keys?: Values }) {
   });
   rememberSession(window, { ID: "local" });
   window.history.replaceState(null, "", "#!/policies");
-  render(<Console />);
+  render(
+    <LanguageProvider initial={await loadInitialLanguage(["en"])}>
+      <Console />
+    </LanguageProvider>,
+  );
   await screen.findByText("Effective limits");
   fireEvent.click(screen.getByRole("button", { name: "Replace policy" }));
   const dialog = within(screen.getByRole("dialog"));
@@ -107,6 +116,10 @@ async function openForm(stored: { workspace: Values; keys?: Values }) {
     type(label: string, value: string) {
       fireEvent.change(field(label), { target: { value } });
     },
+    mode(name: "Guided" | "Advanced JSON") {
+      fireEvent.click(dialog.getByRole("button", { name }));
+    },
+    alert: () => dialog.queryByRole("alert")?.textContent,
     async enterKey(key: string) {
       const input = field(
         "Virtual key ID (optional — blank for workspace policy)",
@@ -219,5 +232,46 @@ test("a policy that cannot be read cannot be replaced", async () => {
   const button = form.dialog.getByRole("button", { name: "Replace policy" });
   expect((button as HTMLButtonElement).disabled).toBe(true);
   fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+  expect(form.sent).toEqual([]);
+});
+
+test("invalid JSON shows the catalog text of the selected language", async () => {
+  const form = await openForm({ workspace: record() });
+  const confirm = () => {
+    fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+  };
+  fireEvent.click(form.field("Replace the selected policy"));
+  const reads = form.reads.length;
+  form.type("Content and tool rules (JSON)", "{bad");
+  confirm();
+  expect(form.alert()).toBe("Check the JSON values.");
+
+  form.type("Content and tool rules (JSON)", "");
+  form.mode("Advanced JSON");
+  for (const label of ["Limits (JSON)", "Access rules (JSON)"]) {
+    const shown = form.field(label).value;
+    form.type(label, '{"RPM": 5,}');
+    confirm();
+    expect(form.alert()).toBe("Check the JSON values.");
+    form.type(label, shown);
+  }
+
+  form.type("Limits (JSON)", "{bad");
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "ko" },
+  });
+  await screen.findByLabelText(korean["policyForm.limitsJson"]!);
+  confirm();
+  expect(form.alert()).toBe(korean["policyForm.checkTheJsonValues"]);
+  expect(form.reads.length).toBe(reads);
+  expect(form.sent).toEqual([]);
+});
+
+test("a guided value that is not a whole number is named", async () => {
+  const form = await openForm({ workspace: record() });
+  form.type("Concurrency", "-1");
+  fireEvent.click(form.field("Replace the selected policy"));
+  fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+  expect(form.alert()).toBe("Enter a whole number for Concurrency.");
   expect(form.sent).toEqual([]);
 });

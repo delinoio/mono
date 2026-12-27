@@ -791,6 +791,14 @@ function policyDraft(stored: Values): PolicyDraft {
   };
 }
 
+/** The message for an input that cannot be applied. */
+function inputError(error: unknown): string {
+  // `JSON.parse` throws the English text of the engine.
+  return error instanceof Error && !(error instanceof SyntaxError)
+    ? error.message
+    : t("policyForm.checkTheJsonValues");
+}
+
 /** Reads the stored record that `policy.set` replaces. */
 async function readPolicy(
   session: Session,
@@ -960,11 +968,7 @@ function PolicyForm({
       const shown = policyDraft(ready.stored);
       change = policyChange(ready.draft, shown, advanced);
     } catch (error) {
-      setLocalError(
-        error instanceof Error
-          ? error.message
-          : t("policyForm.checkTheJsonValues"),
-      );
+      setLocalError(inputError(error));
       return;
     }
     setReading(true);
