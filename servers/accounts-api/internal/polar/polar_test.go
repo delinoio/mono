@@ -449,3 +449,20 @@ func TestEnvironment(t *testing.T) {
 		t.Error("an unknown environment was accepted")
 	}
 }
+
+func TestChargebackIDOfReversal(t *testing.T) {
+	t.Parallel()
+	dispute := polar.Dispute{ID: "d1", Status: polar.DisputeStatusWon, Amount: 5, OrderID: "o"}
+	adj, ok := dispute.Adjustment()
+	if !ok {
+		t.Fatal("won dispute has no adjustment")
+	}
+	if got, ok := polar.ChargebackIDOfReversal(adj.ID); !ok || got != "d1" {
+		t.Errorf("ChargebackIDOfReversal(%q) = %q, %v, want d1, true", adj.ID, got, ok)
+	}
+	for _, id := range []string{"d1", "/won", "", "d1/lost", "d1/won/x"} {
+		if got, ok := polar.ChargebackIDOfReversal(id); ok {
+			t.Errorf("ChargebackIDOfReversal(%q) = %q, true, want false", id, got)
+		}
+	}
+}

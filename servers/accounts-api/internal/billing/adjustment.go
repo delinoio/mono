@@ -288,9 +288,46 @@ func chargebackBalances(ctx context.Context, tx pgx.Tx, grantID string) (exposur
 	return max(exposure, 0), max(outstanding, 0), err
 }
 
+// reversalReadySQL is a SQL condition that a pending reversal can apply: the
+// grant that grantExpr names has chargeback exposure and, for the reversal of
+// a dispute (its adjustment ID ends with polar.ReversalIDSuffix), the chargeback
+// of the same dispute has arrived. Without the second part, a reversal would
+// apply against the exposure of another chargeback of the purchase (see
+// applyReversal). A reversal with another ID shape, which an earlier release
+// stored, has no chargeback to name and needs only the grant exposure.
+func reversalReadySQL(grantExpr, adjustmentIDExpr string) string {
+	return `(` + chargebackExposureSQL(grantExpr) + ` > 0
+		AND (right(` + adjustmentIDExpr + `, ` + fmt.Sprint(len(polar.ReversalIDSuffix)) + `) <> '` + polar.ReversalIDSuffix + `'
+			OR left(` + adjustmentIDExpr + `, -` + fmt.Sprint(len(polar.ReversalIDSuffix)) + `) = ''
+			OR EXISTS (SELECT 1 FROM credit_refunds c
+				WHERE c.paddle_adjustment_id = left(` + adjustmentIDExpr + `, -` + fmt.Sprint(len(polar.ReversalIDSuffix)) + `)
+				AND c.credit_grant_id = ` + grantExpr + ` AND c.action IS DISTINCT FROM 'refund')))`
+}
+
+// ownChargebackRequest returns the amount that the chargeback of the dispute
+// of reversalID asked for, and whether the grant has that chargeback. The
+// caller holds the purchase lock and the grant row lock.
+func ownChargebackRequest(ctx context.Context, tx pgx.Tx, grantID, reversalID string) (requested int64, found bool, err error) {
+	chargebackID, ok := polar.ChargebackIDOfReversal(reversalID)
+	if !ok {
+		return 0, false, nil
+	}
+	err = tx.QueryRow(ctx, `SELECT COALESCE(requested_usd_micros, amount_usd_micros) FROM credit_refunds
+		WHERE paddle_adjustment_id = $1 AND credit_grant_id = $2 AND action IS DISTINCT FROM 'refund'`,
+		chargebackID, grantID).Scan(&requested)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	return requested, err == nil, err
+}
+
 // applyReversal restores the credit of one won dispute to the
 // grant of its purchase. A reversal consumes at most the chargeback exposure
-// of the grant: min(amount, chargebacks not reversed yet). Of the consumed
+// of the grant: min(amount, chargebacks not reversed yet), and at most the
+// amount that its own chargeback asked for. The own chargeback is the one of
+// the same dispute (see polar.ChargebackIDOfReversal), so a reversal that
+// arrives before its chargeback waits for it and never consumes the exposure of
+// another chargeback of the purchase. Of the consumed
 // amount it restores the credit that chargebacks removed and it cancels the
 // rest, which a chargeback could not remove because the cap of the grant
 // held it back. A refund of the purchase is not chargeback credit, so a
@@ -322,7 +359,19 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 	if err != nil {
 		return reversalDuplicate, err
 	}
-	consumed := min(adj.Amount, exposure)
+	limit := exposure
+	if requested, found, err := ownChargebackRequest(ctx, tx, grantID, adj.ID); err != nil {
+		return reversalDuplicate, err
+	} else if found {
+		limit = min(limit, requested)
+	} else if _, linked := polar.ChargebackIDOfReversal(adj.ID); linked && adj.Amount > 0 {
+		// The chargeback of the dispute has not arrived. The exposure of
+		// another chargeback is not its to consume: a reversal that did would
+		// discard the part of its amount beyond that exposure and leave the
+		// chargeback of its own dispute without a reversal.
+		return reversalDeferred, nil
+	}
+	consumed := min(adj.Amount, limit)
 	if consumed <= 0 && adj.Amount > 0 {
 		return reversalDeferred, nil
 	}
@@ -709,7 +758,7 @@ func (s *Service) pendingAdjustmentPurchases(ctx context.Context, cursor *string
 		JOIN credit_grants g ON g.paddle_transaction_id = p.paddle_transaction_id
 		JOIN billing_accounts a ON a.billing_account_id = g.billing_account_id
 		WHERE a.delete_time IS NULL
-		AND (NOT p.reversal OR ` + chargebackExposureSQL("g.credit_grant_id") + ` > 0)`
+		AND (NOT p.reversal OR ` + reversalReadySQL("g.credit_grant_id", "p.paddle_adjustment_id") + `)`
 	args := []any{limit}
 	if cursor != nil {
 		if wrap {
@@ -754,7 +803,7 @@ func (s *Service) reconcilePurchase(ctx context.Context, transactionID string) e
 		var eligible bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM (`+pendingAdjustmentRowsSQL+`) p
 			WHERE p.paddle_transaction_id = $1
-			AND (NOT p.reversal OR `+chargebackExposureSQL("$2::uuid")+` > 0))`,
+			AND (NOT p.reversal OR `+reversalReadySQL("$2::uuid", "p.paddle_adjustment_id")+`))`,
 			transactionID, grantID).Scan(&eligible); err != nil {
 			return err
 		}
