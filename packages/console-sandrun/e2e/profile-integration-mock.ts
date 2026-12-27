@@ -429,7 +429,8 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     refreshMode === "fail-cancel" ||
     refreshMode === "fail-delete" ||
     refreshMode === "hold-read" ||
-    refreshMode === "fail-read"
+    refreshMode === "fail-read" ||
+    refreshMode === "failed-runner"
   ) {
     const { transport, reads, control } = devSessionRefreshFixture(
       createSettingsMock,

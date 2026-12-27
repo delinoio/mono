@@ -3290,6 +3290,62 @@ describe("Dev session actions while the refresh from work is pending or failing"
   }
 });
 
+describe("Runner deletion that returns a failed runner", () => {
+  test("ends the cached dev session while the Dev sessions read is pending", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const scenario = DEV_SESSION_REFRESH_CASES[1];
+    await app.open("/");
+    await browser.evaluate(
+      ([key, mode]: [string, DevSessionRefreshMode]) => {
+        sessionStorage.setItem(key, mode);
+        return null;
+      },
+      [DEV_SESSION_REFRESH_FIXTURE, "failed-runner"],
+    );
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await screen.getByRole("link", "Acme Robotics Owner").tap();
+    const devSessions = screen.getByRole("link", "Dev sessions");
+    const table = screen.getByRole("table", "Dev sessions");
+    const row = table.getByRole("row").filter({ hasText: scenario.session });
+
+    await devSessions.tap();
+    await expect(row.getByRole("cell", scenario.activeState)).toBeVisible();
+    await expect(row.getByRole("button", "Delete")).toBeVisible();
+    await screen.getByRole("checkbox", "Show ended dev sessions").tap();
+    await expect(table).toContainText("compiler check");
+
+    await screen.getByRole("link", scenario.page).tap();
+    const workRow = screen
+      .getByRole("table", scenario.page)
+      .getByRole("row")
+      .filter({ hasText: scenario.workRow });
+    await workRow.getByRole("button", scenario.action).tap();
+    const dialog = screen.getByRole("alertdialog", scenario.dialog);
+    await dialog.getByRole("button", scenario.confirm).tap();
+    await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
+
+    await devSessions.tap();
+    await expect
+      .poll(() =>
+        browser.evaluate(
+          () => window.sandrunDevSessionRefresh!.pendingReads().length,
+        ),
+      )
+      .toBeGreaterThan(0);
+    // The default list drops the ended session.
+    await expect(row).toHaveCount(0);
+    await screen.getByRole("checkbox", "Show ended dev sessions").tap();
+    await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+    await expect(row.getByRole("cell", scenario.activeState)).toHaveCount(0);
+    await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+    await app.screenshot("failed-runner-dev-session-pending-read");
+  });
+});
+
 describe("Dev session deletion while the refresh is pending or failing", () => {
   const label = DEV_SESSION_REFRESH_CASES[1].session;
 
