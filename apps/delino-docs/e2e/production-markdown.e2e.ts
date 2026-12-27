@@ -548,6 +548,91 @@ async function checkDescriptionMeta(outDir: string) {
   }
 }
 
+// The feature section of every home page opens with the `home.featuresHeading`
+// catalog message of the page language, not with the fixed English heading of
+// the default Rspress renderer. English and Korean are also pinned literally,
+// so a catalog edit cannot silently change what the Markdown output publishes.
+const englishFeaturesHeading = "Features";
+const koreanFeaturesHeading = "주요 기능";
+
+/** Returns whether a Markdown text has the exact line `## <heading>`. */
+function hasFeaturesHeadingLine(text: string, heading: string): boolean {
+  return text.split("\n").includes(`## ${heading}`);
+}
+
+/**
+ * Returns the problems of the feature heading of one home Markdown text: the
+ * heading line must be present, and a translated page must not keep the
+ * English heading line.
+ */
+export function featuresHeadingProblems(
+  name: string,
+  text: string,
+  heading: string,
+): string[] {
+  const problems: string[] = [];
+  if (!hasFeaturesHeadingLine(text, heading)) {
+    problems.push(`${name} must contain the line "## ${heading}"`);
+  }
+  if (
+    heading !== englishFeaturesHeading &&
+    hasFeaturesHeadingLine(text, englishFeaturesHeading)
+  ) {
+    problems.push(`${name} must not contain the English "## Features" line`);
+  }
+  return problems;
+}
+
+async function readFeaturesHeading(lang: string) {
+  const catalog = JSON.parse(
+    await readFile(
+      join(appDirectory, "i18n", "messages", `${lang}.json`),
+      "utf8",
+    ),
+  ) as Record<string, string>;
+  return catalog["home.featuresHeading"];
+}
+
+/**
+ * Asserts that `index.md` and the home section of `llms-full.txt` of every
+ * language use the feature heading of that language's catalog.
+ */
+async function checkFeaturesHeading(outDir: string) {
+  const english = await readFeaturesHeading(registry.sourceLang);
+  assert.equal(
+    english,
+    englishFeaturesHeading,
+    "English heading must not change",
+  );
+  assert.equal(await readFeaturesHeading("ko"), koreanFeaturesHeading);
+  for (const lang of languages) {
+    const heading = await readFeaturesHeading(lang);
+    if (lang !== registry.sourceLang) {
+      assert.notEqual(heading, english, `${lang} must translate the heading`);
+    }
+    const directory = bundleDirectory(lang);
+    const page = `${directory}index.md`;
+    assert.deepEqual(
+      featuresHeadingProblems(
+        page,
+        await readFile(join(outDir, page), "utf8"),
+        heading,
+      ),
+      [],
+    );
+    const bundle = `${directory}llms-full.txt`;
+    const section = extractBundleSection(
+      await readFile(join(outDir, bundle), "utf8"),
+      siteUrl(`/${page}`),
+    );
+    assert.ok(section !== undefined, `${bundle} must have a home section`);
+    assert.deepEqual(
+      featuresHeadingProblems(`${bundle} home section`, section, heading),
+      [],
+    );
+  }
+}
+
 // The hero of every translated home page keeps the sibling site URL
 // unprefixed in its frontmatter. The Markdown output and the aggregate bundle
 // of that language must link to the same-language sibling home page, and
@@ -883,6 +968,7 @@ describe("production Markdown discovery", () => {
       await checkLlmsTxtLocalization(outDir);
       await checkBundleContent(outDir);
       await checkHomeSiblingLinks(outDir);
+      await checkFeaturesHeading(outDir);
       await checkConsoleLinks(outDir);
       await checkDescriptionMeta(outDir);
     } finally {
@@ -1106,6 +1192,41 @@ describe("home sibling link problems", () => {
   test("rejects a bundle without the home section", () => {
     const bundle = section(guideUrl, heroLine(koLink));
     assert.notDeepEqual(homeSiblingLinkProblems(bundle, koHome, koLink), []);
+  });
+});
+
+describe("features heading problems", () => {
+  test("accepts the heading of the page language", () => {
+    assert.deepEqual(
+      featuresHeadingProblems(
+        "ko/index.md",
+        "## 주요 기능\n\n- a",
+        "주요 기능",
+      ),
+      [],
+    );
+    assert.deepEqual(
+      featuresHeadingProblems("index.md", "## Features\n\n- a", "Features"),
+      [],
+    );
+  });
+
+  test("rejects the English heading on a translated page", () => {
+    assert.notDeepEqual(
+      featuresHeadingProblems("ko/index.md", "## Features\n\n- a", "주요 기능"),
+      [],
+    );
+  });
+
+  test("rejects an English heading kept next to the translated one", () => {
+    assert.notDeepEqual(
+      featuresHeadingProblems(
+        "ko/index.md",
+        "## 주요 기능\n\n## Features\n",
+        "주요 기능",
+      ),
+      [],
+    );
   });
 });
 

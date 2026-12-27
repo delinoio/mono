@@ -118,16 +118,20 @@ export function SearchPanel(props: SearchPanelProps) {
 // Workaround: the Rspress 2.1.3 default `HomeLayout` renders the Markdown of a
 // home page (`index.md` and its entry in `llms-full.txt`) from raw frontmatter
 // URLs, so it bypasses the theme `Link` below and a translated page would link
-// to the sibling site's English root. This override renders the same Markdown
-// with every hero action link and feature card link mapped through
-// `localizeCrossSiteHref` for the page language. The HTML layout stays the
-// default one. Source frontmatter stays unchanged.
+// to the sibling site's English root. The default renderer also writes the
+// fixed English heading `## Features` above the feature cards. This override
+// renders the same Markdown with every hero action link and feature card link
+// mapped through `localizeCrossSiteHref` for the page language, and with the
+// `featuresHeading` theme text, which `rspress.config.ts` fills from the
+// `home.featuresHeading` catalog entry of the page language. The HTML layout
+// stays the default one. Source frontmatter stays unchanged.
 // Scope: delino-docs only. Keep the line structure of the default renderer.
 // Remove when the pinned `@rspress/core` renders Markdown links through the
-// theme `Link` or exposes a link hook.
+// theme `Link` or exposes a link hook, and localizes the heading.
 function HomeLayoutMarkdown() {
   const { frontmatter } = useFrontmatter();
   const lang = useLang();
+  const t = useI18n<{ featuresHeading: string }>();
   const hero = frontmatter?.hero;
   const features = frontmatter?.features;
   const lines: string[] = [];
@@ -154,7 +158,7 @@ function HomeLayoutMarkdown() {
     }
   }
   if (features && features.length > 0) {
-    lines.push("## Features", "");
+    lines.push(`## ${t("featuresHeading")}`, "");
     for (const feature of features) {
       const icon = feature.icon ? `${feature.icon} ` : "";
       const title = feature.link
