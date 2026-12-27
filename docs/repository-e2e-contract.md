@@ -61,6 +61,8 @@ pnpm --filter @console/ownsand exec e2e-web install chromium
 pnpm test:e2e:api
 ```
 
+With no app name, the runner starts all four suites in parallel on the same machine. Each suite owns its ports, processes and database. The runner waits for all suites to finish cleanup and reports all failures together.
+
 Append `accounts`, `ownsand`, `sandrun` or `sandcrew` to run one suite. Arguments after the app name go to `e2e run`. Set `E2E_API_LOGS=1` to print service logs.
 
 - Put `e2e-api.config.ts` and `e2e-api/` in `apps/accounts/` for Accounts or `packages/console-<product>/` for a Console module. The output goes to `.e2e/api/`. The `e2e` MCP sessions of the app config and the `flaky-test` job do not run these tests.
