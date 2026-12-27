@@ -298,6 +298,10 @@ export function AdminWorkspace({
   const [settingsOrgId, setSettingsOrgId] = useState<string | null>(null);
   const [allowedProfiles, setAllowedProfiles] = useState<string[]>([]);
   const [pauseMinutes, setPauseMinutes] = useState<number | null>(30);
+  const [loadedPauseDelaySeconds, setLoadedPauseDelaySeconds] = useState<
+    bigint | null
+  >(null);
+  const [pauseDelayEdited, setPauseDelayEdited] = useState(false);
   const [retentionMode, setRetentionMode] = useState<RetentionMode>(
     RetentionMode.Duration,
   );
@@ -307,15 +311,21 @@ export function AdminWorkspace({
     const entry = sandcrewSettings.data;
     if (!entry || entry.organizationId !== organizationId || !entry.settings) {
       setSettingsOrgId(null);
+      setLoadedPauseDelaySeconds(null);
+      setPauseDelayEdited(false);
       return;
     }
     const s = entry.settings;
     setAllowedProfiles([...s.allowedRunnerProfileIds]);
     if (s.pauseDelay?.seconds) {
+      setLoadedPauseDelaySeconds(s.pauseDelay.seconds);
       setPauseMinutes(
         Math.max(1, Math.round(Number(s.pauseDelay.seconds) / 60)),
       );
+    } else {
+      setLoadedPauseDelaySeconds(null);
     }
+    setPauseDelayEdited(false);
     if (s.pausedSessionRetention?.retention.case === "unlimited") {
       setRetentionMode(RetentionMode.Unlimited);
     } else if (s.pausedSessionRetention?.retention.case === "duration") {
@@ -339,13 +349,21 @@ export function AdminWorkspace({
     Boolean(sandcrewSettings.data?.settings);
 
   const saveSandCrewSettings = useMutation({
-    mutationFn: () =>
-      sandcrewOrg.updateOrganizationSettings({
+    mutationFn: () => {
+      const paths = ["allowed_runner_profile_ids", "paused_session_retention"];
+      const pauseDelay =
+        pauseDelayEdited || loadedPauseDelaySeconds === null
+          ? durationFromMs((pauseMinutes ?? 30) * 60_000)
+          : durationFromMs(Number(loadedPauseDelaySeconds) * 1000);
+      if (pauseDelayEdited) {
+        paths.push("pause_delay");
+      }
+      return sandcrewOrg.updateOrganizationSettings({
         organizationId,
         settings: {
           organizationId,
           allowedRunnerProfileIds: allowedProfiles,
-          pauseDelay: durationFromMs((pauseMinutes ?? 30) * 60_000),
+          pauseDelay,
           pausedSessionRetention: {
             retention:
               retentionMode === RetentionMode.Unlimited
@@ -356,14 +374,9 @@ export function AdminWorkspace({
                   },
           },
         },
-        updateMask: {
-          paths: [
-            "allowed_runner_profile_ids",
-            "pause_delay",
-            "paused_session_retention",
-          ],
-        },
-      }),
+        updateMask: { paths },
+      });
+    },
     onSuccess: () => {
       toast.success(t("admin.settingsSaved"));
       void sandcrewSettings.refetch();
@@ -737,8 +750,19 @@ export function AdminWorkspace({
                   <NumberInput
                     label={t("admin.pauseDelayMinutes")}
                     value={pauseMinutes}
-                    onValueChange={setPauseMinutes}
+                    onValueChange={(next) => {
+                      setPauseMinutes(next);
+                      setPauseDelayEdited(true);
+                    }}
+                    description={
+                      !pauseDelayEdited &&
+                      loadedPauseDelaySeconds !== null &&
+                      loadedPauseDelaySeconds % 60n !== 0n
+                        ? `${loadedPauseDelaySeconds.toString()}s`
+                        : undefined
+                    }
                     min={1}
+                    max={1440}
                   />
                   {retentionMode === RetentionMode.Duration ? (
                     <NumberInput

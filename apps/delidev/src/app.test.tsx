@@ -2937,6 +2937,53 @@ test("blocks selecting ineligible runner profiles while allowing existing ones t
   ).toEqual([]);
 });
 
+test("preserves sub-minute pause delay seconds unless explicitly edited", async () => {
+  const updates: Record<string, unknown>[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListOrganizationMembers: () => ({ members: [] }),
+    GetOrganizationSettings: () => ({
+      settings: {
+        organizationId: "org",
+        allowedRunnerProfileIds: [],
+        pauseDelay: "90s",
+        pausedSessionRetention: { duration: "1209600s" },
+      },
+    }),
+    UpdateOrganizationSettings: (body) => {
+      updates.push(body);
+      return { settings: body.settings };
+    },
+  });
+
+  renderApp(backend, "#/admin");
+  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew Policy" }));
+  expect(await screen.findByText("90s")).toBeTruthy();
+
+  // Toggle retention without editing pause delay.
+  fireEvent.click(
+    screen.getByRole("switch", { name: "Keep paused sessions indefinitely" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(updates).toHaveLength(1));
+  expect(updates[0]!.updateMask).toBe(
+    "allowedRunnerProfileIds,pausedSessionRetention",
+  );
+  expect((updates[0]!.settings as Record<string, unknown>).pauseDelay).toBe(
+    "90s",
+  );
+
+  // Explicitly editing pause delay includes pause_delay in the update mask.
+  const pauseInput = screen.getByLabelText("Idle pause delay (minutes)");
+  fireEvent.input(pauseInput, { target: { value: "5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(updates).toHaveLength(2));
+  expect(String(updates[1]!.updateMask)).toContain("pauseDelay");
+  expect((updates[1]!.settings as Record<string, unknown>).pauseDelay).toBe(
+    "300s",
+  );
+});
+
 test("displays prepaid credits in Account & Billing and opens Polar checkout on top-up", async () => {
   const openedUrls: string[] = [];
   const backend = signedIn({
