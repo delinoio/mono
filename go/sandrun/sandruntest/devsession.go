@@ -812,6 +812,13 @@ func (d *devSessionService) WriteDevSessionFile(ctx context.Context, req *connec
 	g.mu.Lock()
 	w := g.writes[key]
 	if w == nil {
+		// The request can end while this call waits for guest.mu, so check it
+		// again under the lock: an ended request must not leave a binding that
+		// rejects a retry with a corrected path.
+		if err := writeContextError(ctx); err != nil {
+			g.mu.Unlock()
+			return nil, err
+		}
 		w = newPendingWrite(path)
 		g.writes[key] = w
 	} else if w.path != path {
