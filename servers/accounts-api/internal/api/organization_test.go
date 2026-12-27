@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -233,4 +234,49 @@ func TestOrganizationGrantLifecycle(t *testing.T) {
 	assertCode(t, err, connect.CodeNotFound)
 	_, err = service.CheckProductAccess(ctx, access)
 	assertCode(t, err, connect.CodeNotFound)
+}
+
+func TestOrganizationSelfInvitation(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := env.Organizations("alice")
+	ctx := t.Context()
+	created, err := owner.CreateOrganization(ctx, connect.NewRequest(&v1.CreateOrganizationRequest{Slug: "acme", Name: "Acme"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Msg.Organization.OrganizationId
+	invite := func(address string) error {
+		_, err := owner.InviteOrganizationMember(ctx, connect.NewRequest(&v1.InviteOrganizationMemberRequest{OrganizationId: id, Email: address}))
+		return err
+	}
+	invitations := func() (count int) {
+		t.Helper()
+		if err := env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM organization_invitations WHERE organization_id=$1`, id).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+
+	env.Directory.Set("alice", directory.User{PrimaryEmail: "Alice@Example.org", EmailVerified: true})
+	assertCode(t, invite(" alice@example.ORG "), connect.CodeAlreadyExists)
+	if got := invitations(); got != 0 {
+		t.Fatalf("self-invitation stored %d invitations", got)
+	}
+	if err := invite("bob@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if got := invitations(); got != 1 {
+		t.Fatalf("eligible invitation stored %d invitations", got)
+	}
+	// The membership check comes first, so an outsider learns nothing about the
+	// organization from inviting their own address.
+	env.Directory.Set("carol", directory.User{PrimaryEmail: "carol@example.org", EmailVerified: true})
+	_, err = env.Organizations("carol").InviteOrganizationMember(ctx, connect.NewRequest(&v1.InviteOrganizationMemberRequest{OrganizationId: id, Email: "carol@example.org"}))
+	assertCode(t, err, connect.CodeNotFound)
+	// An unreadable profile does not block invitations.
+	env.Directory.SetErr(errors.New("directory down"))
+	if err := invite("alice@example.org"); err != nil {
+		t.Fatal(err)
+	}
 }

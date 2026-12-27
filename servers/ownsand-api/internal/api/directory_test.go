@@ -93,13 +93,13 @@ func (machineValidator) ValidateManaged(_ context.Context, raw, client string) e
 	return nil
 }
 
-func sharedEnv(t *testing.T) (*testenv.Env, *testDirectory) {
+func sharedEnv(t *testing.T, extra ...testenv.Option) (*testenv.Env, *testDirectory) {
 	d := &testDirectory{org: newUUID(t), owner: newUUID(t), member: newUUID(t), replacement: newUUID(t)}
-	env := testenv.New(t, func(opts *app.Options) {
+	env := testenv.New(t, append([]testenv.Option{func(opts *app.Options) {
 		opts.Directory = d
 		opts.SandRunClientID = "run"
 		opts.Logto = machineValidator{opts.Logto}
-	})
+	}}, extra...)...)
 	return env, d
 }
 

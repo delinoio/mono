@@ -93,6 +93,7 @@ var (
 	ErrControlFlood   = errors.New("the agent queued too many frames without credit on one stream")
 	ErrQueueLimit     = errors.New("the agent queued too many frames on one stream")
 	ErrStreamClosed   = errors.New("the relay stream closed")
+	ErrRevoked        = errors.New("the relay grant was revoked")
 	ErrIdle           = errors.New("no byte received for the idle timeout")
 	ErrUnknownKind    = errors.New("unknown frame kind on a stream")
 	errMalformedFrame = errors.New("malformed frame")
@@ -437,7 +438,7 @@ func (c *Conn) LastLargeReceive() time.Time {
 // enqueue queues an ordinary frame. It waits for one of the outboundQueue
 // tokens, and returns when ctx ends or the connection closes.
 func (c *Conn) enqueue(ctx context.Context, f *ownsandv1.DataFrame) error {
-	return c.enqueueFrame(ctx, outFrame{frame: f}, nil)
+	return c.enqueueFrame(ctx, outFrame{frame: f}, nil, nil)
 }
 
 // enqueueFrame queues an ordinary outFrame; see enqueue.
@@ -447,9 +448,19 @@ func (c *Conn) enqueue(ctx context.Context, f *ownsandv1.DataFrame) error {
 // the frame is published, and before the connection lock is taken, so a check
 // that reads a database never runs under c.mu. A failed check returns its
 // error wrapped in an AdmissionError, gives the token back and queues nothing.
-func (c *Conn) enqueueFrame(ctx context.Context, of outFrame, admit AdmitFunc) error {
+//
+// A non-nil opening is the stream whose stream open frame of is. Only a
+// revocation closes a stream before Open returns it, so a closed opening
+// stream fails with ErrRevoked and queues nothing.
+func (c *Conn) enqueueFrame(ctx context.Context, of outFrame, admit AdmitFunc, opening *Stream) error {
+	var revoked <-chan struct{}
+	if opening != nil {
+		revoked = opening.closedCh
+	}
 	select {
 	case c.slots <- struct{}{}:
+	case <-revoked:
+		return ErrRevoked
 	case <-c.ctx.Done():
 		return ErrConnClosed
 	case <-ctx.Done():
@@ -476,6 +487,18 @@ func (c *Conn) enqueueFrame(ctx context.Context, of outFrame, admit AdmitFunc) e
 	if err := ctx.Err(); err != nil {
 		<-c.slots
 		return err
+	}
+	if opening != nil {
+		// revoke marks the stream closed under s.mu and then queues its stream
+		// close frame under c.mu, so the check and the insert here order the
+		// open frame before that close frame, or drop both.
+		opening.mu.Lock()
+		defer opening.mu.Unlock()
+		if opening.closed {
+			<-c.slots
+			return ErrRevoked
+		}
+		opening.published = true
 	}
 	// The token guarantees room: ordinary frames never exceed outboundQueue,
 	// and the queue also holds the reserved places of the finals.
@@ -806,7 +829,10 @@ type Stream struct {
 	err           error
 	closed        bool
 	agentEnded    bool
-	cancelWrite   context.CancelFunc
+	// published records that the stream open frame is in the outbound queue,
+	// so the agent sees the stream.
+	published   bool
+	cancelWrite context.CancelFunc
 	// closedCh is closed when the stream closes (markClosedLocked), so a wait
 	// that does not use cancelWrite can observe the close.
 	closedCh chan struct{}
@@ -899,7 +925,7 @@ func (c *Conn) Open(ctx context.Context, grantID, sandboxID string, opts ...Open
 	c.receiptMu.Unlock()
 	c.perGrant[grantID]++
 	c.mu.Unlock()
-	if err := c.enqueueFrame(ctx, outFrame{frame: datapath.MustNewFrame(s.ID, sandboxID, &ownsandv1.RelayStreamOpen{GrantId: grantID, InitialWindowBytes: recv.InitialWindow()})}, o.admit); err != nil {
+	if err := c.enqueueFrame(ctx, outFrame{frame: datapath.MustNewFrame(s.ID, sandboxID, &ownsandv1.RelayStreamOpen{GrantId: grantID, InitialWindowBytes: recv.InitialWindow()})}, o.admit, s); err != nil {
 		// The agent never saw the stream open frame, so no stream close
 		// frame is sent; the stream_id stays used.
 		s.Close(false)
@@ -969,10 +995,11 @@ func (s *Stream) sendFrame(ctx context.Context, of outFrame) error {
 }
 
 // SendWriteRequest waits for the relay to queue the unary write request or
-// for the agent or the queue limit to end the stream. The caller reads the
-// result with Next after this returns. The stream has one write request.
-// SendWriteRequest takes ownership of onDone. It calls onDone on rejection,
-// or transfers it to the queue to run after accounting or discard.
+// for the agent, the queue limit or a revocation to end the stream. The
+// caller reads the result with Next after this returns. The stream has one
+// write request. SendWriteRequest takes ownership of onDone. It calls onDone
+// on rejection, or transfers it to the queue to run after accounting or
+// discard.
 func (s *Stream) SendWriteRequest(ctx context.Context, f *ownsandv1.DataFrame, onWritten func([]WireWrite), onDone func()) error {
 	defer func() {
 		if onDone != nil {
@@ -983,7 +1010,7 @@ func (s *Stream) SendWriteRequest(ctx context.Context, f *ownsandv1.DataFrame, o
 	defer cancel()
 
 	s.mu.Lock()
-	if s.agentEnded || s.err == ErrQueueLimit {
+	if s.endedWithResultLocked() {
 		s.mu.Unlock()
 		return nil
 	}
@@ -998,12 +1025,18 @@ func (s *Stream) SendWriteRequest(ctx context.Context, f *ownsandv1.DataFrame, o
 	}
 	s.mu.Lock()
 	s.cancelWrite = nil
-	ended := s.agentEnded || s.err == ErrQueueLimit
+	ended := s.endedWithResultLocked()
 	s.mu.Unlock()
 	if ended {
 		return nil
 	}
 	return err
+}
+
+// endedWithResultLocked reports whether the stream ended in a way that the
+// caller of SendWriteRequest reads with Next. The caller holds s.mu.
+func (s *Stream) endedWithResultLocked() bool {
+	return s.agentEnded || s.err == ErrQueueLimit || s.err == ErrRevoked
 }
 
 // enqueueFrame queues an ordinary frame of this stream. It waits for one of
@@ -1408,7 +1441,11 @@ func (r *Registry) CloseChannel(deviceID string, gen uint64) {
 	}
 }
 
-// RevokeGrant closes only streams admitted under the revoked grant.
+// RevokeGrant ends only the streams admitted under the revoked grant. Next of
+// each of them returns ErrRevoked at once and discards the frames that still
+// wait for the handler. A stream whose stream open frame is queued gets a
+// stream close frame; a stream that Open has not published gets no frame, and
+// its Open returns ErrRevoked.
 func (c *Conn) RevokeGrant(id string) {
 	c.mu.Lock()
 	var streams []*Stream
@@ -1418,7 +1455,38 @@ func (c *Conn) RevokeGrant(id string) {
 		}
 	}
 	c.mu.Unlock()
-	for _, stream := range streams {
-		stream.Close(true)
+	if len(streams) == 0 {
+		return
 	}
+	slog.InfoContext(c.ctx, "relay_grant_streams_revoked",
+		slog.String("device_id", c.DeviceID), slog.String("grant_id", id), slog.Int("streams", len(streams)))
+	for _, stream := range streams {
+		stream.revoke()
+	}
+}
+
+// revoke closes the stream for a revoked grant and wakes its handler with
+// ErrRevoked. The agent's own REVOKED session end cannot reach the handler,
+// because a closed stream drops its frames. A stream that already closed stays
+// as it is.
+func (s *Stream) revoke() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.markClosedLocked()
+	if s.err == nil {
+		s.err = ErrRevoked
+	}
+	ch := s.notify
+	s.notify = make(chan struct{})
+	published := s.published
+	s.mu.Unlock()
+	close(ch)
+	var final *ownsandv1.DataFrame
+	if published {
+		final = datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.RelayStreamClose{})
+	}
+	s.finishClose(final)
 }

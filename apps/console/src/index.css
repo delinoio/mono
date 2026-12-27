@@ -556,6 +556,17 @@ a:where(:not(.dui-button)):focus-visible {
   min-width: 0;
 }
 
+/* Align from the top, so that an error under one field does not move the other
+   field or Save. The margin keeps the bottom of Save level with the inputs: a
+   field label (19.5px), its gap (6px) and the 4px that Save is shorter. */
+.console-profile-form {
+  align-items: flex-start;
+}
+
+.console-profile-form > .dui-button {
+  margin-top: 29.5px;
+}
+
 .console-invite-callout {
   margin-top: 16px;
   padding: 16px;
@@ -1183,6 +1194,10 @@ a:where(:not(.dui-button)):focus-visible {
   .console-inline-form .dui-button,
   .console-profile-form .dui-button {
     width: 100%;
+  }
+
+  .console-profile-form > .dui-button {
+    margin-top: 0;
   }
 
   .console-invite-callout-row {
