@@ -209,6 +209,7 @@ const e2eInputs = new Set([
 export const e2eWorkspacePackages = [
   "apps/gateway/",
   "packages/byoa-react/",
+  "packages/byoa-tauri/",
   "packages/console-gateway-cloud/",
   "packages/console-ownsand/",
   "packages/console-sandcrew/",

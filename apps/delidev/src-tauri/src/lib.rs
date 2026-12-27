@@ -117,6 +117,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::DynRuntime>) -> bool + 
         byoa::byoa_dirs_read,
         byoa::byoa_dirs_add,
         byoa::byoa_dirs_remove,
+        byoa::byoa_open_login_url,
         commands::telemetry::telemetry_read,
         commands::telemetry::telemetry_update,
         commands::telemetry::telemetry_record,

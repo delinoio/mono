@@ -12,20 +12,34 @@ import {
   useHash,
   useScreenFocus,
 } from "./router.tsx";
-import { Sand, Tab, tabs } from "./sand.tsx";
 import { ConsentScreen } from "./screens/consent.tsx";
+import { Inbox } from "./screens/inbox.tsx";
+import { LocalAgentsWorkspace } from "./screens/local-agents.tsx";
+import { NewSession, Sessions } from "./screens/sessions.tsx";
 import { SettingsScreen } from "./screens/settings.tsx";
+import { SignInCard } from "./screens/sign-in.tsx";
+import { Environments, Runs } from "./screens/work.tsx";
 import { record, useTelemetry } from "./telemetry.ts";
+import { initTheme } from "./theme.ts";
 import { ErrorBoundary } from "./ui/error-boundary.tsx";
-import { NavSection, ShellFrame, StandaloneFrame } from "./ui/screen.tsx";
-
-const SETTINGS_ROUTE = "settings";
+import { Failure } from "./ui/failure.tsx";
+import {
+  LoadingList,
+  NavSection,
+  ShellFrame,
+  StandaloneFrame,
+} from "./ui/screen.tsx";
+import { useWorkspace, WorkspaceProvider } from "./workspace-context.tsx";
 
 export function App() {
   const { t } = useI18n();
   const hash = useHash();
   const route = parseRoute(hash);
   useScreenFocus(hash);
+
+  useEffect(() => {
+    initTheme();
+  }, []);
 
   if (!hasBackend()) {
     return (
@@ -34,10 +48,26 @@ export function App() {
       </StandaloneFrame>
     );
   }
+
+  // Extract optional org ID from legacy routes like #/sessions/{orgId}/...
+  const [section = NavSection.Sessions, first] = route;
+  const urlOrgId =
+    first &&
+    first !== "local" &&
+    first !== "new" &&
+    (section === "sessions" ||
+      section === "inbox" ||
+      section === "runs" ||
+      section === "environments")
+      ? first
+      : undefined;
+
   return (
     <>
       <FirstStart>
-        <Shell route={route} />
+        <WorkspaceProvider urlOrgId={urlOrgId}>
+          <Shell route={route} />
+        </WorkspaceProvider>
       </FirstStart>
       <ToastRegion aria-label={t("app.messages")} />
     </>
@@ -69,11 +99,14 @@ function FirstStart({ children }: { children: ReactNode }) {
 
 function Shell({ route }: { route: string[] }) {
   const { t } = useI18n();
-  const [section = Tab.Sessions, ...parts] = route;
-  const tab = tabs.find((item) => item.id === section);
+  const workspace = useWorkspace();
+  const [rawSection = NavSection.Sessions, ...parts] = route;
+  // Preserve legacy #/runs route as an alias of #/compute.
+  const section = rawSection === "runs" ? NavSection.Compute : rawSection;
   const routeKey = route.join("/");
 
-  if (section === SETTINGS_ROUTE && !parts.length) {
+  // Settings works offline and signed out.
+  if (section === NavSection.Settings && parts.length === 0) {
     return (
       <ShellFrame active={NavSection.Settings} narrow>
         <ErrorBoundary route={routeKey}>
@@ -83,31 +116,238 @@ function Shell({ route }: { route: string[] }) {
     );
   }
 
-  if (
-    tab &&
-    (parts.length <= 1 || (tab.id === Tab.Sessions && parts.length === 2))
-  ) {
-    return <Sand tab={tab} parts={parts} routeKey={routeKey} />;
+  // Desktop local BYOA agents work without signing in to Delino Cloud.
+  if (section === NavSection.Sessions && parts[0] === "local") {
+    return (
+      <ShellFrame active={NavSection.Sessions}>
+        <ErrorBoundary route={routeKey}>
+          <LocalAgentsWorkspace />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
   }
 
+  const sectionMeta: Record<
+    string,
+    {
+      nav: NavSection;
+      title: Parameters<typeof t>[0];
+      product: string;
+      intro: Parameters<typeof t>[0];
+    }
+  > = {
+    [NavSection.Sessions]: {
+      nav: NavSection.Sessions,
+      title: "nav.sessions",
+      product: "SandCrew",
+      intro: "auth.intro",
+    },
+    [NavSection.Inbox]: {
+      nav: NavSection.Inbox,
+      title: "nav.inbox",
+      product: "SandCrew",
+      intro: "inbox.intro",
+    },
+    [NavSection.Workflows]: {
+      nav: NavSection.Workflows,
+      title: "nav.workflows",
+      product: "SandFlow",
+      intro: "workflows.intro",
+    },
+    [NavSection.Compute]: {
+      nav: NavSection.Compute,
+      title: "nav.compute",
+      product: "SandRun",
+      intro: "signIn.tagline",
+    },
+    [NavSection.Environments]: {
+      nav: NavSection.Environments,
+      title: "nav.environments",
+      product: "OwnSand",
+      intro: "environments.intro",
+    },
+    [NavSection.Gateway]: {
+      nav: NavSection.Gateway,
+      title: "nav.gateway",
+      product: "Gateway",
+      intro: "gateway.intro",
+    },
+    [NavSection.Admin]: {
+      nav: NavSection.Admin,
+      title: "nav.admin",
+      product: "DeliDev",
+      intro: "admin.intro",
+    },
+    [NavSection.Billing]: {
+      nav: NavSection.Billing,
+      title: "nav.billing",
+      product: "Accounts",
+      intro: "billing.intro",
+    },
+  };
+
+  const meta = sectionMeta[section];
+  if (!meta) {
+    return (
+      <ShellFrame narrow>
+        <ErrorBoundary route={routeKey}>
+          <PageHeader title={t("common.notFound")} />
+          <EmptyState
+            title={t("common.notFound")}
+            description={t("common.notFoundText")}
+            action={
+              <Link
+                to={hrefOf()}
+                className="dui-button"
+                data-variant="primary"
+                data-size="medium"
+              >
+                {t("home.title")}
+              </Link>
+            }
+          />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
+  }
+
+  if (!workspace.session || !workspace.transport) {
+    return (
+      <ShellFrame active={meta.nav} narrow>
+        <ErrorBoundary route={routeKey}>
+          <SignInCard
+            title={meta.title}
+            product={meta.product}
+            intro={meta.intro}
+          />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
+  }
+
+  if (workspace.organizationsError) {
+    return (
+      <ShellFrame active={meta.nav} narrow>
+        <ErrorBoundary route={routeKey}>
+          <PageHeader title={t(meta.title)} />
+          <Failure
+            error={workspace.organizationsError}
+            retry={workspace.retryOrganizations}
+          />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
+  }
+
+  if (workspace.organizationsLoading) {
+    return (
+      <ShellFrame active={meta.nav}>
+        <ErrorBoundary route={routeKey}>
+          <PageHeader title={t(meta.title)} />
+          <LoadingList rows={3} />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
+  }
+
+  const activeOrg = workspace.selectedOrg;
+  if (!activeOrg) {
+    return (
+      <ShellFrame active={meta.nav} narrow>
+        <ErrorBoundary route={routeKey}>
+          <PageHeader title={t(meta.title)} />
+          <EmptyState title={t("organizations.empty.title")} />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
+  }
+
+  const orgId = activeOrg.organizationId;
+  const orgName = activeOrg.name;
+
+  // Sessions routes: #/sessions, #/sessions/new, #/sessions/{orgId},
+  // #/sessions/{orgId}/new, #/sessions/{orgId}/{sessionId}.
+  if (section === NavSection.Sessions) {
+    const isNew = parts[0] === "new" || parts[1] === "new";
+    const sessionId =
+      parts.length === 2 && parts[1] !== "new"
+        ? parts[1]
+        : parts.length === 1 && parts[0] !== orgId && parts[0] !== "new"
+          ? parts[0]
+          : undefined;
+
+    if (isNew) {
+      return (
+        <ShellFrame active={NavSection.Sessions}>
+          <ErrorBoundary route={routeKey}>
+            <NewSession
+              key={orgId}
+              organizationId={orgId}
+              organizationName={orgName}
+              product="SandCrew"
+            />
+          </ErrorBoundary>
+        </ShellFrame>
+      );
+    }
+
+    return (
+      <ShellFrame active={NavSection.Sessions} fullBleed={Boolean(sessionId)}>
+        <ErrorBoundary route={routeKey}>
+          <Sessions
+            organizationId={orgId}
+            organizationName={orgName}
+            selectedSessionId={sessionId}
+          />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
+  }
+
+  if (section === NavSection.Inbox) {
+    return (
+      <ShellFrame active={NavSection.Inbox}>
+        <ErrorBoundary route={routeKey}>
+          <Inbox organizationId={orgId} organizationName={orgName} />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
+  }
+
+  if (section === NavSection.Compute) {
+    return (
+      <ShellFrame active={NavSection.Compute}>
+        <ErrorBoundary route={routeKey}>
+          <Runs
+            organizationId={orgId}
+            organizationName={orgName}
+            product="SandRun"
+          />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
+  }
+
+  if (section === NavSection.Environments) {
+    return (
+      <ShellFrame active={NavSection.Environments}>
+        <ErrorBoundary route={routeKey}>
+          <Environments
+            organizationId={orgId}
+            organizationName={orgName}
+            product="OwnSand"
+          />
+        </ErrorBoundary>
+      </ShellFrame>
+    );
+  }
+
+  // Workflows, Gateway, Admin, and Billing workspaces land in Layers 3 & 4.
   return (
-    <ShellFrame narrow>
+    <ShellFrame active={meta.nav} narrow>
       <ErrorBoundary route={routeKey}>
-        <PageHeader title={t("common.notFound")} />
-        <EmptyState
-          title={t("common.notFound")}
-          description={t("common.notFoundText")}
-          action={
-            <Link
-              to={hrefOf()}
-              className="dui-button"
-              data-variant="primary"
-              data-size="medium"
-            >
-              {t("home.title")}
-            </Link>
-          }
-        />
+        <PageHeader title={t(meta.title)} description={t(meta.intro)} />
+        <EmptyState title={t("common.loading")} />
       </ErrorBoundary>
     </ShellFrame>
   );

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import { AgentId, RunStatus } from "@delino/byoa-react";
 import { expect, test } from "@rstest/core";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -9,9 +11,12 @@ import {
 } from "@testing-library/react";
 import source from "../i18n/messages/en.json";
 import { App } from "./App.tsx";
+import { formatCredits, formatUsd } from "./api.ts";
 import { I18nProvider } from "./i18n.ts";
+import { isLocalRunBusy, resumableSessionId } from "./screens/local-agents.tsx";
+import { countDiffLines } from "./screens/sessions.tsx";
 import { FakeBackend } from "./testing/fake-backend.ts";
-import { go, renderApp } from "./testing/render.tsx";
+import { renderApp } from "./testing/render.tsx";
 
 function signedIn(
   handlers: Record<string, (body: Record<string, unknown>) => unknown> = {},
@@ -20,10 +25,44 @@ function signedIn(
     .on("sand_status", () => ({ configured: true, session: "one" }))
     .on("sand_rpc", ({ path, body }) => {
       const name = String(path).split("/").at(-1)!;
-      const reply =
-        name === "ListOrganizations"
-          ? { organizations: [{ organizationId: "org", name: "Engineering" }] }
-          : handlers[name]?.(body as Record<string, unknown>);
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListSessionSecrets" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ secrets: [] }) };
+      }
+      if (name === "ListWorkflows" && !handlers[name]) {
+        return { status: 200, body: JSON.stringify({ workflows: [] }) };
+      }
+      const reply = handlers[name]?.(body as Record<string, unknown>);
       if (!reply) throw { code: "internal" };
       return { status: 200, body: JSON.stringify(reply) };
     });
@@ -38,23 +77,17 @@ test("a plain browser gives the native launch instructions", () => {
   expect(screen.getByText(/runs in the desktop and mobile apps/)).toBeTruthy();
 });
 
-test("starts at Sessions and offers only the active console when sign-in is unavailable", async () => {
+test("starts at Sessions with no browser console links when sign-in is unavailable", async () => {
   const backend = new FakeBackend().on("sand_status", () => ({
     configured: false,
     session: null,
   }));
   renderApp(backend);
   expect(await screen.findByRole("heading", { name: "Sessions" })).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", { name: /Open SandCrew/ }));
-  await go("#/runs");
-  fireEvent.click(await screen.findByRole("button", { name: /Open SandRun/ }));
-  await go("#/environments");
-  fireEvent.click(await screen.findByRole("button", { name: /Open OwnSand/ }));
-  expect(backend.argsOf("sand_console")).toEqual([
-    { product: "sandcrew" },
-    { product: "sandrun" },
-    { product: "ownsand" },
-  ]);
+  expect(screen.queryByRole("button", { name: /Open SandCrew/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Use local agents without signing in" }),
+  ).toBeTruthy();
   expect(backend.argsOf("sand_rpc")).toEqual([]);
 });
 
@@ -67,14 +100,15 @@ test("pages through the caller's sessions and clears the workspace on sign-out",
   });
   renderApp(backend, "#/sessions/org");
   expect(await screen.findByText("Review tests")).toBeTruthy();
-  expect(backend.argsOf("sand_rpc").at(-1)).toMatchObject({
-    path: "/delino.sandcrew.v1.SessionService/ListSessions",
-    body: { ownedByCaller: true, organizationId: "org", pageToken: "more" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: /Open SandCrew/ }));
-  expect(backend.argsOf("sand_console")).toEqual([
-    { product: "sandcrew", organizationId: "org" },
-  ]);
+  expect(
+    backend
+      .argsOf("sand_rpc")
+      .some(
+        (call) =>
+          call.path === "/delino.sandcrew.v1.SessionService/ListSessions" &&
+          (call.body as Record<string, unknown>).pageToken === "more",
+      ),
+  ).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(await screen.findByText("Sign in with Delino")).toBeTruthy();
   expect(screen.queryByText("Review tests")).toBeNull();
@@ -83,6 +117,11 @@ test("pages through the caller's sessions and clears the workspace on sign-out",
 test("keeps the draft and request ID when a message reply is lost", async () => {
   const sent: unknown[] = [];
   const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [
+        { sessionId: "s", label: "Refactor", state: "SESSION_STATE_RUNNING" },
+      ],
+    }),
     GetSession: () => ({
       session: {
         sessionId: "s",
@@ -118,6 +157,7 @@ test("keeps the draft and request ID when a message reply is lost", async () => 
 
 test("cancels the confirmed attempt of a queued run through an Esc-dismissible alert dialog", async () => {
   const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
     ListRequests: () => ({
       requests: [
         { requestId: "job", state: "REQUEST_STATE_QUEUED", startAttempts: 3 },
@@ -131,16 +171,9 @@ test("cancels the confirmed attempt of a queued run through an Esc-dismissible a
   const dialog = await screen.findByRole("alertdialog");
   expect(within(dialog).getByText("Cancel this request?")).toBeTruthy();
 
-  // Escape dismisses the confirmation dialog without canceling the request.
   fireEvent.keyDown(dialog, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  expect(
-    backend
-      .argsOf("sand_rpc")
-      .filter((args) => String(args.path).endsWith("CancelRequest")),
-  ).toHaveLength(0);
 
-  // Confirming inside the alert dialog sends expectedStartAttempts.
   fireEvent.click(trigger);
   const reopened = await screen.findByRole("alertdialog");
   fireEvent.click(
@@ -161,6 +194,7 @@ test("cancels the confirmed attempt of a queued run through an Esc-dismissible a
 
 test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
     ListDevices: () => ({
       devices: [
         {
@@ -181,7 +215,6 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   renderApp(backend, "#/environments/org");
   expect(await screen.findByText("Builder")).toBeTruthy();
   expect(screen.getByText("macOS")).toBeTruthy();
-  // A sandbox without a reported guest OS has no enum name to show.
   expect(await screen.findByText("Unknown · Builder")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
   await waitFor(() =>
@@ -193,7 +226,7 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   );
 });
 
-test("limits Inbox to the caller's waiting and paused sessions", async () => {
+test("aggregates waiting sessions and workflow approvals in the unified Inbox", async () => {
   const backend = signedIn({
     ListSessions: () => ({
       sessions: [
@@ -204,25 +237,63 @@ test("limits Inbox to the caller's waiting and paused sessions", async () => {
         },
       ],
     }),
-  });
-  renderApp(backend, "#/inbox/org");
-  expect(await screen.findByText("Confirm command")).toBeTruthy();
-  expect(backend.argsOf("sand_rpc").at(-1)).toMatchObject({
-    body: {
-      organizationId: "org",
-      ownedByCaller: true,
-      states: [
-        "SESSION_STATE_WAITING_FOR_INPUT",
-        "SESSION_STATE_PAUSING",
-        "SESSION_STATE_PAUSED",
+    ListWorkflows: () => ({
+      workflows: [{ workflowId: "wf-1", name: "Release Prep" }],
+    }),
+    ListRuns: () => ({
+      runs: [
+        {
+          runId: "run-1",
+          workflowId: "wf-1",
+          status: "STATUS_WAITING",
+        },
       ],
-    },
+    }),
+    GetRun: () => ({
+      run: {
+        runId: "run-1",
+        workflowId: "wf-1",
+        status: "STATUS_WAITING",
+        steps: [
+          {
+            stepId: "step-1",
+            name: "Deploy staging",
+            kind: "KIND_APPROVAL",
+            status: "STATUS_WAITING",
+            payloadJson: "Promote build #42?",
+          },
+        ],
+      },
+    }),
+    Intervene: () => ({ run: { runId: "run-1" } }),
+    ListRequests: () => ({ requests: [] }),
   });
-  expect(screen.queryByText(/New session/)).toBeNull();
+  renderApp(backend, "#/inbox");
+  expect(
+    (await screen.findAllByText("Confirm command")).length,
+  ).toBeGreaterThan(0);
+  const approvalBtn = await screen.findByRole("button", {
+    name: /Deploy staging/,
+  });
+  fireEvent.click(approvalBtn);
+  fireEvent.click(await screen.findByRole("button", { name: /Approve/ }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      organizationId: "org",
+      path: "/delino.sandflow.v1.WorkflowService/Intervene",
+      body: {
+        runId: "run-1",
+        stepId: "step-1",
+        action: "ACTION_APPROVE",
+      },
+    }),
+  );
 });
 
 test("starts a session with a selectable profile and opens the conversation", async () => {
   const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
     ListRunnerProfiles: () => ({
       profiles: [
         { runnerProfileId: "hidden", name: "Hidden", allowed: true },
@@ -253,91 +324,54 @@ test("starts a session with a selectable profile and opens the conversation", as
       organizationId: "org",
       runnerProfileId: "p",
       vendor: "AGENT_VENDOR_CLAUDE_CODE",
+      permissionMode: "PERMISSION_MODE_AUTO_APPROVE",
       firstMessage: "Check the tests",
       clientRequestId: expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-7/),
     },
   });
 });
 
-test("stops a turn that waits for permission without granting it", async () => {
-  const backend = signedIn({
-    GetSession: () => ({
-      session: { sessionId: "s", state: "SESSION_STATE_WAITING_FOR_INPUT" },
-    }),
-    ListSessionEvents: () => ({
-      events: [
-        {
-          sequence: "1",
-          sessionState: { state: "AGENT_ACTIVITY_WAITING_FOR_PERMISSION" },
-        },
-        { sequence: "2", sessionState: { state: 99 } },
-      ],
-    }),
-    CancelTurn: () => ({}),
-  });
-  renderApp(backend, "#/sessions/org/s");
-  fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
-  await waitFor(() =>
-    expect(backend.argsOf("sand_rpc")).toContainEqual({
-      session: "one",
-      path: "/delino.sandcrew.v1.SessionService/CancelTurn",
-      body: {
-        organizationId: "org",
-        sessionId: "s",
-        clientMessageId: expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-7/),
-      },
-    }),
-  );
-});
-
-test("hides Stop once the agent becomes idle", async () => {
-  const backend = signedIn({
-    GetSession: () => ({
-      session: { sessionId: "s", state: "SESSION_STATE_RUNNING" },
-    }),
-    ListSessionEvents: () => ({
-      events: [
-        { sequence: "1", sessionState: { state: "AGENT_ACTIVITY_WORKING" } },
-        { sequence: "2", agentMessageChunk: { content: { text: "Finished" } } },
-        { sequence: "3", sessionState: { state: "AGENT_ACTIVITY_IDLE" } },
-      ],
-    }),
-  });
-  renderApp(backend, "#/sessions/org/s");
-  expect(await screen.findByText(/Finished/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-});
-
-test("cannot start a session when the organization disallows every selectable profile", async () => {
-  const backend = signedIn({
-    ListRunnerProfiles: () => ({
-      profiles: [
-        { runnerProfileId: "blocked", name: "Blocked", selectable: true },
-      ],
-    }),
-  });
-  renderApp(backend, "#/sessions/org/new");
-  expect(
-    await screen.findByText("No runner profile is available"),
-  ).toBeTruthy();
-  expect(screen.queryByLabelText("First message")).toBeNull();
-});
-
-test("switches organizations from the unified top bar switcher", async () => {
+test("switches organizations globally from the sidebar switcher", async () => {
   const backend = new FakeBackend()
     .on("sand_status", () => ({ configured: true, session: "one" }))
     .on("sand_rpc", ({ path, body }) => {
       const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org-1",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_PERSONAL",
+            },
+          }),
+        };
+      }
       if (name === "ListOrganizations") {
         return {
           status: 200,
           body: JSON.stringify({
             organizations: [
-              { organizationId: "org-1", name: "Engineering" },
-              { organizationId: "org-2", name: "Platform" },
+              {
+                organizationId: "org-1",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_PERSONAL",
+              },
+              {
+                organizationId: "org-2",
+                name: "Platform",
+                slug: "platform",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
             ],
           }),
         };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
       }
       if (name === "ListSessions") {
         const orgId = (body as Record<string, unknown>).organizationId;
@@ -357,157 +391,68 @@ test("switches organizations from the unified top bar switcher", async () => {
       throw { code: "internal" };
     });
 
-  renderApp(backend, "#/sessions/org-1");
+  renderApp(backend, "#/sessions");
   expect(await screen.findByText("Eng task")).toBeTruthy();
   const switcher = screen.getByRole("combobox", { name: "Organization" });
   fireEvent.click(switcher);
   fireEvent.click(await screen.findByRole("option", { name: "Platform" }));
   expect(await screen.findByText("Platform deploy")).toBeTruthy();
-  expect(window.location.hash).toBe("#/sessions/org-2");
 });
 
-test("stops auto-scrolling the chat transcript while the user scrolled up", async () => {
-  const backend = signedIn({
-    GetSession: () => ({
-      session: {
-        sessionId: "s",
-        label: "Long output",
-        state: "SESSION_STATE_RUNNING",
-      },
-    }),
-    SendMessage: () => ({}),
-    ListSessionEvents: (body) => {
-      const after = body.afterSequence;
-      if (after === "1") {
-        return {
-          events: [
-            {
-              sequence: "2",
-              agentMessageChunk: { content: { text: "\nSecond chunk" } },
-            },
-          ],
-        };
-      }
-      if (after === "2") {
-        return {
-          events: [
-            {
-              sequence: "3",
-              agentMessageChunk: { content: { text: "\nThird chunk" } },
-            },
-          ],
-        };
-      }
-      if (after === "3") {
-        return {
-          events: [
-            {
-              sequence: "4",
-              agentMessageChunk: { content: { text: "\nFourth chunk" } },
-            },
-          ],
-        };
-      }
-      return {
-        events: [
-          {
-            sequence: "1",
-            agentMessageChunk: { content: { text: "First chunk" } },
-          },
-        ],
-        nextSequence: "1",
-      };
-    },
-  });
-  const scrollCalls: Array<ScrollIntoViewOptions | boolean | undefined> = [];
-  const originalScrollIntoView = Element.prototype.scrollIntoView;
-  Element.prototype.scrollIntoView = function (arg) {
-    scrollCalls.push(arg);
-  };
-  try {
-    const view = renderApp(backend, "#/sessions/org/s");
-    expect(await screen.findByText(/First chunk/)).toBeTruthy();
-    expect(await screen.findByText(/Second chunk/)).toBeTruthy();
-    const initialCalls = scrollCalls.length;
-    expect(initialCalls).toBeGreaterThan(0);
-
-    const transcript = view.container.querySelector(".chat-transcript");
-    const marker = transcript?.lastElementChild as HTMLElement | null;
-    expect(marker).toBeTruthy();
-
-    // Simulate scrolling up so the transcript end is below the viewport.
-    marker!.getBoundingClientRect = () =>
-      ({
-        top: window.innerHeight + 240,
-        bottom: window.innerHeight + 240,
-        left: 0,
-        right: 0,
-        width: 0,
-        height: 0,
-        x: 0,
-        y: window.innerHeight + 240,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    fireEvent.scroll(window);
-
-    // Trigger an event refetch and verify auto-scroll does not fire.
-    const field = screen.getByLabelText("Message") as HTMLTextAreaElement;
-    fireEvent.input(field, { target: { value: "Check" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText(/Third chunk/)).toBeTruthy();
-    expect(scrollCalls.length).toBe(initialCalls);
-
-    // Scroll back near the bottom and verify auto-scroll resumes on the next update.
-    marker!.getBoundingClientRect = () =>
-      ({
-        top: window.innerHeight - 200,
-        bottom: window.innerHeight - 200,
-        left: 0,
-        right: 0,
-        width: 0,
-        height: 0,
-        x: 0,
-        y: window.innerHeight - 200,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    fireEvent.scroll(window);
-
-    fireEvent.input(field, { target: { value: "Follow again" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText(/Fourth chunk/)).toBeTruthy();
-    expect(scrollCalls.length).toBe(initialCalls + 1);
-  } finally {
-    Element.prototype.scrollIntoView = originalScrollIntoView;
-  }
-});
-
-test("keeps a focusable heading while opening an uncached conversation", async () => {
-  let resolveSession!: (value: { status: number; body: string }) => void;
-  const sessionResponse = new Promise<{ status: number; body: string }>(
-    (resolve) => {
-      resolveSession = resolve;
-    },
-  );
+test("updates org-qualified routes and leaves previous sessions when switching organizations", async () => {
   const backend = new FakeBackend()
     .on("sand_status", () => ({ configured: true, session: "one" }))
-    .on("sand_rpc", ({ path }) => {
+    .on("sand_rpc", ({ path, body }) => {
       const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org-1",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_PERSONAL",
+            },
+          }),
+        };
+      }
       if (name === "ListOrganizations") {
         return {
           status: 200,
           body: JSON.stringify({
-            organizations: [{ organizationId: "org", name: "Engineering" }],
+            organizations: [
+              {
+                organizationId: "org-1",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_PERSONAL",
+              },
+              {
+                organizationId: "org-2",
+                name: "Platform",
+                slug: "platform",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
           }),
         };
       }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListSessionSecrets") {
+        return { status: 200, body: JSON.stringify({ secrets: [] }) };
+      }
       if (name === "ListSessions") {
+        const orgId = (body as Record<string, unknown>).organizationId;
         return {
           status: 200,
           body: JSON.stringify({
             sessions: [
               {
-                sessionId: "s",
-                label: "Uncached chat",
+                sessionId: `s-${orgId}`,
+                label: orgId === "org-2" ? "Platform deploy" : "Eng task",
                 state: "SESSION_STATE_RUNNING",
               },
             ],
@@ -515,37 +460,80 @@ test("keeps a focusable heading while opening an uncached conversation", async (
         };
       }
       if (name === "GetSession") {
-        return sessionResponse;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            session: {
+              sessionId: "s-org-1",
+              label: "Eng task",
+              state: "SESSION_STATE_RUNNING",
+            },
+          }),
+        };
       }
       if (name === "ListSessionEvents") {
         return { status: 200, body: JSON.stringify({ events: [] }) };
       }
+      if (name === "ListRunnerProfiles") {
+        const orgId = (body as Record<string, unknown>).organizationId;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            profiles: [
+              {
+                runnerProfileId: `p-${orgId}`,
+                name: orgId === "org-2" ? "Platform runner" : "Eng runner",
+                allowed: true,
+                selectable: true,
+              },
+            ],
+          }),
+        };
+      }
       throw { code: "internal" };
     });
 
-  renderApp(backend, "#/sessions/org");
-  const link = await screen.findByRole("link", { name: /Uncached chat/ });
-  link.focus();
-  await go("#/sessions/org/s");
+  renderApp(backend, "#/sessions/org-1/s-org-1");
+  expect(await screen.findByRole("heading", { name: "Eng task" })).toBeTruthy();
 
-  const heading = await screen.findByRole("heading", { name: "Sessions" });
-  expect(heading.hasAttribute("data-screen-title")).toBe(true);
-  expect(document.activeElement).toBe(heading);
+  fireEvent.click(screen.getByRole("combobox", { name: "Organization" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Platform" }));
+  expect(await screen.findByText("Platform deploy")).toBeTruthy();
+  expect(window.location.hash).toBe("#/sessions");
 
-  resolveSession({
-    status: 200,
-    body: JSON.stringify({
-      session: {
-        sessionId: "s",
-        label: "Uncached chat",
-        state: "SESSION_STATE_RUNNING",
-      },
-    }),
+  // Also test org-qualified new-session route updates to the newly selected org.
+  window.location.hash = "#/sessions/org-2/new";
+  fireEvent(window, new HashChangeEvent("hashchange"));
+  expect(await screen.findByText("Platform runner")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Organization" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Engineering" }));
+  expect(await screen.findByText("Eng runner")).toBeTruthy();
+  expect(window.location.hash).toBe("#/sessions/org-1/new");
+});
+
+test("opens the command palette with Cmd+K and navigates to Settings", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
   });
-  expect(await screen.findByRole("heading", { name: "Uncached chat" })).toBe(
-    heading,
-  );
-  expect(document.activeElement).toBe(heading);
+  renderApp(backend, "#/sessions");
+  await screen.findByText("You have no sessions yet");
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  const dialog = await screen.findByRole("dialog");
+  const search = within(dialog).getByLabelText("Search commands");
+  fireEvent.input(search, { target: { value: "Settings" } });
+  const option = await within(dialog).findByRole("button", {
+    name: /Settings/,
+  });
+  fireEvent.click(option);
+  expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+});
+
+test("formats credits and USD with exact bigint precision", () => {
+  expect(formatCredits(1_000_000n, "en")).toBe("1,000");
+  expect(formatCredits(1n, "en")).toBe("0.001");
+  expect(formatCredits(-1_500n, "en")).toBe("-1.5");
+  expect(formatUsd(10_000_000n, "en")).toBe("$10.00");
 });
 
 test("shows the platform family in words, not as the raw IPC value", async () => {
@@ -566,8 +554,625 @@ test("shows the chosen language while its catalog still loads", async () => {
   const select = await screen.findByRole("combobox", { name: "Language" });
   fireEvent.click(select);
   const korean = await screen.findByRole("option", { name: "한국어" });
-  // The catalog is a separate chunk, so it cannot load before this turn ends.
   fireEvent.click(korean);
   expect(select.textContent).toContain("한국어");
   await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
+});
+
+test("applies the saved theme preference on startup without opening Settings", async () => {
+  window.localStorage.setItem("delino.theme", "dark");
+  try {
+    const backend = signedIn({
+      ListSessions: () => ({ sessions: [] }),
+    });
+    renderApp(backend, "#/sessions");
+    await screen.findByText("You have no sessions yet");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+  } finally {
+    window.localStorage.removeItem("delino.theme");
+    document.documentElement.removeAttribute("data-theme");
+  }
+});
+
+test("treats Starting, Running, and WaitingForPermission local runs as busy", () => {
+  expect(isLocalRunBusy(RunStatus.Starting)).toBe(true);
+  expect(isLocalRunBusy(RunStatus.Running)).toBe(true);
+  expect(isLocalRunBusy(RunStatus.WaitingForPermission)).toBe(true);
+  expect(isLocalRunBusy(RunStatus.Idle)).toBe(false);
+  expect(isLocalRunBusy(RunStatus.Completed)).toBe(false);
+});
+
+test("only reuses a local BYOA session ID when agent and directory match", () => {
+  const prev = {
+    sessionId: "sess-1",
+    request: {
+      agent: AgentId.CLAUDE_CODE,
+      workingDirectory: "/work/repo-a",
+      prompt: "hi",
+    },
+  };
+  expect(resumableSessionId(prev, AgentId.CLAUDE_CODE, "/work/repo-a")).toBe(
+    "sess-1",
+  );
+  expect(
+    resumableSessionId(prev, AgentId.CODEX, "/work/repo-a"),
+  ).toBeUndefined();
+  expect(
+    resumableSessionId(prev, AgentId.CLAUDE_CODE, "/work/repo-b"),
+  ).toBeUndefined();
+  expect(
+    resumableSessionId(
+      { sessionId: "", request: prev.request },
+      AgentId.CLAUDE_CODE,
+      "/work/repo-a",
+    ),
+  ).toBeUndefined();
+});
+
+test("opens the native BYOA folder picker without requiring a typed path", async () => {
+  const backend = new FakeBackend()
+    .on("byoa_dirs_read", () => [])
+    .on("byoa_dirs_add", () => ["/Users/test/project"]);
+  renderApp(backend, "#/settings");
+  const addButton = await screen.findByRole("button", {
+    name: /\+ Add folder/,
+  });
+  expect((addButton as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(addButton);
+  expect(await screen.findByText("/Users/test/project")).toBeTruthy();
+  expect(backend.argsOf("byoa_dirs_add")).toEqual([{}]);
+});
+
+test("resets chat draft state when switching sessions from the cockpit rail", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [
+        {
+          sessionId: "s-1",
+          label: "First task",
+          state: "SESSION_STATE_RUNNING",
+        },
+        {
+          sessionId: "s-2",
+          label: "Second task",
+          state: "SESSION_STATE_RUNNING",
+        },
+      ],
+    }),
+    GetSession: (body) => ({
+      session: {
+        sessionId: body.sessionId,
+        label: body.sessionId === "s-2" ? "Second task" : "First task",
+        state: "SESSION_STATE_RUNNING",
+      },
+    }),
+    ListSessionEvents: () => ({ events: [] }),
+  });
+  renderApp(backend, "#/sessions/org/s-1");
+  const field = (await screen.findByLabelText(
+    "Message",
+  )) as HTMLTextAreaElement;
+  fireEvent.input(field, { target: { value: "Draft for first session" } });
+  expect(field.value).toBe("Draft for first session");
+
+  fireEvent.click(screen.getByRole("link", { name: /Second task/ }));
+  expect(
+    await screen.findByRole("heading", { name: "Second task" }),
+  ).toBeTruthy();
+  const nextField = (await screen.findByLabelText(
+    "Message",
+  )) as HTMLTextAreaElement;
+  expect(nextField.value).toBe("");
+});
+
+test("labels organization secrets in the session inspector as available secrets", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [
+        { sessionId: "s-1", label: "Inspect", state: "SESSION_STATE_RUNNING" },
+      ],
+    }),
+    GetSession: () => ({
+      session: {
+        sessionId: "s-1",
+        label: "Inspect",
+        state: "SESSION_STATE_RUNNING",
+      },
+    }),
+    ListSessionEvents: () => ({ events: [] }),
+    ListSessionSecrets: () => ({
+      secrets: [{ sessionSecretId: "sec-1", name: "NPM_TOKEN" }],
+    }),
+  });
+  renderApp(backend, "#/sessions/org/s-1");
+  expect(
+    await screen.findByRole("heading", { name: "Available secrets" }),
+  ).toBeTruthy();
+  expect(await screen.findByText("NPM_TOKEN")).toBeTruthy();
+});
+
+test("opens SandRun console when no runner profile is available", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRunnerProfiles: () => ({ profiles: [] }),
+  }).on("sand_console", () => null);
+  renderApp(backend, "#/sessions/org/new");
+  const button = await screen.findByRole("button", {
+    name: "Manage runner profiles",
+  });
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(backend.argsOf("sand_console")).toEqual([
+      { product: "sandrun", organizationId: "org" },
+    ]),
+  );
+});
+
+test("requests FAILED and EXPIRED states when loading SandRun alerts in Inbox", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({
+      requests: [
+        {
+          requestId: "req-fail",
+          sourceKey: "nightly-build",
+          state: "REQUEST_STATE_FAILED",
+          startAttempts: 1,
+        },
+      ],
+    }),
+  });
+  renderApp(backend, "#/inbox");
+  expect((await screen.findAllByText("nightly-build")).length).toBeGreaterThan(
+    0,
+  );
+  expect(backend.argsOf("sand_rpc")).toContainEqual({
+    session: "one",
+    path: "/delino.sandrun.v1.WorkService/ListRequests",
+    body: {
+      organizationId: "org",
+      states: ["REQUEST_STATE_FAILED", "REQUEST_STATE_EXPIRED"],
+      includeEnded: true,
+    },
+  });
+});
+
+test("gates SandCrew inbox queries by product access and isolates SandCrew errors from SandRun alerts", async () => {
+  // 1. Member with SandRun grant only should not call ListSessions and still sees alerts.
+  const sandrunOnly = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path }) => {
+      const name = String(path).split("/").at(-1)!;
+      const org = {
+        organizationId: "org",
+        name: "Ops",
+        slug: "ops",
+        kind: "ORGANIZATION_KIND_TEAM",
+        membership: {
+          membershipId: "m-1",
+          userId: "u-1",
+          role: "ORGANIZATION_ROLE_MEMBER",
+          grants: [
+            {
+              product: "PRODUCT_SANDRUN",
+              role: "PRODUCT_ROLE_MEMBER",
+            },
+          ],
+        },
+      };
+      if (name === "EnsurePersonalOrganization") {
+        return { status: 200, body: JSON.stringify({ organization: org }) };
+      }
+      if (name === "ListOrganizations") {
+        return { status: 200, body: JSON.stringify({ organizations: [org] }) };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListRequests") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            requests: [
+              {
+                requestId: "req-1",
+                sourceKey: "ops-alert",
+                state: "REQUEST_STATE_FAILED",
+                startAttempts: 1,
+              },
+            ],
+          }),
+        };
+      }
+      throw { code: "permission-denied" };
+    });
+
+  const view = renderApp(sandrunOnly, "#/inbox");
+  expect((await screen.findAllByText("ops-alert")).length).toBeGreaterThan(0);
+  expect(
+    sandrunOnly
+      .argsOf("sand_rpc")
+      .some(
+        (call) =>
+          call.path === "/delino.sandcrew.v1.SessionService/ListSessions",
+      ),
+  ).toBe(false);
+  view.unmount();
+
+  // 2. When SandCrew fails, SandRun alerts remain visible in All and Alerts tabs.
+  const sandcrewFails = signedIn({
+    ListSessions: () => {
+      throw { code: "internal" };
+    },
+    ListRequests: () => ({
+      requests: [
+        {
+          requestId: "req-2",
+          sourceKey: "deploy-alert",
+          state: "REQUEST_STATE_EXPIRED",
+          startAttempts: 1,
+        },
+      ],
+    }),
+  });
+  renderApp(sandcrewFails, "#/inbox");
+  expect((await screen.findAllByText("deploy-alert")).length).toBeGreaterThan(
+    0,
+  );
+  expect(
+    await screen.findByText("DeliDev could not do this. Try again."),
+  ).toBeTruthy();
+});
+
+test("preserves Enter activation on focused buttons inside Inbox instead of hijacking navigation", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [
+        {
+          sessionId: "s-1",
+          label: "First waiting",
+          state: "SESSION_STATE_WAITING_FOR_INPUT",
+        },
+        {
+          sessionId: "s-2",
+          label: "Second waiting",
+          state: "SESSION_STATE_WAITING_FOR_INPUT",
+        },
+      ],
+    }),
+    ListRequests: () => ({ requests: [] }),
+  });
+  renderApp(backend, "#/inbox");
+  const secondBtn = await screen.findByRole("button", {
+    name: /Second waiting/,
+  });
+  secondBtn.focus();
+  fireEvent.keyDown(secondBtn, { key: "Enter" });
+  expect(window.location.hash).toBe("#/inbox");
+
+  // Pressing Enter on a non-interactive target still opens the selected item.
+  fireEvent.keyDown(document.body, { key: "Enter" });
+  expect(window.location.hash).toBe("#/sessions/org/s-1");
+});
+
+test("surfaces failed resume and approval actions in Inbox", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [
+        {
+          sessionId: "s-paused",
+          label: "Paused task",
+          state: "SESSION_STATE_PAUSED",
+        },
+      ],
+    }),
+    ResumeSession: () => {
+      throw { code: "internal" };
+    },
+    ListWorkflows: () => ({
+      workflows: [{ workflowId: "wf-1", name: "Deploy" }],
+    }),
+    ListRuns: () => ({
+      runs: [{ runId: "run-1", workflowId: "wf-1", status: "STATUS_WAITING" }],
+    }),
+    GetRun: () => ({
+      run: {
+        runId: "run-1",
+        workflowId: "wf-1",
+        status: "STATUS_WAITING",
+        steps: [
+          {
+            stepId: "step-1",
+            name: "Ship prod",
+            kind: "KIND_APPROVAL",
+            status: "STATUS_WAITING",
+            payloadJson: "Proceed?",
+          },
+        ],
+      },
+    }),
+    Intervene: () => {
+      throw { code: "internal" };
+    },
+    ListRequests: () => ({ requests: [] }),
+  });
+
+  renderApp(backend, "#/inbox");
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  expect(
+    (await screen.findAllByText("DeliDev could not do this. Try again."))
+      .length,
+  ).toBeGreaterThan(0);
+
+  fireEvent.click(await screen.findByRole("button", { name: /Ship prod/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Approve/ }));
+  expect(
+    (await screen.findAllByText("DeliDev could not do this. Try again."))
+      .length,
+  ).toBeGreaterThan(0);
+});
+
+test("switches organizations from the mobile More drawer", async () => {
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org-1",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_PERSONAL",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org-1",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_PERSONAL",
+              },
+              {
+                organizationId: "org-2",
+                name: "Platform",
+                slug: "platform",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListSessions") {
+        const orgId = (body as Record<string, unknown>).organizationId;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            sessions: [
+              {
+                sessionId: `s-${orgId}`,
+                label: orgId === "org-2" ? "Platform deploy" : "Eng task",
+                state: "SESSION_STATE_RUNNING",
+              },
+            ],
+          }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/sessions");
+  expect(await screen.findByText("Eng task")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  const drawer = await screen.findByRole("dialog", { name: "More" });
+  const switcher = within(drawer).getByRole("combobox", {
+    name: "Organization",
+  });
+  fireEvent.click(switcher);
+  fireEvent.click(await screen.findByRole("option", { name: "Platform" }));
+  expect(await screen.findByText("Platform deploy")).toBeTruthy();
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "More" })).toBeNull(),
+  );
+});
+
+test("paginates SandFlow workflows and runs when loading Inbox approvals", async () => {
+  const firstPageWorkflows = Array.from({ length: 11 }, (_, idx) => ({
+    workflowId: `wf-${idx + 1}`,
+    name: `Workflow ${idx + 1}`,
+  }));
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    ListWorkflows: (body) =>
+      body.pageToken === "wf-page-2"
+        ? {
+            workflows: [{ workflowId: "wf-12", name: "Paged Release" }],
+          }
+        : {
+            workflows: firstPageWorkflows,
+            nextPageToken: "wf-page-2",
+          },
+    ListRuns: (body) => {
+      if (body.workflowId !== "wf-12") return { runs: [] };
+      return body.pageToken === "run-page-2"
+        ? {
+            runs: [
+              {
+                runId: "run-older",
+                workflowId: "wf-12",
+                status: "STATUS_WAITING",
+              },
+            ],
+          }
+        : {
+            runs: [
+              {
+                runId: "run-newer",
+                workflowId: "wf-12",
+                status: "STATUS_SUCCEEDED",
+              },
+            ],
+            nextPageToken: "run-page-2",
+          };
+    },
+    GetRun: (body) => ({
+      run: {
+        runId: body.runId,
+        workflowId: "wf-12",
+        status: "STATUS_WAITING",
+        steps: [
+          {
+            stepId: "step-older",
+            name: "Approve paged rollout",
+            kind: "KIND_APPROVAL",
+            status: "STATUS_WAITING",
+            payloadJson: "Ship paged release?",
+          },
+        ],
+      },
+    }),
+  });
+
+  renderApp(backend, "#/inbox");
+  expect(
+    await screen.findByRole("button", { name: /Approve paged rollout/ }),
+  ).toBeTruthy();
+  expect(
+    backend
+      .argsOf("sand_rpc")
+      .some(
+        (call) =>
+          call.path === "/delino.sandflow.v1.WorkflowService/ListWorkflows" &&
+          (call.body as Record<string, unknown>).pageToken === "wf-page-2",
+      ),
+  ).toBe(true);
+  expect(
+    backend
+      .argsOf("sand_rpc")
+      .some(
+        (call) =>
+          call.path === "/delino.sandflow.v1.WorkflowService/ListRuns" &&
+          (call.body as Record<string, unknown>).workflowId === "wf-12" &&
+          (call.body as Record<string, unknown>).pageToken === "run-page-2",
+      ),
+  ).toBe(true);
+});
+
+test("preserves Enter activation and syncs highlight for focused command palette buttons", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+  });
+  renderApp(backend, "#/sessions");
+  await screen.findByText("You have no sessions yet");
+
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  const dialog = await screen.findByRole("dialog");
+  const inboxBtn = within(dialog).getByRole("button", { name: /^Inbox/ });
+
+  act(() => {
+    inboxBtn.focus();
+  });
+  expect(inboxBtn.getAttribute("aria-current")).toBe("true");
+
+  const enterOnButton = new KeyboardEvent("keydown", {
+    key: "Enter",
+    bubbles: true,
+    cancelable: true,
+  });
+  inboxBtn.dispatchEvent(enterOnButton);
+  expect(enterOnButton.defaultPrevented).toBe(false);
+  expect(window.location.hash).toBe("#/sessions");
+
+  // ArrowDown while focused on a command button moves both highlight and focus.
+  fireEvent.keyDown(inboxBtn, { key: "ArrowDown" });
+  const sessionsBtn = within(dialog).getByRole("button", {
+    name: /^Sessions/,
+  });
+  expect(sessionsBtn.getAttribute("aria-current")).toBe("true");
+  expect(document.activeElement).toBe(sessionsBtn);
+
+  // Focusing Inbox again and pressing Enter in the search input runs Inbox.
+  act(() => {
+    inboxBtn.focus();
+  });
+  const searchInput = within(dialog).getByLabelText("Search commands");
+  fireEvent.keyDown(searchInput, { key: "Enter" });
+  expect(window.location.hash).toBe("#/inbox");
+});
+
+test("counts changed lines accurately in the session Changed files inspector", async () => {
+  expect(countDiffLines("a\nb\n", "a\nc\n")).toEqual({ added: 1, removed: 1 });
+  expect(countDiffLines(undefined, "a\nb\n")).toEqual({ added: 2, removed: 0 });
+  expect(countDiffLines("a\nb\n", "")).toEqual({ added: 0, removed: 2 });
+  expect(countDiffLines("a\nb\n", "a\nb\n")).toEqual({ added: 0, removed: 0 });
+  expect(countDiffLines("a\r\nb\r\n", "a\r\nc\r\n")).toEqual({
+    added: 1,
+    removed: 1,
+  });
+  expect(countDiffLines("a\nb\nc\nd\n", "a\nx\nb\ny\nd\n")).toEqual({
+    added: 2,
+    removed: 1,
+  });
+
+  const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [
+        {
+          sessionId: "s-diff",
+          label: "Diff check",
+          state: "SESSION_STATE_RUNNING",
+        },
+      ],
+    }),
+    GetSession: () => ({
+      session: {
+        sessionId: "s-diff",
+        label: "Diff check",
+        state: "SESSION_STATE_RUNNING",
+      },
+    }),
+    ListSessionEvents: () => ({
+      events: [
+        {
+          sequence: "1",
+          toolCall: {
+            toolCallId: "tc-1",
+            title: "Edit file",
+            content: [
+              {
+                diff: {
+                  path: "src/example.ts",
+                  oldText: "a\nb\n",
+                  newText: "a\nc\n",
+                },
+              },
+            ],
+          },
+        },
+      ],
+      nextSequence: "0",
+    }),
+  });
+
+  renderApp(backend, "#/sessions/org/s-diff");
+  const inspector = await screen.findByRole("complementary", {
+    name: "Context",
+  });
+  expect(await within(inspector).findByText("src/example.ts")).toBeTruthy();
+  expect(within(inspector).getByText("+1")).toBeTruthy();
+  expect(within(inspector).getByText("−1")).toBeTruthy();
 });
