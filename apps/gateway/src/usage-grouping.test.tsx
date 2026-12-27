@@ -101,7 +101,11 @@ test("the Usage breakdown groups loaded records by the selected dimension", asyn
       `Spend by ${dimension}`,
     );
     expect(screen.getAllByRole("columnheader")[0].textContent).toBe(name);
-    expect(screen.getByText(`${expected.length} groups`)).toBeTruthy();
+    expect(
+      screen.getByText(
+        `${expected.length} ${expected.length === 1 ? "group" : "groups"}`,
+      ),
+    ).toBeTruthy();
   };
 
   await screen.findByRole("region", { name: "Usage breakdown table" });

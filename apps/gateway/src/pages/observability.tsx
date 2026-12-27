@@ -465,9 +465,7 @@ export function UsagePage({
             <article className="table-card">
               <div className="table-toolbar">
                 <h2>{t(dimensionTitles[groupBy])}</h2>
-                <Badge>
-                  {t("usage.groups", { count: breakdownRows.length })}
-                </Badge>
+                <Badge>{plural("usage.groups", breakdownRows.length)}</Badge>
               </div>
               <div
                 className="scroll"
@@ -542,9 +540,7 @@ export function UsagePage({
             <div className="table-toolbar">
               <h2>{t("usage.usageLedger")}</h2>
               <div className="row">
-                <Badge>
-                  {t("usage.matchingRecords", { count: records.length })}
-                </Badge>
+                <Badge>{plural("usage.matchingRecords", records.length)}</Badge>
                 <button
                   type="button"
                   className="ghost small"
@@ -2330,9 +2326,7 @@ export function HealthPage({
               value={auditFilter}
               onChange={setAuditFilter}
             />
-            <Badge>
-              {t("monitoring.events", { count: filteredAudit.length })}
-            </Badge>
+            <Badge>{plural("monitoring.events", filteredAudit.length)}</Badge>
           </div>
           {subBusy ? (
             <div className="surface-pad">

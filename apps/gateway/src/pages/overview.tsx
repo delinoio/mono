@@ -354,7 +354,7 @@ export function OverviewPage({
                   </Badge>
                 ) : (
                   <Badge tone={BadgeTone.Success} dot>
-                    {t("overview.allModelsHealthy", { count: statuses.length })}
+                    {plural("overview.allModelsHealthy", statuses.length)}
                   </Badge>
                 )}
                 {latestUpdate ? (

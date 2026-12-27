@@ -317,9 +317,7 @@ export function ProvidersPage({
                                 : null;
                             const attempts =
                               typeof h.Attempts === "number" && h.Attempts > 0
-                                ? t("providers.calls", {
-                                    attempts: formatNumber(h.Attempts),
-                                  })
+                                ? plural("providers.calls", h.Attempts)
                                 : null;
                             const observed = !isZeroTime(h.LastObserved)
                               ? t("providers.lastObserved", {
@@ -647,7 +645,7 @@ export function ProviderKeysPage({
                 </select>
               </div>
               <Badge>
-                {t("providerKeys.credentials", { count: matches.length })}
+                {plural("providerKeys.credentials", matches.length)}
               </Badge>
             </div>
             <div
@@ -1174,7 +1172,7 @@ export function ModelsPage({
                     </>
                   ) : (
                     <Badge>
-                      {t("models.modelsWithCount", { count: matches.length })}
+                      {plural("models.modelsWithCount", matches.length)}
                     </Badge>
                   )}
                 </div>
