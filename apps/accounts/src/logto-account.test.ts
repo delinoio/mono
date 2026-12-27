@@ -510,4 +510,38 @@ describe("createLogtoAccountClient", () => {
       expect(result.mfaSettings).toEqual(settings);
     },
   );
+
+  test.each([401, 403, 500])(
+    "getConnections returns apiAvailable false without synthetic disconnected providers when /api/my-account returns %i",
+    async (status) => {
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/api/my-account")) {
+          return new Response(JSON.stringify({ message: "unavailable" }), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/api/my-account/mfa-verifications")) {
+          return new Response(JSON.stringify([]), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+      const result = await client.getConnections();
+
+      expect(result).toEqual({
+        apiAvailable: false,
+        providers: [],
+        otherSignInMethodCount: 0,
+      });
+    },
+  );
 });

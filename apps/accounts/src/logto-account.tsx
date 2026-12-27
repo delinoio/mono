@@ -337,7 +337,7 @@ function formatSignInLocation(
   return parts.length > 0 ? parts.join(", ") : undefined;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+function isPlainObject(value: unknown): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -631,14 +631,10 @@ export function createLogtoAccountClient(
         request<RawMyAccount>("/api/my-account"),
         request<RawMfaVerification[]>("/api/my-account/mfa-verifications"),
       ]);
-      if (!accountRes.ok) {
+      if (!accountRes.ok || !isPlainObject(accountRes.data)) {
         return {
           apiAvailable: false,
-          providers: DEFAULT_SOCIAL_PROVIDERS.map((p) => ({
-            target: p.target,
-            name: p.name,
-            connected: false,
-          })),
+          providers: [],
           otherSignInMethodCount: 0,
         };
       }

@@ -309,6 +309,35 @@ describe("account management pages", () => {
     });
   });
 
+  test("Connected accounts: shows Account Center fallback without disconnected provider states when API is unavailable", async () => {
+    const logtoAccount = createFakeLogtoAccountClient({
+      connections: {
+        apiAvailable: false,
+        providers: [
+          { target: "github", name: "GitHub", connected: false },
+          { target: "google", name: "Google", connected: false },
+          { target: "apple", name: "Apple", connected: false },
+        ],
+        otherSignInMethodCount: 0,
+      },
+    });
+    renderApp("/account/connections", { logtoAccount });
+
+    expect(
+      await screen.findByText(
+        "Manage passkeys, password, and two-factor verification in your Delino sign-in settings.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("Not connected")).toBeNull();
+    expect(screen.queryByText("GitHub")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open sign-in settings" }),
+    );
+    expect(logtoAccount.openedUrls[0]).toContain("/account/security?");
+  });
+
   test("Preferences: saves appearance, language, time zone and notifications while keeping security alerts locked", async () => {
     const api = createFakeApi();
     await renderAppWithI18n("/account/preferences", { api });
