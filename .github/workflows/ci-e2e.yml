@@ -99,7 +99,7 @@ jobs:
         env:
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           # Vercel Remote Cache for the cached dependency builds of the app
-          # suites (`test:e2e` itself is uncached). Same policy as the
+          # suites (the browser tests are uncached). Same policy as the
           # workspace-packages job: only runs on main write the remote cache.
           TURBO_CACHE: ${{ github.ref == 'refs/heads/main' && 'local:rw,remote:rw' || 'local:rw,remote:r' }}
         shell: bash
@@ -135,8 +135,8 @@ jobs:
             echo "::notice::AI_GATEWAY_API_KEY is not available; tests tagged agent are excluded."
             args+=(--exclude-tag agent)
           fi
-          echo "Test command: pnpm test:e2e ${filters[*]} -- ${args[*]}" >> "$GITHUB_STEP_SUMMARY"
-          pnpm test:e2e "${filters[@]}" -- "${args[@]}"
+          echo "Test command: pnpm test:e2e:ui ${filters[*]} -- ${args[*]}" >> "$GITHUB_STEP_SUMMARY"
+          pnpm test:e2e:ui "${filters[@]}" -- "${args[@]}"
       - name: Upload e2e results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

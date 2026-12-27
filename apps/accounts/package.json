@@ -20,7 +20,8 @@
     "test": "delino-i18n check && rstest run",
     "test:hosting": "node check-pages-output.mjs",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "e2e run",
+    "test:e2e": "node ../../scripts/dev/e2e-api/run.ts accounts",
+    "test:e2e:mock": "e2e run",
     "i18n:check": "delino-i18n check",
     "i18n:translate": "delino-i18n translate"
   },
