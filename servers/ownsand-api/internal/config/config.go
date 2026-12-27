@@ -55,6 +55,7 @@ const (
 	EnvWriteOwnerUnlinks        = "BILLING_WRITE_OWNER_UNLINKS"
 	EnvMetricsAddr              = "METRICS_ADDR"
 	EnvAllowTestRuntime         = "ALLOW_TEST_RUNTIME_PLACEMENT"
+	EnvSandRunClientID          = "SANDRUN_CLIENT_ID"
 )
 
 // Defaults.
@@ -263,7 +264,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("%s needs %s", EnvNonceKeyPrevious, EnvNonceKey)
 	}
 
-	cfg.SandRunClientID = get("SANDRUN_CLIENT_ID")
+	cfg.SandRunClientID = get(EnvSandRunClientID)
 	if v := get(EnvCORSOrigins); v != "" {
 		cfg.CORSOrigins = nil
 		for _, origin := range splitOriginList(v) {
