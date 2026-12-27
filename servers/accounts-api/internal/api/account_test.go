@@ -305,3 +305,103 @@ func TestAccountDeletionPreconditionsAndCleanup(t *testing.T) {
 		t.Fatalf("expected only usr_bob to remain, got: %+v", members.Msg.Members)
 	}
 }
+
+func TestAccountDeletionBlocksOnConcurrentOwnershipTransfer(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t, testenv.WithMinPoolConns(3))
+	ctx := context.Background()
+
+	bobBilling := env.User("usr_bob", "bob@delino.io", "Bob Lee")
+	alexBilling := env.User("usr_alex", "alex@delino.io", "Alex Kim")
+	alexAccount := env.AccountClient(env.Issuer.UserToken(t, "usr_alex"))
+
+	owned, err := bobBilling.CreateBillingAccount(ctx, connect.NewRequest(&accountsv1.CreateBillingAccountRequest{
+		Name: "Concurrent Transfer Co",
+	}))
+	if err != nil {
+		t.Fatalf("CreateBillingAccount: %v", err)
+	}
+	billingID := owned.Msg.BillingAccount.BillingAccountId
+
+	// Add Alex as admin.
+	if _, err := bobBilling.CreateInvitation(ctx, connect.NewRequest(&accountsv1.CreateInvitationRequest{
+		BillingAccountId: billingID,
+		Email:            "alex@delino.io",
+		Role:             accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_ADMIN,
+	})); err != nil {
+		t.Fatalf("CreateInvitation: %v", err)
+	}
+	if _, err := alexBilling.AcceptInvitation(ctx, connect.NewRequest(&accountsv1.AcceptInvitationRequest{
+		InvitationToken: env.InvitationToken("alex@delino.io"),
+	})); err != nil {
+		t.Fatalf("AcceptInvitation: %v", err)
+	}
+
+	// Hold the billing account row lock in a transaction simulating a
+	// concurrent TransferOwnership that promotes Alex from admin to owner.
+	tx, err := env.DB.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin transfer tx: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var locked int
+	if err := tx.QueryRow(ctx, `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, billingID).Scan(&locked); err != nil {
+		t.Fatalf("lock billing account: %v", err)
+	}
+
+	// Start DeleteAccount while Alex is still an admin in the committed
+	// snapshot; it must wait on the billing account row lock.
+	deleteErrCh := make(chan error, 1)
+	go func() {
+		_, err := alexAccount.DeleteAccount(ctx, connect.NewRequest(&accountsv1.DeleteAccountRequest{}))
+		deleteErrCh <- err
+	}()
+
+	// Wait until DeleteAccount is actually blocked waiting on our transaction.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		err := env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database()
+				AND wait_event_type = 'Lock'
+				AND query LIKE '%FOR UPDATE%'`).Scan(&waiting)
+		if err != nil {
+			t.Fatalf("check waiting query: %v", err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for DeleteAccount to block on billing_accounts lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Promote Alex to owner and commit before releasing the lock.
+	if _, err := tx.Exec(ctx, `UPDATE billing_account_members SET role = 'admin' WHERE billing_account_id = $1 AND user_id = 'usr_bob'`, billingID); err != nil {
+		t.Fatalf("demote bob: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE billing_account_members SET role = 'owner' WHERE billing_account_id = $1 AND user_id = 'usr_alex'`, billingID); err != nil {
+		t.Fatalf("promote alex: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit ownership transfer: %v", err)
+	}
+
+	// DeleteAccount must re-read Alex's promoted owner role and reject deletion.
+	err = <-deleteErrCh
+	assertCode(t, err, connect.CodeFailedPrecondition)
+
+	if env.Directory.Deleted("usr_alex") {
+		t.Fatalf("expected usr_alex NOT to be deleted from directory")
+	}
+	got, err := alexBilling.GetBillingAccount(ctx, connect.NewRequest(&accountsv1.GetBillingAccountRequest{
+		BillingAccountId: billingID,
+	}))
+	if err != nil {
+		t.Fatalf("GetBillingAccount: %v", err)
+	}
+	if got.Msg.BillingAccount.CallerRole != accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER {
+		t.Fatalf("expected usr_alex to remain owner, got %v", got.Msg.BillingAccount.CallerRole)
+	}
+}

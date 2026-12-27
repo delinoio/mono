@@ -721,19 +721,48 @@ func (h *AccountHandler) DeleteAccount(ctx context.Context, _ *connect.Request[a
 	}
 
 	// Lock all live billing accounts the caller belongs to in deterministic ID
-	// order so concurrent ownership transfers or billing account changes
-	// serialize cleanly without deadlocking.
-	rows, err := tx.Query(ctx, `SELECT ba.billing_account_id, m.role
+	// order first, then read membership roles in a second statement. In
+	// PostgreSQL READ COMMITTED, a single joined query with FOR UPDATE OF ba
+	// re-evaluates only the locked billing_accounts row after a lock wait and
+	// can keep the pre-wait snapshot of billing_account_members, missing a
+	// concurrent TransferOwnership that promoted the caller to owner.
+	lockRows, err := tx.Query(ctx, `SELECT ba.billing_account_id::text
+		FROM billing_accounts ba
+		WHERE ba.delete_time IS NULL
+			AND EXISTS (
+				SELECT 1 FROM billing_account_members m
+				WHERE m.billing_account_id = ba.billing_account_id AND m.user_id = $1
+			)
+		ORDER BY ba.billing_account_id ASC
+		FOR UPDATE`, userID)
+	if err != nil {
+		return nil, h.internal(ctx, "delete_account.lock_accounts", err)
+	}
+	lockedAccounts := make(map[string]struct{})
+	for lockRows.Next() {
+		var accountID string
+		if err := lockRows.Scan(&accountID); err != nil {
+			lockRows.Close()
+			return nil, h.internal(ctx, "delete_account.lock_accounts_scan", err)
+		}
+		lockedAccounts[accountID] = struct{}{}
+	}
+	lockRows.Close()
+	if err := lockRows.Err(); err != nil {
+		return nil, h.internal(ctx, "delete_account.lock_accounts_err", err)
+	}
+
+	rows, err := tx.Query(ctx, `SELECT ba.billing_account_id::text, m.role
 		FROM billing_account_members m
 		JOIN billing_accounts ba ON ba.billing_account_id = m.billing_account_id
 		WHERE m.user_id = $1 AND ba.delete_time IS NULL
-		ORDER BY ba.billing_account_id ASC
-		FOR UPDATE OF ba`, userID)
+		ORDER BY ba.billing_account_id ASC`, userID)
 	if err != nil {
 		return nil, h.internal(ctx, "delete_account.memberships", err)
 	}
 	var nonOwnerAccountIDs []string
 	hasOwnedBillingAccount := false
+	hasUnlockedAccount := false
 	for rows.Next() {
 		var accountID, role string
 		if err := rows.Scan(&accountID, &role); err != nil {
@@ -743,6 +772,9 @@ func (h *AccountHandler) DeleteAccount(ctx context.Context, _ *connect.Request[a
 		if role == "owner" {
 			hasOwnedBillingAccount = true
 		} else {
+			if _, ok := lockedAccounts[accountID]; !ok {
+				hasUnlockedAccount = true
+			}
 			nonOwnerAccountIDs = append(nonOwnerAccountIDs, accountID)
 		}
 	}
@@ -752,6 +784,9 @@ func (h *AccountHandler) DeleteAccount(ctx context.Context, _ *connect.Request[a
 	}
 	if hasOwnedBillingAccount {
 		return nil, failedPrecondition("transfer ownership or delete all owned billing accounts before deleting your account")
+	}
+	if hasUnlockedAccount {
+		return nil, unavailable("your billing account memberships changed while deleting your account; try again")
 	}
 
 	// Delete the Logto identity before committing local cleanup so a transient
