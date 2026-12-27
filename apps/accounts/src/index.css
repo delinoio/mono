@@ -167,6 +167,9 @@ h2 {
 .breadcrumb {
   margin: 0 0 8px;
   font-size: 0.875rem;
+  /* A long billing account name without break opportunities would push the
+     page into horizontal scroll, so break it anywhere. */
+  overflow-wrap: anywhere;
 }
 
 .page-header {
