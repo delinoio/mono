@@ -1,0 +1,131 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: light dark;
+  font: 15px/1.55 var(--dui-font-family);
+  color: var(--dui-color-text);
+  background: var(--dui-color-canvas);
+}
+body,
+h1,
+h2,
+p,
+fieldset {
+  margin: 0;
+}
+h1 {
+  letter-spacing: -0.035em;
+  font-size: clamp(24px, 3vw, 32px);
+}
+h2 {
+  font-size: 18px;
+}
+a {
+  color: var(--dui-color-accent-text);
+  text-underline-offset: 3px;
+}
+input,
+select {
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+  color: inherit;
+  background: var(--dui-color-surface);
+  border: 1px solid var(--dui-color-border);
+  border-radius: 8px;
+  padding: 8px;
+}
+summary,
+select {
+  cursor: pointer;
+}
+small,
+nav h2,
+summary {
+  color: var(--dui-color-text-muted);
+  font-size: 14px;
+}
+[role="alert"] {
+  color: var(--dui-color-danger-text);
+}
+.notice,
+.directory {
+  margin: auto;
+  padding: clamp(16px, 4vw, 56px);
+  max-width: 1400px;
+}
+.directory {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: clamp(24px, 5vw, 80px);
+}
+.directory :is(aside, section, fieldset, article, form, label, nav),
+.products {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+}
+.directory :is(label, nav) {
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.directory fieldset {
+  padding: 0;
+  border: none;
+}
+.directory article {
+  padding: 20px;
+  border: 1px solid var(--dui-color-border);
+  background: var(--dui-color-surface);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.directory nav h2,
+details form {
+  margin-top: 16px;
+}
+.directory nav a {
+  padding: 8px 12px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 8px;
+}
+.directory nav a:is(:hover, [aria-current]) {
+  background: var(--dui-color-surface);
+  color: var(--dui-color-accent-text);
+}
+.directory button {
+  justify-self: start;
+}
+.directory :is(.row, article form) {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.directory :is(.row, article form) label {
+  flex: 1 1 130px;
+}
+.products {
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+}
+.products strong {
+  color: var(--dui-color-success-text);
+}
+@media (max-width: 720px) {
+  .directory {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .directory nav {
+    display: flex;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .directory nav h2 {
+    display: none;
+  }
+}

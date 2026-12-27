@@ -453,7 +453,7 @@ test(
     assert.equal((await defaults.exited).code, 0, defaults.stderr);
     assert.deepEqual(envRecord(defaults.stdout), {
       event: "env",
-      cors: "https://accounts.delino.io,http://127.0.0.1:13100,https://accounts.delino.localhost,http://accounts.delino.localhost",
+      cors: "https://accounts.delino.io,https://console.delino.io,http://127.0.0.1:13100,https://accounts.delino.localhost,http://accounts.delino.localhost,http://127.0.0.1:14100,https://console.delino.localhost,http://console.delino.localhost",
       web: "https://accounts.delino.localhost",
     });
 

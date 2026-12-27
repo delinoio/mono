@@ -251,8 +251,8 @@ func TestLoadBillingDefaults(t *testing.T) {
 	if cfg.LogtoAudience != documentedLogtoAudience {
 		t.Errorf("LogtoAudience = %q, want %q", cfg.LogtoAudience, documentedLogtoAudience)
 	}
-	if len(cfg.CORSOrigins) != 1 || cfg.CORSOrigins[0] != documentedWebOrigin {
-		t.Errorf("CORSOrigins = %q, want [%q]", cfg.CORSOrigins, documentedWebOrigin)
+	if !slices.Equal(cfg.CORSOrigins, []string{documentedWebOrigin, "https://console.delino.io"}) {
+		t.Errorf("CORSOrigins = %q, want Accounts and Console", cfg.CORSOrigins)
 	}
 	if cfg.WebOrigin != documentedWebOrigin {
 		t.Errorf("WebOrigin = %q, want %q", cfg.WebOrigin, documentedWebOrigin)

@@ -393,6 +393,7 @@ test("each launcher uses its documented Infisical folder", () => {
   }
   assert.deepEqual(found.sort(), [
     "apps/accounts#dev",
+    "apps/console#dev",
     "apps/gateway-cloud#dev",
     "apps/ownsand#dev",
     "apps/sandcrew#dev",
