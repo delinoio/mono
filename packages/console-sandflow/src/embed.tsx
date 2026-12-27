@@ -15,10 +15,10 @@ function Workspace({ organizationId, lang }: Props) {
       void language.setLanguage(lang).catch(() => setFailed(true));
   }, [lang, language.lang, language.setLanguage]);
   return (
-    <>
+    <div className="sandflow-root">
       {failed && <p role="alert">{language.t("failed")}</p>}
       <Workflows organizationId={organizationId} />
-    </>
+    </div>
   );
 }
 

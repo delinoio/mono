@@ -78,5 +78,6 @@
   "resolveHint": "Continuez avec votre résultat sans répéter le travail. Pour les agents, saisissez le texte et laissez sessionId vide.",
   "browser.open": "Ouvrir dans le navigateur",
   "browser.continue": "Continuer ici",
-  "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application."
+  "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application.",
+  "close": "Fermer"
 }

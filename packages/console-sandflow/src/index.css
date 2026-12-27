@@ -1,92 +1,89 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-* {
+.sandflow-root,
+.sandflow-root *,
+.sandflow-root *::before,
+.sandflow-root *::after {
   box-sizing: border-box;
 }
-:root {
+.sandflow-root {
   color-scheme: light dark;
   font: 15px/1.55 var(--dui-font-family);
   color: var(--dui-color-text);
+}
+.sandflow-root.sandflow-standalone {
+  min-height: 100vh;
   background: var(--dui-color-canvas);
 }
-body,
-h1,
-h2,
-h3,
-p,
-ol,
-fieldset,
-pre {
+.sandflow-root :where(h1, h2, h3, p, ol, fieldset, pre) {
   margin: 0;
 }
-h1,
-h2,
-h3,
-strong {
+.sandflow-root :where(h1, h2, h3, strong) {
   text-wrap: pretty;
   letter-spacing: -0.025em;
 }
-h1 {
+.sandflow-root h1 {
   font-size: clamp(24px, 3vw, 32px);
   line-height: 1.3;
 }
-h2 {
+.sandflow-root h2 {
   font-size: 18px;
 }
-h3 {
+.sandflow-root h3 {
   font-size: 16px;
 }
-label {
+.sandflow-root label {
   display: grid;
   gap: 7px;
   font-weight: 600;
   font-size: 14px;
 }
-small {
+.sandflow-root small {
   display: block;
   font-size: 13px;
   color: var(--dui-color-text-muted);
 }
-a {
+.sandflow-root a:where(:not(.dui-button)) {
   color: var(--dui-color-accent-text);
   font-weight: 600;
   text-underline-offset: 3px;
 }
-button,
-input,
-select,
-textarea {
+.sandflow-root button:not(.dui-button),
+.sandflow-root input,
+.sandflow-root select,
+.sandflow-root textarea {
   font: inherit;
   color: inherit;
 }
-button,
-select,
-summary {
+.sandflow-root button:not(.dui-button),
+.sandflow-root select,
+.sandflow-root summary {
   cursor: pointer;
 }
-button:not(.dui-button) {
+.sandflow-root button:not(.dui-button) {
   border: 0;
   border-radius: 10px;
   background: transparent;
   padding: 9px 14px;
+  min-height: 44px;
   font-weight: 600;
   color: var(--dui-color-text-muted);
 }
-button:not(.dui-button):hover,
-summary:hover {
+.sandflow-root button:not(.dui-button):hover,
+.sandflow-root summary:hover {
   background: var(--dui-color-neutral);
 }
-button[aria-current="true"],
-button[aria-pressed="true"] {
+.sandflow-root button:not(.dui-button)[aria-current="true"],
+.sandflow-root button:not(.dui-button)[aria-pressed="true"] {
   background: var(--dui-color-accent-subtle);
   color: var(--dui-color-accent-text);
 }
-:focus-visible {
+.sandflow-root :not(.dui-button):focus-visible {
   outline: 3px solid var(--dui-color-focus-ring);
   outline-offset: 2px;
 }
-input:not([type="checkbox"]),
-textarea,
-select {
+.sandflow-root input:not([type="checkbox"]),
+.sandflow-root textarea,
+.sandflow-root select {
   min-width: 0;
   max-width: 100%;
   font-weight: 400;
@@ -95,193 +92,266 @@ select {
   border-radius: 10px;
   background: var(--dui-color-surface);
 }
-input:not([type="checkbox"]),
-select {
+.sandflow-root input:not([type="checkbox"]),
+.sandflow-root select {
   height: 44px;
 }
-.check {
+.sandflow-root .check {
   display: flex;
   align-items: center;
 }
-.check input {
+.sandflow-root .check input {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
 }
-textarea {
+.sandflow-root textarea {
   resize: vertical;
 }
-:disabled {
+.sandflow-root :disabled:not(.dui-button) {
   opacity: 0.6;
   cursor: default;
 }
-hr {
+.sandflow-root hr {
   border: 0;
   border-top: 1px solid var(--dui-color-border-subtle);
   width: 100%;
   margin: 6px 0;
 }
-[role="alert"] {
+.sandflow-root [role="alert"]:not(.dui-banner) {
   color: var(--dui-color-danger-text);
   background: var(--dui-color-danger-subtle);
   border-radius: 10px;
   padding: 10px 12px;
 }
-.code,
-code,
-pre {
+.sandflow-root .field-error {
+  color: var(--dui-color-danger-text);
+}
+.sandflow-root .code,
+.sandflow-root code,
+.sandflow-root pre {
   font:
     13px/1.65 ui-monospace,
     monospace;
   tab-size: 2;
 }
-pre {
+.sandflow-root pre {
   background: var(--dui-color-canvas);
   padding: 14px;
   border-radius: 10px;
   max-height: 32rem;
   overflow: auto;
-  white-space: pre-wrap;
+  overflow-x: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
 }
-.notice {
+.sandflow-root .code {
+  white-space: pre;
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+.sandflow-root .notice {
   margin: 15vh auto;
   max-width: 420px;
   text-align: center;
   display: grid;
   gap: 18px;
 }
-.workspace {
+.sandflow-root .workspace {
+  min-height: 0;
+}
+.sandflow-root .workspace .dui-app-body {
   display: grid;
   grid-template-columns: minmax(210px, 260px) minmax(0, 1fr);
   align-items: start;
   gap: 22px;
+  width: 100%;
   max-width: 1400px;
-  margin: auto;
+  margin: 0 auto;
   padding: 24px;
   overflow-wrap: anywhere;
 }
-.workspace * {
+.sandflow-root .workspace .dui-app-body * {
   min-width: 0;
 }
-.library,
-.main,
-.notice {
+.sandflow-root .workspace .dui-app-main {
+  max-width: none;
+}
+.sandflow-root .library,
+.sandflow-root .main,
+.sandflow-root .notice {
   background: var(--dui-color-surface);
   border-radius: var(--dui-radius-panel);
   padding: 22px;
 }
-.main {
+.sandflow-root .main {
   padding: clamp(20px, 3vw, 42px);
 }
-.main > h1 {
+.sandflow-root .main > h1,
+.sandflow-root .main-header {
   margin-bottom: 24px;
 }
-.library h2 {
+.sandflow-root .library {
+  gap: 18px;
+}
+.sandflow-root .library .dui-sidebar-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sandflow-root .library h2 {
   margin-left: 8px;
 }
-.stack,
-.library,
-.choices {
+.sandflow-root .stack,
+.sandflow-root .choices {
   display: flex;
   flex-direction: column;
   gap: 18px;
 }
-.stack.compact {
+.sandflow-root .stack.compact {
   gap: 9px;
 }
-.choices {
+.sandflow-root .choices {
   gap: 4px;
   max-height: 70vh;
   overflow: auto;
   padding: 5px;
 }
-.choices button {
+.sandflow-root .choices button {
   display: grid;
   justify-items: start;
   gap: 3px;
   text-align: start;
+  width: 100%;
 }
-.choices small {
+.sandflow-root .choices small {
   font-weight: 400;
 }
-.choices code {
+.sandflow-root .choices code {
   font-size: 11px;
 }
-.row,
-.tabs {
+.sandflow-root .row,
+.sandflow-root .tabs {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
 }
-.spread {
+.sandflow-root .spread {
   justify-content: space-between;
 }
-.grow {
+.sandflow-root .grow {
   flex: 1 1 180px;
 }
-.tabs {
+.sandflow-root .tabs {
   border-bottom: 1px solid var(--dui-color-border-subtle);
   gap: 3px;
   padding-bottom: 16px;
   margin-bottom: 22px;
 }
-fieldset {
+.sandflow-root fieldset {
   padding: 0;
   border: 0;
 }
-.columns {
+.sandflow-root .columns {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 14px;
 }
-.start {
+.sandflow-root .start {
   align-items: end;
 }
-.history {
+.sandflow-root .runs-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 12px 16px;
+}
+.sandflow-root .runs-controls > .start-form {
+  flex: 1 1 280px;
+}
+.sandflow-root .runs-controls > .run-picker {
+  flex: 1 1 220px;
+}
+.sandflow-root .history {
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
+  grid-template-columns: minmax(150px, 180px) minmax(0, 1fr);
   gap: 22px;
   align-items: start;
 }
-.timeline {
+.sandflow-root .history.compact {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sandflow-root .timeline {
   border-left: 1px solid var(--dui-color-border-subtle);
   padding-left: 20px;
 }
-.steps {
+.sandflow-root .history.compact .timeline {
+  border-left: 0;
+  padding-left: 0;
+}
+.sandflow-root .steps {
   list-style: none;
   padding: 0 0 0 14px;
   margin: 4px 0;
   border-left: 2px solid var(--dui-color-border-subtle);
 }
-.steps li + li,
-.step + .step {
+.sandflow-root .steps li + li,
+.sandflow-root .step + .step {
   margin-top: 10px;
 }
-.step {
+.sandflow-root .step {
   border: 1px solid var(--dui-color-border-subtle);
   border-radius: 14px;
   padding: 5px;
 }
-summary {
-  padding: 10px;
+.sandflow-root summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 44px;
+  padding: 10px 12px;
   border-radius: 9px;
 }
-summary small {
-  display: inline;
-  margin: 0 6px;
+.sandflow-root details > summary {
+  list-style: none;
 }
-details > .stack {
+.sandflow-root details > summary::-webkit-details-marker {
+  display: none;
+}
+.sandflow-root details > summary::before {
+  content: "▸";
+  font-size: 12px;
+  color: var(--dui-color-text-muted);
+  transition: transform 0.15s ease;
+  flex-shrink: 0;
+}
+.sandflow-root details[open] > summary::before {
+  transform: rotate(90deg);
+}
+.sandflow-root summary small {
+  display: inline;
+  margin: 0;
+}
+.sandflow-root summary .number {
+  margin-right: 0;
+}
+.sandflow-root summary .state {
+  margin-left: auto;
+}
+.sandflow-root details > .stack {
   padding: 6px 12px 12px;
 }
-.number {
+.sandflow-root .number {
   font:
     600 12px ui-monospace,
     monospace;
   color: var(--dui-color-accent-text);
   margin-right: 8px;
 }
-.state {
+.sandflow-root .state {
   font-size: 12px;
   display: inline-block;
   font-weight: 600;
@@ -289,74 +359,76 @@ details > .stack {
   background: var(--dui-color-neutral);
   border-radius: 8px;
 }
-.state[data-state="running"] {
+.sandflow-root .state[data-state="running"] {
   color: var(--dui-color-accent-text);
   background: var(--dui-color-accent-subtle);
 }
-.state[data-state="paused"] {
+.sandflow-root .state[data-state="paused"] {
   color: var(--dui-color-danger-text);
   background: var(--dui-color-danger-subtle);
 }
-.state[data-state="waiting"] {
+.sandflow-root .state[data-state="waiting"] {
   color: var(--dui-color-warning-text);
   background: var(--dui-color-warning-bg);
 }
-.state[data-state="succeeded"] {
+.sandflow-root .state[data-state="succeeded"] {
   color: var(--dui-color-success-text);
   background: var(--dui-color-success-bg);
 }
-.attempt {
+.sandflow-root .attempt {
   display: grid;
   gap: 5px;
   border-top: 1px solid var(--dui-color-border-subtle);
   padding-top: 10px;
 }
-@media (max-width: 1000px) {
-  .history {
+@media (max-width: 900px) {
+  .sandflow-root .workspace .dui-app-body {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+    gap: 12px;
+  }
+  .sandflow-root .library {
+    position: static;
+    max-height: none;
+    padding: 16px;
+    gap: 10px;
+  }
+  .sandflow-root .library .dui-sidebar-groups {
+    flex-direction: column;
+    overflow-x: visible;
+  }
+  .sandflow-root .library .choices {
+    max-height: 220px;
+  }
+  .sandflow-root .main {
+    padding: 16px;
+  }
+  .sandflow-root .history {
     grid-template-columns: minmax(0, 1fr);
   }
-  .timeline {
+  .sandflow-root .timeline {
     padding-left: 0;
-    border: 0;
-  }
-  .history .choices {
-    flex-direction: row;
-  }
-  .history .choices button {
-    flex: 0 0 165px;
+    border-left: 0;
   }
 }
 @media (max-width: 760px) {
-  .workspace {
-    grid-template-columns: minmax(0, 1fr);
-    padding: 10px;
-    gap: 12px;
-  }
-  .library,
-  .main {
-    padding: 16px;
-  }
-  .library {
-    gap: 8px;
-  }
-  .library .choices {
-    flex-direction: row;
-  }
-  .library .choices button {
-    flex: 0 0 170px;
-  }
-  .steps {
+  .sandflow-root .steps {
     padding-left: 5px;
   }
-  .steps .steps .steps {
+  .sandflow-root .steps .steps .steps {
     border: 0;
     padding-left: 0;
   }
-  .steps .steps .step {
+  .sandflow-root .steps .steps .step {
     padding: 0;
     border: 0;
   }
-  .dui-topbar select {
+  .sandflow-root .sandflow-standalone-topbar select {
     max-width: 124px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sandflow-root details > summary::before {
+    transition: none;
   }
 }

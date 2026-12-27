@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
 import { create } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
@@ -22,11 +23,13 @@ import {
 import { afterEach, expect, test } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { App } from "./App.tsx";
@@ -37,12 +40,30 @@ import { Timeline } from "./Runs.tsx";
 import { I18nProvider } from "./i18n.ts";
 import messages from "../i18n/messages/en.json";
 
+const originalMatchMedia = window.matchMedia;
+const originalConfirm = window.confirm;
 const clients = new Set<QueryClient>();
 afterEach(() => {
   cleanup();
+  window.matchMedia = originalMatchMedia;
+  window.confirm = originalConfirm;
   for (const client of clients) client.clear();
   clients.clear();
 });
+
+function stubMatchMedia(matcher: (query: string) => boolean) {
+  window.matchMedia = ((query: string) =>
+    ({
+      matches: matcher(query),
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList) as typeof window.matchMedia;
+}
 
 function mount(
   ui: ReactNode,
@@ -417,4 +438,273 @@ test("loads another page of runs and selects a historical result", async () => {
   fireEvent.click(screen.getByRole("button", { name: messages.more }));
   fireEvent.click(await screen.findByText("older"));
   await screen.findByText("result of older");
+});
+
+function splitTopLevelCommas(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    else if (ch === "," && depth === 0) {
+      parts.push(text.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = text.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+test("scopes all SandFlow CSS under .sandflow-root and scrolls code horizontally", () => {
+  const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const withoutAtRules = withoutComments.replace(/@[^{]+\{/g, "{");
+  const selectors = [...withoutAtRules.matchAll(/([^{}]+)\{/g)]
+    .map((match) => match[1].trim())
+    .filter(Boolean)
+    .flatMap(splitTopLevelCommas)
+    .filter(Boolean);
+  expect(selectors.length).toBeGreaterThan(20);
+  for (const selector of selectors) {
+    expect(selector, `unscoped selector: ${selector}`).toMatch(
+      /^\.sandflow-root\b/,
+    );
+  }
+  expect(css).not.toContain(".dui-topbar");
+  expect(css).toContain(".sandflow-root a:where(:not(.dui-button))");
+  expect(css).toContain("@media (max-width: 900px)");
+  expect(css).not.toContain("flex-direction: row");
+  expect(css).toMatch(
+    /\.sandflow-root pre\s*\{[^}]*overflow-x:\s*auto;[^}]*white-space:\s*pre;[^}]*overflow-wrap:\s*normal;/s,
+  );
+  expect(css).toMatch(
+    /\.sandflow-root \.code\s*\{[^}]*white-space:\s*pre;[^}]*overflow-x:\s*auto;[^}]*overflow-wrap:\s*normal;/s,
+  );
+
+  mount(<App config={readConfig({})} />);
+  expect(document.querySelector(".sandflow-root")).not.toBeNull();
+  expect(document.querySelector(".sandflow-standalone-topbar")).not.toBeNull();
+});
+
+test("uses AppSidebar and replaces the run sidebar with a Run selector on compact viewports", async () => {
+  stubMatchMedia((query) => query.includes("max-width: 900px"));
+  mount(<Workflows />, {
+    listWorkflows: () => ({
+      workflows: [{ workflowId: "one", name: "Check" }],
+    }),
+    listRuns: ({ pageToken }) =>
+      pageToken === "older"
+        ? {
+            runs: [
+              {
+                runId: "run-older-1234",
+                status: Status.PAUSED,
+                createdAt: timestampFromMs(1_700_000_000_000),
+              },
+            ],
+          }
+        : {
+            runs: [
+              {
+                runId: "run-latest-5678",
+                status: Status.SUCCEEDED,
+                createdAt: timestampFromMs(1_700_000_600_000),
+              },
+            ],
+            nextPageToken: "older",
+          },
+    getRun: ({ runId }) => ({
+      run: {
+        runId,
+        status: Status.SUCCEEDED,
+        outputJson: JSON.stringify("result of " + runId),
+      },
+    }),
+  });
+
+  await screen.findByText("result of run-latest-5678");
+  expect(
+    document.querySelector(".sandflow-root .dui-app-shell.workspace"),
+  ).not.toBeNull();
+  expect(document.querySelector("nav.dui-sidebar.library")).not.toBeNull();
+  expect(document.querySelector(".history aside.choices")).toBeNull();
+
+  const mainHeader = document.querySelector(".main-header");
+  expect(mainHeader).not.toBeNull();
+  expect(
+    within(mainHeader as HTMLElement).getByRole("button", {
+      name: `+ ${messages.new}`,
+    }),
+  ).toBeTruthy();
+
+  const picker = screen.getByLabelText(messages.runs) as HTMLSelectElement;
+  expect(picker.tagName).toBe("SELECT");
+  expect(picker.options[0]?.textContent).toContain(messages.succeeded);
+  expect(picker.options[0]?.textContent).toContain("est-5678");
+
+  fireEvent.click(screen.getByRole("button", { name: messages.more }));
+  await waitFor(() => expect(picker.options).toHaveLength(2));
+  fireEvent.change(picker, { target: { value: "run-older-1234" } });
+  await screen.findByText("result of run-older-1234");
+});
+
+test("confirms run cancellation with AlertDialog instead of window.confirm", async () => {
+  let confirmCalled = false;
+  window.confirm = () => {
+    confirmCalled = true;
+    return true;
+  };
+  const actions: InterveneRequest[] = [];
+  mount(<Timeline runId="run-active" organizationId="org" />, {
+    getRun: () => ({
+      run: { runId: "run-active", status: Status.RUNNING },
+    }),
+    intervene: (request) => {
+      actions.push(request);
+      return {};
+    },
+  });
+
+  const trigger = await screen.findByRole("button", { name: messages.cancel });
+  await act(async () => {
+    fireEvent.click(trigger);
+  });
+  const dialog = screen.getByRole("alertdialog", { name: messages.cancel });
+  expect(dialog.textContent).toContain(messages.cancelConfirm);
+  expect(confirmCalled).toBe(false);
+
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.close }),
+    );
+  });
+  expect(actions).toHaveLength(0);
+
+  await act(async () => {
+    fireEvent.click(trigger);
+  });
+  const reopened = screen.getByRole("alertdialog", { name: messages.cancel });
+  await act(async () => {
+    fireEvent.click(
+      within(reopened).getByRole("button", { name: messages.cancel }),
+    );
+  });
+  await waitFor(() =>
+    expect(actions).toEqual([
+      expect.objectContaining({ runId: "run-active", action: Action.CANCEL }),
+    ]),
+  );
+  expect(confirmCalled).toBe(false);
+});
+
+test("confirms memory deletion with AlertDialog instead of window.confirm", async () => {
+  let confirmCalled = false;
+  window.confirm = () => {
+    confirmCalled = true;
+    return true;
+  };
+  const saved: SaveMemoryRequest[] = [];
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({
+      memories: [{ revision: 3, markdown: "Important notes" }],
+    }),
+    saveMemory: (request) => {
+      saved.push(request);
+      return {};
+    },
+  });
+
+  await screen.findByDisplayValue("Important notes");
+  const trigger = screen.getByRole("button", { name: messages.delete });
+  await act(async () => {
+    fireEvent.click(trigger);
+  });
+  const dialog = screen.getByRole("alertdialog", { name: messages.delete });
+  expect(dialog.textContent).toContain(messages.deleteConfirm);
+  expect(confirmCalled).toBe(false);
+
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.close }),
+    );
+  });
+  expect(saved).toHaveLength(0);
+
+  await act(async () => {
+    fireEvent.click(trigger);
+  });
+  const reopened = screen.getByRole("alertdialog", { name: messages.delete });
+  await act(async () => {
+    fireEvent.click(
+      within(reopened).getByRole("button", { name: messages.delete }),
+    );
+  });
+  await waitFor(() =>
+    expect(saved).toEqual([
+      expect.objectContaining({
+        workflowId: "workflow",
+        revision: 3,
+        markdown: "",
+      }),
+    ]),
+  );
+  expect(confirmCalled).toBe(false);
+});
+
+test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and MemoryPanel", async () => {
+  stubMatchMedia((query) => query.includes("pointer: coarse"));
+  mount(<Workflows />, {
+    listWorkflows: () => ({ workflows: [] }),
+    listRunnerProfiles: () => ({ organizations: [] }),
+  });
+  const nameInput = await screen.findByLabelText(messages.name);
+  expect(document.activeElement).not.toBe(nameInput);
+
+  cleanup();
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [{ revision: 1, markdown: "Notes" }] }),
+  });
+  const markdownInput = await screen.findByLabelText("Markdown");
+  expect(document.activeElement).not.toBe(markdownInput);
+});
+
+test("places inline Start and Event validation errors cleanly below the input row", async () => {
+  mount(<Workflows />, {
+    listWorkflows: () => ({
+      workflows: [{ workflowId: "one", name: "Check" }],
+    }),
+    listRuns: () => ({
+      runs: [{ runId: "run-1", status: Status.WAITING }],
+    }),
+    getRun: () => ({
+      run: {
+        runId: "run-1",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "evt",
+            kind: Kind.EVENT,
+            name: "Wait",
+            status: Status.WAITING,
+          },
+        ],
+      },
+    }),
+  });
+
+  await screen.findByRole("button", { name: messages.send });
+  const inputs = screen.getAllByLabelText(messages.input);
+  expect(inputs).toHaveLength(2);
+  fireEvent.change(inputs[0], { target: { value: "{bad" } });
+  fireEvent.change(inputs[1], { target: { value: "{bad" } });
+
+  const errors = screen.getAllByText(messages.invalidJson);
+  expect(errors).toHaveLength(2);
+  for (const error of errors) {
+    expect(error.closest(".row.start")).toBeNull();
+    expect(error.classList.contains("field-error")).toBe(true);
+  }
 });

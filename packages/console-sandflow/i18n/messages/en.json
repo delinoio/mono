@@ -78,5 +78,6 @@
   "resolveHint": "Continue with your result without repeating the work. For agents, enter the text and leave sessionId empty.",
   "browser.open": "Open in browser",
   "browser.continue": "Continue here",
-  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu."
+  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu.",
+  "close": "Close"
 }
