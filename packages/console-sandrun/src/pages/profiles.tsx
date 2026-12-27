@@ -38,6 +38,7 @@ import {
 import {
   clearedTtlComparisonError,
   emptyProfileForm,
+  formatDurationText,
   formFromProfile,
   HOUR_MS,
   MAX_WARM_COUNT,
@@ -50,6 +51,7 @@ import {
   type ProfileFormValues,
   profileFromForm,
   profileUpdateMask,
+  readDurationText,
   SourceKind,
 } from "../forms.ts";
 import { enumLabel, formatDuration, guestOsName, labels } from "../format.ts";
@@ -388,7 +390,7 @@ function ProfileDialog({
   onClose: () => void;
 }) {
   const i18n = useI18n();
-  const { t } = i18n;
+  const { lang, t } = i18n;
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
   const initial = useMemo(
@@ -615,20 +617,20 @@ function ProfileDialog({
           <TextField
             key={field}
             label={t(label)}
-            type="number"
+            // A text field: a number input follows the browser locale, not the
+            // console language, and hides text that is no number.
             inputMode="decimal"
-            step="any"
-            defaultValue={String(initial[field] ?? "")}
+            autoComplete="off"
+            defaultValue={formatDurationText(initial[field], lang)}
             onChange={(event) => {
-              // The browser reports text that is no number as an empty value.
-              // Keep it apart from a cleared field, which has a meaning for the
-              // maximum TTL of a dev session profile.
-              const { validity, value } = event.currentTarget;
+              // Text that is no number is not an empty field, which has a
+              // meaning for the maximum TTL of a dev session profile.
+              const draft = readDurationText(event.currentTarget.value, lang);
               const next =
-                value === "" && validity.badInput
+                draft === undefined
                   ? Number.NaN
                   : parseProfileDurationFieldDraft(
-                      value,
+                      draft,
                       unitMs,
                       initial[field],
                     );
