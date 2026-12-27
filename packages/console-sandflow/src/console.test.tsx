@@ -537,6 +537,45 @@ test("reads the memory again when the owner returns to an unchanged view", async
   await screen.findByDisplayValue("After the run");
 });
 
+test("refreshes an active memory search when the owner returns", async () => {
+  const revisions = [{ revision: 1, markdown: "alpha before" }];
+  const queries: string[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("one", "First")] }),
+    listRuns: () => ({ runs: [] }),
+    listMemory: ({ query }) => {
+      queries.push(query);
+      return {
+        memories: revisions.filter((item) => item.markdown.includes(query)),
+      };
+    },
+  });
+  const search = (value: string) => {
+    enter(messages.search, value);
+    tab(messages.search);
+  };
+  await screen.findByRole("heading", { name: "First" });
+  tab(messages.memory);
+  await screen.findByDisplayValue("alpha before");
+  search("alpha");
+  await waitFor(() => expect(queries).toContain("alpha"));
+  await screen.findByText("alpha before", { selector: "pre" });
+  tab(messages.runs);
+  revisions.unshift({ revision: 2, markdown: "alpha after" });
+  tab(messages.memory);
+  await screen.findByText("alpha after", { selector: "pre" });
+
+  // A return never sends a query that the console refused to send.
+  const tooLong = "a".repeat(513);
+  search(tooLong);
+  await screen.findByText(messages.searchTooLong);
+  tab(messages.runs);
+  revisions.unshift({ revision: 3, markdown: "alpha last" });
+  tab(messages.memory);
+  await screen.findByDisplayValue("alpha last");
+  expect(queries).not.toContain(tooLong);
+});
+
 test("saves twice in a row and keeps the view that the owner chose during a save", async () => {
   let head = savedWorkflow("one", "First");
   const revisions: number[] = [];
