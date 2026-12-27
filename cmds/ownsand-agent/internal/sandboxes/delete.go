@@ -140,7 +140,9 @@ func (m *Manager) endLocked(ctx context.Context, sb *sandbox, state ownsandv1.Sa
 		sb.endState = state
 		m.mu.Unlock()
 	}
-	return m.commitEnd(sb)
+	// stopped still holds the value from before this attempt, so it is true
+	// only when the attempt retries the terminal save alone.
+	return m.commitEnd(sb, stopped)
 }
 
 // commitEndStart saves DELETING before publishing it or letting the caller
@@ -172,19 +174,31 @@ func (m *Manager) commitEndStart(sb *sandbox, reason ownsandv1.SandboxEndReason)
 }
 
 // commitEnd keeps the saved DELETING record visible until the terminal save
-// succeeds. The caller holds sb.cmdMu.
-func (m *Manager) commitEnd(sb *sandbox) (*ownsandv1.SandboxStateEntry, error) {
+// succeeds. A retry of only the terminal save records the TTL end of a lost VM
+// when an applicable deadline passed since the VM stopped. The caller holds
+// sb.cmdMu.
+func (m *Manager) commitEnd(sb *sandbox, saveRetry bool) (*ownsandv1.SandboxStateEntry, error) {
 	m.mu.Lock()
 	rec := sb.rec
+	state, reason := sb.endState, rec.EndReason
+	if saveRetry && reason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
+		// The VM is gone, so a passed deadline takes precedence over
+		// LOST_ON_DEVICE. Every other recorded reason is kept.
+		if ttl := sb.endReasonAt(m.now()); ttl != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
+			state, reason = finalStateFor(ttl), ttl
+		}
+	}
 	err := m.commitLocked(&rec, func(r *Record) {
-		r.State = sb.endState
+		r.State = state
+		r.EndReason = reason
 	})
 	if err != nil {
 		m.mu.Unlock()
 		return nil, err
 	}
 	before := sb.rec.State
-	sb.rec.State, sb.rec.Revision, sb.rec.Acked = rec.State, rec.Revision, rec.Acked
+	sb.rec.State, sb.rec.EndReason = rec.State, rec.EndReason
+	sb.rec.Revision, sb.rec.Acked = rec.Revision, rec.Acked
 	sb.startupCleanupPending = false
 	entry := sb.rec.Entry(m.epoch)
 	outbox := m.outbox
