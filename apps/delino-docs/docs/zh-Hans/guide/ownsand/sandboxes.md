@@ -91,6 +91,7 @@ OwnSand 从这些设备中选择负载最低的一台。对于每台设备，Own
 | **组织已删除**         | `organization-deleted` | 组织已被删除                           |
 | **创建失败**           | `create-failed`        | 设备无法启动沙箱                       |
 | **设备上的沙箱已丢失** | `lost-on-device`       | 代理程序或计算机已重启，或虚拟机已停止 |
+| **恢复失败**           | `restore-failed`       | 恢复沙箱时无法还原已保存的内存状态     |
 
 `sandbox list` 显示表中的简称。`sandbox get` 和 JSON 输出显示完整名称，例如 `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`。
 

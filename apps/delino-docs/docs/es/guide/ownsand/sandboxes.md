@@ -91,6 +91,7 @@ Un sandbox eliminado o fallido tiene uno de los siguientes motivos de finalizaci
 | **Organización eliminada**       | `organization-deleted` | Se eliminó la organización                                              |
 | **Error de creación**            | `create-failed`        | El dispositivo no pudo iniciarlo                                        |
 | **Perdido en el dispositivo**    | `lost-on-device`       | El agente o el equipo se reinició, o la máquina virtual se detuvo       |
+| **Error al restaurar**           | `restore-failed`       | No se pudo restaurar el estado de memoria guardado al reanudarlo        |
 
 `sandbox list` muestra los nombres abreviados de la tabla. `sandbox get` y la salida JSON muestran los nombres completos, como `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
 
