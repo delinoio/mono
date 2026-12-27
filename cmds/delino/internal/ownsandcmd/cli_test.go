@@ -432,6 +432,13 @@ func TestImplicitHelpControls(t *testing.T) {
 		{"org", "list", "--help", "--", "--bogus"},
 		{"sandbox", "exec", "--help", "id", "--", "ls", "--bogus"},
 		{"sandbox", "exec", "--help", "id", "ls", "--bogus"},
+		// The guest arguments after the first command word stay outside the
+		// alias, also when they look like a global or an exec flag.
+		{"sandbox", "exec", "--help", "id", "echo", "--output", "yaml"},
+		{"sandbox", "exec", "-h", "id", "echo", "--output=yaml"},
+		{"sandbox", "exec", "--help", "id", "echo", "--env"},
+		{"sandbox", "exec", "--help", "id", "echo", "--timeout", "bogus", "--transport", "bogus"},
+		{"sandbox", "exec", "--output=json", "--help", "id", "echo", "--output", "yaml"},
 		{"--help", "org", "list"},
 		{"--help", "org", "--output", "json"},
 		{"-h", "org", "--bogus"},
