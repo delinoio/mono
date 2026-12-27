@@ -354,7 +354,7 @@
   "common.decrease": "减少",
   "common.increase": "增加",
   "members.title": "成员",
-  "members.description": "这些成员可以使用此 SandRun 组织。SandRun 和 OwnSand 的成员资格相互独立。个人资料来自您的 Delino 账号。",
+  "members.description": "这些成员可以使用此 SandRun 组织。SandRun 和 OwnSand 的成员资格相互独立。成员姓名来自各自的 Delino 账号。",
   "members.leave": "退出组织",
   "members.joined": "加入于 {time}",
   "members.roleOf": "{name} 的角色",

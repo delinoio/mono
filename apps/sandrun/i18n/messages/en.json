@@ -359,7 +359,7 @@
   "common.decrease": "Decrease",
   "common.increase": "Increase",
   "members.title": "Members",
-  "members.description": "People who can use this SandRun organization. SandRun memberships are separate from OwnSand memberships. Profiles come from your Delino account.",
+  "members.description": "People who can use this SandRun organization. SandRun memberships are separate from OwnSand memberships. Member names come from their Delino accounts.",
   "members.leave": "Leave organization",
   "members.joined": "Joined {time}",
   "members.roleOf": "Role of {name}",

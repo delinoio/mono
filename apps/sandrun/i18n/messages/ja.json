@@ -354,7 +354,7 @@
   "common.decrease": "減らす",
   "common.increase": "増やす",
   "members.title": "メンバー",
-  "members.description": "この SandRun 組織を利用できるユーザーです。SandRun と OwnSand のメンバーシップは別々です。プロフィールは Delino アカウントから取得されます。",
+  "members.description": "この SandRun 組織を利用できるユーザーです。SandRun と OwnSand のメンバーシップは別々です。メンバー名は各自の Delino アカウントから取得されます。",
   "members.leave": "組織から脱退",
   "members.joined": "参加日: {time}",
   "members.roleOf": "{name} のロール",
