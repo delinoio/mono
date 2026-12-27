@@ -4,8 +4,11 @@ package app
 
 import (
 	"bytes"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -13,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
 )
 
@@ -105,4 +109,104 @@ func TestSession(t *testing.T) {
 	if len(e.fake.Calls("DeleteDevSession")) != 1 || len(e.store.keys(sid)) != 0 {
 		t.Fatal("deletion")
 	}
+}
+
+// The options of a vendor come from the newest session that advertised any,
+// however many newer sessions advertised nothing.
+func TestAgentOptions(t *testing.T) {
+	e := newEnv(t)
+	start := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
+	organization := func() string {
+		org := dbtest.ID(t)
+		e.fake.SetMember(org, alice, sandrunv1.Role_ROLE_MEMBER)
+		e.fake.SetMember(org, carol, sandrunv1.Role_ROLE_MEMBER)
+		return org
+	}
+	// The row is an ended session of carol, so that no job changes it.
+	store := func(org, id string, vendor pb.AgentVendor, minute int, info *pb.AgentInfo) {
+		raw, err := protojson.Marshal(info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := start.Add(time.Duration(minute) * time.Minute)
+		e.exec(`INSERT INTO sessions (session_id,organization_id,owner_user_id,vendor,runner_profile_id,guest_os,dev_session_id,state,end_reason,ended_at,created_at,vendor_credential_id,user_generation,client_request_id,request_fingerprint,agent_options)
+ VALUES ($1,$2,$3,$4,$5,1,$6,10,1,$7,$7,$8,1,$9,'fingerprint',$10)`, id, org, carol, vendor, e.profile, dbtest.ID(t), at, dbtest.ID(t), dbtest.ID(t), raw)
+	}
+	// An identifier of the guest can hold U+0000.
+	offers := func(name string) *pb.AgentInfo {
+		return &pb.AgentInfo{AgentVersion: "9.9\x00", AvailableModes: []*pb.SessionMode{{ModeId: name}},
+			ConfigOptions: []*pb.ConfigOption{{ConfigOptionId: "model", CurrentValueId: name}}}
+	}
+	silent := func(org string, vendor pb.AgentVendor, minute, count int) {
+		for range count {
+			store(org, dbtest.ID(t), vendor, minute, &pb.AgentInfo{AgentVersion: "9.9\x00"})
+		}
+	}
+	get := func(user, org string, vendor pb.AgentVendor) *pb.GetAgentOptionsResponse {
+		return call(t, e.as(user).GetAgentOptions, &pb.GetAgentOptionsRequest{OrganizationId: org, Vendor: vendor})
+	}
+	expect := func(t *testing.T, o *pb.GetAgentOptionsResponse, mode, current string) {
+		t.Helper()
+		if len(o.AvailableModes) != 1 || len(o.ConfigOptions) != 1 || o.AvailableModes[0].ModeId != mode || o.ConfigOptions[0].CurrentValueId != current {
+			t.Fatal(o)
+		}
+	}
+	empty := func(t *testing.T, o *pb.GetAgentOptionsResponse) {
+		t.Helper()
+		if len(o.AvailableModes)+len(o.ConfigOptions) != 0 {
+			t.Fatal(o)
+		}
+	}
+
+	for _, count := range []int{19, 20, 25, 40, 41} {
+		t.Run(fmt.Sprintf("%d newer silent sessions", count), func(t *testing.T) {
+			org := organization()
+			store(org, dbtest.ID(t), claude, 0, offers("old"))
+			for i := range count {
+				silent(org, claude, i+1, 1)
+			}
+			expect(t, get(carol, org, claude), "old", "old")
+			// The current values of another member stay hidden.
+			expect(t, get(alice, org, claude), "old", "")
+			empty(t, get(carol, org, codex))
+		})
+	}
+	t.Run("newest advertising session wins", func(t *testing.T) {
+		org := organization()
+		store(org, dbtest.ID(t), claude, 0, offers("a"))
+		store(org, dbtest.ID(t), claude, 1, offers("b"))
+		silent(org, claude, 2, 25)
+		expect(t, get(carol, org, claude), "b", "b")
+	})
+	t.Run("sessions of one creation time", func(t *testing.T) {
+		org := organization()
+		ids := []string{dbtest.ID(t), dbtest.ID(t)}
+		slices.Sort(ids)
+		// The session with the greater identifier comes first, so the silent
+		// sessions of the same time are read before both.
+		store(org, ids[0], claude, 0, offers("low"))
+		store(org, ids[1], claude, 0, offers("high"))
+		silent(org, claude, 0, 25)
+		expect(t, get(carol, org, claude), "high", "high")
+	})
+	t.Run("other vendor and organization", func(t *testing.T) {
+		org, other := organization(), organization()
+		store(org, dbtest.ID(t), claude, 0, offers("mine"))
+		silent(org, codex, 1, 25)
+		store(org, dbtest.ID(t), codex, 2, offers("codex"))
+		silent(other, claude, 3, 25)
+		expect(t, get(carol, org, claude), "mine", "mine")
+		empty(t, get(carol, other, claude))
+	})
+	t.Run("no session advertised", func(t *testing.T) {
+		org := organization()
+		silent(org, claude, 0, 40)
+		empty(t, get(carol, org, claude))
+	})
+	t.Run("errors", func(t *testing.T) {
+		c := e.as(carol)
+		fails(t, connect.CodeNotFound, c.GetAgentOptions, &pb.GetAgentOptionsRequest{OrganizationId: dbtest.ID(t), Vendor: claude})
+		fails(t, connect.CodeInvalidArgument, c.GetAgentOptions, &pb.GetAgentOptionsRequest{OrganizationId: organization()})
+		fails(t, connect.CodeInvalidArgument, c.GetAgentOptions, &pb.GetAgentOptionsRequest{OrganizationId: organization(), Vendor: 99})
+	})
 }
