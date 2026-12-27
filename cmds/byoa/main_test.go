@@ -92,6 +92,17 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+func TestUnknownAgentIsAUsageError(t *testing.T) {
+	for _, arguments := range [][]string{
+		{"run", "--agent", "bogus", "prompt"}, {"login", "bogus"}, {"logout", "bogus"},
+	} {
+		code, stdout, stderr := runApp(t, "", arguments...)
+		if code != exitUsage || stdout != "" || !strings.Contains(stderr, `unknown agent "bogus"`) {
+			t.Errorf("%q: code %d, stdout %q, stderr %q", arguments, code, stdout, stderr)
+		}
+	}
+}
+
 func TestRunAcceptsTheSessionIDsOfTheProtocol(t *testing.T) {
 	path := byoatest.Use(t, "claude")
 	run := func(flag string, length int) (int, string) {
