@@ -86,6 +86,7 @@
   "storage": "ログインするにはブラウザの保存領域を許可してください。",
   "resolve": "結果を入力",
   "resolveHint": "作業を繰り返さずに入力した結果で続行します。エージェントの場合はテキストを入力し、sessionId は空のままにしてください。",
+  "resolveResult": "結果（JSON、≤ 64 KiB）",
   "browser.open": "ブラウザで開く",
   "browser.continue": "ここで続ける",
   "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。",

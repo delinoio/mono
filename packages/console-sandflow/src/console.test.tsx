@@ -616,6 +616,48 @@ test.each(registry.locales.map((locale) => locale.lang))(
   },
 );
 
+test("labels the manual result field with catalog text alone", async () => {
+  const korean = JSON.parse(
+    readFileSync(new URL("../i18n/messages/ko.json", import.meta.url), "utf8"),
+  ) as typeof messages;
+  const transport = createRouterTransport((router) =>
+    router.service(WorkflowService, {
+      getRun: () => ({
+        run: {
+          runId: "run",
+          status: Status.PAUSED,
+          steps: [
+            {
+              stepId: "agent",
+              name: "Agent",
+              kind: Kind.AGENT,
+              status: Status.PAUSED,
+            },
+          ],
+        },
+      }),
+    }),
+  );
+  const client = new QueryClient();
+  clients.add(client);
+  render(
+    <I18nProvider initial={{ lang: "ko", messages: korean }}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={client}>
+          <Timeline runId="run" organizationId="org" />
+        </QueryClientProvider>
+      </TransportProvider>
+    </I18nProvider>,
+  );
+  const summary = await screen.findByText(korean.resolve, {
+    selector: "summary",
+  });
+  // The first node of the label is its text. The textarea follows it.
+  expect(
+    summary.parentElement?.querySelector("label")?.firstChild?.textContent,
+  ).toBe(korean.resolveResult);
+});
+
 test("reuses a delivery ID when retrying a lost start response", async () => {
   const ids: string[] = [];
   mount(<Workflows />, {

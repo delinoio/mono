@@ -679,7 +679,7 @@ function Resolve({ step, controls }: { step: Step; controls: Controls }) {
       <div className="stack compact">
         <small>{t("resolveHint")}</small>
         <label>
-          {t("result")} (JSON, ≤ 64 KiB)
+          {t("resolveResult")}
           <textarea
             className="code"
             rows={5}
