@@ -1561,7 +1561,7 @@ code {
 
 /* Mobile 5-Tab Bottom Navigation Bar */
 .mobile-tabbar {
-  display: none;
+  display: grid;
   position: fixed;
   inset-inline: 0;
   bottom: 0;
@@ -1571,6 +1571,12 @@ code {
     max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-right));
   border-top: 1px solid var(--dui-color-border-subtle);
   background: var(--dui-color-surface);
+}
+
+@media (min-width: 761px) {
+  .mobile-tabbar {
+    display: none;
+  }
 }
 
 .mobile-tab {
@@ -1635,10 +1641,6 @@ code {
   .topbar-search-btn,
   .sync-pill {
     display: none;
-  }
-
-  .mobile-tabbar {
-    display: grid;
   }
 
   .cockpit-layout,
