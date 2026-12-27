@@ -110,7 +110,13 @@ func (g *gateway) configureServer(ctx context.Context) error {
 			return hybrid.ErrConfig
 		}
 		cfg.Token = os.Getenv("HYBRID_TOKEN")
-		cfg.SigningKey, _ = base64.StdEncoding.DecodeString(os.Getenv("HYBRID_SIGNING_KEY"))
+		// DecodeString returns the bytes before an invalid character together with
+		// its error. Never sign with that truncated prefix.
+		key, err := base64.StdEncoding.DecodeString(os.Getenv("HYBRID_SIGNING_KEY"))
+		if err != nil {
+			return hybrid.ErrConfig
+		}
+		cfg.SigningKey = key
 		client, err := hybrid.New(cfg)
 		if err != nil {
 			return err
