@@ -44,6 +44,8 @@ targets:
     info:
       path: delidev_iOS/Info.plist
       properties:
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [io.delino.delidev]
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
         UILaunchStoryboardName: LaunchScreen
