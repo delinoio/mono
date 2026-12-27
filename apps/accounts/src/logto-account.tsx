@@ -225,6 +225,10 @@ interface RawSession {
 
 interface RawGrant {
   id?: string;
+  application?: {
+    id?: string;
+    name?: string;
+  };
   payload?: {
     jti?: string;
     clientId?: string;
@@ -495,6 +499,7 @@ export function createLogtoAccountClient(
           return {
             id: item.id || item.payload?.jti || `g-${index}`,
             name:
+              item.application?.name ||
               item.clientName ||
               item.payload?.clientName ||
               item.payload?.clientId ||

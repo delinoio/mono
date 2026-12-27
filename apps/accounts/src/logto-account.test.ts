@@ -176,4 +176,58 @@ describe("createLogtoAccountClient", () => {
       },
     ]);
   });
+
+  test("getSessions reads authorized application display names from grant.application.name", async () => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/my-account/sessions")) {
+        return new Response(JSON.stringify({ sessions: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/my-account/grants")) {
+        return new Response(
+          JSON.stringify({
+            grants: [
+              {
+                id: "grant-1",
+                expiresAt: 1_760_000_000_000,
+                application: {
+                  id: "app-cli-id",
+                  name: "Delino CLI",
+                },
+                payload: {
+                  jti: "grant-1",
+                  kind: "Grant",
+                  clientId: "app-cli-id",
+                  accountId: "user-1",
+                  iat: 1_735_200_000,
+                  exp: 1_760_000_000,
+                  openid: { scope: "openid profile offline_access" },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const client = createLogtoAccountClient(
+      "https://auth.delino.test",
+      async () => "account-token",
+    );
+    const result = await client.getSessions();
+
+    expect(result.authorizedApps).toEqual([
+      {
+        id: "grant-1",
+        name: "Delino CLI",
+        scopes: "openid profile offline_access",
+        authorizedAt: new Date(1_735_200_000 * 1000).toISOString(),
+      },
+    ]);
+  });
 });
