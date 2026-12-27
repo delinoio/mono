@@ -777,6 +777,54 @@ test("keeps a manually edited team slug and rejects a trailing hyphen", () => {
 });
 
 test.each([
+  // The name fills the URL by script, which `minlength` does not check.
+  ["filled from the name", "name", "AI", "Ops"],
+  ["typed by hand", "slug", "ai", "ops"],
+] as const)(
+  "requires three characters in a team slug %s",
+  (_case, field, short, long) => {
+    const onSubmit = rs.fn();
+    render(
+      <I18nProvider initial={{ lang: "en", messages }}>
+        <CreateOrganizationDialog
+          open
+          onOpenChange={() => {}}
+          pending={false}
+          error={false}
+          onSubmit={onSubmit}
+        />
+      </I18nProvider>,
+    );
+    const dialog = screen.getByRole("dialog");
+    const name = within(dialog).getByLabelText(messages.name);
+    const slug = within(dialog).getByLabelText(
+      messages.slug,
+    ) as HTMLInputElement;
+    const create = within(dialog).getByRole("button", {
+      name: messages.create,
+    });
+    const input = field === "name" ? name : slug;
+    if (field === "slug")
+      fireEvent.change(name, { target: { value: "Operations" } });
+
+    fireEvent.change(input, { target: { value: short } });
+    expect(slug.value).toBe("ai");
+    // happy-dom also applies `minlength` to scripted values, unlike browsers,
+    // so check the constraint that browsers enforce for both.
+    expect(slug.validity.patternMismatch).toBe(true);
+    fireEvent.click(create);
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: long } });
+    expect(slug.value).toBe("ops");
+    fireEvent.click(create);
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ slug: "ops" }),
+    );
+  },
+);
+
+test.each([
   ["sandcrew", "SandCrew"],
   ["sandrun", "SandRun"],
   ["ownsand", "OwnSand"],
