@@ -495,6 +495,8 @@ function ProfileDialog({
       open
       wide
       onOpenChange={(open) => !open && onClose()}
+      // The API rejects a duplicate profile name with `AlreadyExists`.
+      conflictValue={values.name}
       title={
         creating
           ? t("profiles.dialog.createTitle")

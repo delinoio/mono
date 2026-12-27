@@ -550,6 +550,7 @@ export function FormDialog({
   children,
   wide = false,
   submitDisabled = false,
+  conflictValue,
 }: {
   open: boolean;
   title: string;
@@ -557,6 +558,12 @@ export function FormDialog({
   submitLabel: string;
   /** Disables the submit button, for example while there is nothing to submit. */
   submitDisabled?: boolean;
+  /**
+   * The value that an `AlreadyExists` rejection is about, such as a unique
+   * name. A change removes that rejection, which no longer describes the
+   * draft. Other errors stay until the next submit.
+   */
+  conflictValue?: string;
   /** A wider panel for forms with several fields per row. */
   wide?: boolean;
   /**
@@ -578,6 +585,13 @@ export function FormDialog({
     setWasOpen(open);
     setPending(false);
     setError(undefined);
+  }
+  const [rejectedValue, setRejectedValue] = useState(conflictValue);
+  if (conflictValue !== rejectedValue) {
+    setRejectedValue(conflictValue);
+    if (error instanceof ConnectError && error.code === Code.AlreadyExists) {
+      setError(undefined);
+    }
   }
   const dialogOpening = useDialogOpening(open);
   const form = useRef<HTMLFormElement>(null);
