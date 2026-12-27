@@ -54,7 +54,7 @@ If more than one device is running on the platform, add `--device <simulator-udi
 
 The launcher builds the current frontend and a staged copy of the tracked Tauri project under `mobile/` in the QA output directory. It verifies the QA identifier before installation. The QA app stays installed as `io.delino.delidev.qa` or `io.delino.lino.qa`. Remove it from the test device when finished. `qa:down` and `qa:reset` affect Console only.
 
-Only the QA frontend replaces Tauri commands with in-memory replies. Each launch resets local storage and starts in English with a synthetic session. Unsupported commands fail without calling a live service. The smoke check must pass before exploration. DeliDev checks session navigation, drafts, Inbox and Runs. Lino checks Chat and Memories. Check touch targets, keyboard overlap and clipping. Do not use these results to verify native RPCs, sign-in, backend behavior or persistence.
+Only the QA frontend replaces Tauri commands with in-memory replies. Each launch resets local storage and starts in English with a synthetic session. Lino on iOS starts with an empty share inbox. Unsupported commands fail without calling a live service. The smoke check must pass before exploration. DeliDev checks session navigation, drafts, Inbox and Runs. Lino checks Chat and Memories. Check touch targets, keyboard overlap and clipping. Do not use these results to verify native RPCs, sign-in, backend behavior or persistence.
 
 ## Results
 

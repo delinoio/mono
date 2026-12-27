@@ -46,6 +46,7 @@ export async function invoke(command, { procedure, message } = {}) {
       sessionId: "alice",
       platform: import.meta.env.platform,
     };
+  if (command === "lino_share") return null;
   if (command === "lino_rpc") {
     switch (procedure.split("/").at(-1)) {
       case "GetHome":

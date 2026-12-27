@@ -151,6 +151,11 @@ test("DeliDev transcript polling does not append the same event twice", async ()
   assert.deepEqual(await events("0"), initial);
 });
 
+test("Lino iOS starts with an empty share inbox", async () => {
+  assert.equal(await lino("lino_share", { sessionId: "alice" }), null);
+  await assert.rejects(lino("lino_finish_share"), /Unsupported QA/);
+});
+
 test("QA replies expose synthetic data and reject unsupported commands", async () => {
   const sessions = await delidev("sand_rpc", {
     path: "/delino.sandcrew.v1.SessionService/ListSessions",
