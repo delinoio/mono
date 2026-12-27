@@ -1017,3 +1017,46 @@ test.each([
     expect(assign).not.toHaveBeenCalled();
   },
 );
+
+test("keeps a rename made elsewhere until the owner edits the name", async () => {
+  let name = team.name;
+  const renames: string[] = [];
+  mount("/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+    listOrganizationMembers: () => ({ members: [owner] }),
+    renameOrganization: (request) => {
+      renames.push(request.name);
+      name = request.name;
+      return {};
+    },
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(field.value).toBe("Studio");
+  expect(save.disabled).toBe(true);
+
+  // Another tab renames the team, then this page reads the directory again.
+  name = "Studio Rebranded";
+  await client.invalidateQueries({ queryKey: ["directory"] });
+  await waitFor(() => expect(field.value).toBe("Studio Rebranded"));
+  expect(save.disabled).toBe(true);
+  fireEvent.submit(field.form as HTMLFormElement);
+  expect(client.isMutating()).toBe(0);
+  expect(renames).toStrictEqual([]);
+
+  fireEvent.change(field, { target: { value: " Studio Labs " } });
+  expect(save.disabled).toBe(false);
+  fireEvent.click(save);
+  await waitFor(() => expect(renames).toStrictEqual(["Studio Labs"]));
+  await waitFor(() => expect(field.value).toBe("Studio Labs"));
+
+  // The saved field follows later renames again.
+  name = "Studio Guild";
+  await client.invalidateQueries({ queryKey: ["directory"] });
+  await waitFor(() => expect(field.value).toBe("Studio Guild"));
+});
