@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { UserScope } from "@logto/react";
 import { describe, expect, test } from "@rstest/core";
 import {
   API_RESOURCE,
@@ -308,6 +309,9 @@ describe("readAccountsConfig", () => {
     });
     expect(REQUIRED_API_SCOPE).toBe("accounts:billing");
     expect(API_RESOURCE).toBe("https://accounts.api.delino.io");
+    expect(LOGTO_ACCOUNT_SCOPES).toContain(UserScope.Sessions);
+    expect(LOGTO_ACCOUNT_SCOPES).toContain("urn:logto:scope:sessions");
+    expect(LOGTO_ACCOUNT_SCOPES).not.toContain("sessions");
   });
 
   test.each([

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { UserScope } from "@logto/react";
 
 /** Production origin of accounts-api. */
 export const DEFAULT_ACCOUNTS_API_ORIGIN = "https://accounts.api.delino.io";
@@ -49,10 +50,10 @@ export const REQUIRED_API_SCOPE = "accounts:billing";
 /** OIDC and Logto Account API scopes requested by the Accounts web app. */
 export const LOGTO_ACCOUNT_SCOPES: readonly string[] = [
   REQUIRED_API_SCOPE,
-  "profile",
-  "email",
-  "identities",
-  "sessions",
+  UserScope.Profile,
+  UserScope.Email,
+  UserScope.Identities,
+  UserScope.Sessions,
 ];
 
 /** Build-time environment that carries `PUBLIC_API_ORIGIN`. */
