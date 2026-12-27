@@ -205,8 +205,17 @@ export function UsagePage({
       : []),
   ]);
 
+  // A page refresh loads all records. After Apply, keep the records that it
+  // returned, so that the filters stay in effect, and take only the reloaded
+  // version of each of them, for example after Settle.
   useEffect(() => {
-    setRecords(asArray<Values>(data));
+    const loaded = asArray<Values>(data);
+    if (!report) {
+      setRecords(loaded);
+      return;
+    }
+    const latest = new Map(loaded.map((r) => [r.ID, r]));
+    setRecords((shown) => shown.map((r) => latest.get(r.ID) ?? r));
   }, [data]);
 
   async function applyFilters(nextGroupBy = groupBy) {
@@ -251,8 +260,8 @@ export function UsagePage({
   }
 
   // Group locally when no report is keyed by the selected dimension. After
-  // Apply, use the records that it returned, so that the rows keep its filters
-  // even when a page refresh replaces the loaded records.
+  // Apply, use the records that it returned, so that the rows stay in line with
+  // the totals of that report.
   const localGroups = new Map<
     string,
     { key: string; requests: number; tokens: number; microUsd: number }
@@ -1800,7 +1809,6 @@ export function HealthPage({
   const [budgetAlerts, setBudgetAlerts] = useState<Values[] | null>(null);
   const [auditLogs, setAuditLogs] = useState<Values[] | null>(null);
   const [auditFilter, setAuditFilter] = useState("");
-  const [subBusy, setSubBusy] = useState(false);
   // Each sub-tab keeps the error of its own load, because a load can fail
   // after the operator has left the sub-tab that started it.
   const [budgetError, setBudgetError] = useState("");
@@ -1855,21 +1863,25 @@ export function HealthPage({
   }, [session, permissions]);
 
   useEffect(() => {
+    // A return to a sub-tab can start a second load, so a success also clears
+    // the error that an earlier load reported in the meantime.
     if (tab === "budgets" && budgetAlerts === null) {
-      setSubBusy(true);
       setBudgetError("");
       execute(session, "budget.alerts", {})
-        .then((res) => setBudgetAlerts(asArray<Values>(res.data)))
-        .catch((err) => setBudgetError(friendly(err)))
-        .finally(() => setSubBusy(false));
+        .then((res) => {
+          setBudgetAlerts(asArray<Values>(res.data));
+          setBudgetError("");
+        })
+        .catch((err) => setBudgetError(friendly(err)));
     }
     if (tab === "audit" && auditLogs === null && canAudit) {
-      setSubBusy(true);
       setAuditError("");
       execute(session, "audit.list", {})
-        .then((res) => setAuditLogs(asArray<Values>(res.data)))
-        .catch((err) => setAuditError(friendly(err)))
-        .finally(() => setSubBusy(false));
+        .then((res) => {
+          setAuditLogs(asArray<Values>(res.data));
+          setAuditError("");
+        })
+        .catch((err) => setAuditError(friendly(err)));
     }
   }, [tab]);
 
@@ -2295,11 +2307,14 @@ export function HealthPage({
       {tab === "budgets" && (
         <article className="surface-card">
           <h2>{t("monitoring.budgetAlerts")}</h2>
-          {subBusy ? (
-            <p className="caption mt-sm" role="status">
-              {t("monitoring.loadingBudgetAlerts")}
-            </p>
-          ) : budgetAlerts && budgetAlerts.length > 0 ? (
+          {budgetAlerts === null ? (
+            // Only a successful load can report that no alerts exist.
+            !budgetError && (
+              <p className="caption mt-sm" role="status">
+                {t("monitoring.loadingBudgetAlerts")}
+              </p>
+            )
+          ) : budgetAlerts.length > 0 ? (
             <div className="inset-list mt-md">
               {budgetAlerts.map((alert, idx) => (
                 <BudgetAlertRow alert={alert} key={idx} />
@@ -2326,14 +2341,19 @@ export function HealthPage({
               value={auditFilter}
               onChange={setAuditFilter}
             />
-            <Badge>{plural("monitoring.events", filteredAudit.length)}</Badge>
+            {auditLogs !== null && (
+              <Badge>{plural("monitoring.events", filteredAudit.length)}</Badge>
+            )}
           </div>
-          {subBusy ? (
-            <div className="surface-pad">
-              <p className="caption" role="status">
-                {t("monitoring.loadingAuditLog")}
-              </p>
-            </div>
+          {auditLogs === null ? (
+            // Only a successful load can report that no entries exist.
+            !auditError && (
+              <div className="surface-pad">
+                <p className="caption" role="status">
+                  {t("monitoring.loadingAuditLog")}
+                </p>
+              </div>
+            )
           ) : filteredAudit.length === 0 ? (
             <EmptyState
               title={t("monitoring.noAuditEntries")}

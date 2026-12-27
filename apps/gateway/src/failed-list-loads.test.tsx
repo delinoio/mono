@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, rs, test } from "@rstest/core";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Console } from "./console";
 import { rememberSession, type Values } from "./operations";
 
@@ -11,8 +11,17 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-/** Signs in as an owner on `route`. An `Error` reply fails the request. */
-function openConsole(route: string, action: string, reply: unknown) {
+/**
+ * Signs in as an owner on `route`. An `Error` reply fails the request. Each
+ * entry of `later` answers one later request, and the last reply repeats.
+ */
+function openConsole(
+  route: string,
+  action: string,
+  reply: unknown,
+  ...later: unknown[]
+) {
+  const replies = [reply, ...later];
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -26,11 +35,15 @@ function openConsole(route: string, action: string, reply: unknown) {
       Permissions: { w: ["manage_keys", "manage", "view"] },
     },
     "config.get": {},
-    [action]: reply,
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const request = JSON.parse(String(options?.body));
-    const result = results[request.action];
+    const result =
+      request.action !== action
+        ? results[request.action]
+        : replies.length > 1
+          ? replies.shift()
+          : replies[0];
     if (result instanceof Error) {
       return Response.json({ code: "internal" }, { status: 500 });
     }
@@ -56,6 +69,27 @@ const lists = [
     rows: [{ ID: "session-other" }],
     row: "session-other",
   },
+  {
+    action: "budget.alerts",
+    route: "health/budgets",
+    empty: "No budget alerts triggered",
+    rows: [{ Kind: "unverified" }],
+    row: "unverified",
+  },
+  {
+    action: "audit.list",
+    route: "health/audit",
+    empty: "No audit entries",
+    rows: [{ ID: "audit-other" }],
+    row: "audit-other",
+  },
+  {
+    action: "catalog.search",
+    route: "providers/presets",
+    empty: "No matching provider presets found.",
+    rows: [{ ID: "preset-other", Name: "Other preset" }],
+    row: "Other preset",
+  },
 ];
 
 for (const { action, route, empty, rows, row } of lists) {
@@ -79,3 +113,51 @@ for (const { action, route, empty, rows, row } of lists) {
     expect(screen.queryByText(empty)).toBeNull();
   });
 }
+
+const selectTab = (name: string) =>
+  fireEvent.click(screen.getByRole("tab", { name }));
+
+for (const [action, route, tab, empty] of [
+  [
+    "budget.alerts",
+    "health/budgets",
+    "Budget alerts",
+    "No budget alerts triggered",
+  ],
+  ["audit.list", "health/audit", "Audit log", "No audit entries"],
+]) {
+  test(`a later successful ${action} load clears the failure`, async () => {
+    openConsole(route, action, new Error("failed"), []);
+    await screen.findByRole("alert");
+    expect(screen.queryByText("0 events")).toBeNull();
+
+    selectTab("Service health");
+    selectTab(tab);
+
+    expect(await screen.findByText(empty)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+}
+
+const searchPresets = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Find presets" }));
+const noPresets = "No matching provider presets found.";
+
+test("a failed preset search hides the earlier empty statement", async () => {
+  openConsole(
+    "providers/presets",
+    "catalog.search",
+    [],
+    new Error("failed"),
+    [],
+  );
+  await screen.findByText(noPresets);
+
+  searchPresets();
+  await screen.findByRole("alert");
+  expect(screen.queryByText(noPresets)).toBeNull();
+
+  searchPresets();
+  expect(await screen.findByText(noPresets)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
