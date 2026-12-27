@@ -21,21 +21,44 @@ import {
   HomeBackground,
   Layout as BaseLayout,
   HomeFeature as BaseHomeFeature,
-  HomeFooter,
   type HomeLayout as BaseHomeLayout,
   Link as BaseLink,
   LlmsHint as BaseLlmsHint,
 } from "@rspress/core/theme-original";
 import type { Feature } from "@rspress/core";
-import { localizeCrossSiteHref } from "./cross-site-link";
+import { localizeCrossSiteHref, localizeInternalHref } from "./cross-site-link";
 import { HomeHero } from "./home-hero";
+import {
+  DevelopersSectionHeader,
+  DevelopersStackDiagram,
+  LinoDesktopPreview,
+  LinoSpotlight,
+  SiteFooter,
+  WhyDelino,
+} from "./site-sections";
 
 export * from "@rspress/core/theme-original";
 export { HomeHero };
 export { NavHamburger } from "./nav-hamburger";
 export { SwitchAppearance } from "./switch-appearance";
 
+function pureRoutePath(
+  routePath: string | undefined,
+  lang: string,
+  sourceLang: string,
+): string {
+  if (!routePath) return "";
+  const normalized = routePath.replace(/\.html$/, "").replace(/\/$/, "") || "/";
+  if (lang !== sourceLang && normalized.startsWith(`/${lang}`)) {
+    const stripped = normalized.slice(lang.length + 1);
+    return stripped || "/";
+  }
+  return normalized;
+}
+
 export function Layout(props: ComponentProps<typeof BaseLayout>) {
+  const { page } = usePage();
+  const { site } = useSite();
   const lang = useLang();
   const t = useI18n<Record<string, string>>();
   useEffect(() => {
@@ -48,7 +71,33 @@ export function Layout(props: ComponentProps<typeof BaseLayout>) {
       },
     });
   }, [lang, t]);
-  return <BaseLayout {...props} />;
+
+  const route = pureRoutePath(page?.routePath, lang, site.lang);
+  const isDocSubpage =
+    !import.meta.env.SSG_MD &&
+    page?.pageType !== "home" &&
+    page?.pageType !== "404";
+
+  const beforeDocContent =
+    props.beforeDocContent ??
+    (isDocSubpage && route === "/lino" ? <LinoDesktopPreview /> : undefined);
+
+  const afterDocContent =
+    props.afterDocContent ??
+    (isDocSubpage && route === "/developers" ? (
+      <DevelopersStackDiagram />
+    ) : undefined);
+
+  const bottom = props.bottom ?? (isDocSubpage ? <SiteFooter /> : undefined);
+
+  return (
+    <BaseLayout
+      {...props}
+      beforeDocContent={beforeDocContent}
+      afterDocContent={afterDocContent}
+      bottom={bottom}
+    />
+  );
 }
 
 // Rspress emits the synthetic 404 page only as HTML. Remove this override
@@ -100,7 +149,7 @@ export function LlmsHint() {
 // Remove when the pinned `@rspress/core` localizes this heading.
 function HomeLayoutMarkdown() {
   const { frontmatter } = useFrontmatter();
-  const t = useI18n<{ featuresHeading: string }>();
+  const t = useI18n<Record<string, string>>();
   const lang = useLang();
   const hero = frontmatter?.hero;
   const features = frontmatter?.features;
@@ -127,6 +176,18 @@ function HomeLayoutMarkdown() {
       );
     }
   }
+  lines.push(
+    "## Lino",
+    "",
+    t("home.lino.summary"),
+    "",
+    `- ${t("home.lino.point1")}`,
+    `- ${t("home.lino.point2")}`,
+    `- ${t("home.lino.point3")}`,
+    "",
+    `[${t("home.lino.cta")}](${localizeInternalHref("/lino", lang)})`,
+    "",
+  );
   if (features && features.length > 0) {
     lines.push(`## ${t("featuresHeading")}`, "");
     for (const feature of features) {
@@ -138,13 +199,24 @@ function HomeLayoutMarkdown() {
     }
     lines.push("");
   }
+  lines.push(
+    `## ${t("home.why.heading")}`,
+    "",
+    `- **${t("home.why.hardware.title")}**: ${t("home.why.hardware.body")}`,
+    `- **${t("home.why.boundaries.title")}**: ${t("home.why.boundaries.body")}`,
+    `- **${t("home.why.open.title")}**: ${t("home.why.open.body")}`,
+    "",
+    `[${t("home.why.privacyCta")}](${localizeInternalHref("/privacy", lang)}) | [${t("home.why.aboutCta")}](${localizeInternalHref("/about", lang)}) | [${t("nav.docs")}](${localizeCrossSiteHref("https://docs.delino.io", lang)})`,
+    "",
+  );
   return <>{lines.join("\n")}</>;
 }
 
 // Workaround: the Rspress 2.1.6 default HTML `HomeLayout` renders no `main`
 // landmark, so landmark navigation cannot reach the page content. This export
-// renders the default parts in the default order with the hero and the feature
-// cards in one `main`. The background and the footer stay outside it.
+// renders the default parts in the default order with the hero, Lino
+// spotlight, developer feature cards and trust summary in one `main`. The
+// background and the footer stay outside it.
 // Scope: delino-site only.
 // Remove when the pinned `@rspress/core` renders a `main` on its home page.
 export function HomeLayout({
@@ -166,11 +238,14 @@ export function HomeLayout({
           afterHeroActions={afterHeroActions}
         />
         {afterHero}
+        <LinoSpotlight />
         {beforeFeatures}
+        <DevelopersSectionHeader />
         <HomeFeature />
         {afterFeatures}
+        <WhyDelino />
       </main>
-      <HomeFooter />
+      <SiteFooter />
     </>
   );
 }
