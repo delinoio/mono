@@ -154,6 +154,71 @@ describe("Drawer description in server markup", () => {
     ]);
   });
 
+  test("does not guess a description from a caller content ID", () => {
+    for (const id of ["filters-content", "filters"]) {
+      const container = serverRender(
+        <Drawer defaultOpen>
+          <DrawerContent id={id}>
+            <DrawerTitle>Filters</DrawerTitle>
+            <DrawerDescription>Narrow the list.</DrawerDescription>
+          </DrawerContent>
+        </Drawer>,
+      );
+      const dialog = dialogOf(container);
+      expect(dialog.id).toBe(id);
+      expect(dialog.hasAttribute("aria-describedby")).toBe(false);
+      container.remove();
+    }
+  });
+
+  test("does not guess a description from a render element ID", () => {
+    const container = serverRender(
+      <Drawer defaultOpen>
+        <DrawerContent render={<section id="filters-content" />}>
+          <DrawerTitle>Filters</DrawerTitle>
+          <DrawerDescription>Narrow the list.</DrawerDescription>
+        </DrawerContent>
+      </Drawer>,
+    );
+    const dialog = dialogOf(container);
+    expect(dialog.id).toBe("filters-content");
+    expect(dialog.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  test("keeps a caller content ID stable through hydration", async () => {
+    const tree = (
+      <Drawer defaultOpen>
+        <DrawerContent id="filters-content">
+          <DrawerTitle>Filters</DrawerTitle>
+          <DrawerDescription>Narrow the list.</DrawerDescription>
+        </DrawerContent>
+      </Drawer>
+    );
+    const container = serverRender(tree);
+    const dialog = dialogOf(container);
+    const errors: unknown[] = [];
+    const logged = rs.spyOn(console, "error").mockImplementation(() => {});
+    let root: ReturnType<typeof hydrateRoot> | undefined;
+    await act(async () => {
+      root = hydrateRoot(container, tree, {
+        onRecoverableError: (error) => errors.push(error),
+      });
+    });
+    const reported = logged.mock.calls.slice();
+    logged.mockRestore();
+    expect(errors).toEqual([]);
+    expect(reported).toEqual([]);
+    expect(dialogOf(container)).toBe(dialog);
+    const described = referenced(container, dialog, "aria-describedby");
+    // After binding, the SDK links the real description or nothing, never a
+    // guessed ID that points at no element.
+    for (const matches of described) {
+      expect(matches).toHaveLength(1);
+    }
+    expectNoDuplicateIds(container);
+    await act(async () => root?.unmount());
+  });
+
   test("keeps the references after hydration without a mismatch", async () => {
     const container = serverRender(WITH_DESCRIPTION);
     const dialog = dialogOf(container);
