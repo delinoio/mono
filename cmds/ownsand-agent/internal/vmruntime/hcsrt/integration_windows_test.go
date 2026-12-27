@@ -3,6 +3,7 @@
 package hcsrt_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -243,6 +244,35 @@ func hostLANAddress() (addr, reason string) {
 	return pickHostLANAddress(os.Getenv(envLANAddr), addrs, err)
 }
 
+// consoleTail returns the last 4096 bytes of a console log, for diagnostics.
+func consoleTail(b []byte) []byte {
+	return b[max(len(b)-4096, 0):]
+}
+
+// consoleMarkerWait bounds the wait for a marker in console.log, and
+// consoleMarkerPoll is the pause between two reads.
+const (
+	consoleMarkerWait = 30 * time.Second
+	consoleMarkerPoll = 100 * time.Millisecond
+)
+
+// waitForConsoleMarker reads the console log at path until it contains marker
+// or ctx ends. The runtime copies the COM1 output on its own goroutine, so the
+// log can be behind a guest that already answers exec requests.
+func waitForConsoleMarker(ctx context.Context, path, marker string) error {
+	for {
+		b, err := os.ReadFile(path)
+		if bytes.Contains(b, []byte(marker)) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s has no %q (%d bytes, last read error %v, tail %q): %w", path, marker, len(b), err, consoleTail(b), ctx.Err())
+		case <-time.After(consoleMarkerPoll):
+		}
+	}
+}
+
 // logFailedVMConsoles logs the end of each VM console after a test failure.
 // Defer it so it runs before the resource cleanups, even if setup calls Fatal.
 func logFailedVMConsoles(t *testing.T, vmsDir string) {
@@ -255,10 +285,7 @@ func logFailedVMConsoles(t *testing.T, vmsDir string) {
 		if err != nil {
 			continue
 		}
-		if len(b) > 4096 {
-			b = b[len(b)-4096:]
-		}
-		t.Logf("%s:\n%s", p, b)
+		t.Logf("%s:\n%s", p, consoleTail(b))
 	}
 }
 
@@ -354,8 +381,10 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 	t.Logf("guest: %s", strings.TrimSpace(out))
 	// The runtime copies the COM1 output (the kernel console) of the VM to
 	// console.log as a client of the port's named pipe.
-	if b, err := os.ReadFile(filepath.Join(vmsDir, sb.GetSandboxId(), "console.log")); err != nil || !strings.Contains(string(b), "Linux version") {
-		t.Fatalf("console.log has no kernel output (%d bytes): %v", len(b), err)
+	consoleCtx, cancelConsole := context.WithTimeout(t.Context(), consoleMarkerWait)
+	defer cancelConsole()
+	if err := waitForConsoleMarker(consoleCtx, filepath.Join(vmsDir, sb.GetSandboxId(), "console.log"), "Linux version"); err != nil {
+		t.Fatalf("console.log has no kernel output: %v", err)
 	}
 	// The root file system grew to the 2 GiB disk at boot (the base image
 	// is 512 MiB): more than 1.5 GiB in 1 KiB blocks.
