@@ -150,7 +150,7 @@ La réponse contient désormais `"model":"demo-v2"`.
 
 ## Nettoyage
 
-1. Dans le deuxième terminal, révoquez vos sessions si vous souhaitez y mettre fin avant leur expiration. Dans la console, sélectionnez **Se déconnecter**. Une session expire au bout de 12 heures.
+1. Une session expire au bout de 12 heures. Pour y mettre fin plus tôt, sélectionnez **Se déconnecter** dans la console. Pour la session du deuxième terminal, utilisez `delino-gateway rpc session.list` et `session.revoke`.
 2. Effacez les identifiants du terminal :
 
    ```bash

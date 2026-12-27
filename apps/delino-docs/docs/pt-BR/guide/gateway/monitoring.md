@@ -48,7 +48,7 @@ Abra **Integridade**. A aba **Integridade do serviço** mostra uma linha para ca
 
 Somente erros de servidor, interrupções de conexão e tempos limite excedidos contam como falhas aqui. Solicitações recusadas e problemas com a chave do provedor não contam.
 
-Esta página descreve solicitações reais. A decisão de interromper o uso de uma rota segue outras regras. Consulte [Integridade e recuperação](/pt-BR/guide/gateway/routing#health). A página **Provedores** mostra esse estado.
+A página **Integridade** mostra os resultados das solicitações reais. O gateway segue outras regras para decidir se deixa de usar uma rota. Consulte [Integridade e recuperação](/pt-BR/guide/gateway/routing#health). A página **Provedores** mostra esse estado.
 
 ## Enviar alertas para um webhook {#alerts}
 

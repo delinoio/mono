@@ -48,7 +48,7 @@ Ouvrez **Santé**. L’onglet **Santé des services** affiche une ligne pour cha
 
 Seules les erreurs de serveur, les ruptures de connexion et les dépassements de délai sont comptabilisés ici comme des échecs. Les refus de requête et les problèmes de clé du fournisseur ne le sont pas.
 
-Cette page décrit les requêtes réelles. La décision de cesser d’utiliser une route obéit à d’autres règles. Consultez [État de santé et rétablissement](/fr/guide/gateway/routing#health). La page **Fournisseurs** affiche cet état.
+La page **État** présente les résultats des requêtes réelles. La passerelle applique d’autres règles lorsqu’elle décide de cesser d’utiliser une route. Consultez [État de santé et rétablissement](/fr/guide/gateway/routing#health). La page **Fournisseurs** affiche cet état.
 
 ## Envoyer des alertes à un webhook {#alerts}
 

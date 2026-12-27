@@ -48,7 +48,7 @@ Eine abgelehnte Anfrage zeigt nicht an, warum die einzelnen Routen abgelehnt wur
 
 Nur Serverfehler, Verbindungsabbrüche und Zeitüberschreitungen zählen hier als Fehler. Eine abgelehnte Anfrage oder ein Problem mit dem Anbieterschlüssel zählt nicht als Fehler.
 
-Diese Seite beschreibt echte Anfragen. Für die Entscheidung, eine Route nicht mehr zu verwenden, gelten andere Regeln. Siehe [Zustand und Wiederherstellung](/de/guide/gateway/routing#health). Diesen Zustand sehen Sie unter **Anbieter**.
+Die Seite **Zustand** zeigt die Ergebnisse echter Anfragen. Ob das Gateway eine Route nicht mehr verwendet, entscheidet es nach anderen Regeln. Siehe [Zustand und Wiederherstellung](/de/guide/gateway/routing#health). Diesen Zustand sehen Sie unter **Anbieter**.
 
 ## Warnmeldungen an einen Webhook senden {#alerts}
 

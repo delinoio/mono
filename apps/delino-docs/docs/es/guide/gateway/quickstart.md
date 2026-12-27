@@ -150,7 +150,7 @@ La respuesta ahora contiene `"model":"demo-v2"`.
 
 ## Limpieza
 
-1. En la segunda terminal, revoque sus sesiones si quiere cerrarlas antes de que caduquen. En la consola, seleccione **Cerrar sesión**. Las sesiones caducan al cabo de 12 horas.
+1. Las sesiones caducan al cabo de 12 horas. Para cerrarlas antes, seleccione **Cerrar sesión** en la consola. Para la sesión de la segunda terminal, use `delino-gateway rpc session.list` y `session.revoke`.
 2. Elimine las credenciales de la terminal:
 
    ```bash

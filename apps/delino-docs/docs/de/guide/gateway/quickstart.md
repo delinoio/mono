@@ -150,7 +150,7 @@ Die Antwort enthält jetzt `"model":"demo-v2"`.
 
 ## Aufräumen
 
-1. Widerrufen Sie im zweiten Terminal Ihre Sitzungen, wenn sie nicht bis zu ihrem Ablauf gültig bleiben sollen. Wählen Sie in der Konsole **Abmelden** aus. Eine Sitzung läuft nach 12 Stunden ab.
+1. Eine Sitzung läuft nach 12 Stunden ab. Um Sitzungen früher zu beenden, wählen Sie in der Konsole **Abmelden** aus. Für die Sitzung im zweiten Terminal verwenden Sie `delino-gateway rpc session.list` und `session.revoke`.
 2. Entfernen Sie die Zugangsdaten aus dem Terminal:
 
    ```bash

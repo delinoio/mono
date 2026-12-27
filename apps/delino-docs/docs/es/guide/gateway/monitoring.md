@@ -48,7 +48,7 @@ Abra **Estado**. La pestaña **Estado del servicio** muestra una fila por cada c
 
 Aquí solo se consideran fallos los errores del servidor, las interrupciones de conexión y los tiempos de espera agotados. No se consideran fallos las solicitudes rechazadas ni los problemas con la clave del proveedor.
 
-Esta página describe solicitudes reales. La decisión de dejar de usar una ruta se rige por otras reglas. Consulte [Estado y recuperación](/es/guide/gateway/routing#health). **Proveedores** muestra este estado.
+La página **Estado** muestra los resultados de las solicitudes reales. La puerta de enlace sigue otras reglas para decidir si deja de usar una ruta. Consulte [Estado y recuperación](/es/guide/gateway/routing#health). **Proveedores** muestra ese estado.
 
 ## Enviar alertas a un webhook {#alerts}
 
