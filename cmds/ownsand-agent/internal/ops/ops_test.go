@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1669,6 +1670,257 @@ func TestReadContinuationAcrossUUIDCaseKeepsTheSnapshot(t *testing.T) {
 			read(tc.secondUpper, tc.secondRelay, 4)
 		})
 	}
+}
+
+// writeReq returns the first call of a write of data to path.
+func (e *env) writeReq(path, data string) *ownsandv1.WriteFileRequest {
+	return &ownsandv1.WriteFileRequest{
+		OrganizationId: orgID, SandboxId: e.sandbox,
+		WriteId: newID(e.t), Path: path, BindingSalt: salt(), Data: []byte(data),
+	}
+}
+
+// writeChunk returns a later call of the write of first, without the bound
+// fields.
+func writeChunk(first *ownsandv1.WriteFileRequest, offset int64, data string) *ownsandv1.WriteFileRequest {
+	return &ownsandv1.WriteFileRequest{
+		OrganizationId: first.GetOrganizationId(), SandboxId: first.GetSandboxId(),
+		WriteId: first.GetWriteId(), Offset: offset, Data: []byte(data),
+	}
+}
+
+func finishing(req *ownsandv1.WriteFileRequest, size int64) *ownsandv1.WriteFileRequest {
+	req = proto.Clone(req).(*ownsandv1.WriteFileRequest)
+	req.Finish = &ownsandv1.WriteFileFinish{SizeBytes: size, Mode: 0o644}
+	return req
+}
+
+func upperID(req *ownsandv1.WriteFileRequest) *ownsandv1.WriteFileRequest {
+	req = proto.Clone(req).(*ownsandv1.WriteFileRequest)
+	req.WriteId = strings.ToUpper(req.GetWriteId())
+	return req
+}
+
+// requireWritten sends a write call that must succeed and checks that the
+// acknowledgement echoes the text of the call.
+func (e *env) requireWritten(req *ownsandv1.WriteFileRequest, grant *ops.GrantCheck) *ownsandv1.WriteFileResponse {
+	e.t.Helper()
+	out, frames, _ := e.handle(req, grant)
+	res := first(frames).GetFileWriteResult()
+	if out.Error != nil || len(frames) != 1 || res.GetWriteId() != req.GetWriteId() ||
+		res.GetOffset() != req.GetOffset() || res.GetLength() != int64(len(req.GetData())) ||
+		res.GetFinished() != (req.GetFinish() != nil) || out.Finished != res.GetFinished() ||
+		res.GetSizeBytes() != req.GetFinish().GetSizeBytes() {
+		e.t.Fatalf("write %s at offset %d: outcome %+v, frames %v", req.GetWriteId(), req.GetOffset(), out, frames)
+	}
+	return res
+}
+
+// requireStaging checks the staging files next to the targets in dir.
+func requireStaging(t *testing.T, dir string, writeIDs ...string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want []string
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".tmp") {
+			got = append(got, entry.Name())
+		}
+	}
+	for _, id := range writeIDs {
+		want = append(want, ".ownsand-"+strings.ToLower(id)+".tmp")
+	}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("staging files %v, want %v", got, want)
+	}
+}
+
+func requireContent(t *testing.T, path, want string) {
+	t.Helper()
+	if got, err := os.ReadFile(path); err != nil || string(got) != want {
+		t.Fatalf("content of %s: %q, %v, want %q", path, got, err, want)
+	}
+}
+
+// Two spellings of one write_id name one write. A peer request arrives as the
+// caller wrote it, and the control plane forwards a relay request in lowercase
+// with a grant over the lowercase text.
+func TestWriteContinuationAcrossUUIDCase(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		firstUpper, secondUpper bool
+		firstRelay, secondRelay bool
+	}{
+		{name: "uppercase peer then lowercase peer", firstUpper: true},
+		{name: "lowercase peer then uppercase peer", secondUpper: true},
+		{name: "uppercase peer then relay", firstUpper: true, secondRelay: true},
+		{name: "relay then uppercase peer", firstRelay: true, secondUpper: true},
+		{name: "uppercase peer continuation", firstUpper: true, secondUpper: true},
+		{name: "lowercase peer continuation"},
+		{name: "relay continuation", firstRelay: true, secondRelay: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			dir := t.TempDir()
+			req := e.writeReq(filepath.Join(dir, "f"), "abcd")
+			grant := &ops.GrantCheck{Kind: ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, OperationID: req.GetWriteId(), Digest: relaybinding.WriteFileDigest(req)}
+			start, rest := req, finishing(writeChunk(req, 4, "efgh"), 8)
+			var startGrant, restGrant *ops.GrantCheck
+			if tc.firstUpper {
+				start = upperID(start)
+			}
+			if tc.secondUpper {
+				rest = upperID(rest)
+			}
+			if tc.firstRelay {
+				startGrant = grant
+			}
+			if tc.secondRelay {
+				restGrant = grant
+			}
+			e.requireWritten(start, startGrant)
+			requireStaging(t, dir, req.GetWriteId())
+			e.requireWritten(rest, restGrant)
+			requireContent(t, req.GetPath(), "abcdefgh")
+			requireStaging(t, dir)
+		})
+	}
+}
+
+func TestWriteRetryInTheOtherUUIDCase(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		upper bool
+	}{
+		{name: "lowercase then uppercase"},
+		{name: "uppercase then lowercase", upper: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			dir := t.TempDir()
+			original := e.writeReq(filepath.Join(dir, "f"), "abcd")
+			retry := upperID(original)
+			if tc.upper {
+				original, retry = retry, original
+			}
+
+			e.requireWritten(original, nil)
+			e.requireWritten(retry, nil)
+			requireStaging(t, dir, original.GetWriteId())
+
+			// A changed bound field fails in both spellings.
+			for _, spelling := range []*ownsandv1.WriteFileRequest{original, retry} {
+				changed := proto.Clone(spelling).(*ownsandv1.WriteFileRequest)
+				changed.Path = filepath.Join(dir, "other")
+				e.requireFileOpError(changed, ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED, "request does not match the recorded operation")
+			}
+			requireStaging(t, dir, original.GetWriteId())
+
+			finish := finishing(writeChunk(retry, 4, ""), 4)
+			result := e.requireWritten(finish, nil)
+			requireContent(t, original.GetPath(), "abcd")
+			requireStaging(t, dir)
+			published, err := os.Stat(original.GetPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// A retry after the finish never writes the target again.
+			for _, spelling := range []*ownsandv1.WriteFileRequest{original, retry} {
+				// The retained finish returns the same result.
+				again := e.requireWritten(finishing(writeChunk(spelling, 4, ""), 4), nil)
+				want := proto.Clone(result).(*ownsandv1.WriteFileResponse)
+				want.WriteId = spelling.GetWriteId()
+				if !proto.Equal(again, want) {
+					t.Fatalf("repeated finish: %v, want %v", again, want)
+				}
+				out, _, _ := e.handle(spelling, nil)
+				if out.Error.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION || out.Error.GetMessage() != "write already finished" {
+					t.Fatalf("first call after the finish: %+v", out)
+				}
+			}
+			requireStaging(t, dir)
+			requireContent(t, original.GetPath(), "abcd")
+			if now, err := os.Stat(original.GetPath()); err != nil || !os.SameFile(published, now) || !now.ModTime().Equal(published.ModTime()) {
+				t.Fatalf("target was published again: %v, %v", now, err)
+			}
+		})
+	}
+}
+
+// A write that one call finishes returns its result to a retry in either case.
+func TestSingleCallWriteRetryInTheOtherUUIDCase(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	req := finishing(e.writeReq(filepath.Join(dir, "f"), "abcd"), 4)
+	e.requireWritten(upperID(req), nil)
+	published, err := os.Stat(req.GetPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.requireWritten(req, nil)
+	e.requireWritten(upperID(req), nil)
+	requireStaging(t, dir)
+	requireContent(t, req.GetPath(), "abcd")
+	if now, err := os.Stat(req.GetPath()); err != nil || !os.SameFile(published, now) || !now.ModTime().Equal(published.ModTime()) {
+		t.Fatalf("target was published again: %v, %v", now, err)
+	}
+}
+
+func TestWriteIDsThatDifferInMoreThanCaseStayDistinct(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	one := e.writeReq(filepath.Join(dir, "one"), "ab")
+	two := e.writeReq(filepath.Join(dir, "two"), "cd")
+	digit := "0"
+	if strings.HasSuffix(one.GetWriteId(), digit) {
+		digit = "1"
+	}
+	two.WriteId = one.GetWriteId()[:len(one.GetWriteId())-1] + digit
+
+	e.requireWritten(upperID(one), nil)
+	e.requireWritten(two, nil)
+	requireStaging(t, dir, one.GetWriteId(), two.GetWriteId())
+	e.requireWritten(finishing(writeChunk(one, 2, "ef"), 4), nil)
+	e.requireWritten(upperID(finishing(writeChunk(two, 2, "gh"), 4)), nil)
+	requireContent(t, one.GetPath(), "abef")
+	requireContent(t, two.GetPath(), "cdgh")
+	requireStaging(t, dir)
+}
+
+func TestWriteIDRejections(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	const unknownMessage = "unknown operation; the first call must carry the path and the binding salt"
+	unknown := writeChunk(e.writeReq(filepath.Join(dir, "f"), ""), 0, "x")
+	for _, req := range []*ownsandv1.WriteFileRequest{upperID(unknown), unknown, upperID(unknown)} {
+		e.requireFileOpError(req, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, unknownMessage)
+	}
+
+	valid := unknown.GetWriteId()
+	for _, id := range []string{
+		"", "not-a-uuid", valid[:35], valid + "0", "g" + valid[1:], strings.ReplaceAll(valid, "-", ""),
+		// A UUID v4.
+		valid[:14] + "4" + valid[15:],
+	} {
+		req := e.writeReq(filepath.Join(dir, "f"), "x")
+		req.WriteId = strings.ToUpper(id)
+		out, _, _ := e.handle(req, nil)
+		if out.Error.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT {
+			t.Fatalf("write_id %q: %+v", req.GetWriteId(), out)
+		}
+	}
+
+	// A relay grant for another operation does not admit the write.
+	req := e.writeReq(filepath.Join(dir, "f"), "x")
+	grant := &ops.GrantCheck{Kind: ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, OperationID: newID(t), Digest: relaybinding.WriteFileDigest(req)}
+	if out, _, _ := e.handle(req, grant); out.Error.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED {
+		t.Fatalf("grant for another operation: %+v", out)
+	}
+	requireStaging(t, dir)
 }
 
 func (e *env) readReq(path string) *ownsandv1.ReadFileRequest {
