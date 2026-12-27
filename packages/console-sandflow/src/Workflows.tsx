@@ -10,7 +10,7 @@ import {
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import { AppShell, AppSidebar } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { suiteLink } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { MemoryPanel } from "./Memory.tsx";
@@ -212,17 +212,38 @@ function Editor({
   const goal = draft.mode === Mode.GOAL;
   const nameTooLong =
     new TextEncoder().encode(draft.name).length > nameByteLimit;
+  // The required attribute accepts a blank name, but SaveWorkflow does not.
+  const nameBlank = !draft.name.trim();
+  // Counts the submissions that the name stopped.
+  const [nameRejections, rejectName] = useState(0);
+  const nameError = nameTooLong
+    ? t("nameTooLong")
+    : nameRejections && nameBlank
+      ? t("nameRequired")
+      : undefined;
   const nameErrorId = useId();
+  const nameField = useRef<HTMLDivElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const saveError = useRef<HTMLDivElement>(null);
   const save = useMutation(methods.saveWorkflow, { onSuccess: refresh });
+  // A small screen does not show the whole form. These effects run after the
+  // message renders, so that it is in view together with its target.
+  useEffect(() => {
+    if (nameRejections) reveal(nameInput.current, nameField.current);
+  }, [nameRejections]);
+  useEffect(() => {
+    if (save.error) reveal(saveError.current, saveError.current);
+  }, [save.error]);
   return (
     <form
       className="stack"
       onSubmit={(event) => {
         event.preventDefault();
         if (save.isPending) return;
-        if (nameTooLong) {
+        if (nameTooLong || nameBlank) {
           // An error from an earlier attempt does not describe this draft.
           save.reset();
+          rejectName((count) => count + 1);
           return;
         }
         save.mutate(
@@ -243,21 +264,22 @@ function Editor({
     >
       <fieldset className="stack" disabled={save.isPending}>
         <div className="columns">
-          <div className="stack compact">
+          <div ref={nameField} className="stack compact">
             <label>
               {t("name")}
               <input
+                ref={nameInput}
                 autoFocus={autoFocus}
                 value={draft.name}
                 required
-                aria-invalid={nameTooLong || undefined}
-                aria-describedby={nameTooLong ? nameErrorId : undefined}
+                aria-invalid={nameError ? true : undefined}
+                aria-describedby={nameError ? nameErrorId : undefined}
                 onChange={(e) => update({ name: e.target.value })}
               />
             </label>
-            {nameTooLong && (
+            {nameError && (
               <small id={nameErrorId} className="field-error" role="status">
-                {t("nameTooLong")}
+                {nameError}
               </small>
             )}
           </div>
@@ -386,7 +408,11 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         </div>
         <small>{t("triggerHint")}</small>
       </fieldset>
-      <Problem error={save.error} />
+      {save.error && (
+        <div ref={saveError} tabIndex={-1}>
+          <Problem error={save.error} />
+        </div>
+      )}
       <div>
         <Button
           type="submit"
@@ -397,6 +423,12 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
       </div>
     </form>
   );
+}
+
+// Focuses the target and scrolls only as far as needed to show the content.
+function reveal(target: HTMLElement | null, content: HTMLElement | null) {
+  target?.focus({ preventScroll: true });
+  content?.scrollIntoView({ block: "nearest" });
 }
 
 function ContextPicker({

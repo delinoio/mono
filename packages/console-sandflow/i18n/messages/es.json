@@ -3,6 +3,7 @@
   "new": "Nuevo",
   "newWorkflow": "Nuevo flujo de trabajo",
   "name": "Nombre del flujo",
+  "nameRequired": "Introduzca un nombre para el flujo.",
   "nameTooLong": "El nombre supera los 200 bytes en UTF-8. Acórtelo y vuelva a guardar.",
   "mode": "Modo de creación",
   "goal": "Objetivo",

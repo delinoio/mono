@@ -3,6 +3,7 @@
   "new": "Nouveau",
   "newWorkflow": "Nouveau flux de travail",
   "name": "Nom du flux",
+  "nameRequired": "Saisissez un nom de flux.",
   "nameTooLong": "Le nom dépasse 200 octets en UTF-8. Raccourcissez-le et enregistrez à nouveau.",
   "mode": "Mode de création",
   "goal": "Objectif",

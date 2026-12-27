@@ -264,6 +264,64 @@ test.each([
   },
 );
 
+test("brings a blank name or a failed save into view", async () => {
+  const revealed: Element[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function () {
+    revealed.push(this);
+  };
+  let saves = 0;
+  try {
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      saveWorkflow: () => {
+        saves += 1;
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByText("Linux dev");
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    const input = screen.getByLabelText(messages.name) as HTMLInputElement;
+    const submit = () =>
+      fireEvent.click(screen.getByRole("button", { name: messages.save }));
+
+    enter(messages.name, "    ");
+    expect(screen.queryByText(messages.nameRequired)).toBeNull();
+    submit();
+    const error = await screen.findByText(messages.nameRequired);
+    expect(input.getAttribute("aria-describedby")).toBe(error.id);
+    expect(document.activeElement).toBe(input);
+    expect(revealed).toHaveLength(1);
+    expect(revealed[0].contains(input)).toBe(true);
+    expect(revealed[0].contains(error)).toBe(true);
+    expect(saves).toBe(0);
+
+    // A second attempt shows the field again after the user leaves it.
+    input.blur();
+    submit();
+    await waitFor(() => expect(revealed).toHaveLength(2));
+    expect(document.activeElement).toBe(input);
+
+    enter(messages.name, "Release check");
+    expect(screen.queryByText(messages.nameRequired)).toBeNull();
+    for (const attempt of [1, 2]) {
+      submit();
+      await waitFor(() => expect(revealed).toHaveLength(2 + attempt));
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toContain("not saved");
+      expect(revealed.at(-1)?.contains(alert)).toBe(true);
+      expect(document.activeElement).toBe(revealed.at(-1));
+    }
+    expect(saves).toBe(2);
+  } finally {
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
 test("reuses a delivery ID when retrying a lost start response", async () => {
   const ids: string[] = [];
   mount(<Workflows />, {
