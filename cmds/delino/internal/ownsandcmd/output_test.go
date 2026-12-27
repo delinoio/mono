@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -555,6 +556,13 @@ func TestPrintTableAlignment(t *testing.T) {
 			want:    "NAME  ROLE\n\u24c2\ufe0f    owner\n\u24c2     owner\nab    owner\n",
 		},
 		{
+			// Geometric shapes and similar bases take two cells with U+FE0F.
+			name:    "qualified play button",
+			headers: []string{"NAME", "ROLE"},
+			rows:    [][]string{{"\u25b6\ufe0f", "owner"}, {"\u2708\ufe0f", "owner"}, {"\u25b6", "owner"}, {"abcd", "owner"}},
+			want:    "NAME  ROLE\n\u25b6\ufe0f    owner\n\u2708\ufe0f    owner\n\u25b6     owner\nabcd  owner\n",
+		},
+		{
 			name:    "keycaps",
 			headers: []string{"NAME", "ROLE"},
 			rows:    [][]string{{"1\ufe0f\u20e3", "owner"}, {"ab", "owner"}, {"#\ufe0f\u20e3", "owner"}, {"1", "owner"}},
@@ -630,6 +638,16 @@ func TestDisplayWidth(t *testing.T) {
 		{"qualified trade mark sign then text", "\u2122\ufe0fab", 4},
 		{"qualified circled m", "\u24c2\ufe0f", 2},
 		{"plain circled m", "\u24c2", 1},
+		{"qualified play button", "\u25b6\ufe0f", 2},
+		{"qualified reverse button", "\u25c0\ufe0f", 2},
+		{"qualified small square", "\u25aa\ufe0f", 2},
+		{"qualified medium square", "\u25fb\ufe0f", 2},
+		{"qualified curving arrow", "\u2934\ufe0f", 2},
+		{"qualified A button blood type", "\U0001f170\ufe0f", 2},
+		{"plain play button", "\u25b6", 1},
+		{"qualified play button then text", "\u25b6\ufe0fab", 4},
+		{"selector after text does not widen play button", "\u25b6a\ufe0f", 2},
+		{"play button with modifier keeps both widths", "\u25b6\U0001f3fd", 3},
 		{"qualified circled m then text", "\u24c2\ufe0fab", 4},
 		{"plain digit", "1", 1},
 		{"plain digits", "123", 3},
@@ -656,6 +674,24 @@ func TestDisplayWidth(t *testing.T) {
 				t.Errorf("displayWidth(%q) = %d, want %d", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestDisplayWidthWidensEveryVariationBase checks that every character with a
+// registered emoji variation sequence takes two cells with U+FE0F.
+func TestDisplayWidthWidensEveryVariationBase(t *testing.T) {
+	count := 0
+	for r := rune(0); r <= utf8.MaxRune; r++ {
+		if !term.IsEmojiVariationBase(r) {
+			continue
+		}
+		count++
+		if got := displayWidth(string(r) + "\ufe0f"); got != 2 {
+			t.Errorf("displayWidth(%U U+FE0F) = %d, want 2", r, got)
+		}
+	}
+	if count == 0 {
+		t.Fatal("no emoji variation base")
 	}
 }
 

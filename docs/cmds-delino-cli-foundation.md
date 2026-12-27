@@ -8,7 +8,7 @@ This contract owns the shared parts of the `delino` command, component `delino-c
 - `cmds/delino/internal/cli`: shared commands and the selection of a service.
 - `cmds/delino/internal/signin`: the sign-in and the access tokens of the services.
 - `cmds/delino/internal/protoview`: the values that the service commands print from protobuf messages: JSON field names, the `key: value` pairs of text mode, enum names and times.
-- `cmds/delino/internal/term`: colors, escaping of untrusted text and the log format.
+- `cmds/delino/internal/term`: colors, escaping of untrusted text, the log format and the Unicode list of emoji variation bases that the text tables use to measure cells.
 - `cmds/delino/internal/version`: the release version.
 
 The credential file is in `cmds/internal/credstore` and the Logto device flow is in `internal/logto`. The command uses Apache-2.0 and must not import code from `servers/`.

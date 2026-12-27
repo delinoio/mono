@@ -57,7 +57,7 @@ const (
 )
 
 // parseFormat accepts only "text" and "json". An explicitly empty value is
-// unsupported: an omitted --output keeps the "text" default that newApp sets
+// unsupported: an omitted --output keeps the "text" default that run sets
 // before parsing, so "" can only come from a supplied empty value.
 func parseFormat(s string) (Format, error) {
 	switch s {
@@ -310,10 +310,23 @@ func (a *app) registerGlobals(fs *flag.FlagSet) {
 	fs.StringVar(&a.g.transport, "transport", a.g.transport, "data path transport: auto, peer-to-peer or relay (env "+EnvTransport+")")
 }
 
+// unsetGlobals returns the global settings of an invocation that passes no
+// global flag.
+func unsetGlobals() globals {
+	return globals{format: formatFlag{value: "text"}}
+}
+
 func (a *app) newFlags(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	a.registerGlobals(fs)
+	// The registration takes the current values as defaults, and the flags
+	// before the command already set them. The help must show the default of
+	// an omitted flag, so copy the defaults of an unset registration. DefValue
+	// changes only the help text, not the values.
+	unset := flag.NewFlagSet(name, flag.ContinueOnError)
+	(&app{g: unsetGlobals()}).registerGlobals(unset)
+	unset.VisitAll(func(f *flag.Flag) { fs.Lookup(f.Name).DefValue = f.DefValue })
 	return fs
 }
 
@@ -606,7 +619,7 @@ const rootFlagSetName = "ownsand"
 
 func (a *app) run(ctx context.Context, args []string) error {
 	a.ctx = ctx
-	a.g.format.value = "text"
+	a.g = unsetGlobals()
 	root := a.newFlags(rootFlagSetName)
 	rest, terminated, err := a.parseUntil(root, args, 1)
 	if err != nil {
