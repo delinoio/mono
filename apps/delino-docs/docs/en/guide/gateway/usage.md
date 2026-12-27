@@ -31,13 +31,13 @@ These filters work with both actions: `Provider`, `Account`, `ProviderKey`, `Key
 
 The gateway uses the price that was valid when the request ran. A later price change does not change old records. The `Basis` of a record tells you the source of the amount:
 
-| Basis       | Meaning                                                                                                   |
-| ----------- | --------------------------------------------------------------------------------------------------------- |
-| `measured`  | Token counts from the provider, multiplied by the route's price.                                          |
-| `provider`  | The provider reported the cost, as OpenRouter does, or a person settled the request.                      |
-| `estimated` | The provider reported no token counts. The gateway used its own estimate before the request.              |
-| `free`      | The route is free.                                                                                        |
-| `unknown`   | The price or a quantity is missing. `Unpriced` counts these requests, and their cost is not in the total. |
+| Basis       | Meaning                                                                                                                          |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `measured`  | Token counts from the provider, multiplied by the route's price.                                                                 |
+| `provider`  | The provider reported the cost, as OpenRouter does, or a person settled the request.                                             |
+| `estimated` | The provider reported no token counts for a response that is not a stream. The gateway used its own estimate before the request. |
+| `free`      | The route is free.                                                                                                               |
+| `unknown`   | The price or a quantity is missing. `Unpriced` counts these requests, and their cost is not in the total.                        |
 
 An estimate uses 4 bytes per input token and at most 256 output tokens, so it can be much too low for a long answer. OpenAI-compatible streams report token counts only if the request asks for them. Send this field in each streaming chat request:
 
@@ -45,13 +45,15 @@ An estimate uses 4 bytes per input token and at most 256 output tokens, so it ca
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
+In versions later than 0.6.4, the gateway does not estimate a completed stream that reports no token counts. Unless the route is free, the request stays [unsettled](#settle), and its basis is `unknown` until you settle it.
+
 Input and output counts include cached and reasoning tokens. `CacheWrite` counts the tokens that the provider wrote to its cache. If neither the route nor the [model catalog](/guide/gateway/providers#models) has `CachedUSD` or `CacheWriteUSD`, the gateway uses the normal input price for them. [Anthropic cache writes](/guide/gateway/routing#price-tiers) are an exception: they cost more, by their lifetime. Without `ReasoningUSD`, it uses the output price.
 
 For a subscription, the cost is the value of the usage at list prices, not a charge from the provider. [Pools of your own accounts](/guide/gateway/account-pools#usage) shows how to compare it with the fee.
 
 ## Settle an uncertain request {#settle}
 
-A request is unsettled if the gateway does not know its final cost. Possible causes are a broken connection, a timeout after the request was sent, a cancelled stream, a blocked response or a gateway process that stopped. The status is `uncertain`, and the request keeps its reservation in all budgets.
+A request is unsettled if the gateway does not know its final cost. Possible causes are a broken connection, a timeout after the request was sent, a cancelled stream, a blocked response or a gateway process that stopped. For these causes, the status is `uncertain`. In versions later than 0.6.4, a completed stream without token counts on a route that is not free, and a [batch](/guide/gateway/inference-api#resources) whose usage is not recorded yet, are also unsettled, although the request did not fail. An unsettled request keeps its reservation in all budgets.
 
 1. In the console, open **Requests** and select the **Unsettled** filter. With the CLI:
 
