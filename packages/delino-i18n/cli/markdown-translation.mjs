@@ -925,9 +925,16 @@ export function maskMarkdownCodeAndDestinations(text) {
   });
 }
 
+// Replaces each code range with a token, runs `replace` on the result and puts
+// the code back. A block range starts with the indentation of its first line.
+// The indentation stays outside the token: it tells the list scan whether the
+// block belongs to a list item, and a token at column 0 would end the list.
 function maskCode(text, replace) {
   const bodyStart = text.match(FRONTMATTER)?.[0].length ?? 0;
-  const { code: ranges } = scanMarkdown(text, bodyStart);
+  const ranges = scanMarkdown(text, bodyStart).code.map(({ start, end }) => ({
+    start: start + /^[ \t]*/u.exec(text.slice(start, end))[0].length,
+    end,
+  }));
   const masked = replaceRanges(
     text,
     ranges,
