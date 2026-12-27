@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.ts";
 
 const compactViewportQuery = "(max-width: 900px)";
@@ -47,6 +47,18 @@ export function useRefresh() {
     await client.cancelQueries();
     await client.invalidateQueries();
   };
+}
+
+// A hidden view stays mounted and does not poll. Read again when it returns.
+export function useResume(visible: boolean, refetch: () => unknown) {
+  const hidden = useRef(false);
+  useEffect(() => {
+    if (!visible) hidden.current = true;
+    else if (hidden.current) {
+      hidden.current = false;
+      void refetch();
+    }
+  }, [visible, refetch]);
 }
 
 export function Problem({ error }: { error: Error | null }) {
