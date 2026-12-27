@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useMutation, useQuery } from "@connectrpc/connect-query";
+import { AccountService } from "@delino/accounts-protos/v1/account_pb";
+import { useQueryClient } from "@tanstack/react-query";
+import { Avatar, AvatarSize } from "delino-ui/avatar";
+import { Badge, BadgeVariant } from "delino-ui/badge";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { TextField } from "delino-ui/text-field";
+import { toast } from "delino-ui/toast";
+import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
+import { invalidateServices } from "../../api.ts";
+import { useAuth } from "../../auth.tsx";
+import {
+  Detail,
+  ErrorNotice,
+  Loading,
+  PageHeader,
+  RefetchNotice,
+} from "../../components/ui.tsx";
+import { formatDate } from "../../format.ts";
+import { checkAccountName } from "../../forms.ts";
+import { useCurrentI18n, useI18n } from "../../i18n.ts";
+import {
+  AccountCenterPath,
+  useLogtoAccountClient,
+} from "../../logto-account.tsx";
+import { AccountSection, RouteId, routePath } from "../../router.tsx";
+
+const MAX_AVATAR_FILE_BYTES = 2 * 1024 * 1024;
+const ALLOWED_AVATAR_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{1,30}[a-z0-9])$/;
+
+function initialsFor(name: string, fallback: string): string {
+  const source = name.trim() || fallback.trim();
+  if (!source) return "D";
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0]![0]}${parts[1]![0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
+
+async function readAvatarFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("invalid image data"));
+      }
+    };
+    reader.onerror = () => reject(new Error("read failed"));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function ProfileSection() {
+  const auth = useAuth();
+  const logtoAccount = useLogtoAccountClient();
+  const queryClient = useQueryClient();
+  const i18n = useI18n();
+  const currentI18n = useCurrentI18n(i18n);
+  const { lang, t } = i18n;
+
+  const query = useQuery(AccountService.method.getProfile, {});
+  const update = useMutation(AccountService.method.updateProfile);
+
+  const profile = query.data?.profile;
+  const [draft, setDraft] = useState<{
+    displayName?: string;
+    username?: string;
+    avatarUrl?: string;
+  }>({});
+  const [nameError, setNameError] = useState<string>();
+  const [usernameError, setUsernameError] = useState<string>();
+  const [photoError, setPhotoError] = useState<string>();
+  const [submitError, setSubmitError] = useState<unknown>();
+  const [saving, setSaving] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const displayName = draft.displayName ?? profile?.displayName ?? "";
+  const username = draft.username ?? profile?.username ?? "";
+  const avatarUrl = draft.avatarUrl ?? profile?.avatarUrl ?? "";
+  const userId = profile?.userId || auth.userId || "";
+  const primaryEmail = profile?.primaryEmail ?? "";
+  const emailVerified = profile?.emailVerified ?? false;
+  const changeEmailUrl = logtoAccount.accountCenterUrl(
+    AccountCenterPath.Email,
+    {
+      returnPath: routePath({
+        id: RouteId.Account,
+        section: AccountSection.Profile,
+      }),
+      lang,
+    },
+  );
+
+  const onPhotoSelected = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setPhotoError(undefined);
+    if (!ALLOWED_AVATAR_TYPES.has(file.type)) {
+      setPhotoError(t("account.profile.photoInvalidType"));
+      return;
+    }
+    if (file.size > MAX_AVATAR_FILE_BYTES) {
+      setPhotoError(t("account.profile.photoTooLarge"));
+      return;
+    }
+    try {
+      const dataUrl = await readAvatarFile(file);
+      setDraft((prev) => ({ ...prev, avatarUrl: dataUrl }));
+    } catch {
+      setPhotoError(t("account.profile.photoReadFailed"));
+    }
+  };
+
+  const onSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    setSubmitError(undefined);
+    const checkedName = checkAccountName(displayName, i18n);
+    const trimmedUsername = username.trim();
+    const invalidUsername =
+      trimmedUsername !== "" && !USERNAME_PATTERN.test(trimmedUsername);
+    setNameError(checkedName.ok ? undefined : checkedName.error);
+    setUsernameError(
+      invalidUsername ? t("account.profile.usernameInvalid") : undefined,
+    );
+    if (!checkedName.ok || invalidUsername) return;
+
+    setSaving(true);
+    try {
+      await update.mutateAsync({
+        displayName: checkedName.value,
+        username: trimmedUsername,
+        avatarUrl,
+      });
+      setDraft({});
+      await invalidateServices(queryClient, AccountService);
+      toast.success(currentI18n.current.t("account.profile.saved"));
+    } catch (error) {
+      setSubmitError(error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onCopyAccountId = async () => {
+    if (!userId) return;
+    try {
+      await navigator.clipboard?.writeText(userId);
+      toast.success(t("account.profile.accountIdCopied"));
+    } catch {
+      // Clipboard writes may be unavailable in restricted contexts.
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title={t("account.profile.title")}
+        description={t("account.profile.description")}
+      />
+      <RefetchNotice
+        error={query.isRefetchError ? query.error : undefined}
+        onRetry={() => query.refetch()}
+      />
+      {query.isPending ? (
+        <Loading label={t("account.profile.loading")} />
+      ) : query.error && profile === undefined ? (
+        <ErrorNotice error={query.error} onRetry={() => query.refetch()} />
+      ) : (
+        <div className="stack">
+          <section className="section" aria-labelledby="account-public-title">
+            <h2 id="account-public-title">
+              {t("account.profile.publicTitle")}
+            </h2>
+            <form
+              className="form"
+              onSubmit={onSubmit}
+              noValidate
+              aria-labelledby="account-public-title"
+            >
+              <div className="profile-avatar-row">
+                <Avatar
+                  src={avatarUrl || undefined}
+                  fallback={initialsFor(displayName, primaryEmail || userId)}
+                  alt={t("account.profile.avatarAlt", {
+                    name: displayName || userId,
+                  })}
+                  size={AvatarSize.Large}
+                />
+                <div className="profile-avatar-controls">
+                  <div className="list-actions">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="visually-hidden"
+                      onChange={onPhotoSelected}
+                    />
+                    <Button
+                      type="button"
+                      variant={ButtonVariant.Secondary}
+                      size={ButtonSize.Small}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      {t("account.profile.uploadPhoto")}
+                    </Button>
+                    {avatarUrl !== "" ? (
+                      <Button
+                        type="button"
+                        variant={ButtonVariant.Secondary}
+                        size={ButtonSize.Small}
+                        onClick={() =>
+                          setDraft((prev) => ({ ...prev, avatarUrl: "" }))
+                        }
+                      >
+                        {t("account.profile.removePhoto")}
+                      </Button>
+                    ) : null}
+                  </div>
+                  <p className="muted profile-photo-hint">
+                    {t("account.profile.photoHint")}
+                  </p>
+                  {photoError ? (
+                    <p className="dui-text-field-error" role="alert">
+                      {photoError}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              <TextField
+                label={t("account.profile.displayName")}
+                value={displayName}
+                error={nameError}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setDraft((prev) => ({ ...prev, displayName: value }));
+                  if (nameError) setNameError(undefined);
+                }}
+              />
+
+              <TextField
+                label={t("account.profile.username")}
+                description={t("account.profile.usernameHint")}
+                value={username}
+                error={usernameError}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setDraft((prev) => ({ ...prev, username: value }));
+                  if (usernameError) setUsernameError(undefined);
+                }}
+              />
+
+              <dl className="details">
+                <Detail term={t("account.profile.accountId")}>
+                  <span className="account-id-value">
+                    <code>{userId}</code>
+                    {userId ? (
+                      <Button
+                        type="button"
+                        variant={ButtonVariant.Secondary}
+                        size={ButtonSize.Small}
+                        aria-label={t("account.profile.copyAccountId")}
+                        onClick={onCopyAccountId}
+                      >
+                        {t("account.profile.copyAccountId")}
+                      </Button>
+                    ) : null}
+                  </span>
+                </Detail>
+                {profile?.createTime !== undefined ? (
+                  <Detail term={t("account.profile.memberSince")}>
+                    {formatDate(profile.createTime, lang)}
+                  </Detail>
+                ) : null}
+              </dl>
+
+              {submitError !== undefined ? (
+                <ErrorNotice error={submitError} />
+              ) : null}
+
+              <div className="actions">
+                <Button type="submit" disabled={saving}>
+                  {t("account.profile.save")}
+                </Button>
+              </div>
+            </form>
+          </section>
+
+          <section className="section" aria-labelledby="account-email-title">
+            <h2 id="account-email-title">{t("account.profile.emailTitle")}</h2>
+            <p className="muted">{t("account.profile.emailDescription")}</p>
+            <ul
+              className="list"
+              role="list"
+              aria-label={t("account.profile.emailList")}
+            >
+              <li className="list-row">
+                <div className="list-main">
+                  <div className="list-title-row">
+                    <span className="list-title">
+                      {primaryEmail || t("account.profile.emailEmpty")}
+                    </span>
+                    {primaryEmail ? (
+                      <>
+                        <Badge
+                          variant={
+                            emailVerified
+                              ? BadgeVariant.Success
+                              : BadgeVariant.Warning
+                          }
+                        >
+                          {emailVerified
+                            ? t("account.profile.verified")
+                            : t("account.profile.unverified")}
+                        </Badge>
+                        <Badge variant={BadgeVariant.AccentSubtle}>
+                          {t("account.profile.primary")}
+                        </Badge>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+                {changeEmailUrl ? (
+                  <div className="list-actions">
+                    <Button
+                      variant={ButtonVariant.Secondary}
+                      size={ButtonSize.Small}
+                      onClick={() =>
+                        logtoAccount.openAccountCenter(changeEmailUrl)
+                      }
+                    >
+                      {t("account.profile.changeEmail")}
+                    </Button>
+                  </div>
+                ) : null}
+              </li>
+            </ul>
+          </section>
+        </div>
+      )}
+    </>
+  );
+}

@@ -46,6 +46,15 @@ export const API_RESOURCE = "https://accounts.api.delino.io";
 /** The API resource scope that every user RPC of accounts-api requires. */
 export const REQUIRED_API_SCOPE = "accounts:billing";
 
+/** OIDC and Logto Account API scopes requested by the Accounts web app. */
+export const LOGTO_ACCOUNT_SCOPES: readonly string[] = [
+  REQUIRED_API_SCOPE,
+  "profile",
+  "email",
+  "identities",
+  "sessions",
+];
+
 /** Build-time environment that carries `PUBLIC_API_ORIGIN`. */
 export interface AccountsBuildEnv {
   readonly PUBLIC_API_ORIGIN?: string;
@@ -94,7 +103,7 @@ export function readAccountsConfig(env: AccountsAppBuildEnv): AccountsConfig {
       : {
           endpoint: resolveLogtoEndpoint(endpoint),
           appId,
-          scopes: [REQUIRED_API_SCOPE],
+          scopes: [...LOGTO_ACCOUNT_SCOPES],
         };
   return { apiOrigin, logto };
 }

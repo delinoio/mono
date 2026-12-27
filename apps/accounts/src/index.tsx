@@ -8,6 +8,10 @@ import { App } from "./App.tsx";
 import { ACCOUNTS_API_ORIGIN } from "./api-origin.ts";
 import { ACCOUNTS_CONFIG } from "./build-config.ts";
 import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
+import { restoreSavedAppearance } from "./theme.ts";
+
+// Apply any saved Light/Dark appearance preference before the first render.
+restoreSavedAppearance();
 
 // Expose the inlined API origin on the document root so the build-time value
 // is observable in the running app; the e2e suite reads it. This is not

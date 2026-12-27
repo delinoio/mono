@@ -1,0 +1,595 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Client and context for Logto end-user Account API (`/api/my-account/*`) and
+ * prebuilt Account Center UI deep links (`/account/*`).
+ *
+ * Logto remains the source of truth for credentials, passkeys, MFA factors,
+ * sessions, OAuth grants and external social identities
+ * (docs/repository-auth-contract.md). When the tenant has Account API
+ * enabled, the pages read and manage those records directly inside Delino
+ * Accounts; step-up flows (adding a passkey, changing password/email,
+ * configuring TOTP/recovery codes, or linking a social connector) hand off to
+ * the Logto Account Center deep link with a return redirect back to the exact
+ * Delino Accounts page.
+ */
+import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { useAuth } from "./auth.tsx";
+
+export enum PasskeyKind {
+  Synced = "synced",
+  SecurityKey = "security-key",
+}
+
+export interface LogtoPasskey {
+  id: string;
+  name: string;
+  kind: PasskeyKind;
+  createdAt?: string;
+  lastUsedAt?: string;
+}
+
+export interface LogtoSecurityState {
+  /** False when the tenant Account API is unavailable or denied. */
+  apiAvailable: boolean;
+  hasPassword: boolean;
+  passwordUpdatedAt?: string;
+  passkeys: LogtoPasskey[];
+  totp?: {
+    id: string;
+    createdAt?: string;
+  };
+  backupCodes?: {
+    id: string;
+    remaining: number;
+    total: number;
+  };
+  /** Number of linked social providers (used for last sign-in method guard). */
+  connectedProviderCount: number;
+}
+
+export enum SessionDeviceKind {
+  Browser = "browser",
+  Mobile = "mobile",
+  DeviceAuth = "device-auth",
+}
+
+export interface LogtoSession {
+  id: string;
+  device: string;
+  kind: SessionDeviceKind;
+  location?: string;
+  ip?: string;
+  lastActiveAt?: string;
+  current: boolean;
+}
+
+export interface LogtoAuthorizedApp {
+  id: string;
+  name: string;
+  scopes: string;
+  authorizedAt?: string;
+}
+
+export interface LogtoSessionsState {
+  apiAvailable: boolean;
+  sessions: LogtoSession[];
+  authorizedApps: LogtoAuthorizedApp[];
+}
+
+export interface LogtoConnectedAccount {
+  target: string;
+  name: string;
+  connected: boolean;
+  identityLabel?: string;
+  connectedAt?: string;
+}
+
+export interface LogtoConnectionsState {
+  apiAvailable: boolean;
+  providers: LogtoConnectedAccount[];
+  /** Number of non-social sign-in methods (passkeys + password). */
+  otherSignInMethodCount: number;
+}
+
+export enum AccountCenterPath {
+  Security = "/account/security",
+  Email = "/account/email",
+  Password = "/account/password",
+  PasskeyAdd = "/account/passkey/add",
+  PasskeyManage = "/account/passkey/manage",
+  AuthenticatorApp = "/account/authenticator-app",
+  AuthenticatorAppReplace = "/account/authenticator-app/replace",
+  BackupCodesManage = "/account/backup-codes/manage",
+  BackupCodesGenerate = "/account/backup-codes/generate",
+  BackupCodesRegenerate = "/account/backup-codes/regenerate",
+}
+
+export interface LogtoAccountClient {
+  /** Builds a Logto Account Center deep link returning to `returnPath`. */
+  accountCenterUrl(
+    path: AccountCenterPath,
+    options: { returnPath: string; lang: string; showSuccess?: boolean },
+  ): string | undefined;
+  /** Opens a Logto Account Center URL in the current window. */
+  openAccountCenter(url: string): void;
+  getSecurity(): Promise<LogtoSecurityState>;
+  renamePasskey(id: string, name: string): Promise<void>;
+  removePasskey(id: string): Promise<void>;
+  disableTotp(id: string): Promise<void>;
+  getSessions(): Promise<LogtoSessionsState>;
+  revokeSession(id: string): Promise<void>;
+  revokeOtherSessions(): Promise<void>;
+  revokeAuthorizedApp(id: string): Promise<void>;
+  getConnections(): Promise<LogtoConnectionsState>;
+  disconnectProvider(target: string): Promise<void>;
+}
+
+export const DEFAULT_SOCIAL_PROVIDERS: readonly {
+  target: string;
+  name: string;
+}[] = [
+  { target: "github", name: "GitHub" },
+  { target: "google", name: "Google" },
+  { target: "apple", name: "Apple" },
+];
+
+/** Builds a Logto Account Center URL with `redirect` and `ui_locales`. */
+export function buildAccountCenterUrl(
+  endpoint: string | undefined,
+  path: AccountCenterPath,
+  options: { returnPath: string; lang: string; showSuccess?: boolean },
+): string | undefined {
+  if (!endpoint) return undefined;
+  const url = new URL(path, endpoint);
+  const redirect =
+    typeof window !== "undefined"
+      ? new URL(options.returnPath, window.location.origin).toString()
+      : options.returnPath;
+  url.searchParams.set("redirect", redirect);
+  if (options.showSuccess !== false) {
+    url.searchParams.set("show_success", "true");
+  }
+  if (options.lang) {
+    url.searchParams.set("ui_locales", options.lang);
+  }
+  return url.toString();
+}
+
+export class LogtoAccountApiError extends Error {
+  readonly status: number;
+  readonly requiresVerification: boolean;
+  constructor(message: string, status: number, requiresVerification = false) {
+    super(message);
+    this.name = "LogtoAccountApiError";
+    this.status = status;
+    this.requiresVerification = requiresVerification;
+  }
+}
+
+interface RawMyAccount {
+  hasPassword?: boolean;
+  identities?: Record<
+    string,
+    {
+      userId?: string;
+      details?: {
+        email?: string;
+        name?: string;
+        username?: string;
+        rawData?: { login?: string };
+      };
+    }
+  >;
+}
+
+interface RawMfaVerification {
+  id: string;
+  type: string;
+  name?: string;
+  agent?: string;
+  createdAt?: string;
+  lastUsedAt?: string;
+  remainCodes?: number;
+  codes?: unknown[];
+}
+
+interface RawSession {
+  payload?: {
+    uid?: string;
+    accountId?: string;
+  };
+  sessionUid?: string;
+  id?: string;
+  lastSubmission?: {
+    interactionEvent?: string;
+  };
+  clientId?: string;
+  accountId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  expiresAt?: string;
+  userAgent?: string;
+  ip?: string;
+  location?: string;
+  isCurrent?: boolean;
+}
+
+interface RawGrant {
+  id?: string;
+  payload?: {
+    jti?: string;
+    clientId?: string;
+    clientName?: string;
+    openid?: { scope?: string };
+    resources?: Record<string, string>;
+    iat?: number;
+  };
+  clientName?: string;
+  scopes?: string[];
+  createdAt?: string;
+}
+
+function classifyPasskeyKind(agent?: string, name?: string): PasskeyKind {
+  const text = `${agent ?? ""} ${name ?? ""}`.toLowerCase();
+  if (
+    text.includes("yubikey") ||
+    text.includes("security key") ||
+    text.includes("fido") ||
+    text.includes("usb") ||
+    text.includes("nfc")
+  ) {
+    return PasskeyKind.SecurityKey;
+  }
+  return PasskeyKind.Synced;
+}
+
+function classifySessionDevice(
+  userAgent?: string,
+  deviceName?: string,
+): { device: string; kind: SessionDeviceKind } {
+  const ua = (userAgent ?? "").toLowerCase();
+  if (ua.includes("delidev") || ua.includes("delino-cli")) {
+    return {
+      device: deviceName || "Delino CLI",
+      kind: SessionDeviceKind.DeviceAuth,
+    };
+  }
+  if (ua.includes("iphone") || ua.includes("ipad") || ua.includes("android")) {
+    const browser = ua.includes("safari")
+      ? "Safari"
+      : ua.includes("chrome")
+        ? "Chrome"
+        : "Mobile browser";
+    const os = ua.includes("iphone")
+      ? "iPhone"
+      : ua.includes("ipad")
+        ? "iPad"
+        : "Android";
+    return { device: `${browser} on ${os}`, kind: SessionDeviceKind.Mobile };
+  }
+  const browser = ua.includes("edg/")
+    ? "Edge"
+    : ua.includes("firefox")
+      ? "Firefox"
+      : ua.includes("chrome")
+        ? "Chrome"
+        : ua.includes("safari")
+          ? "Safari"
+          : "Web browser";
+  const os = ua.includes("mac os")
+    ? "macOS"
+    : ua.includes("windows")
+      ? "Windows"
+      : ua.includes("linux")
+        ? "Linux"
+        : "";
+  return {
+    device: deviceName || (os ? `${browser} on ${os}` : browser),
+    kind: SessionDeviceKind.Browser,
+  };
+}
+
+/** Creates a live Logto Account API + Account Center client. */
+export function createLogtoAccountClient(
+  endpoint: string | undefined,
+  getAccountAccessToken: (() => Promise<string | undefined>) | undefined,
+  openUrl: (url: string) => void = (url) => window.location.assign(url),
+): LogtoAccountClient {
+  async function request<T>(
+    path: string,
+    init: RequestInit = {},
+  ): Promise<{ ok: true; data: T } | { ok: false; status: number }> {
+    if (!endpoint || !getAccountAccessToken) {
+      return { ok: false, status: 0 };
+    }
+    const token = await getAccountAccessToken();
+    if (!token) {
+      return { ok: false, status: 401 };
+    }
+    const url = new URL(path, endpoint).toString();
+    const res = await fetch(url, {
+      ...init,
+      headers: {
+        Accept: "application/json",
+        ...(init.body !== undefined
+          ? { "Content-Type": "application/json" }
+          : {}),
+        ...init.headers,
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (res.status === 204) {
+      return { ok: true, data: undefined as T };
+    }
+    if (!res.ok) {
+      return { ok: false, status: res.status };
+    }
+    const data = (await res.json()) as T;
+    return { ok: true, data };
+  }
+
+  async function mutateOrThrow(path: string, init: RequestInit): Promise<void> {
+    const res = await request<unknown>(path, init);
+    if (!res.ok) {
+      throw new LogtoAccountApiError(
+        `Logto Account API returned ${res.status}`,
+        res.status,
+        res.status === 401 || res.status === 403,
+      );
+    }
+  }
+
+  return {
+    accountCenterUrl(path, options) {
+      return buildAccountCenterUrl(endpoint, path, options);
+    },
+    openAccountCenter(url) {
+      openUrl(url);
+    },
+    async getSecurity(): Promise<LogtoSecurityState> {
+      const [accountRes, mfaRes] = await Promise.all([
+        request<RawMyAccount>("/api/my-account"),
+        request<RawMfaVerification[]>("/api/my-account/mfa-verifications"),
+      ]);
+      if (!accountRes.ok && !mfaRes.ok) {
+        return {
+          apiAvailable: false,
+          hasPassword: false,
+          passkeys: [],
+          connectedProviderCount: 0,
+        };
+      }
+      const mfas = mfaRes.ok && Array.isArray(mfaRes.data) ? mfaRes.data : [];
+      const passkeys: LogtoPasskey[] = mfas
+        .filter((item) => item.type === "WebAuthn")
+        .map((item) => ({
+          id: item.id,
+          name: item.name || item.agent || "Passkey",
+          kind: classifyPasskeyKind(item.agent, item.name),
+          createdAt: item.createdAt,
+          lastUsedAt: item.lastUsedAt,
+        }));
+      const totpItem = mfas.find((item) => item.type === "Totp");
+      const backupItem = mfas.find((item) => item.type === "BackupCode");
+      const identities = accountRes.ok
+        ? (accountRes.data.identities ?? {})
+        : {};
+      return {
+        apiAvailable: true,
+        hasPassword: accountRes.ok
+          ? Boolean(accountRes.data.hasPassword)
+          : false,
+        passkeys,
+        totp: totpItem
+          ? { id: totpItem.id, createdAt: totpItem.createdAt }
+          : undefined,
+        backupCodes: backupItem
+          ? {
+              id: backupItem.id,
+              remaining: backupItem.remainCodes ?? 0,
+              total: Array.isArray(backupItem.codes)
+                ? backupItem.codes.length
+                : 10,
+            }
+          : undefined,
+        connectedProviderCount: Object.keys(identities).length,
+      };
+    },
+    async renamePasskey(id: string, name: string): Promise<void> {
+      await mutateOrThrow(
+        `/api/my-account/mfa-verifications/${encodeURIComponent(id)}/name`,
+        { method: "PATCH", body: JSON.stringify({ name }) },
+      );
+    },
+    async removePasskey(id: string): Promise<void> {
+      await mutateOrThrow(
+        `/api/my-account/mfa-verifications/${encodeURIComponent(id)}`,
+        { method: "DELETE" },
+      );
+    },
+    async disableTotp(id: string): Promise<void> {
+      await mutateOrThrow(
+        `/api/my-account/mfa-verifications/${encodeURIComponent(id)}`,
+        { method: "DELETE" },
+      );
+    },
+    async getSessions(): Promise<LogtoSessionsState> {
+      const [sessionsRes, grantsRes] = await Promise.all([
+        request<{ sessions?: RawSession[] } | RawSession[]>(
+          "/api/my-account/sessions",
+        ),
+        request<{ grants?: RawGrant[] } | RawGrant[]>("/api/my-account/grants"),
+      ]);
+      if (!sessionsRes.ok && !grantsRes.ok) {
+        return { apiAvailable: false, sessions: [], authorizedApps: [] };
+      }
+      const rawSessions = sessionsRes.ok
+        ? Array.isArray(sessionsRes.data)
+          ? sessionsRes.data
+          : (sessionsRes.data.sessions ?? [])
+        : [];
+      const sessions: LogtoSession[] = rawSessions.map((item, index) => {
+        const { device, kind } = classifySessionDevice(item.userAgent);
+        return {
+          id: item.sessionUid || item.payload?.uid || item.id || `s-${index}`,
+          device,
+          kind,
+          location: item.location,
+          ip: item.ip,
+          lastActiveAt: item.updatedAt || item.createdAt,
+          current: Boolean(item.isCurrent),
+        };
+      });
+      const rawGrants = grantsRes.ok
+        ? Array.isArray(grantsRes.data)
+          ? grantsRes.data
+          : (grantsRes.data.grants ?? [])
+        : [];
+      const authorizedApps: LogtoAuthorizedApp[] = rawGrants.map(
+        (item, index) => {
+          const scopes =
+            item.scopes?.join(", ") ||
+            item.payload?.openid?.scope ||
+            Object.keys(item.payload?.resources ?? {}).join(", ");
+          const authorizedAt =
+            item.createdAt ||
+            (item.payload?.iat
+              ? new Date(item.payload.iat * 1000).toISOString()
+              : undefined);
+          return {
+            id: item.id || item.payload?.jti || `g-${index}`,
+            name:
+              item.clientName ||
+              item.payload?.clientName ||
+              item.payload?.clientId ||
+              "Authorized app",
+            scopes,
+            authorizedAt,
+          };
+        },
+      );
+      return { apiAvailable: true, sessions, authorizedApps };
+    },
+    async revokeSession(id: string): Promise<void> {
+      await mutateOrThrow(
+        `/api/my-account/sessions/${encodeURIComponent(id)}`,
+        { method: "DELETE" },
+      );
+    },
+    async revokeOtherSessions(): Promise<void> {
+      const state = await this.getSessions();
+      const others = state.sessions.filter((s) => !s.current);
+      for (const session of others) {
+        await this.revokeSession(session.id);
+      }
+    },
+    async revokeAuthorizedApp(id: string): Promise<void> {
+      await mutateOrThrow(`/api/my-account/grants/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    },
+    async getConnections(): Promise<LogtoConnectionsState> {
+      const [accountRes, mfaRes] = await Promise.all([
+        request<RawMyAccount>("/api/my-account"),
+        request<RawMfaVerification[]>("/api/my-account/mfa-verifications"),
+      ]);
+      if (!accountRes.ok) {
+        return {
+          apiAvailable: false,
+          providers: DEFAULT_SOCIAL_PROVIDERS.map((p) => ({
+            target: p.target,
+            name: p.name,
+            connected: false,
+          })),
+          otherSignInMethodCount: 0,
+        };
+      }
+      const identities = accountRes.data.identities ?? {};
+      const mfas = mfaRes.ok && Array.isArray(mfaRes.data) ? mfaRes.data : [];
+      const passkeyCount = mfas.filter((m) => m.type === "WebAuthn").length;
+      const otherSignInMethodCount =
+        passkeyCount + (accountRes.data.hasPassword ? 1 : 0);
+
+      const knownTargets = new Set(
+        DEFAULT_SOCIAL_PROVIDERS.map((p) => p.target),
+      );
+      const providers: LogtoConnectedAccount[] = DEFAULT_SOCIAL_PROVIDERS.map(
+        (preset) => {
+          const linked = identities[preset.target];
+          if (!linked) {
+            return {
+              target: preset.target,
+              name: preset.name,
+              connected: false,
+            };
+          }
+          const handle = linked.details?.rawData?.login
+            ? `@${linked.details.rawData.login}`
+            : linked.details?.username;
+          const parts = [handle, linked.details?.email].filter(Boolean);
+          return {
+            target: preset.target,
+            name: preset.name,
+            connected: true,
+            identityLabel: parts.length > 0 ? parts.join(" · ") : linked.userId,
+          };
+        },
+      );
+      for (const [target, linked] of Object.entries(identities)) {
+        if (knownTargets.has(target)) continue;
+        providers.push({
+          target,
+          name: target.charAt(0).toUpperCase() + target.slice(1),
+          connected: true,
+          identityLabel:
+            linked.details?.email || linked.details?.name || linked.userId,
+        });
+      }
+      return { apiAvailable: true, providers, otherSignInMethodCount };
+    },
+    async disconnectProvider(target: string): Promise<void> {
+      await mutateOrThrow(
+        `/api/my-account/identities/${encodeURIComponent(target)}`,
+        { method: "DELETE" },
+      );
+    },
+  };
+}
+
+const LogtoAccountContext = createContext<LogtoAccountClient | undefined>(
+  undefined,
+);
+
+export function LogtoAccountProvider({
+  client,
+  logtoEndpoint,
+  children,
+}: {
+  client?: LogtoAccountClient;
+  logtoEndpoint?: string;
+  children: ReactNode;
+}) {
+  const auth = useAuth();
+  const resolved = useMemo(
+    () =>
+      client ??
+      createLogtoAccountClient(
+        logtoEndpoint ?? auth.logtoEndpoint,
+        auth.getAccountAccessToken,
+      ),
+    [client, logtoEndpoint, auth.logtoEndpoint, auth.getAccountAccessToken],
+  );
+  return (
+    <LogtoAccountContext.Provider value={resolved}>
+      {children}
+    </LogtoAccountContext.Provider>
+  );
+}
+
+export function useLogtoAccountClient(): LogtoAccountClient {
+  const client = useContext(LogtoAccountContext);
+  if (client === undefined) {
+    throw new Error("useLogtoAccountClient needs a LogtoAccountProvider");
+  }
+  return client;
+}

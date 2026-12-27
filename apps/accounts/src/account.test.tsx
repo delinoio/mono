@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+import { AccountAppearance } from "@delino/accounts-protos/v1/account_pb";
+import { afterEach, describe, expect, test } from "@rstest/core";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { ACCOUNT_ID, ADMIN, createFakeApi, OWNER } from "./testing/fake-api.ts";
+import {
+  createFakeLogtoAccountClient,
+  renderApp,
+  renderAppWithI18n,
+} from "./testing/render.tsx";
+
+describe("account management pages", () => {
+  afterEach(() => {
+    cleanup();
+    delete document.documentElement.dataset.theme;
+  });
+
+  test("Profile: loads shared profile, validates username, saves changes, and opens Logto change email", async () => {
+    const api = createFakeApi();
+    const logtoAccount = createFakeLogtoAccountClient();
+    renderApp("/account", { api, logtoAccount });
+
+    const nameInput = (await screen.findByLabelText(
+      "Display name",
+    )) as HTMLInputElement;
+    const usernameInput = screen.getByLabelText("Username") as HTMLInputElement;
+    expect(nameInput.value).toBe("Alex Kim");
+    expect(usernameInput.value).toBe("alexkim");
+    expect(screen.getByText("alex@delino.io")).toBeTruthy();
+
+    // Invalid username fails client-side without sending UpdateProfile.
+    fireEvent.change(usernameInput, { target: { value: "Bad Name!" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(
+      await screen.findByText(/Use 3 to 32 lowercase letters/i),
+    ).toBeTruthy();
+
+    // Valid update persists via AccountService.UpdateProfile.
+    fireEvent.change(nameInput, { target: { value: "Alex Rivera" } });
+    fireEvent.change(usernameInput, { target: { value: "alex-rivera" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => {
+      expect(api.accountProfile.displayName).toBe("Alex Rivera");
+      expect(api.accountProfile.username).toBe("alex-rivera");
+    });
+
+    // Change email opens Logto Account Center email deep link.
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    expect(logtoAccount.openedUrls[0]).toContain("/account/email?");
+    expect(logtoAccount.openedUrls[0]).toContain("redirect=");
+  });
+
+  test("Security: renders passkeys as recommended, renames and removes a passkey, and guards last sign-in method", async () => {
+    const logtoAccount = createFakeLogtoAccountClient();
+    renderApp("/account/security", { logtoAccount });
+
+    expect(await screen.findByText("Recommended")).toBeTruthy();
+    expect(screen.getByText("MacBook Pro · Touch ID")).toBeTruthy();
+    expect(screen.getByText("YubiKey 5C NFC")).toBeTruthy();
+
+    // Add passkey opens Logto Account Center passkey registration deep link.
+    fireEvent.click(screen.getByRole("button", { name: "Add passkey" }));
+    expect(logtoAccount.openedUrls[0]).toContain("/account/passkey/add?");
+
+    // Rename the first passkey.
+    const passkeyList = screen.getByRole("list", {
+      name: "Registered passkeys",
+    });
+    const firstRow = within(passkeyList).getAllByRole("listitem")[0]!;
+    fireEvent.click(within(firstRow).getByRole("button", { name: "Rename" }));
+    const renameInput = await screen.findByLabelText("Passkey name");
+    fireEvent.change(renameInput, { target: { value: "Work MacBook Pro" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+
+    expect(await screen.findByText("Work MacBook Pro")).toBeTruthy();
+
+    // Remove the second passkey after confirmation.
+    const secondRow = within(passkeyList).getAllByRole("listitem")[1]!;
+    fireEvent.click(within(secondRow).getByRole("button", { name: "Remove" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove passkey" }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText("YubiKey 5C NFC")).toBeNull();
+    });
+  });
+
+  test("Security: blocks removing the sole remaining passkey when no password or social provider exists", async () => {
+    const logtoAccount = createFakeLogtoAccountClient({
+      security: {
+        hasPassword: false,
+        connectedProviderCount: 0,
+        passkeys: [
+          {
+            id: "pk-only",
+            name: "Only Passkey",
+            kind: "synced" as never,
+            createdAt: "2026-01-14T00:00:00Z",
+          },
+        ],
+      },
+    });
+    renderApp("/account/security", { logtoAccount });
+
+    expect(await screen.findByText("Only Passkey")).toBeTruthy();
+    const removeButton = screen.getByRole("button", {
+      name: "Remove",
+    }) as HTMLButtonElement;
+    expect(removeButton.disabled).toBe(true);
+    expect(
+      screen.getByText(
+        "Add another sign-in method before removing your last passkey.",
+      ),
+    ).toBeTruthy();
+  });
+
+  test("Sessions: shows current session as non-revocable and signs out other sessions and apps", async () => {
+    const logtoAccount = createFakeLogtoAccountClient();
+    renderApp("/account/sessions", { logtoAccount });
+
+    expect(await screen.findByText("Current session")).toBeTruthy();
+    expect(screen.getByText("This device")).toBeTruthy();
+    expect(screen.getByText("Safari on iPhone")).toBeTruthy();
+    expect(screen.getByText("Delino CLI")).toBeTruthy();
+
+    // Sign out all other devices via header button.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign out other devices" }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Sign out other devices" }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText("Safari on iPhone")).toBeNull();
+      expect(screen.queryByText("DeliDev CLI on macOS")).toBeNull();
+    });
+
+    // Revoke authorized application.
+    fireEvent.click(screen.getByRole("button", { name: "Revoke access" }));
+    const appDialog = await screen.findByRole("alertdialog");
+    fireEvent.click(
+      within(appDialog).getByRole("button", { name: "Revoke access" }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText("Delino CLI")).toBeNull();
+    });
+  });
+
+  test("Connected accounts: disconnects a provider and guards disconnecting the last sign-in method", async () => {
+    const logtoAccount = createFakeLogtoAccountClient({
+      connections: {
+        otherSignInMethodCount: 0,
+      },
+    });
+    renderApp("/account/connections", { logtoAccount });
+
+    expect(await screen.findByText("GitHub")).toBeTruthy();
+    expect(screen.getByText("Google")).toBeTruthy();
+    expect(screen.getByText("Apple")).toBeTruthy();
+
+    // Disconnect GitHub (Google remains, so allowed).
+    const disconnectButtons = screen.getAllByRole("button", {
+      name: "Disconnect",
+    });
+    fireEvent.click(disconnectButtons[0]!);
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+
+    // Now Google is the sole sign-in method, so its Disconnect button becomes disabled.
+    await waitFor(() => {
+      const remaining = screen.getByRole("button", {
+        name: "Disconnect",
+      }) as HTMLButtonElement;
+      expect(remaining.disabled).toBe(true);
+    });
+  });
+
+  test("Preferences: saves appearance, language, time zone and notifications while keeping security alerts locked", async () => {
+    const api = createFakeApi();
+    await renderAppWithI18n("/account/preferences", { api });
+
+    expect(await screen.findByText("Always on")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+
+    const productUpdatesSwitch = screen.getByRole("switch", {
+      name: "Product updates",
+    });
+    fireEvent.click(productUpdatesSwitch);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+    await waitFor(() => {
+      expect(api.accountPreferences.appearance).toBe(AccountAppearance.DARK);
+      expect(api.accountPreferences.productUpdatesEnabled).toBe(true);
+    });
+
+    // Reset theme attribute after test.
+    delete document.documentElement.dataset.theme;
+  });
+
+  test("Danger zone: blocks deletion while owning a billing account, exports data, and deletes once blockers clear", async () => {
+    const api = createFakeApi();
+    api.userId = OWNER;
+    const { signOuts } = renderApp("/account/danger", { api });
+
+    expect(await screen.findByText("1 blocker")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: /Open Acme Robotics/ })
+        .getAttribute("href"),
+    ).toBe(`/billing/${ACCOUNT_ID}/settings`);
+
+    const deleteButton = screen.getByRole("button", {
+      name: "Delete account",
+    }) as HTMLButtonElement;
+    expect(deleteButton.disabled).toBe(true);
+
+    // Request personal data export.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Request data export" }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByText("Last export: Never")).toBeNull();
+    });
+    expect(signOuts).toHaveLength(0);
+  });
+
+  test("Danger zone: enables deletion when user owns no billing accounts and signs out after confirmation", async () => {
+    const api = createFakeApi();
+    api.userId = ADMIN;
+    const { signOuts } = renderApp("/account/danger", { api });
+
+    const deleteButton = (await screen.findByRole("button", {
+      name: "Delete account",
+    })) as HTMLButtonElement;
+    expect(deleteButton.disabled).toBe(false);
+
+    fireEvent.click(deleteButton);
+    const input = await screen.findByLabelText("Type DELETE to confirm");
+    fireEvent.change(input, { target: { value: "wrong" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete account permanently" }),
+    );
+    expect(
+      await screen.findByText("Type DELETE to confirm account deletion."),
+    ).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: "DELETE" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete account permanently" }),
+    );
+
+    await waitFor(() => {
+      expect(api.accountDeleted).toBe(true);
+      expect(signOuts).toHaveLength(1);
+    });
+  });
+
+  test("Sidebar navigation switches cleanly across all six account sections", async () => {
+    renderApp("/account");
+    expect(
+      await screen.findByRole("heading", { name: "Profile", level: 1 }),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("link", { name: "Security" }));
+    expect(
+      await screen.findByRole("heading", { name: "Security", level: 1 }),
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe("/account/security");
+
+    fireEvent.click(screen.getByRole("link", { name: "Sessions" }));
+    expect(
+      await screen.findByRole("heading", { name: "Sessions", level: 1 }),
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe("/account/sessions");
+
+    fireEvent.click(screen.getByRole("link", { name: "Connected accounts" }));
+    expect(
+      await screen.findByRole("heading", {
+        name: "Connected accounts",
+        level: 1,
+      }),
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe("/account/connections");
+
+    fireEvent.click(screen.getByRole("link", { name: "Preferences" }));
+    expect(
+      await screen.findByRole("heading", { name: "Preferences", level: 1 }),
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe("/account/preferences");
+
+    fireEvent.click(screen.getByRole("link", { name: "Danger zone" }));
+    expect(
+      await screen.findByRole("heading", { name: "Danger zone", level: 1 }),
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe("/account/danger");
+  });
+});

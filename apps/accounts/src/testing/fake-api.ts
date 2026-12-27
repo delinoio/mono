@@ -15,6 +15,14 @@ import {
 } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import {
+  AccountAppearance,
+  type AccountDataExport,
+  AccountDataExportStatus,
+  type AccountPreferences,
+  type AccountProfile,
+  AccountService,
+} from "@delino/accounts-protos/v1/account_pb";
+import {
   type BillingAccountInvitation,
   type BillingAccountMember,
   BillingAccountRole,
@@ -193,6 +201,10 @@ export interface FakeApi {
    * test can hold the request of one link while another link goes through.
    */
   gates: Map<string, Promise<unknown>>;
+  accountProfile: Init<AccountProfile>;
+  accountPreferences: Init<AccountPreferences>;
+  accountLatestExport: Init<AccountDataExport> | undefined;
+  accountDeleted: boolean;
   transport: ReturnType<typeof createRouterTransport>;
 }
 
@@ -834,6 +846,26 @@ export function createFakeApi({
     billingAccountsNextToken: undefined,
     listNextToken: new Map(),
     gates: new Map<string, Promise<unknown>>(),
+    accountProfile: {
+      userId: OWNER,
+      displayName: "Alex Kim",
+      username: "alexkim",
+      avatarUrl: "",
+      primaryEmail: "alex@delino.io",
+      emailVerified: true,
+      createTime: ts(new Date("2025-03-12T00:00:00Z")),
+      updateTime: ts(),
+    },
+    accountPreferences: {
+      language: "en",
+      timeZone: "Asia/Seoul",
+      appearance: AccountAppearance.SYSTEM,
+      billingAndAccountNoticesEnabled: true,
+      productUpdatesEnabled: false,
+      updateTime: ts(),
+    },
+    accountLatestExport: undefined,
+    accountDeleted: false,
   } as FakeApi;
   let nextId = 100;
   const newId = () =>
@@ -921,6 +953,95 @@ export function createFakeApi({
   });
 
   api.transport = createRouterTransport(({ service }) => {
+    service(AccountService, {
+      async getProfile(req) {
+        record("GetProfile", req);
+        return {
+          profile: {
+            ...api.accountProfile,
+            userId: api.userId,
+          },
+        };
+      },
+      async updateProfile(req) {
+        record("UpdateProfile", req);
+        api.accountProfile = {
+          ...api.accountProfile,
+          userId: api.userId,
+          displayName: req.displayName.trim(),
+          username: req.username.trim(),
+          avatarUrl: req.avatarUrl.trim(),
+          updateTime: ts(),
+        };
+        return { profile: api.accountProfile };
+      },
+      async getPreferences(req) {
+        record("GetPreferences", req);
+        return { preferences: api.accountPreferences };
+      },
+      async updatePreferences(req) {
+        record("UpdatePreferences", req);
+        api.accountPreferences = {
+          language: req.language,
+          timeZone: req.timeZone,
+          appearance: req.appearance,
+          billingAndAccountNoticesEnabled: req.billingAndAccountNoticesEnabled,
+          productUpdatesEnabled: req.productUpdatesEnabled,
+          updateTime: ts(),
+        };
+        return { preferences: api.accountPreferences };
+      },
+      async getAccountDeletionStatus(req) {
+        record("GetAccountDeletionStatus", req);
+        const blockers = [...api.accounts.values()]
+          .filter(
+            (account) =>
+              !account.deleted &&
+              account.members.some(
+                (m) =>
+                  m.userId === api.userId &&
+                  m.role === BillingAccountRole.OWNER,
+              ),
+          )
+          .map((account) => ({
+            billingAccountId: account.id,
+            name: account.name,
+          }));
+        return {
+          canDelete: blockers.length === 0,
+          blockingBillingAccounts: blockers,
+          latestExport: api.accountLatestExport,
+        };
+      },
+      async requestDataExport(req) {
+        record("RequestDataExport", req);
+        api.accountLatestExport = {
+          exportId: newId(),
+          status: AccountDataExportStatus.COMPLETED,
+          createTime: ts(),
+        };
+        return { export: api.accountLatestExport };
+      },
+      async deleteAccount(req) {
+        record("DeleteAccount", req);
+        const ownsAny = [...api.accounts.values()].some(
+          (account) =>
+            !account.deleted &&
+            account.members.some(
+              (m) =>
+                m.userId === api.userId && m.role === BillingAccountRole.OWNER,
+            ),
+        );
+        if (ownsAny) {
+          throw new ConnectError(
+            "transfer ownership or delete all owned billing accounts before deleting your account",
+            Code.FailedPrecondition,
+          );
+        }
+        api.accountDeleted = true;
+        return {};
+      },
+    });
     service(BillingAccountService, {
       async createBillingAccount(req) {
         record("CreateBillingAccount", req);
