@@ -1,5 +1,27 @@
 # @servers/sandcrew-api
 
+## 0.1.5
+
+### Patch Changes
+
+- 7c0ff76: Stop `sandcrew-bridge` from leaving a blocked standard output writer behind when it cannot open its event log.
+- 7c0ff76: Make `sandcrew-bridge` exit with code 1 for invalid arguments when its standard error reader is closed, instead of ending by `SIGPIPE`.
+- a53e54f: Reword session, permission request and runner profile error messages.
+- 11d600a: Reword session, permission and membership error messages.
+- 5c9b181: Allow Delino Console as the default browser origin for SandCrew, SandFlow and Gateway Cloud. Remove the old web app origins from development and production defaults.
+- 617e370: Check SandCrew access against the shared organization directory. Keep private data separate across membership changes and record agent setup after it succeeds.
+- a2d6618: Fix a session that could stay in `RESUMING` when its event stream was already
+  open as SandCrew saw the dev session run again.
+- 001f6ce: End a `WatchSession` stream with `not_found`, not `internal`, when its viewer heartbeat runs at the same time as the deletion of the session.
+- 7962eef: The servers now share the Connect code classification of their logs and metrics.
+- bf17fac: The servers now share the log level name parser of the command-line programs.
+  The accepted `LOG_LEVEL` values do not change.
+- 91b12a8: Run browser tests for Accounts, OwnSand, SandCrew and SandRun against each console's API and an isolated Postgres database. Share the test runner and reuse the Accounts and SandRun fixtures outside Go tests.
+- 7c0ff76: Stop `sandcrew-bridge` from blocking when an inbox entry becomes a FIFO or another non-regular file before the bridge opens it. The bridge now skips that entry and continues with later inputs.
+- a2d6618: Update `github.com/jackc/pgx/v5` to 5.14.0 (GHSA-w722-7wvf-5whx,
+  GHSA-xj8m-whmx-jxhc, GHSA-6h54-xp68-7vc5).
+- 0d95751: Update the container base image from Debian 12 to Debian 13.
+
 ## 0.1.4
 
 ### Patch Changes

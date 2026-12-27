@@ -1,5 +1,11 @@
 # @delino/sandrun-protos
 
+## 0.2.2
+
+### Patch Changes
+
+- db3ea64: Reword unclear doc comments and an error message of the OwnSand and SandRun SDKs and schemas.
+
 ## 0.2.1
 
 ### Patch Changes

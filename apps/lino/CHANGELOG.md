@@ -1,5 +1,26 @@
 # @apps/lino
 
+## 0.1.2
+
+### Patch Changes
+
+- f208a36: Use one word each for memories, workspaces and computers in the Korean and Chinese text.
+- bd4edd2: Use one term for each concept in the Spanish and Brazilian Portuguese translations.
+- bd4edd2: Use the glossary terms in the French and German translations.
+- bd4edd2: Use one term for each concept in the Korean and Japanese translations, as the shared glossary defines, and ask Korean confirmation questions in the formal register.
+- bd4edd2: Use one Simplified Chinese term for each concept, as the translation glossary defines it.
+- 8bc7bb5: Redesign all Lino Desktop screens using `delino-ui` components and tokens, including Welcome and sign-in, the workspace shell, Chat, Master-Detail Memories, Tasks, Briefing, My computer setup and management, and Settings.
+- 82cee5b: Use Lino on iOS and Android for chat, memories, tasks and briefings. OwnSand installation and computer setup remain available only on macOS and Windows.
+- 1add82a: Replace all service logos with a unified Delino folded-ribbon vector logo system grounded in the finalized Delino brand mark across web favicons, desktop and mobile Tauri icons, Lino share PWA icons, Gateway console, and shared `delino-ui` brand and app-switcher components.
+- Updated dependencies [db3ea64]
+- Updated dependencies [bd4edd2]
+- Updated dependencies [2fca572]
+- Updated dependencies [6e624e5]
+  - @delino/ownsand-protos@0.4.2
+  - @delino/sandrun-protos@0.2.2
+  - delino-i18n@0.1.6
+  - delino-ui@0.0.5
+
 ## 0.1.1
 
 ### Patch Changes

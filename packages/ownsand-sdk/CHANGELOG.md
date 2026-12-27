@@ -1,5 +1,14 @@
 # ownsand-sdk
 
+## 0.1.5
+
+### Patch Changes
+
+- db3ea64: Reword unclear doc comments and an error message of the OwnSand and SandRun SDKs and schemas.
+- b724868: Keep the caller's abort signal that `createSandbox` read when the call started while it waits for an asynchronous `onCreateRequest`. Replacing `signal` on the input in the callback no longer disconnects the create from its original signal.
+- Updated dependencies [db3ea64]
+  - @delino/ownsand-protos@0.4.2
+
 ## 0.1.4
 
 ### Patch Changes

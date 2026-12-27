@@ -1,5 +1,36 @@
 # @apps/gateway
 
+## 0.4.3
+
+### Patch Changes
+
+- 237b8c5: Open OwnSand, SandRun, SandCrew, SandFlow and Gateway Cloud in Delino Console. Switch products without leaving the selected organization. Retire the separate web apps and their individual sign-in and deployment settings.
+- 6caa80f: Open Gateway Cloud in Console and authorize management and inference against the selected Delino organization. Support organization selection in the Cloud command. Self-hosted installations keep local identities.
+- bd4edd2: Use one term for each concept in the Spanish and Brazilian Portuguese translations.
+- bd4edd2: Use the glossary terms in the French and German translations.
+- bd4edd2: Use one term for each concept in the Korean and Japanese translations, as the shared glossary defines, and ask Korean confirmation questions in the formal register.
+- bd4edd2: Use one Simplified Chinese term for each concept, as the translation glossary defines it.
+- bafa26b: Keep the Upcoming retirements list on the selected window when replies for earlier windows arrive late.
+- d91e9e7: Keep the Catalog selections that a filter hides when the "Select all visible models" checkbox changes.
+- d91e9e7: List and label the routes of an alias by `Priority` and `KeyPriority` on the Aliases page, so that the primary route is the one the gateway tries first.
+- bafa26b: Load the sync status of providers that are added after the Sync status tab first loaded, and show the loading caption only while a status request is pending.
+- 42d517e: Polish the wording of the Gateway consoles. Korean text now uses the formal `합니다` style, Korean and Japanese name an installation consistently with the guides, and several labels in English, Japanese, Chinese, Spanish and Portuguese read more naturally.
+- 6781317: Replace policy now starts from the stored policy and changes only the settings that you edit. Before, it reset settings that the form does not show, and filled limits with default values.
+- bafa26b: Reload Upcoming retirements on each visit, so that the list follows the Catalog provider filter, and name the filtered provider on the tab.
+- d91e9e7: Return the Provider keys filter to All providers when the selected provider loses its last key, so that the table does not stay empty under that label.
+- c7eaf19: Show a failed Budget alerts or Audit log load on the Health page only on its own sub-tab.
+- d91e9e7: Show an exhausted token counter of a provider key as `0 tok left` instead of `— tok left` on the Provider keys page.
+- 6781317: Show an empty effective model or provider list on the Policies page as granting nothing, instead of as unrestricted.
+- c7eaf19: Report a failed monitoring load on the Health page instead of showing empty alert rules and webhook deliveries.
+- bafa26b: Show a failed Upcoming retirements load as an error without also reporting that no model retires.
+- 721a5fd: Show `BytesPerToken` and entries with names that end in `token` in the console's raw JSON views.
+- c7eaf19: Keep the Usage breakdown rows in step with the selected Group by after Apply.
+- Updated dependencies [bd4edd2]
+- Updated dependencies [2fca572]
+- Updated dependencies [6e624e5]
+  - delino-i18n@0.1.6
+  - delino-ui@0.0.5
+
 ## 0.4.2
 
 ### Patch Changes

@@ -1,5 +1,28 @@
 # @servers/sandrun-api
 
+## 0.5.3
+
+### Patch Changes
+
+- 70a2c68: Keep the OwnSand link valid when an intermediary answers with an HTTP 401 that has a JSON body without a Connect error code. Before, SandRun took this response as a rejection of the API key and stopped dispatch until an admin set a new key.
+- 21afe4c: Reword the top-up dispute, macOS guest limit and request requeue messages, and the guides that quote them.
+- a53e54f: Fix grammar in the runner and workspace path error messages.
+- 1190eb1: Use Accounts permissions for OwnSand in shared mode. SandRun uses devices in the same organization without an API key. Direct OwnSand access excludes SandRun sandboxes.
+- 11d600a: Reword API errors about concurrent changes, duplicate runner profile names, GitHub callback values and workspace paths.
+- 1d1efed: Require GitHub admin access to the organization to connect a SandRun GitHub App installation. A user who can only see the installation can no longer link it.
+- 5bea8ab: Check live Delino product grants in shared directory mode. Bind sessions and personal keys to the current membership and record first use after runner configuration.
+- 06a2edb: The servers now share the selection of the client address for rate limits.
+- 7962eef: The servers now share the Connect code classification of their logs and metrics.
+- bf17fac: The servers now share the log level name parser of the command-line programs.
+  The accepted `LOG_LEVEL` values do not change.
+- 0ddeaa6: The two servers now share the limit of their `api_key_prefix_rate_limited`
+  warnings. The behavior does not change.
+- f80c6e0: Move the idle runner removal to its own file. The behavior does not change.
+- 0f428bf: Move the queue watch stream to its own file. The behavior does not change.
+- a2d6618: Update `github.com/jackc/pgx/v5` to 5.14.0 (GHSA-w722-7wvf-5whx,
+  GHSA-xj8m-whmx-jxhc, GHSA-6h54-xp68-7vc5).
+- 0d95751: Update the container base image from Debian 12 to Debian 13.
+
 ## 0.5.2
 
 ### Patch Changes

@@ -1,5 +1,21 @@
 # @apps/sandrun
 
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [db3ea64]
+- Updated dependencies [bd4edd2]
+- Updated dependencies [2fca572]
+- Updated dependencies [6e624e5]
+- Updated dependencies [0ec5868]
+- Updated dependencies [9cf58c2]
+  - @delino/sandrun-protos@0.2.2
+  - delino-i18n@0.1.6
+  - delino-ui@0.0.5
+  - delino-auth@0.0.4
+  - sandrun-sdk@0.2.1
+
 ## 0.4.1
 
 ### Patch Changes

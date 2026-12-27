@@ -1,5 +1,40 @@
 # @apps/gateway-cloud
 
+## 0.3.4
+
+### Patch Changes
+
+- Updated dependencies [237b8c5]
+- Updated dependencies [6caa80f]
+- Updated dependencies [bd4edd2]
+- Updated dependencies [bd4edd2]
+- Updated dependencies [bd4edd2]
+- Updated dependencies [bd4edd2]
+- Updated dependencies [bd4edd2]
+- Updated dependencies [bafa26b]
+- Updated dependencies [d91e9e7]
+- Updated dependencies [2fca572]
+- Updated dependencies [6e624e5]
+- Updated dependencies [d91e9e7]
+- Updated dependencies [bafa26b]
+- Updated dependencies [42d517e]
+- Updated dependencies [6781317]
+- Updated dependencies [bafa26b]
+- Updated dependencies [d91e9e7]
+- Updated dependencies [c7eaf19]
+- Updated dependencies [0ec5868]
+- Updated dependencies [9cf58c2]
+- Updated dependencies [d91e9e7]
+- Updated dependencies [6781317]
+- Updated dependencies [c7eaf19]
+- Updated dependencies [bafa26b]
+- Updated dependencies [721a5fd]
+- Updated dependencies [c7eaf19]
+  - @apps/gateway@0.4.3
+  - delino-i18n@0.1.6
+  - delino-ui@0.0.5
+  - delino-auth@0.0.4
+
 ## 0.3.3
 
 ### Patch Changes

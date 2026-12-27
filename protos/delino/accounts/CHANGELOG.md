@@ -1,5 +1,13 @@
 # @delino/accounts-protos
 
+## 0.0.4
+
+### Patch Changes
+
+- 624f3d9: Let product services list only the organizations that a user can access in that product. Check delegated execution separately from direct access.
+- 471acbf: Distinguish revoked product access from a departed member or a deleted organization when products reconcile their data.
+- f76691d: Add client bindings for personal and team organizations, product access and first use.
+
 ## 0.0.3
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # delino-ui
 
+## 0.0.5
+
+### Patch Changes
+
+- 2fca572: Keep an integer draft that is too large to parse when ASCII spaces separate its digit groups, so forms show their range error instead of submitting the previous value.
+
 ## 0.0.4
 
 ### Patch Changes

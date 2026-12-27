@@ -1,5 +1,59 @@
 # delino-gateway
 
+## 0.7.0
+
+### Minor Changes
+
+- db31653: Bind provider secret references to an approved provider origin. **Breaking:** add `Origin`, the origin of the provider's base URL, to every `SECRET_STORES` entry with the purpose `provider`. Until you add it, the gateway does not read that secret.
+
+### Patch Changes
+
+- fa183b9: Apply the queue priority and arrival order when a fallback takes capacity in a new scope.
+- 8f9ab96: Check the model that a batch input file names against the grants and prices of the key before the batch starts, and record the reported batch usage once. A batch input file must use the `batch` purpose and name one model. Files uploaded earlier must be uploaded again before they can start a batch. Status reads no longer record the usage of a batch again on each poll.
+- 7e17ad3: A mask rule now blocks tool call arguments that have duplicate JSON keys or more than 128 nesting levels, with status 403. Before, the gateway could release them as invalid JSON.
+- db3ea64: Reword unidiomatic `delino-gateway` messages, such as diagnosis results, policy previews and MCP tool descriptions.
+- 7e17ad3: A policy with content rules now refuses audio output with status 403, because the gateway cannot examine audio. To keep audio output, use a policy without content rules.
+- 003c258: Send the incident webhook of a continuing open incident only once, also after the acknowledged delivery leaves the 30-day retention.
+- 1673ff8: Derive backup archive keys outside the installation write lock, so that `backup.create` and `backup.restore` no longer delay other changes. The archive format does not change.
+- 003c258: Discard held webhook deliveries 30 days after the hold, and report the number of discarded deliveries in `monitor.get`.
+- 1673ff8: Limit the stored management audit log: keep only the newest refused and anonymous management calls, and keep the total of refused calls for each action and outcome. Authenticated management actions stay until `AUDIT_TTL`, as before. The installation-wide `audit.list` returns the totals.
+- 6caa80f: Open Gateway Cloud in Console and authorize management and inference against the selected Delino organization. Support organization selection in the Cloud command. Self-hosted installations keep local identities.
+- 75f1462: Look up managed files, batches, videos and responses faster when the gateway rewrites a provider result with many references, such as a list page or a stream with many events. Handles and output do not change.
+- 1673ff8: Check passwords outside the installation write lock, so that sign-in, invitation and recovery requests no longer delay other changes. Each process also limits how many password derivations run at once.
+- 8f35320: Reject inference requests with a missing or invalid API key without waiting for other requests that update Gateway state.
+- 6a214e3: Name the policy link field of both service searches in the installed agent skill.
+- 003c258: Keep public status labels unambiguous across workspaces: reject a label that another workspace publishes, and number labels that two workspaces already share.
+- bd4edd2: Use one term for each concept in the Spanish and Brazilian Portuguese translations.
+- bd4edd2: Use the glossary terms in the French and German translations.
+- bd4edd2: Use one term for each concept in the Korean and Japanese translations, as the shared glossary defines, and ask Korean confirmation questions in the formal register.
+- bd4edd2: Use one Simplified Chinese term for each concept, as the translation glossary defines it.
+- 8f9ab96: Keep the reservation of a completed stream that reports no usage, instead of settling it at the admission estimate. Reconcile such a request with `usage.reconcile`, or have chat completion clients set `stream_options.include_usage`.
+- 7e17ad3: Content rules now examine tool call arguments in the same way in all encodings, including object keys, numbers and literals. A rule can now block or mask arguments that it ignored before, for example Anthropic `input` and Gemini `args`. A mask that cannot keep the arguments valid JSON blocks the call with status 403.
+- fa183b9: Keep the provider and credential rate accounting of an attempt that was sent when the request falls back to another route.
+- bafa26b: Keep the Upcoming retirements list on the selected window when replies for earlier windows arrive late.
+- d91e9e7: Keep the Catalog selections that a filter hides when the "Select all visible models" checkbox changes.
+- d91e9e7: List and label the routes of an alias by `Priority` and `KeyPriority` on the Aliases page, so that the primary route is the one the gateway tries first.
+- bafa26b: Load the sync status of providers that are added after the Sync status tab first loaded, and show the loading caption only while a status request is pending.
+- a53e54f: Reword the descriptions of audit.list, plan.route and the credential endpoints field.
+- 42d517e: Polish the wording of the Gateway consoles. Korean text now uses the formal `합니다` style, Korean and Japanese name an installation consistently with the guides, and several labels in English, Japanese, Chinese, Spanish and Portuguese read more naturally.
+- 6781317: Replace policy now starts from the stored policy and changes only the settings that you edit. Before, it reset settings that the form does not show, and filled limits with default values.
+- cd115b0: Price Anthropic cache writes by their lifetime. Without `CacheWriteUSD`, a 5-minute write now costs 1.25 times the input price instead of the input price. A 1-hour write now costs 2 times the input price, or `CacheWriteUSD` if that is higher. Before, `CacheWriteUSD` priced 1-hour writes. Records that were settled before the upgrade keep their amounts.
+- da0fe34: Keep owner protection for an organization owner who also has a team role. A team admin can no longer change, remove or transfer the team role of an organization owner.
+- eee4781: Show who applied each configuration revision. `config.history` now returns the `Actor` of each revision that is applied or rolled back after this change.
+- bafa26b: Reload Upcoming retirements on each visit, so that the list follows the Catalog provider filter, and name the filtered provider on the tab.
+- 1add82a: Replace all service logos with a unified Delino folded-ribbon vector logo system grounded in the finalized Delino brand mark across web favicons, desktop and mobile Tauri icons, Lino share PWA icons, Gateway console, and shared `delino-ui` brand and app-switcher components.
+- f0e47fd: A Responses request that names a provider conversation or container is now refused, including a `code_interpreter` tool with a container ID. A container with `type: auto` still works.
+- d91e9e7: Return the Provider keys filter to All providers when the selected provider loses its last key, so that the table does not stay empty under that label.
+- c7eaf19: Show a failed Budget alerts or Audit log load on the Health page only on its own sub-tab.
+- d91e9e7: Show an exhausted token counter of a provider key as `0 tok left` instead of `— tok left` on the Provider keys page.
+- 6781317: Show an empty effective model or provider list on the Policies page as granting nothing, instead of as unrestricted.
+- c7eaf19: Report a failed monitoring load on the Health page instead of showing empty alert rules and webhook deliveries.
+- bafa26b: Show a failed Upcoming retirements load as an error without also reporting that no model retires.
+- 721a5fd: Show `BytesPerToken` and entries with names that end in `token` in the console's raw JSON views.
+- c7eaf19: Keep the Usage breakdown rows in step with the selected Group by after Apply.
+- a2d6618: Update `github.com/jackc/pgx/v5` to 5.14.0 (GHSA-w722-7wvf-5whx,
+  GHSA-xj8m-whmx-jxhc, GHSA-6h54-xp68-7vc5).
+
 ## 0.6.4
 
 ### Patch Changes

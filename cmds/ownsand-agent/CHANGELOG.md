@@ -1,5 +1,19 @@
 # ownsand-agent
 
+## 0.4.0
+
+### Minor Changes
+
+- 6c38700: The privileged Linux agent now runs each Firecracker VM in a separate jail and refuses to launch without isolation. Run the service as root instead of granting capabilities to a non-root account. Use a static Firecracker binary and a state file system that permits execution, hard links and device nodes. Reserve UIDs and GIDs 2000000000 through 2000016383 for the agent and allow the service to create namespaces, change credentials and set up a chroot. Unprivileged local runs without Linux capabilities still use the agent account.
+
+### Patch Changes
+
+- db3ea64: Show readable values in `ownsand-agent status` instead of protobuf enum names (`up to date`, `linux`), and reword some agent and guest error messages.
+- 43aa06e: Stop exec workers of the `process` test runtime also when the cleanup of a guest helper runs out of time.
+- effbf61: Dial the relay connection of a new agent channel as soon as it has a live grant, without the rest of the back-off delay that failures of the previous channel raised.
+- 6a25b29: Report a full disk or an exceeded quota during a snapshot import on a Windows host as `RESOURCE_EXHAUSTED` instead of `INTERNAL`.
+- 8946215: Reject a Windows root device UNC path with an empty host or share, such as `\??\UNC\server\\`, as `invalid_argument` before a file read or write reaches the guest.
+
 ## 0.3.5
 
 ### Patch Changes

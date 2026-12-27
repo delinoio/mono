@@ -1,5 +1,35 @@
 # @apps/accounts
 
+## 0.2.8
+
+### Patch Changes
+
+- f721bd5: Show a saved invitation on the Members page after an invitation request fails, so that you can revoke it. When the send could not be confirmed, the invitation form now says so.
+- 52b43c9: Add Delino Account management pages (`Profile`, `Security` with passkey management, `Sessions`, `Connected accounts`, `Preferences`, and `Danger zone`) backed by `AccountService` and Logto Account API / Account Center deep links.
+- 237b8c5: Open OwnSand, SandRun, SandCrew, SandFlow and Gateway Cloud in Delino Console. Switch products without leaving the selected organization. Retire the separate web apps and their individual sign-in and deployment settings.
+- f208a36: Show a suspended organization as suspended, not paused, in Korean and Japanese.
+- bd4edd2: Use one term for each concept in the Spanish and Brazilian Portuguese translations.
+- bd4edd2: Use the glossary terms in the French and German translations.
+- bd4edd2: Use one term for each concept in the Korean and Japanese translations, as the shared glossary defines, and ask Korean confirmation questions in the formal register.
+- bd4edd2: Use one Simplified Chinese term for each concept, as the translation glossary defines it.
+- 1add82a: Replace all service logos with a unified Delino folded-ribbon vector logo system grounded in the finalized Delino brand mark across web favicons, desktop and mobile Tauri icons, Lino share PWA icons, Gateway console, and shared `delino-ui` brand and app-switcher components.
+- 0ec5868: Share the Connect interceptor that sends the access token to the API in `delino-auth`. The web apps behave as before.
+- 9cf58c2: The web apps now share the check for a denied Logto session store.
+- 91b12a8: Run browser tests for Accounts, OwnSand, SandCrew and SandRun against each console's API and an isolated Postgres database. Share the test runner and reuse the Accounts and SandRun fixtures outside Go tests.
+- 68be05d: Show prepaid balances, usage and alerts in credits. One USD buys 1,000 credits before tax. Enter top-ups and thresholds in multiples of 10 credits. Payments and invoices stay in USD.
+- Updated dependencies [bd4edd2]
+- Updated dependencies [2fca572]
+- Updated dependencies [6e624e5]
+- Updated dependencies [624f3d9]
+- Updated dependencies [471acbf]
+- Updated dependencies [0ec5868]
+- Updated dependencies [9cf58c2]
+- Updated dependencies [f76691d]
+  - delino-i18n@0.1.6
+  - delino-ui@0.0.5
+  - @delino/accounts-protos@0.0.4
+  - delino-auth@0.0.4
+
 ## 0.2.7
 
 ### Patch Changes

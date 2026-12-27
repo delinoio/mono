@@ -1,5 +1,13 @@
 # @delino/byoa-react
 
+## 0.1.3
+
+### Patch Changes
+
+- b08e728: Link the package READMEs to the public BYOA guides.
+- Updated dependencies [b08e728]
+  - @delino/byoa-protocol@0.1.3
+
 ## 0.1.2
 
 ### Patch Changes

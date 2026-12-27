@@ -1,5 +1,12 @@
 # delino-i18n
 
+## 0.1.6
+
+### Patch Changes
+
+- bd4edd2: Check translations against a shared glossary, and send the glossary to the translation model.
+- 6e624e5: Keep the line after a heading that ends with a link opener such as `[guide](` as plain text. Localization no longer adds a locale prefix to it.
+
 ## 0.1.5
 
 ### Patch Changes

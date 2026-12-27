@@ -1,5 +1,27 @@
 # @servers/accounts-api
 
+## 0.3.3
+
+### Patch Changes
+
+- 0214f01: Implement `AccountService` in `accounts-api` with shared account profiles, user preferences, emailed personal data exports, and ownership-guarded account deletion.
+- 9ac8e19: Manage personal and team organizations, membership, product grants and first use in Accounts.
+- e612821: Leave `user_id` empty in the `auth_rejected` log record when a valid machine-to-machine token is rejected, instead of writing the Logto application ID as a user ID.
+- a996709: Add Delino Console for personal and team organizations. Let owners manage product access separately from organization roles. Allow the Console origin on the Accounts API.
+- a53e54f: Reword the low balance and organization suspension lines of the billing emails.
+- 21afe4c: Reword the top-up dispute, macOS guest limit and request requeue messages, and the guides that quote them.
+- 1190eb1: Use Accounts permissions for OwnSand in shared mode. SandRun uses devices in the same organization without an API key. Direct OwnSand access excludes SandRun sandboxes.
+- 11d600a: Reword the error that reports an unconfirmed invitation email.
+- 624f3d9: Let product services list only the organizations that a user can access in that product. Check delegated execution separately from direct access.
+- 471acbf: Distinguish revoked product access from a departed member or a deleted organization when products reconcile their data.
+- bf17fac: The servers now share the log level name parser of the command-line programs.
+  The accepted `LOG_LEVEL` values do not change.
+- 68be05d: Show prepaid balances, usage and alerts in credits. One USD buys 1,000 credits before tax. Enter top-ups and thresholds in multiples of 10 credits. Payments and invoices stay in USD.
+- 38f23db: Move the billing account closure to its own file. The behavior does not change.
+- a2d6618: Update `github.com/jackc/pgx/v5` to 5.14.0 (GHSA-w722-7wvf-5whx,
+  GHSA-xj8m-whmx-jxhc, GHSA-6h54-xp68-7vc5).
+- 0d95751: Update the container base image from Debian 12 to Debian 13.
+
 ## 0.3.2
 
 ### Patch Changes
