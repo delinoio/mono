@@ -51,6 +51,11 @@ type Watcher struct {
 	mu       sync.Mutex
 	last     state
 	revision uint64
+	// failing is true from the first failed check of an uninterrupted
+	// failing period until a check succeeds. Run reports only the first
+	// failure of the period to Handlers.Error, and CheckFinal tells its caller
+	// whether the period was reported already.
+	failing bool
 	// started is a test hook. It is called once, after the first check
 	// finished and the notification watch is registered (or unavailable).
 	// Production code leaves it nil.
@@ -98,23 +103,47 @@ func (w *Watcher) Check() (changed bool, revision uint64, err error) {
 	if err != nil {
 		return false, w.revision, err
 	}
+	w.failing = false
 	changed = w.record(current)
 	return changed, w.revision, nil
 }
+
+// ReadFailure is the error that CheckFinal returns when it cannot read the
+// file. It carries no file content.
+type ReadFailure struct {
+	// Err is the read error.
+	Err error
+	// Reported is true when the failing period that this check belongs to was
+	// reported already, by Run through Handlers.Error or by an earlier
+	// CheckFinal. The caller reports the failure only when it is false.
+	Reported bool
+}
+
+func (e *ReadFailure) Error() string { return e.Err.Error() }
+
+func (e *ReadFailure) Unwrap() error { return e.Err }
 
 // CheckFinal is Check for the last check, after the writer of the file ended.
 // Nothing completes an interrupted write then, so changed content that is not
 // a complete JSON object is no change: CheckFinal records nothing and returns
 // ErrIncomplete. It validates the same bytes that it compares. Callers stop
 // Run first, as for Check.
+//
+// A read failure returns a *ReadFailure. CheckFinal reports no failure to
+// Handlers.Error: the caller does it when ReadFailure.Reported is false, so an
+// uninterrupted failing period produces one report in total. A successful
+// read, also of a missing or incomplete file, ends the failing period.
 func (w *Watcher) CheckFinal() (changed bool, revision uint64, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var content bytes.Buffer
 	current, err := w.readInto(&content)
 	if err != nil {
-		return false, w.revision, err
+		failure := &ReadFailure{Err: err, Reported: w.failing}
+		w.failing = true
+		return false, w.revision, failure
 	}
+	w.failing = false
 	if w.hasChange(current) && !completeObject(content.Bytes()) {
 		return false, w.revision, ErrIncomplete
 	}
@@ -215,7 +244,6 @@ func (w *Watcher) run(ctx context.Context, handlers Handlers, ticks <-chan time.
 		}
 	}
 
-	failing := false
 	// evaluate reads and records under mu and returns the handler call to
 	// make after mu is released, or nil.
 	evaluate := func(settled bool) func() {
@@ -232,13 +260,13 @@ func (w *Watcher) run(ctx context.Context, handlers Handlers, ticks <-chan time.
 			return nil
 		}
 		if err != nil {
-			if !failing {
-				failing = true
+			if !w.failing {
+				w.failing = true
 				return func() { handlers.Error(err) }
 			}
 			return nil
 		}
-		failing = false
+		w.failing = false
 		// A scan can see a write before its notification arrives. Confirm
 		// the change after the quiet period when notifications are active.
 		if !settled && events != nil && w.hasChange(current) {
