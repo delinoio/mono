@@ -3,22 +3,27 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { invoke as delidev } from "../../apps/console/e2e/mobile/delidev.mjs";
 import { invoke as lino } from "../../apps/console/e2e/mobile/lino.mjs";
-import { parseTarget, selectDevice } from "./qa/mobile.mjs";
+import { selectDevice } from "./qa/mobile.mjs";
+import { parseBashArgs } from "./qa/run.mjs";
 
 test("Console stays the default and mobile requires one app and platform", () => {
-  assert.deepEqual(parseTarget([]), parseTarget(["--app", "console"]));
-  assert.deepEqual(parseTarget(["--product", "sandflow"]).areas, ["sandflow"]);
+  assert.deepEqual(parseBashArgs([]), parseBashArgs(["--app", "console"]));
+  assert.deepEqual(parseBashArgs(["--product", "sandflow"]).areas, [
+    "sandflow",
+  ]);
   for (const app of ["lino", "delidev"])
     for (const platform of ["ios", "android"]) {
       const args = ["--app", app, "--platform", platform];
-      assert.deepEqual(parseTarget([...args, "--device", "id", "--smoke"]), {
+      assert.deepEqual(parseBashArgs([...args, "--device", "id", "--smoke"]), {
         app,
         platform,
         device: "id",
         smoke: true,
         areas: [`${app}-${platform}`],
+        model: "gpt-6-luna",
+        reasoningEffort: "xhigh",
       });
-      assert.throws(() => parseTarget([...args, "--product", "console"]));
+      assert.throws(() => parseBashArgs([...args, "--product", "console"]));
     }
   for (const args of [
     ["--app", "lino"],
@@ -29,7 +34,15 @@ test("Console stays the default and mobile requires one app and platform", () =>
     ["--smoke"],
     ["--product", "lino"],
   ])
-    assert.throws(() => parseTarget(args));
+    assert.throws(() => parseBashArgs(args));
+});
+
+test("Mobile exploration accepts model and effort overrides", () => {
+  const args = ["--app", "lino", "--platform", "ios"];
+  assert.deepEqual(
+    parseBashArgs([...args, "--model=another-model", "--reasoning-effort=low"]),
+    { ...parseBashArgs(args), model: "another-model", reasoningEffort: "low" },
+  );
 });
 
 test("iOS requires an available, booted iOS simulator", () => {

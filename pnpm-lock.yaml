@@ -5,6 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
+  '@e2e-dev/acp@0.1.5':
+    hash: 745cd2579498e9134c0b10ed84b090e176cfacd56c68dda589b95c4b6566d89e
+    path: patches/@e2e-dev__acp@0.1.5.patch
   '@logto/browser@3.1.2':
     hash: 53ab0544a75e74253e1f419b94bd86edc89e6c4fcb18470b143658cd18484e46
     path: patches/@logto__browser@3.1.2.patch
@@ -188,7 +191,7 @@ importers:
         version: 2.14.1(@modelcontextprotocol/server@2.4.0)
       '@e2e-dev/acp':
         specifier: 0.1.5
-        version: 0.1.5(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))
+        version: 0.1.5(patch_hash=745cd2579498e9134c0b10ed84b090e176cfacd56c68dda589b95c4b6566d89e)(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))
       '@e2e-dev/mobile':
         specifier: 0.13.1
         version: 0.13.1(@e2e-dev/core@0.26.1(ai@7.0.188(zod@4.6.7)))(ai@7.0.188(zod@4.6.7))(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))
@@ -4838,7 +4841,7 @@ snapshots:
     dependencies:
       '@jridgewell/trace-mapping': 0.3.9
 
-  '@e2e-dev/acp@0.1.5(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))':
+  '@e2e-dev/acp@0.1.5(patch_hash=745cd2579498e9134c0b10ed84b090e176cfacd56c68dda589b95c4b6566d89e)(e2e@0.26.1(ai@7.0.188(zod@4.6.7)))':
     dependencies:
       '@agentclientprotocol/sdk': 2.12.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@modelcontextprotocol/server': 2.4.0

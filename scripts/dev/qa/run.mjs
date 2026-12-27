@@ -11,9 +11,11 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
 import { resolve } from "node:path";
-import { configure, root } from "./stack.mjs";
-import { installMobile, parseTarget } from "./mobile.mjs";
+import { isWorkspaceCli } from "../../ci/workspace-node.mjs";
+import { configure, products, root } from "./stack.mjs";
+import { installMobile } from "./mobile.mjs";
 import { report } from "./report.mjs";
 
 const base = resolve(
@@ -24,9 +26,6 @@ const dir = resolve(base, "active");
 const state = resolve(dir, "state.json");
 const appDir = resolve(root, "apps/console");
 const stop = new AbortController();
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => stop.abort(new Error("Local QA interrupted")));
-}
 const load = () => JSON.parse(readFileSync(state, "utf8"));
 const compose = (args, input) =>
   execFileSync(
@@ -204,9 +203,67 @@ function provision() {
     );
   }
 }
+export function parseBashArgs(args) {
+  const {
+    values: {
+      app = "console",
+      product,
+      platform,
+      device,
+      smoke,
+      model,
+      "reasoning-effort": reasoningEffort,
+    },
+  } = parseArgs({
+    args,
+    options: {
+      app: { type: "string" },
+      product: { type: "string" },
+      platform: { type: "string" },
+      device: { type: "string" },
+      smoke: { type: "boolean" },
+      model: { type: "string", default: "gpt-6-luna" },
+      "reasoning-effort": { type: "string", default: "xhigh" },
+    },
+  });
+  if (!model.trim()) throw new Error("--model cannot be empty");
+  if (!reasoningEffort.trim())
+    throw new Error("--reasoning-effort cannot be empty");
+  if (app === "console") {
+    if (platform !== undefined || device !== undefined || smoke)
+      throw new Error(
+        "--platform, --device and --smoke require --app lino or delidev",
+      );
+    const all = ["console", "accounts", ...products];
+    if (product !== undefined && !all.includes(product))
+      throw new Error("Choose " + all.join(", "));
+    return { areas: product ? [product] : all, model, reasoningEffort };
+  }
+  if (!["lino", "delidev"].includes(app))
+    throw new Error("Choose --app console, lino or delidev");
+  if (product !== undefined) throw new Error("--product is only for Console");
+  if (!["ios", "android"].includes(platform))
+    throw new Error("Choose --platform ios or android");
+  return {
+    app,
+    platform,
+    device,
+    smoke,
+    areas: [`${app}-${platform}`],
+    model,
+    reasoningEffort,
+  };
+}
 async function bash() {
-  const target = parseTarget(process.argv.slice(3));
-  const { app, areas, platform, smoke } = target;
+  const target = parseBashArgs(process.argv.slice(3));
+  const {
+    app = "console",
+    areas,
+    platform,
+    smoke,
+    model,
+    reasoningEffort,
+  } = target;
   const env = {
     ...process.env,
     E2E_TELEMETRY_DISABLED: "1",
@@ -230,7 +287,7 @@ async function bash() {
   const output = mkdtempSync(
     resolve(reports, new Date().toISOString().replaceAll(":", "-") + "-"),
   );
-  console.log("Starting", areas.join(", "), output);
+  console.log("Starting", areas.join(", "), { model, reasoningEffort }, output);
   function run(args) {
     return new Promise((done) => {
       const child = spawn(process.execPath, args, {
@@ -252,6 +309,8 @@ async function bash() {
       device,
       output,
       smoke ? "smoke" : "explore",
+      model,
+      reasoningEffort,
     ]);
     process.exitCode = smoke ? code : report(output, areas, "Mobile");
     if (stop.signal.aborted) process.exitCode = 130;
@@ -265,7 +324,14 @@ async function bash() {
     async function worker() {
       while (todo.length && !stop.signal.aborted) {
         const area = todo.shift();
-        await run(["e2e/explore.ts", dir, area, output]);
+        await run([
+          "e2e/explore.ts",
+          dir,
+          area,
+          output,
+          model,
+          reasoningEffort,
+        ]);
       }
     }
     await Promise.all([worker(), worker()]);
@@ -275,26 +341,31 @@ async function bash() {
     if (owned) down();
   }
 }
-if (process.env.CI) throw new Error("QA is local only.");
-switch (process.argv[2]) {
-  case "bash":
-    await bash();
-    break;
-  case "status":
-    if (existsSync(state)) {
-      compose(["ps", "-a"]);
-      await ready();
-      console.log("Ready", load().console);
-    } else console.log("QA is down.");
-    break;
-  case "down":
-    down();
-    break;
-  case "reset":
-    down();
-    await up();
-    break;
-  case "up":
-    await up();
-    break;
+if (isWorkspaceCli(import.meta)) {
+  if (process.env.CI) throw new Error("QA is local only.");
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, () => stop.abort(new Error("Local QA interrupted")));
+  }
+  switch (process.argv[2]) {
+    case "bash":
+      await bash();
+      break;
+    case "status":
+      if (existsSync(state)) {
+        compose(["ps", "-a"]);
+        await ready();
+        console.log("Ready", load().console);
+      } else console.log("QA is down.");
+      break;
+    case "down":
+      down();
+      break;
+    case "reset":
+      down();
+      await up();
+      break;
+    case "up":
+      await up();
+      break;
+  }
 }

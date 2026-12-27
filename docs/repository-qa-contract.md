@@ -1,6 +1,6 @@
 # Local Console and mobile Bug Bash
 
-This contract owns `scripts/dev/qa/` and `apps/console/e2e/`. Use a trusted local checkout and the [workspace tools](repository-workflow-contract.md#installation). The default target is Console (`--app console`). For [mobile](#mobile), select one app and platform per run.
+This contract owns `scripts/dev/qa/`, `scripts/dev/qa.test.mjs`, `scripts/dev/qa-mobile.test.mjs` and `apps/console/e2e/`. Use a trusted local checkout and the [workspace tools](repository-workflow-contract.md#installation). The default target is Console (`--app console`). For [mobile](#mobile), select one app and platform per run.
 
 ## Run Console
 
@@ -14,6 +14,8 @@ pnpm qa:bash
 ```
 
 Use `codex login` to sign in with ChatGPT if needed. Exploration consumes that account's Codex usage. The launcher checks the login, clears API key overrides for the adapter and refuses CI. No Infisical login or cloud service credentials are needed. Browser observations go to Codex. Use synthetic data only.
+
+Bug Bash defaults to `gpt-6-luna` with `xhigh` reasoning effort, independent of local Codex defaults. Use `--model <model-id>` and `--reasoning-effort <effort>` together or separately to override those defaults for one run. For example, `pnpm qa:bash --product console --reasoning-effort high` keeps Luna and changes only the effort. All selected areas use the same settings. Choose a combination supported by your Codex account. If the ACP session cannot confirm both settings, exploration fails rather than falling back to a different model or effort.
 
 - `pnpm qa:bash` starts a fresh environment if one is not running, checks it, explores it and removes the environment it created. A stack already running in this checkout is reused and kept, including any changes from the exploration.
 - `pnpm qa:bash --product sandflow` selects one area. The choices are `console`, `accounts`, `ownsand`, `sandrun`, `sandcrew`, `sandflow` and `gateway`.
@@ -32,6 +34,8 @@ The seed creates a Linux dev session profile named `qa-linux-dev` in SandRun wit
 The stack tests the control plane. GitHub, email, payment, object storage and model providers are offline. The APIs use fixture settings where required. There are no attached runtimes, VM workers, workflow workers or external execution jobs. Treat results that require those dependencies as unverified.
 
 ## Mobile
+
+Mobile exploration uses the same model and reasoning effort defaults and overrides as Console. A smoke-only run does not start Codex.
 
 Run `pnpm install --frozen-lockfile`. Install Rust and the native tools for the selected platform. Boot a dedicated test device with no personal accounts, data or notifications. Device observations, including screen content, go to Codex. As for Console, use `codex login` with ChatGPT. The same usage charges, API key restrictions and CI guard apply. Mobile runs do not start or reuse the Console stack and do not need Docker or Chromium.
 

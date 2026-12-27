@@ -10,39 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { parseArgs } from "node:util";
-import { products, root } from "./stack.mjs";
-
-export function parseTarget(args) {
-  const {
-    values: { app = "console", product, platform, device, smoke },
-  } = parseArgs({
-    args,
-    options: {
-      app: { type: "string" },
-      product: { type: "string" },
-      platform: { type: "string" },
-      device: { type: "string" },
-      smoke: { type: "boolean" },
-    },
-  });
-  if (app === "console") {
-    if (platform !== undefined || device !== undefined || smoke)
-      throw new Error(
-        "--platform, --device and --smoke require --app lino or delidev",
-      );
-    const all = ["console", "accounts", ...products];
-    if (product !== undefined && !all.includes(product))
-      throw new Error("Choose " + all.join(", "));
-    return { app, areas: product ? [product] : all };
-  }
-  if (!["lino", "delidev"].includes(app))
-    throw new Error("Choose --app console, lino or delidev");
-  if (product !== undefined) throw new Error("--product is only for Console");
-  if (!["ios", "android"].includes(platform))
-    throw new Error("Choose --platform ios or android");
-  return { app, platform, device, smoke, areas: [`${app}-${platform}`] };
-}
+import { root } from "./stack.mjs";
 
 export function selectDevice(platform, requested, listing) {
   const devices =

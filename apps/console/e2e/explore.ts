@@ -22,8 +22,10 @@ const goals: Record<string, string> = {
     "Check Gateway Cloud navigation, configuration validation and empty lists in Acme. Do not enter any provider keys or send requests to models.",
 };
 if (process.env.CI) throw new Error("Console QA is local only.");
-const [area, cwd] = process.argv.slice(3);
+const [area, cwd, model, reasoningEffort] = process.argv.slice(3);
 if (!Object.hasOwn(goals, area)) throw new Error("Unknown QA area");
+if (!model || !reasoningEffort)
+  throw new Error("Missing Bug Bash model or reasoning effort");
 await using resources = new AsyncDisposableStack();
 const endpoint = await openBrowser(resources);
 const url =
@@ -33,6 +35,8 @@ const url =
 await runGoal({
   root,
   area,
+  model,
+  reasoningEffort,
   session: "alice",
   goal:
     goals[area] +

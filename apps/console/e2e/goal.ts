@@ -6,6 +6,8 @@ import { explore } from "e2e/runner";
 export async function runGoal({
   root,
   area,
+  model,
+  reasoningEffort,
   session,
   goal,
   config,
@@ -14,6 +16,8 @@ export async function runGoal({
 }: {
   root: string;
   area: string;
+  model: string;
+  reasoningEffort: string;
   session?: string;
   goal: string;
   config: E2EConfig;
@@ -35,6 +39,8 @@ export async function runGoal({
       agents: {
         default: {
           executor: codex({
+            model,
+            reasoningEffort,
             system: "Write findings and summaries in English. " + system,
             env: {
               CODEX_API_KEY: "",

@@ -5,6 +5,7 @@ import { useId } from "react";
 export enum DelinoProduct {
   Delino = "delino",
   Accounts = "accounts",
+  Console = "console",
   DeliDev = "delidev",
   Gateway = "gateway",
   Lino = "lino",
@@ -18,6 +19,8 @@ const PRODUCT_ALIASES: Record<string, DelinoProduct> = {
   delino: DelinoProduct.Delino,
   accounts: DelinoProduct.Accounts,
   "delino accounts": DelinoProduct.Accounts,
+  console: DelinoProduct.Console,
+  "delino console": DelinoProduct.Console,
   delidev: DelinoProduct.DeliDev,
   gateway: DelinoProduct.Gateway,
   "delino gateway": DelinoProduct.Gateway,
@@ -845,6 +848,109 @@ function renderMarkContent(
               d="M440 181C434 235 382 269 306 264C358 255 378 217 378 173V67H440V181Z"
               fill="#E86E4E"
               opacity="0.26"
+            />
+          </g>
+        </>
+      );
+
+    case DelinoProduct.Console:
+      return (
+        <>
+          <defs>
+            <linearGradient
+              id={id("c")}
+              x1="88"
+              y1="360"
+              x2="360"
+              y2="88"
+              gradientUnits="userSpaceOnUse"
+            >
+              <stop offset="0%" stopColor="#0E28E0" />
+              <stop offset="44%" stopColor="#1462F2" />
+              <stop offset="76%" stopColor="#06B8E8" />
+              <stop offset="100%" stopColor="#00EEB6" />
+            </linearGradient>
+            <linearGradient
+              id={id("w")}
+              x1="360"
+              y1="88"
+              x2="88"
+              y2="360"
+              gradientUnits="userSpaceOnUse"
+            >
+              <stop offset="0%" stopColor="#F1387B" />
+              <stop offset="48%" stopColor="#FA8266" />
+              <stop offset="100%" stopColor="#F9C862" />
+            </linearGradient>
+            <linearGradient
+              id={id("k")}
+              x1="202"
+              y1="310"
+              x2="310"
+              y2="202"
+              gradientUnits="userSpaceOnUse"
+            >
+              <stop offset="0%" stopColor="#1456F0" />
+              <stop offset="52%" stopColor="#08B4EC" />
+              <stop offset="100%" stopColor="#00EEB6" />
+            </linearGradient>
+            <clipPath id={id("ac")}>
+              <path d="M164 84H344C362.8 84 378 99.2 378 118C378 136.8 362.8 152 344 152H184C166.3 152 152 166.3 152 184V344C152 362.8 136.8 378 118 378C99.2 378 84 362.8 84 344V164C84 119.8 119.8 84 164 84Z" />
+            </clipPath>
+            <clipPath id={id("kc")}>
+              <rect x="200" y="200" width="112" height="112" rx="34" />
+            </clipPath>
+          </defs>
+          <g clipPath={`url(#${id("ac")})`}>
+            <rect
+              x="80"
+              y="80"
+              width="304"
+              height="304"
+              fill={`url(#${id("c")})`}
+            />
+            <path
+              d="M84 196C84 134 128 88 192 84H244C184 98 152 142 152 196V248C120 228 96 212 84 196Z"
+              fill="#0722A8"
+              opacity="0.34"
+            />
+            <path
+              d="M84 260C106 244 130 238 152 246V380H84V260Z"
+              fill="#06149E"
+              opacity="0.28"
+            />
+          </g>
+          <g transform="rotate(180 256 256)" clipPath={`url(#${id("ac")})`}>
+            <rect
+              x="80"
+              y="80"
+              width="304"
+              height="304"
+              fill={`url(#${id("w")})`}
+            />
+            <path
+              d="M84 196C84 134 128 88 192 84H244C184 98 152 142 152 196V248C120 228 96 212 84 196Z"
+              fill="#B81E54"
+              opacity="0.34"
+            />
+            <path
+              d="M84 260C106 244 130 238 152 246V380H84V260Z"
+              fill="#A6184C"
+              opacity="0.22"
+            />
+          </g>
+          <g clipPath={`url(#${id("kc")})`}>
+            <rect
+              x="200"
+              y="200"
+              width="112"
+              height="112"
+              fill={`url(#${id("k")})`}
+            />
+            <path
+              d="M200 264C226 238 268 232 312 248V312H200V264Z"
+              fill="#071CA8"
+              opacity="0.30"
             />
           </g>
         </>

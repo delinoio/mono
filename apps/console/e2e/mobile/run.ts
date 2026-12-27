@@ -5,7 +5,8 @@ import { run } from "e2e/runner";
 import { relative, resolve } from "node:path";
 import { runGoal } from "../goal.ts";
 
-const [app, platform, device, output, mode] = process.argv.slice(2);
+const [app, platform, device, output, mode, model, reasoningEffort] =
+  process.argv.slice(2);
 if (
   process.env.CI ||
   (app !== "lino" && app !== "delidev") ||
@@ -13,6 +14,8 @@ if (
   !device
 )
   throw new Error("Invalid local mobile target");
+if (mode !== "smoke" && (!model || !reasoningEffort))
+  throw new Error("Missing Bug Bash model or reasoning effort");
 const root = resolve(import.meta.dirname, "../../../..");
 const area = `${app}-${platform}`;
 const config: E2EConfig = {
@@ -52,6 +55,8 @@ if (smoke.exitCode !== 0 || mode === "smoke") {
   await runGoal({
     root,
     area,
+    model,
+    reasoningEffort,
     config,
     timeoutMs: 600000,
     system: `Stay inside the signed-in ${app} QA app on ${platform}. Use synthetic input only. Do not sign out, open other apps, select attachments, follow links outside the app, change system settings or enter credentials. The backend is simulated. Do not report missing services or unsupported mutations as bugs.`,
