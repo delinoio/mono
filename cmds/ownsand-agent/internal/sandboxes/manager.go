@@ -121,8 +121,9 @@ type sandbox struct {
 	restoreFailed bool
 	// ending is true while the agent itself stops the VM.
 	ending bool
-	// createExpiryClaimed records that Tick owns the expiry of a create.
-	// The command reports progress while Tick waits for the command lock.
+	// createExpiryClaimed records that Tick owns the expiry of a create. The
+	// interrupted create then names the TTL end, not a delete, in its ABORTED
+	// reply.
 	createExpiryClaimed bool
 	// pauseResumeSavePending tracks an unsaved runtime move independently
 	// of whether the control plane acknowledged the record.

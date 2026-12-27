@@ -1461,7 +1461,7 @@ func TestManualTopUpUnreadableRateLimitCanBeRetried(t *testing.T) {
 	}
 	f.polar.FailCharges(&polartest.Failure{Status: http.StatusTooManyRequests, Truncate: true})
 
-	_, err = f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, authorize, nil, nil)
+	_, err = f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, TopUpNewCharge, authorize, nil, nil)
 	if connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("CreateTopUp with an unreadable 429 = %v, want unavailable", err)
 	}
@@ -1473,7 +1473,7 @@ func TestManualTopUpUnreadableRateLimitCanBeRetried(t *testing.T) {
 	}
 
 	f.polar.FailCharges(nil)
-	if _, err := f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, authorize, nil, nil); err != nil {
+	if _, err := f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, TopUpNewCharge, authorize, nil, nil); err != nil {
 		t.Fatalf("retry with the same key = %v", err)
 	}
 	if len(f.polar.Charges()) != 2 {

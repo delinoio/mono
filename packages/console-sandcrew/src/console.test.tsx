@@ -6522,6 +6522,22 @@ describe("settings", () => {
       { pauseDelay: { seconds: 420n } },
     ],
     [
+      "Pause delay in minutes",
+      "1,2,3",
+      "Enter a whole number of minutes from 1 to 1,440.",
+      "7",
+      "pause_delay",
+      { pauseDelay: { seconds: 420n } },
+    ],
+    [
+      "Pause delay in minutes",
+      "12,5",
+      "Enter a whole number of minutes from 1 to 1,440.",
+      "7",
+      "pause_delay",
+      { pauseDelay: { seconds: 420n } },
+    ],
+    [
       "Retention in days",
       "366",
       "Enter a whole number of days from 1 to 365.",
@@ -6534,7 +6550,7 @@ describe("settings", () => {
       },
     ],
   ] as const)(
-    "rejects an invalid draft in %s and saves the corrected value",
+    "rejects an invalid draft %s: %s and saves the corrected value",
     async (name, invalid, error, valid, path, settings) => {
       const { transport, calls } = recording(createMockTransport());
       renderConsole(`/orgs/${ACME}/settings/organization`, { transport });

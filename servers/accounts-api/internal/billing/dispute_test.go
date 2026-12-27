@@ -103,7 +103,7 @@ func TestManualTopUpReturnsThePaymentPage(t *testing.T) {
 
 	create := func() string {
 		t.Helper()
-		link, err := f.s.CreateTopUp(ctx(), acct, "admin-user", topUpKey, 25*usd, noAuthorization, nil, nil)
+		link, err := f.s.CreateTopUp(ctx(), acct, "admin-user", topUpKey, 25*usd, TopUpNewCharge, noAuthorization, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -134,15 +134,8 @@ func exportingSnapshot(t *testing.T, env *testenv.Env, org *testenv.Org) (snapsh
 	}
 	sandboxID := created.Msg.GetSandbox().GetSandboxId()
 	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-	snap, err := c.Snapshot.CreateSnapshot(ctx, connect.NewRequest(&ownsandv1.CreateSnapshotRequest{OrganizationId: org.ID, SandboxId: sandboxID}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshotID = snap.Msg.GetSnapshot().GetSnapshotId()
-	testenv.Eventually(t, "snapshot ready", func() bool {
-		s, err := c.Snapshot.GetSnapshot(ctx, connect.NewRequest(&ownsandv1.GetSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapshotID}))
-		return err == nil && s.Msg.GetSnapshot().GetState() == ownsandv1.SnapshotState_SNAPSHOT_STATE_READY
-	})
+	// The signed URL case test spells this ID in uppercase.
+	snapshotID = caseSnapshot(t, org, sandboxID)
 	exp, err := c.Snapshot.ExportSnapshot(ctx, connect.NewRequest(&ownsandv1.ExportSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapshotID}))
 	if err != nil || exp.Msg.GetSnapshot().GetExportState() != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
 		t.Fatalf("export: %v %v", exp, err)

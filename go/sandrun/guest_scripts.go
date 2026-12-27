@@ -102,6 +102,28 @@ const posixLinked = `
     done
   }`
 
+// posixDenied is the sh function denied of the POSIX scripts. The test builtin
+// fails in the same way for a missing path and for a lookup that the guest user
+// may not make, for example below a directory without search permission, so
+// denied asks ls for the reason. It succeeds only for a denied lookup and then
+// leaves the ls message in lookup. LC_ALL=C keeps the reason in English. It
+// follows symbolic links, like test -e.
+//
+// The trailing slash works around the ls of macOS: its fts library lists a
+// symbolic link that it cannot follow as the link itself, without an error. The
+// slash makes the kernel follow the link also in that fallback, so a denied
+// target is reported. A reachable non-directory then fails with "Not a
+// directory", which is not a denial. Remove the slash when ls -dL on every
+// supported guest reports a link that it cannot follow because of a denial.
+const posixDenied = `
+  denied() {
+    lookup=$(LC_ALL=C ls -dL -- "$1/" 2>&1 >/dev/null)
+    case $lookup in
+      *": Permission denied") return 0 ;;
+    esac
+    return 1
+  }`
+
 // posixSkip is the sh function skip of the apply command. It reports a path
 // that stays in the guest with a deleteSkippedPrefix line. A path that does
 // not exist needs no report.
@@ -191,13 +213,15 @@ fi`,
 	// entry is a mode character (h: hash a regular file, e: check existence)
 	// followed by a workspace-relative path. The line is "absent" when the path
 	// does not exist, "file" or "file <sha256>" for a regular file, "unverified"
-	// when the hash cannot be computed or, on Windows, when the path or one of
-	// its parents cannot be inspected, and "other" for a symbolic link, a
-	// directory, any other entry, or a path below a symbolic link.
+	// when the hash cannot be computed or when the path or one of its parents
+	// cannot be inspected, and "other" for a symbolic link, a directory, any
+	// other entry, or a path below a symbolic link. On Linux and macOS, only
+	// mode h reports a denied lookup as "unverified"; mode e reports it as
+	// "absent".
 	opInspect: `set -e
 cd "$SANDRUN_SYNC_INSPECT_WORKSPACE"
 : > "$SANDRUN_SYNC_INSPECT_RESULT"
-xargs -0 sh -c '` + posixLinked + `
+xargs -0 sh -c '` + posixLinked + posixDenied + `
   sha() {
     if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum < "$1") || return 1
     elif command -v shasum >/dev/null 2>&1; then h=$(shasum -a 256 < "$1") || return 1
@@ -212,7 +236,8 @@ xargs -0 sh -c '` + posixLinked + `
     if linked "$p"; then state=other; fi
     if [ -z "$state" ]; then
       if [ -L "$p" ]; then state=other
-      elif [ ! -e "$p" ]; then state=absent
+      elif [ ! -e "$p" ]; then
+        if [ "$mode" = h ] && denied "$p"; then state=unverified; else state=absent; fi
       elif [ ! -f "$p" ]; then state=other
       elif [ "$mode" = h ]; then
         if h=$(sha "$p"); then state="file $h"; else state=unverified; fi
@@ -229,7 +254,9 @@ if [ -n "$SANDRUN_SYNC_PENDING_UPDATES" ]; then rm -f "$SANDRUN_SYNC_PENDING_UPD
 if [ -n "$SANDRUN_SYNC_CREATED_RECORD" ]; then rm -f "$SANDRUN_SYNC_CREATED_RECORD" || status=$((status | 2)); fi
 if [ -n "$SANDRUN_SYNC_LOCK" ]; then rm -rf "$SANDRUN_SYNC_LOCK" || status=$((status | 1)); fi
 exit "$status"`,
-	opProbe: `p="$SANDRUN_DOWNLOAD_PATH"
+	// A denied lookup is not a missing path: the probe exits with code 1 and
+	// writes the ls message to standard error.
+	opProbe: `p="$SANDRUN_DOWNLOAD_PATH"` + posixDenied + `
 if [ -d "$p" ]; then
   tar -c -f "$SANDRUN_DOWNLOAD_ARCHIVE" --exclude '` + downloadArchiveExclude + `' -C "$p" . || exit 1
   kind=dir
@@ -238,6 +265,9 @@ elif [ -f "$p" ]; then
   kind=file
 elif [ -e "$p" ]; then
   exit 67
+elif denied "$p"; then
+  printf '%s\n' "$lookup" >&2
+  exit 1
 else
   exit 66
 fi

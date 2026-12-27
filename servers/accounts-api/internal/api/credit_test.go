@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -1385,6 +1386,41 @@ func TestManualTopUp(t *testing.T) {
 		t.Fatalf("retry: %v", err)
 	}
 	wantCode(t, topUp(key, 30*usd), connect.CodeInvalidArgument)
+	// A replay-only retry returns the stored outcome. Without one it is
+	// not_found with a detail, which a missing billing account does not have.
+	replay := func(accountID, key string) error {
+		_, err := admin.CreateTopUp(ctx(), connect.NewRequest(&accountsv1.CreateTopUpRequest{
+			BillingAccountId: accountID, IdempotencyKey: key, AmountUsdMicros: 25 * usd, ReplayOnly: true,
+		}))
+		return err
+	}
+	if err := replay(f.AccountID, key); err != nil {
+		t.Fatalf("replay-only retry: %v", err)
+	}
+	for name, c := range map[string]struct {
+		err     error
+		details int
+	}{
+		"unknown key":             {replay(f.AccountID, newKey(t)), 1},
+		"unknown billing account": {replay(newKey(t), key), 0},
+	} {
+		wantCode(t, c.err, connect.CodeNotFound)
+		var connectErr *connect.Error
+		if !errors.As(c.err, &connectErr) || len(connectErr.Details()) != c.details {
+			t.Fatalf("%s: error = %v, want %d details", name, c.err, c.details)
+		}
+		if c.details == 0 {
+			continue
+		}
+		value, err := connectErr.Details()[0].Value()
+		if err != nil {
+			t.Fatal(err)
+		}
+		detail, ok := value.(*accountsv1.TopUpReplayRejection)
+		if !ok || detail.GetReason() != accountsv1.TopUpReplayRejectionReason_TOP_UP_REPLAY_REJECTION_REASON_NOT_AVAILABLE {
+			t.Fatalf("%s: detail = %v", name, value)
+		}
+	}
 	charges := env.Polar.Charges()
 	if len(charges) != 1 || polartest.ChargeAmountCents(charges[0]) != "2500" || charges[0].Body["product_id"] != testenv.PolarTopUpProductID {
 		t.Fatalf("charges = %+v", charges)

@@ -29,12 +29,8 @@ func newStateReportLockFixture(t *testing.T) *stateReportLockFixture {
 	env := testenv.New(t)
 	org := env.NewOrg("alice")
 	dev, agent := setupAgent(t, env, org, nil)
-	created, err := org.OwnerClient.Sandbox.CreateSandbox(context.Background(), connect.NewRequest(createReq(org.ID)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := created.Msg.GetSandbox().GetSandboxId()
-	waitState(t, org.OwnerClient, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	// The case tests of state reports spell this ID in uppercase.
+	id := createCaseSandbox(t, org, func() *ownsandv1.CreateSandboxRequest { return createReq(org.ID) }).GetSandboxId()
 	return &stateReportLockFixture{env: env, org: org, dev: dev, agent: agent, sandboxID: id}
 }
 
