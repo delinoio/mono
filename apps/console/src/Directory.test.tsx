@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
-import { createRouterTransport, type ServiceImpl } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  createRouterTransport,
+  type ServiceImpl,
+} from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import {
   OrganizationKind,
@@ -325,6 +330,76 @@ test.each(dismissals)(
     expect(replace).not.toHaveBeenCalled();
   },
 );
+
+test.each(dismissals)(
+  "reopening after %s discards the earlier creation error",
+  async (_, dismiss) => {
+    let requests = 0;
+    mount("/studio/", {
+      createOrganization: () => {
+        requests += 1;
+        throw new ConnectError("Slug is taken", Code.AlreadyExists);
+      },
+    });
+    await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+    const failed = await submitCreateOrganization("Acme");
+    await within(failed).findByRole("alert");
+    dismiss(failed);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: messages.create })[0],
+    );
+    const reopened = await screen.findByRole("dialog");
+    expect(within(reopened).queryByRole("alert")).toBeNull();
+    for (const label of [messages.name, messages.slug])
+      expect(
+        (within(reopened).getByLabelText(label) as HTMLInputElement).value,
+      ).toBe("");
+
+    fireEvent.change(within(reopened).getByLabelText(messages.name), {
+      target: { value: "Acme" },
+    });
+    fireEvent.click(
+      within(reopened).getByRole("button", { name: messages.create }),
+    );
+    await within(reopened).findByRole("alert");
+    expect(requests).toBe(2);
+  },
+);
+
+test("a dismissed pending creation leaves no state in the next dialog", async () => {
+  let fail = () => {};
+  const gate = new Promise<never>((_, reject) => {
+    fail = () => reject(new ConnectError("Slug is taken", Code.AlreadyExists));
+  });
+  let requested = false;
+  mount("/studio/", {
+    createOrganization: () => {
+      requested = true;
+      return gate;
+    },
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  const pending = await submitCreateOrganization("Acme");
+  await waitFor(() => expect(requested).toBe(true));
+  fireEvent.keyDown(pending, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(screen.getAllByRole("button", { name: messages.create })[0]);
+  const reopened = await screen.findByRole("dialog");
+  const name = within(reopened).getByLabelText(
+    messages.name,
+  ) as HTMLInputElement;
+  expect(name.disabled).toBe(false);
+  fireEvent.change(name, { target: { value: "Next Team" } });
+  fail();
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(within(reopened).queryByRole("alert")).toBeNull();
+  expect(name.value).toBe("Next Team");
+});
 
 test("does not fall back to a personal product on an inaccessible route", async () => {
   mount("/studio/ownsand", {

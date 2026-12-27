@@ -126,6 +126,9 @@ export function Directory({
     [transport],
   );
   const change = useChange();
+  // Creation keeps its own request state, so closing its dialog can discard
+  // the earlier result.
+  const creation = useChange();
   const [createOpen, setCreateOpen] = useState(false);
   // Counts dismissals of the Create organization dialog. A request can finish
   // after its dialog closed, and navigating then would discard newer work.
@@ -170,14 +173,17 @@ export function Directory({
     <CreateOrganizationDialog
       open={createOpen}
       onOpenChange={(open) => {
-        if (!open) createDismissals.current += 1;
+        if (!open) {
+          createDismissals.current += 1;
+          creation.reset();
+        }
         setCreateOpen(open);
       }}
-      pending={change.isPending}
-      error={change.isError}
+      pending={creation.isPending}
+      error={creation.isError}
       onSubmit={({ name, slug: newSlug }) => {
         const dismissals = createDismissals.current;
-        change.mutate(async () => {
+        creation.mutate(async () => {
           const { organization } = await api.createOrganization({
             name,
             slug: newSlug,
