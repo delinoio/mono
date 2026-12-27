@@ -6,7 +6,7 @@ The Rust host in `apps/lino/src-tauri/` serves the bundled Lino frontend. It own
 
 ## Runtime and Language
 
-Rust 2024 and Tauri 3 use the system webview on macOS, Windows, iOS and Android. The app does not include the OwnSand service. The UI bundle runs locally and does not deploy to Pages. The tray, system save dialog, computer setup and uninstall commands are desktop only.
+Rust 2024 and Tauri 3 use the system webview on macOS, Windows, iOS and Android. The app does not include the OwnSand service. The UI bundle runs locally and does not deploy to Pages. Linux uses the same Chromium Embedded Framework (CEF) and GTK 4 as DeliDev. All desktop platforms support file saving and system notifications. Only macOS and Windows provide the tray, computer setup and uninstall commands.
 
 ## Users and Operators
 
@@ -14,12 +14,20 @@ A person signs in from a normal user account. The operating system requests admi
 
 ## Interfaces and Contracts
 
-- Closing the window hides it. The UI sends localized tray labels with `lino_tray` and asks for a system notification with `lino_notify` when the user should act. The tray shows readiness, work, paused intake, offline or setup state. It reopens Lino and My computer. Quitting the client leaves OwnSand and its current jobs running.
+- On macOS and Windows, closing the window hides it. The UI sends localized tray labels with `lino_tray` and asks for a system notification with `lino_notify` when the user should act. The tray shows readiness, work, paused intake, offline or setup state. It reopens Lino and My computer. Quitting the client leaves OwnSand and its current jobs running.
 - Register Lino Desktop as a Logto native application with [device flow](https://docs.logto.io/quick-starts/device-flow). Supply public build settings `LINO_LOGTO_ENDPOINT` (the tenant HTTPS origin) and `LINO_LOGTO_APP_ID` (the application ID). An unconfigured build disables sign-in. Request `openid`, `offline_access`, `lino:use`, `ownsand:use`, `sandrun:use` and `sandcrew:use`. Request each product's API origin as the resource, for example `https://lino.api.delino.io`.
 - `lino_status`, `lino_sign_in` and `lino_sign_out` manage a local session. The host opens the tenant verification page in the system browser. The UI receives a user code and an opaque session ID. `lino_rpc` accepts only listed unary Connect procedures, a session ID and a JSON message. It adds a token for the corresponding API and caps responses at 32 MiB. `lino_open` opens an HTTPS link after a user request. `lino_save_file` asks the user to select the destination for an original.
 - `ownsand` accepts status, install, repair, enroll, image, pause, resume, impact and uninstall actions. For a service without compatible management IPC, offer repair or adoption. Never install a second agent. A different organization allows chat only. Ask for a fresh impact review if the local jobs or data changed after confirmation. By default, uninstalling Lino leaves OwnSand installed. A user can remove it separately from My computer before removing Lino. After confirmation, `lino_uninstall` moves the running application bundle to the Trash on macOS or opens the Windows uninstaller. An interactive Windows uninstall also offers to review removal of the service, with No as the default. Silent removal and updates always keep the service. A user who removes the macOS bundle directly in Finder keeps the service.
 
 - On macOS, a user can opt into local text extraction for shared PNG and JPEG screenshots or a PDF. The `lino_recognize` command accepts only the selected bytes and MIME type. It uses Vision or reads the text of up to 32 pages with PDFKit. It accepts files up to 16 MiB, rejects images larger than 32 megapixels and returns up to 8192 bytes of text. An unreadable file, missing text or unsupported platform returns an explicit error. No file name, URL, network request or assistant tool is involved. A Windows NSIS installation lacks the package identity required by [Windows OCR](https://learn.microsoft.com/en-us/uwp/api/windows.media.ocr), so it offers original sharing without this option.
+
+### Linux desktop
+
+Linux opens Chat without computer setup. It uses the same limited Logto scopes and RPC allowlist as Android. It keeps the desktop session in memory and refreshes in the background while the window is open. Closing the window exits Lino. The GTK save dialog runs on the UI thread and writes only after the user selects a local destination.
+
+On Ubuntu 24.04, install the [DeliDev Linux build packages](apps-delidev-foundation.md) and run `pnpm --filter @apps/lino tauri build --ci` for the Debian, RPM and AppImage packages. The wrapper includes CEF notices in each package and the licenses of the system libraries in the AppImage. Run the Rust tests and Clippy on Linux as well as macOS and Windows.
+
+CEF uses the same sandbox policy as DeliDev. Debian and RPM packages install the `chrome-sandbox` helper. Development builds need unprivileged user namespaces or a correctly installed helper. On hosts that restrict user namespaces, verify the packaged app separately. Keep the default sandbox policy in release builds.
 
 ### Mobile boundary
 

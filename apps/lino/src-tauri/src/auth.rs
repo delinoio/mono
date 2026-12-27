@@ -23,11 +23,11 @@ const CANCELED: &str = "sign_in_canceled";
 const UNAVAILABLE: &str = "unavailable";
 const EXPIRED: &str = "unauthenticated";
 const LINO: &str = "https://lino.api.delino.io";
-#[cfg(desktop)]
+#[cfg(any(target_os = "macos", windows))]
 const OWNSAND: &str = "https://ownsand.api.delino.io";
-#[cfg(desktop)]
+#[cfg(any(target_os = "macos", windows))]
 const SANDRUN: &str = "https://sandrun.api.delino.io";
-#[cfg(desktop)]
+#[cfg(any(target_os = "macos", windows))]
 const SANDCREW: &str = "https://sandcrew.api.delino.io";
 
 fn resource(path: &str) -> Option<&'static str> {
@@ -38,9 +38,9 @@ fn resource(path: &str) -> Option<&'static str> {
             "GetHome" | "SendMessage" | "UpdateTask" | "UpdateSettings" | "MarkRead" | "SaveMemory"
             | "ListMemories" | "GetMemory" | "UpdateMemory" | "DeleteMemory",
         ) => Some(LINO),
-        #[cfg(desktop)]
+        #[cfg(any(target_os = "macos", windows))]
         ("delino.lino.v1.LinoService", "ConfigureExecution") => Some(LINO),
-        #[cfg(desktop)]
+        #[cfg(any(target_os = "macos", windows))]
         ("delino.ownsand.v1.OrganizationService", "ListOrganizations")
         | (
             "delino.ownsand.v1.BillingService",
@@ -54,13 +54,13 @@ fn resource(path: &str) -> Option<&'static str> {
             "delino.ownsand.v1.SandboxService",
             "CreateSandbox" | "GetSandboxByCreateRequest" | "GetSandbox" | "DeleteSandbox",
         ) => Some(OWNSAND),
-        #[cfg(desktop)]
+        #[cfg(any(target_os = "macos", windows))]
         ("delino.sandrun.v1.OwnSandLinkService", "GetOwnSandLink")
         | (
             "delino.sandrun.v1.RunnerProfileService",
             "ListRunnerProfiles" | "CreateRunnerProfile",
         ) => Some(SANDRUN),
-        #[cfg(desktop)]
+        #[cfg(any(target_os = "macos", windows))]
         ("delino.sandcrew.v1.CredentialService", "ListVendorCredentials")
         | (
             "delino.sandcrew.v1.OrganizationService",
@@ -207,19 +207,19 @@ impl Auth {
                 "oidc/device/auth",
                 &[
                     ("client_id", config.client_id),
-                    #[cfg(mobile)]
+                    #[cfg(any(mobile, target_os = "linux"))]
                     ("scope", "openid offline_access lino:use"),
-                    #[cfg(desktop)]
+                    #[cfg(any(target_os = "macos", windows))]
                     (
                         "scope",
                         "openid offline_access lino:use ownsand:use sandrun:use sandcrew:use",
                     ),
                     ("resource", LINO),
-                    #[cfg(desktop)]
+                    #[cfg(any(target_os = "macos", windows))]
                     ("resource", OWNSAND),
-                    #[cfg(desktop)]
+                    #[cfg(any(target_os = "macos", windows))]
                     ("resource", SANDRUN),
-                    #[cfg(desktop)]
+                    #[cfg(any(target_os = "macos", windows))]
                     ("resource", SANDCREW),
                 ],
             )
@@ -466,16 +466,25 @@ mod tests {
     #[test]
     fn allowlist_rejects_untrusted_origins_and_routes() {
         assert_eq!(resource("/delino.lino.v1.LinoService/GetHome"), Some(LINO));
-        #[cfg(desktop)]
+        #[cfg(any(target_os = "macos", windows))]
         assert_eq!(
             resource("/delino.ownsand.v1.DeviceService/GetDevice"),
             Some(OWNSAND)
         );
-        #[cfg(desktop)]
+        #[cfg(any(target_os = "macos", windows))]
         assert_eq!(
             resource("/delino.sandrun.v1.OwnSandLinkService/GetOwnSandLink"),
             Some(SANDRUN)
         );
+        #[cfg(any(mobile, target_os = "linux"))]
+        for path in [
+            "/delino.lino.v1.LinoService/ConfigureExecution",
+            "/delino.ownsand.v1.DeviceService/GetDevice",
+            "/delino.sandrun.v1.OwnSandLinkService/GetOwnSandLink",
+            "/delino.sandcrew.v1.OrganizationService/ListRunnerProfiles",
+        ] {
+            assert_eq!(resource(path), None);
+        }
         for p in [
             "https://example.org",
             "/delino.lino.v1.LinoService/GetHome?x",
