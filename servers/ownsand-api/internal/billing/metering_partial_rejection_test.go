@@ -5,11 +5,13 @@ package billing_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel/attribute"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
@@ -202,4 +204,42 @@ func equalCounts(got, want map[string]int64) bool {
 		}
 	}
 	return true
+}
+
+// TestReportCountsARejectedRequestWhenThePrefixAcknowledgementFails covers a
+// rejection after accepted rows when the update that acknowledges those rows
+// fails: the pass ends with the update error, no prefix row is acknowledged,
+// and the rejected request is still counted once with its Connect code.
+func TestReportCountsARejectedRequestWhenThePrefixAcknowledgementFails(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0.Add(30*time.Minute))
+	accounts, client := newFakeAccounts(t)
+	reg := newTestMeter(t)
+	f.seedOutbox(t, org1, classA, t0, 3)
+	meter := accountsv1.Meter_METER_OWNSAND_CLASS_A_RPC
+	window := func(i int) time.Time { return t0.Add(time.Duration(i) * 5 * time.Minute) }
+	accounts.setBelowMinimum(org1, meter, window(1), true)
+	ctx := context.Background()
+
+	// The constraint rejects acknowledgements and allows the retry update.
+	if _, err := f.db.Pool.Exec(ctx, `ALTER TABLE usage_outbox ADD CONSTRAINT test_acknowledgement_fault
+		CHECK (report_time IS NULL) NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	m := f.metering(client, func(o *billing.Options) { o.Metrics = reg })
+	var pgErr *pgconn.PgError
+	if err := m.Report(ctx); !errors.As(err, &pgErr) || pgErr.ConstraintName != "test_acknowledgement_fault" {
+		t.Fatalf("report error = %v, want the acknowledgement constraint error", err)
+	}
+	for i := range 3 {
+		if s, ok := f.outbox(t, org1, classA, window(i)); !ok || s.reported {
+			t.Fatalf("row %d is acknowledged or missing after the failed acknowledgement: %+v", i, s)
+		}
+	}
+	if n := reg.counter(t, "ownsand_billing_usage_report_failures", attribute.String("code", "failed_precondition")); n != 1 {
+		t.Errorf("report_failures_total{code=failed_precondition} = %d, want 1", n)
+	}
+	if got, want := reportsByResult(t, reg), map[string]int64{"charged": 0, "duplicate": 0, "unattributed": 0, "unavailable": 0}; !equalCounts(got, want) {
+		t.Errorf("reports_total by result = %v, want %v", got, want)
+	}
 }
