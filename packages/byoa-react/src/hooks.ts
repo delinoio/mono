@@ -59,7 +59,7 @@ export interface LoginResult {
   loggingOut: boolean;
   logIn: (method: LoginMethod) => void;
   cancel: () => void;
-  /** Logs the agent out for all programs. Tell the user before. */
+  /** Logs the agent out for all programs. Warn the user before you call it. */
   logOut: () => void;
 }
 

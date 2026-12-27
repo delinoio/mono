@@ -105,7 +105,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 | `SessionID`   | 세션을 이어서 실행합니다. 비어 있으면 새 세션을 시작합니다.                                        |
 | `Model`       | 에이전트의 모델입니다. 비어 있으면 기본 모델을 선택합니다.                                         |
 
-**경고:** 드라이버는 정책을 확인하지 않습니다. 허용할 디렉터리는 프로그램에서 직접 결정해야 합니다. 외부에서 받은 세션 ID나 모델은 에이전트의 인수로 사용되므로 `agent.ValidIdentifier`로 검증하세요.
+**경고:** 드라이버는 정책을 확인하지 않습니다. 허용할 디렉터리는 프로그램에서 직접 결정해야 합니다. 외부에서 받은 세션 ID와 모델은 에이전트의 인수로 사용되므로, 세션 ID는 `agent.ValidSessionID`로, 모델은 `agent.ValidIdentifier`로 검증하세요.
 
 ## 상태 및 로그인
 

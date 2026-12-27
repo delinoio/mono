@@ -86,7 +86,7 @@ Serves the [protocol](/guide/byoa/protocol) to an application on stdin and stdou
 | `--allow-dir <directory>` | None. No run can start. | Allows runs in this directory and its subdirectories. The path must be absolute. Repeat the flag for more directories. |
 | `--allow-auto-approve`    | Off                     | Allows runs that act without asking.                                                                                   |
 
-`byoa serve --help` shows `WARN` as the default of `--log-level`. The actual default for `serve` is `info`.
+In `byoa` 0.2.3, `byoa serve --help` shows `WARN` as the default of `--log-level`, but the actual default for `serve` is `info`.
 
 ## byoa version
 

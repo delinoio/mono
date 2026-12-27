@@ -86,7 +86,7 @@ byoa serve --stdio [flags]
 | `--allow-dir <directory>` | なし。実行を開始できません。 | 指定したディレクトリとそのサブディレクトリでの実行を許可します。絶対パスで指定する必要があります。複数のディレクトリを指定するには、このフラグを繰り返し使用します。 |
 | `--allow-auto-approve`    | オフ                         | 確認を求めずに操作する実行を許可します。                                                                                                                             |
 
-`byoa serve --help` では `--log-level` のデフォルトが `WARN` と表示されますが、`serve` の実際のデフォルトは `info` です。
+`byoa` 0.2.3 の `byoa serve --help` では `--log-level` のデフォルトが `WARN` と表示されますが、`serve` の実際のデフォルトは `info` です。
 
 ## byoa version
 

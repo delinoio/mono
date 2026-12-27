@@ -111,6 +111,14 @@ func TestRunAcceptsTheSessionIDsOfTheProtocol(t *testing.T) {
 	}
 }
 
+func TestHelpShowsTheDefaultLogLevelOfTheCommand(t *testing.T) {
+	for command, level := range map[string]string{"serve": "INFO", "run": "WARN"} {
+		if _, _, stderr := runApp(t, "", command, "--help"); !strings.Contains(stderr, "(default "+level+")") {
+			t.Errorf("%s: stderr %q", command, stderr)
+		}
+	}
+}
+
 // The release build rejects an executable that prints anything else.
 func TestVersionPrintsOnlyTheVersion(t *testing.T) {
 	for _, argument := range []string{"version", "--version"} {

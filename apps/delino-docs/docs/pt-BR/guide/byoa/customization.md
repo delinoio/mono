@@ -199,11 +199,11 @@ Suas propriedades têm prioridade, e seu manipulador de eventos é executado pri
 
 Os componentes têm o atributo `data-state` para que você possa usar seletores CSS:
 
-| Componentes                                                        | Valores de `data-state`                                                                                                     |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `Agent.Root`, `Agent.Radio`, `Agent.Name`, `Agent.Status`          | `not-installed`, `incompatible`, `logged-out`, `logging-in`, `ready`, `unknown`                                             |
-| `Login.Hint`, `Login.DeviceCode`, `Login.OpenPage`, `Login.Cancel` | `starting`, `browser`, `device-code`                                                                                        |
-| `Run.Root`, `Run.Status`                                           | `starting`, `running`, `waiting-for-permission`, `completed`, `refused`, `limit-reached`, `rejected`, `cancelled`, `failed` |
+| Componentes                                                        | Valores de `data-state`                                                                                                             |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `Agent.Root`, `Agent.Radio`, `Agent.Name`, `Agent.Status`          | `not-installed`, `incompatible`, `logged-out`, `logging-in`, `ready`, `unknown`                                                     |
+| `Login.Hint`, `Login.DeviceCode`, `Login.OpenPage`, `Login.Cancel` | `starting`, `browser`, `device-code`                                                                                                |
+| `Run.Root`, `Run.Status`                                           | `idle`, `starting`, `running`, `waiting-for-permission`, `completed`, `refused`, `limit-reached`, `rejected`, `cancelled`, `failed` |
 
 `Agent.Root` tem o atributo `data-selected` quando está selecionado. `Run.PermissionOption` tem o atributo `data-kind`: `allow-once`, `allow-always`, `reject-once` ou `reject-always`.
 

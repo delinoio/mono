@@ -86,7 +86,7 @@ Disponibiliza o [protocolo](/pt-BR/guide/byoa/protocol) para um aplicativo por m
 | `--allow-dir <directory>` | Nenhum. Nenhuma execução pode começar. | Permite execuções neste diretório e em seus subdiretórios. O caminho deve ser absoluto. Repita a opção para outros diretórios. |
 | `--allow-auto-approve`    | Desativada                             | Permite execuções em que o agente age sem pedir permissão.                                                                     |
 
-`byoa serve --help` mostra `WARN` como valor padrão de `--log-level`. O padrão real para `serve` é `info`.
+No `byoa` 0.2.3, `byoa serve --help` mostra `WARN` como valor padrão de `--log-level`, mas o padrão real para `serve` é `info`.
 
 ## byoa version
 

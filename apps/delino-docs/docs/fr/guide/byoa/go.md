@@ -105,7 +105,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 | `SessionID`   | Reprend une session. Si ce champ est vide, une nouvelle session démarre.                                           |
 | `Model`       | Le modèle de l’agent. Si ce champ est vide, le modèle par défaut est sélectionné.                                  |
 
-**Avertissement :** Les pilotes ne vérifient l’application d’aucune politique. Votre programme doit déterminer les répertoires qu’il autorise. Si un identifiant de session ou un modèle provient d’une source externe, vérifiez-le avec `agent.ValidIdentifier`, car il est transmis à l’agent en tant qu’argument.
+**Avertissement :** Les pilotes ne vérifient l’application d’aucune politique. Votre programme doit déterminer les répertoires qu’il autorise. Si un identifiant de session ou un modèle provient d’une source externe, vérifiez l’identifiant de session avec `agent.ValidSessionID` et le modèle avec `agent.ValidIdentifier`, car ils sont transmis à l’agent en tant qu’arguments.
 
 ## État et connexion
 

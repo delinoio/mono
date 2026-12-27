@@ -86,7 +86,7 @@ Stellt einer Anwendung das [Protokoll](/de/guide/byoa/protocol) über stdin und 
 | `--allow-dir <directory>` | Keiner. Es kann keine Ausführung starten. | Erlaubt Ausführungen in diesem Verzeichnis und seinen Unterverzeichnissen. Der Pfad muss absolut sein. Wiederholen Sie die Option für weitere Verzeichnisse. |
 | `--allow-auto-approve`    | Aus                                       | Erlaubt Ausführungen, bei denen der Agent ohne Rückfrage handelt.                                                                                            |
 
-`byoa serve --help` zeigt `WARN` als Standardwert für `--log-level` an. Der tatsächliche Standardwert für `serve` ist `info`.
+In `byoa` 0.2.3 zeigt `byoa serve --help` `WARN` als Standardwert für `--log-level` an, der tatsächliche Standardwert für `serve` ist jedoch `info`.
 
 ## byoa version
 

@@ -86,7 +86,7 @@ Ofrece el [protocolo](/es/guide/byoa/protocol) a una aplicación a través de st
 | `--allow-dir <directory>` | Ninguno. No se puede iniciar ninguna ejecución. | Permite ejecuciones en este directorio y sus subdirectorios. La ruta debe ser absoluta. Repita la opción para indicar más directorios. |
 | `--allow-auto-approve`    | Desactivada                                     | Permite ejecuciones en las que el agente actúa sin pedir permiso.                                                                      |
 
-`byoa serve --help` muestra `WARN` como valor predeterminado de `--log-level`. El valor predeterminado real para `serve` es `info`.
+En `byoa` 0.2.3, `byoa serve --help` muestra `WARN` como valor predeterminado de `--log-level`, pero el valor predeterminado real para `serve` es `info`.
 
 ## byoa version
 

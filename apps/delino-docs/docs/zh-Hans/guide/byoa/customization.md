@@ -199,11 +199,11 @@ export const StopButton = () => (
 
 组件具有 `data-state` 属性，方便您使用 CSS 选择器：
 
-| 组件                                                               | `data-state` 的值                                                                                                           |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `Agent.Root`、`Agent.Radio`、`Agent.Name`、`Agent.Status`          | `not-installed`、`incompatible`、`logged-out`、`logging-in`、`ready`、`unknown`                                             |
-| `Login.Hint`、`Login.DeviceCode`、`Login.OpenPage`、`Login.Cancel` | `starting`、`browser`、`device-code`                                                                                        |
-| `Run.Root`、`Run.Status`                                           | `starting`、`running`、`waiting-for-permission`、`completed`、`refused`、`limit-reached`、`rejected`、`cancelled`、`failed` |
+| 组件                                                               | `data-state` 的值                                                                                                                   |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `Agent.Root`、`Agent.Radio`、`Agent.Name`、`Agent.Status`          | `not-installed`、`incompatible`、`logged-out`、`logging-in`、`ready`、`unknown`                                                     |
+| `Login.Hint`、`Login.DeviceCode`、`Login.OpenPage`、`Login.Cancel` | `starting`、`browser`、`device-code`                                                                                                |
+| `Run.Root`、`Run.Status`                                           | `idle`、`starting`、`running`、`waiting-for-permission`、`completed`、`refused`、`limit-reached`、`rejected`、`cancelled`、`failed` |
 
 `Agent.Root` 被选中时具有 `data-selected` 属性。`Run.PermissionOption` 具有 `data-kind` 属性，值为 `allow-once`、`allow-always`、`reject-once` 或 `reject-always`。
 

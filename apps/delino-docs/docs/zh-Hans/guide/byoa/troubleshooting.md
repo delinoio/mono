@@ -117,7 +117,8 @@ BYOA 不会自动重新运行。再次启动运行之前，请检查您的文件
 | `unknown agent "<name>"`                                                                  | 使用 `codex`、`claude-code`、`grok`、`antigravity` 或 `opencode`。                                                   |
 | `must be <agent>=<path> with a known agent`                                               | 更正 `--agent-path` 的值，例如 `claude-code=/usr/local/bin/claude`。                                                 |
 | `agy does not support this login method`                                                  | 运行 `byoa login antigravity`，不加 `--device-code`。                                                                |
-| `log out with the claude command`                                                         | 运行 `claude auth logout`。对于 OpenCode，请运行 `opencode auth logout`。                                            |
+| `log out with the claude command`                                                         | 运行 `claude auth logout`。                                                                                          |
+| `opencode does not support a logout`                                                      | 运行 `opencode auth logout`。                                                                                        |
 | `Rejected, because the terminal cannot ask. Use --auto-approve to permit actions.`        | 在终端中运行 `byoa`，将提示词作为参数传入，或阅读有关[自动批准](/zh-Hans/guide/byoa/runs#automatic-approval)的警告。 |
 | `the agent asks for permission and gives no option to reject it, so byoa stopped the run` | 在终端中运行 `byoa`，以便您能响应权限请求。                                                                          |
 | `serve needs --stdio and takes no argument`                                               | 启动 `byoa serve --stdio`。                                                                                          |

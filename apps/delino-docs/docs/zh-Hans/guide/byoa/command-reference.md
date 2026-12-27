@@ -86,7 +86,7 @@ byoa serve --stdio [flags]
 | `--allow-dir <directory>` | 无。无法启动任何运行。 | 允许在此目录及其子目录中运行。路径必须是绝对路径。可重复使用此选项指定多个目录。 |
 | `--allow-auto-approve`    | 关闭                   | 允许启动无需询问即可执行操作的运行。                                             |
 
-`byoa serve --help` 显示的 `--log-level` 默认值为 `WARN`。`serve` 的实际默认值为 `info`。
+在 `byoa` 0.2.3 中，`byoa serve --help` 显示的 `--log-level` 默认值为 `WARN`，但 `serve` 的实际默认值为 `info`。
 
 ## byoa version
 

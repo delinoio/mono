@@ -105,7 +105,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 | `SessionID`   | Setzt eine Sitzung fort. Ein leerer Wert startet eine neue Sitzung.                                                       |
 | `Model`       | Das Modell des Agenten. Ein leerer Wert wählt das Standardmodell aus.                                                     |
 
-**Warnung:** Die Treiber prüfen keine Richtlinien. Ihr Programm muss entscheiden, welche Verzeichnisse es zulässt. Wenn eine Sitzungs-ID oder ein Modell von außen stammt, prüfen Sie den Wert mit `agent.ValidIdentifier`, da er als Argument an den Agenten übergeben wird.
+**Warnung:** Die Treiber prüfen keine Richtlinien. Ihr Programm muss entscheiden, welche Verzeichnisse es zulässt. Wenn eine Sitzungs-ID oder ein Modell von außen stammt, prüfen Sie die Sitzungs-ID mit `agent.ValidSessionID` und das Modell mit `agent.ValidIdentifier`, da beide als Argumente an den Agenten übergeben werden.
 
 ## Status und Anmeldung
 

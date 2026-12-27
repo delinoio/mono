@@ -114,7 +114,7 @@ byoa serve --stdio --allow-dir /home/user/project
 - Codex、Grok、Antigravity、OpenCode は、それぞれ接続内のすべてのセッションで 1 つのプロセスを共有します。OpenCode には、自動承認用の 2 つ目のプロセスがあります。Claude Code は実行ごとに 1 つのプロセスを使用します。
 - `byoa` は、5 分間処理を行わなかったプロセスを停止します。次の実行時に再び起動します。
 - プロセスが予期せず終了すると、そのプロセスで進行中の他の実行とログインは `ERROR_CODE_AGENT_FAILED` で終了します。
-- プロセスがアクティブでない場合、`listAgents` は、別のプログラムからのログインを認識できるようにプロセスを再起動します。
+- `listAgents` はアイドル状態のエージェントプロセスを再起動するため、別のプログラムで行ったログインやログアウトが反映されます。
 
 ## 接続を終了する
 
@@ -156,7 +156,7 @@ interface TransportConnection {
 パッケージをインストールします。`@bufbuild/protobuf` のバージョンは、BYOA パッケージで使用されているものと同じである必要があります。
 
 ```sh
-npm install --save-exact @delino/byoa-protocol@0.1.2 @bufbuild/protobuf@2.16.0
+npm install --save-exact @delino/byoa-protocol@0.1.3 @bufbuild/protobuf@2.16.0
 ```
 
 次のファイル `transport.ts` は、`byoa` を子プロセスとして起動します。
