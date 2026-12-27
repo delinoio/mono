@@ -28,6 +28,7 @@ const testCreateForm = test.extend<{
     await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
     await browser.evaluate(() => {
       sessionStorage.setItem("ownsand-e2e-create-response", "valid");
+      sessionStorage.setItem("ownsand-e2e-unbounded-devices", "true");
       return true;
     });
     await app.open(SANDBOXES);

@@ -62,7 +62,7 @@ For `ApiKeyService`, set the request header `Delino-Key-Scope` to `personal` to 
 - List RPCs use `page_size` (default 50, maximum 200) and an opaque `page_token`.
 - Errors use Connect error codes. Detail messages never contain secrets or sandbox content.
 - Request and response messages follow the buf `STANDARD` lint rules: each RPC has its own `<Rpc>Request` and `<Rpc>Response` message. A streaming RPC that carries a shared message wraps it in one field (for example `ExecResponse.event`, `ConnectRequest.frame` and `ChannelRequest.envelope`); the wrapper adds a few bytes to each stream message, which the 1 MiB plus 64 KiB frame limit does not count.
-- `ErrorCode` carries an error inside frames and agent channel results. Its numeric values equal the Connect error codes. `ErrorDetail` carries the code, a message without secrets or sandbox content, an optional retry delay, when a session end caused the error, the `SessionEndReason`, and when billing rejected the call, the `BillingReason` (see [Billing](#billing)).
+- `ErrorCode` carries an error inside frames and agent channel results. Its numeric values equal the Connect error codes. `ErrorDetail` carries the code, a message without secrets or sandbox content, an optional retry delay, when a session end caused the error, the `SessionEndReason`, when billing rejected the call, the `BillingReason` (see [Billing](#billing)), and when placement refused the call, the `PlacementFailureReason` (see [the create request](#create-request)).
 - Every public RPC, including `RelayService`, is unary or server-streaming, so that clients without client or bidirectional streams can use it. See [the project transport rule](project-ownsand.md#protocol-and-api). Only the device-facing `RelayAgentService.Connect` and `AgentService.Channel` are bidirectional. `AgentService.Channel` is a Connect bidirectional stream (a recorded decision; only its WebSocket fallback stays open), as the [control plane agent channel section](servers-ownsand-api-foundation.md#agent-channel) records. Both need HTTP/2 from end to end, which the [control plane contract](servers-ownsand-api-foundation.md#runtime-and-language) requires from the proxy route.
 
 ### Public services
@@ -151,6 +151,12 @@ The control plane serves every public service at `https://ownsand.api.delino.io`
 - `placement`: optional `device_id`, or optional `host_os` and `arch` filters. `guest_os` is derived from the source. With `device_id`, the scheduler does not select another device. A `device_id` that matches no non-removed device of the organization (an unknown ID, a removed device or a device of another organization) fails with `not_found`. For a device that exists, the request fails with `unavailable` or `failed_precondition` according to the error-code rule of the [control plane scheduler](servers-ownsand-api-foundation.md#scheduler).
 - `network`: `NETWORK_MODE_OUTBOUND` (the default when the field is absent) or `NETWORK_MODE_NONE`. New Windows guests require `NETWORK_MODE_NONE`. See the [scheduler contract](servers-ownsand-api-foundation.md#scheduler) for placement errors. A present `network` message with an unspecified mode fails with `invalid_argument`. The field is a message so that later policies can extend it without a new RPC.
 - `labels`: optional string map (at most 32 entries; keys at most 63 bytes, values at most 255 bytes). Labels must not contain secrets; every member and API key of the organization can read them, and the console shows them. Components never log labels. A label key or value that contains U+0000 fails with `invalid_argument` that names `labels`, because PostgreSQL cannot store it; a label key or value that is not valid UTF-8 fails the same way (protobuf strings must be valid UTF-8, and the error never contains the label); other control characters stay valid.
+
+Placement refusals:
+
+- When no device can run the sandbox now, `CreateSandbox` fails with `unavailable`, the message `no device can run the sandbox: <reason>` and an `ErrorDetail` with `placement_failure_reason` (number 6) set to `PLACEMENT_FAILURE_REASON_NO_DEVICE_AVAILABLE`. The value means that the request was refused before any reservation, so this request created no sandbox. It says nothing about an earlier delivery of the same request.
+- An `unavailable` error without the reason does not tell whether a sandbox was created. A permanent refusal (`failed_precondition`) has no reason.
+- The field is additive. The Connect code, the message and the retry behavior of callers do not change, and a caller that ignores the field treats the error as before.
 
 ### Read by create request
 
@@ -341,6 +347,7 @@ Billing errors:
 | `ApiKeyState`            | `ACTIVE`, `REVOKED`                                                                                                                                       |
 | `AgentUpdateState`       | `UP_TO_DATE`, `PENDING_IDLE`, `DOWNLOADING`, `INSTALLING`, `FAILED`, `REVOKED_PENDING_IDLE`                                                               |
 | `SessionEndReason`       | `IDLE`, `EXPIRED`, `REVOKED`, `AGENT_CHANNEL_LOST`, `GRANT_INVALID` and `GRANT_REPLACED` (relay only)                                                     |
+| `PlacementFailureReason` | `NO_DEVICE_AVAILABLE`                                                                                                                                     |
 | `DataPathTransport`      | `PEER_TO_PEER`, `RELAY`                                                                                                                                   |
 | `RelayOperationKind`     | `EXEC` (`Exec` and `AttachExec`), `ATTACH_EXEC` (`AttachExec` only, without a digest), `READ_FILE`, `WRITE_FILE`                                          |
 | `RelayGrantResult`       | `ACCEPTED`, `REJECTED_GRANT_LIMIT`                                                                                                                        |
