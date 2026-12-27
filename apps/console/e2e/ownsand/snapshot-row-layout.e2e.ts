@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test, type Browser } from "@e2e-dev/web";
+import { waitForCompactTopBar } from "../compact-top-bar.ts";
 import { expect } from "e2e";
 import { waitForDialogExit } from "../../../../packages/console-ownsand/e2e/dialog-exit.ts";
 import {
@@ -118,6 +119,7 @@ describe("snapshot row layout", () => {
 
         for (const width of [320, 360, 390]) {
           await browser.setViewport({ width, height: 844 });
+          await waitForCompactTopBar(browser);
           const metrics = await measureSnapshotRow(browser);
           expect(metrics, "Snapshot row at " + width + " px").toEqual({
             documentFits: true,

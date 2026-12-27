@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
+import { waitForCompactTopBar } from "../compact-top-bar.ts";
 import { useModuleFixture } from "../mock/module.ts";
 import { expect, type TestFixtures } from "e2e";
 import en from "../../../../packages/console-sandcrew/i18n/messages/en.json";
@@ -3239,6 +3240,7 @@ describe("settings", () => {
         await screen.getByRole("option", language).tap();
       }
       await browser.setViewport({ width: 320, height: 720 });
+      await waitForCompactTopBar(browser);
 
       const section = screen.getByRole("region", heading);
       await expect(section.getByRole("heading", heading)).toBeVisible();

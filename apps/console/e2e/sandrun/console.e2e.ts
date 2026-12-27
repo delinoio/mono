@@ -6463,6 +6463,7 @@ describe("personal API keys", () => {
     browser,
     screen,
   }) => {
+    await browser.setViewport({ width: 320, height: 844 });
     await app.open("/acme/sandrun/api-keys");
     await screen.getByRole("button", "Create API key").tap();
     const name = "W".repeat(64);
@@ -6472,7 +6473,6 @@ describe("personal API keys", () => {
     await secret.getByRole("button", "Done").tap();
     await expect(secret).toBeHidden();
     await waitForDialogExit(browser);
-    await browser.setViewport({ width: 320, height: 844 });
 
     const title = screen.getByText(name + " · Active", { exact: true });
     const row = screen.getByRole("listitem").filter({ hasText: name });

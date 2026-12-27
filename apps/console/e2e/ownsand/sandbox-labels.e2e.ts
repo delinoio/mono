@@ -14,6 +14,7 @@ describe("sandbox detail labels", () => {
   }) => {
     const longLabel = `purpose=${"W".repeat(255)}`;
     const shortLabel = "team=ci";
+    await browser.setViewport({ width: 320, height: 800 });
     await app.open("/acme/ownsand/sandboxes");
     await screen.getByRole("button", "Create sandbox").tap();
     const dialog = screen.getByRole("dialog", "Create a sandbox");
@@ -21,7 +22,6 @@ describe("sandbox detail labels", () => {
     await dialog.getByRole("button", "Create").tap();
     await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
 
-    await browser.setViewport({ width: 320, height: 800 });
     const labels = screen.getByRole("list", "Labels");
     await expect(labels.getByText(longLabel)).toBeVisible();
     await expect(labels.getByText(shortLabel)).toBeVisible();
@@ -74,6 +74,7 @@ describe("sandbox detail labels", () => {
   }) => {
     const longLabel = `purpose=${"W".repeat(255)}`;
     const shortLabel = "team=mobile";
+    await browser.setViewport({ width: 320, height: 800 });
     await app.open("/acme/ownsand/sandboxes");
     await screen.getByRole("button", "Create sandbox").tap();
     const dialog = screen.getByRole("dialog", "Create a sandbox");
@@ -81,7 +82,6 @@ describe("sandbox detail labels", () => {
     await dialog.getByRole("button", "Create").tap();
     await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
 
-    await browser.setViewport({ width: 320, height: 800 });
     await screen.getByRole("link", "Go to sandboxes").tap();
     await expect(browser).toHaveURL("/acme/ownsand/sandboxes");
     await expect(screen.getByText(longLabel)).toBeVisible();

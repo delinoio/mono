@@ -52,6 +52,7 @@ describe("sandbox last-known state", () => {
     browser,
     screen,
   }) => {
+    await browser.setViewport({ width: 320, height: 800 });
     await app.open("/acme/ownsand/sandboxes");
 
     const measureCard = async (expectedStatus: string) =>
@@ -103,7 +104,6 @@ describe("sandbox last-known state", () => {
         };
       }, expectedStatus);
 
-    await browser.setViewport({ width: 320, height: 800 });
     await expect(
       screen.getByText("Unreachable (last running)", { exact: true }),
     ).toBeVisible();

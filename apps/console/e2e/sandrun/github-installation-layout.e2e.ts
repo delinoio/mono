@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test } from "@e2e-dev/web";
+import { waitForCompactTopBar } from "../compact-top-bar.ts";
 import { expect } from "e2e";
 
 import { waitForDialogExit } from "../../../../packages/console-sandrun/e2e/dialog-exit.ts";
@@ -132,6 +133,7 @@ describe("GitHub installation rows", () => {
     );
 
     await browser.setViewport({ width: 320, height: 844 });
+    await waitForCompactTopBar(browser);
     await expect(list.getByText(TITLE, { exact: true })).toBeVisible();
     const narrow = await measure();
     expect(narrow.titleLines, "narrow: login wraps").toBeGreaterThan(1);
