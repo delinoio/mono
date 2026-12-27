@@ -11,7 +11,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { invoke as delidev } from "../../apps/console/e2e/mobile/delidev.mjs";
 import { invoke as lino } from "../../apps/console/e2e/mobile/lino.mjs";
-import { selectDevice } from "./qa/mobile.mjs";
+import { qaIosProject, selectDevice } from "./qa/mobile.mjs";
 import { createReport } from "./qa/report.mjs";
 import { parseBashArgs } from "./qa/run.mjs";
 
@@ -103,6 +103,24 @@ test("Mobile reports keep a single area without a Console scenario directory", (
     JSON.parse(readFileSync(resolve(temp.path, "findings.jsonl"), "utf8")),
     { ...job, finding },
   );
+});
+
+test("Lino stages QA app and share identifiers for debug and release", () => {
+  const project = resolve(
+    import.meta.dirname,
+    "../../apps/lino/src-tauri/gen/apple/lino.xcodeproj/project.pbxproj",
+  );
+  const staged = qaIosProject(project, "io.delino.lino", "io.delino.lino.qa");
+  const identifiers = Array.from(
+    staged.matchAll(/PRODUCT_BUNDLE_IDENTIFIER = (.+?);/g),
+    (match) => match[1],
+  );
+  assert.deepEqual(identifiers.sort(), [
+    "io.delino.lino.qa",
+    "io.delino.lino.qa",
+    "io.delino.lino.qa.share",
+    "io.delino.lino.qa.share",
+  ]);
 });
 
 test("iOS requires an available, booted iOS simulator", () => {

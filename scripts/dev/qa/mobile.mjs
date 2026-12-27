@@ -132,15 +132,18 @@ function qaProject(project, key, identifier, bundleId) {
   return original.replaceAll(key, key.replace(identifier, bundleId));
 }
 
+export function qaIosProject(project, identifier, bundleId) {
+  const key = `PRODUCT_BUNDLE_IDENTIFIER = ${identifier}`;
+  return qaProject(project, `${key};`, identifier, bundleId).replaceAll(
+    `${key}.share;`,
+    `PRODUCT_BUNDLE_IDENTIFIER = ${bundleId}.share;`,
+  );
+}
+
 function installIos({ stage, native, app, config, bundleId, env, selected }) {
   const apple = resolve(native, "gen/apple");
   const project = resolve(apple, `${app}.xcodeproj/project.pbxproj`);
-  const updated = qaProject(
-    project,
-    `PRODUCT_BUNDLE_IDENTIFIER = ${config.identifier};`,
-    config.identifier,
-    bundleId,
-  );
+  const updated = qaIosProject(project, config.identifier, bundleId);
   const target = "aarch64-apple-ios-sim";
   const deployment = updated.match(/IPHONEOS_DEPLOYMENT_TARGET = ([\d.]+);/);
   if (!deployment) throw new Error("Missing iOS deployment target");
