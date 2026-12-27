@@ -63,7 +63,7 @@ Tauri 창에서는 `window.open`이 작동하지 않습니다. `ByoaProvider`에
 
 ### 컴포넌트에 스타일이 적용되지 않음
 
-`@delino/byoa-react/styles.css`를 가져오세요. `Agent`, `Login`, `Setup`, `Run`의 스타일 미지정 컴포넌트에는 스타일이 없습니다.
+`@delino/byoa-react/styles.css`를 가져오세요. `Agent`, `Login`, `Setup`, `Run`에 속한 컴포넌트는 스타일이 없는 컴포넌트이므로 원래 스타일이 적용되지 않습니다.
 
 ## 오류 코드 {#error-codes}
 
@@ -82,7 +82,7 @@ TypeScript에서 오류 코드는 `ErrorCode` 열거형의 값입니다. 프로�
 | `AGENT_NOT_INSTALLED`      | `byoa`가 프로그램을 찾지 못했습니다.                                                                                                                                                                                         | [에이전트를 설치하세요](/ko/guide/byoa/agents#install).                                                                     |
 | `AGENT_INCOMPATIBLE`       | 프로그램이 최소 버전보다 오래되었거나, `byoa`가 권한을 요청하도록 설정할 수 없는 버전의 OpenCode입니다.                                                                                                                      | 에이전트를 업데이트하세요. OpenCode의 새 메이저 버전을 사용하는 경우 `byoa`를 업데이트하세요.                               |
 | `LOGIN_REQUIRED`           | 에이전트에 로그인하지 않았거나 로그인이 만료되었습니다.                                                                                                                                                                      | 다시 로그인하세요.                                                                                                          |
-| `LOGIN_FAILED`             | 서비스 제공업체가 로그인을 거부했거나 사용자가 제한 시간 내에 로그인을 완료하지 않았습니다.                                                                                                                                  | 다시 시도하세요. 다시 실패하면 에이전트 자체에서 로그인하여 메시지를 확인하세요.                                            |
+| `LOGIN_FAILED`             | 공급업체가 로그인을 거부했거나 사용자가 제한 시간 내에 로그인을 완료하지 않았습니다.                                                                                                                                         | 다시 시도하세요. 다시 실패하면 에이전트 자체에서 로그인하여 메시지를 확인하세요.                                            |
 | `USAGE_LIMIT_REACHED`      | 요금제 또는 API 계정의 사용량을 모두 소진했습니다.                                                                                                                                                                           | `retryTime`이 설정되어 있으면 해당 시각까지 기다리거나 다른 에이전트를 사용하세요.                                          |
 | `DIRECTORY_NOT_ALLOWED`    | 정책에서 작업 디렉터리를 허용하지 않습니다. 심볼릭 링크가 다른 디렉터리를 가리킬 수 있습니다.                                                                                                                                | `allow_directory`로 디렉터리를 허용하고 새 연결을 여세요.                                                                   |
 | `AUTO_APPROVE_NOT_ALLOWED` | 정책에서 자동 승인을 허용하지 않습니다.                                                                                                                                                                                      | 자동 승인 없이 실행을 시작하거나 `allow_auto_approve()`를 호출하세요.                                                       |

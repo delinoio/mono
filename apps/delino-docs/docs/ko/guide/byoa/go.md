@@ -115,7 +115,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 
 ## 오류
 
-드라이버 오류는 `Code`, `Message`, `RetryTime` 필드가 있는 `*agent.Error` 타입입니다. `agent.ProtoError(err)`는 각 오류를 프로토콜 메시지로 변환하고 알 수 없는 오류의 텍스트는 숨깁니다. [전체 오류 코드](/ko/guide/byoa/troubleshooting#error-codes)를 참고하세요.
+드라이버 오류는 `Code`, `Message`, `RetryTime` 필드가 있는 `*agent.Error` 타입입니다. `agent.ProtoError(err)`는 각 오류를 프로토콜의 오류 메시지 타입으로 변환하고 알 수 없는 오류의 텍스트는 숨깁니다. [전체 오류 코드](/ko/guide/byoa/troubleshooting#error-codes)를 참고하세요.
 
 ## 다음 단계
 
