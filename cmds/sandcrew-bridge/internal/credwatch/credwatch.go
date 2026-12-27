@@ -60,8 +60,9 @@ type Watcher struct {
 	// finished and the notification watch is registered (or unavailable).
 	// Production code leaves it nil.
 	started func()
-	// open is a test hook that replaces os.Open, to inject a failure
-	// between the stat and the open. Production code leaves it nil.
+	// open opens the file after the type check. It is openFile; tests replace
+	// or wrap it to inject a failure or a changed path between the stat and
+	// the open.
 	open func(string) (*os.File, error)
 }
 
@@ -71,11 +72,14 @@ func New(path string, interval time.Duration) (*Watcher, error) {
 	return newWatcher(path, interval, nil)
 }
 
-// newWatcher is New with the open hook, which tests use to fail the
-// initial check.
+// newWatcher is New with the open hook, which tests use to act on the
+// initial check. A nil open selects openFile.
 func newWatcher(path string, interval time.Duration, open func(string) (*os.File, error)) (*Watcher, error) {
 	if interval <= 0 {
 		interval = Interval
+	}
+	if open == nil {
+		open = openFile
 	}
 	w := &Watcher{path: path, interval: interval, debounce: Debounce, open: open}
 	current, err := w.read()
@@ -325,6 +329,8 @@ func (w *Watcher) notify() (*fsnotify.Watcher, error) {
 	return watcher, nil
 }
 
+var errNotRegular = errors.New("credwatch: the credential path is not a regular file")
+
 // read returns the state of the file. It hashes the content at every
 // check: the file is small, and the modification time can stay the same
 // after a quick rewrite with the same size (on Windows, for example), so
@@ -340,18 +346,14 @@ func (w *Watcher) readInto(content io.Writer) (state, error) {
 	if err != nil {
 		return state{}, err
 	}
-	// A named pipe or a device would block os.Open or io.Copy without a
+	// A named pipe or a device would block the open or io.Copy without a
 	// context, which holds the start path or the stop of the bridge. Stat
 	// follows symlinks, so a link to a regular file stays valid.
 	if !info.Mode().IsRegular() {
-		return state{}, errors.New("credwatch: the credential path is not a regular file")
+		return state{}, errNotRegular
 	}
 	current := state{exists: true}
-	open := w.open
-	if open == nil {
-		open = os.Open
-	}
-	f, err := open(w.path)
+	f, err := w.open(w.path)
 	if errors.Is(err, os.ErrNotExist) {
 		// The file was deleted between the stat and the open. This is the
 		// absent state, as when the stat reports it.
@@ -361,6 +363,15 @@ func (w *Watcher) readInto(content io.Writer) (state, error) {
 		return state{}, err
 	}
 	defer f.Close()
+	// The path can change between the stat and the open, so check the type
+	// of the opened file before reading it.
+	info, err = f.Stat()
+	if err != nil {
+		return state{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return state{}, errNotRegular
+	}
 	hash := sha256.New()
 	if _, err := io.Copy(io.MultiWriter(hash, content), f); err != nil {
 		return state{}, err
