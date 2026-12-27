@@ -140,25 +140,16 @@ func (s *machineStopper[S]) stopMachine(m stoppableMachine[S], exited <-chan str
 	}
 }
 
-// stopForCleanup stops m after the operation that owns it failed with primary
-// and returns the error that the operation reports. It returns primary when m
-// is in a terminal state afterwards. Otherwise it joins primary with the stop
-// error, which wraps ErrVMMayRun, so the caller sees both the original cause
-// and the failed cleanup, and keeps the files that the VM may still use. It
-// uses timeout for both the framework request and the wait for a terminal
-// state.
-func stopForCleanup[S any](primary error, m stoppableMachine[S], exited <-chan struct{}, timeout time.Duration) error {
-	var stopper machineStopper[S]
-	if err := stopper.stopMachine(m, exited, timeout, nil); err != nil {
-		return errors.Join(primary, fmt.Errorf("%w: %w", ErrVMMayRun, err))
-	}
-	return primary
-}
-
-// stopWatchedForCleanup is stopForCleanup for a VM that w watches. It releases
-// w only after it confirms a terminal state, so an unconfirmed stop keeps the
-// watcher that still observes the VM that may run. A terminal state that the
-// cleanup confirms by reading the machine is published through w.
+// stopWatchedForCleanup stops m, the VM that w watches, after the operation
+// that owns it failed with primary, and returns the error that the operation
+// reports. It returns primary when m is in a terminal state afterwards.
+// Otherwise it joins primary with the stop error, which wraps ErrVMMayRun, so
+// the caller sees both the original cause and the failed cleanup, and keeps the
+// files that the VM may still use. It uses timeout for both the framework
+// request and the wait for a terminal state. It releases w only after it
+// confirms a terminal state, so an unconfirmed stop keeps the watcher that
+// still observes the VM that may run. A terminal state that the cleanup
+// confirms by reading the machine is published through w.
 func stopWatchedForCleanup[S any](primary error, w *machineWatcher[S], m stoppableMachine[S], timeout time.Duration) error {
 	if err := w.stop(m, timeout); err != nil {
 		return errors.Join(primary, fmt.Errorf("%w: %w", ErrVMMayRun, err))

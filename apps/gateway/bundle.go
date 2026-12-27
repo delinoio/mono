@@ -9,7 +9,7 @@ import (
 	"io/fs"
 )
 
-//go:embed dist/index.html dist/console/console.css dist/console/console.js dist/console/notices.txt dist/console/messages/*.js
+//go:embed dist/index.html dist/console/console.css dist/console/console.js dist/console/icon.svg dist/console/notices.txt dist/console/messages/*.js
 var bundle embed.FS
 
 var files fs.FS = bundle

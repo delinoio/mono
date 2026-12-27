@@ -506,7 +506,7 @@ async function selectWithinWindow(
   }
   const { controller, dispose } = linkedController(signal);
   const deadline = new RecoveryDeadlineError(
-    "the peer selection outlasted the recovery window",
+    "the peer-to-peer setup outlasted the recovery window",
   );
   const throwIfExpired = (): void => {
     if (controller.signal.reason !== deadline && window.remainingMs() > 0) {

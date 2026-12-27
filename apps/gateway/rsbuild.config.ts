@@ -34,6 +34,15 @@ export default defineConfig({
               "console/notices.txt",
               new sources.RawSource(notices.join("\n")),
             );
+            compilation.emitAsset(
+              "console/icon.svg",
+              new sources.RawSource(
+                readFileSync(
+                  new URL("./public/icon.svg", import.meta.url),
+                  "utf8",
+                ),
+              ),
+            );
           },
         );
       },

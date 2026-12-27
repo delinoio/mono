@@ -31,13 +31,13 @@ Estos filtros funcionan con ambas acciones: `Provider`, `Account`, `ProviderKey`
 
 La puerta de enlace utiliza el precio vigente cuando se ejecutó la solicitud. Los cambios de precio posteriores no modifican los registros anteriores. El campo `Basis` de un registro indica el origen del importe:
 
-| Base        | Significado                                                                                                             |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `measured`  | Recuentos de tokens del proveedor multiplicados por el precio de la ruta.                                               |
-| `provider`  | El proveedor comunicó el coste, como hace OpenRouter, o una persona liquidó la solicitud.                               |
-| `estimated` | El proveedor no comunicó el recuento de tokens. La puerta de enlace utilizó su propia estimación previa a la solicitud. |
-| `free`      | La ruta es gratuita.                                                                                                    |
-| `unknown`   | Falta el precio o una cantidad. `Unpriced` cuenta estas solicitudes y su coste no se incluye en el total.               |
+| Base        | Significado                                                                                                                                                        |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `measured`  | Recuentos de tokens del proveedor multiplicados por el precio de la ruta.                                                                                          |
+| `provider`  | El proveedor comunicó el coste, como hace OpenRouter, o una persona liquidó la solicitud.                                                                          |
+| `estimated` | El proveedor no comunicó el recuento de tokens de una respuesta que no es una transmisión. La puerta de enlace utilizó su propia estimación previa a la solicitud. |
+| `free`      | La ruta es gratuita.                                                                                                                                               |
+| `unknown`   | Falta el precio o una cantidad. `Unpriced` cuenta estas solicitudes y su coste no se incluye en el total.                                                          |
 
 La estimación utiliza 4 bytes por token de entrada y un máximo de 256 tokens de salida, por lo que puede ser muy inferior al coste real de una respuesta larga. Las transmisiones compatibles con OpenAI solo comunican el recuento de tokens si se pide en la solicitud. Envíe este campo en cada solicitud de chat con transmisión en continuo:
 
@@ -45,13 +45,15 @@ La estimación utiliza 4 bytes por token de entrada y un máximo de 256 tokens d
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
+En las versiones posteriores a la 0.6.4, la puerta de enlace no estima una transmisión completada que no comunica el recuento de tokens. A menos que la ruta sea gratuita, la solicitud queda [pendiente de liquidación](#settle) y su base es `unknown` hasta que usted la liquide.
+
 Los recuentos de entrada y salida incluyen los tokens en caché y los de razonamiento. `CacheWrite` indica los tokens que el proveedor escribió en su caché. Si ni la ruta ni el [catálogo de modelos](/es/guide/gateway/providers#models) tienen `CachedUSD` o `CacheWriteUSD`, la puerta de enlace aplica a esos tokens el precio de entrada normal. Las [escrituras en caché de Anthropic](/es/guide/gateway/routing#price-tiers) son una excepción: cuestan más, según su duración. Sin `ReasoningUSD`, aplica el precio de salida.
 
 En una suscripción, el coste es el valor del uso a precios de catálogo y no un cargo del proveedor. [Grupos de sus propias cuentas](/es/guide/gateway/account-pools#usage) explica cómo compararlo con la cuota del plan.
 
 ## Liquidar una solicitud de coste incierto {#settle}
 
-Una solicitud queda pendiente de liquidación si la puerta de enlace desconoce su coste final. Puede deberse a una interrupción de la conexión, al agotamiento del tiempo de espera tras enviar la solicitud, a la cancelación de una transmisión, al bloqueo de una respuesta o a la detención de un proceso de la puerta de enlace. El estado es `uncertain` y la solicitud mantiene su reserva en todos los presupuestos.
+Una solicitud queda pendiente de liquidación si la puerta de enlace desconoce su coste final. Puede deberse a una interrupción de la conexión, al agotamiento del tiempo de espera tras enviar la solicitud, a la cancelación de una transmisión, al bloqueo de una respuesta o a la detención de un proceso de la puerta de enlace. En estos casos, el estado es `uncertain`. En las versiones posteriores a la 0.6.4, también quedan pendientes de liquidación, aunque la solicitud no haya fallado, las transmisiones completadas sin recuento de tokens en una ruta que no es gratuita y los [lotes](/es/guide/gateway/inference-api#resources) cuyo uso aún no está registrado. Una solicitud pendiente de liquidación mantiene su reserva en todos los presupuestos.
 
 1. En la consola, abra **Solicitudes** y seleccione el filtro **Sin liquidar**. Con la CLI:
 

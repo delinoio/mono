@@ -57,6 +57,7 @@ type Policy map[string]Requirement
 // DefaultPolicy is the requirement of every mounted service. Add the entry of
 // a service in the change that mounts its handler.
 var DefaultPolicy = Policy{
+	accountsv1connect.AccountServiceName:        {Scope: ScopeBilling, Kind: TokenKindUser},
 	accountsv1connect.BillingAccountServiceName: {Scope: ScopeBilling, Kind: TokenKindUser},
 	accountsv1connect.CreditServiceName:         {Scope: ScopeBilling, Kind: TokenKindUser},
 	accountsv1connect.BillingUsageServiceName:   {Scope: ScopeBilling, Kind: TokenKindUser},

@@ -86,7 +86,7 @@ CI, 자동화, [AI 에이전트](/ko/guide/gateway/ai-agents), 애플리케이�
    ```
 
 2. `dgsa_`로 시작하는 토큰을 복사하세요. 게이트웨이는 이 토큰을 다시 표시하지 않습니다.
-3. 토큰을 `DELINO_GATEWAY_TOKEN`으로, `DELINO_GATEWAY_WORKSPACE`와 함께 프로그램에 전달하세요.
+3. 토큰을 `DELINO_GATEWAY_TOKEN`에 지정해 `DELINO_GATEWAY_WORKSPACE`와 함께 프로그램에 전달하세요.
 
 - `Permissions`에는 `view`, `use`, `manage`, `manage_keys`를 넣을 수 있습니다. 단, 역할과 본인에게 모두 있는 권한이어야 합니다. 프로그램에 필요한 권한만 넣으세요. 서비스 계정은 사용자, 역할, 팀, 워크스페이스, 세션 또는 다른 서비스 계정을 관리할 수 없습니다.
 - 서비스 계정은 본인에게 속합니다. 본인이 권한을 잃으면 서비스 계정도 해당 권한을 잃습니다.

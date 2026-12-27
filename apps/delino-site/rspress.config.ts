@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { defineConfig } from "@rspress/core";
 import registry from "./i18n/locales.json" with { type: "json" };
-import { localizeCrossSiteHref } from "./theme/cross-site-link";
+import {
+  localizeCrossSiteHref,
+  localizeInternalHref,
+} from "./theme/cross-site-link";
 
 // `pnpm dev` runs this server through portless (`dev` script), which assigns
 // a free loopback port in `PORT` and sets `PORTLESS_URL`. Read `PORT` only in
@@ -56,13 +59,11 @@ const catalogs = registry.locales.map(({ lang, label }) => ({
 const THEME_PREFIX = "theme.";
 
 // Workaround: Rspress 2.1.6 skips every route whose pure route path is `/`
-// when it lists pages in `llms.txt`, and every language of this site has only
-// a home page, so the generated index would hold only a title and a
-// description. Append the home page of the language to the index with the
-// entry format of the default renderer (`- [title](link): description`).
+// when it lists pages in `llms.txt`. Prepend the home page of the language
+// with the entry format of the default renderer (`- [title](link): description`)
+// and keep every other section that Rspress collects for the remaining pages.
 // Scope: the `llms.llmsTxt` option below. Remove when Rspress lists home pages
-// in `llms.txt` or when the site gets pages beyond its home page, and then
-// render the sections like the default renderer.
+// in `llms.txt` itself.
 const renderLlmsTxt = ({
   title,
   description,
@@ -99,6 +100,15 @@ const renderLlmsTxt = ({
   return lines.join("\n");
 };
 type LlmsPage = { title: string; link: string; description?: string };
+
+const siteCatalogPrefixes = [
+  "browser.",
+  "nav.",
+  "home.",
+  "lino.",
+  "developers.",
+  "footer.",
+];
 
 export default defineConfig({
   root: path.join(__dirname, "docs"),
@@ -162,7 +172,9 @@ export default defineConfig({
       ...defaults,
       ...Object.fromEntries(
         Object.keys(source)
-          .filter((key) => key.startsWith("browser."))
+          .filter((key) =>
+            siteCatalogPrefixes.some((prefix) => key.startsWith(prefix)),
+          )
           .map((key) => [
             key,
             Object.fromEntries(
@@ -207,6 +219,9 @@ export default defineConfig({
     // Documents the intent; the visible search UI is removed by the `Search`
     // override in `theme/index.tsx` until the default theme honours this flag.
     search: false,
+    // Keep Markdown discovery hints and bundles enabled without showing a
+    // documentation-style "Copy Markdown" bar under marketing page headings.
+    llmsUI: { placement: "outline" },
     // Navigation per language, with texts from that language's catalog. The
     // Docs link opens Delino Docs in the same language.
     locales: catalogs.map(({ lang, label, messages }) => ({
@@ -215,6 +230,22 @@ export default defineConfig({
       title: "Delino",
       description: "Delino",
       nav: [
+        {
+          text: "Lino",
+          link: localizeInternalHref("/lino", lang),
+        },
+        {
+          text: messages["nav.developers"],
+          link: localizeInternalHref("/developers", lang),
+        },
+        {
+          text: messages["nav.privacy"],
+          link: localizeInternalHref("/privacy", lang),
+        },
+        {
+          text: messages["nav.about"],
+          link: localizeInternalHref("/about", lang),
+        },
         {
           text: messages["nav.docs"],
           link: localizeCrossSiteHref("https://docs.delino.io", lang),

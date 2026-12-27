@@ -79,6 +79,7 @@ const changesetInputs = new Set([
 const workspaceNodeTest = "scripts/ci/workspace-node.test.mjs";
 const fixtureTestInputs = new Map([
   [".github/workflows/lino-macos.yml", ["scripts/ci/lino-release.test.mjs"]],
+  [".github/workflows/lino-ios.yml", ["scripts/ci/lino-release.test.mjs"]],
   [".github/workflows/nightly-tests.yml", ["scripts/ci/ci-workflows.test.mjs"]],
   [
     ".github/workflows/ci-e2e.yml",
@@ -214,29 +215,34 @@ export function isE2eInput(path) {
   );
 }
 
-// The real API suite of the OwnSand console (`TestConsole` of
-// servers/ownsand-api/e2e) runs the console, the control plane, the device
-// agent, the guest helper and the CLI from source. These directories hold
-// their sources and the repository packages that they import.
 const e2eApiDirectories = [
+  "apps/accounts/",
   "apps/ownsand/",
+  "apps/sandcrew/",
+  "apps/sandrun/",
   "cmds/internal/",
-  "cmds/delino/",
   "cmds/ownsand-agent/",
   "cmds/ownsand-guest/",
+  "go/byoa/",
   "go/ownsand/",
-  // The CLI has the `delino sandrun` commands, which use the SandRun client.
-  "go/sandrun/",
   "go/uuidv7/",
   "internal/",
+  "packages/byoa-react/",
   "packages/delino-auth/",
   "packages/delino-i18n/",
   "packages/delino-ui/",
+  "packages/sandrun-sdk/",
   "protos/delino/accounts/",
+  "protos/delino/byoa/",
   "protos/delino/ownsand/",
+  "protos/delino/sandcrew/",
   "protos/delino/sandrun/",
+  "scripts/dev/e2e-api/",
+  "servers/accounts-api/",
   "servers/internal/",
   "servers/ownsand-api/",
+  "servers/sandcrew-api/",
+  "servers/sandrun-api/",
 ];
 
 export function isE2eApiInput(path) {

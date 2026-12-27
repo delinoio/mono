@@ -52,7 +52,7 @@ Der Befehl läuft unabhängig von der Verbindung auf dem Gerät. Wenn die Verbin
 - Strg+C beendet nur die CLI. Der Befehl läuft in der Sandbox weiter. Um einen Befehl zu beenden, verwenden Sie `--timeout` oder beenden Sie seinen Prozess mit einem zweiten Befehl.
 - Die CLI kann die Verbindung zu einem früher gestarteten Befehl nicht wieder aufnehmen. Mit dem SDK geht das.
 - Wenn das Zeitlimit abläuft, fordert OwnSand die Prozesse in einer Linux- oder macOS-Sandbox auf, sich zu beenden, und beendet sie 10 Sekunden später zwangsweise. In einer Windows-Sandbox beendet OwnSand sie sofort.
-- Für den Fall eines Verbindungsabbruchs speichert das Gerät jeweils die letzten 8 MiB der Standardausgabe und der Standardfehlerausgabe. Geht mehr verloren, gibt die CLI `warning: output was lost` aus. Schreiben Sie große Ausgaben in eine Datei in der Sandbox und lesen Sie die Datei aus.
+- Für den Fall eines Verbindungsabbruchs speichert das Gerät jeweils die letzten 8 MiB der Standardausgabe und der Standardfehlerausgabe. Hat die CLI mehr Ausgabe als diese verpasst, gibt sie `warning: output was lost` aus. Schreiben Sie große Ausgaben in eine Datei in der Sandbox und lesen Sie die Datei aus.
 
 Um einen Prozess zu starten, der nach dem Ende des Befehls weiterläuft, führen Sie ihn im Hintergrund aus und leiten Sie seine Ausgabe in eine Datei um:
 

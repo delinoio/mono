@@ -61,7 +61,7 @@ func TestMacOSDeferredProbeKeepsMarkerWithoutEntitlement(t *testing.T) {
 	if len(caps.GuestOSes) != 0 || len(caps.BaseImages) != 0 || caps.MacOSGuestsSupported || len(caps.MacOSHardwareModels) != 0 {
 		t.Errorf("capabilities without the entitlement offered a guest or image: %+v", caps)
 	}
-	if got := check(caps.Checks, checkMacOSImage); got.GetPassed() || !strings.HasPrefix(got.GetDetail(), "the macOS base image was not sampled") {
+	if got := check(caps.Checks, checkMacOSImage); got.GetPassed() || !strings.HasPrefix(got.GetDetail(), "the macOS base image was not checked") {
 		t.Errorf("macOS image check = %v, want the deferred detail", got)
 	}
 

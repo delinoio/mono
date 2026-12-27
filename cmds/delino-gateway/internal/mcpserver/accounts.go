@@ -311,7 +311,7 @@ func (s *Server) registerAccountsManage() {
 			})
 			return nil, out, err
 		})
-	add(s, tool{"reconnect_account", "Reconnect account", "Replace the key of an account, for example after the provider rejected it. Works like connect_account: the person pastes the new key into a one-time page on this computer. The account then serves again.", writes, true},
+	add(s, tool{"reconnect_account", "Reconnect account", "Replace the key of an account, for example after the provider rejected it. Works like connect_account: the person pastes the new key into a one-time page on this computer. The account can then serve requests again.", writes, true},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in reconnectInput) (*mcp.CallToolResult, connection, error) {
 			existing, err := s.connector.Find(ctx, in.Name)
 			if err != nil {
@@ -345,7 +345,7 @@ func (s *Server) registerAccountsManage() {
 			out, err := s.await(ctx, in.Session, 5*time.Second)
 			return nil, out, err
 		})
-	add(s, tool{"remove_account", "Remove account", "Delete the key of an account from the gateway and the account from its pools. Needs the approval of the person. The key stays valid at the provider.", destroys, false},
+	add(s, tool{"remove_account", "Remove account", "Delete an account's key from the gateway and remove the account from its pools. Needs the approval of the person. The key stays valid at the provider.", destroys, false},
 		func(ctx context.Context, req *mcp.CallToolRequest, in accountNameInput) (*mcp.CallToolResult, gated[removedAccount], error) {
 			if in.Name == "" {
 				return nil, gated[removedAccount]{}, errors.New("name is empty. Call list_accounts to see the names")

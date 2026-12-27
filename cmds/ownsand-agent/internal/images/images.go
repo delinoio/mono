@@ -495,15 +495,6 @@ func recoverLocked(dir string, guestOS ownsandv1.GuestOs, renameFn renameFunc) (
 	return RecoverRestored, nil
 }
 
-// Resolve tries to recover dir, then reads its metadata for guestOS.
-// A recovery failure is logged before checking the canonical directory.
-func Resolve(dir string, guestOS ownsandv1.GuestOs) (Metadata, error) {
-	if _, err := Recover(dir, guestOS); err != nil {
-		slog.Warn("image recovery failed", "dir", dir, "error", err)
-	}
-	return readMetadataForGuestOS(dir, guestOS)
-}
-
 // Install replaces the image directory dir with the finished build
 // directory for guestOS. The caller holds the build lock. Install takes
 // exclusive publication access before it recovers the previous image,

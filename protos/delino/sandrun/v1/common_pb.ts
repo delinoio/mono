@@ -697,7 +697,7 @@ export enum ExecFailureReason {
   WORKING_DIRECTORY_INVALID = 3,
 
   /**
-   * The guest has no resources to start the process.
+   * The guest does not have enough resources to start the process.
    *
    * @generated from enum value: EXEC_FAILURE_REASON_RESOURCE_EXHAUSTED = 4;
    */

@@ -41,3 +41,21 @@ export function localizeCrossSiteHref(href: string, lang: string): string {
   url.pathname = `/${lang}${url.pathname}`;
   return url.toString();
 }
+
+// Returns an internal site route (`/...`) with the `/<lang>` prefix when `lang`
+// is a registered target language. English routes and already prefixed routes
+// stay unchanged, so applying this twice produces the same route.
+export function localizeInternalHref(route: string, lang: string): string {
+  if (
+    lang === registry.sourceLang ||
+    !isRegistered(lang) ||
+    !route.startsWith("/")
+  ) {
+    return route;
+  }
+  const [, first = ""] = route.split("/");
+  if (isRegistered(first)) {
+    return route;
+  }
+  return route === "/" ? `/${lang}/` : `/${lang}${route}`;
+}

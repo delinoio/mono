@@ -11,7 +11,7 @@
   "replay": "La reprise rejoue les résultats enregistrés. Gardez un flux déterministe. Évitez les horloges, les nombres aléatoires et les imports.",
   "runtime": "Environnement d’exécution",
   "organization": "Organisation",
-  "profile": "Profil d’exécution Linux",
+  "profile": "Profil d’exécuteur Linux",
   "vendor": "Agent",
   "profileHint": "Activez le profil dans SandCrew pour utiliser des agents. TypeScript nécessite SJE dans le bac à sable.",
   "triggers": "Déclencheurs",

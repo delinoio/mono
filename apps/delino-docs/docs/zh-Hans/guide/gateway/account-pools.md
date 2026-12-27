@@ -20,7 +20,7 @@
 
 | 服务                        | API 格式                  | 提供商的规则                                                                                   |
 | --------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------- |
-| `opencode-go`               | Chat、Responses、Messages | 用于编码智能体的常规请求。按照 OpenCode Go 的要求，网关会发送会话 ID 和客户端的 `User-Agent`。 |
+| `opencode-go`               | Chat、Responses、Messages | 用于编程智能体的常规请求。按照 OpenCode Go 的要求，网关会发送会话 ID 和客户端的 `User-Agent`。 |
 | `minimax-m-plan`            | Chat、Responses、Messages | 仅供个人在支持 OpenAI 或 Anthropic 格式的工具中交互使用。请勿共享密钥。                        |
 | `kimi-code`、`kimi-code-cn` | Chat、Responses、Messages | 仅供交互使用。请勿更改客户端的 `User-Agent`，也不要让他人使用。                                |
 | `synthetic`                 | Chat、Messages            | 请勿共享账号。                                                                                 |
@@ -59,7 +59,7 @@ Z.AI 的 GLM Coding Plan 以及阿里云的 Coding Plan 和 Token Plan 没有预
      delino-gateway rpc alias.set --input -
    ```
 
-5. 将该别名[用于编码智能体](/zh-Hans/guide/gateway/applications#coding-agents)，或[签发虚拟密钥](/zh-Hans/guide/gateway/virtual-keys)。请自己签发密钥：他人为您签发的密钥无法使用您的账号。
+5. 将该别名[用于编程智能体](/zh-Hans/guide/gateway/applications#coding-agents)，或[签发虚拟密钥](/zh-Hans/guide/gateway/virtual-keys)。请自己签发密钥：他人为您签发的密钥无法使用您的账号。
 
 在控制台中，打开 **账号**，然后选择 **+ 连接账号**。表单中只提供订阅服务。对于其他服务，请使用 CLI。要将别名绑定到账号池，请在[别名表单](/zh-Hans/guide/gateway/routing#bind)的 **路由目标** 中选择 **账号池**。
 
@@ -234,6 +234,6 @@ delino-gateway account remove go-1
 
 ## 后续步骤
 
-- [连接编码智能体](/zh-Hans/guide/gateway/applications#coding-agents)介绍如何在 Claude Code、Codex 或 OpenCode 中使用该别名。
+- [连接编程智能体](/zh-Hans/guide/gateway/applications#coding-agents)介绍如何在 Claude Code、Codex 或 OpenCode 中使用该别名。
 - [使用 AI 智能体运维](/zh-Hans/guide/gateway/ai-agents)介绍如何让智能体在看不到密钥的情况下连接账号。
 - [故障排查](/zh-Hans/guide/gateway/troubleshooting#denied)说明账号或账号池未响应请求的原因。

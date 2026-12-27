@@ -128,7 +128,7 @@ Read the alerts in the `Alerts` field of `monitor.get`. The gateway keeps an ale
 
 ## Publish a status {#public-status}
 
-`GET /status` shows only the entries that you publish, without authentication. By default, the list is empty. In the monitoring configuration, add an entry for each model:
+`GET /status` needs no authentication and shows only the entries that you publish. By default, the list is empty. In the monitoring configuration, add an entry for each model:
 
 ```json
 {

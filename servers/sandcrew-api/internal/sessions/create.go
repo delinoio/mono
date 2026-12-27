@@ -369,7 +369,7 @@ func (s *Service) checkProfile(ctx context.Context, c *Creation, r *creationRequ
 		return strings.EqualFold(p.RunnerProfileId, r.RunnerProfileID)
 	})
 	if i < 0 || len(Ineligibility(profiles[i])) > 0 {
-		return invalid("invalid runner_profile_id: SandCrew cannot use this runner profile any more")
+		return invalid("invalid runner_profile_id: SandCrew can no longer use this runner profile")
 	}
 	// The guest OS numbers of both schemas are equal copies.
 	r.GuestOS, r.WorkspacePath = pb.GuestOs(profiles[i].GuestOs), profiles[i].WorkspacePath
@@ -442,7 +442,7 @@ func createError(err error) error {
 		}
 		return errSessionLimit
 	case connect.CodeNotFound:
-		return connect.NewError(connect.CodeNotFound, errors.New("The organization or the runner profile does not exist any more."))
+		return connect.NewError(connect.CodeNotFound, errors.New("The organization or the runner profile no longer exists."))
 	case connect.CodePermissionDenied:
 		return connect.NewError(connect.CodePermissionDenied, errors.New("SandRun does not permit this session."))
 	case connect.CodeInvalidArgument:

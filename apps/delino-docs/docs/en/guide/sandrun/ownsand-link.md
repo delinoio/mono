@@ -30,7 +30,7 @@ When the link is **Active**, SandRun starts runners for waiting requests, and th
 | **Active**  | SandRun can create sandboxes.                                                                       |
 | **Invalid** | OwnSand rejected the saved key, for example because somebody revoked it. SandRun starts no runners. |
 
-When the link is **Invalid**, all pages show the message **Dispatch has stopped**. New and waiting requests stay in the queue until their maximum queue wait ends. Replace the key to continue.
+When the link is **Invalid**, all pages show the message **Runners are not starting**. New and waiting requests stay in the queue until their maximum queue wait ends. Replace the key to continue.
 
 ## Replace the API key
 

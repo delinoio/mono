@@ -176,7 +176,7 @@ enum ExecFailureReason {
   EXEC_FAILURE_REASON_PERMISSION_DENIED = 2;
   // The working directory does not exist or is not a directory.
   EXEC_FAILURE_REASON_WORKING_DIRECTORY_INVALID = 3;
-  // The guest has no resources to start the process.
+  // The guest does not have enough resources to start the process.
   EXEC_FAILURE_REASON_RESOURCE_EXHAUSTED = 4;
   // Any other start failure; the message has the detail.
   EXEC_FAILURE_REASON_OTHER = 5;

@@ -72,7 +72,7 @@ func (e *LocalError) Unwrap() error { return e.Err }
 // or an exceeded quota.
 func IsOutOfSpace(err error) bool {
 	var local *LocalError
-	return errors.As(err, &local) && (errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT))
+	return errors.As(err, &local) && IsDiskExhausted(err)
 }
 
 // localFSError tags err as a local filesystem failure. It keeps context

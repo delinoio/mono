@@ -59,9 +59,9 @@ Commands:
                  restore image), --iso <file> and --edition <index|name>
                  (Windows), --disk-gib, --cpus, --memory-mib, --guest-binary.
   reset --yes    Delete all local sandboxes, snapshots, images and the device key.
-  service print  Print the service definition of this host OS.
+  service print  Print the service definition for this host OS.
   service install
-                 Install the service definition of this host OS.
+                 Install the service definition for this host OS.
   service migrate
                  Move an existing Windows service to the recovery launcher.
   version        Print the agent version.
@@ -618,9 +618,9 @@ func status(cfg config.Config, stdout, stderr io.Writer, c colors) int {
 		if s.Connected {
 			conn = c.ok("connected")
 		}
-		fmt.Fprintf(report, "%s %s (status of %s)\n", c.bold("Connection:"), conn, s.UpdatedAt.Format("2006-01-02 15:04:05"))
+		fmt.Fprintf(report, "%s %s (as of %s)\n", c.bold("Connection:"), conn, s.UpdatedAt.Format("2006-01-02 15:04:05"))
 		fmt.Fprintf(report, "%s %s, runtime %s\n", c.bold("Agent:"), s.AgentVersion, s.Runtime)
-		fmt.Fprintf(report, "%s %s %s\n", c.bold("Update:"), s.UpdateState, s.UpdateTarget)
+		fmt.Fprintf(report, "%s %s %s\n", c.bold("Update:"), enumText(s.UpdateState, "AGENT_UPDATE_STATE_"), s.UpdateTarget)
 		printCapabilities(report, *s, c)
 	}
 	// Only an absent agent.json is expected (an enrollment that has saved no
@@ -683,6 +683,25 @@ func (w *statusOutput) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// enumText returns a protobuf enum name, as status.json stores it, in the form
+// that the status report shows: "AGENT_UPDATE_STATE_UP_TO_DATE" is "up to
+// date". A value without the prefix is shown unchanged.
+func enumText(name, prefix string) string {
+	rest, ok := strings.CutPrefix(name, prefix)
+	if !ok {
+		return name
+	}
+	return strings.ToLower(strings.ReplaceAll(rest, "_", " "))
+}
+
+func enumTexts(names []string, prefix string) []string {
+	texts := make([]string, len(names))
+	for i, name := range names {
+		texts[i] = enumText(name, prefix)
+	}
+	return texts
+}
+
 // printCapabilities prints the capabilities of the last capability report
 // in the status file: the guest OSes, the built base images and every
 // hypervisor check with its result and detail.
@@ -697,8 +716,8 @@ func printCapabilities(stdout io.Writer, s agent.Status, c colors) {
 		}
 		return strings.Join(v, ", ")
 	}
-	fmt.Fprintf(stdout, "%s guest OSes %s; base images %s (report of %s)\n", c.bold("Capabilities:"),
-		none(s.GuestOSes), none(s.BaseImages), s.CapabilitiesAt.Format("2006-01-02 15:04:05"))
+	fmt.Fprintf(stdout, "%s guest OSes %s; base images %s (reported %s)\n", c.bold("Capabilities:"),
+		none(enumTexts(s.GuestOSes, "GUEST_OS_")), none(enumTexts(s.BaseImages, "BASE_IMAGE_")), s.CapabilitiesAt.Format("2006-01-02 15:04:05"))
 	for _, ch := range s.Checks {
 		result := c.ok("passed")
 		if !ch.Passed {

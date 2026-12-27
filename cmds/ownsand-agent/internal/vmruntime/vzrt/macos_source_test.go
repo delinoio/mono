@@ -367,8 +367,8 @@ func TestProbeMacOSImageDefersWhileRecoveryIsBlocked(t *testing.T) {
 	if got.state != images.ProbeDeferred || !errors.Is(got.cause, images.ErrLocked) || got.model != nil {
 		t.Fatalf("probe while a builder holds the build lock = %+v, want deferred with ErrLocked and no model", got)
 	}
-	if !strings.Contains(got.detail, "not sampled") {
-		t.Errorf("detail = %q, want the not-sampled text", got.detail)
+	if !strings.Contains(got.detail, "not checked") {
+		t.Errorf("detail = %q, want the not-checked text", got.detail)
 	}
 	if err := build.release(); err != nil {
 		t.Fatal(err)

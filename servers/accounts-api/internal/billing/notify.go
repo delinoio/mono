@@ -200,9 +200,12 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 		return err
 	}
 	// Sort IDs above the saved boundary first, then wrap to the remaining
-	// pending IDs. The boundary need not be in the result set.
+	// pending IDs. The boundary need not be in the result set. Skip recipients
+	// who already disabled billing and account notices in account_preferences.
 	rows, err := s.db.Pool.Query(ctx, `SELECT m.user_id FROM billing_account_members m
+		LEFT JOIN account_preferences p ON p.user_id = m.user_id
 		WHERE m.billing_account_id = $1 AND m.role IN ('owner', 'admin')
+			AND COALESCE(p.billing_and_account_notices_enabled, true)
 			AND NOT EXISTS (SELECT 1 FROM billing_notification_deliveries d
 				WHERE d.notification_id = $2 AND d.user_id = m.user_id)
 		ORDER BY (m.user_id <= $3::text), m.user_id`, n.BillingAccountID, n.ID, n.ResumeAfterUserID)
@@ -280,19 +283,28 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 		// called Resend before it recorded a receipt or retry.
 		saveExpiryAmount := grantID != "" && n.SaveExpiryAmount && lookupErr == nil && user.PrimaryEmail != ""
 		if recipientErr == nil {
-			// Use the same committed snapshot for deletion and membership.
-			// The statement holds no lock across the provider call.
-			var accountDeleted, eligible bool
+			// Use the same committed snapshot for deletion, membership and
+			// account notification opt-out preference. The statement holds no
+			// lock across the provider call.
+			var accountDeleted, eligible, noticesEnabled bool
 			err := s.db.Pool.QueryRow(ctx, `SELECT a.delete_time IS NOT NULL, EXISTS (
 				SELECT 1 FROM billing_account_members m
-				WHERE m.billing_account_id = a.billing_account_id AND m.user_id = $2 AND m.role IN ('owner', 'admin'))
-				FROM billing_accounts a WHERE a.billing_account_id = $1`, n.BillingAccountID, userID).Scan(&accountDeleted, &eligible)
+				WHERE m.billing_account_id = a.billing_account_id AND m.user_id = $2 AND m.role IN ('owner', 'admin')),
+				COALESCE((SELECT p.billing_and_account_notices_enabled FROM account_preferences p WHERE p.user_id = $2), true)
+				FROM billing_accounts a WHERE a.billing_account_id = $1`, n.BillingAccountID, userID).Scan(&accountDeleted, &eligible, &noticesEnabled)
 			switch {
 			case err != nil:
 				recipientErr = fmt.Errorf("read recipient eligibility: %w", err)
 			case accountDeleted:
 				return s.abandonNotification(ctx, n)
 			case !eligible:
+				continue
+			case !noticesEnabled:
+				s.logger.InfoContext(ctx, "billing_notification_recipient_skipped",
+					slog.String("billing_account_id", n.BillingAccountID),
+					slog.String("kind", string(n.Kind)),
+					slog.String("notification_id", n.ID),
+					slog.String("reason", "notices_disabled"))
 				continue
 			}
 		}
@@ -835,7 +847,7 @@ func noticeLines(n notification) []string {
 		return []string{
 			// The email can arrive after the balance changed, so the lines
 			// describe the recorded event and do not claim the current balance.
-			fmt.Sprintf("When your balance was last recorded, it fell to %s, below the alert threshold of %s.", amount(notifyDetailBalance), amount(notifyDetailThreshold)),
+			fmt.Sprintf("Your recorded balance fell to %s, below the alert threshold of %s.", amount(notifyDetailBalance), amount(notifyDetailThreshold)),
 			"Check your current balance and add credit with a top-up if you still need it.",
 		}
 	case NotifyCreditExpiry:
@@ -863,7 +875,7 @@ func organizationLines(n notification) []string {
 	}
 	if n.Kind == NotifyOrganizationSuspended {
 		return []string{
-			fmt.Sprintf("%s was suspended after 3 days of unpaid billing.", org),
+			fmt.Sprintf("%s was suspended after 3 days of non-payment.", org),
 			fmt.Sprintf("At the time of suspension, %s.", cause),
 			"If the suspension is still active, check the subscription and credit balance to restore access.",
 		}

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/delinoio/mono/internal/loglevel"
 )
 
 // The documented defaults are string literals on purpose. They mirror the
@@ -88,19 +90,6 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 	}
 }
 
-func TestSlogLevel(t *testing.T) {
-	for level, want := range map[LogLevel]string{
-		LogLevelDebug: "DEBUG",
-		LogLevelInfo:  "INFO",
-		LogLevelWarn:  "WARN",
-		LogLevelError: "ERROR",
-	} {
-		if got := level.SlogLevel().String(); got != want {
-			t.Errorf("%q.SlogLevel() = %s, want %s", level, got, want)
-		}
-	}
-}
-
 // unicodeWhiteSpace lists Unicode white space characters that
 // strings.TrimSpace removes but that are not ASCII white space.
 var unicodeWhiteSpace = map[string]string{
@@ -178,8 +167,8 @@ func TestLoadTrimsASCIIPadding(t *testing.T) {
 	if cfg.Addr != "127.0.0.1:9000" {
 		t.Errorf("Addr = %q, want %q", cfg.Addr, "127.0.0.1:9000")
 	}
-	if cfg.LogLevel != LogLevelDebug {
-		t.Errorf("LogLevel = %q, want %q", cfg.LogLevel, LogLevelDebug)
+	if cfg.LogLevel != loglevel.Debug {
+		t.Errorf("LogLevel = %q, want %q", cfg.LogLevel, loglevel.Debug)
 	}
 }
 
@@ -208,12 +197,12 @@ func TestLoadRejectsNonASCIILogLevelThatFoldsToLevelName(t *testing.T) {
 }
 
 func TestLoadAcceptsASCIILogLevelInAnyCase(t *testing.T) {
-	for value, want := range map[string]LogLevel{
-		"DEBUG": LogLevelDebug,
-		"WARN":  LogLevelWarn,
-		"Error": LogLevelError,
-		"INFO":  LogLevelInfo,
-		"iNfO":  LogLevelInfo,
+	for value, want := range map[string]loglevel.Name{
+		"DEBUG": loglevel.Debug,
+		"WARN":  loglevel.Warn,
+		"Error": loglevel.Error,
+		"INFO":  loglevel.Info,
+		"iNfO":  loglevel.Info,
 	} {
 		t.Run(value, func(t *testing.T) {
 			cfg, err := Load(lookupFrom(map[string]string{EnvLogLevel: value}))

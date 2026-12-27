@@ -979,7 +979,7 @@
   "priceReview.currentInOutPer1m": "当前价格（输入 / 输出，每 1M）",
   "priceReview.newInOutPer1m": "新价格（输入 / 输出，每 1M）",
   "priceReview.decision": "决定",
-  "priceReview.keepCurrent": "保留当前",
+  "priceReview.keepCurrent": "保留当前价格",
   "priceReview.keepCurrentPriceOfFrom": "保留 {provider} 的 {model} 当前价格",
   "priceReview.accept": "接受",
   "priceReview.acceptNewPriceOfFrom": "接受 {provider} 的 {model} 新价格",

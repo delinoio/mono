@@ -367,11 +367,9 @@ func TestImageSelectionRejectsLinkedMetadata(t *testing.T) {
 			if images.Complete(dir, tt.guestOS) {
 				t.Fatal("image with linked metadata is complete")
 			}
-			if res := images.ProbeBaseImage(t.Context(), dir, tt.guestOS); res.State != images.ProbeAbsent || !errors.Is(res.Err, images.ErrIncompleteBaseImage) {
-				t.Fatalf("probe with linked metadata = %v, %v; want absent with ErrIncompleteBaseImage", res.State, res.Err)
-			}
-			if _, err := images.Resolve(dir, tt.guestOS); err == nil || !strings.Contains(err.Error(), images.MetadataFile+" is not a regular file") {
-				t.Fatalf("Resolve with linked metadata = %v, want a not-a-regular-file error", err)
+			if res := images.ProbeBaseImage(t.Context(), dir, tt.guestOS); res.State != images.ProbeAbsent || !errors.Is(res.Err, images.ErrIncompleteBaseImage) ||
+				!strings.Contains(res.Err.Error(), images.MetadataFile+" is not a regular file") {
+				t.Fatalf("probe with linked metadata = %v, %v; want absent with ErrIncompleteBaseImage for a not-a-regular-file metadata", res.State, res.Err)
 			}
 			err = images.WithBaseImage(t.Context(), dir, tt.guestOS, func() error {
 				t.Error("WithBaseImage read an image with linked metadata")
@@ -677,18 +675,6 @@ func TestRecoverCreatesNoLockFileWhenNothingIsToRestore(t *testing.T) {
 	assertAbsent(t, images.LockPath(dir))
 }
 
-func TestResolveRecoversAndReadsTheMetadata(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), images.MacOSDir)
-	writeImage(t, dir+".old", "old")
-	m, err := images.Resolve(dir, macOS)
-	if err != nil || m.Source != "old" {
-		t.Fatalf("Resolve = %+v %v", m, err)
-	}
-	if _, err := images.Resolve(filepath.Join(t.TempDir(), images.WindowsDir), windows); err == nil {
-		t.Fatal("Resolve of a missing image succeeded")
-	}
-}
-
 // generationKind selects what a fixture generation holds in the guest OS
 // selection tests.
 type generationKind int
@@ -745,7 +731,7 @@ func TestImageSelectionRequiresTheSlotGuestOS(t *testing.T) {
 				{"missing canonical and mislabeled backup", generationMissing, generationMislabeled, images.RecoverNoBackup},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					for _, operation := range []string{"Recover", "Resolve", "WithBaseImage"} {
+					for _, operation := range []string{"Recover", "WithBaseImage"} {
 						t.Run(operation, func(t *testing.T) {
 							// A caller may select an image directory with a custom name.
 							dir := filepath.Join(t.TempDir(), "custom-base")
@@ -766,15 +752,6 @@ func TestImageSelectionRequiresTheSlotGuestOS(t *testing.T) {
 							case "Recover":
 								if result, err := images.Recover(dir, slot.guest); err != nil || result != tc.want {
 									t.Fatalf("Recover = %v, %v, want %v", result, err, tc.want)
-								}
-							case "Resolve":
-								metadata, err := images.Resolve(dir, slot.guest)
-								if tc.want == images.RecoverNoBackup {
-									if err == nil {
-										t.Fatal("Resolve accepted a slot without a matching image")
-									}
-								} else if err != nil || metadata.GuestOS != slot.guest || metadata.Source != wantMarker {
-									t.Fatalf("Resolve = %+v, %v, want %q for %v", metadata, err, wantMarker, slot.guest)
 								}
 							case "WithBaseImage":
 								read := false

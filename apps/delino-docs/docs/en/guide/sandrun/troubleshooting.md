@@ -10,7 +10,7 @@ Find the state or the message that you see. The **Requests** and **Runners** pag
 | `invalid ownsand_api_key: OwnSand rejected the key`                                             | The key is incorrect or was revoked. Create a new key.                                                                                                                    |
 | `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | The organization ID and the key are from different organizations.                                                                                                         |
 | `this OwnSand organization is already linked to another SandRun organization`                   | One OwnSand organization can link to one SandRun organization. Remove the other link first.                                                                               |
-| **Dispatch has stopped**                                                                        | OwnSand rejected the saved API key. [Replace the key](/guide/sandrun/ownsand-link).                                                                                       |
+| **Runners are not starting**                                                                    | OwnSand rejected the saved API key. [Replace the key](/guide/sandrun/ownsand-link).                                                                                       |
 | **No devices** in **Device pool**                                                               | The OwnSand organization has no device. [Add a device](/guide/ownsand/quickstart).                                                                                        |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | The GitHub installation link is more than 10 minutes old or was already used. Select **Connect GitHub** again.                                                            |
 | **You do not have permission to do this.** after GitHub returns you to the console              | Your GitHub account does not have admin access to the GitHub organization. A person with that access must uninstall the app in GitHub and then select **Connect GitHub**. |
@@ -20,7 +20,7 @@ Find the state or the message that you see. The **Requests** and **Runners** pag
 
 ## A request stays queued
 
-1. If the console shows **Dispatch has stopped**, replace the OwnSand API key.
+1. If the console shows **Runners are not starting**, replace the OwnSand API key.
 2. On the **Overview** page, check the **Device pool**. A device must be **Online** and have enough free vCPUs, memory and disk for the profile. Sandboxes that SandRun did not create also use the capacity.
 3. For macOS, count the macOS sandboxes on the Mac. The limit is two. With a macOS template, only one sandbox of this origin can run, and the sandbox from which you made the template also counts. See [Runner images](/guide/sandrun/images).
 4. If a runner stays in **Creating**, check the billing status in OwnSand. Without credit or an active subscription, OwnSand rejects new sandboxes. The request continues after you fix the [billing problem](/guide/accounts-billing/non-payment).

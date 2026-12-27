@@ -330,7 +330,7 @@ func (w *Worker) requeue(ctx context.Context, owner string, v turn) error {
 		s.cancel(func(t turn) bool { return t.ID == v.ID }, now)
 		if t := s.task(v.TaskID); t != nil {
 			t.NextCheck = now.Add(retryInterval)
-			t.BlockedReason = "The device queue expired. I will retry when capacity is available."
+			t.BlockedReason = "The wait for an available device timed out. I will retry when capacity is available."
 			t.record(now, "gap", t.BlockedReason)
 			return s.deadline(now, t)
 		}

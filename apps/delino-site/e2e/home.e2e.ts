@@ -30,16 +30,57 @@ describe("home", () => {
     await expect(screen.getByRole("image", "Delino logo")).toBeVisible();
   });
 
-  test("links the docs action to the documentation site", async ({
+  test("links the hero actions to Lino and developer pages", async ({
     app,
     screen,
   }) => {
     await app.open("/");
 
-    await expect(screen.getByRole("link", "Read the docs")).toHaveAttribute(
+    await expect(screen.getByRole("link", "Meet Lino")).toHaveAttribute(
       "href",
-      "https://docs.delino.io",
+      "/lino",
     );
+    await expect(screen.getByRole("link", "Developer tools")).toHaveAttribute(
+      "href",
+      "/developers",
+    );
+  });
+
+  test("renders the Lino spotlight and navigates to the new marketing pages", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await expect(browser.locator(".site-spotlight__title")).toHaveText("Lino");
+    await expect(screen.getByRole("link", /^Explore Lino/)).toHaveAttribute(
+      "href",
+      "/lino",
+    );
+
+    for (const { path, heading, visualSelector } of [
+      {
+        path: "/lino",
+        heading: "Meet Lino",
+        visualSelector: ".site-lino-window",
+      },
+      {
+        path: "/developers",
+        heading: "Run AI workloads, sandboxes, and CI on your own hardware",
+        visualSelector: ".site-stack-card",
+      },
+      { path: "/privacy", heading: "Privacy and hardware boundaries" },
+      { path: "/about", heading: "About Delino" },
+    ]) {
+      await app.open(path);
+      await expect(
+        screen.getByRole("heading", heading, { exact: true }),
+      ).toBeVisible();
+      if (visualSelector) {
+        await expect(browser.locator(visualSelector)).toBeVisible();
+      }
+      await expect(browser.locator(".site-footer")).toBeVisible();
+    }
   });
 
   test("keeps search disabled on the marketing site", async ({
@@ -81,7 +122,12 @@ describe("home", () => {
       ),
     );
 
-    expect(titles).toEqual(["Delino Gateway", "OwnSand", "SandRun"]);
+    expect(titles).toEqual([
+      "Delino Gateway",
+      "OwnSand",
+      "SandRun",
+      "BYOA by Delino",
+    ]);
     await expect(browser.locator("body")).toContainText(
       "Run GitHub Actions jobs and dev sessions from one queue.",
     );
@@ -99,7 +145,9 @@ describe("home", () => {
         browser.locator(".rp-home-feature__title").first(),
       ).toBeVisible();
 
-      await agent.assert("the page lists three feature cards");
+      await agent.assert(
+        "the page highlights Lino and lists four developer product feature cards",
+      );
     },
   );
 });
@@ -460,7 +508,7 @@ describe("languages", () => {
           );
           await browser.keyboard.press("Tab");
           await expect(
-            screen.getByRole("link", "Read the docs", { exact: true }),
+            screen.getByRole("link", "Meet Lino", { exact: true }),
           ).toBeFocused();
         }
       });
@@ -600,11 +648,10 @@ describe("languages", () => {
   }) => {
     await app.open("/ko/");
 
-    // The translated page keeps the English URL in its frontmatter; the theme
-    // `Link` adds the language prefix. The action label is translated, so the
-    // test selects the brand action by its Rspress class name.
+    // The translated page keeps the English docs URL in the footer and cards;
+    // the theme `Link` adds the language prefix.
     await expect(
-      browser.locator(".rp-home-hero__action.rp-button--brand"),
+      browser.locator('.site-footer__links a[href^="https://docs.delino.io"]'),
     ).toHaveAttribute("href", "https://docs.delino.io/ko/");
   });
 
@@ -715,7 +762,7 @@ describe("localized header navigation", () => {
       { width: 768, tabCount: 2, panelSelector: ".rp-nav-screen--open" },
       {
         width: 769,
-        tabCount: 4,
+        tabCount: 8,
         panelSelector: ".site-nav-popover .rp-hover-group",
       },
     ]) {
@@ -1015,7 +1062,7 @@ describe("compact navigation focus", () => {
   for (const colorScheme of ["light", "dark"] as const) {
     for (const { width, variant, tabCount } of [
       { width: 768, variant: "sm", tabCount: 2 },
-      { width: 769, variant: "md", tabCount: 4 },
+      { width: 769, variant: "md", tabCount: 8 },
     ]) {
       test(`shows a keyboard focus outline at ${width}px in ${colorScheme} mode`, async ({
         app,
@@ -1046,7 +1093,7 @@ describe("compact navigation focus", () => {
         expectVisibleOutlineColor(focused.color);
 
         await browser.keyboard.press("Tab");
-        await expect(screen.getByRole("link", "Read the docs")).toBeFocused();
+        await expect(screen.getByRole("link", "Meet Lino")).toBeFocused();
         const blurred = await browser.evaluate(readTriggerOutline, selector);
         expect(blurred.style).toBe("none");
       });
@@ -1168,7 +1215,15 @@ describe("compact navigation focus", () => {
     // The poll above only proves the hamburgers are hidden. Wait for the
     // first header link before the first Tab.
     await expect(header.getByRole("link", "Delino")).toBeVisible();
-    for (const name of ["Delino", /^Docs\b/, /^GitHub\b/]) {
+    for (const name of [
+      "Delino",
+      /^Lino$/,
+      /^Developers$/,
+      /^Privacy$/,
+      /^About$/,
+      /^Docs\b/,
+      /^GitHub\b/,
+    ]) {
       await browser.keyboard.press("Tab");
       await expect(header.getByRole("link", name)).toBeFocused();
     }
@@ -1179,7 +1234,7 @@ describe("compact navigation focus", () => {
     await browser.keyboard.press("Tab");
     await expect(header.getByRole("button", "Dark mode")).toBeFocused();
     await browser.keyboard.press("Tab");
-    await expect(screen.getByRole("link", "Read the docs")).toBeFocused();
+    await expect(screen.getByRole("link", "Meet Lino")).toBeFocused();
   });
 });
 
@@ -3091,7 +3146,7 @@ describe("brand colors", () => {
         return true;
       }, mode === "dark");
       const readHero = () => readHeroButtonContrast({ app, browser });
-      const action = screen.getByRole("link", "Read the docs");
+      const action = screen.getByRole("link", "Meet Lino");
       await expect(action).toBeVisible();
       const rest = await readHero();
       expect(rest.buttonHovered).toBe(false);
@@ -3133,7 +3188,7 @@ describe("brand colors", () => {
     }) => {
       await openBrandHome({ app, browser });
       await setBrandMode(browser, mode === "dark");
-      const action = screen.getByRole("link", "Read the docs");
+      const action = screen.getByRole("link", "Meet Lino");
       await expect(action).toBeVisible();
       const readHero = () => readHeroButtonContrast({ app, browser });
       const setGradient = (hovered: boolean, alpha: number, backing: string) =>
@@ -3193,7 +3248,7 @@ describe("brand colors", () => {
     }) => {
       await openBrandHome({ app, browser });
       await setBrandMode(browser, mode === "dark");
-      const action = screen.getByRole("link", "Read the docs");
+      const action = screen.getByRole("link", "Meet Lino");
       await expect(action).toBeVisible();
       const readHero = () => readHeroButtonContrast({ app, browser });
       const readOwnOpacity = () =>
@@ -3248,7 +3303,7 @@ describe("brand colors", () => {
     }) => {
       await openBrandHome({ app, browser });
       await setBrandMode(browser, mode === "dark");
-      const action = screen.getByRole("link", "Read the docs");
+      const action = screen.getByRole("link", "Meet Lino");
       await expect(action).toBeVisible();
       const readHero = () => readHeroButtonContrast({ app, browser });
       // Both gradients share opaque endpoints that pass 4.5:1 against the

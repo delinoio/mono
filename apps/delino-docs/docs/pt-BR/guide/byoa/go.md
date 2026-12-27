@@ -115,7 +115,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 
 ## Erros
 
-Um erro de driver é do tipo `*agent.Error` e contém os campos `Code`, `Message` e `RetryTime`. `agent.ProtoError(err)` converte cada erro na mensagem do protocolo e oculta o texto de erros desconhecidos. Consulte [todos os códigos de erro](/pt-BR/guide/byoa/troubleshooting#error-codes).
+Um erro de driver é do tipo `*agent.Error` e contém os campos `Code`, `Message` e `RetryTime`. `agent.ProtoError(err)` converte cada erro no tipo de mensagem de erro do protocolo e oculta o texto de erros desconhecidos. Consulte [todos os códigos de erro](/pt-BR/guide/byoa/troubleshooting#error-codes).
 
 ## Próximas etapas
 

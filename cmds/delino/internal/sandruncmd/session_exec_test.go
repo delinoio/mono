@@ -505,7 +505,7 @@ func TestExecAttachAfterUnconfirmedStart(t *testing.T) {
 				t.Fatalf("fixture did not receive the exec request: exit %d, stderr %q", code, &stderr)
 			}
 			wantHint := "session attach session " + execID + " --org=org --api-url=" + srv.URL + " --output=text --stdout-offset 0 --stderr-offset 0"
-			const unconfirmed = "interrupted. Command start is unconfirmed. Check with: delino sandrun "
+			const unconfirmed = "interrupted. The command start was not confirmed. Check with: delino sandrun "
 			_, hint, ok := strings.Cut(stderr.String(), unconfirmed)
 			if code != ExitInterrupted || stdout.Len() != 0 || !ok || strings.TrimSpace(hint) != wantHint {
 				t.Fatalf("exec = %d, stdout %q, stderr %q, want interrupt and hint %q", code, &stdout, &stderr, wantHint)

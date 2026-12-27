@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/delinoio/mono/internal/loglevel"
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/weborigin"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/secrets"
@@ -171,21 +172,13 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if c.MetricsAddr != "" && listenaddr.Validate("METRICS_ADDR", c.MetricsAddr) != nil {
 		return Config{}, invalid("METRICS_ADDR")
 	}
-	level := get("LOG_LEVEL")
-	if strings.ContainsFunc(level, func(r rune) bool { return r > unicode.MaxASCII }) {
-		return Config{}, invalid("LOG_LEVEL")
-	}
-	switch strings.ToLower(level) {
-	case "debug":
-		c.LogLevel = slog.LevelDebug
-	case "", "info":
-		c.LogLevel = slog.LevelInfo
-	case "warn":
-		c.LogLevel = slog.LevelWarn
-	case "error":
-		c.LogLevel = slog.LevelError
-	default:
-		return Config{}, invalid("LOG_LEVEL")
+	c.LogLevel = slog.LevelInfo
+	if v := get("LOG_LEVEL"); v != "" {
+		level, err := loglevel.Parse(v)
+		if err != nil {
+			return Config{}, invalid("LOG_LEVEL")
+		}
+		c.LogLevel = level
 	}
 	var err error
 	if v := get("RUN_MIGRATIONS"); v != "" {

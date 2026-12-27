@@ -8,6 +8,8 @@ import {
   AppSwitcher,
   AppTopBar,
   DelinoBrand,
+  DelinoLogoMark,
+  DelinoProduct,
 } from "./app-shell.tsx";
 import { Banner, BannerVariant } from "./banner.tsx";
 import { DataTableRegion } from "./data-table.tsx";
@@ -129,5 +131,30 @@ describe("AppShell and suite primitives", () => {
     expect(
       effectiveDeclaration(block(".dui-app-main-standalone"), "box-sizing"),
     ).toBe("border-box");
+  });
+
+  test("renders service-specific vector marks with unique SVG defs across all products", () => {
+    const products = Object.values(DelinoProduct);
+    const { container } = render(
+      <div>
+        {products.map((product) => (
+          <DelinoLogoMark key={product} product={product} />
+        ))}
+        <DelinoBrand product="OwnSand" />
+      </div>,
+    );
+
+    const marks = [...container.querySelectorAll("svg.dui-brand-mark")];
+    expect(marks.length).toBe(products.length + 1);
+    expect(marks.map((node) => node.getAttribute("data-product"))).toEqual([
+      ...products,
+      DelinoProduct.OwnSand,
+    ]);
+
+    const defsIds = [...container.querySelectorAll("defs [id]")].map((node) =>
+      node.getAttribute("id"),
+    );
+    expect(defsIds.length).toBeGreaterThan(0);
+    expect(new Set(defsIds).size).toBe(defsIds.length);
   });
 });

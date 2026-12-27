@@ -1,7 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="8" fill="#1b64da"/>
-  <g stroke="#fff" stroke-width="2" fill="none">
-    <circle cx="8" cy="16" r="3"/><circle cx="24" cy="8" r="3"/><circle cx="24" cy="24" r="3"/>
-    <path d="M11 16h1c6 0 3-8 9-8m-10 8h1c6 0 3 8 9 8"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="sf-cool" x1="90" y1="435" x2="345" y2="75" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E2CE8"/>
+      <stop offset="44%" stop-color="#0E8CF0"/>
+      <stop offset="76%" stop-color="#04CECE"/>
+      <stop offset="100%" stop-color="#00EEB4"/>
+    </linearGradient>
+    <linearGradient id="sf-warm" x1="175" y1="440" x2="430" y2="75" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F23B7A"/>
+      <stop offset="44%" stop-color="#FA7569"/>
+      <stop offset="76%" stop-color="#FAA263"/>
+      <stop offset="100%" stop-color="#F8C862"/>
+    </linearGradient>
+    <clipPath id="sf-cool-clip">
+      <path d="M98 444H134V332C134 282 174 247 226 247H264C324 247 362 204 362 146V67H344C316 67 300 90 300 118V146C300 172 280 186 254 186H216C136 186 72 246 72 328V418C72 432.4 83.6 444 98 444Z"/>
+    </clipPath>
+    <clipPath id="sf-warm-clip">
+      <path d="M414 67H378V179C378 229 338 264 286 264H248C188 264 150 307 150 365V444H168C196 444 212 421 212 393V365C212 339 232 325 258 325H296C376 325 440 265 440 183V93C440 78.6 428.4 67 414 67Z"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#sf-cool-clip)">
+    <rect x="70" y="65" width="295" height="382" fill="url(#sf-cool)"/>
+    <path d="M72 330C78 276 130 242 206 247C154 256 134 294 134 338V444H72V330Z" fill="#0E20CC" opacity="0.44"/>
+    <path d="M300 146C296 190 268 230 226 247H270C308 232 324 196 324 152L300 146Z" fill="#0764C8" opacity="0.34"/>
+  </g>
+  <g clip-path="url(#sf-warm-clip)">
+    <rect x="148" y="65" width="295" height="382" fill="url(#sf-warm)"/>
+    <path d="M212 365C216 321 244 281 286 264H242C204 279 188 315 188 359L212 365Z" fill="#C8265E" opacity="0.34"/>
+    <path d="M440 181C434 235 382 269 306 264C358 255 378 217 378 173V67H440V181Z" fill="#E86E4E" opacity="0.26"/>
   </g>
 </svg>

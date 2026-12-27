@@ -16,7 +16,7 @@ For Docker, pull `ghcr.io/delinoio/mono/delino-gateway:v<version>`. Docker selec
 
 ## Install with Docker Compose
 
-This is the short path. You need Docker with Compose 2 or later and Bash. `init` writes a new `delino-gateway` directory with `compose.yaml`, a private `.env` that holds a random installation key and database password, and a `.gitignore` for `.env`. The installation contains PostgreSQL and the gateway image of the same version as the command. It listens only on `127.0.0.1`.
+This is the quickest way to install. You need Docker with Compose 2 or later and Bash. `init` writes a new `delino-gateway` directory with `compose.yaml`, a private `.env` that holds a random installation key and database password, and a `.gitignore` for `.env`. The installation contains PostgreSQL and the gateway image of the same version as the command. It listens only on `127.0.0.1`.
 
 An AI agent can run the first block on the gateway host. The agent must not read `.env`.
 

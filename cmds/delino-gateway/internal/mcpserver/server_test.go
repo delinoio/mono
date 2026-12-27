@@ -428,7 +428,7 @@ func TestApplyConfig(t *testing.T) {
 	} {
 		f.g.set("config.get", settings(5))
 		f.decode("set_policy", object{"policy": tc.policy}, &g)
-		if g.Status != statusConfirm || !strings.Contains(g.Preview.text(), "Present policy: "+tc.present) {
+		if g.Status != statusConfirm || !strings.Contains(g.Preview.text(), "Current policy: "+tc.present) {
 			t.Fatalf("%v: %+v", tc.policy, g.Preview)
 		}
 		text, failed := f.call("set_policy", object{"policy": tc.policy, "confirmation": g.Confirmation})
@@ -440,7 +440,7 @@ func TestApplyConfig(t *testing.T) {
 	f.decode("set_policy", object{"policy": object{"RPM": 6}}, &g)
 	f.g.set("config.get", settings(8))
 	f.decode("set_policy", object{"policy": object{"RPM": 6}, "confirmation": g.Confirmation}, &g)
-	if g.Status != statusChanged || len(f.g.called("policy.set")) != 4 || !strings.Contains(g.Preview.text(), `Present policy: {"RPM":8}`) {
+	if g.Status != statusChanged || len(f.g.called("policy.set")) != 4 || !strings.Contains(g.Preview.text(), `Current policy: {"RPM":8}`) {
 		t.Fatalf("%+v", g)
 	}
 	// A rollback cannot skip the approval with a confirmation in its input.
@@ -490,7 +490,7 @@ func TestRunActionShowsReplacedSettings(t *testing.T) {
 	describe(f, object{"Name": "provider.set"})
 	var g gate
 	f.decode("run_action", object{"action": "provider.set", "input": object{"Name": "new"}}, &g)
-	if !strings.Contains(g.Preview.text(), "Present settings: none") {
+	if !strings.Contains(g.Preview.text(), "Current settings: none") {
 		t.Fatalf("%+v", g.Preview)
 	}
 }
