@@ -143,6 +143,16 @@ export function SettingsPage() {
     transferConfirmed.current = false;
     focusPageHeading();
   }, [canTransfer]);
+  // A section change unmounts the previous section with any dialog that it has
+  // open. Browser Back and Forward change the section without a new route
+  // visit, so neither the dialog nor the router restores the focus. A focus
+  // that survived, such as on the section control, stays.
+  const shownTab = useRef(effectiveTab);
+  useEffect(() => {
+    if (shownTab.current === effectiveTab) return;
+    shownTab.current = effectiveTab;
+    focusPageHeading();
+  }, [effectiveTab]);
   const copyOrgId = async () => {
     try {
       await navigator.clipboard.writeText(organizationId);

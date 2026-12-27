@@ -139,4 +139,45 @@ describe("billing link focus", () => {
     await expect(lab).toBeFocused();
     await app.screenshot("billing-link-focus-removed-option");
   });
+
+  test("focuses the page heading when Back closes the link dialog", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("ownsand-e2e-billing-status-seed", "blocked");
+      return true;
+    });
+    await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
+    await screen.getByRole("link", "Link a billing account").tap();
+    await screen.getByRole("button", "Link a billing account").tap();
+    const dialog = screen.getByRole("dialog", "Link a billing account");
+    await expect(
+      dialog.getByRole("radio", "Acme Robotics billing · Owner"),
+    ).toBeFocused();
+
+    await browser.evaluate(() => {
+      history.back();
+      return true;
+    });
+    await expect(dialog).toBeHidden();
+    await expect(screen.getByRole("heading", "Settings")).toBeFocused();
+    await app.screenshot("billing-link-focus-back-closes-dialog");
+    await browser.keyboard.press("Tab");
+    await expect(screen.getByRole("radio", "General & Policy")).toBeFocused();
+
+    // Forward and Back again, now with the focus on the section control.
+    await browser.evaluate(() => {
+      history.forward();
+      return true;
+    });
+    await expect(
+      screen.getByRole("button", "Link a billing account"),
+    ).toBeVisible();
+    await expect(screen.getByRole("radio", "General & Policy")).toBeFocused();
+    await expect(dialog).toBeHidden();
+  });
 });
