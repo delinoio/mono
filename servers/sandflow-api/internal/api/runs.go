@@ -245,7 +245,7 @@ func (s *Service) Intervene(ctx context.Context, r *connect.Request[v1.Intervene
 			return err
 		}
 		if leased {
-			return rpcError(connect.CodeAborted, "an execution turn is in progress, try again")
+			return rpcError(connect.CodeAborted, "an execution turn is in progress; try again")
 		}
 		if err := json.Unmarshal(raw, &e); err != nil {
 			return err
