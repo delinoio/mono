@@ -12,40 +12,43 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   canReadLogtoSession,
   isTransientTokenError,
-  TokenRefreshError,
-  signOutToOrigin,
-  useSignInOnEntry,
   logtoSignInSessionState,
   SignInSessionState,
+  signOutToOrigin,
+  TokenRefreshError,
+  useSignInOnEntry,
 } from "delino-auth";
-import { AppTopBar, DelinoBrand } from "delino-ui/app-shell";
-import { Button, ButtonVariant } from "delino-ui/button";
+import { AppShell, DelinoLogoMark } from "delino-ui/app-shell";
+import { Banner, BannerVariant } from "delino-ui/banner";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { Card } from "delino-ui/card";
+import { Skeleton } from "delino-ui/skeleton";
 import {
   lazy,
-  Suspense,
   type ReactNode,
+  Suspense,
   useEffect,
   useRef,
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import type { Organization } from "@delino/accounts-protos/v1/organization_pb";
+import { blocksProduct } from "./access.ts";
+import { callbackTarget, type ProductPath } from "./catalog.ts";
 import {
   type Config,
-  resource,
-  sandcrewResource,
-  sandrunResource,
-  ownsandResource,
-  sandflowResource,
   gatewayResource,
   origin as apiOrigin,
+  ownsandResource,
+  resource,
+  sandcrewResource,
+  sandflowResource,
+  sandrunResource,
 } from "./config.ts";
-import { useI18n } from "./i18n.ts";
-import { blocksProduct } from "./access.ts";
 import { Directory } from "./Directory.tsx";
-import { callbackTarget } from "./catalog.ts";
-
-import type { Organization } from "@delino/accounts-protos/v1/organization_pb";
+import { useI18n } from "./i18n.ts";
 import type { Installation } from "./installation.ts";
+import { ACCOUNTS_ORIGIN, ConsoleTopBar, ExternalArrowIcon } from "./Shell.tsx";
 
 const OwnSand = lazy(() => import("@console/ownsand/embed"));
 const SandRun = lazy(() => import("@console/sandrun/embed"));
@@ -53,39 +56,97 @@ const SandFlow = lazy(() => import("@console/sandflow/embed"));
 const SandCrew = lazy(() => import("@console/sandcrew/embed"));
 const Gateway = lazy(() => import("@console/gateway-cloud/embed"));
 
-function Header({ children }: { children?: ReactNode }) {
-  const { t, lang, locales, switching, setLanguage } = useI18n();
-  const [failed, setFailed] = useState(false);
+function StandaloneNotice({
+  children,
+  showAccountActions = false,
+  onSignOut,
+}: {
+  children: ReactNode;
+  showAccountActions?: boolean;
+  onSignOut?: () => void;
+}) {
   return (
-    <AppTopBar
-      left={<DelinoBrand product="Console" />}
-      right={
-        <>
-          <select
-            aria-label={t("language")}
-            value={lang}
-            disabled={switching}
-            onChange={(event) => {
-              setFailed(false);
-              void setLanguage(event.target.value).catch(() => setFailed(true));
-            }}
-          >
-            {locales.map((locale) => (
-              <option key={locale.lang} value={locale.lang} lang={locale.lang}>
-                {locale.label}
-              </option>
-            ))}
-          </select>
-          {failed && <span role="alert">{t("failed")}</span>}
-          {children}
-        </>
+    <AppShell
+      narrow
+      topBar={
+        <ConsoleTopBar
+          minimal
+          showAccountActions={showAccountActions}
+          onSignOut={onSignOut}
+        />
       }
-    />
+    >
+      <div className="console-centered-stage">{children}</div>
+    </AppShell>
   );
 }
 
-function Notice({ children }: { children: ReactNode }) {
-  return <main className="notice">{children}</main>;
+function LoadingCard() {
+  const { t } = useI18n();
+  return (
+    <Card
+      className="console-auth-card"
+      role="status"
+      aria-busy="true"
+      aria-label={t("loading")}
+    >
+      <div className="console-auth-logo">
+        <DelinoLogoMark size={40} />
+      </div>
+      <div className="console-loading-stack">
+        <Skeleton height="24px" width="60%" />
+        <Skeleton height="16px" width="90%" />
+        <Skeleton height="44px" width="100%" />
+      </div>
+      <p className="console-loading-label">{t("loading")}</p>
+    </Card>
+  );
+}
+
+function SignInCard({
+  alertMessage,
+  onSignIn,
+}: {
+  alertMessage?: string;
+  onSignIn: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <Card className="console-auth-card" aria-labelledby="console-signin-title">
+      <div className="console-auth-logo">
+        <DelinoLogoMark size={44} />
+      </div>
+      <h1 id="console-signin-title" className="console-auth-title">
+        {t("signInTitle")}
+      </h1>
+      <p className="console-auth-subtitle">{t("signInSubtitle")}</p>
+      {alertMessage ? (
+        <Banner
+          variant={BannerVariant.Danger}
+          role="alert"
+          className="console-auth-alert"
+        >
+          {alertMessage}
+        </Banner>
+      ) : null}
+      <Button
+        variant={ButtonVariant.Primary}
+        size={ButtonSize.Large}
+        fullWidth
+        onClick={onSignIn}
+      >
+        {t("signIn")}
+      </Button>
+      <hr className="console-card-divider" />
+      <p className="console-auth-footer">
+        {t("manageAccountFooter")}{" "}
+        <a href={ACCOUNTS_ORIGIN} className="console-inline-link">
+          <span>Delino Accounts</span>
+          <ExternalArrowIcon />
+        </a>
+      </p>
+    </Card>
+  );
 }
 
 type Settings = NonNullable<Config["logto"]>;
@@ -100,21 +161,31 @@ export function App({
   const { t } = useI18n();
   if (!config.logto)
     return (
-      <>
-        <Header />
-        <Notice>
-          <p role="alert">{t("config")}</p>
-        </Notice>
-      </>
+      <StandaloneNotice>
+        <Card className="console-auth-card">
+          <div className="console-auth-logo">
+            <DelinoLogoMark size={44} />
+          </div>
+          <h1 className="console-auth-title">{t("signInTitle")}</h1>
+          <Banner variant={BannerVariant.Danger} role="alert">
+            {t("config")}
+          </Banner>
+        </Card>
+      </StandaloneNotice>
     );
   if (!canReadLogtoSession(config.logto.appId, PersistKey.IdToken))
     return (
-      <>
-        <Header />
-        <Notice>
-          <p role="alert">{t("storage")}</p>
-        </Notice>
-      </>
+      <StandaloneNotice>
+        <Card className="console-auth-card">
+          <div className="console-auth-logo">
+            <DelinoLogoMark size={44} />
+          </div>
+          <h1 className="console-auth-title">{t("signInTitle")}</h1>
+          <Banner variant={BannerVariant.Danger} role="alert">
+            {t("storage")}
+          </Banner>
+        </Card>
+      </StandaloneNotice>
     );
   return (
     <LogtoProvider config={config.logto}>
@@ -128,11 +199,10 @@ export function App({
 }
 
 function Callback({ retry }: { retry: ReactNode }) {
-  const { t } = useI18n();
   const { error } = useHandleSignInCallback(() =>
     window.location.replace(callbackTarget()),
   );
-  return error ? retry : <p role="status">{t("loading")}</p>;
+  return error ? retry : <LoadingCard />;
 }
 
 function Session({
@@ -207,6 +277,7 @@ function Session({
   async function signOut() {
     if (busy.current) return;
     busy.current = true;
+    setLogoutFailed(false);
     try {
       await signOutToOrigin(signOutOrThrow);
     } catch {
@@ -227,14 +298,15 @@ function Session({
     callback === undefined && !hidden,
   );
   if (hidden) return null;
-  const retry = (
-    <>
-      {(failed || callback !== undefined || expired) && (
-        <p role="alert">{t("signInFailed")}</p>
-      )}
-      <Button onClick={signIn}>{t("signIn")}</Button>
-    </>
-  );
+
+  const signInAlert = expired
+    ? t("sessionEnded")
+    : failed || callback !== undefined
+      ? t("signInFailed")
+      : undefined;
+
+  const retry = <SignInCard alertMessage={signInAlert} onSignIn={signIn} />;
+
   function renderPage(product: ProductPath) {
     return (organization: Organization) =>
       organization.membership && (
@@ -256,49 +328,50 @@ function Session({
     !pending &&
     isAuthenticated &&
     !expired;
+
+  if (active) {
+    return (
+      <ApiProvider
+        origin={apiOrigin}
+        audience={resource}
+        token={getAccessTokenOrThrow}
+        expire={() => setExpired(true)}
+      >
+        <Directory
+          installationOrganization={installation?.organizationId}
+          onSignOut={signOut}
+          logoutFailed={logoutFailed}
+          modules={{
+            ownsand: renderPage("ownsand"),
+            sandrun: renderPage("sandrun"),
+            sandcrew: renderPage("sandcrew"),
+            gateway: renderPage("gateway"),
+            sandflow: renderPage("sandflow"),
+          }}
+        />
+      </ApiProvider>
+    );
+  }
+
   return (
-    <>
-      <Header>
-        {(active || logoutFailed) && (
-          <>
-            <a href="https://accounts.delino.io">Delino Accounts</a>
-            <Button variant={ButtonVariant.Secondary} onClick={signOut}>
-              {t("signOut")}
-            </Button>
-          </>
-        )}
-      </Header>
-      {logoutFailed && <p role="alert">{t("failed")}</p>}
-      {active ? (
-        <ApiProvider
-          origin={apiOrigin}
-          audience={resource}
-          token={getAccessTokenOrThrow}
-          expire={() => setExpired(true)}
+    <StandaloneNotice showAccountActions={logoutFailed} onSignOut={signOut}>
+      {logoutFailed ? (
+        <Banner
+          variant={BannerVariant.Danger}
+          role="alert"
+          className="console-standalone-banner"
         >
-          <Directory
-            installationOrganization={installation?.organizationId}
-            modules={{
-              ownsand: renderPage("ownsand"),
-              sandrun: renderPage("sandrun"),
-              sandcrew: renderPage("sandcrew"),
-              gateway: renderPage("gateway"),
-              sandflow: renderPage("sandflow"),
-            }}
-          />
-        </ApiProvider>
+          {t("signOutFailed")}
+        </Banner>
+      ) : null}
+      {callback === SignInSessionState.Pending ? (
+        <Callback retry={retry} />
+      ) : starting || pending || callback === SignInSessionState.None ? (
+        <LoadingCard />
       ) : (
-        <Notice>
-          {callback === SignInSessionState.Pending ? (
-            <Callback retry={retry} />
-          ) : starting || pending || callback === SignInSessionState.None ? (
-            <p role="status">{t("loading")}</p>
-          ) : (
-            retry
-          )}
-        </Notice>
+        retry
       )}
-    </>
+    </StandaloneNotice>
   );
 }
 
@@ -347,9 +420,9 @@ function ApiProvider({
               "Unexpected API origin",
               Code.PermissionDenied,
             );
-          let access;
+          let accessToken;
           try {
-            access = await source.current(audience);
+            accessToken = await source.current(audience);
           } catch (error) {
             if (isTransientTokenError(error))
               throw new ConnectError(
@@ -357,11 +430,11 @@ function ApiProvider({
                 Code.Unavailable,
               );
           }
-          if (!access) {
+          if (!accessToken) {
             expire();
             throw new ConnectError("Sign in required", Code.Unauthenticated);
           }
-          request.header.set("Authorization", "Bearer " + access);
+          request.header.set("Authorization", "Bearer " + accessToken);
           if (organizationId)
             request.header.set("Delino-Organization-Id", organizationId);
           try {
@@ -382,9 +455,19 @@ function ApiProvider({
   );
   if (denied)
     return (
-      <main className="notice">
-        <p role="alert">{t("failed")}</p>
-        <Button onClick={() => window.location.reload()}>{t("retry")}</Button>
+      <main className="console-product-denied">
+        <Banner
+          variant={BannerVariant.Danger}
+          role="alert"
+          title={t("accessDeniedTitle")}
+          actions={
+            <Button onClick={() => window.location.reload()}>
+              {t("retry")}
+            </Button>
+          }
+        >
+          {t("failed")}
+        </Banner>
       </main>
     );
   return (
@@ -393,8 +476,6 @@ function ApiProvider({
     </TransportProvider>
   );
 }
-
-type ProductPath = "sandflow" | "gateway" | "sandcrew" | "ownsand" | "sandrun";
 
 function ProductPage({
   product,
@@ -475,6 +556,25 @@ function ProductPage({
     }
   }
   return (
-    <Suspense fallback={<p role="status">{t("loading")}</p>}>{page()}</Suspense>
+    <Suspense
+      fallback={
+        <div
+          className="console-product-loading"
+          role="status"
+          aria-busy="true"
+          aria-label={t("loading")}
+        >
+          <Skeleton height="28px" width="220px" />
+          <div className="console-skeleton-grid">
+            <Skeleton height="104px" />
+            <Skeleton height="104px" />
+            <Skeleton height="104px" />
+          </div>
+          <Skeleton height="180px" />
+        </div>
+      }
+    >
+      {page()}
+    </Suspense>
   );
 }

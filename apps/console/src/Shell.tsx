@@ -1,0 +1,981 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import {
+  OrganizationKind,
+  OrganizationRole,
+  type Organization,
+} from "@delino/accounts-protos/v1/organization_pb";
+import {
+  AppSidebar,
+  AppSidebarGroup,
+  AppTopBar,
+  DelinoLogoMark,
+} from "delino-ui/app-shell";
+import { Badge, BadgeVariant } from "delino-ui/badge";
+import { Banner, BannerVariant } from "delino-ui/banner";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import {
+  Dialog,
+  DialogActions,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "delino-ui/dialog";
+import {
+  Menu,
+  MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "delino-ui/menu";
+import { Select, SelectOption } from "delino-ui/select";
+import { TextField } from "delino-ui/text-field";
+import { useRef, useState } from "react";
+import { access, products, type ProductEntry } from "./catalog.ts";
+import { type MessageKey, useI18n } from "./i18n.ts";
+
+export const ACCOUNTS_ORIGIN = "https://accounts.delino.io";
+export const ACCOUNTS_BILLING_URL = `${ACCOUNTS_ORIGIN}/billing`;
+
+export function formatTimestamp(
+  timestamp: Timestamp | undefined,
+  lang: string,
+): string | undefined {
+  if (!timestamp) return undefined;
+  const millis =
+    Number(timestamp.seconds) * 1000 + Math.floor(timestamp.nanos / 1_000_000);
+  if (!Number.isFinite(millis) || millis <= 0) return undefined;
+  return new Intl.DateTimeFormat(lang, { dateStyle: "medium" }).format(
+    new Date(millis),
+  );
+}
+
+export function orgRoleKey(role: OrganizationRole): MessageKey {
+  switch (role) {
+    case OrganizationRole.OWNER:
+      return "owner";
+    case OrganizationRole.ADMIN:
+      return "admin";
+    default:
+      return "member";
+  }
+}
+
+export function userInitials(userId: string): string {
+  const cleaned = userId.replace(/^usr_/i, "").replace(/[^a-zA-Z0-9]/g, "");
+  if (cleaned.length >= 2) return cleaned.slice(0, 2).toUpperCase();
+  if (cleaned.length === 1) return cleaned.toUpperCase();
+  return "?";
+}
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63);
+}
+
+export function ChevronDownIcon() {
+  return (
+    <svg
+      className="console-chevron"
+      viewBox="0 0 16 16"
+      width="14"
+      height="14"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M4 6l4 4 4-4"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function ExternalArrowIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="13"
+      height="13"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M5 11 11 5M6.5 5H11v4.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function OrgKindIcon({ kind }: { kind: OrganizationKind }) {
+  if (kind === OrganizationKind.PERSONAL) {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        width="15"
+        height="15"
+        fill="none"
+        aria-hidden="true"
+      >
+        <circle
+          cx="8"
+          cy="5.5"
+          r="2.5"
+          stroke="currentColor"
+          strokeWidth="1.5"
+        />
+        <path
+          d="M3.5 13.5c0-2.2 2-3.7 4.5-3.7s4.5 1.5 4.5 3.7"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      aria-hidden="true"
+    >
+      <rect
+        x="2.5"
+        y="3"
+        width="11"
+        height="10.5"
+        rx="2"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      <path
+        d="M5.5 6.5h1M9.5 6.5h1M5.5 9.5h1M9.5 9.5h1M7 13.5v-2h2v2"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function NavIcon({
+  kind,
+}: {
+  kind: "overview" | "members" | "permissions" | "billing";
+}) {
+  switch (kind) {
+    case "overview":
+      return (
+        <svg
+          viewBox="0 0 18 18"
+          width="17"
+          height="17"
+          fill="none"
+          aria-hidden="true"
+        >
+          <rect
+            x="2.5"
+            y="2.5"
+            width="5.2"
+            height="5.2"
+            rx="1.3"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+          <rect
+            x="10.3"
+            y="2.5"
+            width="5.2"
+            height="5.2"
+            rx="1.3"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+          <rect
+            x="2.5"
+            y="10.3"
+            width="5.2"
+            height="5.2"
+            rx="1.3"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+          <rect
+            x="10.3"
+            y="10.3"
+            width="5.2"
+            height="5.2"
+            rx="1.3"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+        </svg>
+      );
+    case "members":
+      return (
+        <svg
+          viewBox="0 0 18 18"
+          width="17"
+          height="17"
+          fill="none"
+          aria-hidden="true"
+        >
+          <circle
+            cx="7"
+            cy="6.2"
+            r="2.4"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+          <path
+            d="M2.5 14.5c0-2.2 2-3.6 4.5-3.6s4.5 1.4 4.5 3.6"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+          <path
+            d="M12.2 4.5a2.1 2.1 0 0 1 0 3.8M13.5 11.2c1.4.4 2.4 1.5 2.4 3.3"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case "permissions":
+      return (
+        <svg
+          viewBox="0 0 18 18"
+          width="17"
+          height="17"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M9 2.3 14.5 4.6v4.3c0 3.4-2.3 5.8-5.5 6.9-3.2-1.1-5.5-3.5-5.5-6.9V4.6L9 2.3Z"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinejoin="round"
+          />
+          <path
+            d="m6.7 9.1 1.6 1.6 3.1-3.3"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case "billing":
+      return (
+        <svg
+          viewBox="0 0 18 18"
+          width="17"
+          height="17"
+          fill="none"
+          aria-hidden="true"
+        >
+          <rect
+            x="2.3"
+            y="4"
+            width="13.4"
+            height="10"
+            rx="2"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+          <path
+            d="M2.5 7.5h13M5.5 11h3"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+  }
+}
+
+export function LockIcon() {
+  return (
+    <svg
+      viewBox="0 0 14 14"
+      width="12"
+      height="12"
+      fill="none"
+      aria-hidden="true"
+    >
+      <rect
+        x="2.8"
+        y="6.2"
+        width="8.4"
+        height="5.8"
+        rx="1.5"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <path
+        d="M4.8 6.2V4.7a2.2 2.2 0 1 1 4.4 0v1.5"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function MailIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="24"
+      height="24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <rect
+        x="3"
+        y="5"
+        width="18"
+        height="14"
+        rx="3"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      />
+      <path
+        d="m4.5 7.5 7.5 5.2 7.5-5.2"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function ShieldAlertIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="22"
+      height="22"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M12 3 19.5 6.2v5.6c0 4.5-3.1 7.8-7.5 9.2-4.4-1.4-7.5-4.7-7.5-9.2V6.2L12 3Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12 8.5v4.2M12 15.8h.01"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function PlusIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="14"
+      height="14"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M8 3.2v9.6M3.2 8h9.6"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function LanguageSelect() {
+  const { t, lang, locales, pendingLanguage, setLanguage } = useI18n();
+  const [failedLanguage, setFailedLanguage] = useState<string | null>(null);
+  const latestSelection = useRef(0);
+  const failedLabel =
+    locales.find((locale) => locale.lang === failedLanguage)?.label ??
+    failedLanguage;
+  return (
+    <div className="topbar-language">
+      <Select
+        label={<span className="visually-hidden">{t("language")}</span>}
+        value={pendingLanguage ?? lang}
+        onValueChange={(next) => {
+          if (next === null) return;
+          const selection = ++latestSelection.current;
+          setFailedLanguage(null);
+          void setLanguage(next).catch(() => {
+            if (selection === latestSelection.current) setFailedLanguage(next);
+          });
+        }}
+      >
+        {locales.map((locale) => (
+          <SelectOption
+            key={locale.lang}
+            value={locale.lang}
+            lang={locale.lang}
+          >
+            {locale.label}
+          </SelectOption>
+        ))}
+      </Select>
+      {failedLabel ? (
+        <p role="alert" className="topbar-language-error">
+          {t("languageLoadFailed", { language: failedLabel })}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+const CREATE_ORG_VALUE = "__create_organization__";
+const PRODUCT_OVERVIEW_VALUE = "__overview__";
+const PRODUCT_SETTINGS_VALUE = "__settings__";
+
+export interface ConsoleTopBarProps {
+  organizations?: readonly Organization[];
+  currentOrg?: Organization;
+  selectedProduct?: ProductEntry;
+  onCreateOrganization?: () => void;
+  showAccountActions?: boolean;
+  onSignOut?: () => void;
+  minimal?: boolean;
+}
+
+/**
+ * Single-row sticky Delino Console top bar:
+ * - Minimal / standalone: `[DelinoLogoMark]` on left
+ * - Directory / Settings: `[DelinoLogoMark] / [Organization Switcher ▾]`
+ * - Embedded Product: `[DelinoLogoMark] / [Organization Switcher ▾] / [Product Switcher ▾]`
+ */
+export function ConsoleTopBar({
+  organizations,
+  currentOrg,
+  selectedProduct,
+  onCreateOrganization,
+  showAccountActions = false,
+  onSignOut,
+  minimal = false,
+}: ConsoleTopBarProps) {
+  const { t } = useI18n();
+  const homeHref = currentOrg
+    ? `/${encodeURIComponent(currentOrg.slug)}/`
+    : "/";
+  const personalOrgs =
+    organizations?.filter((item) => item.kind === OrganizationKind.PERSONAL) ??
+    [];
+  const teamOrgs =
+    organizations?.filter((item) => item.kind === OrganizationKind.TEAM) ?? [];
+  const membership = currentOrg?.membership;
+  const grantedProducts =
+    currentOrg && membership
+      ? products.filter((item) => Boolean(access(membership, item.product)))
+      : [];
+
+  return (
+    <AppTopBar
+      minimal={minimal}
+      left={
+        <div className="console-breadcrumb-bar">
+          <a href={homeHref} className="console-logo-link" aria-label="Delino">
+            <DelinoLogoMark size={24} />
+          </a>
+
+          {!minimal && organizations && organizations.length > 0 ? (
+            <>
+              <span className="console-breadcrumb-sep" aria-hidden="true">
+                /
+              </span>
+              <Menu
+                onAction={(value) => {
+                  if (value === CREATE_ORG_VALUE) {
+                    onCreateOrganization?.();
+                    return;
+                  }
+                  const target = organizations.find(
+                    (item) => item.slug === value,
+                  );
+                  if (target && target.slug !== currentOrg?.slug) {
+                    window.location.assign(
+                      `/${encodeURIComponent(target.slug)}/`,
+                    );
+                  }
+                }}
+              >
+                <MenuTrigger
+                  variant={ButtonVariant.Secondary}
+                  size={ButtonSize.Small}
+                  className="console-switcher-trigger"
+                  aria-label={
+                    currentOrg
+                      ? `${t("organization")}: ${currentOrg.name}`
+                      : t("switchOrganization")
+                  }
+                >
+                  {currentOrg ? (
+                    <>
+                      <OrgKindIcon kind={currentOrg.kind} />
+                      <span className="console-switcher-name">
+                        {currentOrg.name}
+                      </span>
+                      <span className="console-switcher-kind">
+                        {t(
+                          currentOrg.kind === OrganizationKind.PERSONAL
+                            ? "personal"
+                            : "team",
+                        )}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="console-switcher-name">
+                      {t("organizations")}
+                    </span>
+                  )}
+                  <ChevronDownIcon />
+                </MenuTrigger>
+                <MenuContent align="start" className="console-switcher-menu">
+                  {personalOrgs.length > 0 ? (
+                    <MenuGroup>
+                      <MenuGroupLabel>{t("personal")}</MenuGroupLabel>
+                      {personalOrgs.map((item) => (
+                        <MenuItem
+                          key={item.organizationId}
+                          value={item.slug}
+                          data-current={
+                            item.slug === currentOrg?.slug ? "" : undefined
+                          }
+                          aria-current={
+                            item.slug === currentOrg?.slug ? "true" : undefined
+                          }
+                        >
+                          <span className="console-menu-org-row">
+                            <OrgKindIcon kind={item.kind} />
+                            <span className="console-menu-org-text">
+                              <span className="console-menu-org-name">
+                                {item.name}
+                              </span>
+                              <span className="console-menu-org-slug">
+                                /{item.slug}
+                              </span>
+                            </span>
+                            {item.slug === currentOrg?.slug ? (
+                              <span
+                                className="console-menu-current-dot"
+                                aria-hidden="true"
+                              />
+                            ) : null}
+                          </span>
+                        </MenuItem>
+                      ))}
+                    </MenuGroup>
+                  ) : null}
+                  {teamOrgs.length > 0 ? (
+                    <>
+                      {personalOrgs.length > 0 ? <MenuSeparator /> : null}
+                      <MenuGroup>
+                        <MenuGroupLabel>{t("teams")}</MenuGroupLabel>
+                        {teamOrgs.map((item) => (
+                          <MenuItem
+                            key={item.organizationId}
+                            value={item.slug}
+                            data-current={
+                              item.slug === currentOrg?.slug ? "" : undefined
+                            }
+                            aria-current={
+                              item.slug === currentOrg?.slug
+                                ? "true"
+                                : undefined
+                            }
+                          >
+                            <span className="console-menu-org-row">
+                              <OrgKindIcon kind={item.kind} />
+                              <span className="console-menu-org-text">
+                                <span className="console-menu-org-name">
+                                  {item.name}
+                                </span>
+                                <span className="console-menu-org-slug">
+                                  /{item.slug}
+                                </span>
+                              </span>
+                              {item.slug === currentOrg?.slug ? (
+                                <span
+                                  className="console-menu-current-dot"
+                                  aria-hidden="true"
+                                />
+                              ) : null}
+                            </span>
+                          </MenuItem>
+                        ))}
+                      </MenuGroup>
+                    </>
+                  ) : null}
+                  {onCreateOrganization ? (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem value={CREATE_ORG_VALUE}>
+                        <span className="console-menu-create-row">
+                          <PlusIcon />
+                          <span>{t("create")}</span>
+                        </span>
+                      </MenuItem>
+                    </>
+                  ) : null}
+                </MenuContent>
+              </Menu>
+            </>
+          ) : null}
+
+          {!minimal && currentOrg && selectedProduct ? (
+            <>
+              <span className="console-breadcrumb-sep" aria-hidden="true">
+                /
+              </span>
+              <Menu
+                onAction={(value) => {
+                  const base = `/${encodeURIComponent(currentOrg.slug)}`;
+                  if (value === PRODUCT_OVERVIEW_VALUE) {
+                    window.location.assign(`${base}/`);
+                    return;
+                  }
+                  if (value === PRODUCT_SETTINGS_VALUE) {
+                    window.location.assign(`${base}/settings/members`);
+                    return;
+                  }
+                  const target = grantedProducts.find(
+                    (item) => item.path === value,
+                  );
+                  if (target && target.path !== selectedProduct.path) {
+                    window.location.assign(`${base}/${target.path}`);
+                  }
+                }}
+              >
+                <MenuTrigger
+                  variant={ButtonVariant.Secondary}
+                  size={ButtonSize.Small}
+                  className="console-switcher-trigger console-product-trigger"
+                  aria-label={`${t("switchProduct")}: ${selectedProduct.name}`}
+                >
+                  <DelinoLogoMark product={selectedProduct.path} size={18} />
+                  <span className="console-switcher-name">
+                    {selectedProduct.name}
+                  </span>
+                  <ChevronDownIcon />
+                </MenuTrigger>
+                <MenuContent align="start" className="console-switcher-menu">
+                  <MenuItem value={PRODUCT_OVERVIEW_VALUE}>
+                    <span className="console-menu-product-row">
+                      <NavIcon kind="overview" />
+                      <span>{t("overview")}</span>
+                    </span>
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuGroup>
+                    <MenuGroupLabel>{t("products")}</MenuGroupLabel>
+                    {grantedProducts.map((item) => {
+                      const active = currentOrg.activations.some(
+                        (entry) => entry.product === item.product,
+                      );
+                      return (
+                        <MenuItem
+                          key={item.path}
+                          value={item.path}
+                          data-current={
+                            item.path === selectedProduct.path ? "" : undefined
+                          }
+                          aria-current={
+                            item.path === selectedProduct.path
+                              ? "true"
+                              : undefined
+                          }
+                        >
+                          <span className="console-menu-product-row">
+                            <DelinoLogoMark product={item.path} size={18} />
+                            <span className="console-menu-product-name">
+                              {item.name}
+                            </span>
+                            {item.path === selectedProduct.path ? (
+                              <span
+                                className="console-menu-current-dot"
+                                aria-hidden="true"
+                              />
+                            ) : active ? (
+                              <span
+                                className="console-active-dot"
+                                aria-hidden="true"
+                              />
+                            ) : null}
+                          </span>
+                        </MenuItem>
+                      );
+                    })}
+                  </MenuGroup>
+                  <MenuSeparator />
+                  <MenuItem value={PRODUCT_SETTINGS_VALUE}>
+                    <span className="console-menu-product-row">
+                      <NavIcon kind="members" />
+                      <span>{t("organizationSettings")}</span>
+                    </span>
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            </>
+          ) : null}
+        </div>
+      }
+      right={
+        <div className="console-topbar-right">
+          <LanguageSelect />
+          {showAccountActions ? (
+            <>
+              <a href={ACCOUNTS_ORIGIN} className="console-accounts-link">
+                <span>Delino Accounts</span>
+                <ExternalArrowIcon />
+              </a>
+              {onSignOut ? (
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  size={ButtonSize.Small}
+                  onClick={onSignOut}
+                >
+                  {t("signOut")}
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      }
+    />
+  );
+}
+
+export interface ConsoleSidebarProps {
+  org: Organization;
+  activeSection:
+    "overview" | "members" | "permissions" | "billing" | ProductEntry["path"];
+  onCreateOrganization: () => void;
+}
+
+export function ConsoleSidebar({
+  org,
+  activeSection,
+  onCreateOrganization,
+}: ConsoleSidebarProps) {
+  const { t } = useI18n();
+  const membership = org.membership;
+  if (!membership) return null;
+  const base = `/${encodeURIComponent(org.slug)}`;
+  const grantedProducts = products.filter((item) =>
+    Boolean(access(membership, item.product)),
+  );
+
+  return (
+    <AppSidebar
+      aria-label={t("consoleNavigation")}
+      header={
+        <div className="console-sidebar-org">
+          <div className="console-sidebar-org-text">
+            <span className="console-sidebar-org-name">{org.name}</span>
+            <span className="console-sidebar-org-slug">/{org.slug}</span>
+          </div>
+          <Badge
+            variant={
+              membership.role === OrganizationRole.OWNER
+                ? BadgeVariant.AccentSubtle
+                : BadgeVariant.Neutral
+            }
+          >
+            {t(orgRoleKey(membership.role))}
+          </Badge>
+        </div>
+      }
+      footer={
+        <button
+          type="button"
+          className="console-sidebar-create"
+          onClick={onCreateOrganization}
+        >
+          <PlusIcon />
+          <span>{t("create")}</span>
+        </button>
+      }
+    >
+      <AppSidebarGroup>
+        <li>
+          <a
+            href={`${base}/`}
+            aria-current={activeSection === "overview" ? "page" : undefined}
+          >
+            <NavIcon kind="overview" />
+            <span>{t("overview")}</span>
+          </a>
+        </li>
+      </AppSidebarGroup>
+
+      {grantedProducts.length > 0 ? (
+        <AppSidebarGroup label={t("products")}>
+          {grantedProducts.map((item) => {
+            const activated = org.activations.some(
+              (entry) => entry.product === item.product,
+            );
+            return (
+              <li key={item.path}>
+                <a
+                  href={`${base}/${item.path}`}
+                  aria-current={
+                    activeSection === item.path ? "page" : undefined
+                  }
+                >
+                  <DelinoLogoMark product={item.path} size={18} />
+                  <span className="console-sidebar-item-label">
+                    {item.name}
+                  </span>
+                  {activated ? (
+                    <span className="console-active-dot" aria-hidden="true" />
+                  ) : null}
+                </a>
+              </li>
+            );
+          })}
+        </AppSidebarGroup>
+      ) : null}
+
+      <AppSidebarGroup label={t("settings")}>
+        {(["members", "permissions", "billing"] as const).map((key) => (
+          <li key={key}>
+            <a
+              href={`${base}/settings/${key}`}
+              aria-current={activeSection === key ? "page" : undefined}
+            >
+              <NavIcon kind={key} />
+              <span>{t(key)}</span>
+            </a>
+          </li>
+        ))}
+      </AppSidebarGroup>
+    </AppSidebar>
+  );
+}
+
+export interface CreateOrganizationDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  pending: boolean;
+  error: boolean;
+  onSubmit: (values: { name: string; slug: string }) => void;
+}
+
+export function CreateOrganizationDialog({
+  open,
+  onOpenChange,
+  pending,
+  error,
+  onSubmit,
+}: CreateOrganizationDialogProps) {
+  const { t } = useI18n();
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [slugTouched, setSlugTouched] = useState(false);
+
+  function handleOpenChange(next: boolean) {
+    if (!next) {
+      setName("");
+      setSlug("");
+      setSlugTouched(false);
+    }
+    onOpenChange(next);
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent>
+        <DialogTitle>{t("create")}</DialogTitle>
+        <DialogDescription>{t("createDescription")}</DialogDescription>
+        {error ? (
+          <Banner
+            variant={BannerVariant.Danger}
+            role="alert"
+            className="console-dialog-banner"
+          >
+            {t("failed")}
+          </Banner>
+        ) : null}
+        <form
+          className="console-dialog-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSubmit({ name: name.trim(), slug: slug.trim() });
+          }}
+        >
+          <TextField
+            label={t("name")}
+            name="name"
+            required
+            autoFocus
+            placeholder={t("namePlaceholder")}
+            value={name}
+            disabled={pending}
+            onChange={(event) => {
+              const nextName = event.currentTarget.value;
+              setName(nextName);
+              if (!slugTouched) setSlug(slugify(nextName));
+            }}
+          />
+          <TextField
+            label={t("slug")}
+            name="slug"
+            required
+            minLength={3}
+            maxLength={63}
+            pattern="[a-z0-9][a-z0-9\-]*[a-z0-9]"
+            placeholder={t("slugPlaceholder")}
+            description={t("slugDescription", {
+              slug: slug || t("slugPlaceholder"),
+            })}
+            value={slug}
+            disabled={pending}
+            onChange={(event) => {
+              setSlugTouched(true);
+              setSlug(event.currentTarget.value);
+            }}
+          />
+          <DialogActions>
+            <DialogClose variant={ButtonVariant.Secondary} disabled={pending}>
+              {t("cancel")}
+            </DialogClose>
+            <Button
+              type="submit"
+              disabled={pending}
+              data-pending={pending ? "" : undefined}
+              pendingAnnouncement={t("loading")}
+            >
+              {t("create")}
+            </Button>
+          </DialogActions>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

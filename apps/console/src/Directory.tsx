@@ -3,17 +3,38 @@ import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import {
   OrganizationKind,
+  OrganizationRole,
   OrganizationService,
   Product,
+  ProductRole,
   type Organization,
 } from "@delino/accounts-protos/v1/organization_pb";
 import { useQuery } from "@tanstack/react-query";
-import { Button } from "delino-ui/button";
-import { type ReactNode, useEffect, useMemo } from "react";
+import { AppShell, DelinoLogoMark } from "delino-ui/app-shell";
+import { Badge, BadgeVariant } from "delino-ui/badge";
+import { Banner, BannerVariant } from "delino-ui/banner";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { Card } from "delino-ui/card";
+import { EmptyState } from "delino-ui/empty-state";
+import { PageHeader } from "delino-ui/page-header";
+import { Skeleton } from "delino-ui/skeleton";
+import { StatCard, StatGrid } from "delino-ui/stat-card";
+import { ToastRegion } from "delino-ui/toast";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { access, products, productTarget } from "./catalog.ts";
 import { useChange } from "./changes.ts";
 import { useI18n } from "./i18n.ts";
 import { Settings } from "./Settings.tsx";
+import {
+  ConsoleSidebar,
+  ConsoleTopBar,
+  CreateOrganizationDialog,
+  formatTimestamp,
+  MailIcon,
+  orgRoleKey,
+  PlusIcon,
+  ShieldAlertIcon,
+} from "./Shell.tsx";
 
 function openOrganization(org?: Organization) {
   if (!org) throw new Error("Missing organization");
@@ -27,22 +48,82 @@ function ProductTarget({ target }: { target: string }) {
   return null;
 }
 
+function AccessDenied({
+  backHref,
+  backLabel,
+}: {
+  backHref: string;
+  backLabel: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <div role="alert">
+      <EmptyState
+        icon={<ShieldAlertIcon />}
+        title={t("accessDeniedTitle")}
+        description={t("missing")}
+        action={
+          <a
+            href={backHref}
+            className="dui-button"
+            data-variant="secondary"
+            data-size="medium"
+          >
+            {backLabel}
+          </a>
+        }
+      />
+    </div>
+  );
+}
+
+function DirectorySkeleton() {
+  const { t } = useI18n();
+  return (
+    <div
+      className="console-loading-page"
+      role="status"
+      aria-busy="true"
+      aria-label={t("loading")}
+    >
+      <Skeleton height="32px" width="240px" />
+      <Skeleton height="18px" width="320px" />
+      <div className="console-skeleton-grid">
+        <Skeleton height="108px" />
+        <Skeleton height="108px" />
+        <Skeleton height="108px" />
+      </div>
+      <div className="console-skeleton-grid">
+        <Skeleton height="172px" />
+        <Skeleton height="172px" />
+        <Skeleton height="172px" />
+      </div>
+    </div>
+  );
+}
+
 export function Directory({
   modules,
   installationOrganization,
+  onSignOut,
+  logoutFailed = false,
 }: {
   installationOrganization?: string;
+  onSignOut?: () => void;
+  logoutFailed?: boolean;
   modules?: Partial<
     Record<(typeof products)[number]["path"], (org: Organization) => ReactNode>
   >;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const transport = useTransport();
   const api = useMemo(
     () => createClient(OrganizationService, transport),
     [transport],
   );
   const change = useChange();
+  const [createOpen, setCreateOpen] = useState(false);
+
   const personal = useQuery({
     queryKey: ["personal"],
     staleTime: Infinity,
@@ -77,19 +158,60 @@ export function Directory({
       return result;
     },
   });
+
+  const logoutBanner = logoutFailed ? (
+    <div className="console-global-banner">
+      <Banner variant={BannerVariant.Danger} role="alert">
+        {t("signOutFailed")}
+      </Banner>
+    </div>
+  ) : null;
+
   if (personal.isError || directory.isError)
     return (
-      <main className="notice">
-        <p role="alert">{t("failed")}</p>
-        <Button onClick={() => window.location.reload()}>{t("retry")}</Button>
-      </main>
+      <AppShell
+        narrow
+        topBar={
+          <ConsoleTopBar
+            minimal
+            showAccountActions={Boolean(onSignOut)}
+            onSignOut={onSignOut}
+          />
+        }
+        belowTopBar={logoutBanner}
+      >
+        <div className="console-centered-stage">
+          <Banner
+            variant={BannerVariant.Danger}
+            role="alert"
+            actions={
+              <Button onClick={() => window.location.reload()}>
+                {t("retry")}
+              </Button>
+            }
+          >
+            {t("failed")}
+          </Banner>
+        </div>
+      </AppShell>
     );
+
   if (!directory.data)
     return (
-      <main className="notice" role="status">
-        {t("loading")}
-      </main>
+      <AppShell
+        topBar={
+          <ConsoleTopBar
+            minimal
+            showAccountActions={Boolean(onSignOut)}
+            onSignOut={onSignOut}
+          />
+        }
+        belowTopBar={logoutBanner}
+      >
+        <DirectorySkeleton />
+      </AppShell>
     );
+
   const [slug, section, ...rest] = window.location.pathname
     .slice(1)
     .replace(/\/$/, "")
@@ -101,7 +223,7 @@ export function Directory({
   );
   const invitation = slug === "invite" && section && !rest.length;
   const selected = products.find((item) => item.path === section);
-  const missing = <p role="alert">{t("missing")}</p>;
+
   if (
     slug === "products" ||
     (slug === "orgs" && rest.length && !selected && section !== "settings")
@@ -120,16 +242,102 @@ export function Directory({
           ? ["sandcrew", ...rest]
           : rest;
     const resolved = productTarget(target, path);
-    return resolved ? <ProductTarget target={resolved} /> : missing;
+    if (resolved) return <ProductTarget target={resolved} />;
+    return (
+      <AppShell
+        narrow
+        topBar={
+          <ConsoleTopBar
+            minimal
+            showAccountActions={Boolean(onSignOut)}
+            onSignOut={onSignOut}
+          />
+        }
+        belowTopBar={logoutBanner}
+      >
+        <div className="console-centered-stage">
+          <AccessDenied backHref="/" backLabel={t("backToOrganizations")} />
+        </div>
+      </AppShell>
+    );
   }
+
   if (window.location.pathname === "/github/setup") {
     const target = directory.data.find(
       (item) => item.organizationId === installationOrganization,
     );
     if (!target?.membership || !access(target.membership, Product.SANDRUN))
-      return missing;
-    return modules?.sandrun?.(target) ?? missing;
+      return (
+        <AppShell
+          narrow
+          topBar={
+            <ConsoleTopBar
+              minimal
+              showAccountActions={Boolean(onSignOut)}
+              onSignOut={onSignOut}
+            />
+          }
+          belowTopBar={logoutBanner}
+        >
+          <div className="console-centered-stage">
+            <AccessDenied backHref="/" backLabel={t("backToOrganizations")} />
+          </div>
+        </AppShell>
+      );
+    const sandrunEntry = products.find((item) => item.path === "sandrun");
+    const rendered = modules?.sandrun?.(target);
+    if (!rendered)
+      return (
+        <AppShell
+          narrow
+          topBar={
+            <ConsoleTopBar
+              minimal
+              showAccountActions={Boolean(onSignOut)}
+              onSignOut={onSignOut}
+            />
+          }
+          belowTopBar={logoutBanner}
+        >
+          <div className="console-centered-stage">
+            <AccessDenied backHref="/" backLabel={t("backToOrganizations")} />
+          </div>
+        </AppShell>
+      );
+    return (
+      <div className="console-product-shell">
+        <ConsoleTopBar
+          organizations={directory.data}
+          currentOrg={target}
+          selectedProduct={sandrunEntry}
+          onCreateOrganization={() => setCreateOpen(true)}
+          showAccountActions={Boolean(onSignOut)}
+          onSignOut={onSignOut}
+        />
+        {logoutBanner}
+        {rendered}
+        <CreateOrganizationDialog
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          pending={change.isPending}
+          error={change.isError}
+          onSubmit={({ name, slug: newSlug }) => {
+            change.mutate(async () =>
+              openOrganization(
+                (
+                  await api.createOrganization({
+                    name,
+                    slug: newSlug,
+                  })
+                ).organization,
+              ),
+            );
+          }}
+        />
+      </div>
+    );
   }
+
   const membership = org?.membership;
   const renderProduct = selected && modules?.[selected.path];
   if (
@@ -142,192 +350,397 @@ export function Directory({
     renderProduct
   ) {
     return (
-      <>
-        <nav className="product-bar">
-          <a href={`/${org.slug}/`}>{org.name}</a>
-          {products.map((item) =>
-            access(membership, item.product) ? (
-              <a
-                key={item.path}
-                href={`/${org.slug}/${item.path}`}
-                aria-current={item === selected ? "page" : undefined}
-              >
-                {item.name}
-              </a>
-            ) : null,
-          )}
-          <a href={`/${org.slug}/settings/members`}>{t("settings")}</a>
-        </nav>
+      <div className="console-product-shell">
+        <ConsoleTopBar
+          organizations={directory.data}
+          currentOrg={org}
+          selectedProduct={selected}
+          onCreateOrganization={() => setCreateOpen(true)}
+          showAccountActions={Boolean(onSignOut)}
+          onSignOut={onSignOut}
+        />
+        {logoutBanner}
         {renderProduct(org)}
+        <CreateOrganizationDialog
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          pending={change.isPending}
+          error={change.isError}
+          onSubmit={({ name, slug: newSlug }) => {
+            change.mutate(async () =>
+              openOrganization(
+                (
+                  await api.createOrganization({
+                    name,
+                    slug: newSlug,
+                  })
+                ).organization,
+              ),
+            );
+          }}
+        />
+      </div>
+    );
+  }
+
+  // Standalone focused invitation acceptance flow (never reveals org name before acceptance).
+  if (invitation) {
+    const viewerUserId = personal.data?.membership?.userId;
+    return (
+      <>
+        <ToastRegion aria-label={t("notifications")} />
+        <AppShell
+          narrow
+          topBar={
+            <ConsoleTopBar
+              minimal
+              showAccountActions={Boolean(onSignOut)}
+              onSignOut={onSignOut}
+            />
+          }
+          belowTopBar={logoutBanner}
+        >
+          <div className="console-centered-stage">
+            <Card
+              className="console-invite-card"
+              aria-labelledby="console-invite-title"
+            >
+              <div className="console-invite-icon" aria-hidden="true">
+                <MailIcon />
+              </div>
+              <h1 id="console-invite-title" className="console-invite-title">
+                {t("inviteTitle")}
+              </h1>
+              <p className="console-invite-description">
+                {t("inviteDescription")}
+              </p>
+              {viewerUserId ? (
+                <div className="console-invite-account">
+                  <span className="console-invite-account-label">
+                    {t("signedInAs")}
+                  </span>
+                  <span className="console-invite-account-value">
+                    {viewerUserId}
+                  </span>
+                </div>
+              ) : null}
+              <p className="console-invite-consent">{t("inviteConsent")}</p>
+              {change.isError ? (
+                <Banner
+                  variant={BannerVariant.Danger}
+                  role="alert"
+                  className="console-invite-alert"
+                >
+                  {t("failed")}
+                </Banner>
+              ) : null}
+              <Button
+                variant={ButtonVariant.Primary}
+                size={ButtonSize.Large}
+                fullWidth
+                disabled={change.isPending}
+                data-pending={change.isPending ? "" : undefined}
+                pendingAnnouncement={t("loading")}
+                onClick={() =>
+                  change.mutate(async () =>
+                    openOrganization(
+                      (
+                        await api.acceptOrganizationInvitation({
+                          invitationId: section,
+                        })
+                      ).organization,
+                    ),
+                  )
+                }
+              >
+                {t("accept")}
+              </Button>
+              <a href="/" className="console-invite-back">
+                {t("backToOrganizations")}
+              </a>
+            </Card>
+          </div>
+        </AppShell>
       </>
     );
   }
+
+  // Unknown or inaccessible organization slug: isolate without exposing other orgs.
+  if (!org || !membership) {
+    return (
+      <>
+        <ToastRegion aria-label={t("notifications")} />
+        <AppShell
+          narrow
+          topBar={
+            <ConsoleTopBar
+              minimal
+              showAccountActions={Boolean(onSignOut)}
+              onSignOut={onSignOut}
+            />
+          }
+          belowTopBar={logoutBanner}
+        >
+          <div className="console-centered-stage">
+            <AccessDenied backHref="/" backLabel={t("backToOrganizations")} />
+          </div>
+        </AppShell>
+      </>
+    );
+  }
+
+  const isSettings =
+    section === "settings" &&
+    rest.length === 1 &&
+    (rest[0] === "members" ||
+      rest[0] === "permissions" ||
+      rest[0] === "billing");
+  const activeSidebarSection = isSettings
+    ? (rest[0] as "members" | "permissions" | "billing")
+    : selected && access(membership, selected.product) && rest.length === 0
+      ? selected.path
+      : "overview";
+
+  const isInvalidRoute =
+    rest.length > 1 ||
+    (section === "settings" && rest.length !== 1) ||
+    (!isSettings &&
+      ((section && (!selected || !access(membership, selected.product))) ||
+        rest.length > 0));
+
+  const createdDate = formatTimestamp(org.createTime, lang);
+  const visibleProducts = products.filter(
+    (item) => !selected || selected === item,
+  );
+  const accessibleCount = products.filter((item) =>
+    Boolean(access(membership, item.product)),
+  ).length;
+  const activeCount = products.filter((item) =>
+    org.activations.some((entry) => entry.product === item.product),
+  ).length;
+
   return (
-    <main className="directory">
-      <aside>
-        <label>
-          {t("organization")}
-          <select
-            value={org?.slug ?? ""}
-            onChange={(event) => {
-              const target = directory.data.find(
-                (item) => item.slug === event.currentTarget.value,
-              );
-              if (target)
-                window.location.assign(`/${encodeURIComponent(target.slug)}/`);
-            }}
-          >
-            {!org && (
-              <option disabled value="">
-                {t("organizations")}
-              </option>
-            )}
-            {directory.data.map((item) => (
-              <option key={item.organizationId} value={item.slug}>
-                {item.name} · {item.slug}
-              </option>
-            ))}
-          </select>
-        </label>
-        <details>
-          <summary>{t("create")}</summary>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              const data = new FormData(event.currentTarget);
-              change.mutate(async () =>
-                openOrganization(
-                  (
-                    await api.createOrganization({
-                      name: String(data.get("name")),
-                      slug: String(data.get("slug")),
-                    })
-                  ).organization,
-                ),
-              );
-            }}
-          >
-            <label>
-              {t("name")}
-              <input required name="name" />
-            </label>
-            <label>
-              {t("slug")}
-              <input
-                required
-                name="slug"
-                minLength={3}
-                maxLength={63}
-                pattern="[a-z0-9][a-z0-9\-]*[a-z0-9]"
-              />
-            </label>
-            <Button type="submit" disabled={change.isPending}>
-              {t("create")}
-            </Button>
-          </form>
-        </details>
-        {change.isError && <p role="alert">{t("failed")}</p>}
-        {org && membership && (
-          <nav>
-            <a
-              href={`/${org.slug}/`}
-              aria-current={!section ? "page" : undefined}
-            >
-              {t("overview")}
-            </a>
-            <h2>{t("products")}</h2>
-            {products.map((item) =>
-              access(membership, item.product) ? (
-                <a
-                  key={item.path}
-                  href={`/${org.slug}/${item.path}`}
-                  aria-current={selected === item ? "page" : undefined}
-                >
-                  {item.name}
-                </a>
-              ) : null,
-            )}
-            <h2>{t("settings")}</h2>
-            {(["members", "permissions", "billing"] as const).map((key) => (
-              <a
-                key={key}
-                href={`/${org.slug}/settings/${key}`}
-                aria-current={
-                  section === "settings" && rest[0] === key ? "page" : undefined
-                }
-              >
-                {t(key)}
-              </a>
-            ))}
-          </nav>
-        )}
-      </aside>
-      <section>
-        {invitation ? (
-          <>
-            <h1>{t("invite")}</h1>
-            <Button
-              disabled={change.isPending}
-              onClick={() =>
-                change.mutate(async () =>
-                  openOrganization(
-                    (
-                      await api.acceptOrganizationInvitation({
-                        invitationId: section,
-                      })
-                    ).organization,
-                  ),
-                )
-              }
-            >
-              {t("accept")}
-            </Button>
-          </>
-        ) : !org || !membership || rest.length > 1 ? (
-          missing
+    <>
+      <ToastRegion aria-label={t("notifications")} />
+      <AppShell
+        topBar={
+          <ConsoleTopBar
+            organizations={directory.data}
+            currentOrg={org}
+            onCreateOrganization={() => setCreateOpen(true)}
+            showAccountActions={Boolean(onSignOut)}
+            onSignOut={onSignOut}
+          />
+        }
+        belowTopBar={logoutBanner}
+        sidebar={
+          <ConsoleSidebar
+            org={org}
+            activeSection={activeSidebarSection}
+            onCreateOrganization={() => setCreateOpen(true)}
+          />
+        }
+      >
+        {isInvalidRoute ? (
+          <AccessDenied
+            backHref={`/${encodeURIComponent(org.slug)}/`}
+            backLabel={t("backToOverview")}
+          />
         ) : section === "settings" && rest.length === 1 ? (
           <Settings
             key={membership.membershipId}
             api={api}
             org={org}
             page={rest[0]}
+            onCreateOrganization={() => setCreateOpen(true)}
           />
-        ) : (section && (!selected || !access(membership, selected.product))) ||
-          rest.length ? (
-          missing
         ) : (
-          <>
-            <h1>{selected?.name ?? org.name}</h1>
-            <small>{org.slug}</small>
-            <div className="products">
-              {products
-                .filter((item) => !selected || selected === item)
-                .map((item) => (
-                  <article key={item.path}>
-                    <h2>
-                      {access(membership, item.product) ? (
-                        <a href={`/${org.slug}/${item.path}`}>{item.name}</a>
-                      ) : (
-                        item.name
-                      )}
-                    </h2>
-                    <span>
-                      {t("permissions")}:{" "}
-                      {t(
-                        (["none", "admin", "member"] as const)[
-                          access(membership, item.product)
-                        ],
-                      )}
-                    </span>
-                    {org.activations.some(
+          <div className="console-overview">
+            <PageHeader
+              title={selected?.name ?? org.name}
+              description={
+                createdDate
+                  ? `/${org.slug} · ${t("createdOn", { date: createdDate })}`
+                  : `/${org.slug}`
+              }
+              meta={
+                <>
+                  <Badge variant={BadgeVariant.Neutral}>
+                    {t(
+                      org.kind === OrganizationKind.PERSONAL
+                        ? "personal"
+                        : "team",
+                    )}
+                  </Badge>
+                  <Badge
+                    variant={
+                      membership.role === OrganizationRole.OWNER
+                        ? BadgeVariant.AccentSubtle
+                        : BadgeVariant.Neutral
+                    }
+                  >
+                    {t(orgRoleKey(membership.role))}
+                  </Badge>
+                </>
+              }
+              action={
+                <>
+                  <a
+                    href={`/${encodeURIComponent(org.slug)}/settings/members`}
+                    className="dui-button"
+                    data-variant="secondary"
+                    data-size="medium"
+                  >
+                    {t("manageMembers")}
+                  </a>
+                  <Button
+                    variant={ButtonVariant.Primary}
+                    onClick={() => setCreateOpen(true)}
+                  >
+                    <PlusIcon />
+                    <span>{t("create")}</span>
+                  </Button>
+                </>
+              }
+            />
+
+            {!selected ? (
+              <StatGrid>
+                <StatCard
+                  label={t("activeProducts")}
+                  value={`${activeCount} / ${products.length}`}
+                  detail={t("activeProductsDetail")}
+                />
+                <StatCard
+                  label={t("yourRole")}
+                  value={t(orgRoleKey(membership.role))}
+                  detail={t(
+                    membership.role === OrganizationRole.OWNER
+                      ? "roleOwnerDetail"
+                      : "roleManagedDetail",
+                  )}
+                />
+                <StatCard
+                  label={t("slug")}
+                  value={`/${org.slug}`}
+                  detail={t("orgUrlDetail")}
+                />
+              </StatGrid>
+            ) : null}
+
+            <section
+              className="console-products-section"
+              aria-labelledby="console-products-heading"
+            >
+              <div className="console-section-intro">
+                <h2
+                  id="console-products-heading"
+                  className="console-section-title"
+                >
+                  {t("products")}
+                </h2>
+                <p className="console-section-subtitle">
+                  {t("productsSubtitle", { name: org.name })}
+                </p>
+              </div>
+
+              {accessibleCount === 0 ? (
+                <EmptyState
+                  title={t("noProductsTitle")}
+                  description={t("noProductsDescription")}
+                />
+              ) : (
+                <div className="console-products-grid">
+                  {visibleProducts.map((item) => {
+                    const role = access(membership, item.product);
+                    const hasAccess = role !== ProductRole.UNSPECIFIED;
+                    const isActivated = org.activations.some(
                       (entry) => entry.product === item.product,
-                    ) && <strong>{t("active")}</strong>}
-                  </article>
-                ))}
-            </div>
-          </>
+                    );
+                    const roleLabel = t(
+                      (["none", "admin", "member"] as const)[role],
+                    );
+                    const href = `/${encodeURIComponent(org.slug)}/${item.path}`;
+                    return (
+                      <article
+                        key={item.path}
+                        className={
+                          hasAccess
+                            ? "console-product-card"
+                            : "console-product-card console-product-card-muted"
+                        }
+                      >
+                        <div className="console-product-card-top">
+                          <span className="console-product-icon-tile">
+                            <DelinoLogoMark product={item.path} size={24} />
+                          </span>
+                          <Badge
+                            variant={
+                              isActivated
+                                ? BadgeVariant.Success
+                                : BadgeVariant.Neutral
+                            }
+                          >
+                            {t(isActivated ? "active" : "notActivated")}
+                          </Badge>
+                        </div>
+
+                        <div className="console-product-card-body">
+                          <h3 className="console-product-card-title">
+                            {hasAccess ? (
+                              <a href={href}>{item.name}</a>
+                            ) : (
+                              item.name
+                            )}
+                          </h3>
+                          <p className="console-product-card-desc">
+                            {t(item.descriptionKey)}
+                          </p>
+                        </div>
+
+                        <div className="console-product-card-footer">
+                          <Badge variant={BadgeVariant.Neutral}>
+                            {hasAccess ? roleLabel : t("noAccess")}
+                          </Badge>
+                          {hasAccess ? (
+                            <a href={href} className="console-product-open">
+                              <span>{t("open")}</span>
+                              <span aria-hidden="true">→</span>
+                            </a>
+                          ) : (
+                            <span className="console-product-locked">
+                              {t("noAccess")}
+                            </span>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
         )}
-      </section>
-    </main>
+      </AppShell>
+
+      <CreateOrganizationDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        pending={change.isPending}
+        error={change.isError}
+        onSubmit={({ name, slug: newSlug }) => {
+          change.mutate(async () =>
+            openOrganization(
+              (
+                await api.createOrganization({
+                  name,
+                  slug: newSlug,
+                })
+              ).organization,
+            ),
+          );
+        }}
+      />
+    </>
   );
 }
