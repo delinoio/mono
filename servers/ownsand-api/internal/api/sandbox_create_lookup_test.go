@@ -5,7 +5,6 @@ package api_test
 import (
 	"bytes"
 	"crypto/sha256"
-	"strings"
 	"testing"
 	"time"
 
@@ -110,11 +109,16 @@ func TestGetSandboxByCreateRequestWhileBillingBlocked(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	env, accounts := billingEnv(t)
-	org := linkedOrg(t, env, accounts, "alice", billingAccountA)
+	// The lookup below spells the organization ID and the idempotency key in
+	// uppercase, so both need a hex letter.
+	org := retryCaseID(t, func(int) *testenv.Org {
+		return linkedOrg(t, env, accounts, "alice", billingAccountA)
+	}, func(o *testenv.Org) string { return o.ID })
 	other := env.NewUnlinkedOrg("bob")
 	setupAgent(t, env, org, nil)
 	client := env.Clients(org.APIKey).Sandbox
 	req := createReq(org.ID)
+	req.IdempotencyKey = caseSandboxKey
 	created, err := client.CreateSandbox(ctx, connect.NewRequest(req))
 	if err != nil {
 		t.Fatal(err)
@@ -136,8 +140,8 @@ func TestGetSandboxByCreateRequestWhileBillingBlocked(t *testing.T) {
 	}
 	keyClient := env.Clients(org.APIKey)
 	canonical := proto.CloneOf(req)
-	canonical.OrganizationId = strings.ToUpper(req.GetOrganizationId())
-	canonical.IdempotencyKey = strings.ToUpper(req.GetIdempotencyKey())
+	canonical.OrganizationId = mustUpper(t, req.GetOrganizationId())
+	canonical.IdempotencyKey = mustUpper(t, req.GetIdempotencyKey())
 	found, err := lookup(keyClient, canonical)
 	if err != nil || found.Msg.GetSandbox().GetSandboxId() != sandboxID {
 		t.Fatalf("lookup = %v, %v, want sandbox %s", found, err, sandboxID)
