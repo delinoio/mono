@@ -7,6 +7,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { type Host, setHost, Workspace } from "./embed";
@@ -254,6 +255,44 @@ test("embedded mode hides local mobile trigger when host acknowledges registrati
     ).toBeNull();
   } finally {
     window.removeEventListener("delino:mobile-nav-register", onRegister);
+  }
+});
+
+test("closing the drawer returns focus to the trigger of the host", async () => {
+  mockMatchMedia(true);
+  setHost(makeHost({ organizationId: "org-1" }));
+  const hostTrigger = document.createElement("button");
+  document.body.append(hostTrigger);
+  const onRegister = (event: Event) => {
+    if ((event as CustomEvent<{ active: boolean }>).detail.active)
+      event.preventDefault();
+  };
+  window.addEventListener("delino:mobile-nav-register", onRegister);
+
+  try {
+    render(
+      <Workspace
+        session={{ ID: "hosted" }}
+        onReset={rs.fn()}
+        onSignOut={rs.fn()}
+      />,
+    );
+    await screen.findByText("https://api.example/v1");
+    // The page focuses its title in an effect that can still be pending when
+    // the data shows. Let it run first, or it takes the focus back later.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.getElementById("title")),
+    );
+    hostTrigger.focus();
+    act(() => {
+      window.dispatchEvent(new CustomEvent("delino:mobile-nav-toggle"));
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Workspace" })).toBeNull();
+    expect(document.activeElement).toBe(hostTrigger);
+  } finally {
+    window.removeEventListener("delino:mobile-nav-register", onRegister);
+    hostTrigger.remove();
   }
 });
 

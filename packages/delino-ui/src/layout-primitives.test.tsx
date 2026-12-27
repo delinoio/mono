@@ -420,6 +420,27 @@ describe("AppShell and suite primitives", () => {
     }
   });
 
+  test("acknowledges a product that registers after the host is ready", () => {
+    render(
+      <AppShellNavProvider>
+        <p>Host content</p>
+      </AppShellNavProvider>,
+    );
+
+    const register = (active: boolean) => {
+      const event = new CustomEvent(MOBILE_NAV_REGISTER_EVENT, {
+        detail: { active },
+        cancelable: true,
+      });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+    expect(register(true)).toBe(true);
+    expect(register(false)).toBe(false);
+  });
+
   test("preserves wrapping on AppTopBar by default and opts into compactSingleRow", () => {
     const defaultBar = render(
       <AppTopBar left={<DelinoBrand product="Accounts" />} />,
