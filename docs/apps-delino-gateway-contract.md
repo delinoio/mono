@@ -8,6 +8,8 @@ The web console lives in `apps/gateway/`.
 
 The private workspace package `@apps/gateway` uses React and strict TypeScript. Rsbuild compiles the entry point in `src/main.tsx` with the React plugin. The Go handler serves the document at `/`, the JavaScript bundle, stylesheet, SVG icon and runtime license notices under `/console/`, and one text catalog for each language besides English under `/console/messages/`. The executable requires no external asset host, Pages deployment or Node.js runtime.
 
+The console deviates from the [repository default](repository-defaults.md) of React Query with `@connectrpc/connect-query` for frontend server state. It does not depend on either package. Its server state is held in React state and loaded with `fetch` requests to `ManagementService/Execute`. The [Gateway protocol contract](protos-delino-gateway-contract.md) keeps JSON as the encoding.
+
 The development and distribution builds use the `gateway_console` build tag. Missing generated assets must fail compilation. A Go-only build without that tag provides the CLI and API and returns an installation notice with HTTP 503 at `/`. Never serve directory listings, source maps or package metadata.
 
 ## Users and Operators
@@ -115,7 +117,7 @@ For live edits, run `PORTLESS=0 pnpm dev` with the [Gateway settings](servers-de
 
 ## Dependencies and Integrations
 
-React, React DOM, `delino-i18n`, TypeScript, Rsbuild, Go embed and the management protocol.
+React, React DOM, `delino-i18n`, TypeScript, Rsbuild, Go embed and the management protocol. The console does not use React Query or `@connectrpc/connect-query`; it calls `ManagementService/Execute` with `fetch` (see Runtime and Language).
 
 ## Change Triggers
 
