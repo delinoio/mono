@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+// Package server holds the rate limits of the browser RPCs.
 package server
 
 import (

@@ -20,6 +20,7 @@ import (
 
 	"github.com/delinoio/mono/go/sandrun"
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/servers/internal/consolehttp"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/logtomachine"
 	"github.com/delinoio/mono/servers/internal/productaccess"
@@ -27,7 +28,6 @@ import (
 	"github.com/delinoio/mono/servers/internal/weborigin"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/api"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/db"
-	"github.com/delinoio/mono/servers/sandflow-api/internal/server"
 )
 
 func main() {
@@ -145,7 +145,7 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 	if s.Access != nil {
 		go s.ActivateProducts(service)
 	}
-	err = server.Run(service, setting("ADDR", "127.0.0.1:8095"), setting("METRICS_ADDR", ""), server.NewHandler(origins, s.Handler(auth)), tel.MetricsHandler(nil))
+	err = consolehttp.Run(service, setting("ADDR", "127.0.0.1:8095"), setting("METRICS_ADDR", ""), consolehttp.NewHandler(origins, s.Handler(auth)), tel.MetricsHandler(nil))
 	stop()
 	if done != nil {
 		if workerErr := <-done; workerErr != nil {

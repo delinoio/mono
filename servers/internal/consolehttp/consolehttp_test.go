@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-package server
+package consolehttp
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
-	"connectrpc.com/connect"
-	rpc "github.com/delinoio/mono/protos/delino/sandcrew/v1/sandcrewv1connect"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 )
 
 func TestListeners(t *testing.T) {
@@ -74,37 +71,12 @@ func TestCORS(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if origin == "https://console.test" {
-			if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != origin || !strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
+			allowed := w.Header().Get("Access-Control-Allow-Headers")
+			if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != origin || !strings.Contains(allowed, "Authorization") || !strings.Contains(allowed, productaccess.OrganizationHeader) {
 				t.Fatal(w.Code, w.Header())
 			}
 		} else if w.Code != 403 || w.Header().Get("Access-Control-Allow-Origin") != "" {
 			t.Fatal("accepted foreign origin")
 		}
 	}
-}
-
-func TestLimits(t *testing.T) {
-	now := time.Now()
-	l := NewLimits(func() time.Time { return now })
-	check := func(err error, ok bool) {
-		t.Helper()
-		if ok && err != nil || !ok && connect.CodeOf(err) != connect.CodeResourceExhausted {
-			t.Fatal(ok, err)
-		}
-	}
-	ip := netip.MustParseAddr("127.0.0.1")
-	for i := range 61 {
-		check(l.Address(ip), i < 60)
-		check(l.RPC(rpc.SessionServiceSendMessageProcedure, "u", "org"), i < 60)
-		check(l.RPC(rpc.SessionServiceCreateSessionProcedure, fmt.Sprint(i), "org"), i < 60)
-	}
-	check(l.RPC(rpc.SessionServiceCancelTurnProcedure, "u", "other"), false)
-	for i := range 11 {
-		check(l.RPC(rpc.SessionServiceRestartSessionFromTranscriptProcedure, "60", "other"), i < 10)
-	}
-	now = now.Add(time.Second / 2)
-	check(l.Address(ip), true)
-	check(l.Address(ip), false)
-	now = now.Add(6 * time.Second)
-	check(l.RPC(rpc.SessionServiceCreateSessionProcedure, "60", "other"), true)
 }

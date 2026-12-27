@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Package server serves health checks and browser RPCs.
-package server
+// Package consolehttp serves the health check and the browser RPCs of a
+// console API that takes the selected organization in a request header, and
+// runs its public and metrics listeners.
+package consolehttp
 
 import (
 	"context"
@@ -16,6 +18,9 @@ import (
 	"github.com/delinoio/mono/servers/internal/productaccess"
 )
 
+// NewHandler serves `GET /healthz` and gives every other request to rpc, which
+// can be nil. It answers the browser requests of origins with CORS headers and
+// accepts the organization header of the console.
 func NewHandler(origins []string, rpc http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

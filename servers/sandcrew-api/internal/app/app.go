@@ -15,6 +15,7 @@ import (
 
 	"github.com/delinoio/mono/go/uuidv7"
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/servers/internal/consolehttp"
 	"github.com/delinoio/mono/servers/internal/logtomachine"
 	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/analytics"
@@ -100,7 +101,7 @@ func New(ctx context.Context, c config.Config, d *db.DB, o Options) (*App, error
 	}
 	return &App{
 		drain:   sync.OnceFunc(func() { close(draining) }),
-		handler: server.NewHandler(c.CORSOrigins, public.Handler()),
+		handler: consolehttp.NewHandler(c.CORSOrigins, public.Handler()),
 		hub:     hub, pushes: pushes, analytics: queue,
 		lease: &lease.Lease{DB: d, InstanceID: instance, Logger: o.Log},
 		runner: &jobs.Runner{DB: d, Sessions: service, Hub: hub, Keys: c.Keys, Metrics: m, Log: o.Log, Intervals: o.Intervals,
