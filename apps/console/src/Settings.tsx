@@ -106,6 +106,7 @@ export function Settings({
   const orgName = orgNameDraft ?? org.name;
   const orgNameChanged =
     orgNameDraft !== null && orgNameDraft.trim() !== org.name;
+  const orgNameBlank = !orgName.trim();
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(
     null,
   );
@@ -873,13 +874,17 @@ export function Settings({
               className="console-profile-form"
               onSubmit={(event) => {
                 event.preventDefault();
-                const trimmed = orgName.trim();
-                if (!trimmed || !orgNameChanged) return;
+                if (orgNameBlank) {
+                  const field = event.currentTarget.elements.namedItem("name");
+                  (field as HTMLInputElement).focus();
+                  return;
+                }
+                if (!orgNameChanged) return;
                 change.mutate(
                   () =>
                     api.renameOrganization({
                       organizationId,
-                      name: trimmed,
+                      name: orgName.trim(),
                     }),
                   {
                     onSuccess: () => {
@@ -894,7 +899,10 @@ export function Settings({
                 <TextField
                   label={t("name")}
                   name="name"
-                  required
+                  // Not `required`: the browser would report an empty name in
+                  // its own language and leave a name of spaces unexplained.
+                  aria-required="true"
+                  error={orgNameBlank ? t("nameBlank") : undefined}
                   value={orgName}
                   disabled={change.isPending}
                   onChange={(event) =>

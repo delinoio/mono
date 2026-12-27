@@ -1060,3 +1060,40 @@ test("keeps a rename made elsewhere until the owner edits the name", async () =>
   await client.invalidateQueries({ queryKey: ["directory"] });
   await waitFor(() => expect(field.value).toBe("Studio Guild"));
 });
+
+test.each(["   ", ""])(
+  "explains the blank organization name %j without sending it",
+  async (blank) => {
+    let name = team.name;
+    const renames: string[] = [];
+    mount("/studio/settings/members", {
+      listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+      listOrganizationMembers: () => ({ members: [owner] }),
+      renameOrganization: (request) => {
+        renames.push(request.name);
+        name = request.name;
+        return {};
+      },
+    });
+
+    const field = (await screen.findByLabelText(
+      messages.name,
+    )) as HTMLInputElement;
+    const save = screen.getByRole("button", { name: messages.save });
+    expect(screen.queryByText(messages.nameBlank)).toBeNull();
+
+    fireEvent.change(field, { target: { value: blank } });
+    expect(screen.getByText(messages.nameBlank)).toBeTruthy();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(save);
+    expect(document.activeElement).toBe(field);
+    expect(client.isMutating()).toBe(0);
+    expect(renames).toStrictEqual([]);
+
+    fireEvent.change(field, { target: { value: "Studio Labs" } });
+    expect(screen.queryByText(messages.nameBlank)).toBeNull();
+    expect(field.getAttribute("aria-invalid")).not.toBe("true");
+    fireEvent.click(save);
+    await waitFor(() => expect(renames).toStrictEqual(["Studio Labs"]));
+  },
+);

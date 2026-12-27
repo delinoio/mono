@@ -63,6 +63,7 @@
   "namePlaceholder": "Studio",
   "slugPlaceholder": "studio",
   "slugReserved": "“personal-”로 시작하는 URL은 예약되어 있습니다. 다른 URL을 입력하세요.",
+  "nameBlank": "조직 이름은 비워 둘 수 없습니다.",
   "slugTaken": "“{slug}” URL은 이미 사용 중입니다. 다른 URL을 입력하세요.",
   "createdOn": "생성일 {date}",
   "activeProducts": "활성 제품",

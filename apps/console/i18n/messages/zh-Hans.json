@@ -63,6 +63,7 @@
   "namePlaceholder": "Studio",
   "slugPlaceholder": "studio",
   "slugReserved": "以“personal-”开头的网址已被保留。请选择其他网址。",
+  "nameBlank": "组织名称不能为空。",
   "slugTaken": "网址“{slug}”已被占用。请选择其他网址。",
   "createdOn": "创建于 {date}",
   "activeProducts": "已激活产品",
