@@ -37,7 +37,7 @@ export const RELAY_GRANT_HEADER = "Ownsand-Relay-Grant-Id";
  */
 export const ACTIVITY_HEADER = "x-ownsand-sdk-activity";
 
-/** One credential: an organization API key or a Logto access token source. */
+/** One credential: an API key or a Logto access token source. */
 export type Credential =
   | { readonly apiKey: string }
   | { readonly accessToken: () => string | Promise<string> };
