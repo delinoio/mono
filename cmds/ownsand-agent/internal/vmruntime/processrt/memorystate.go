@@ -194,13 +194,15 @@ func (r *Runtime) restartSandbox(ctx context.Context, spec vmruntime.Spec, ended
 	if st, err := os.Stat(filepath.Join(dir, rootDir)); err != nil || !st.IsDir() {
 		return nil, fmt.Errorf("processrt: the files of paused sandbox %s are missing", spec.SandboxID)
 	}
-	// The socket directory of the earlier helper is of no more use.
+	// The socket directory of the earlier helper is of no more use. The record
+	// can name any directory when it is damaged, so only a directory that the
+	// sandbox owns goes; see removeRecordedSocketDir.
 	old, err := recordedSocketDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	if old != "" {
-		if err := os.RemoveAll(old); err != nil {
+		if err := removeRecordedSocketDir(r.logger, spec.SandboxID, old); err != nil {
 			return nil, err
 		}
 	}
