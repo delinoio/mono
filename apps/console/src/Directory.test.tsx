@@ -1017,3 +1017,128 @@ test.each([
     expect(assign).not.toHaveBeenCalled();
   },
 );
+
+test("keeps a rename made elsewhere until the owner edits the name", async () => {
+  let name = team.name;
+  const renames: string[] = [];
+  mount("/studio/settings/members", {
+    listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+    listOrganizationMembers: () => ({ members: [owner] }),
+    renameOrganization: (request) => {
+      renames.push(request.name);
+      name = request.name;
+      return {};
+    },
+  });
+
+  const field = (await screen.findByLabelText(
+    messages.name,
+  )) as HTMLInputElement;
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(field.value).toBe("Studio");
+  expect(save.disabled).toBe(true);
+
+  // Another tab renames the team, then this page reads the directory again.
+  name = "Studio Rebranded";
+  await client.invalidateQueries({ queryKey: ["directory"] });
+  await waitFor(() => expect(field.value).toBe("Studio Rebranded"));
+  expect(save.disabled).toBe(true);
+  fireEvent.submit(field.form as HTMLFormElement);
+  expect(client.isMutating()).toBe(0);
+  expect(renames).toStrictEqual([]);
+
+  fireEvent.change(field, { target: { value: " Studio Labs " } });
+  expect(save.disabled).toBe(false);
+  fireEvent.click(save);
+  await waitFor(() => expect(renames).toStrictEqual(["Studio Labs"]));
+  await waitFor(() => expect(field.value).toBe("Studio Labs"));
+
+  // The saved field follows later renames again.
+  name = "Studio Guild";
+  await client.invalidateQueries({ queryKey: ["directory"] });
+  await waitFor(() => expect(field.value).toBe("Studio Guild"));
+});
+
+test.each(["   ", ""])(
+  "explains the blank organization name %j without sending it",
+  async (blank) => {
+    let name = team.name;
+    const renames: string[] = [];
+    mount("/studio/settings/members", {
+      listOrganizations: () => ({ organizations: [{ ...team, name }] }),
+      listOrganizationMembers: () => ({ members: [owner] }),
+      renameOrganization: (request) => {
+        renames.push(request.name);
+        name = request.name;
+        return {};
+      },
+    });
+
+    const field = (await screen.findByLabelText(
+      messages.name,
+    )) as HTMLInputElement;
+    const save = screen.getByRole("button", { name: messages.save });
+    expect(screen.queryByText(messages.nameBlank)).toBeNull();
+
+    fireEvent.change(field, { target: { value: blank } });
+    expect(screen.getByText(messages.nameBlank)).toBeTruthy();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(save);
+    expect(document.activeElement).toBe(field);
+    expect(client.isMutating()).toBe(0);
+    expect(renames).toStrictEqual([]);
+
+    fireEvent.change(field, { target: { value: "Studio Labs" } });
+    expect(screen.queryByText(messages.nameBlank)).toBeNull();
+    expect(field.getAttribute("aria-invalid")).not.toBe("true");
+    fireEvent.click(save);
+    await waitFor(() => expect(renames).toStrictEqual(["Studio Labs"]));
+  },
+);
+
+test("keeps the previous invitation when the next invitation fails", async () => {
+  const revoked: string[] = [];
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    inviteOrganizationMember: ({ email }) => {
+      if (email !== "first@example.test")
+        throw new ConnectError("invalid email", Code.InvalidArgument);
+      return { invitationId: "first-invitation" };
+    },
+    revokeOrganizationInvitation: ({ invitationId }) => {
+      revoked.push(invitationId);
+      return {};
+    },
+  });
+
+  const email = await screen.findByLabelText(messages.email);
+  const invite = async (address: string) => {
+    fireEvent.change(email, { target: { value: address } });
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.inviteMember }),
+    );
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+  };
+  const link = () =>
+    screen.getByRole("textbox", {
+      name: messages.inviteLink,
+    }) as HTMLInputElement;
+
+  await invite("first@example.test");
+  const url = `${window.location.origin}/invite/first-invitation`;
+  await waitFor(() => expect(link().value).toBe(url));
+
+  await invite("second@example.test");
+  await screen.findByText(messages.failed);
+  expect(link().value).toBe(url);
+
+  fireEvent.click(screen.getByRole("button", { name: messages.revoke }));
+  await waitFor(() => expect(revoked).toStrictEqual(["first-invitation"]));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("textbox", { name: messages.inviteLink }),
+    ).toBeNull(),
+  );
+});

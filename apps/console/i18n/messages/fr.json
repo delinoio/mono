@@ -63,6 +63,7 @@
   "namePlaceholder": "Studio",
   "slugPlaceholder": "studio",
   "slugReserved": "Les URL qui commencent par « personal- » sont réservées. Choisissez une autre URL.",
+  "nameBlank": "Le nom de l’organisation ne peut pas être vide.",
   "slugTaken": "L’URL « {slug} » est déjà utilisée. Choisissez une autre URL.",
   "createdOn": "Créée le {date}",
   "activeProducts": "Produits actifs",

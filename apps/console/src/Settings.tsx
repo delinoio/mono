@@ -100,7 +100,13 @@ export function Settings({
   const [inviteEmail, setInviteEmail] = useState("");
   const [invitation, setInvitation] = useState<ActiveInvitation | null>(null);
   const [copied, setCopied] = useState(false);
-  const [orgName, setOrgName] = useState(org.name);
+  // Null until the owner edits the field, so that it follows a rename made
+  // elsewhere and Save cannot revert that rename.
+  const [orgNameDraft, setOrgNameDraft] = useState<string | null>(null);
+  const orgName = orgNameDraft ?? org.name;
+  const orgNameChanged =
+    orgNameDraft !== null && orgNameDraft.trim() !== org.name;
+  const orgNameBlank = !orgName.trim();
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(
     null,
   );
@@ -656,8 +662,6 @@ export function Settings({
               event.preventDefault();
               const email = inviteEmail.trim();
               if (!email) return;
-              setInvitation(null);
-              setCopied(false);
               change.mutate(async () => {
                 const res = await api.inviteOrganizationMember({
                   organizationId,
@@ -667,6 +671,7 @@ export function Settings({
                   id: res.invitationId,
                   expireTime: res.expireTime,
                 });
+                setCopied(false);
                 setInviteEmail("");
               });
             }}
@@ -868,16 +873,21 @@ export function Settings({
               className="console-profile-form"
               onSubmit={(event) => {
                 event.preventDefault();
-                const trimmed = orgName.trim();
-                if (!trimmed) return;
+                if (orgNameBlank) {
+                  const field = event.currentTarget.elements.namedItem("name");
+                  (field as HTMLInputElement).focus();
+                  return;
+                }
+                if (!orgNameChanged) return;
                 change.mutate(
                   () =>
                     api.renameOrganization({
                       organizationId,
-                      name: trimmed,
+                      name: orgName.trim(),
                     }),
                   {
                     onSuccess: () => {
+                      setOrgNameDraft(null);
                       toast({ title: t("organizationRenamed") });
                     },
                   },
@@ -888,10 +898,15 @@ export function Settings({
                 <TextField
                   label={t("name")}
                   name="name"
-                  required
+                  // Not `required`: the browser would report an empty name in
+                  // its own language and leave a name of spaces unexplained.
+                  aria-required="true"
+                  error={orgNameBlank ? t("nameBlank") : undefined}
                   value={orgName}
                   disabled={change.isPending}
-                  onChange={(event) => setOrgName(event.currentTarget.value)}
+                  onChange={(event) =>
+                    setOrgNameDraft(event.currentTarget.value)
+                  }
                 />
               </div>
               <div className="console-profile-field">
@@ -904,7 +919,7 @@ export function Settings({
               </div>
               <Button
                 type="submit"
-                disabled={change.isPending}
+                disabled={change.isPending || !orgNameChanged}
                 data-pending={change.isPending ? "" : undefined}
                 pendingAnnouncement={t("loading")}
               >
