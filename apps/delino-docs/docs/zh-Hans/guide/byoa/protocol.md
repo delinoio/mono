@@ -114,7 +114,7 @@ byoa serve --stdio --allow-dir /home/user/project
 - 在同一连接中，Codex、Grok、Antigravity 和 OpenCode 各自使用一个进程处理所有会话。OpenCode 另有一个进程用于自动批准。Claude Code 为每次运行使用一个进程。
 - `byoa` 会停止空闲达 5 分钟的进程。下次运行时会重新启动该进程。
 - 如果某个进程意外结束，该进程中其他正在进行的运行和登录操作都会以 `ERROR_CODE_AGENT_FAILED` 结束。
-- 如果某个进程未处于活动状态，`listAgents` 会重新启动它，以便检测到在其他程序中进行的登录。
+- `listAgents` 会重新启动空闲的智能体进程，以便检测到在其他程序中进行的登录或退出登录。
 
 ## 结束连接
 
@@ -156,7 +156,7 @@ interface TransportConnection {
 安装以下包。`@bufbuild/protobuf` 的版本必须与 BYOA 各包所用的版本相同：
 
 ```sh
-npm install --save-exact @delino/byoa-protocol@0.1.2 @bufbuild/protobuf@2.16.0
+npm install --save-exact @delino/byoa-protocol@0.1.3 @bufbuild/protobuf@2.16.0
 ```
 
 以下 `transport.ts` 文件将 `byoa` 作为子进程启动：

@@ -199,11 +199,11 @@ Ihre Eigenschaften haben Vorrang und Ihr Event-Handler wird zuerst ausgeführt. 
 
 Die Komponenten haben das Attribut `data-state`, sodass Sie CSS-Selektoren verwenden können:
 
-| Komponenten                                                        | Werte von `data-state`                                                                                                      |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `Agent.Root`, `Agent.Radio`, `Agent.Name`, `Agent.Status`          | `not-installed`, `incompatible`, `logged-out`, `logging-in`, `ready`, `unknown`                                             |
-| `Login.Hint`, `Login.DeviceCode`, `Login.OpenPage`, `Login.Cancel` | `starting`, `browser`, `device-code`                                                                                        |
-| `Run.Root`, `Run.Status`                                           | `starting`, `running`, `waiting-for-permission`, `completed`, `refused`, `limit-reached`, `rejected`, `cancelled`, `failed` |
+| Komponenten                                                        | Werte von `data-state`                                                                                                              |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `Agent.Root`, `Agent.Radio`, `Agent.Name`, `Agent.Status`          | `not-installed`, `incompatible`, `logged-out`, `logging-in`, `ready`, `unknown`                                                     |
+| `Login.Hint`, `Login.DeviceCode`, `Login.OpenPage`, `Login.Cancel` | `starting`, `browser`, `device-code`                                                                                                |
+| `Run.Root`, `Run.Status`                                           | `idle`, `starting`, `running`, `waiting-for-permission`, `completed`, `refused`, `limit-reached`, `rejected`, `cancelled`, `failed` |
 
 `Agent.Root` hat im ausgewählten Zustand das Attribut `data-selected`. `Run.PermissionOption` hat das Attribut `data-kind`: `allow-once`, `allow-always`, `reject-once` oder `reject-always`.
 

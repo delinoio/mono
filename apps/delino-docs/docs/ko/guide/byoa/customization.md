@@ -199,11 +199,11 @@ export const StopButton = () => (
 
 컴포넌트에는 `data-state` 속성이 있으므로 CSS 선택자를 사용할 수 있습니다.
 
-| 컴포넌트                                                           | `data-state` 값                                                                                                             |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `Agent.Root`, `Agent.Radio`, `Agent.Name`, `Agent.Status`          | `not-installed`, `incompatible`, `logged-out`, `logging-in`, `ready`, `unknown`                                             |
-| `Login.Hint`, `Login.DeviceCode`, `Login.OpenPage`, `Login.Cancel` | `starting`, `browser`, `device-code`                                                                                        |
-| `Run.Root`, `Run.Status`                                           | `starting`, `running`, `waiting-for-permission`, `completed`, `refused`, `limit-reached`, `rejected`, `cancelled`, `failed` |
+| 컴포넌트                                                           | `data-state` 값                                                                                                                     |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `Agent.Root`, `Agent.Radio`, `Agent.Name`, `Agent.Status`          | `not-installed`, `incompatible`, `logged-out`, `logging-in`, `ready`, `unknown`                                                     |
+| `Login.Hint`, `Login.DeviceCode`, `Login.OpenPage`, `Login.Cancel` | `starting`, `browser`, `device-code`                                                                                                |
+| `Run.Root`, `Run.Status`                                           | `idle`, `starting`, `running`, `waiting-for-permission`, `completed`, `refused`, `limit-reached`, `rejected`, `cancelled`, `failed` |
 
 `Agent.Root`가 선택되면 `data-selected` 속성이 추가됩니다. `Run.PermissionOption`에는 `data-kind` 속성이 있으며 값은 `allow-once`, `allow-always`, `reject-once` 또는 `reject-always`입니다.
 

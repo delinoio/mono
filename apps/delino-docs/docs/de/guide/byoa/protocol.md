@@ -114,7 +114,7 @@ Das Feld `outcome` der abschließenden `run`-Nachricht hat den Wert `RUN_OUTCOME
 - Codex, Grok, Antigravity und OpenCode verwenden jeweils einen Prozess für alle Sitzungen einer Verbindung. OpenCode verwendet einen zweiten Prozess für die automatische Genehmigung. Claude Code verwendet einen Prozess pro Ausführung.
 - `byoa` beendet einen Prozess, der 5 Minuten lang keine Aufgaben hatte. Die nächste Ausführung startet ihn erneut.
 - Wenn ein Prozess unerwartet endet, enden seine anderen aktiven Ausführungen und Anmeldevorgänge mit `ERROR_CODE_AGENT_FAILED`.
-- Wenn ein Prozess nicht aktiv ist, startet `listAgents` ihn erneut, damit er eine Anmeldung aus einem anderen Programm erkennt.
+- `listAgents` startet einen untätigen Agentenprozess neu, damit er eine Anmeldung oder Abmeldung aus einem anderen Programm erkennt.
 
 ## Verbindung beenden
 
@@ -156,7 +156,7 @@ interface TransportConnection {
 Installieren Sie die Pakete. Die Version von `@bufbuild/protobuf` muss mit der in den BYOA-Paketen verwendeten Version übereinstimmen:
 
 ```sh
-npm install --save-exact @delino/byoa-protocol@0.1.2 @bufbuild/protobuf@2.16.0
+npm install --save-exact @delino/byoa-protocol@0.1.3 @bufbuild/protobuf@2.16.0
 ```
 
 Diese Datei namens `transport.ts` startet `byoa` als Kindprozess:

@@ -86,7 +86,7 @@ byoa serve --stdio [flags]
 | `--allow-dir <directory>` | 없음. 실행을 시작할 수 없습니다. | 지정한 디렉터리와 그 하위 디렉터리에서 실행을 허용합니다. 경로는 절대 경로여야 합니다. 여러 디렉터리를 지정하려면 플래그를 반복해서 사용하세요. |
 | `--allow-auto-approve`    | 꺼짐                             | 승인을 요청하지 않고 작업하는 실행을 허용합니다.                                                                                                |
 
-`byoa serve --help`에는 `--log-level`의 기본값이 `WARN`으로 표시됩니다. `serve`의 실제 기본값은 `info`입니다.
+`byoa` 0.2.3에서는 `byoa serve --help`에 `--log-level`의 기본값이 `WARN`으로 표시되지만, `serve`의 실제 기본값은 `info`입니다.
 
 ## byoa version
 

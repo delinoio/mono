@@ -117,7 +117,8 @@ BYOA は自動で再実行しません。エージェントが一部のファイ
 | `unknown agent "<name>"`                                                                  | `codex`、`claude-code`、`grok`、`antigravity`、`opencode` のいずれかを使用してください。                                                 |
 | `must be <agent>=<path> with a known agent`                                               | `--agent-path` の値を修正してください。例：`claude-code=/usr/local/bin/claude`。                                                         |
 | `agy does not support this login method`                                                  | `--device-code` を付けずに `byoa login antigravity` を実行してください。                                                                 |
-| `log out with the claude command`                                                         | `claude auth logout` を実行してください。OpenCode の場合は `opencode auth logout` を実行してください。                                   |
+| `log out with the claude command`                                                         | `claude auth logout` を実行してください。                                                                                                |
+| `opencode does not support a logout`                                                      | `opencode auth logout` を実行してください。                                                                                              |
 | `Rejected, because the terminal cannot ask. Use --auto-approve to permit actions.`        | ターミナルでプロンプトを引数として `byoa` を実行するか、[自動承認](/ja/guide/byoa/runs#automatic-approval)に関する警告を読んでください。 |
 | `the agent asks for permission and gives no option to reject it, so byoa stopped the run` | 確認に応答できるよう、ターミナルで `byoa` を実行してください。                                                                           |
 | `serve needs --stdio and takes no argument`                                               | `byoa serve --stdio` を実行してください。                                                                                                |

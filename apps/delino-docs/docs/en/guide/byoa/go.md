@@ -105,7 +105,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 | `SessionID`   | Continues a session. If empty, a new one starts.                                                          |
 | `Model`       | The agent's model. If empty, the default model is used.                                                   |
 
-**Warning:** The drivers do not check a policy. Your program must decide which directories it allows. When a session ID or a model comes from outside your program, check it with `agent.ValidIdentifier`, because it becomes an argument of the agent.
+**Warning:** The drivers do not check a policy. Your program must decide which directories it allows. When a session ID or a model comes from outside your program, check the session ID with `agent.ValidSessionID` and the model with `agent.ValidIdentifier`, because they become arguments of the agent.
 
 ## Status and login
 

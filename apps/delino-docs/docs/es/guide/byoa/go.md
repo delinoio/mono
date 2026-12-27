@@ -105,7 +105,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 | `SessionID`   | Continúa una sesión. Si está vacío, inicia una nueva.                                                             |
 | `Model`       | El modelo del agente. Si está vacío, se selecciona el modelo predeterminado.                                      |
 
-**Advertencia:** Los controladores no comprueban ninguna política. Su programa debe decidir qué directorios permite. Si un ID de sesión o un modelo proviene de una fuente externa, valídelo con `agent.ValidIdentifier`, ya que se convierte en un argumento del agente.
+**Advertencia:** Los controladores no comprueban ninguna política. Su programa debe decidir qué directorios permite. Si un ID de sesión o un modelo proviene de una fuente externa, valide el ID de sesión con `agent.ValidSessionID` y el modelo con `agent.ValidIdentifier`, ya que se convierten en argumentos del agente.
 
 ## Estado e inicio de sesión
 
