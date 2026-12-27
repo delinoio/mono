@@ -118,7 +118,10 @@ trap 'rm -f "$message_file"' EXIT
   fi
   if (( ${#tags[@]} > 0 )); then
     printf '\n'
-    printf -- '- %s\n' "${tags[@]}"
+    # Scoped package names such as `@apps/docs` would be a bare mention in a
+    # commit message on `main`. Wrap each tag in backticks (see "GitHub mention
+    # quoting" in docs/repository-workflow-contract.md).
+    printf -- '- `%s`\n' "${tags[@]}"
   fi
 } > "$message_file"
 git commit --quiet --file="$message_file"
