@@ -8,13 +8,21 @@ import {
   WorkflowService,
   type Workflow,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
+import { AppShell, AppSidebar } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { useEffect, useState } from "react";
 import { suiteLink } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { MemoryPanel } from "./Memory.tsx";
 import { Runs } from "./Runs.tsx";
-import { More, pagination, Problem, useRefresh } from "./ui.tsx";
+import {
+  More,
+  pagination,
+  Problem,
+  shouldAutoFocus,
+  useCompactViewport,
+  useRefresh,
+} from "./ui.tsx";
 
 const methods = WorkflowService.method;
 enum View {
@@ -27,6 +35,7 @@ export function Workflows({
   organizationId,
 }: { organizationId?: string } = {}) {
   const { t } = useI18n();
+  const compact = useCompactViewport();
   const list = useInfiniteQuery(
     methods.listWorkflows,
     { pageToken: "" },
@@ -55,80 +64,113 @@ export function Workflows({
         ) ?? selected)
       : items[0];
   return (
-    <main className="workspace">
-      <nav aria-label={t("workflows")} className="library">
-        <div className="row spread">
-          <h2>{t("workflows")}</h2>
-          <Button variant={ButtonVariant.Secondary} onClick={() => open()}>
-            + {t("new")}
-          </Button>
-        </div>
-        <Problem error={list.error} />
-        {list.error && (
-          <button type="button" onClick={() => void list.refetch()}>
-            {t("retry")}
-          </button>
-        )}
-        <div className="choices">
-          {items.map((w) => (
-            <button
-              key={w.workflowId}
-              type="button"
-              aria-current={active?.workflowId === w.workflowId}
-              onClick={() => open(w)}
-            >
-              <strong>{w.name}</strong>
-              <small>
-                {w.mode === Mode.TYPESCRIPT ? "TypeScript" : t("goal")} ·{" "}
-                {w.intervalSeconds
-                  ? t("schedule")
-                  : w.eventName
-                    ? t("event")
-                    : t("manual")}
-              </small>
-            </button>
-          ))}
-          <More list={list} />
-        </div>
-      </nav>
-      <section key={active?.workflowId} className="main">
-        {active ? (
-          <>
-            <h1>{active.name}</h1>
-            <div className="tabs">
-              {Object.values(View).map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  aria-pressed={view === item}
-                  onClick={() => setView(item)}
-                >
-                  {t(item)}
-                </button>
-              ))}
+    <div className="sandflow-root">
+      <AppShell
+        className="workspace"
+        topBar={null}
+        sidebar={
+          <AppSidebar
+            className="library"
+            aria-label={t("workflows")}
+            header={
+              <div className="sandflow-root">
+                <div className="row spread">
+                  <h2>{t("workflows")}</h2>
+                  <Button
+                    variant={ButtonVariant.Secondary}
+                    onClick={() => open()}
+                  >
+                    + {t("new")}
+                  </Button>
+                </div>
+              </div>
+            }
+          >
+            <div className="sandflow-root">
+              <div className="stack">
+                <Problem error={list.error} />
+                {list.error && (
+                  <button type="button" onClick={() => void list.refetch()}>
+                    {t("retry")}
+                  </button>
+                )}
+                <div className="choices">
+                  {items.map((w) => (
+                    <button
+                      key={w.workflowId}
+                      type="button"
+                      aria-current={active?.workflowId === w.workflowId}
+                      onClick={() => open(w)}
+                    >
+                      <strong>{w.name}</strong>
+                      <small>
+                        {w.mode === Mode.TYPESCRIPT ? "TypeScript" : t("goal")}{" "}
+                        ·{" "}
+                        {w.intervalSeconds
+                          ? t("schedule")
+                          : w.eventName
+                            ? t("event")
+                            : t("manual")}
+                      </small>
+                    </button>
+                  ))}
+                  <More list={list} />
+                </div>
+              </div>
             </div>
-            {view === View.Edit && (
-              <Editor
-                initial={active}
-                saved={open}
-                organizationId={organizationId}
-              />
-            )}
-            {view === View.Memory && (
-              <MemoryPanel workflowId={active.workflowId} />
-            )}
-            {view === View.Runs && <Runs workflow={active} />}
-          </>
-        ) : creating || list.isSuccess ? (
-          <>
-            <h1>{t("newWorkflow")}</h1>
-            <Editor saved={open} organizationId={organizationId} />
-          </>
-        ) : list.isPending ? (
-          <p role="status">{t("loading")}</p>
-        ) : null}
-      </section>
-    </main>
+          </AppSidebar>
+        }
+      >
+        <section key={active?.workflowId} className="main">
+          {active ? (
+            <>
+              <div className="row spread main-header">
+                <h1>{active.name}</h1>
+                {compact && (
+                  <Button
+                    variant={ButtonVariant.Secondary}
+                    className="mobile-new-workflow"
+                    onClick={() => open()}
+                  >
+                    + {t("new")}
+                  </Button>
+                )}
+              </div>
+              <div className="tabs">
+                {Object.values(View).map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    aria-pressed={view === item}
+                    onClick={() => setView(item)}
+                  >
+                    {t(item)}
+                  </button>
+                ))}
+              </div>
+              {view === View.Edit && (
+                <Editor
+                  initial={active}
+                  saved={open}
+                  organizationId={organizationId}
+                />
+              )}
+              {view === View.Memory && (
+                <MemoryPanel workflowId={active.workflowId} />
+              )}
+              {view === View.Runs && <Runs workflow={active} />}
+            </>
+          ) : creating || list.isSuccess ? (
+            <>
+              <h1>{t("newWorkflow")}</h1>
+              <Editor saved={open} organizationId={organizationId} />
+            </>
+          ) : list.isPending ? (
+            <p role="status">{t("loading")}</p>
+          ) : null}
+        </section>
+      </AppShell>
+    </div>
   );
 }
 
@@ -150,6 +192,7 @@ function Editor({
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
+  const [autoFocus] = useState(shouldAutoFocus);
   const [draft, setDraft] = useState(
     () =>
       initial ??
@@ -193,7 +236,7 @@ function Editor({
           <label>
             {t("name")}
             <input
-              autoFocus
+              autoFocus={autoFocus}
               value={draft.name}
               maxLength={200}
               required

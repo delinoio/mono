@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { timestampDate } from "@bufbuild/protobuf/wkt";
+import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
   useInfiniteQuery,
   useMutation,
@@ -14,6 +14,14 @@ import {
   type Step,
   type Workflow,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
+import {
+  AlertDialog,
+  AlertDialogActions,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "delino-ui/alert-dialog";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { useEffect, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
@@ -23,6 +31,7 @@ import {
   More,
   pagination,
   Problem,
+  useCompactViewport,
   useRefresh,
 } from "./ui.tsx";
 
@@ -59,8 +68,27 @@ function terminal(status?: Status) {
   return status === Status.SUCCEEDED || status === Status.CANCELLED;
 }
 
+function formatRunOption(
+  item: { runId: string; status: Status; createdAt?: Timestamp },
+  lang: string,
+  t: (key: MessageKey) => string,
+): string {
+  const parts = [t(statuses[item.status] ?? "unknown")];
+  if (item.createdAt) {
+    parts.push(
+      timestampDate(item.createdAt).toLocaleString(lang, {
+        dateStyle: "short",
+        timeStyle: "short",
+      }),
+    );
+  }
+  parts.push(item.runId.slice(-8));
+  return parts.join(" · ");
+}
+
 export function Runs({ workflow }: { workflow: Workflow }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const compact = useCompactViewport();
   const { workflowId, eventName } = workflow;
   const [selected, select] = useState<string>();
   const list = useInfiniteQuery(
@@ -74,28 +102,54 @@ export function Runs({ workflow }: { workflow: Workflow }) {
   useEffect(() => {
     if (runId && !selected) select(runId);
   }, [runId, selected]);
+  const showPicker = compact && (items.length > 0 || Boolean(runId));
   return (
     <div className="stack">
-      <Start workflowId={workflowId} eventName={eventName} select={select} />
+      <div className={showPicker ? "runs-controls" : undefined}>
+        <Start workflowId={workflowId} eventName={eventName} select={select} />
+        {showPicker && (
+          <div className="run-picker row start">
+            <label className="grow">
+              {t("runs")}
+              <select
+                value={runId ?? ""}
+                onChange={(e) => select(e.target.value)}
+              >
+                {runId && !items.some((item) => item.runId === runId) && (
+                  <option value={runId}>{runId.slice(-8)}</option>
+                )}
+                {items.map((item) => (
+                  <option key={item.runId} value={item.runId}>
+                    {formatRunOption(item, lang, t)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <More list={list} />
+          </div>
+        )}
+      </div>
       <Problem error={list.error} />
-      <div className="history">
-        <aside className="choices">
-          {items.map((item) => (
-            <button
-              key={item.runId}
-              type="button"
-              aria-current={runId === item.runId}
-              onClick={() => select(item.runId)}
-            >
-              <State value={item.status} />
-              <small>
-                <DateTime value={item.createdAt} />
-              </small>
-              <code>{item.runId.slice(-8)}</code>
-            </button>
-          ))}
-          <More list={list} />
-        </aside>
+      <div className={compact ? "history compact" : "history"}>
+        {!compact && (
+          <aside className="choices">
+            {items.map((item) => (
+              <button
+                key={item.runId}
+                type="button"
+                aria-current={runId === item.runId}
+                onClick={() => select(item.runId)}
+              >
+                <State value={item.status} />
+                <small>
+                  <DateTime value={item.createdAt} />
+                </small>
+                <code>{item.runId.slice(-8)}</code>
+              </button>
+            ))}
+            <More list={list} />
+          </aside>
+        )}
         {runId ? (
           <Timeline
             key={runId}
@@ -132,7 +186,7 @@ function Start({
   );
   return (
     <form
-      className="row start"
+      className="stack compact start-form"
       onSubmit={(e) => {
         e.preventDefault();
         if (start.isPending || !valid) return;
@@ -157,33 +211,39 @@ function Start({
         );
       }}
     >
-      {eventName && (
-        <label>
-          {t("triggers")}
-          <select
+      <div className="row start">
+        {eventName && (
+          <label>
+            {t("triggers")}
+            <select
+              disabled={start.isPending}
+              value={event ? "event" : "manual"}
+              onChange={(e) => setEvent(e.target.value === "event")}
+            >
+              <option value="manual">{t("manual")}</option>
+              <option value="event">{eventName}</option>
+            </select>
+          </label>
+        )}
+        <label className="grow">
+          {t("input")}
+          <input
+            className="code"
             disabled={start.isPending}
-            value={event ? "event" : "manual"}
-            onChange={(e) => setEvent(e.target.value === "event")}
-          >
-            <option value="manual">{t("manual")}</option>
-            <option value="event">{eventName}</option>
-          </select>
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            aria-invalid={!valid}
+          />
         </label>
+        <Button type="submit" disabled={start.isPending || !valid}>
+          {t("start")}
+        </Button>
+      </div>
+      {!valid && (
+        <small className="field-error" role="status">
+          {t("invalidJson")}
+        </small>
       )}
-      <label className="grow">
-        {t("input")}
-        <input
-          className="code"
-          disabled={start.isPending}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          aria-invalid={!valid}
-        />
-      </label>
-      <Button type="submit" disabled={start.isPending || !valid}>
-        {t("start")}
-      </Button>
-      {!valid && <small>{t("invalidJson")}</small>}
       <Problem error={start.error} />
     </form>
   );
@@ -212,6 +272,7 @@ export function Timeline({
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const query = useQuery(
     methods.getRun,
     { runId },
@@ -247,14 +308,39 @@ export function Timeline({
           <Button
             variant={ButtonVariant.Secondary}
             disabled={action.isPending}
-            onClick={() => {
-              if (window.confirm(t("cancelConfirm"))) send(Action.CANCEL);
-            }}
+            onClick={() => setConfirmCancel(true)}
           >
             {t("cancel")}
           </Button>
         )}
       </div>
+      <AlertDialog
+        open={confirmCancel && !terminal(run.status)}
+        onOpenChange={(next) => {
+          if (!next) setConfirmCancel(false);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>{t("cancel")}</AlertDialogTitle>
+          <AlertDialogDescription>{t("cancelConfirm")}</AlertDialogDescription>
+          <AlertDialogActions>
+            <AlertDialogClose variant={ButtonVariant.Secondary}>
+              {t("close")}
+            </AlertDialogClose>
+            <AlertDialogClose
+              value="confirm"
+              variant={ButtonVariant.Danger}
+              disabled={action.isPending}
+              action={() => {
+                send(Action.CANCEL);
+                setConfirmCancel(false);
+              }}
+            >
+              {t("cancel")}
+            </AlertDialogClose>
+          </AlertDialogActions>
+        </AlertDialogContent>
+      </AlertDialog>
       <small>
         <code>{run.runId}</code> · <DateTime value={run.createdAt} />
       </small>
@@ -386,22 +472,29 @@ function StepItem({ node, controls }: { node: Branch; controls: Controls }) {
             </div>
           )}
           {waiting && step.kind === Kind.EVENT && (
-            <div className="row">
-              <label className="grow">
-                {t("input")}
-                <input
-                  className="code"
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                />
-              </label>
-              <Button
-                disabled={pending || !valid}
-                onClick={() => send(Action.EVENT, step.stepId, input)}
-              >
-                {t("send")}
-              </Button>
-              {!valid && input && <small>{t("invalidJson")}</small>}
+            <div className="stack compact">
+              <div className="row start">
+                <label className="grow">
+                  {t("input")}
+                  <input
+                    className="code"
+                    value={input}
+                    aria-invalid={Boolean(input) && !valid}
+                    onChange={(e) => setInput(e.target.value)}
+                  />
+                </label>
+                <Button
+                  disabled={pending || !valid}
+                  onClick={() => send(Action.EVENT, step.stepId, input)}
+                >
+                  {t("send")}
+                </Button>
+              </div>
+              {!valid && input && (
+                <small className="field-error" role="status">
+                  {t("invalidJson")}
+                </small>
+              )}
             </div>
           )}
           {step.status === Status.PAUSED && status === Status.PAUSED && (

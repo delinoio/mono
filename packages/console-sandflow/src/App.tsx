@@ -29,6 +29,7 @@ function Header({ children }: { children?: ReactNode }) {
   const [failed, setFailed] = useState(false);
   return (
     <AppTopBar
+      className="sandflow-standalone-topbar"
       left={<DelinoBrand product="SandFlow" />}
       right={
         <>
@@ -65,21 +66,21 @@ export function App({ config }: { config: Config }) {
   const { t } = useI18n();
   if (!config.logto)
     return (
-      <>
+      <div className="sandflow-root sandflow-standalone">
         <Header />
         <Notice>
           <p role="alert">{t("config")}</p>
         </Notice>
-      </>
+      </div>
     );
   if (!canReadLogtoSession(config.logto.appId, PersistKey.IdToken))
     return (
-      <>
+      <div className="sandflow-root sandflow-standalone">
         <Header />
         <Notice>
           <p role="alert">{t("storage")}</p>
         </Notice>
-      </>
+      </div>
     );
   return (
     <LogtoProvider config={config.logto}>
@@ -172,7 +173,7 @@ function Session({
     isAuthenticated &&
     !expired;
   return (
-    <>
+    <div className="sandflow-root sandflow-standalone">
       <Header>
         {(active || logoutFailed) && (
           <>
@@ -201,7 +202,7 @@ function Session({
           )}
         </Notice>
       )}
-    </>
+    </div>
   );
 }
 

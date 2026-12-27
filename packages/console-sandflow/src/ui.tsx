@@ -1,7 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { useI18n } from "./i18n.ts";
+
+const compactViewportQuery = "(max-width: 900px)";
+const suppressAutoFocusQuery = "(max-width: 760px), (pointer: coarse)";
+
+export function shouldAutoFocus(): boolean {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
+    return true;
+  }
+  return !window.matchMedia(suppressAutoFocusQuery).matches;
+}
+
+export function useCompactViewport(): boolean {
+  const [compact, setCompact] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(compactViewportQuery).matches
+      : false,
+  );
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const query = window.matchMedia(compactViewportQuery);
+    setCompact(query.matches);
+    const onChange = (event: MediaQueryListEvent) => setCompact(event.matches);
+    query.addEventListener?.("change", onChange);
+    return () => query.removeEventListener?.("change", onChange);
+  }, []);
+  return compact;
+}
 
 export function useRefresh() {
   const client = useQueryClient();

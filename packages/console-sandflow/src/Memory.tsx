@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation, useInfiniteQuery } from "@connectrpc/connect-query";
+import {
+  AlertDialog,
+  AlertDialogActions,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "delino-ui/alert-dialog";
 import { Button, ButtonVariant } from "delino-ui/button";
 import {
   WorkflowService,
@@ -7,12 +15,21 @@ import {
 } from "@delino/sandflow-protos/v1/sandflow_pb";
 import { useState } from "react";
 import { useI18n } from "./i18n.ts";
-import { DateTime, More, pagination, Problem, useRefresh } from "./ui.tsx";
+import {
+  DateTime,
+  More,
+  pagination,
+  Problem,
+  shouldAutoFocus,
+  useRefresh,
+} from "./ui.tsx";
 
 const methods = WorkflowService.method;
 
 export function MemoryPanel({ workflowId }: { workflowId: string }) {
   const { t, lang } = useI18n();
+  const [autoFocus] = useState(shouldAutoFocus);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const current = useInfiniteQuery(
@@ -52,7 +69,7 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
           <label>
             Markdown
             <textarea
-              autoFocus
+              autoFocus={autoFocus}
               rows={9}
               value={text}
               disabled={save.isPending}
@@ -82,14 +99,41 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
               <Button
                 variant={ButtonVariant.Danger}
                 disabled={save.isPending}
-                onClick={() => {
-                  if (window.confirm(t("deleteConfirm"))) submit("");
-                }}
+                onClick={() => setConfirmDelete(true)}
               >
                 {t("delete")}
               </Button>
             )}
           </div>
+          <AlertDialog
+            open={confirmDelete && !!latest?.markdown}
+            onOpenChange={(next) => {
+              if (!next) setConfirmDelete(false);
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogTitle>{t("delete")}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {t("deleteConfirm")}
+              </AlertDialogDescription>
+              <AlertDialogActions>
+                <AlertDialogClose variant={ButtonVariant.Secondary}>
+                  {t("close")}
+                </AlertDialogClose>
+                <AlertDialogClose
+                  value="confirm"
+                  variant={ButtonVariant.Danger}
+                  disabled={save.isPending}
+                  action={() => {
+                    submit("");
+                    setConfirmDelete(false);
+                  }}
+                >
+                  {t("delete")}
+                </AlertDialogClose>
+              </AlertDialogActions>
+            </AlertDialogContent>
+          </AlertDialog>
         </>
       )}
       <hr />
