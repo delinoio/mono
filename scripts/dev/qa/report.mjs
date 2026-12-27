@@ -40,7 +40,7 @@ export function summarize(area, run) {
   };
 }
 
-export function report(dir, areas) {
+export function report(dir, areas, suite = "Console") {
   const runs = areas.map((area) => {
     let run;
     try {
@@ -53,7 +53,7 @@ export function report(dir, areas) {
     return summarize(area, run);
   });
   const lines = [
-    "# Local Console Bug Bash",
+    `# Local ${suite} Bug Bash`,
     "",
     "These are agent observations. Confirm findings before filing.",
     "",

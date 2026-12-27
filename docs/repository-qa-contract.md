@@ -1,8 +1,10 @@
-# Local Console Bug Bash
+# Local Console and mobile Bug Bash
 
-This contract owns `scripts/dev/qa/` and `apps/console/e2e/`. Run these commands from a trusted checkout on a local Linux or macOS development machine with Docker Compose, Go, OpenSSL, curl and the [workspace tools](repository-workflow-contract.md#installation). Use Docker with Linux containers matching the host architecture.
+This contract owns `scripts/dev/qa/` and `apps/console/e2e/`. Use a trusted local checkout and the [workspace tools](repository-workflow-contract.md#installation). The default target is Console (`--app console`). For [mobile](#mobile), select one app and platform per run.
 
-## Run
+## Run Console
+
+Use Linux or macOS with Docker Compose, Go, OpenSSL and curl. Use Docker with Linux containers matching the host architecture.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -19,7 +21,7 @@ Use `codex login` to sign in with ChatGPT if needed. Exploration consumes that a
 - `pnpm qa:reset` discards the active stack and its data, rebuilds and seeds again. Use this after source changes or to repeat the initial state.
 - `pnpm qa:down` removes this checkout's active Compose project, volumes, credentials and browser profiles. Reports survive teardown. Use it after a forced stop.
 
-## Environment and fixtures
+## Console environment and fixtures
 
 The launcher generates a private Compose file with pinned images and a unique project name. It cross-compiles Linux binaries for the six APIs and builds the two web apps from their Rsbuild configs using explicit public settings. Caddy serves the apps and proxies Logto and the APIs through one dynamic IPv4 loopback port. The isolated browser resolves QA hosts and trusts the generated certificate by its public key for this run. It redirects suite navigation to local origins, blocks other requests and disables service workers. The host's DNS and certificate store stay unchanged.
 
@@ -29,10 +31,32 @@ The seed creates a Linux dev session profile named `qa-linux-dev` in SandRun wit
 
 The stack tests the control plane. GitHub, email, payment, object storage and model providers are offline. The APIs use fixture settings where required. There are no attached runtimes, VM workers, workflow workers or external execution jobs. Treat results that require those dependencies as unverified.
 
+## Mobile
+
+Run `pnpm install --frozen-lockfile`. Install Rust and the native tools for the selected platform. Boot a dedicated test device with no personal accounts, data or notifications. Device observations, including screen content, go to Codex. As for Console, use `codex login` with ChatGPT. The same usage charges, API key restrictions and CI guard apply. Mobile runs do not start or reuse the Console stack and do not need Docker or Chromium.
+
+- iOS: Use an Apple silicon Mac with Xcode, an iOS Simulator runtime and the `aarch64-apple-ios-sim` Rust target.
+- Android: Use a host-native ARM64 or x86-64 emulator, the corresponding `aarch64-linux-android` or `x86_64-linux-android` Rust target, a JDK, the Android SDK and NDK. Set `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME`. Put `adb` on `PATH`.
+
+```sh
+pnpm qa:bash --app delidev --platform ios
+pnpm qa:bash --app delidev --platform android
+pnpm qa:bash --app lino --platform ios
+pnpm qa:bash --app lino --platform android
+```
+
+If more than one device is running on the platform, add `--device <simulator-udid>` or `--device <emulator-serial>`. The launcher accepts only booted iOS simulators and online Android emulators, not physical devices. `--product` selects a Console area only. Add `--smoke` to build, install and verify the signed-in screen without a Codex login or exploration. Check `reports/<timestamp>-<suffix>/smoke/summary.md` for the result.
+
+The launcher builds the current frontend and a staged copy of the tracked Tauri project under `mobile/` in the QA output directory. It verifies the QA identifier before installation. The QA app stays installed as `io.delino.delidev.qa` or `io.delino.lino.qa`. Remove it from the test device when finished. `qa:down` and `qa:reset` affect Console only.
+
+Only the QA frontend replaces Tauri commands with in-memory replies. Each launch resets local storage and starts in English with a synthetic session. Unsupported commands fail without calling a live service. The smoke check must pass before exploration. DeliDev checks session navigation, drafts, Inbox and Runs. Lino checks Chat and Memories. Check touch targets, keyboard overlap and clipping. Do not use these results to verify native RPCs, sign-in, backend behavior or persistence.
+
 ## Results
 
-The runner starts up to two independent browser profiles at once. Each area runs the shared sign-in setup and restores Alice's session before Codex starts exploring. The setup supplies the generated password through an `e2e` secret. Each area gets five exploration steps and a five-minute budget. The explorations share the seeded tenant.
+For Console, the runner starts up to two independent browser profiles at once. Each area runs the shared sign-in setup and restores Alice's session before Codex starts exploring. The setup supplies the generated password through an `e2e` secret. The explorations share the seeded tenant. Each Console area gets five steps and five minutes.
 
-Output lives under `apps/console/.e2e/qa/`, or `.t3-tmp/qa/` in a T3 worktree. Keep `active/` private. Each `reports/<timestamp>/` contains `summary.md`, `summary.json` and per-area runner reports with steps and available evidence. Check the actual steps, reproduce observations and compare them with the product contract before filing. Reports are local and may include test data.
+Mobile uses one worker and one area named `<app>-<platform>`, with up to five steps and ten minutes. To check keyboard overlap, enable the software keyboard on the test device before the run. If it does not appear, the agent should note that keyboard behavior is unverified and continue with the other checks.
+
+Output lives under `apps/console/.e2e/qa/`, or `.t3-tmp/qa/` in a T3 worktree. Keep `active/` private. Each exploration has a unique `reports/<timestamp>-<suffix>/` directory with `summary.md`, `summary.json` and per-area runner reports with steps and available evidence. Check the actual steps, reproduce observations and compare them with the product contract before filing. Reports are local and may include test data.
 
 Exit status 0 means all selected explorations finished without an issue. Warnings remain in the report. Status 1 signals an issue or a launcher failure. Status 2 indicates missing or incomplete exploration results, including exhausted budgets. Findings are retained even if the exploration was incomplete.

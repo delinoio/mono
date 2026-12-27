@@ -4,15 +4,16 @@ import { randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseArgs } from "node:util";
 import { resolve } from "node:path";
-import { configure, products, root } from "./stack.mjs";
+import { configure, root } from "./stack.mjs";
+import { installMobile, parseTarget } from "./mobile.mjs";
 import { report } from "./report.mjs";
 
 const base = resolve(
@@ -24,7 +25,7 @@ const state = resolve(dir, "state.json");
 const appDir = resolve(root, "apps/console");
 const stop = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => stop.abort(new Error("Console QA interrupted")));
+  process.once(signal, () => stop.abort(new Error("Local QA interrupted")));
 }
 const load = () => JSON.parse(readFileSync(state, "utf8"));
 const compose = (args, input) =>
@@ -204,16 +205,8 @@ function provision() {
   }
 }
 async function bash() {
-  const {
-    values: { product },
-  } = parseArgs({
-    args: process.argv.slice(3),
-    options: { product: { type: "string" } },
-  });
-  const all = ["console", "accounts", ...products];
-  if (product !== undefined && !all.includes(product))
-    throw new Error("Choose " + all.join(", "));
-  const areas = product ? [product] : all;
+  const target = parseTarget(process.argv.slice(3));
+  const { app, areas, platform, smoke } = target;
   const env = {
     ...process.env,
     E2E_TELEMETRY_DISABLED: "1",
@@ -221,36 +214,58 @@ async function bash() {
     OPENAI_API_KEY: "",
     DEFAULT_AUTH_REQUEST: "",
   };
-  const login = spawnSync("codex", ["login", "status"], {
-    env,
-    encoding: "utf8",
-  });
-  if (login.status !== 0 || !(login.stdout + login.stderr).includes("ChatGPT"))
-    throw new Error("Sign in with ChatGPT using codex login first.");
+  if (!smoke) {
+    const login = spawnSync("codex", ["login", "status"], {
+      env,
+      encoding: "utf8",
+    });
+    if (
+      login.status !== 0 ||
+      !(login.stdout + login.stderr).includes("ChatGPT")
+    )
+      throw new Error("Sign in with ChatGPT using codex login first.");
+  }
+  const reports = resolve(base, "reports");
+  mkdirSync(reports, { recursive: true, mode: 0o700 });
+  const output = mkdtempSync(
+    resolve(reports, new Date().toISOString().replaceAll(":", "-") + "-"),
+  );
+  console.log("Starting", areas.join(", "), output);
+  function run(args) {
+    return new Promise((done) => {
+      const child = spawn(process.execPath, args, {
+        cwd: appDir,
+        env,
+        stdio: "inherit",
+        signal: stop.signal,
+      });
+      child.on("error", (error) => console.error(error.message));
+      child.once("close", (code) => done(code ?? 2));
+    });
+  }
+  if (app !== "console") {
+    const device = installMobile(base, target);
+    const code = await run([
+      "e2e/mobile/run.ts",
+      app,
+      platform,
+      device,
+      output,
+      smoke ? "smoke" : "explore",
+    ]);
+    process.exitCode = smoke ? code : report(output, areas, "Mobile");
+    if (stop.signal.aborted) process.exitCode = 130;
+    return;
+  }
   const owned = !existsSync(state);
   if (owned) await up();
   else await ready();
-  const output = resolve(
-    base,
-    "reports",
-    new Date().toISOString().replaceAll(":", "-"),
-  );
   try {
-    mkdirSync(output, { recursive: true, mode: 0o700 });
-    console.log("Starting", areas.join(", "), output);
     const todo = [...areas];
     async function worker() {
       while (todo.length && !stop.signal.aborted) {
         const area = todo.shift();
-        await new Promise((done) => {
-          const child = spawn(
-            process.execPath,
-            ["e2e/explore.ts", dir, area, output],
-            { cwd: appDir, env, stdio: "inherit", signal: stop.signal },
-          );
-          child.on("error", (error) => console.error(error.message));
-          child.once("close", done);
-        });
+        await run(["e2e/explore.ts", dir, area, output]);
       }
     }
     await Promise.all([worker(), worker()]);
@@ -260,7 +275,7 @@ async function bash() {
     if (owned) down();
   }
 }
-if (process.env.CI) throw new Error("Console QA is local only.");
+if (process.env.CI) throw new Error("QA is local only.");
 switch (process.argv[2]) {
   case "bash":
     await bash();
