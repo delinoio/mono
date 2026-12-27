@@ -582,7 +582,9 @@ If the database already has migration `0012`, recover from a legacy image in a m
 
 ## Assets and licensing
 
-Every repository-owned `dist` directory is ignored generated output and must be removed after validation. Assets at least 512 KiB require exact-path Git LFS attributes and hydration before use. There are no LFS assets yet.
+Every repository-owned `dist` directory is ignored generated output and must be removed after validation. Assets at least 512 KiB require exact-path Git LFS attributes and hydration before use.
+
+Git LFS also stores the shared 512 px logo at `assets/delino-logo.png`. The 96 px thumbnail stays in Git. Install Git LFS and run `git lfs install` before cloning. For an existing checkout, run `git lfs pull` after setup. Run these steps before building or serving `delino-site` or `delino-docs` so the sites copy the PNG instead of its pointer. CI fetches LFS objects for the workspace package build, the browser suites that cover these sites, browser test reruns and the static site deployment build.
 
 ## Dependency licenses
 
