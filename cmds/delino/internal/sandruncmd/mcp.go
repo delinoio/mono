@@ -138,6 +138,12 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	})
 	logger.Info("delino sandrun mcp serves on standard input and output", "organization_id", org, "pass_env_count", len(passEnv))
 	err = srv.Run(ctx, mcpTransport(a.env))
+	// A client that closed the input and stopped reading the output has
+	// disconnected, so abandoning its response ends the server normally.
+	if errors.Is(err, errStalledWrite) {
+		logger.Warn("delino sandrun mcp abandoned a response that the client stopped reading", "grace", inputEndStallGrace)
+		return nil
+	}
 	if ctx.Err() != nil || err == nil || err == io.EOF {
 		return nil
 	}

@@ -53,10 +53,7 @@ export function Root({ run, ...props }: RunRootProps) {
   );
 }
 
-export interface RunOutputProps extends Omit<
-  PartProps<"div">,
-  "children" | "render"
-> {
+export interface RunOutputProps extends Omit<PartProps<"div">, "children"> {
   /** Renders one item. */
   children: (item: RunItem) => ReactNode;
 }

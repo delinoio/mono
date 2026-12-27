@@ -218,7 +218,9 @@ func (e *env) handle(payload proto.Message, grant *ops.GrantCheck) (ops.Outcome,
 	}, s)
 	for _, f := range s.frames {
 		if f.GetStreamId() != 7 || f.GetSandboxId() != e.sandbox {
-			e.t.Fatalf("frame on stream %d sandbox %s", f.GetStreamId(), f.GetSandboxId())
+			// Errorf, not Fatalf: tests also call handle from goroutines that
+			// they create, where Fatalf would end only that goroutine.
+			e.t.Errorf("frame on stream %d sandbox %s", f.GetStreamId(), f.GetSandboxId())
 		}
 	}
 	return out, s.frames, accepted

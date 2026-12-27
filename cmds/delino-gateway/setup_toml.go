@@ -48,22 +48,26 @@ func (c tomlConfig) spans(data []byte, path []string) ([]tomlSpan, error) {
 	parser.Reset(data)
 	var spans []tomlSpan
 	open, root := false, true
+	valueEnd := 0 // where the last parsed value ends
 	finish := func(end int) {
 		if !open {
 			return
 		}
 		// Blank lines and comments before the next header describe that header.
-		text := string(data[spans[len(spans)-1].start:end])
+		// A line that starts before the last value ends is part of a multi-line
+		// string, also when it starts with #.
+		start := spans[len(spans)-1].start
+		text := string(data[start:end])
 		for {
 			trimmed := strings.TrimRight(text, " \t\r\n")
 			line := strings.LastIndexByte(trimmed, '\n') + 1
-			if !strings.HasPrefix(strings.TrimSpace(trimmed[line:]), "#") {
+			if start+line < valueEnd || !strings.HasPrefix(strings.TrimSpace(trimmed[line:]), "#") {
 				text = trimmed
 				break
 			}
 			text = trimmed[:line]
 		}
-		spans[len(spans)-1].end = spans[len(spans)-1].start + len(text)
+		spans[len(spans)-1].end = start + len(text)
 		open = false
 	}
 	for parser.NextExpression() {
@@ -78,6 +82,7 @@ func (c tomlConfig) spans(data []byte, path []string) ([]tomlSpan, error) {
 		}
 		switch node.Kind {
 		case unstable.KeyValue:
+			valueEnd = int(node.Raw.Offset + node.Raw.Length)
 			if root && len(path) == 1 && slices.Equal(keys, path) {
 				value := node.Value()
 				if value.Kind != unstable.String && value.Kind != unstable.Integer {
