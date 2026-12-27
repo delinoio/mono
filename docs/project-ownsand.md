@@ -18,13 +18,13 @@ Paths marked `planned` do not exist yet. Create each path, its workspace members
 - `cmds/ownsand-agent/`: Go device agent that runs on each enrolled host.
 - `cmds/ownsand-guest/`: Go helper that runs inside each sandbox guest and serves exec and file requests from the device agent.
 - `cmds/delino/internal/ownsandcmd/`: the `delino ownsand` commands for people and programs, in the [`delino` command](project-delino-cli.md).
-- `apps/ownsand/`: Rsbuild React web console (workspace package `@apps/ownsand`) served at `https://ownsand.delino.io`.
+- `packages/console-ownsand/`: private React module for [Console](project-console.md) (workspace package `@console/ownsand`) served at `https://console.delino.io/{slug}/ownsand`.
 - `protos/delino/ownsand/v1/`: Connect RPC schemas and the committed Go and TypeScript bindings.
 - `protos/delino/ownsand/`: TypeScript binding package (workspace package `@delino/ownsand-protos`, not published) that the TypeScript SDK and the web console depend on.
 - `packages/ownsand-sdk/`: TypeScript SDK (workspace package `ownsand-sdk`, not published).
 - `go/ownsand/`: Go SDK: the client in the package root and the shared data path packages in its subpackages. It is under `go/` because external users import it (see the [workflow contract](repository-workflow-contract.md#public-go-packages)).
 
-The project has one hosted server deployable (the control plane on the shared VPS), one static site (the web console) and three distributed programs (the device agent, the guest helper and the CLI). The project has no `crates` paths.
+The project has one hosted server deployable (the control plane on the shared VPS), one module in Delino Console and three distributed programs (the device agent, the guest helper and the CLI). The project has no `crates` paths.
 
 ## Domain Contract Documents
 
@@ -42,15 +42,15 @@ The project has one hosted server deployable (the control plane on the shared VP
 
 ### Components
 
-| Component ID      | Path                        | Kind                  | Production origin or distribution                                         |
-| ----------------- | --------------------------- | --------------------- | ------------------------------------------------------------------------- |
-| `ownsand-api`     | `servers/ownsand-api/`      | VPS server            | `https://ownsand.api.delino.io` and `https://ownsand-relay.api.delino.io` |
-| `ownsand-console` | `apps/ownsand/`             | Cloudflare Pages site | `https://ownsand.delino.io`                                               |
-| `ownsand-agent`   | `cmds/ownsand-agent/`       | Host service binary   | GitHub Release, signed manifest, self-updating                            |
-| `ownsand-guest`   | `cmds/ownsand-guest/`       | Guest helper binary   | Installed into each guest image                                           |
-| `ownsand-sdk-ts`  | `packages/ownsand-sdk/`     | TypeScript package    | Private workspace package (unpublished)                                   |
-| `ownsand-sdk-go`  | `go/ownsand/`               | Go package            | Root Go module import path                                                |
-| `ownsand-protos`  | `protos/delino/ownsand/v1/` | Schemas and bindings  | Root Go module and generated TS code                                      |
+| Component ID      | Path                        | Kind                 | Production origin or distribution                                         |
+| ----------------- | --------------------------- | -------------------- | ------------------------------------------------------------------------- |
+| `ownsand-api`     | `servers/ownsand-api/`      | VPS server           | `https://ownsand.api.delino.io` and `https://ownsand-relay.api.delino.io` |
+| `ownsand-console` | `packages/console-ownsand/` | Console module       | `https://console.delino.io/{slug}/ownsand`                                |
+| `ownsand-agent`   | `cmds/ownsand-agent/`       | Host service binary  | GitHub Release, signed manifest, self-updating                            |
+| `ownsand-guest`   | `cmds/ownsand-guest/`       | Guest helper binary  | Installed into each guest image                                           |
+| `ownsand-sdk-ts`  | `packages/ownsand-sdk/`     | TypeScript package   | Private workspace package (unpublished)                                   |
+| `ownsand-sdk-go`  | `go/ownsand/`               | Go package           | Root Go module import path                                                |
+| `ownsand-protos`  | `protos/delino/ownsand/v1/` | Schemas and bindings | Root Go module and generated TS code                                      |
 
 ### Protocol and API
 
@@ -171,7 +171,7 @@ The cross-component suite in `servers/ownsand-api/e2e/` (package `e2e`, licensed
 - The harness starts the control plane (the first start, the retries on new ports and the restart) without any `OTEL_*` variable of the test run, because a malformed inherited `OTEL_RESOURCE_ATTRIBUTES` stops startup and an inherited OTLP endpoint enables telemetry export that the fixture did not ask for. A fixture's own `OTEL_*` setting still reaches the control plane. Other inherited variables keep their value, and the agent and guest fixtures keep the full environment of the test run.
 - The wait for the control plane to become healthy counts a `200` answer only when its probe started after the new process logged `server_started` for the chosen address. The harness checks that record before it starts each probe, and each probe opens its own connection. A `200` that answers a probe already in flight when the record appeared, or a connection that was open before the process bound the address, cannot make the control plane ready. The wait keeps its one-minute budget, its retry interval and its exit handling.
 - On Windows, harness cleanup kills each child immediately and allows 15 seconds for process exit and log draining before failing the test. On Linux and macOS, cleanup sends `SIGTERM` and kills the child if cleanup is still waiting after 15 seconds. After the direct child exits, the harness closes any output pipes still open after two seconds and waits for both log scanners to finish.
-- `pnpm test:e2e:api ownsand` runs the [real API suite](repository-e2e-contract.md#real-api-suites) of the web console, `apps/ownsand/e2e-api/`, in Chromium against the real control plane. The TypeScript runner accepts `E2E_TEST_DATABASE_URL` or `OWNSAND_TEST_DATABASE_URL`. It does not require `OWNSAND_E2E`. The runner reserves a loopback port for the console, sets `CORS_ORIGINS` on the control plane, and creates users through the local test issuer. Each new user owns a billing account in the fake `accounts-api`. The suite covers organization creation, the billing link, API key creation and revocation, and invitations. On a host that can run the `LINUX` sandboxes of the suite (see the runtime rule above), it also creates, pauses, resumes and deletes a sandbox. On other macOS hosts it skips only that test. The browser suite has an eight-minute deadline. CI runs this test in the [`e2e-api` job](repository-e2e-contract.md#ci), not in `go-test`.
+- `pnpm test:e2e:api ownsand` runs the [real API suite](repository-e2e-contract.md#real-api-suites) of the web console, `packages/console-ownsand/e2e-api/`, in Chromium against the real control plane. The TypeScript runner accepts `E2E_TEST_DATABASE_URL` or `OWNSAND_TEST_DATABASE_URL`. It does not require `OWNSAND_E2E`. The runner reserves a loopback port for the console, sets `CORS_ORIGINS` on the control plane, and creates users through the local test issuer. Each new user owns a billing account in the fake `accounts-api`. The suite covers organization creation, the billing link, API key creation and revocation, and invitations. On a host that can run the `LINUX` sandboxes of the suite (see the runtime rule above), it also creates, pauses, resumes and deletes a sandbox. On other macOS hosts it skips only that test. The browser suite has an eight-minute deadline. CI runs this test in the [`e2e-api` job](repository-e2e-contract.md#ci), not in `go-test`.
 - `TestReplaceDeviceLimitsAgainstTheRealControlPlane` calls `ReplaceDeviceLimits` on the real control plane over binary protobuf and Connect JSON: each missing value is `invalid_argument` that names the field and changes nothing, an explicit zero is stored and an API key is denied.
 - `TestMemoryStatePause` runs the [memory-state pause](servers-ownsand-api-foundation.md#memory-state-pause) with the default runtime of the host and `OWNSAND_AGENT_MEMORY_STATE_PAUSE=true`. It checks the allocation of the device in each step, an exec that runs across a pause, the resume after a crash of the agent, and `RESTORE_FAILED` after the saved state was damaged. With the Virtualization.framework runtime, a guest process must also survive the crash of the agent.
 - `TestLifecycleFirecracker` runs the Go SDK lifecycle with the Firecracker runtime and network `NONE` (including a memory-state restore: the sandbox created from the snapshot has the same vCPU count, memory, disk and network mode as the snapshot, and the test fails unless its `restore_path` is `MEMORY_STATE`, so a cold boot of the snapshot disk is rejected) when `OWNSAND_FC_TEST_BINARY`, `OWNSAND_FC_TEST_KERNEL` and `OWNSAND_FC_TEST_ROOTFS` name the Firecracker binary, the guest kernel and a root file system from `cmds/ownsand-agent/images/linux/build-rootfs.sh`, like the agent's [Firecracker integration test](cmds-ownsand-agent-foundation.md#build-and-test); it needs `/dev/kvm` access but no root, and CI does not run it.

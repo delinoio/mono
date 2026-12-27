@@ -36,5 +36,8 @@
   "products": "Produkte",
   "missing": "Sie haben keinen Zugriff auf diese Seite.",
   "slug": "Organisations-URL",
-  "confirm": "Bestätigen"
+  "confirm": "Bestätigen",
+  "browser.open": "Im Browser öffnen",
+  "browser.continue": "Hier fortfahren",
+  "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“."
 }

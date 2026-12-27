@@ -1,12 +1,8 @@
 ---
 "@apps/accounts": patch
 "@apps/delidev": patch
-"@apps/gateway-cloud": patch
+"@apps/console": patch
 "@apps/lino": patch
-"@apps/ownsand": patch
-"@apps/sandcrew": patch
-"@apps/sandflow": patch
-"@apps/sandrun": patch
 "@servers/lino-api": patch
 "delino-gateway": patch
 ---

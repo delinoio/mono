@@ -182,10 +182,12 @@ const e2eInputs = new Set([
 // `packages/ownsand-sdk/` is not an app dependency and stays out.
 export const e2eWorkspacePackages = [
   "apps/gateway/",
-  "apps/gateway-cloud/",
-  "apps/sandcrew/",
-  "apps/sandflow/",
   "packages/byoa-react/",
+  "packages/console-gateway-cloud/",
+  "packages/console-ownsand/",
+  "packages/console-sandcrew/",
+  "packages/console-sandflow/",
+  "packages/console-sandrun/",
   "packages/delino-auth/",
   "packages/delino-i18n/",
   "packages/delino-ui/",
@@ -224,9 +226,9 @@ export function isE2eInput(path) {
 
 const e2eApiDirectories = [
   "apps/accounts/",
-  "apps/ownsand/",
-  "apps/sandcrew/",
-  "apps/sandrun/",
+  "packages/console-ownsand/",
+  "packages/console-sandcrew/",
+  "packages/console-sandrun/",
   "cmds/internal/",
   "cmds/ownsand-agent/",
   "cmds/ownsand-guest/",
