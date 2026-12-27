@@ -273,6 +273,14 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if cfg.EmailFrom, err = required(EnvEmailFrom); err != nil {
 		return Config{}, err
 	}
+	// mail.ParseAddress accepts non-ASCII characters in address atoms, so it
+	// does not reject Unicode white space such as U+00A0 or U+3000. The
+	// loader only trims ASCII white space, so such a character would reach
+	// the Resend sender unchanged. ASCII spaces inside a display name stay
+	// valid. The error never contains the configured value.
+	if strings.IndexFunc(cfg.EmailFrom, isUnicodeWhiteSpace) >= 0 {
+		return Config{}, fmt.Errorf("%s must not contain Unicode white space", EnvEmailFrom)
+	}
 	if _, err := mail.ParseAddress(cfg.EmailFrom); err != nil {
 		return Config{}, fmt.Errorf("%s must be an email address such as billing@delino.io or Delino <billing@delino.io>", EnvEmailFrom)
 	}
@@ -439,6 +447,12 @@ func parseOrigin(name, value string) (string, error) {
 // asciiWhiteSpace is the set of ASCII white space characters that are removed
 // from the edges of a configuration value: space, tab, LF, VT, FF and CR.
 const asciiWhiteSpace = "\t\n\v\f\r "
+
+// isUnicodeWhiteSpace reports whether r is white space outside ASCII, such as
+// U+00A0 (no-break space) or U+3000 (ideographic space).
+func isUnicodeWhiteSpace(r rune) bool {
+	return r > unicode.MaxASCII && unicode.IsSpace(r)
+}
 
 // lookupNonEmpty returns the value of name without leading and trailing ASCII
 // white space. It deliberately does not use strings.TrimSpace, which also

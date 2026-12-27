@@ -430,6 +430,43 @@ func TestLoadRejectsInvalidBillingValues(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsUnicodeWhiteSpaceEmailFrom(t *testing.T) {
+	values := map[string]string{
+		"U+00A0 after address":           "billing@delino.io\u00a0",
+		"U+3000 after address":           "billing@delino.io\u3000",
+		"U+00A0 before address":          "\u00a0billing@delino.io",
+		"U+00A0 inside display name":     "Delino\u00a0Team <billing@delino.io>",
+		"U+00A0 before bracketed":        "Delino\u00a0<billing@delino.io>",
+		"U+3000 after bracketed address": "Delino <billing@delino.io>\u3000",
+	}
+	for name, char := range unicodeWhiteSpace {
+		values[name+" after address"] = "billing@delino.io" + char
+		values[name+" only"] = char
+	}
+	for name, value := range values {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(lookupFrom(map[string]string{EnvEmailFrom: value}))
+			if err == nil {
+				t.Fatal("Load() error = nil, want an error")
+			}
+			if !strings.Contains(err.Error(), EnvEmailFrom) {
+				t.Errorf("error = %q, want it to name %s", err, EnvEmailFrom)
+			}
+			requireErrorOmitsValue(t, err, value)
+		})
+	}
+}
+
+func TestLoadTrimsASCIIPaddingAroundEmailFrom(t *testing.T) {
+	cfg, err := Load(lookupFrom(map[string]string{EnvEmailFrom: " \t Delino Team <billing@delino.io>\r\n "}))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if want := "Delino Team <billing@delino.io>"; cfg.EmailFrom != want {
+		t.Errorf("EmailFrom = %q, want %q", cfg.EmailFrom, want)
+	}
+}
+
 func TestLoadRejectsInvalidURLAndOriginHosts(t *testing.T) {
 	for name, tc := range map[string]struct{ env, value string }{
 		"issuer https port only":             {EnvLogtoIssuer, "https://:443/oidc"},
