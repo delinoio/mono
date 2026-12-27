@@ -38,6 +38,11 @@ enum NameFeedbackKind {
   Unconfirmed,
 }
 
+/** The form of a name that two canonically equivalent spellings share. */
+function searchKey(text: string): string {
+  return text.toLowerCase().normalize("NFC");
+}
+
 /** Route `billing`: the caller's billing accounts and account creation. */
 export function BillingAccountsPage() {
   const accounts = useAllPages(
@@ -52,12 +57,12 @@ export function BillingAccountsPage() {
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState("");
   const { lang, t } = useI18n();
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = searchKey(query.trim());
   const filtered =
     normalizedQuery === ""
       ? accounts.items
       : accounts.items.filter((account) =>
-          account.name.toLowerCase().includes(normalizedQuery),
+          searchKey(account.name).includes(normalizedQuery),
         );
 
   return (
