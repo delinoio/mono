@@ -2665,6 +2665,82 @@ test("uses CREATE writeMode and handles already_exists when adding a session sec
   ).toBeTruthy();
 });
 
+test("disables product-grant selectors for organization admins while keeping invitations enabled", async () => {
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+              membership: {
+                role: "ORGANIZATION_ROLE_ADMIN",
+                grants: [],
+              },
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+                membership: {
+                  role: "ORGANIZATION_ROLE_ADMIN",
+                  grants: [],
+                },
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListSessions") {
+        return { status: 200, body: JSON.stringify({ sessions: [] }) };
+      }
+      if (name === "ListOrganizationMembers") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            members: [
+              {
+                membershipId: "m-1",
+                userId: "user-alice",
+                role: "ORGANIZATION_ROLE_MEMBER",
+                grants: [],
+              },
+            ],
+          }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/admin");
+  expect(await screen.findByText("user-alice")).toBeTruthy();
+  expect(
+    screen.getAllByRole("button", { name: /Invite member/ }).length,
+  ).toBeGreaterThan(0);
+  const sandcrewGrant = screen.getByRole("combobox", {
+    name: "SandCrew (user-alice)",
+  }) as HTMLButtonElement;
+  expect(sandcrewGrant.disabled).toBe(true);
+});
+
 test("displays prepaid credits in Account & Billing and opens Polar checkout on top-up", async () => {
   const openedUrls: string[] = [];
   const backend = signedIn({

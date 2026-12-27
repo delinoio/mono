@@ -114,9 +114,9 @@ export function AdminWorkspace({
   );
 
   const isTeam = workspace.selectedOrg?.kind === OrganizationKind.TEAM;
+  const isOrgOwner = workspace.orgRole === OrganizationRole.OWNER;
   const isOwnerOrAdmin =
-    workspace.orgRole === OrganizationRole.OWNER ||
-    workspace.orgRole === OrganizationRole.ADMIN;
+    isOrgOwner || workspace.orgRole === OrganizationRole.ADMIN;
 
   const members = useQuery({
     queryKey: ["org-members", organizationId],
@@ -529,7 +529,7 @@ export function AdminWorkspace({
                                 key={label}
                                 label={`${label} (${member.userId})`}
                                 value={String(currentRole)}
-                                disabled={isOwner || !isOwnerOrAdmin}
+                                disabled={isOwner || !isOrgOwner}
                                 onValueChange={(value) => {
                                   if (value !== null) {
                                     setProductRole.mutate({
@@ -583,7 +583,7 @@ export function AdminWorkspace({
                     {t("common.save")}
                   </Button>
                 </div>
-                {workspace.orgRole === OrganizationRole.OWNER ? (
+                {isOrgOwner ? (
                   <div className="form-actions">
                     <Button
                       variant={ButtonVariant.Danger}
