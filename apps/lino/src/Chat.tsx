@@ -4,9 +4,9 @@ import {
   type GetHomeResponse,
   type Memory,
 } from "@delino/lino-protos/v1/lino_pb";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.ts";
-import { native, uuidV7 } from "./ipc.ts";
+import { native, PlatformContext, uuidV7 } from "./ipc.ts";
 import { Sources } from "./Memories.tsx";
 import { DateTime, Failure, RichText, useAction, useLino } from "./shared.tsx";
 
@@ -58,7 +58,7 @@ export function Chat({
   references: Reference[];
   removeReference: (id: string) => void;
   openMemory: (id: string) => void;
-  setup: () => void;
+  setup?: () => void;
 }) {
   const { t, lang } = useI18n();
   const client = useLino();
@@ -66,13 +66,7 @@ export function Chat({
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Attachment[]>([]);
   const [title, setTitle] = useState("");
-  const [mac, setMac] = useState(false);
-  useEffect(() => {
-    void native
-      .status()
-      .then((s) => setMac(s.platform === "macos"))
-      .catch(() => setMac(false));
-  }, []);
+  const mac = useContext(PlatformContext) === "macos";
   const [recognize, setRecognize] = useState(false);
   const [limit, setLimit] = useState(false);
   const [saved, setSaved] = useState<string[]>([]);
@@ -227,7 +221,7 @@ export function Chat({
         }
       }}
     >
-      {!data.execution?.organizationId && (
+      {setup && !data.execution?.organizationId && (
         <div className="notice line">
           {t("chat.setup")}
           <button onClick={setup}>{t("nav.computer")}</button>

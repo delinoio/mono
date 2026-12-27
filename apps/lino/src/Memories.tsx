@@ -4,7 +4,7 @@ import { useQuery } from "@connectrpc/connect-query";
 import { LinoService, type Memory } from "@delino/lino-protos/v1/lino_pb";
 import { useEffect, useState } from "react";
 import { useI18n, type MessageKey } from "./i18n.ts";
-import { native } from "./ipc.ts";
+import { native, useDesktop } from "./ipc.ts";
 import {
   Confirm,
   DateTime,
@@ -174,6 +174,7 @@ function Detail({
 }: Selection & { memory: Memory; bytes: Uint8Array }) {
   const { t } = useI18n();
   const action = useAction();
+  const desktop = useDesktop();
   const client = useLino();
   const [previous, setPrevious] = useState(memory);
   const [title, setTitle] = useState(memory.title);
@@ -213,14 +214,16 @@ function Detail({
         {memory.name && (
           <div className="line">
             {memory.name}
-            <button
-              onClick={() =>
-                action.mutate(() => native.save(memory.name, bytes))
-              }
-              disabled={action.isPending}
-            >
-              {t("memory.download")}
-            </button>
+            {desktop && (
+              <button
+                onClick={() =>
+                  action.mutate(() => native.save(memory.name, bytes))
+                }
+                disabled={action.isPending}
+              >
+                {t("memory.download")}
+              </button>
+            )}
           </div>
         )}
       </div>

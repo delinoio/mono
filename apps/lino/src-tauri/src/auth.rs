@@ -22,8 +22,11 @@ const CANCELED: &str = "sign_in_canceled";
 const UNAVAILABLE: &str = "unavailable";
 const EXPIRED: &str = "unauthenticated";
 const LINO: &str = "https://lino.api.delino.io";
+#[cfg(desktop)]
 const OWNSAND: &str = "https://ownsand.api.delino.io";
+#[cfg(desktop)]
 const SANDRUN: &str = "https://sandrun.api.delino.io";
+#[cfg(desktop)]
 const SANDCREW: &str = "https://sandcrew.api.delino.io";
 
 fn resource(path: &str) -> Option<&'static str> {
@@ -31,10 +34,12 @@ fn resource(path: &str) -> Option<&'static str> {
     match (service, method) {
         (
             "delino.lino.v1.LinoService",
-            "GetHome" | "SendMessage" | "UpdateTask" | "ConfigureExecution" | "UpdateSettings"
-            | "MarkRead" | "SaveMemory" | "ListMemories" | "GetMemory" | "UpdateMemory"
-            | "DeleteMemory",
+            "GetHome" | "SendMessage" | "UpdateTask" | "UpdateSettings" | "MarkRead" | "SaveMemory"
+            | "ListMemories" | "GetMemory" | "UpdateMemory" | "DeleteMemory",
         ) => Some(LINO),
+        #[cfg(desktop)]
+        ("delino.lino.v1.LinoService", "ConfigureExecution") => Some(LINO),
+        #[cfg(desktop)]
         ("delino.ownsand.v1.OrganizationService", "CreateOrganization" | "ListOrganizations")
         | ("delino.ownsand.v1.MemberService", "ListMembers" | "AcceptInvitation")
         | (
@@ -50,6 +55,7 @@ fn resource(path: &str) -> Option<&'static str> {
             "CreateSandbox" | "GetSandboxByCreateRequest" | "GetSandbox" | "DeleteSandbox",
         )
         | ("delino.ownsand.v1.ApiKeyService", "CreateApiKey" | "RevokeApiKey") => Some(OWNSAND),
+        #[cfg(desktop)]
         ("delino.sandrun.v1.OrganizationService", "CreateOrganization" | "ListOrganizations")
         | ("delino.sandrun.v1.OwnSandLinkService", "GetOwnSandLink" | "SetOwnSandLink")
         | (
@@ -57,6 +63,7 @@ fn resource(path: &str) -> Option<&'static str> {
             "ListRunnerProfiles" | "CreateRunnerProfile",
         )
         | ("delino.sandrun.v1.MemberService", "ListMembers") => Some(SANDRUN),
+        #[cfg(desktop)]
         ("delino.sandcrew.v1.CredentialService", "ListVendorCredentials")
         | (
             "delino.sandcrew.v1.OrganizationService",
@@ -72,8 +79,13 @@ struct Config {
 }
 impl Config {
     fn from_build() -> Option<Self> {
-        let tenant = Url::parse(option_env!("LINO_LOGTO_ENDPOINT")?).ok()?;
-        let client_id = option_env!("LINO_LOGTO_APP_ID")?.trim();
+        let tenant = Url::parse(
+            option_env!("TAURI_LINO_LOGTO_ENDPOINT").or(option_env!("LINO_LOGTO_ENDPOINT"))?,
+        )
+        .ok()?;
+        let client_id = option_env!("TAURI_LINO_LOGTO_APP_ID")
+            .or(option_env!("LINO_LOGTO_APP_ID"))?
+            .trim();
         (web_url(&tenant)
             && tenant.path() == "/"
             && tenant.query().is_none()
@@ -136,6 +148,7 @@ pub async fn read_bytes(mut response: Response, max: usize) -> Result<Vec<u8>> {
 
 impl Auth {
     pub fn new() -> reqwest::Result<Self> {
+        #[cfg(not(target_os = "ios"))]
         let _ = rustls::crypto::ring::default_provider().install_default();
         Ok(Self {
             client: Client::builder()
@@ -183,13 +196,19 @@ impl Auth {
                 "oidc/device/auth",
                 &[
                     ("client_id", config.client_id),
+                    #[cfg(mobile)]
+                    ("scope", "openid offline_access lino:use"),
+                    #[cfg(desktop)]
                     (
                         "scope",
                         "openid offline_access lino:use ownsand:use sandrun:use sandcrew:use",
                     ),
                     ("resource", LINO),
+                    #[cfg(desktop)]
                     ("resource", OWNSAND),
+                    #[cfg(desktop)]
                     ("resource", SANDRUN),
+                    #[cfg(desktop)]
                     ("resource", SANDCREW),
                 ],
             )
@@ -406,6 +425,7 @@ mod tests {
     #[test]
     fn allowlist_rejects_untrusted_origins_and_routes() {
         assert_eq!(resource("/delino.lino.v1.LinoService/GetHome"), Some(LINO));
+        #[cfg(desktop)]
         assert_eq!(
             resource("/delino.ownsand.v1.DeviceService/GetDevice"),
             Some(OWNSAND)

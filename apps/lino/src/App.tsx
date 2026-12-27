@@ -12,7 +12,14 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n, type MessageKey } from "./i18n.ts";
-import { expired, linoTransport, native, type Session } from "./ipc.ts";
+import {
+  expired,
+  linoTransport,
+  native,
+  PlatformContext,
+  useDesktop,
+  type Session,
+} from "./ipc.ts";
 import { Failure, LanguageMenu } from "./shared.tsx";
 import { Chat } from "./Chat.tsx";
 import { Memories } from "./Memories.tsx";
@@ -28,7 +35,7 @@ export function App() {
   const [code, setCode] = useState("");
   const generation = useRef(0);
   useEffect(() => {
-    if (native.available())
+    if (session?.platform === "macos" || session?.platform === "windows")
       void native
         .tray({
           open: t("common.open"),
@@ -41,7 +48,7 @@ export function App() {
           setup: t("setup.error"),
         })
         .catch(() => console.warn("lino_tray_unavailable"));
-  }, [t]);
+  }, [session?.platform, t]);
 
   async function run(operation: (current: number) => Promise<Session>) {
     const current = ++generation.current;
@@ -76,7 +83,7 @@ export function App() {
       ) {
         generation.current++;
         setBusy(false);
-        setSession({ configured: true, sessionId: null });
+        setSession({ ...session, sessionId: null });
         setError("auth.expired");
       }
     };
@@ -86,25 +93,27 @@ export function App() {
 
   const signOut = () =>
     run(async () => {
-      setSession({ configured: true, sessionId: null });
+      setSession((previous) => previous && { ...previous, sessionId: null });
       await native.signOut();
-      return { configured: true, sessionId: null };
+      return native.status();
     });
-  const signIn = () =>
+  const signIn = (currentSession: Session) =>
     run(async (current) => {
       const sessionId = await native.signIn((next) => {
         if (current === generation.current) setCode(next);
       });
-      return { configured: true, sessionId };
+      return { ...currentSession, sessionId };
     });
 
   if (session?.sessionId)
     return (
-      <Workspace
-        key={session.sessionId}
-        sessionId={session.sessionId}
-        signOut={signOut}
-      />
+      <PlatformContext value={session.platform}>
+        <Workspace
+          key={session.sessionId}
+          sessionId={session.sessionId}
+          signOut={signOut}
+        />
+      </PlatformContext>
     );
   return (
     <main className="welcome">
@@ -134,7 +143,7 @@ export function App() {
         ) : (
           <button
             className="primary"
-            onClick={session ? signIn : () => run(native.status)}
+            onClick={() => (session ? signIn(session) : run(native.status))}
           >
             {t(session ? "auth.signIn" : "common.retry")}
           </button>
@@ -192,19 +201,20 @@ function Home({
 }) {
   const { t } = useI18n();
   const cache = useQueryClient();
+  const desktop = useDesktop();
   const home = useQuery(
     LinoService.method.getHome,
     {},
     {
       refetchInterval: 10000,
-      refetchIntervalInBackground: true,
+      refetchIntervalInBackground: desktop,
     },
   );
   useEffect(() => {
     // An unchanged response can share its data object with the previous poll.
-    if (home.data)
+    if (desktop && home.data)
       notifyUrgent(home.data, t("nav.briefing") + " · " + t("brief.urgent"));
-  }, [home.data, home.dataUpdatedAt, t]);
+  }, [desktop, home.data, home.dataUpdatedAt, t]);
   if (!home.data)
     return (
       <main className="welcome">
@@ -218,8 +228,9 @@ function Home({
         </section>
       </main>
     );
+  const View = desktop ? DesktopAssistant : Assistant;
   return (
-    <Assistant
+    <View
       data={home.data}
       sessionId={sessionId}
       stale={home.isError}
@@ -257,32 +268,43 @@ export function notifyUrgent(data: GetHomeResponse, body: string) {
   }
 }
 
-function Assistant({
-  data,
-  sessionId,
-  stale,
-  signOut,
-  refresh,
-}: {
+interface AssistantProps {
   data: GetHomeResponse;
   sessionId: string;
   stale: boolean;
   signOut: () => void;
   refresh: () => void;
-}) {
-  const { t, lang } = useI18n();
+}
+
+function DesktopAssistant(props: AssistantProps) {
+  const { sessionId, data } = props;
   const auth = useMemo(
     () => ({ sessionId, userId: data.userId }),
     [sessionId, data.userId],
   );
   const setup = useOnboarding(auth);
+  useEffect(() => {
+    if (setup.state.step === "ready") props.refresh();
+  }, [setup.state.step]);
+  return <Assistant {...props} setup={setup} />;
+}
+
+function Assistant({
+  data,
+  stale,
+  signOut,
+  refresh,
+  setup,
+}: AssistantProps & { setup?: ReturnType<typeof useOnboarding> }) {
+  const { t, lang } = useI18n();
+  const desktop = Boolean(setup);
   const [page, setPage] = useState<Page>();
   const [references, setReferences] = useState<Memory[]>([]);
   const [memoryId, setMemoryId] = useState("");
   const [taskId, setTaskId] = useState("");
   const current =
     page ??
-    (setup.state.step === "ready" && setup.state.mode !== "worker"
+    (!setup || (setup.state.step === "ready" && setup.state.mode !== "worker")
       ? "chat"
       : "computer");
   const unread = data.briefings.filter((b) => !b.read).length;
@@ -296,38 +318,40 @@ function Assistant({
     setMemoryId(id);
   }
   useEffect(() => {
+    if (!desktop) return;
     const listener = native.onComputer(() => navigate("computer"));
     return () => {
       void listener.then((off) => off()).catch(() => {});
     };
-  }, []);
-  useEffect(() => {
-    if (setup.state.step === "ready") refresh();
-  }, [setup.state.step]);
+  }, [desktop]);
 
   return (
-    <div className="workspace">
+    <div className={desktop ? "workspace" : "workspace mobile"}>
       <aside>
         <div className="brand">
           <img src="/icon.svg" width="34" height="34" alt="" />
           Lino
         </div>
         <nav aria-label={t("app.navigation")}>
-          {(Object.keys(icons) as Page[]).map((id) => (
-            <button
-              key={id}
-              aria-current={id === current ? "page" : undefined}
-              onClick={() => navigate(id)}
-            >
-              <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden>
-                <path d={icons[id]} />
-              </svg>
-              {t(`nav.${id}`)}
-              {id === "briefing" && unread > 0 && (
-                <strong className="count">{unread.toLocaleString(lang)}</strong>
-              )}
-            </button>
-          ))}
+          {(Object.keys(icons) as Page[])
+            .filter((id) => desktop || id !== "computer")
+            .map((id) => (
+              <button
+                key={id}
+                aria-current={id === current ? "page" : undefined}
+                onClick={() => navigate(id)}
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden>
+                  <path d={icons[id]} />
+                </svg>
+                {t(`nav.${id}`)}
+                {id === "briefing" && unread > 0 && (
+                  <strong className="count">
+                    {unread.toLocaleString(lang)}
+                  </strong>
+                )}
+              </button>
+            ))}
         </nav>
         <div className="account">
           <LanguageMenu />
@@ -352,7 +376,7 @@ function Assistant({
             setReferences((list) => list.filter((m) => m.memoryId !== id))
           }
           openMemory={openMemory}
-          setup={() => navigate("computer")}
+          setup={desktop ? () => navigate("computer") : undefined}
         />
         {current === "memory" && (
           <Memories
@@ -384,7 +408,7 @@ function Assistant({
         {current === "settings" && data.settings && (
           <Settings settings={data.settings} signOut={signOut} />
         )}
-        {current === "computer" && (
+        {setup && current === "computer" && (
           <Computer setup={setup} chat={() => navigate("chat")} />
         )}
       </main>

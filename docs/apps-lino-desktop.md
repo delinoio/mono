@@ -1,4 +1,4 @@
-# Lino Desktop host
+# Lino desktop and mobile hosts
 
 ## Scope
 
@@ -6,7 +6,7 @@ The Rust host in `apps/lino/src-tauri/` serves the bundled Lino frontend. It own
 
 ## Runtime and Language
 
-Rust 2024 and Tauri 3 use the system webview on macOS and Windows. The app does not include the OwnSand service. The UI bundle runs locally and does not deploy to Pages.
+Rust 2024 and Tauri 3 use the system webview on macOS, Windows, iOS and Android. The app does not include the OwnSand service. The UI bundle runs locally and does not deploy to Pages. The tray, system save dialog, computer setup and uninstall commands are desktop only.
 
 ## Users and Operators
 
@@ -20,6 +20,12 @@ A person signs in from a normal user account. The operating system requests admi
 - `ownsand` accepts status, install, repair, enroll, image, pause, resume, impact and uninstall actions. For a service without compatible management IPC, offer repair or adoption. Never install a second agent. A different organization allows chat only. Ask for a fresh impact review if the local jobs or data changed after confirmation. By default, uninstalling Lino leaves OwnSand installed. A user can remove it separately from My computer before removing Lino. After confirmation, `lino_uninstall` moves the running application bundle to the Trash on macOS or opens the Windows uninstaller. An interactive Windows uninstall also offers to review removal of the service, with No as the default. Silent removal and updates always keep the service. A user who removes the macOS bundle directly in Finder keeps the service.
 
 - On macOS, a user can opt into local text extraction for shared PNG and JPEG screenshots or a PDF. The `lino_recognize` command accepts only the selected bytes and MIME type. It uses Vision or reads the text of up to 32 pages with PDFKit. It accepts files up to 16 MiB, rejects images larger than 32 megapixels and returns up to 8192 bytes of text. An unreadable file, missing text or unsupported platform returns an explicit error. No file name, URL, network request or assistant tool is involved. A Windows NSIS installation lacks the package identity required by [Windows OCR](https://learn.microsoft.com/en-us/uwp/api/windows.media.ocr), so it offers original sharing without this option.
+
+### Mobile boundary
+
+The iOS and Android hosts use the same native Logto client and device flow, but request only `openid offline_access lino:use` and the Lino API resource. The wrapper forwards the public build settings as `TAURI_LINO_LOGTO_ENDPOINT` and `TAURI_LINO_LOGTO_APP_ID` because the pinned CLI filters other names when it starts Xcode or Gradle. Remove the aliases when it forwards the original names.
+
+Register only `lino_status`, `lino_sign_in`, `lino_sign_out`, `lino_rpc` and `lino_open`. Accept the assistant procedures but not `ConfigureExecution` or any OwnSand, SandRun or SandCrew procedure. Mobile builds exclude the desktop module and its installation, enrollment and service management code. A file input lets the user choose attachments.
 
 ## Storage
 
@@ -37,13 +43,23 @@ Use tracing events for RPC status, installation outcomes and local management fa
 
 Run `cargo test --locked -p lino` and `cargo clippy --locked -p lino --all-targets -- -D warnings` on macOS and Windows. Run `pnpm --filter @apps/lino tauri build` on each native build host to package the UI and the host together. Validate a clean install, canceled elevation, reconnect after enrollment, a different organization, paused intake, window close and service removal on each supported OS before distribution. The packaging wrapper adds the Apache license, NOTICE and third-party notices from the [shared license generator](apps-delidev-foundation.md#third-party-licenses). The macOS build produces a DMG and Windows uses NSIS. Production packages need platform signing before distribution.
 
+### Mobile builds
+
+Use the tracked hosts under `gen/apple` and `gen/android`. With Xcode and the `aarch64-apple-ios` Rust target, run `pnpm --filter @apps/lino tauri ios build --ci --archive-only --no-sign`. With JDK 21, Android SDK 37, the NDK and the four Android Rust targets, run `pnpm --filter @apps/lino tauri android build --ci --aab`. Neither command publishes an app. Check sign-in and return from the system browser, attachment selection, navigation, refresh and sign-out on a phone. Check that a user without a computer gets Chat without an installation prompt.
+
+### iOS encryption
+
+For iOS, reqwest uses `native-tls` and Apple's Security framework for HTTPS. The webview and browser use system networking. Desktop installer verification and the Android and desktop Rustls provider are not part of this build. Set `ITSAppUsesNonExemptEncryption` to Boolean `false` in both the XcodeGen source and the app property list. This declares no **non-exempt** encryption, not a lack of HTTPS. [Apple's documentation table](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/) requires no App Store Connect encryption document for encryption limited to the Apple OS.
+
+Before distribution, the exporter must review the actual build, destination countries and any separate reporting obligations under [EAR § 740.17](https://www.bis.gov/regulations/ear/740). The plist is not a government filing. Reassess the declaration and any required documentation before shipping changes to encryption, bundled SDKs, network providers or distribution territories.
+
 ### Apple silicon release
 
 After the version tag lands, run `gh workflow run lino-macos.yml --ref main` to prepare the [draft release](repository-workflow-contract.md#lino-macos-releases). Download the draft with `gh release download '@apps/lino@<version>'` into an empty directory. Verify `shasum -a 256 -c SHA256SUMS` and `xcrun stapler validate Lino_<version>_macos-arm64.dmg`. Run the macOS acceptance checks above on a disposable Apple silicon Mac with the signed disk image and the matching OwnSand installer. Leave the draft unpublished if any check fails. Once the checks pass, publish the tested files unchanged with `gh release edit '@apps/lino@<version>' --draft=false --latest=false`. Windows and Intel Mac installers are outside this workflow.
 
 ## Dependencies and Integrations
 
-The existing `cc` build dependency compiles the macOS Objective-C adapter to the system Vision, ImageIO, Foundation and PDFKit frameworks. Tauri provides application lifecycle, menu events, webview and the system opener. The `tray-icon` crate supplies the native macOS and Windows tray menus on the UI thread with Linux backends disabled. Rustls and reqwest transport HTTPS. The native save dialog uses rfd. The OwnSand local service owns authorization and execution. The Delino APIs enforce authorization and billing.
+The existing `cc` build dependency compiles the macOS Objective-C adapter to the system Vision, ImageIO, Foundation and PDFKit frameworks. Tauri provides application lifecycle, menu events, webview and the system opener. The `tray-icon` crate supplies the native macOS and Windows tray menus on the UI thread with Linux backends disabled. Rustls and reqwest transport HTTPS outside iOS. The native save dialog uses rfd. The OwnSand local service owns authorization and execution. The Delino APIs enforce authorization and billing.
 
 ## Change Triggers
 
