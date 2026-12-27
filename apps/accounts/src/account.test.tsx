@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import korean from "../i18n/messages/ko.json";
 import { ACCOUNT_ID, ADMIN, createFakeApi, OWNER } from "./testing/fake-api.ts";
 import {
   createFakeLogtoAccountClient,
@@ -101,6 +102,65 @@ describe("account management pages", () => {
     await waitFor(() => {
       expect(api.accountProfile.avatarUrl).toMatch(/^data:image\/png;base64,/);
     });
+  });
+
+  test("Profile: visible field errors change language without a new submission and clear on edit", async () => {
+    await renderAppWithI18n("/account");
+
+    const nameInput = await screen.findByLabelText("Display name");
+    const usernameInput = screen.getByLabelText("Username");
+    fireEvent.change(nameInput, { target: { value: "" } });
+    fireEvent.change(usernameInput, { target: { value: "a-b_" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: {
+        files: [new File(["gif"], "photo.gif", { type: "image/gif" })],
+      },
+    });
+    expect(await screen.findByText("Enter a name.")).toBeTruthy();
+    expect(screen.getByText(/Use 3 to 32 lowercase letters/)).toBeTruthy();
+    expect(screen.getByText("Choose a PNG, JPG, or WebP image.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Language" }));
+    fireEvent.click(await screen.findByRole("option", { name: "한국어" }));
+
+    expect(
+      await screen.findByText(korean["validation.nameRequired"]),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(korean["account.profile.usernameInvalid"]),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(korean["account.profile.photoInvalidType"]),
+    ).toBeTruthy();
+    expect(screen.queryByText("Enter a name.")).toBeNull();
+    expect(screen.queryByText(/Use 3 to 32 lowercase letters/)).toBeNull();
+
+    fireEvent.change(nameInput, { target: { value: "A" } });
+    expect(screen.queryByText(korean["validation.nameRequired"])).toBeNull();
+    expect(
+      screen.getByText(korean["account.profile.usernameInvalid"]),
+    ).toBeTruthy();
+    fireEvent.change(usernameInput, { target: { value: "a-b" } });
+    expect(
+      screen.queryByText(korean["account.profile.usernameInvalid"]),
+    ).toBeNull();
+  });
+
+  test("Profile: the Upload photo button opens the picker and the file input is not a tab stop", async () => {
+    renderApp("/account");
+
+    const upload = await screen.findByRole("button", { name: "Upload photo" });
+    const fileInput = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    expect(fileInput.hidden).toBe(true);
+    let opened = 0;
+    fileInput.addEventListener("click", () => {
+      opened += 1;
+    });
+    fireEvent.click(upload);
+    expect(opened).toBe(1);
   });
 
   test("Security: renders passkeys as recommended, renames and removes a passkey, and guards last sign-in method", async () => {

@@ -30,6 +30,18 @@ const MAX_AVATAR_DATA_URI_BYTES = 512 * 1024;
 const ALLOWED_AVATAR_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{1,30}[a-z0-9])$/;
 
+enum PhotoError {
+  InvalidType,
+  TooLarge,
+  ReadFailed,
+}
+
+const PHOTO_ERROR_MESSAGES = {
+  [PhotoError.InvalidType]: "account.profile.photoInvalidType",
+  [PhotoError.TooLarge]: "account.profile.photoTooLarge",
+  [PhotoError.ReadFailed]: "account.profile.photoReadFailed",
+} as const;
+
 function initialsFor(name: string, fallback: string): string {
   const source = name.trim() || fallback.trim();
   if (!source) return "D";
@@ -72,9 +84,11 @@ export function ProfileSection() {
     username?: string;
     avatarUrl?: string;
   }>({});
-  const [nameError, setNameError] = useState<string>();
-  const [usernameError, setUsernameError] = useState<string>();
-  const [photoError, setPhotoError] = useState<string>();
+  // The state holds what failed, not the message, so a visible error follows
+  // the selected language.
+  const [rejectedName, setRejectedName] = useState<string>();
+  const [usernameRejected, setUsernameRejected] = useState(false);
+  const [photoError, setPhotoError] = useState<PhotoError>();
   const [submitError, setSubmitError] = useState<unknown>();
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -82,6 +96,15 @@ export function ProfileSection() {
   const displayName = draft.displayName ?? profile?.displayName ?? "";
   const username = draft.username ?? profile?.username ?? "";
   const avatarUrl = draft.avatarUrl ?? profile?.avatarUrl ?? "";
+  const rejectedNameCheck =
+    rejectedName === undefined
+      ? undefined
+      : checkAccountName(rejectedName, i18n);
+  const nameError =
+    rejectedNameCheck?.ok === false ? rejectedNameCheck.error : undefined;
+  const usernameError = usernameRejected
+    ? t("account.profile.usernameInvalid")
+    : undefined;
   const userId = profile?.userId || auth.userId || "";
   const primaryEmail = profile?.primaryEmail ?? "";
   const emailVerified = profile?.emailVerified ?? false;
@@ -102,11 +125,11 @@ export function ProfileSection() {
     if (!file) return;
     setPhotoError(undefined);
     if (!ALLOWED_AVATAR_TYPES.has(file.type)) {
-      setPhotoError(t("account.profile.photoInvalidType"));
+      setPhotoError(PhotoError.InvalidType);
       return;
     }
     if (file.size > MAX_AVATAR_DATA_URI_BYTES) {
-      setPhotoError(t("account.profile.photoTooLarge"));
+      setPhotoError(PhotoError.TooLarge);
       return;
     }
     try {
@@ -114,12 +137,12 @@ export function ProfileSection() {
       if (
         new TextEncoder().encode(dataUrl).byteLength > MAX_AVATAR_DATA_URI_BYTES
       ) {
-        setPhotoError(t("account.profile.photoTooLarge"));
+        setPhotoError(PhotoError.TooLarge);
         return;
       }
       setDraft((prev) => ({ ...prev, avatarUrl: dataUrl }));
     } catch {
-      setPhotoError(t("account.profile.photoReadFailed"));
+      setPhotoError(PhotoError.ReadFailed);
     }
   };
 
@@ -131,10 +154,8 @@ export function ProfileSection() {
     const trimmedUsername = username.trim();
     const invalidUsername =
       trimmedUsername !== "" && !USERNAME_PATTERN.test(trimmedUsername);
-    setNameError(checkedName.ok ? undefined : checkedName.error);
-    setUsernameError(
-      invalidUsername ? t("account.profile.usernameInvalid") : undefined,
-    );
+    setRejectedName(checkedName.ok ? undefined : displayName);
+    setUsernameRejected(invalidUsername);
     if (!checkedName.ok || invalidUsername) return;
 
     setSaving(true);
@@ -205,7 +226,9 @@ export function ProfileSection() {
                       ref={fileInputRef}
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
-                      className="visually-hidden"
+                      // The Upload photo button opens the picker. `hidden`
+                      // keeps the input out of the tab order.
+                      hidden
                       onChange={onPhotoSelected}
                     />
                     <Button
@@ -232,9 +255,9 @@ export function ProfileSection() {
                   <p className="muted profile-photo-hint">
                     {t("account.profile.photoHint")}
                   </p>
-                  {photoError ? (
+                  {photoError !== undefined ? (
                     <p className="dui-text-field-error" role="alert">
-                      {photoError}
+                      {t(PHOTO_ERROR_MESSAGES[photoError])}
                     </p>
                   ) : null}
                 </div>
@@ -247,7 +270,7 @@ export function ProfileSection() {
                 onChange={(event) => {
                   const value = event.target.value;
                   setDraft((prev) => ({ ...prev, displayName: value }));
-                  if (nameError) setNameError(undefined);
+                  setRejectedName(undefined);
                 }}
               />
 
@@ -259,7 +282,7 @@ export function ProfileSection() {
                 onChange={(event) => {
                   const value = event.target.value;
                   setDraft((prev) => ({ ...prev, username: value }));
-                  if (usernameError) setUsernameError(undefined);
+                  setUsernameRejected(false);
                 }}
               />
 
