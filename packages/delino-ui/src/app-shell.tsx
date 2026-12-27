@@ -93,7 +93,8 @@ export function useAppShellNav(): AppShellNavContextValue | null {
 /**
  * Coordinates mobile navigation drawer state between an `AppTopBar` and a
  * nested `AppSidebar` (or an embedded product listening to the mobile nav
- * custom events). `AppShell` provides one automatically when none is present.
+ * custom events). Mount directly around a shared top bar and embedded product,
+ * or pass `mobileNavDrawer` to `AppShell` when a top bar is present.
  */
 export function AppShellNavProvider({ children }: { children: ReactNode }) {
   const [sidebarCount, setSidebarCount] = useState(0);
@@ -424,10 +425,11 @@ export interface AppSidebarProps {
 }
 
 /**
- * Grouped left sidebar on desktop (`> 900px`) that collapses into a slide-in
- * left `Drawer` on compact viewports (`<= 900px`) when mounted inside an
- * `AppShell` or `AppShellNavProvider`. Falls back to a horizontal scrollable
- * strip if rendered standalone without a navigation provider.
+ * Grouped left sidebar on desktop that collapses into a slide-in left `Drawer`
+ * on compact viewports (`<= 900px`) when mounted inside an `AppShellNavProvider`
+ * (or an `AppShell` with `mobileNavDrawer` and a `topBar`). Otherwise keeps the
+ * default inline layout (240px vertical column above `760px` and horizontal
+ * scrollable strip at `<= 760px`).
  */
 export function AppSidebar({
   "aria-label": ariaLabel,
@@ -535,6 +537,12 @@ export interface AppShellProps {
   /** Optional full-width alert rendered directly below the top bar. */
   belowTopBar?: ReactNode;
   narrow?: boolean;
+  /**
+   * Opts this shell into slide-in mobile drawer navigation at `<= 900px`.
+   * Requires a `topBar` (or an enclosing `AppShellNavProvider`) so the drawer
+   * always has an opener.
+   */
+  mobileNavDrawer?: boolean;
   children: ReactNode;
   className?: string;
 }
@@ -548,12 +556,18 @@ export function AppShell({
   sidebar,
   belowTopBar,
   narrow = false,
+  mobileNavDrawer = false,
   children,
   className,
 }: AppShellProps) {
   const existingNav = useAppShellNav();
+  const shouldWrapWithNav = !existingNav && mobileNavDrawer && Boolean(topBar);
+  const drawerEnabled = Boolean(existingNav) || shouldWrapWithNav;
   const content = (
-    <div className={joinClassName("dui-app-shell", className)}>
+    <div
+      className={joinClassName("dui-app-shell", className)}
+      data-mobile-nav={drawerEnabled ? "drawer" : undefined}
+    >
       {topBar}
       {belowTopBar}
       {sidebar ? (
@@ -580,9 +594,9 @@ export function AppShell({
       )}
     </div>
   );
-  return existingNav ? (
-    content
-  ) : (
+  return shouldWrapWithNav ? (
     <AppShellNavProvider>{content}</AppShellNavProvider>
+  ) : (
+    content
   );
 }

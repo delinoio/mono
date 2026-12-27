@@ -2471,7 +2471,7 @@
     font-size: 13px;
   }
 
-  @media not all and (max-width: 900px) {
+  @media not all and (max-width: 760px) {
     .dui-sidebar {
       position: sticky;
       top: calc(var(--topbar-height, 56px) + 24px);
@@ -2730,6 +2730,18 @@
       flex-shrink: 0;
     }
 
+    .dui-app-shell[data-mobile-nav="drawer"] .dui-app-body {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+      padding: 16px;
+    }
+
+    .dui-app-shell[data-mobile-nav="drawer"] .dui-app-main-standalone {
+      padding: 16px;
+    }
+  }
+
+  @media (max-width: 760px) {
     .dui-app-body {
       grid-template-columns: minmax(0, 1fr);
       gap: 16px;

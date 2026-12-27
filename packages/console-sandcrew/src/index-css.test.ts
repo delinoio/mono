@@ -10,7 +10,6 @@ const uiCss = readFileSync(
 );
 
 const COMPACT_QUERY = "(max-width: 760px)";
-const DELINO_UI_COMPACT_QUERY = "(max-width: 900px)";
 
 describe("responsive navigation", () => {
   test("leaves the sticky navigation offset to delino-ui", () => {
@@ -21,13 +20,13 @@ describe("responsive navigation", () => {
     )) {
       expect(body).not.toMatch(/(?:^|[\s;])(?:position|top|inset[\w-]*)\s*:/);
     }
-    // The sticky range is the exact complement of the delino-ui compact query. A
+    // The sticky range is the exact complement of the compact query. A
     // min-width bound would leave fractional widths without a sticky navigation.
     expect(css).toContain(`@media ${COMPACT_QUERY} {`);
     const sticky =
       /@media ([^{]+) \{\s*\.dui-sidebar \{\s*position: sticky;\s*top: calc\(var\(--topbar-height/.exec(
         uiCss,
       );
-    expect(sticky?.[1]).toBe(`not all and ${DELINO_UI_COMPACT_QUERY}`);
+    expect(sticky?.[1]).toBe(`not all and ${COMPACT_QUERY}`);
   });
 });
