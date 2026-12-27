@@ -51,6 +51,7 @@
   "enum.sessionState.ended": "終了",
   "enum.permissionMode.autoApprove": "自動承認",
   "enum.permissionMode.ask": "ツールの実行前に確認",
+  "enum.permissionMode.readOnly": "読み取り専用",
   "errors.permissionDenied": "この操作を行う権限がありません。",
   "session.untitled": "無題のセッション",
   "auth.signIn": "Delino でログイン",

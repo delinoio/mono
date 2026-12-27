@@ -51,6 +51,7 @@
   "enum.sessionState.ended": "종료됨",
   "enum.permissionMode.autoApprove": "자동 승인",
   "enum.permissionMode.ask": "도구 실행 전 확인",
+  "enum.permissionMode.readOnly": "읽기 전용",
   "errors.permissionDenied": "이 작업을 수행할 권한이 없습니다.",
   "session.untitled": "제목 없는 세션",
   "auth.signIn": "Delino로 로그인",
