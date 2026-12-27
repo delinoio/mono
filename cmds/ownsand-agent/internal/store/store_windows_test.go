@@ -567,11 +567,27 @@ func TestWipeLocalDataKeepsACL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The sentinel is still there if the wipe keeps the directory.
+	sentinel := s.Path(VMsDir, "sentinel")
+	if err := os.WriteFile(sentinel, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := wipeLocalData(t, s); err != nil {
 		t.Fatal(err)
 	}
-	aces, _ := dacl(t, s.Path(VMsDir))
+	if _, err := os.Stat(sentinel); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("sentinel after the wipe: %v, want absent", err)
+	}
+	aces, protected := dacl(t, s.Path(VMsDir))
+	if protected {
+		t.Errorf("%s: protected DACL, want inherited entries", s.Path(VMsDir))
+	}
 	assertOnlyTrusted(t, s.Path(VMsDir), aces)
+	for _, a := range aces {
+		if !a.inherited {
+			t.Errorf("%s: explicit ACE for %s, want inherited", s.Path(VMsDir), a.sid)
+		}
+	}
 }
 
 func TestOwnerAllowed(t *testing.T) {
