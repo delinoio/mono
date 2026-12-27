@@ -91,6 +91,8 @@ export function createFakeLogtoAccountClient(
     ],
     totp: { id: "totp-1", createdAt: "2025-11-08T00:00:00Z" },
     backupCodes: { id: "bc-1", remaining: 8, total: 10 },
+    mfaEnabled: true,
+    mfaSettings: { skipMfaOnSignIn: false, enabled: true, required: false },
     connectedProviderCount: 2,
     ...overrides.security,
   };

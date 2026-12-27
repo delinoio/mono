@@ -357,6 +357,16 @@ describe("createLogtoAccountClient", () => {
             headers: { "Content-Type": "application/json" },
           });
         }
+        if (url.endsWith("/api/my-account/mfa-settings")) {
+          return new Response(
+            JSON.stringify({
+              skipMfaOnSignIn: false,
+              enabled: true,
+              required: false,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
         return new Response(null, { status: 404 });
       });
 
@@ -370,8 +380,134 @@ describe("createLogtoAccountClient", () => {
         apiAvailable: false,
         hasPassword: false,
         passkeys: [],
+        mfaEnabled: false,
         connectedProviderCount: 0,
       });
+    },
+  );
+
+  test.each([401, 403])(
+    "getSecurity marks apiAvailable false when only mfa-settings returns %i",
+    async (settingsStatus) => {
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/api/my-account")) {
+          return new Response(
+            JSON.stringify({ hasPassword: true, identities: { github: {} } }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/api/my-account/mfa-verifications")) {
+          return new Response(
+            JSON.stringify([
+              { id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" },
+            ]),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/api/my-account/mfa-settings")) {
+          return new Response(JSON.stringify({ message: "denied" }), {
+            status: settingsStatus,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+      const result = await client.getSecurity();
+
+      expect(result).toEqual({
+        apiAvailable: false,
+        hasPassword: false,
+        passkeys: [],
+        mfaEnabled: false,
+        connectedProviderCount: 0,
+      });
+    },
+  );
+
+  test.each([
+    {
+      name: "optional skip overrides configured TOTP",
+      mfas: [{ id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" }],
+      settings: { skipMfaOnSignIn: true, enabled: false, required: false },
+      expected: false,
+    },
+    {
+      name: "skipMfaOnSignIn alone disables MFA even with TOTP",
+      mfas: [{ id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" }],
+      settings: { skipMfaOnSignIn: true },
+      expected: false,
+    },
+    {
+      name: "explicit enabled=false disables MFA even with TOTP",
+      mfas: [{ id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" }],
+      settings: { skipMfaOnSignIn: false, enabled: false, required: false },
+      expected: false,
+    },
+    {
+      name: "required=true overrides skipMfaOnSignIn and enabled=false",
+      mfas: [{ id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" }],
+      settings: { skipMfaOnSignIn: true, enabled: false, required: true },
+      expected: true,
+    },
+    {
+      name: "enabled=true without skip enables MFA",
+      mfas: [{ id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" }],
+      settings: { skipMfaOnSignIn: false, enabled: true, required: false },
+      expected: true,
+    },
+    {
+      name: "omitted enabled falls back to configured factor presence (present)",
+      mfas: [{ id: "totp-1", type: "Totp", createdAt: "2026-01-01T00:00:00Z" }],
+      settings: { skipMfaOnSignIn: false },
+      expected: true,
+    },
+    {
+      name: "omitted enabled falls back to configured factor presence (absent)",
+      mfas: [],
+      settings: { skipMfaOnSignIn: false },
+      expected: false,
+    },
+  ])(
+    "getSecurity derives mfaEnabled from /api/my-account/mfa-settings: $name",
+    async ({ mfas, settings, expected }) => {
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/api/my-account")) {
+          return new Response(
+            JSON.stringify({ hasPassword: true, identities: {} }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/api/my-account/mfa-verifications")) {
+          return new Response(JSON.stringify(mfas), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/api/my-account/mfa-settings")) {
+          return new Response(JSON.stringify(settings), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      const client = createLogtoAccountClient(
+        "https://auth.delino.test",
+        async () => "account-token",
+      );
+      const result = await client.getSecurity();
+
+      expect(result.apiAvailable).toBe(true);
+      expect(result.mfaEnabled).toBe(expected);
+      expect(result.mfaSettings).toEqual(settings);
     },
   );
 });

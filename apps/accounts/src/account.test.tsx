@@ -197,6 +197,30 @@ describe("account management pages", () => {
     expect(logtoAccount.openedUrls[0]).toContain("/account/security?");
   });
 
+  test("Security: shows Not enabled MFA badge when verification is skipped despite configured TOTP", async () => {
+    const logtoAccount = createFakeLogtoAccountClient({
+      security: {
+        totp: { id: "totp-1", createdAt: "2025-11-08T00:00:00Z" },
+        backupCodes: { id: "bc-1", remaining: 8, total: 10 },
+        mfaEnabled: false,
+        mfaSettings: {
+          skipMfaOnSignIn: true,
+          enabled: false,
+          required: false,
+        },
+      },
+    });
+    renderApp("/account/security", { logtoAccount });
+
+    const mfaHeading = await screen.findByRole("heading", {
+      name: "Two-factor authentication",
+    });
+    const mfaSection = mfaHeading.closest("section")!;
+    expect(within(mfaSection).getByText("Not enabled")).toBeTruthy();
+    expect(within(mfaSection).queryByText("Enabled")).toBeNull();
+    expect(within(mfaSection).getByText("Configured")).toBeTruthy();
+  });
+
   test("Sessions: shows current session as non-revocable and signs out other sessions and apps", async () => {
     const logtoAccount = createFakeLogtoAccountClient();
     renderApp("/account/sessions", { logtoAccount });

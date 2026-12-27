@@ -28,6 +28,12 @@ export interface LogtoPasskey {
   lastUsedAt?: string;
 }
 
+export interface LogtoMfaSettings {
+  skipMfaOnSignIn: boolean;
+  enabled?: boolean;
+  required?: boolean;
+}
+
 export interface LogtoSecurityState {
   /** False when the tenant Account API is unavailable or denied. */
   apiAvailable: boolean;
@@ -43,6 +49,10 @@ export interface LogtoSecurityState {
     remaining: number;
     total: number;
   };
+  /** Effective MFA verification policy from `/api/my-account/mfa-settings`. */
+  mfaEnabled: boolean;
+  /** Raw MFA verification settings from `/api/my-account/mfa-settings`. */
+  mfaSettings?: LogtoMfaSettings;
   /** Number of linked social providers (used for last sign-in method guard). */
   connectedProviderCount: number;
 }
@@ -198,6 +208,12 @@ interface RawMfaVerification {
   codes?: unknown[];
 }
 
+interface RawMfaSettings {
+  skipMfaOnSignIn?: boolean;
+  enabled?: boolean;
+  required?: boolean;
+}
+
 interface RawSession {
   payload?: {
     uid?: string;
@@ -321,6 +337,26 @@ function formatSignInLocation(
   return parts.length > 0 ? parts.join(", ") : undefined;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function resolveMfaEnabled(
+  settings: RawMfaSettings,
+  hasConfiguredMfaFactor: boolean,
+): boolean {
+  if (settings.required === true) {
+    return true;
+  }
+  if (settings.skipMfaOnSignIn === true) {
+    return false;
+  }
+  if (typeof settings.enabled === "boolean") {
+    return settings.enabled;
+  }
+  return hasConfiguredMfaFactor;
+}
+
 function extractRawSessions(
   data: { sessions?: RawSession[] } | RawSession[] | undefined,
 ): RawSession[] | undefined {
@@ -424,15 +460,23 @@ export function createLogtoAccountClient(
       openUrl(url);
     },
     async getSecurity(): Promise<LogtoSecurityState> {
-      const [accountRes, mfaRes] = await Promise.all([
+      const [accountRes, mfaRes, mfaSettingsRes] = await Promise.all([
         request<RawMyAccount>("/api/my-account"),
         request<RawMfaVerification[]>("/api/my-account/mfa-verifications"),
+        request<RawMfaSettings>("/api/my-account/mfa-settings"),
       ]);
-      if (!accountRes.ok || !mfaRes.ok || !Array.isArray(mfaRes.data)) {
+      if (
+        !accountRes.ok ||
+        !mfaRes.ok ||
+        !Array.isArray(mfaRes.data) ||
+        !mfaSettingsRes.ok ||
+        !isPlainObject(mfaSettingsRes.data)
+      ) {
         return {
           apiAvailable: false,
           hasPassword: false,
           passkeys: [],
+          mfaEnabled: false,
           connectedProviderCount: 0,
         };
       }
@@ -448,6 +492,20 @@ export function createLogtoAccountClient(
         }));
       const totpItem = mfas.find((item) => item.type === "Totp");
       const backupItem = mfas.find((item) => item.type === "BackupCode");
+      const rawMfaSettings = mfaSettingsRes.data;
+      const mfaSettings: LogtoMfaSettings = {
+        skipMfaOnSignIn: Boolean(rawMfaSettings.skipMfaOnSignIn),
+        ...(typeof rawMfaSettings.enabled === "boolean"
+          ? { enabled: rawMfaSettings.enabled }
+          : {}),
+        ...(typeof rawMfaSettings.required === "boolean"
+          ? { required: rawMfaSettings.required }
+          : {}),
+      };
+      const mfaEnabled = resolveMfaEnabled(
+        mfaSettings,
+        Boolean(totpItem || backupItem),
+      );
       const identities = accountRes.data.identities ?? {};
       return {
         apiAvailable: true,
@@ -465,6 +523,8 @@ export function createLogtoAccountClient(
                 : 10,
             }
           : undefined,
+        mfaEnabled,
+        mfaSettings,
         connectedProviderCount: Object.keys(identities).length,
       };
     },

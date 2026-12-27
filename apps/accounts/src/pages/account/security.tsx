@@ -114,7 +114,7 @@ export function SecuritySection() {
     (data?.hasPassword ? 1 : 0) +
     (data?.connectedProviderCount ?? 0);
   const canRemovePasskey = totalSignInMethods > 1;
-  const hasMfa = Boolean(data?.totp || data?.backupCodes);
+  const hasMfa = Boolean(data?.mfaEnabled);
 
   return (
     <>
