@@ -19,7 +19,9 @@ const (
 	// ScopeBilling is the scope of the user services.
 	ScopeBilling = "accounts:billing"
 	// ScopeReportUsage is the scope of the service-facing UsageService.
-	ScopeReportUsage = "accounts:report-usage"
+	ScopeReportUsage   = "accounts:report-usage"
+	ScopeOrganizations = "accounts:organizations"
+	ScopeProductAccess = "accounts:product-access"
 )
 
 // TokenKind is the kind of Logto access token that a service accepts.
@@ -57,6 +59,8 @@ type Policy map[string]Requirement
 // DefaultPolicy is the requirement of every mounted service. Add the entry of
 // a service in the change that mounts its handler.
 var DefaultPolicy = Policy{
+	accountsv1connect.OrganizationServiceName:   {Scope: ScopeOrganizations, Kind: TokenKindUser},
+	accountsv1connect.ProductAccessServiceName:  {Scope: ScopeProductAccess, Kind: TokenKindMachineToMachine},
 	accountsv1connect.AccountServiceName:        {Scope: ScopeBilling, Kind: TokenKindUser},
 	accountsv1connect.BillingAccountServiceName: {Scope: ScopeBilling, Kind: TokenKindUser},
 	accountsv1connect.CreditServiceName:         {Scope: ScopeBilling, Kind: TokenKindUser},

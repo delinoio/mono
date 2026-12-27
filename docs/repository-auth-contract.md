@@ -49,6 +49,8 @@ Backend services must validate every Logto access token before they trust it. Fo
 
 ## Service-to-service calls
 
+The [shared organization API](protos-accounts-api-contract.md#shared-organizations) separates `accounts:organizations` (users) from `accounts:product-access` (machines). Only product clients mapped by Accounts may check their own product's grants and report first use. Use the verified subject, not a user ID supplied by an untrusted client. This access does not authorize calls to another product or to billing operations.
+
 - A backend service that calls another Delino API server-to-server uses a Logto machine-to-machine access token (the client credentials grant of its own machine-to-machine application in the shared tenant). The token's audience is the target API resource, and it carries the scope that the target operation requires. It is a Logto access token, so it needs no [documented exception](#documented-exceptions).
 - The target validates it like every access token. Logto client credentials tokens carry the application ID as `sub`, equal to `client_id`. A target that has operations only for services accepts only such machine-to-machine tokens there, and rejects machine-to-machine tokens on operations for users, except under the on-behalf-of rule below.
 - The target trusts the machine credential and its scope, not an end user. A calling service checks its own authorization of the user before it calls on the user's behalf, except for a read-only lookup of the user's own membership that its contract records and that the check itself needs.

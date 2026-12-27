@@ -246,7 +246,8 @@ func newEnv(t testing.TB, lookup directory.Directory, resendURL string, opts []O
 		CORSOrigins: []string{WebOrigin},
 		WebOrigin:   WebOrigin,
 
-		UsageClients: map[string][]accountsv1.ServiceId{UsageClientID: {accountsv1.ServiceId_SERVICE_ID_OWNSAND}},
+		UsageClients:   map[string][]accountsv1.ServiceId{UsageClientID: {accountsv1.ServiceId_SERVICE_ID_OWNSAND}},
+		ProductClients: map[string]accountsv1.Product{UsageClientID: accountsv1.Product_PRODUCT_OWNSAND},
 	})
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
@@ -279,6 +280,16 @@ func (b bearer) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.
 func (e *Env) Client(token string) accountsv1connect.BillingAccountServiceClient {
 	return accountsv1connect.NewBillingAccountServiceClient(http.DefaultClient, e.URL,
 		connect.WithInterceptors(bearer(token)))
+}
+
+func (e *Env) Organizations(user string) accountsv1connect.OrganizationServiceClient {
+	token := e.Issuer.Sign(e.t, authtest.Claims{Subject: user, ClientID: "web-app", Scopes: []string{auth.ScopeOrganizations}})
+	return accountsv1connect.NewOrganizationServiceClient(http.DefaultClient, e.URL, connect.WithInterceptors(bearer(token)))
+}
+
+func (e *Env) ProductAccess(client string) accountsv1connect.ProductAccessServiceClient {
+	token := e.Issuer.MachineToken(e.t, client, auth.ScopeProductAccess)
+	return accountsv1connect.NewProductAccessServiceClient(http.DefaultClient, e.URL, connect.WithInterceptors(bearer(token)))
 }
 
 // Credit returns a CreditService client that sends a valid user access

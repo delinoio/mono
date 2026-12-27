@@ -366,7 +366,8 @@ func newHandler(cfg config.Config, database *db.DB, logger *slog.Logger, appMetr
 		CORSOrigins: cfg.CORSOrigins,
 		WebOrigin:   cfg.WebOrigin,
 
-		UsageClients: cfg.UsageServiceClients,
+		UsageClients:   cfg.UsageServiceClients,
+		ProductClients: cfg.ProductAccessClients,
 	}), billingService, nil
 }
 

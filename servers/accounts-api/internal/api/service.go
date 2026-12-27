@@ -45,7 +45,8 @@ type Deps struct {
 	WebOrigin string
 	// UsageClients maps each machine-to-machine client ID to the services
 	// whose UsageService RPCs it may call (USAGE_SERVICE_CLIENTS).
-	UsageClients map[string][]accountsv1.ServiceId
+	UsageClients   map[string][]accountsv1.ServiceId
+	ProductClients map[string]accountsv1.Product
 }
 
 // Service is the shared state of the Connect services.
@@ -58,7 +59,8 @@ type Service struct {
 	now       func() time.Time
 	webOrigin string
 
-	usageClients map[string][]accountsv1.ServiceId
+	usageClients   map[string][]accountsv1.ServiceId
+	productClients map[string]accountsv1.Product
 }
 
 // New returns the shared service state.
@@ -75,7 +77,8 @@ func New(deps Deps) *Service {
 		now:       deps.Now,
 		webOrigin: deps.WebOrigin,
 
-		usageClients: deps.UsageClients,
+		usageClients:   deps.UsageClients,
+		productClients: deps.ProductClients,
 	}
 }
 
@@ -115,6 +118,8 @@ func (s *Service) Mounts(interceptors ...connect.Interceptor) []server.Mount {
 		mounts = append(mounts, server.Mount{Path: path, Handler: handler})
 	}
 	add(accountsv1connect.NewAccountServiceHandler(&AccountHandler{s}, opts...))
+	add(accountsv1connect.NewOrganizationServiceHandler(&OrganizationHandler{s}, opts...))
+	add(accountsv1connect.NewProductAccessServiceHandler(&OrganizationHandler{s}, opts...))
 	add(accountsv1connect.NewBillingAccountServiceHandler(&BillingAccountHandler{s}, opts...))
 	add(accountsv1connect.NewCreditServiceHandler(&CreditHandler{s}, opts...))
 	add(accountsv1connect.NewBillingUsageServiceHandler(&BillingUsageHandler{s}, opts...))
