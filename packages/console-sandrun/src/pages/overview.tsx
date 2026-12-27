@@ -49,6 +49,7 @@ import {
   waitingInQueueOrder,
 } from "../queue.ts";
 import { Link, orgPath, RouteId, useRouter } from "../router.tsx";
+import { useMobileTableLayout } from "../use-media-query.ts";
 import { useQueueWaitClock } from "../use-queue-wait-clock.ts";
 import { useRefreshRejectedLink } from "../use-refresh-rejected-link.ts";
 
@@ -110,6 +111,7 @@ export function OverviewPage() {
   const [streamError, setStreamError] = useState<unknown>();
   const [attempt, setAttempt] = useState(0);
   const now = useQueueWaitClock();
+  const mobileCards = useMobileTableLayout();
   useEffect(() => {
     const abort = new AbortController();
     const work = createClient(WorkService, transport);
@@ -253,6 +255,46 @@ export function OverviewPage() {
           <Empty title={t("overview.queue.empty.title")}>
             {t("overview.queue.empty.description")}
           </Empty>
+        ) : mobileCards ? (
+          <ul className="data-card-list" aria-label={t("overview.queue.title")}>
+            {waiting.map((r, index) => (
+              <li key={r.requestId} className="data-card">
+                <div className="data-card-head">
+                  <span className="data-card-title">
+                    <ShortId id={r.requestId} />
+                  </span>
+                  <span className="data-card-status">
+                    <StateBadge
+                      text={t(enumLabel(labels.priority, r.priority))}
+                      tone={priorityTone(r.priority)}
+                    />
+                  </span>
+                </div>
+                <dl className="data-card-fields">
+                  <div className="data-card-field">
+                    <dt>{t("overview.queue.column.position")}</dt>
+                    <dd>{formatNumber(index + 1)}</dd>
+                  </div>
+                  <div className="data-card-field">
+                    <dt>{t("common.column.kind")}</dt>
+                    <dd>{t(enumLabel(labels.workloadKind, r.kind))}</dd>
+                  </div>
+                  <div className="data-card-field">
+                    <dt>{t("common.column.profile")}</dt>
+                    <dd>
+                      {profileNames?.get(r.runnerProfileId) ?? (
+                        <ShortId id={r.runnerProfileId} />
+                      )}
+                    </dd>
+                  </div>
+                  <div className="data-card-field">
+                    <dt>{t("overview.queue.column.waiting")}</dt>
+                    <dd>{formatSpan(queueWaitMs(r, now) ?? 0, i18n)}</dd>
+                  </div>
+                </dl>
+              </li>
+            ))}
+          </ul>
         ) : (
           <div
             className="table-wrap table-wrap-inset"
@@ -392,6 +434,7 @@ function DeviceCapacityTable({
   formatNumber: Intl.NumberFormat["format"];
 }) {
   const { t } = useI18n();
+  const mobileCards = useMobileTableLayout();
   const capacity = useQuery(WorkService.method.getCapacity, { organizationId });
   // After a rejected key, the Overview swaps this table for the key replacement
   // guidance instead of offering a retry that cannot succeed. Other failures
@@ -404,6 +447,19 @@ function DeviceCapacityTable({
           <Empty title={t("overview.devices.empty.title")}>
             {t("overview.devices.empty.description")}
           </Empty>
+        ) : mobileCards ? (
+          <ul
+            className="data-card-list"
+            aria-label={t("overview.devices.table")}
+          >
+            {data.devices.map((d) => (
+              <DeviceCard
+                key={d.ownsandDeviceId}
+                device={d}
+                formatNumber={formatNumber}
+              />
+            ))}
+          </ul>
         ) : (
           <div
             className="table-wrap table-wrap-inset"
@@ -550,5 +606,127 @@ function DeviceRow({
         ) : null}
       </td>
     </tr>
+  );
+}
+
+function DeviceCard({
+  device: d,
+  formatNumber,
+}: {
+  device: DeviceCapacity;
+  formatNumber: Intl.NumberFormat["format"];
+}) {
+  const { lang, t } = useI18n();
+  const runners = d.runners.reduce((sum, r) => sum + r.count, 0);
+  const vcpuUsed = d.allocation?.vcpuCount ?? 0n;
+  const vcpuLimit = d.effectiveVcpuLimit;
+  const memUsed = d.allocation?.memoryMib ?? 0n;
+  const memLimit = d.limits?.memoryMib ?? 0n;
+  const diskUsed = d.allocation?.diskGib ?? 0n;
+  const diskLimit = d.limits?.diskGib ?? 0n;
+  return (
+    <li className="data-card">
+      <div className="data-card-head">
+        <span className="data-card-title">
+          {d.name || <ShortId id={d.ownsandDeviceId} />}
+        </span>
+        <span className="data-card-status">
+          <StateBadge
+            text={t(enumLabel(labels.deviceState, d.state))}
+            tone={
+              d.state === DeviceState.ONLINE
+                ? BadgeVariant.Success
+                : BadgeVariant.Neutral
+            }
+          />
+        </span>
+      </div>
+      <dl className="data-card-fields">
+        <div className="data-card-field">
+          <dt>{t("overview.devices.column.platform")}</dt>
+          <dd>
+            {d.hostOs} · {d.arch}
+          </dd>
+        </div>
+        <div className="data-card-field">
+          <dt>{t("overview.devices.column.runners")}</dt>
+          <dd>
+            {formatNumber(runners)}
+            {d.runners.length > 0 ? (
+              <span className="muted">
+                {" "}
+                {t("overview.devices.runnerBreakdown", {
+                  runners: new Intl.ListFormat(lang, {
+                    type: "unit",
+                    style: "short",
+                  }).format(
+                    d.runners
+                      .filter((r) => r.count > 0)
+                      .map((r) =>
+                        t("overview.devices.runnerCount", {
+                          state: t(enumLabel(labels.runnerState, r.state)),
+                          count: formatNumber(r.count),
+                        }),
+                      ),
+                  ),
+                })}
+              </span>
+            ) : null}
+          </dd>
+        </div>
+        <div className="data-card-field data-card-field-wide">
+          <dt>{t("overview.devices.column.vcpus")}</dt>
+          <dd>
+            <div className="meter-cell">
+              <span>
+                {t("overview.devices.vcpuUsage", {
+                  used: formatNumber(vcpuUsed),
+                  limit: formatNumber(vcpuLimit),
+                })}
+                {d.limits !== undefined &&
+                d.limits.vcpuOvercommitPercent !== 100 ? (
+                  <span className="muted">
+                    {" "}
+                    {t("overview.devices.overcommit", {
+                      vcpus: formatNumber(d.limits.vcpuCount),
+                      percent: formatNumber(d.limits.vcpuOvercommitPercent),
+                    })}
+                  </span>
+                ) : null}
+              </span>
+              <ResourceMeter percent={usagePercent(vcpuUsed, vcpuLimit)} />
+            </div>
+          </dd>
+        </div>
+        <div className="data-card-field data-card-field-wide">
+          <dt>{t("overview.devices.column.memory")}</dt>
+          <dd>
+            <div className="meter-cell">
+              <span>
+                {t("overview.devices.memoryUsage", {
+                  used: formatNumber(memUsed),
+                  limit: formatNumber(memLimit),
+                })}
+              </span>
+              <ResourceMeter percent={usagePercent(memUsed, memLimit)} />
+            </div>
+          </dd>
+        </div>
+        <div className="data-card-field data-card-field-wide">
+          <dt>{t("overview.devices.column.disk")}</dt>
+          <dd>
+            <div className="meter-cell">
+              <span>
+                {t("overview.devices.diskUsage", {
+                  used: formatNumber(diskUsed),
+                  limit: formatNumber(diskLimit),
+                })}
+              </span>
+              <ResourceMeter percent={usagePercent(diskUsed, diskLimit)} />
+            </div>
+          </dd>
+        </div>
+      </dl>
+    </li>
   );
 }
