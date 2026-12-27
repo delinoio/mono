@@ -216,6 +216,7 @@ End reasons:
 ### Collector
 
 - The lease holder keeps one `AttachDevSessionExec` stream of the bridge exec for each session whose dev session is `RUNNING`. It continues the stream after each SandRun rotation from the next stdout offset.
+- Guest file reads: when a `ReadDevSessionFile` stream ends with OK before `end` ([SandRun API contract](protos-sandrun-api-contract.md)), SandCrew continues the same read from the next unread offset. The read fails after three consecutive attempts that deliver no data, and an attempt that delivers data restarts that count. This applies to the replay read of the guest event log and to the `auth.json` read.
 - Each exec stream response wraps one event ([SandRun API contract](protos-sandrun-api-contract.md)). A response without an event breaks its stream: it confirms no exec, and the collector waits and attaches again. A bridge start that receives one in place of the first event attaches to the same exec ID.
 - A database failure while the collector records an attach does not end it. It waits, longer after each repeated failure, and attaches again. The failure starts no recovery, also when the failed commit applied. Only an ended or deleted session ends the collector.
 - It splits stdout into lines and parses each line as a `BridgeEvent`. It stores an event only when its `sequence` is the stored last sequence plus 1, ignores events with a lower sequence and handles `credential_update` without storing it. stderr is never stored; the collector counts its bytes only.

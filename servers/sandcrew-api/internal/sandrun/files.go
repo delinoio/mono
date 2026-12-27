@@ -50,20 +50,23 @@ func WriteFile(ctx context.Context, api API, dev Dev, path string, data []byte, 
 }
 
 // ReadFile passes the bytes of one snapshot of a guest file from offset to
-// the callback. It continues the snapshot when SandRun rotates the stream.
+// the callback. It continues the snapshot when SandRun rotates the stream, and
+// fails after three consecutive attempts that deliver no data.
 func ReadFile(ctx context.Context, api API, dev Dev, path string, offset int64, chunk func([]byte) error) error {
 	id, err := uuidv7.NewString()
 	if err != nil {
 		return err
 	}
 	req := &sandrunv1.ReadDevSessionFileRequest{OrganizationId: dev.OrganizationID, DevSessionId: dev.ID, ReadId: id, Path: path, Offset: offset}
-	for empty := 0; empty < 3; empty++ {
+	for empty := 0; empty < 3; {
 		done, progress, err := readOnce(ctx, api, dev.User, req, chunk)
 		if err != nil || done {
 			return err
 		}
 		if progress {
 			empty = 0
+		} else {
+			empty++
 		}
 	}
 	return errFile
