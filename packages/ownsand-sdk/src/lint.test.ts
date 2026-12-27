@@ -211,13 +211,19 @@ describe("ownsand-sdk lint module extensions", () => {
   );
 
   test.each([".test.mts", ".test.cts"])(
-    "allows console in %s test sources",
+    "rejects %s files, which Rstest does not run",
     (extension) => {
-      const result = lint({
-        [`a${extension}`]: `${header}\nconsole.log("x");\n`,
-      });
-      expect(result.status).toBe(0);
-      expect(result.stderr).toBe("");
+      const name = join("nested", `a${extension}`);
+      const hint = `${name}: Rstest does not run this test suffix; rename the file to use the .test.ts suffix\n`;
+      const quiet = lint({ [name]: `${header}\nexport const a = 1;\n` });
+      expect(quiet.status).toBe(1);
+      expect(quiet.stderr).toBe(hint);
+      // The unsupported suffix gets no console exemption either.
+      const logging = lint({ [name]: `${header}\nconsole.log("x");\n` });
+      expect(logging.status).toBe(1);
+      expect(logging.stderr).toBe(
+        `${hint}${name}: the SDK must not log through console\n`,
+      );
     },
   );
 });
