@@ -25,7 +25,7 @@
   "auth.signIn": "Sign in with Delino",
   "auth.code": "Check this code in your browser to finish signing in.",
   "auth.signOut": "Sign out",
-  "auth.disabled": "Sign-in is unavailable in this build. Install a configured version of Lino Desktop.",
+  "auth.disabled": "Sign-in is unavailable in this build. Install a configured version of Lino.",
   "auth.failed": "Sign-in failed. Please try again.",
   "auth.expired": "Your session expired. Sign in again.",
   "auth.account": "Manage Delino account",
