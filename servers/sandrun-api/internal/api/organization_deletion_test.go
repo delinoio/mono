@@ -1042,3 +1042,85 @@ func TestOrganizationDeletionIntentIgnoresSessionDefaultIsolation(t *testing.T) 
 	}
 	t.Log("With a repeatable read database default, a deletion that waited for the organization row lock re-read the committed row and succeeded.")
 }
+
+// TestOrganizationDeletionFinalTransactionIgnoresSessionDefaultIsolation
+// commits a change to the organization row while the final deletion
+// transaction waits for its row lock. The preparation hook pauses the request
+// between the intent commit and that transaction, so both default isolation
+// levels reach the same lock wait. Under an inherited REPEATABLE READ default
+// the transaction would fail with a serialization error (40001), run the abort
+// hooks and return Internal.
+func TestOrganizationDeletionFinalTransactionIgnoresSessionDefaultIsolation(t *testing.T) {
+	for _, isolation := range []pgx.TxIsoLevel{pgx.ReadCommitted, pgx.RepeatableRead} {
+		t.Run(string(isolation), func(t *testing.T) {
+			var committed, aborted atomic.Int32
+			preparing := make(chan struct{})
+			resume := make(chan struct{})
+			env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
+				r.OnOrganizationDeletion(api.OrganizationDeletionHook{
+					Name: "pause before the final transaction",
+					Prepare: func(ctx context.Context, _ api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
+						close(preparing)
+						select {
+						case <-resume:
+						case <-ctx.Done():
+							return api.OrganizationDeletionSteps{}, ctx.Err()
+						}
+						return api.OrganizationDeletionSteps{
+							AfterCommit: func(context.Context) { committed.Add(1) },
+							Abort:       func(context.Context) { aborted.Add(1) },
+						}, nil
+					},
+				})
+				return nil
+			}))
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			org := env.NewOrg("alice")
+			// Only sessions that open after this statement inherit the default.
+			// The test database is private to this test.
+			if _, err := env.DB.Pool.Exec(ctx, "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET default_transaction_isolation = ''"+string(isolation)+"''', current_database()); END $$"); err != nil {
+				t.Fatal(err)
+			}
+			deleted := make(chan error, 1)
+			go func() {
+				_, err := env.User(org.Owner).Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+				deleted <- err
+			}()
+			select {
+			case <-preparing:
+			case err := <-deleted:
+				t.Fatalf("deletion returned before preparation: %v", err)
+			case <-ctx.Done():
+				t.Fatal("deletion did not reach preparation")
+			}
+			writer := beginLockHolder(t, ctx, env)
+			var writerIsolation string
+			if err := writer.QueryRow(ctx, "SHOW transaction_isolation").Scan(&writerIsolation); err != nil || writerIsolation != string(isolation) {
+				t.Fatalf("new session isolation = %q, %v; want the %q database default", writerIsolation, err, isolation)
+			}
+			if _, err := writer.Exec(ctx, "UPDATE organizations SET name = name || ' renamed' WHERE organization_id = $1", org.ID); err != nil {
+				t.Fatal(err)
+			}
+			close(resume)
+			waitForLockWaiter(t, ctx, env, lockWait{blockerPID: writer.Conn().PgConn().PID(), queryPrefix: "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE"})
+			if err := writer.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-deleted; err != nil {
+				t.Fatalf("deletion after a concurrent change to the organization row: code %v (%v), want success", testenv.Code(err), err)
+			}
+			if present, _ := organizationRow(t, env, org); present {
+				t.Fatal("organization still exists after the deletion")
+			}
+			var audits int
+			if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2",
+				org.ID, int16(sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_DELETED)).Scan(&audits); err != nil {
+				t.Fatal(err)
+			}
+			if audits != 1 || committed.Load() != 1 || aborted.Load() != 0 {
+				t.Fatalf("deletion audits = %d, after-commit hooks = %d, abort hooks = %d, want 1, 1 and 0", audits, committed.Load(), aborted.Load())
+			}
+		})
+	}
+}

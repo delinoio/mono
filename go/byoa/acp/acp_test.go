@@ -276,6 +276,9 @@ func TestRunSettings(t *testing.T) {
 	for version, rules := range map[string]string{"1.19.0": openCodePermission, "2.6.7": `{"permissions":` + openCodeRules + "}"} {
 		t.Run("opencode asks only without automatic approval in "+version, func(t *testing.T) {
 			t.Setenv("BYOA_FAKE_VERSION", version)
+			// The rules of the developer must not change the expected value.
+			t.Setenv("OPENCODE_PERMISSION", "")
+			t.Setenv("OPENCODE_CONFIG_CONTENT", "")
 			d := use(t, "user", NewOpenCode)
 			if got := settingsOf(t, d, agent.RunRequest{}); !strings.HasSuffix(got, rules) || !json.Valid([]byte(rules)) {
 				t.Errorf("settings = %s", got)
@@ -305,6 +308,73 @@ func TestOpenCodeKeepsInheritedConfig(t *testing.T) {
 			t.Errorf("%s: events = %q, error = %v", invalid, result.Events, result.Err)
 		}
 	}
+}
+
+func TestOpenCodeKeepsInheritedPermission(t *testing.T) {
+	// byoa adds nothing to the value of the user after "read", so these rules
+	// are the end of each merged value.
+	const rest = `"glob":"allow","grep":"allow","list":"allow","lsp":"allow","skill":"allow","todowrite":"allow","question":"deny"}`
+	const read = `"read":{"*":"allow","*.env":"ask","*.env.*":"ask","*.env.example":"allow"},`
+	for name, test := range map[string]struct{ inherited, want string }{
+		"none":       {"", openCodePermission},
+		"blank":      {" \n", openCodePermission},
+		"one action": {`"allow"`, openCodePermission},
+		"empty":      {"{}", openCodePermission},
+		// An "allow" of the user becomes "ask", because a configuration file can
+		// put it after the "*" rule of byoa.
+		"other names keep their order": {
+			`{"edit":"allow","bash":"deny","webfetch":"ask"}`,
+			`{"edit":"ask","bash":"deny","webfetch":"ask","*":"ask",` + read + rest,
+		},
+		"patterns keep their order": {
+			`{"bash":{"rm *":"deny","git *":"allow","*":"ask"}}`,
+			`{"bash":{"rm *":"deny","git *":"ask","*":"ask"},"*":"ask",` + read + rest,
+		},
+		"the rules of byoa replace those of the user": {
+			`{"question":"allow","*":"allow","glob":{"secret/*":"deny"},"read":"deny"}`,
+			openCodePermission,
+		},
+		"patterns of the same name": {
+			`{"read":{"z/*":"deny","*":"deny","a/*":"allow"}}`,
+			`{"*":"ask","read":{"z/*":"deny","a/*":"ask","*":"allow","*.env":"ask","*.env.*":"ask","*.env.example":"allow"},` + rest,
+		},
+		"a repeated name": {
+			`{"b":"deny","a":"deny","b":"allow"}`,
+			`{"b":"ask","a":"deny","*":"ask",` + read + rest,
+		},
+	} {
+		got, err := openCodePermissions(test.inherited)
+		if err != nil || got != test.want {
+			t.Errorf("%s: permissions = %s, error = %v\nwant %s", name, got, err, test.want)
+		}
+	}
+}
+
+func TestOpenCode1AsksWithInheritedPermission(t *testing.T) {
+	t.Setenv("BYOA_FAKE_VERSION", "1.19.0")
+	t.Run("the agent gets the merged value", func(t *testing.T) {
+		t.Setenv("OPENCODE_PERMISSION", `{"bash":"deny","edit":"allow"}`)
+		d := use(t, "user", NewOpenCode)
+		if got := settingsOf(t, d, agent.RunRequest{}); !strings.Contains(got, `{"bash":"deny","edit":"ask","*":"ask",`) {
+			t.Errorf("settings = %s", got)
+		}
+		if got := settingsOf(t, d, agent.RunRequest{AutoApprove: true}); !strings.HasSuffix(got, `{"bash":"deny","edit":"allow"}`) {
+			t.Errorf("settings = %s", got)
+		}
+	})
+	t.Run("an invalid value does not run", func(t *testing.T) {
+		for _, invalid := range []string{
+			"not json", "{// comment\n}", "{} {}", "[]", "1", "null", `"yes"`,
+			`{"bash":null}`, `{"bash":true}`, `{"bash":"yes"}`, `{"bash":{"*":{}}}`,
+		} {
+			t.Setenv("OPENCODE_PERMISSION", invalid)
+			result := byoatest.Execute(t.Context(), use(t, "user", NewOpenCode), agent.RunRequest{Prompt: "work"}, nil)
+			if result.Code() != byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED || len(result.Events) != 0 ||
+				!strings.Contains(result.Err.Error(), "OPENCODE_PERMISSION") {
+				t.Errorf("%s: events = %q, error = %v", invalid, result.Events, result.Err)
+			}
+		}
+	})
 }
 
 func TestDefaultModelBelongsToDirectory(t *testing.T) {

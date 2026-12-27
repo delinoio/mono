@@ -5,11 +5,13 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -191,4 +193,131 @@ func TestOrganizationDeletionRecoversInterruptedLinkClaim(t *testing.T) {
 		t.Fatalf("deletion result: organization exists = %v, deletion audits = %d, revocation audits = %d", orgExists, deletes, revocations)
 	}
 	t.Log("Two SandRun replicas rejected competing linked requests. After PostgreSQL terminated the old session, the current owner resumed with the stored credentials. The stale attempt made no further provider call or change to the new claim. The retry deleted both sandboxes and recorded one deletion and one key revocation.")
+}
+
+// TestOrganizationDeletionCleanupIgnoresSessionDefaultIsolation commits a
+// change to a runner row while each cleanup transaction of a deletion waits
+// for its row lock: the one that marks the runner DELETING and the one that
+// ends it after its sandbox is gone. Both run on the deletion session. Under an
+// inherited REPEATABLE READ default they would fail with a serialization error
+// (40001), which fails the deletion.
+func TestOrganizationDeletionCleanupIgnoresSessionDefaultIsolation(t *testing.T) {
+	t.Parallel()
+	for _, isolation := range []pgx.TxIsoLevel{pgx.ReadCommitted, pgx.RepeatableRead} {
+		t.Run(string(isolation), func(t *testing.T) {
+			t.Parallel()
+			// The core-only instance holds the lease, so no background work
+			// drives the fixture runner or locks its row.
+			seed := testenv.New(t)
+			eventually(t, "core instance holds lease", seed.App.Lease.Held)
+			fake := ownsandfake.New()
+			org := seed.NewOrg("alice")
+			layer := &layers.Layers{}
+			env := seed.NewReplica(t, testenv.WithLayers(fake, layer))
+			w := &workWorld{
+				world: &world{fake: fake, l: layer, env: env, org: org},
+				osOrg: api.NewID(),
+			}
+			fake.AddOrg(w.osOrg, ownsandKey('a'))
+			if _, err := w.setLink(org.Admin, w.osOrg, ownsandKey('a')); err != nil {
+				t.Fatal(err)
+			}
+			profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+			client, _, err := layer.Links.Client(t.Context(), org.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pool := seed.DB.Pool
+			runnerID := api.NewID()
+			sb, err := client.CreateSandbox(t.Context(), &ownsandv1.CreateSandboxRequest{IdempotencyKey: runnerID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(t.Context(), `INSERT INTO runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state,
+				idempotency_key, create_request, ownsand_sandbox_id, create_time, update_time)
+				VALUES ($1, $2, $3, $4, $5, $6, $1, '', $7, now(), now())`,
+				runnerID, org.ID, profileID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION), int16(sandrunv1.GuestOs_GUEST_OS_LINUX),
+				int16(sandrunv1.RunnerState_RUNNER_STATE_BUSY), sb.GetSandboxId()); err != nil {
+				t.Fatal(err)
+			}
+
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			// Only sessions that open after this statement inherit the default.
+			// The test database is private to this test.
+			if _, err := pool.Exec(ctx, "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET default_transaction_isolation = ''"+string(isolation)+"''', current_database()); END $$"); err != nil {
+				t.Fatal(err)
+			}
+			// holdRunnerChange leaves an uncommitted change of the runner row
+			// in a separate session.
+			holdRunnerChange := func() (pgx.Tx, int32) {
+				t.Helper()
+				conn, closeConn := openLockFixtureConn(t, ctx, env, "writer")
+				t.Cleanup(closeConn)
+				tx, err := conn.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := tx.Exec(ctx, "UPDATE runners SET update_time = update_time WHERE runner_id = $1", runnerID); err != nil {
+					t.Fatal(err)
+				}
+				return tx, int32(conn.PgConn().PID())
+			}
+
+			entered, resume := make(chan struct{}), make(chan struct{})
+			var deletes atomic.Int32
+			fake.SetDeleteHook(func(ctx context.Context) error {
+				if deletes.Add(1) != 1 {
+					return nil
+				}
+				close(entered)
+				select {
+				case <-resume:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+
+			marking, markingPID := holdRunnerChange()
+			deleted := make(chan error, 1)
+			go func() {
+				_, err := env.User(org.Owner).Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+				deleted <- err
+			}()
+			waitForLockWaiter(t, env, lockWait{blockerPID: markingPID, query: "FROM runners WHERE organization_id = $1 AND runner_id = $2 FOR UPDATE"})
+			if err := marking.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-entered:
+			case err := <-deleted:
+				t.Fatalf("deletion returned before the sandbox deletion: code %v (%v)", testenv.Code(err), err)
+			case <-ctx.Done():
+				t.Fatal("deletion did not reach the sandbox deletion")
+			}
+			finishing, finishingPID := holdRunnerChange()
+			close(resume)
+			waitForLockWaiter(t, env, lockWait{blockerPID: finishingPID, query: "FROM runners WHERE runner_id = $1 FOR UPDATE"})
+			if err := finishing.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-deleted; err != nil {
+				t.Fatalf("deletion after concurrent changes to the runner row: code %v (%v), want success", testenv.Code(err), err)
+			}
+			if n := fake.Active(w.osOrg); n != 0 {
+				t.Fatalf("active sandboxes after the deletion = %d, want 0", n)
+			}
+			var orgExists bool
+			if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM organizations WHERE organization_id = $1)", org.ID).Scan(&orgExists); err != nil {
+				t.Fatal(err)
+			}
+			if orgExists {
+				t.Fatal("organization still exists after the deletion")
+			}
+			if logs := env.Logs.String(); strings.Contains(logs, "SQLSTATE 40001") {
+				t.Fatalf("a cleanup step failed with a serialization error: %s", logs)
+			}
+		})
+	}
 }

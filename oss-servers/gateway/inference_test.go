@@ -3,6 +3,10 @@
 package gateway
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,6 +20,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/oss-servers/gateway/guard"
+	"github.com/delinoio/mono/oss-servers/gateway/hybrid"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
 	"github.com/delinoio/mono/oss-servers/gateway/native"
@@ -287,6 +292,84 @@ func TestStopAttemptsConfiguration(t *testing.T) { //nolint:paralleltest // Not 
 		t.Setenv(name, v)
 		if g.configureServer(t.Context()) == nil {
 			t.Fatal("accepted invalid attempts", v)
+		}
+	}
+}
+
+func TestHybridSigningKeyConfiguration(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
+	signingKey := func(n int) []byte {
+		key := make([]byte, n)
+		for i := range key {
+			key[i] = byte(i*7 + 1)
+		}
+		return key
+	}
+	short := base64.StdEncoding.EncodeToString(signingKey(32))
+	long := base64.StdEncoding.EncodeToString(signingKey(64))
+	corrupt := func(s string, at int) string { return s[:at] + "!" + s[at+1:] }
+
+	var body []byte
+	var signature string
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/webhook" {
+			signature = r.Header.Get("X-Delino-Gateway-Signature")
+			body, _ = io.ReadAll(r.Body)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(peer.Close)
+	settings, err := json.Marshal(hybrid.Config{Endpoint: peer.URL, WebhookURL: peer.URL + "/webhook", InstallationID: "test", Validity: time.Minute, MaxAttempts: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HYBRID", string(settings))
+	t.Setenv("HYBRID_TOKEN", "installation-token")
+
+	const name = "HYBRID_SIGNING_KEY"
+	t.Setenv(name, "")
+	configure := func() (*gateway, error) {
+		g := &gateway{}
+		return g, g.configureServer(t.Context())
+	}
+	rejected := func(label string) {
+		t.Helper()
+		if g, err := configure(); !errors.Is(err, hybrid.ErrConfig) || g.cloud != nil {
+			t.Errorf("%s: error %v, client installed %t", label, err, g.cloud != nil)
+		}
+	}
+	if err := os.Unsetenv(name); err != nil {
+		t.Fatal(err)
+	}
+	rejected("missing")
+	for label, value := range map[string]string{
+		"empty":                            "",
+		"prefix of at least 32 bytes":      corrupt(long, 70),
+		"prefix shorter than 32 bytes":     corrupt(long, 43),
+		"trailing invalid character":       long + "!",
+		"invalid first character":          corrupt(short, 0),
+		"invalid character after 32 bytes": short + "!",
+	} {
+		t.Setenv(name, value)
+		rejected(label)
+	}
+
+	// A line feed is what a secret file or a shell pipeline commonly appends.
+	for _, value := range []string{short, short + "\n"} {
+		t.Setenv(name, value)
+		g, err := configure()
+		if err != nil || g.cloud == nil {
+			t.Fatalf("valid key %q: %v", value, err)
+		}
+		var state hybrid.State
+		body, signature = nil, ""
+		// The peer does not speak Connect, so only the webhook delivery succeeds.
+		if err := g.cloud.Flush(t.Context(), func(update func(*hybrid.State) error) error { return update(&state) }); !errors.Is(err, hybrid.ErrDelivery) {
+			t.Fatal(err)
+		}
+		mac := hmac.New(sha256.New, signingKey(32))
+		mac.Write(body)
+		if want := "sha256=" + hex.EncodeToString(mac.Sum(nil)); len(body) == 0 || signature != want {
+			t.Errorf("signature %q, want %q", signature, want)
 		}
 	}
 }
