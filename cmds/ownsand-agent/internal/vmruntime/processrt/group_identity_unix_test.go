@@ -128,3 +128,108 @@ func TestPendingWorkerIgnoresReusedGroupID(t *testing.T) {
 		t.Fatalf("pendingWorker = %v, %v with signals %v; want no worker and no signal", worker, err, h.signaled)
 	}
 }
+
+// The hidden shell is an unreadable parent in the session of the helper. Its
+// worker started a session of its own, so only the recovered ancestry shows
+// that the worker belongs to the sandbox.
+const modelHiddenShell = 900003
+
+func (h *hostModel) startWorkerBehindHiddenParent(shellSession int) {
+	h.procs = []process{
+		{pid: modelHelper, ppid: 1, pgid: modelHelper},
+		{pid: modelHiddenShell, ppid: -1, pgid: modelHelper, unreadable: true},
+		{pid: modelWorker, ppid: modelHiddenShell, pgid: modelWorkerGroup},
+	}
+	h.sessions = map[int]int{modelHelper: modelHelper, modelHiddenShell: shellSession, modelWorker: modelWorker}
+}
+
+// Cleanup signals a worker in a session of its own when the session of the
+// helper confirms its unreadable parent, and it leaves the worker of an
+// unrelated parent alone.
+func TestSignalSandboxGroupsReachesWorkerBehindHiddenParent(t *testing.T) {
+	cases := []struct {
+		name         string
+		shellSession int
+		wantGroups   []int
+		wantSignaled []int
+	}{
+		{name: "parent in the helper session", shellSession: modelHelper, wantGroups: []int{modelWorkerGroup}, wantSignaled: []int{modelWorkerGroup}},
+		{name: "unrelated parent", shellSession: modelHiddenShell, wantGroups: nil, wantSignaled: nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := useHostModel(t)
+			h.startWorkerBehindHiddenParent(tc.shellSession)
+			groups, err := descendantGroups(t.Context(), modelHelper, h.list)
+			if !slices.Equal(groups, tc.wantGroups) {
+				t.Fatalf("descendantGroups groups = %v, want %v", groups, tc.wantGroups)
+			}
+			if (err != nil) != (tc.shellSession == modelHelper) {
+				t.Fatalf("descendantGroups error = %v; the inventory is incomplete only behind a parent of the helper session", err)
+			}
+			// A caller that is given the worker group by an earlier listing
+			// must also not signal the group of an unrelated parent.
+			signal := []int{modelWorkerGroup}
+			rt := &Runtime{}
+			v := &vm{helper: helperProcess{pid: modelHelper}, listProcesses: h.list}
+			if err := rt.signalGroups(t.Context(), v, signal, sigKill); err != nil && tc.wantSignaled != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(h.signaled, tc.wantSignaled) {
+				t.Fatalf("signaled groups = %v, want %v", h.signaled, tc.wantSignaled)
+			}
+		})
+	}
+}
+
+const modelLeaver = 900004
+
+// A stopped leader of a worker group proves that the group belongs to the
+// sandbox. Another member of the group that was reparented to another process
+// and has no ancestry to the helper still has to stop.
+func TestPendingWorkerChecksEveryMemberOfOwnedGroup(t *testing.T) {
+	setup := func(t *testing.T) (*hostModel, *vm, map[int]bool) {
+		h := useHostModel(t)
+		h.procs = []process{
+			{pid: modelHelper, ppid: 1, pgid: modelHelper},
+			{pid: modelWorker, ppid: modelHelper, pgid: modelWorkerGroup},
+			{pid: modelLeaver, ppid: 1, pgid: modelWorkerGroup},
+		}
+		h.sessions = map[int]int{modelHelper: modelHelper, modelWorker: modelWorker, modelLeaver: modelWorker}
+		running := map[int]bool{modelLeaver: true}
+		v := &vm{
+			helper:        helperProcess{pid: modelHelper},
+			listProcesses: h.list,
+			observeWorkerStopped: func(_ context.Context, pid int) (bool, error) {
+				return !running[pid], nil
+			},
+		}
+		return h, v, running
+	}
+	t.Run("pending until every member stops", func(t *testing.T) {
+		h, v, running := setup(t)
+		groups := map[int]bool{modelWorkerGroup: true}
+		worker, err := v.pendingWorker(t.Context(), groups)
+		if err != nil || worker.pid != modelLeaver {
+			t.Fatalf("pendingWorker = %v, %v; want the running member PID %d", worker, err, modelLeaver)
+		}
+		if !slices.Equal(h.signaled, []int{modelWorkerGroup}) {
+			t.Fatalf("stop signals = %v, want one for group %d", h.signaled, modelWorkerGroup)
+		}
+		delete(running, modelLeaver)
+		worker, err = v.pendingWorker(t.Context(), groups)
+		if err != nil || worker != (process{}) {
+			t.Fatalf("pendingWorker after the member stopped = %v, %v; want none", worker, err)
+		}
+	})
+	t.Run("group reused by an unrelated group", func(t *testing.T) {
+		h, v, _ := setup(t)
+		// The sandbox member of the group ended, and only the unrelated
+		// process holds the group ID now.
+		h.procs = []process{{pid: modelLeaver, ppid: 1, pgid: modelWorkerGroup}}
+		worker, err := v.pendingWorker(t.Context(), map[int]bool{modelWorkerGroup: true})
+		if err != nil || worker != (process{}) || len(h.signaled) != 0 {
+			t.Fatalf("pendingWorker = %v, %v with signals %v; want no worker and no signal", worker, err, h.signaled)
+		}
+	})
+}
