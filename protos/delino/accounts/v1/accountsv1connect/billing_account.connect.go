@@ -91,7 +91,8 @@ type BillingAccountServiceClient interface {
 	// Rename a billing account. Owner and admin only.
 	UpdateBillingAccount(context.Context, *connect.Request[v1.UpdateBillingAccountRequest]) (*connect.Response[v1.UpdateBillingAccountResponse], error)
 	// Delete a billing account. Owner only. Fails with `failed_precondition`
-	// while the balance is negative, an organization of any service is linked
+	// while the balance is -10,000 micro-USD (a debt of $0.01) or lower, an
+	// organization of any service is linked
 	// or a top-up is awaiting payment confirmation. Queued automatic top-ups
 	// alone do not block deletion. Deletion cancels the Polar subscription at once, forfeits the
 	// remaining credit and ends every membership and pending invitation. The
@@ -329,7 +330,8 @@ type BillingAccountServiceHandler interface {
 	// Rename a billing account. Owner and admin only.
 	UpdateBillingAccount(context.Context, *connect.Request[v1.UpdateBillingAccountRequest]) (*connect.Response[v1.UpdateBillingAccountResponse], error)
 	// Delete a billing account. Owner only. Fails with `failed_precondition`
-	// while the balance is negative, an organization of any service is linked
+	// while the balance is -10,000 micro-USD (a debt of $0.01) or lower, an
+	// organization of any service is linked
 	// or a top-up is awaiting payment confirmation. Queued automatic top-ups
 	// alone do not block deletion. Deletion cancels the Polar subscription at once, forfeits the
 	// remaining credit and ends every membership and pending invitation. The

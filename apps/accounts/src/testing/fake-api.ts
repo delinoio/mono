@@ -50,6 +50,7 @@ import {
   type UsageSummaryRow,
 } from "@delino/accounts-protos/v1/usage_pb";
 import { type UtcMonth, utcMonthOf } from "../format.ts";
+import { DELETION_DEBT_LIMIT_MICROS } from "../money.ts";
 import { awaitDeferredCall, deliverReply } from "./form-submit-deferral.ts";
 
 type Init<T> = Omit<T, "$typeName" | "$unknown">;
@@ -1127,9 +1128,12 @@ export function createFakeApi({
           req.billingAccountId,
           new Set([BillingAccountRole.OWNER]),
         );
-        if (account.balance < 0n || account.linked.length > 0) {
+        if (
+          account.balance <= -DELETION_DEBT_LIMIT_MICROS ||
+          account.linked.length > 0
+        ) {
           throw new ConnectError(
-            "the billing account has a negative balance or linked organizations",
+            "the billing account owes $0.01 or more or has linked organizations",
             Code.FailedPrecondition,
           );
         }

@@ -17,6 +17,13 @@ const MICROS_PER_CREDIT = 1_000n;
 export const MICROS_PER_CENT = 10_000n;
 
 /**
+ * The debt from which the owner cannot delete a billing account: $0.01. The
+ * server (`deletionDebtLimitUSDMicros`) enforces the same limit; a smaller
+ * debt stays on the deleted account.
+ */
+export const DELETION_DEBT_LIMIT_MICROS = MICROS_PER_CENT;
+
+/**
  * The largest whole-cent amount that fits a signed 64-bit integer, in
  * micro-USD (the largest `int64` is 9223372036854775807, which is not a
  * whole number of cents). Every amount a user enters is sent as an `int64`

@@ -117,7 +117,7 @@ describe("billing account deletion requirements", () => {
     const section = screen.getByRole("region", "Delete billing account");
     await expect(
       section.getByText(
-        "You can delete the billing account only when its balance is 0 credits or more, no organization is linked, and no top-up payment is awaiting confirmation. Deletion cancels the subscription at once, and the remaining credit is not refunded.",
+        "You can delete the billing account only when it owes less than 10 credits, no organization is linked, and no top-up payment is awaiting confirmation. Deletion cancels the subscription at once, and the remaining credit is not refunded.",
       ),
     ).toBeVisible();
     await expect(

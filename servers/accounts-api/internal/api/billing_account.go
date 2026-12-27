@@ -385,6 +385,12 @@ func (h *BillingAccountHandler) UpdateBillingAccount(ctx context.Context, req *c
 	return connect.NewResponse(&accountsv1.UpdateBillingAccountResponse{BillingAccount: account.proto()}), nil
 }
 
+// deletionDebtLimitUSDMicros is the debt, in micro-USD, from which the owner
+// cannot delete a billing account: $0.01. Reads of a blocked organization are
+// billed at fractions of a cent, so a user who only tried the product can owe
+// a rounding-size amount that no self-service top-up can pay.
+const deletionDebtLimitUSDMicros int64 = 10_000
+
 // DeleteBillingAccount soft-deletes a billing account. Owner only.
 func (h *BillingAccountHandler) DeleteBillingAccount(ctx context.Context, req *connect.Request[accountsv1.DeleteBillingAccountRequest]) (*connect.Response[accountsv1.DeleteBillingAccountResponse], error) {
 	userID, err := callerUserID(ctx)
@@ -405,8 +411,10 @@ func (h *BillingAccountHandler) DeleteBillingAccount(ctx context.Context, req *c
 		if err := require(account, PermissionOwn); err != nil {
 			return err
 		}
-		if account.Balance < 0 {
-			return failedPrecondition("a billing account with a negative balance cannot be deleted")
+		// A debt below the limit stays on the soft-deleted row. The account
+		// gets no ledger entry for it.
+		if account.Balance <= -deletionDebtLimitUSDMicros {
+			return failedPrecondition("a billing account that owes $0.01 or more cannot be deleted")
 		}
 		var linked bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM organization_links
