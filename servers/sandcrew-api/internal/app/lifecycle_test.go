@@ -725,6 +725,10 @@ func TestFlush(t *testing.T) {
 	e.eventually("the flush by count", func() bool {
 		return e.sequence(s.SessionId) == last+transcripts.FlushEvents && e.tail(s.SessionId) == 0
 	})
+	// A full batch makes the flusher read the tail once more, also below the
+	// thresholds, and the tail can be empty before that read. The restart waits
+	// for the flusher, so the read cannot take the events that follow.
+	e.restart()
 	// The size threshold.
 	m.emit(says(strings.Repeat("x", 600<<10)))
 	e.quiet("an early flush", func() bool {
@@ -734,6 +738,7 @@ func TestFlush(t *testing.T) {
 	e.eventually("the flush by size", func() bool {
 		return e.sequence(s.SessionId) == last+transcripts.FlushEvents+2 && e.tail(s.SessionId) == 0
 	})
+	e.restart()
 	// The end of the session.
 	m.emit(says("unflushed"))
 	e.eventually("the event", func() bool { return e.tail(s.SessionId) == 1 })
