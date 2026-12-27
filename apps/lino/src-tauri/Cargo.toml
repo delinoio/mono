@@ -1,6 +1,6 @@
 [package]
 name = "lino"
-version = "0.1.9"
+version = "0.1.10"
 description = "Lino desktop and mobile app"
 edition.workspace = true
 license.workspace = true
