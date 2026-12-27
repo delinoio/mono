@@ -643,3 +643,61 @@ test("cached tasks declare the files that they read outside their package", (t) 
     }
   }
 });
+
+// The repository-root files that a real API suite of an app imports, directly or
+// through another module. Its `tsconfig.json` compiles the suite, so the
+// TypeScript tasks of the app read them.
+function realApiSuiteImports(directory) {
+  const pending = [
+    `${directory}/e2e-api.config.ts`,
+    ...readdirSync(join(root, directory, "e2e-api"), { recursive: true })
+      .filter((name) => /\.tsx?$/.test(name))
+      .map((name) => posix.join(directory, "e2e-api", name)),
+  ];
+  const seen = new Set();
+  while (pending.length > 0) {
+    const file = pending.pop();
+    if (seen.has(file)) continue;
+    assert.ok(existsSync(join(root, file)), file);
+    seen.add(file);
+    const source = readFileSync(join(root, file), "utf8");
+    for (const [, specifier] of source.matchAll(
+      /(?:from|import)\s*\(?\s*["'](\.\.?\/[^"']+)["']/g,
+    )) {
+      pending.push(posix.join(posix.dirname(file), specifier));
+    }
+  }
+  return [...seen].filter((file) => !file.startsWith(`${directory}/`));
+}
+
+test("TypeScript tasks declare the files that real API suites import from outside their app", (t) => {
+  const manifest = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
+  const apps = workspaceDirectories(root, manifest).filter((directory) =>
+    existsSync(join(root, directory, "e2e-api.config.ts")),
+  );
+  assert.ok(apps.length > 0, "no app has a real API suite");
+  const dry = dryRun(copyTurboConfiguration(t), ["typecheck", "lint"]);
+  for (const directory of apps) {
+    const { name, scripts } = JSON.parse(
+      readFileSync(join(root, directory, "package.json"), "utf8"),
+    );
+    const files = realApiSuiteImports(directory);
+    assert.ok(files.length > 0, `${directory} imports nothing from outside`);
+    for (const script of ["typecheck", "lint"]) {
+      if (!scripts[script]) continue;
+      const taskId = `${name}#${script}`;
+      const task = dry.tasks.find((entry) => entry.taskId === taskId);
+      assert.ok(task, taskId);
+      // Turbo reports each input relative to the package directory.
+      const patterns = (task.resolvedTaskDefinition.inputs ?? []).map((input) =>
+        posix.join(task.directory, input),
+      );
+      for (const file of files) {
+        assert.ok(
+          patterns.some((pattern) => posix.matchesGlob(file, pattern)),
+          `${taskId} must declare ${file} as an input`,
+        );
+      }
+    }
+  }
+});

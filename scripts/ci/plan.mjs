@@ -339,6 +339,9 @@ export function isWorkspaceInput(path) {
     path === relayDigestVectors ||
     siteLogo.test(path) ||
     workspaceExternalInputs.has(path) ||
+    // The real API suites of the consoles import the shared runner, so the app
+    // TypeScript tasks compile it.
+    path.startsWith("scripts/dev/e2e-api/") ||
     isWorkspaceManifest(path) ||
     new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||
     workspacePackageDirs.some(
