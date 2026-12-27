@@ -283,6 +283,26 @@ describe("subscription", () => {
     expect(calls(api, "ResumeSubscription")).toHaveLength(1);
   });
 
+  test("the ended-session notice sits above the loaded subscription data", async () => {
+    await resume(unauthenticated());
+    const notice = document.querySelector(".notice-error")!;
+    const loaded = [
+      screen.getByRole("heading", { name: "Subscription" }),
+      screen.getByText(/Ends on Dec 1, 2026/),
+    ];
+    for (const element of loaded) {
+      // The notice precedes the element in document order.
+      expect(
+        notice.compareDocumentPosition(element) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    expect(
+      notice.compareDocumentPosition(screen.getByRole("button", SIGN_IN)) &
+        Node.DOCUMENT_POSITION_CONTAINED_BY,
+    ).toBeTruthy();
+  });
+
   test("another failure keeps its toast and shows no sign-in", async () => {
     await resume(denied("resume the subscription"));
     await expectToast("Not allowed to resume the subscription.");
