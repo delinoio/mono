@@ -12,6 +12,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"regexp"
 	"slices"
@@ -186,7 +187,9 @@ func Parse(r *http.Request, body []byte) (Request, error) {
 		default:
 			return Request{}, ErrInvalid
 		}
-		if _, err := q.multipart(params["boundary"], ""); err != nil {
+		// Admission decides on what the validated parser read, so the provider
+		// must receive exactly that and not the bytes of the client.
+		if q.Body, q.ContentType, err = q.multipart(params["boundary"], ""); err != nil {
 			var refused BatchInputError
 			if errors.As(err, &refused) {
 				return Request{}, refused
@@ -225,15 +228,23 @@ func (q Request) NeedsDefaultAlias() bool {
 	return false
 }
 
-func (q *Request) multipart(boundary, model string) ([]byte, error) {
+// multipart validates a multipart/form-data body and serializes it again from
+// the validated values. A client controls the part headers and the framing, and
+// a provider with other parsing rules than Go can read a field that the gateway
+// never validated, for example from a second Content-Disposition header. The
+// result therefore contains only a Content-Disposition with the parsed name and
+// file name and at most one Content-Type in each part, and its own content
+// type. It keeps part order, repeated fields and the bytes of every value. A
+// non-empty model replaces the value of the model part.
+func (q *Request) multipart(boundary, model string) ([]byte, string, error) {
 	if boundary == "" {
-		return nil, ErrInvalid
+		return nil, "", ErrInvalid
 	}
 	reader := multipart.NewReader(bytes.NewReader(q.Body), boundary)
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
 	if err := writer.SetBoundary(boundary); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	allowed := map[string]string{
 		"/v1/files":                " file purpose expires_after[anchor] expires_after[seconds] ",
@@ -250,87 +261,124 @@ func (q *Request) multipart(boundary, model string) ([]byte, error) {
 			break
 		}
 		if err != nil || part.FormName() == "" || part.Header.Get("Content-Transfer-Encoding") != "" {
-			return nil, ErrInvalid
+			return nil, "", ErrInvalid
+		}
+		// Servers disagree about which of repeated headers counts.
+		if len(part.Header["Content-Disposition"]) != 1 || len(part.Header["Content-Type"]) > 1 {
+			return nil, "", ErrInvalid
 		}
 		name := part.FormName()
 		if strings.ContainsAny(name, " \n\t\r") || !strings.Contains(allowed, " "+name+" ") || seen[name] && !strings.HasSuffix(name, "[]") && name != "image" {
-			return nil, ErrInvalid
+			return nil, "", ErrInvalid
 		}
 		seen[name] = true
-		var out io.Writer = io.Discard
-		if model != "" {
-			out, err = writer.CreatePart(part.Header)
-			if err != nil {
-				return nil, err
-			}
+		header, err := rebuiltHeader(part)
+		if err != nil {
+			return nil, "", err
 		}
-		switch part.FormName() {
+		out, err := writer.CreatePart(header)
+		if err != nil {
+			return nil, "", err
+		}
+		switch name {
 		case "model":
 			if part.FileName() != "" {
-				return nil, ErrInvalid
+				return nil, "", ErrInvalid
 			}
 			seenModel = true
 			b, err := io.ReadAll(io.LimitReader(part, 1025))
 			if err != nil || len(b) > 1024 || len(b) == 0 {
-				return nil, ErrInvalid
+				return nil, "", ErrInvalid
 			}
 			if model == "" {
 				q.Model = string(b)
-			} else if _, err = io.WriteString(out, model); err != nil {
-				return nil, err
+				b = []byte(q.Model)
+			} else {
+				b = []byte(model)
+			}
+			if _, err = out.Write(b); err != nil {
+				return nil, "", err
 			}
 		case "stream":
 			b, err := io.ReadAll(io.LimitReader(part, 6))
 			if err != nil || string(b) != "true" && string(b) != "false" {
-				return nil, ErrInvalid
+				return nil, "", ErrInvalid
 			}
 			q.Stream = string(b) == "true"
 			if _, err = out.Write(b); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 		default:
-			switch part.FormName() {
+			switch name {
 			case "file", "image", "image[]":
 				file = true
 			}
 			if q.Path != "/v1/files" {
 				if _, err = io.Copy(out, part); err != nil {
-					return nil, err
+					return nil, "", err
 				}
 				break
 			}
 			// The purpose can follow the file, so keep both until the end.
 			b, err := io.ReadAll(part)
 			if err != nil {
-				return nil, ErrInvalid
+				return nil, "", ErrInvalid
 			}
-			switch part.FormName() {
+			switch name {
 			case "purpose":
 				purpose = string(b)
 			case "file":
 				input = b
 			}
+			if _, err = out.Write(b); err != nil {
+				return nil, "", err
+			}
 		}
 	}
 	if !file {
-		return nil, ErrInvalid
+		return nil, "", ErrInvalid
 	}
 	if purpose == batchPurpose {
 		var err error
 		if q.BatchInput, err = readBatchInput(input); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 	q.Images = q.Path == "/v1/images/edits"
 	if model != "" && !seenModel && q.Path != "/v1/files" {
 		if err := writer.WriteField("model", model); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 	if err := writer.Close(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return buf.Bytes(), nil
+	return buf.Bytes(), writer.FormDataContentType(), nil
+}
+
+var quoteEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
+// rebuiltHeader writes the headers of a validated part. The name and the file
+// name are the values that Go parsed, also when the client wrote them as an
+// extended `name*` or `filename*` parameter.
+func rebuiltHeader(part *multipart.Part) (textproto.MIMEHeader, error) {
+	_, params, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	disposition := `form-data; name="` + quoteEscaper.Replace(part.FormName()) + `"`
+	if _, ok := params["filename"]; ok {
+		name := part.FileName()
+		if strings.ContainsAny(name, "\r\n\x00") {
+			return nil, ErrInvalid
+		}
+		disposition += `; filename="` + quoteEscaper.Replace(name) + `"`
+	}
+	header := textproto.MIMEHeader{"Content-Disposition": {disposition}}
+	if ct := part.Header.Get("Content-Type"); ct != "" {
+		header.Set("Content-Type", ct)
+	}
+	return header, nil
 }
 
 func (q *Request) inspect() error {
@@ -522,7 +570,7 @@ func (q Request) Resolve(model string) (Request, error) {
 		if err != nil {
 			return q, ErrInvalid
 		}
-		q.Body, err = q.multipart(params["boundary"], model)
+		q.Body, q.ContentType, err = q.multipart(params["boundary"], model)
 		if err != nil {
 			return q, ErrInvalid
 		}

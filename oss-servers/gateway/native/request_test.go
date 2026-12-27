@@ -5,9 +5,11 @@ package native
 import (
 	"bytes"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"strings"
 	"testing"
 )
@@ -338,5 +340,162 @@ func TestAudioOutputSelectors(t *testing.T) {
 		if q.AudioOutput != test.audio {
 			t.Errorf("%s %s: audio output %t", test.path, test.fields, q.AudioOutput)
 		}
+	}
+}
+
+type rawPart struct {
+	header map[string][]string
+	value  string
+}
+
+// rawParts reads the parts of a body with their complete headers.
+func rawParts(t *testing.T, body []byte, contentType string) []rawPart {
+	t.Helper()
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	var parts []rawPart
+	for {
+		p, err := reader.NextRawPart()
+		if err == io.EOF {
+			return parts
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, _ := io.ReadAll(p)
+		parts = append(parts, rawPart{header: p.Header, value: string(v)})
+	}
+}
+
+func multipartRequest(t *testing.T, path, contentType, body string) (Request, error) {
+	t.Helper()
+	r := httptest.NewRequest("POST", path, nil)
+	r.Header.Set("Content-Type", contentType)
+	return Parse(r, []byte(strings.ReplaceAll(body, "\n", "\r\n")))
+}
+
+// The provider must read exactly what admission validated: one Content-
+// Disposition with the parsed name, no other client header and a content type
+// that names the boundary that the gateway used.
+func TestMultipartIsSerializedAgain(t *testing.T) {
+	const path = "/v1/audio/transcriptions"
+	const model = "model-b"
+	file := "--X\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\nContent-Type: audio/wav\n\nRIFF\n"
+	for name, tc := range map[string]struct {
+		contentType, body string
+		invalid           bool
+		names             []string
+	}{
+		"two dispositions": {"multipart/form-data; boundary=X", "--X\nContent-Disposition: form-data; name=\"model\"\n\ncheap\n" + file +
+			"--X\nContent-Disposition: form-data; name=\"prompt\"\nContent-Disposition: form-data; name=\"model\"\n\ndenied\n--X--\n", true, nil},
+		"two dispositions for api_base": {"multipart/form-data; boundary=X", "--X\nContent-Disposition: form-data; name=\"model\"\n\ncheap\n" + file +
+			"--X\nContent-Disposition: form-data; name=\"prompt\"\nContent-Disposition: form-data; name=\"api_base\"\n\nhttps://evil.example\n--X--\n", true, nil},
+		"two content types": {"multipart/form-data; boundary=X", "--X\nContent-Disposition: form-data; name=\"model\"\n\ncheap\n" + file +
+			"--X\nContent-Disposition: form-data; name=\"prompt\"\nContent-Type: text/plain\nContent-Type: text/html\n\nhi\n--X--\n", true, nil},
+		"name star": {"multipart/form-data; boundary=X", "--X\nContent-Disposition: form-data; name=\"model\"\n\ncheap\n" + file +
+			"--X\nContent-Disposition: form-data; name=\"model\"; name*=UTF-8''prompt\n\ndenied\n--X--\n", false, []string{"model", "file", "prompt"}},
+		"extra part header": {"multipart/form-data; boundary=X", "--X\nContent-Disposition: form-data; name=\"model\"\nX-Unvalidated: 1\n\ncheap\n" + file + "--X--\n", false, []string{"model", "file"}},
+		"boundary star":     {"multipart/form-data; boundary=AAA; boundary*=utf-8''X", "--X\nContent-Disposition: form-data; name=\"model\"\n\ncheap\n" + file + "--X--\n", false, []string{"model", "file"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q, err := multipartRequest(t, path, tc.contentType, tc.body)
+			if tc.invalid {
+				if err == nil {
+					t.Fatal("accepted")
+				}
+				return
+			}
+			if err != nil || q.Model != "cheap" {
+				t.Fatal(q.Model, err)
+			}
+			rewritten, err := q.Resolve(model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The same-model path keeps the serialized body of Parse.
+			for label, got := range map[string]Request{"parsed": q, "resolved": rewritten} {
+				if _, params, err := mime.ParseMediaType(got.ContentType); err != nil || params["boundary"] != "X" || strings.Contains(got.ContentType, "boundary*") || !strings.HasPrefix(got.ContentType, "multipart/form-data;") {
+					t.Fatalf("%s content type %q, %v", label, got.ContentType, err)
+				}
+				parts := rawParts(t, got.Body, got.ContentType)
+				if len(parts) != len(tc.names) {
+					t.Fatalf("%s: %d parts", label, len(parts))
+				}
+				for i, p := range parts {
+					want := `form-data; name="` + tc.names[i] + `"`
+					if tc.names[i] == "file" {
+						want += `; filename="a.wav"`
+					}
+					if len(p.header["Content-Disposition"]) != 1 || p.header["Content-Disposition"][0] != want {
+						t.Errorf("%s part %d header %v, want %s", label, i, p.header, want)
+					}
+					for key := range p.header {
+						if key != "Content-Disposition" && key != "Content-Type" {
+							t.Errorf("%s part %d kept header %s", label, i, key)
+						}
+					}
+				}
+				if label == "resolved" && parts[0].value != model || label == "parsed" && parts[0].value != "cheap" {
+					t.Errorf("%s model value %q", label, parts[0].value)
+				}
+			}
+		})
+	}
+}
+
+// A normal SDK upload arrives intact, with its order, repeated array fields,
+// content types, a non-ASCII file name and the stream flag.
+func TestMultipartKeepsUploadContent(t *testing.T) {
+	var body bytes.Buffer
+	m := multipart.NewWriter(&body)
+	_ = m.SetBoundary("sdk-boundary")
+	_ = m.WriteField("model", "cheap")
+	for _, name := range []string{"한글 파일 \"x\".png", "b.png"} {
+		h := textproto.MIMEHeader{"Content-Disposition": {`form-data; name="image[]"; filename="` + strings.NewReplacer(`"`, `\"`).Replace(name) + `"`}, "Content-Type": {"image/png"}}
+		w, err := m.CreatePart(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte{0, 1, '\r', '\n', 255, '-', '-'})
+	}
+	_ = m.WriteField("prompt", "edit")
+	_ = m.Close()
+	r := httptest.NewRequest("POST", "/v1/images/edits", nil)
+	r.Header.Set("Content-Type", m.FormDataContentType())
+	q, err := Parse(r, body.Bytes())
+	if err != nil || q.Model != "cheap" || !q.Images {
+		t.Fatal(q.Model, err)
+	}
+	for _, got := range []Request{q, func() Request { r, err := q.Resolve("model-b"); _ = err; return r }()} {
+		parts := rawParts(t, got.Body, got.ContentType)
+		if len(parts) != 4 {
+			t.Fatal(len(parts))
+		}
+		for i, wantName := range []string{"한글 파일 \"x\".png", "b.png"} {
+			p := parts[i+1]
+			want := `form-data; name="image[]"; filename="` + strings.NewReplacer(`"`, `\"`).Replace(wantName) + `"`
+			if p.header["Content-Disposition"][0] != want || p.header["Content-Type"][0] != "image/png" || p.value != "\x00\x01\r\n\xff--" {
+				t.Errorf("part %d: %v %q", i+1, p.header, p.value)
+			}
+		}
+		if parts[3].value != "edit" {
+			t.Error(parts[3].value)
+		}
+	}
+	files := "--X\nContent-Disposition: form-data; name=\"file\"; filename*=UTF-8''%ED%95%9C.jsonl\n\n{}\n--X\nContent-Disposition: form-data; name=\"purpose\"\n\nassistants\n--X--\n"
+	q, err = multipartRequest(t, "/v1/files", "multipart/form-data; boundary=X", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := rawParts(t, q.Body, q.ContentType)
+	if len(parts) != 2 || parts[0].header["Content-Disposition"][0] != `form-data; name="file"; filename="한.jsonl"` || parts[0].value != "{}" || parts[1].value != "assistants" {
+		t.Errorf("%v", parts)
+	}
+	stream, err := multipartRequest(t, "/v1/audio/transcriptions", "multipart/form-data; boundary=X", "--X\nContent-Disposition: form-data; name=\"model\"\n\ncheap\n--X\nContent-Disposition: form-data; name=\"file\"; filename=\"a\"\n\nx\n--X\nContent-Disposition: form-data; name=\"stream\"\n\ntrue\n--X--\n")
+	if err != nil || !stream.Stream {
+		t.Fatal(stream.Stream, err)
 	}
 }
