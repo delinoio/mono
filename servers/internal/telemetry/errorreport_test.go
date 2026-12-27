@@ -1039,3 +1039,113 @@ func TestReporterShutdownReportsDeliveryAbortedByAnotherCall(t *testing.T) {
 		t.Fatal("the long shutdown did not return")
 	}
 }
+
+// nilReceiverError is an error whose Error method dereferences its receiver.
+type nilReceiverError struct{ msg string }
+
+func (e *nilReceiverError) Error() string { return e.msg }
+
+// wrappingError wraps err and hides its text, so the Sentry SDK reaches the
+// Error method of err only while it unwraps the chain.
+type wrappingError struct{ err error }
+
+func (e wrappingError) Error() string { return "outer" }
+func (e wrappingError) Unwrap() error { return e.err }
+
+// panickingError is an error whose Error method always panics.
+type panickingError struct{}
+
+func (panickingError) Error() string { panic("boom in Error") }
+
+func TestErrorReportsSurvivePanickingErrorMethod(t *testing.T) {
+	clearResourceEnv(t)
+	clearOTLPEnv(t)
+	clearSentryEnv(t)
+	collector := &glitchTipServer{}
+	srv := httptest.NewServer(collector)
+	defer srv.Close()
+
+	var out bytes.Buffer
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out, LookupEnv: dsnEnv(fixtureDSN(srv))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nilReceiver := (*nilReceiverError)(nil)
+	tel.Logger.Error("probe_nil", slog.Any("err", nilReceiver))
+	tel.Logger.Error("probe_panic", slog.Any("err", panickingError{}))
+	tel.Logger.With(slog.Any("err", panickingError{})).Error("probe_with")
+	tel.Logger.Error("probe_second",
+		slog.Any("first", errors.New("database unavailable")),
+		slog.Any("second", panickingError{}))
+	// The panicking error is wrapped, so the SDK reaches it while it unwraps.
+	tel.Logger.Error("probe_wrapped", slog.Any("err", wrappingError{err: panickingError{}}))
+	ctx, cancel := context.WithTimeout(t.Context(), ShutdownTimeout)
+	defer cancel()
+	if err := tel.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("stdout line %q: %v", line, err)
+		}
+		msg, _ := record["msg"].(string)
+		if _, seen := stdout[msg]; seen {
+			t.Errorf("stdout has more than one %s record", msg)
+		}
+		text, _ := record["err"].(string)
+		if msg == "probe_second" {
+			text, _ = record["first"].(string)
+		}
+		stdout[msg] = text
+	}
+
+	collector.mu.Lock()
+	defer collector.mu.Unlock()
+	if len(collector.events) != 5 {
+		t.Fatalf("events = %v, want 5", collector.events)
+	}
+	for _, event := range collector.events {
+		msg, _ := event["message"].(string)
+		if fp, _ := json.Marshal(event["fingerprint"]); string(fp) != `["`+msg+`"]` {
+			t.Errorf("%s fingerprint = %s", msg, fp)
+		}
+		values, _ := event["exception"].([]any)
+		if len(values) == 0 {
+			t.Errorf("%s has no exception: %v", msg, event)
+			continue
+		}
+		first, _ := values[0].(map[string]any)
+		got, _ := first["value"].(string)
+		want := stdout[msg]
+		if got != want {
+			t.Errorf("%s exception value = %q, want the standard output text %q", msg, got, want)
+		}
+	}
+	if stdout["probe_panic"] != "!PANIC: boom in Error" {
+		t.Errorf("probe_panic err on stdout = %q", stdout["probe_panic"])
+	}
+	if stdout["probe_nil"] != "<nil>" {
+		t.Errorf("probe_nil err on stdout = %q, want <nil>", stdout["probe_nil"])
+	}
+}
+
+func TestPanickingErrorMethodWithoutDSN(t *testing.T) {
+	clearResourceEnv(t)
+	clearOTLPEnv(t)
+	clearSentryEnv(t)
+	var out bytes.Buffer
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out, LookupEnv: dsnEnv("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tel.ErrorReports {
+		t.Fatal("error reports are on without SENTRY_DSN")
+	}
+	tel.Logger.Error("probe_nil", slog.Any("err", (*nilReceiverError)(nil)))
+	if !strings.Contains(out.String(), `"err":"<nil>"`) {
+		t.Errorf("stdout = %s", out.String())
+	}
+}

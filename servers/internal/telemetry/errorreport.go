@@ -290,10 +290,29 @@ func (h *errorReportHandler) Handle(_ context.Context, r slog.Record) error {
 		event.Contexts[reportAttributesContext] = attrs
 	}
 	if exception != nil {
-		event.SetException(exception, h.reporter.client.Options().MaxErrorDepth)
+		setReportException(event, exception, h.reporter.client.Options().MaxErrorDepth)
 	}
 	h.reporter.capture(event)
 	return nil
+}
+
+// setReportException sets err as the exception of event. The Sentry SDK calls
+// the Error method of err and of every error that err wraps, without a
+// recover. An Error method that panics, such as one that dereferences a nil
+// receiver, must not reach the caller of the logger, so the exception falls
+// back to the text that standard output writes for the same value: "<nil>" for
+// a nil pointer, or "!PANIC: " and the panic value. The fallback loses the
+// error type of the exception, which the SDK cannot read without calling the
+// method. SetException sets the exception only after it has converted the whole
+// chain, so a panic leaves the event without a partial exception.
+func setReportException(event *sentry.Event, err error, maxDepth int) {
+	defer func() {
+		if recover() != nil {
+			text, _ := reportValue(slog.AnyValue(err)).(string)
+			event.SetException(errors.New(text), maxDepth)
+		}
+	}()
+	event.SetException(err, maxDepth)
 }
 
 func (h *errorReportHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
@@ -414,8 +433,11 @@ func reportValue(v slog.Value) (value any) {
 		}
 		return t.Format(time.RFC3339Nano)
 	case slog.KindAny:
-		if _, ok := v.Any().(error); ok {
-			return v.String()
+		// Call Error directly: fmt would turn a panic of the method into
+		// "%!v(PANIC=...)", while the deferred recover above gives the text of
+		// standard output.
+		if err, ok := v.Any().(error); ok {
+			return err.Error()
 		}
 		return reportJSON(v.Any())
 	default:
