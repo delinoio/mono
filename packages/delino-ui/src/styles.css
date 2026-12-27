@@ -2708,25 +2708,25 @@
   }
 
   @media (max-width: 900px) {
-    .dui-topbar {
+    .dui-topbar.dui-topbar-compact-single-row {
       min-height: 52px;
       padding: 6px 14px;
       gap: 8px;
       flex-wrap: nowrap;
     }
 
-    .dui-topbar-left,
-    .dui-topbar-right {
+    .dui-topbar.dui-topbar-compact-single-row .dui-topbar-left,
+    .dui-topbar.dui-topbar-compact-single-row .dui-topbar-right {
       flex-wrap: nowrap;
       gap: 6px;
     }
 
-    .dui-topbar-left {
+    .dui-topbar.dui-topbar-compact-single-row .dui-topbar-left {
       flex: 1 1 auto;
       min-width: 0;
     }
 
-    .dui-topbar-right {
+    .dui-topbar.dui-topbar-compact-single-row .dui-topbar-right {
       flex-shrink: 0;
     }
 
@@ -2742,6 +2742,10 @@
   }
 
   @media (max-width: 760px) {
+    .dui-topbar {
+      padding: 8px 16px;
+    }
+
     .dui-app-body {
       grid-template-columns: minmax(0, 1fr);
       gap: 16px;
@@ -2787,7 +2791,7 @@
   }
 
   @media (max-width: 600px) {
-    .dui-topbar {
+    .dui-topbar.dui-topbar-compact-single-row {
       padding: 6px 12px;
     }
 

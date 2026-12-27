@@ -26,7 +26,13 @@ import { DataTableRegion } from "./data-table.tsx";
 import { EmptyState } from "./empty-state.tsx";
 import { PageHeader } from "./page-header.tsx";
 import { StatCard, StatGrid, StatTone } from "./stat-card.tsx";
-import { block, effectiveDeclaration } from "./stylesheet-source.ts";
+import {
+  block,
+  css,
+  effectiveDeclaration,
+  findAtRuleBlock,
+  findRuleBlock,
+} from "./stylesheet-source.ts";
 
 afterEach(cleanup);
 
@@ -412,5 +418,42 @@ describe("AppShell and suite primitives", () => {
     } finally {
       window.removeEventListener(MOBILE_NAV_TOGGLE_EVENT, onToggle);
     }
+  });
+
+  test("preserves wrapping on AppTopBar by default and opts into compactSingleRow", () => {
+    const defaultBar = render(
+      <AppTopBar left={<DelinoBrand product="Accounts" />} />,
+    );
+    expect(
+      defaultBar.container
+        .querySelector("header")
+        ?.classList.contains("dui-topbar-compact-single-row"),
+    ).toBe(false);
+    cleanup();
+
+    const compactBar = render(
+      <AppTopBar compactSingleRow left={<DelinoBrand product="Console" />} />,
+    );
+    expect(
+      compactBar.container
+        .querySelector("header")
+        ?.classList.contains("dui-topbar-compact-single-row"),
+    ).toBe(true);
+
+    expect(effectiveDeclaration(block(".dui-topbar"), "flex-wrap")).toBe(
+      "wrap",
+    );
+    const compact900 = findAtRuleBlock(css, "@media (max-width: 900px)");
+    expect(compact900).not.toBeNull();
+    expect(findRuleBlock(compact900 ?? "", ".dui-topbar")).toBeNull();
+    expect(
+      effectiveDeclaration(
+        findRuleBlock(
+          compact900 ?? "",
+          ".dui-topbar.dui-topbar-compact-single-row",
+        ) ?? "",
+        "flex-wrap",
+      ),
+    ).toBe("nowrap");
   });
 });

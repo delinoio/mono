@@ -244,6 +244,12 @@ export interface AppTopBarProps {
   closeMenuLabel?: string;
   /** Set to `false` to omit the automatic mobile navigation trigger button. */
   showMobileNavTrigger?: boolean;
+  /**
+   * Keeps the top bar on a single non-wrapping row at `<= 900px`. Enable only
+   * when controls are already collapsed for narrow viewports; otherwise the bar
+   * wraps onto additional lines so crowded controls do not overflow or overlap.
+   */
+  compactSingleRow?: boolean;
   className?: string;
 }
 
@@ -258,6 +264,7 @@ export function AppTopBar({
   menuLabel,
   closeMenuLabel,
   showMobileNavTrigger = true,
+  compactSingleRow = false,
   className,
 }: AppTopBarProps) {
   const barRef = useRef<HTMLElement>(null);
@@ -266,15 +273,16 @@ export function AppTopBar({
   useTopBarHeight(barRef);
   const renderTrigger =
     showMobileNavTrigger && !minimal && Boolean(nav?.hasSidebar) && isCompact;
+  const baseClass = [
+    "dui-topbar",
+    minimal ? "dui-topbar-minimal" : undefined,
+    compactSingleRow ? "dui-topbar-compact-single-row" : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
-    <header
-      ref={barRef}
-      className={joinClassName(
-        minimal ? "dui-topbar dui-topbar-minimal" : "dui-topbar",
-        className,
-      )}
-    >
+    <header ref={barRef} className={joinClassName(baseClass, className)}>
       {renderTrigger || left ? (
         <div className="dui-topbar-left">
           {renderTrigger ? (
