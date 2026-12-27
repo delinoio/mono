@@ -77,9 +77,14 @@ describe("sandbox create recovery after dismissal", () => {
       await expect(dialog.getByRole("alert")).toContainText(
         "The sandbox may have been created.",
       );
-      // The reviewed request keeps the keyboard focus inside the dialog.
+      // The reviewed request keeps the keyboard focus inside the dialog, on the
+      // explanation. Check the containment too: the text of `document.body`
+      // includes the alert text, so the text alone also passes on lost focus.
       expect(
-        await browser.evaluate(() => document.activeElement?.textContent ?? ""),
+        await browser.evaluate(() => {
+          const focused = document.activeElement;
+          return focused?.closest('[role="dialog"]') ? focused.textContent : "";
+        }),
       ).toContain("The sandbox may have been created.");
       await app.screenshot(`sandbox-create-recovery-review-${colorScheme}`);
 
