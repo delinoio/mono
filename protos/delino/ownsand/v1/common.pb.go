@@ -1349,6 +1349,57 @@ func (ErrorCode) EnumDescriptor() ([]byte, []int) {
 	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{22}
 }
 
+// Why a public RPC could not place a sandbox. A value other than UNSPECIFIED
+// means that the request was refused before any reservation, so this request
+// created no sandbox.
+type PlacementFailureReason int32
+
+const (
+	PlacementFailureReason_PLACEMENT_FAILURE_REASON_UNSPECIFIED PlacementFailureReason = 0
+	// No device can run the sandbox now: each candidate is offline, paused,
+	// full or in another transient condition.
+	PlacementFailureReason_PLACEMENT_FAILURE_REASON_NO_DEVICE_AVAILABLE PlacementFailureReason = 1
+)
+
+// Enum value maps for PlacementFailureReason.
+var (
+	PlacementFailureReason_name = map[int32]string{
+		0: "PLACEMENT_FAILURE_REASON_UNSPECIFIED",
+		1: "PLACEMENT_FAILURE_REASON_NO_DEVICE_AVAILABLE",
+	}
+	PlacementFailureReason_value = map[string]int32{
+		"PLACEMENT_FAILURE_REASON_UNSPECIFIED":         0,
+		"PLACEMENT_FAILURE_REASON_NO_DEVICE_AVAILABLE": 1,
+	}
+)
+
+func (x PlacementFailureReason) Enum() *PlacementFailureReason {
+	p := new(PlacementFailureReason)
+	*p = x
+	return p
+}
+
+func (x PlacementFailureReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PlacementFailureReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_delino_ownsand_v1_common_proto_enumTypes[23].Descriptor()
+}
+
+func (PlacementFailureReason) Type() protoreflect.EnumType {
+	return &file_delino_ownsand_v1_common_proto_enumTypes[23]
+}
+
+func (x PlacementFailureReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PlacementFailureReason.Descriptor instead.
+func (PlacementFailureReason) EnumDescriptor() ([]byte, []int) {
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{23}
+}
+
 // Why billing enforcement rejected a public RPC. Each value except
 // UNSPECIFIED is terminal: clients must not retry the RPC until the
 // organization's billing changes, and they show the billing link
@@ -1394,11 +1445,11 @@ func (x BillingReason) String() string {
 }
 
 func (BillingReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_delino_ownsand_v1_common_proto_enumTypes[23].Descriptor()
+	return file_delino_ownsand_v1_common_proto_enumTypes[24].Descriptor()
 }
 
 func (BillingReason) Type() protoreflect.EnumType {
-	return &file_delino_ownsand_v1_common_proto_enumTypes[23]
+	return &file_delino_ownsand_v1_common_proto_enumTypes[24]
 }
 
 func (x BillingReason) Number() protoreflect.EnumNumber {
@@ -1407,7 +1458,7 @@ func (x BillingReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use BillingReason.Descriptor instead.
 func (BillingReason) EnumDescriptor() ([]byte, []int) {
-	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{23}
+	return file_delino_ownsand_v1_common_proto_rawDescGZIP(), []int{24}
 }
 
 // An authenticated principal.
@@ -1690,8 +1741,12 @@ type ErrorDetail struct {
 	// `https://accounts.delino.io`. Unlike a capacity RESOURCE_EXHAUSTED, a
 	// billing error has no retry_after and is never retried.
 	BillingReason BillingReason `protobuf:"varint,5,opt,name=billing_reason,json=billingReason,proto3,enum=delino.ownsand.v1.BillingReason" json:"billing_reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Set when placement refused the RPC with UNAVAILABLE before any
+	// reservation, so this request created no sandbox. It does not say anything
+	// about an earlier delivery of the same request.
+	PlacementFailureReason PlacementFailureReason `protobuf:"varint,6,opt,name=placement_failure_reason,json=placementFailureReason,proto3,enum=delino.ownsand.v1.PlacementFailureReason" json:"placement_failure_reason,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *ErrorDetail) Reset() {
@@ -1757,6 +1812,13 @@ func (x *ErrorDetail) GetBillingReason() BillingReason {
 		return x.BillingReason
 	}
 	return BillingReason_BILLING_REASON_UNSPECIFIED
+}
+
+func (x *ErrorDetail) GetPlacementFailureReason() PlacementFailureReason {
+	if x != nil {
+		return x.PlacementFailureReason
+	}
+	return PlacementFailureReason_PLACEMENT_FAILURE_REASON_UNSPECIFIED
 }
 
 // Sent when the agent accepted an Exec, AttachExec or ReadFile request. It
@@ -1923,14 +1985,15 @@ const file_delino_ownsand_v1_common_proto_rawDesc = "" +
 	"\v_vcpu_countB\r\n" +
 	"\v_memory_mibB\v\n" +
 	"\t_disk_gibB\x1a\n" +
-	"\x18_vcpu_overcommit_percent\"\xb1\x02\n" +
+	"\x18_vcpu_overcommit_percent\"\x96\x03\n" +
 	"\vErrorDetail\x120\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x1c.delino.ownsand.v1.ErrorCodeR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12:\n" +
 	"\vretry_after\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\n" +
 	"retryAfter\x12Q\n" +
 	"\x12session_end_reason\x18\x04 \x01(\x0e2#.delino.ownsand.v1.SessionEndReasonR\x10sessionEndReason\x12G\n" +
-	"\x0ebilling_reason\x18\x05 \x01(\x0e2 .delino.ownsand.v1.BillingReasonR\rbillingReason\"\x11\n" +
+	"\x0ebilling_reason\x18\x05 \x01(\x0e2 .delino.ownsand.v1.BillingReasonR\rbillingReason\x12c\n" +
+	"\x18placement_failure_reason\x18\x06 \x01(\x0e2).delino.ownsand.v1.PlacementFailureReasonR\x16placementFailureReason\"\x11\n" +
 	"\x0fRequestAccepted\"\v\n" +
 	"\tKeepalive\"A\n" +
 	"\x0fSandboxRevision\x12\x14\n" +
@@ -2084,7 +2147,10 @@ const file_delino_ownsand_v1_common_proto_rawDesc = "" +
 	"\x13ERROR_CODE_INTERNAL\x10\r\x12\x1a\n" +
 	"\x16ERROR_CODE_UNAVAILABLE\x10\x0e\x12\x18\n" +
 	"\x14ERROR_CODE_DATA_LOSS\x10\x0f\x12\x1e\n" +
-	"\x1aERROR_CODE_UNAUTHENTICATED\x10\x10*\x8e\x01\n" +
+	"\x1aERROR_CODE_UNAUTHENTICATED\x10\x10*t\n" +
+	"\x16PlacementFailureReason\x12(\n" +
+	"$PLACEMENT_FAILURE_REASON_UNSPECIFIED\x10\x00\x120\n" +
+	",PLACEMENT_FAILURE_REASON_NO_DEVICE_AVAILABLE\x10\x01*\x8e\x01\n" +
 	"\rBillingReason\x12\x1e\n" +
 	"\x1aBILLING_REASON_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fBILLING_REASON_ACCOUNT_REQUIRED\x10\x01\x12\x1a\n" +
@@ -2103,7 +2169,7 @@ func file_delino_ownsand_v1_common_proto_rawDescGZIP() []byte {
 	return file_delino_ownsand_v1_common_proto_rawDescData
 }
 
-var file_delino_ownsand_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 24)
+var file_delino_ownsand_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 25)
 var file_delino_ownsand_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_delino_ownsand_v1_common_proto_goTypes = []any{
 	(Role)(0),                   // 0: delino.ownsand.v1.Role
@@ -2129,28 +2195,30 @@ var file_delino_ownsand_v1_common_proto_goTypes = []any{
 	(RelayOperationKind)(0),     // 20: delino.ownsand.v1.RelayOperationKind
 	(RelayGrantResult)(0),       // 21: delino.ownsand.v1.RelayGrantResult
 	(ErrorCode)(0),              // 22: delino.ownsand.v1.ErrorCode
-	(BillingReason)(0),          // 23: delino.ownsand.v1.BillingReason
-	(*Principal)(nil),           // 24: delino.ownsand.v1.Principal
-	(*Resources)(nil),           // 25: delino.ownsand.v1.Resources
-	(*DeviceLimits)(nil),        // 26: delino.ownsand.v1.DeviceLimits
-	(*DeviceLimitsInput)(nil),   // 27: delino.ownsand.v1.DeviceLimitsInput
-	(*ErrorDetail)(nil),         // 28: delino.ownsand.v1.ErrorDetail
-	(*RequestAccepted)(nil),     // 29: delino.ownsand.v1.RequestAccepted
-	(*Keepalive)(nil),           // 30: delino.ownsand.v1.Keepalive
-	(*SandboxRevision)(nil),     // 31: delino.ownsand.v1.SandboxRevision
-	(*durationpb.Duration)(nil), // 32: google.protobuf.Duration
+	(PlacementFailureReason)(0), // 23: delino.ownsand.v1.PlacementFailureReason
+	(BillingReason)(0),          // 24: delino.ownsand.v1.BillingReason
+	(*Principal)(nil),           // 25: delino.ownsand.v1.Principal
+	(*Resources)(nil),           // 26: delino.ownsand.v1.Resources
+	(*DeviceLimits)(nil),        // 27: delino.ownsand.v1.DeviceLimits
+	(*DeviceLimitsInput)(nil),   // 28: delino.ownsand.v1.DeviceLimitsInput
+	(*ErrorDetail)(nil),         // 29: delino.ownsand.v1.ErrorDetail
+	(*RequestAccepted)(nil),     // 30: delino.ownsand.v1.RequestAccepted
+	(*Keepalive)(nil),           // 31: delino.ownsand.v1.Keepalive
+	(*SandboxRevision)(nil),     // 32: delino.ownsand.v1.SandboxRevision
+	(*durationpb.Duration)(nil), // 33: google.protobuf.Duration
 }
 var file_delino_ownsand_v1_common_proto_depIdxs = []int32{
 	13, // 0: delino.ownsand.v1.Principal.kind:type_name -> delino.ownsand.v1.PrincipalKind
 	22, // 1: delino.ownsand.v1.ErrorDetail.code:type_name -> delino.ownsand.v1.ErrorCode
-	32, // 2: delino.ownsand.v1.ErrorDetail.retry_after:type_name -> google.protobuf.Duration
+	33, // 2: delino.ownsand.v1.ErrorDetail.retry_after:type_name -> google.protobuf.Duration
 	18, // 3: delino.ownsand.v1.ErrorDetail.session_end_reason:type_name -> delino.ownsand.v1.SessionEndReason
-	23, // 4: delino.ownsand.v1.ErrorDetail.billing_reason:type_name -> delino.ownsand.v1.BillingReason
-	5,  // [5:5] is the sub-list for method output_type
-	5,  // [5:5] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	24, // 4: delino.ownsand.v1.ErrorDetail.billing_reason:type_name -> delino.ownsand.v1.BillingReason
+	23, // 5: delino.ownsand.v1.ErrorDetail.placement_failure_reason:type_name -> delino.ownsand.v1.PlacementFailureReason
+	6,  // [6:6] is the sub-list for method output_type
+	6,  // [6:6] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_delino_ownsand_v1_common_proto_init() }
@@ -2164,7 +2232,7 @@ func file_delino_ownsand_v1_common_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_ownsand_v1_common_proto_rawDesc), len(file_delino_ownsand_v1_common_proto_rawDesc)),
-			NumEnums:      24,
+			NumEnums:      25,
 			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,

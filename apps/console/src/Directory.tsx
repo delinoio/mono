@@ -279,7 +279,11 @@ export function Directory({
           ? ["sandcrew", ...rest]
           : rest;
     const resolved = productTarget(target, path);
-    if (resolved) return <ProductTarget target={resolved} />;
+    if (resolved) {
+      // The query and fragment select a view in the product, such as a tab.
+      const { search, hash } = window.location;
+      return <ProductTarget target={resolved + search + hash} />;
+    }
     return (
       <AppShell
         narrow

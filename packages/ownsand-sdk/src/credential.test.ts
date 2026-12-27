@@ -1012,3 +1012,164 @@ describe("structured error details", () => {
     expect(redacted.details).toEqual([clean]);
   });
 });
+
+describe("credentials in Connect error metadata", () => {
+  const SECRET = "osk_SECRET123";
+  const OTHER = "osk_OTHER456";
+
+  /** A client whose control plane rejects every call with these headers. */
+  function rejecting(
+    credential: { apiKey: string } | { accessToken: () => string },
+    headers: (authorization: string) => Record<string, string>,
+  ) {
+    return new OwnSandClient({
+      origin: "https://api.test",
+      organizationId: "org_1",
+      webrtc: false,
+      env: {},
+      ...credential,
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        return new Response(
+          JSON.stringify({
+            code: "permission_denied",
+            message: "not allowed",
+          }),
+          {
+            status: 403,
+            headers: {
+              "content-type": "application/json",
+              ...headers(request.headers.get("authorization")!),
+            },
+          },
+        );
+      },
+    });
+  }
+
+  const list = async (client: OwnSandClient): Promise<ConnectError> => {
+    const error = await client.sandboxes
+      .listSandboxes({ organizationId: "org_1" })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConnectError);
+    return error as ConnectError;
+  };
+
+  const metadataText = (error: ConnectError) =>
+    [...error.metadata].map(([name, value]) => `${name}: ${value}`).join("\n");
+
+  test.each([
+    ["an API key", { apiKey: SECRET }],
+    ["a padded API key", { apiKey: `  ${SECRET}  ` }],
+    ["an access token", { accessToken: () => SECRET }],
+    ["a padded access token", { accessToken: () => `  ${SECRET}\n` }],
+  ])(
+    "removes %s that response headers echo in a unary error",
+    async (_name, credential) => {
+      const client = rejecting(credential, (authorization) => ({
+        "x-echo-authorization": authorization,
+        "x-echo-bare": authorization.slice("Bearer ".length),
+        [`x-${SECRET}`]: "name",
+        "x-trace": "abc",
+      }));
+      const error = await list(client);
+      expect(error.code).toBe(Code.PermissionDenied);
+      expect(error.message).toBe("[permission_denied] not allowed");
+      expect(metadataText(error).toLowerCase()).not.toContain(
+        SECRET.toLowerCase(),
+      );
+      expect(error.metadata.get("x-echo-authorization")).toBe(
+        "Bearer [redacted]",
+      );
+      expect(error.metadata.get("x-echo-bare")).toBe("[redacted]");
+      expect(error.metadata.get("x-trace")).toBe("abc");
+      expect(classifyFailure(error)).toBe(FailureClass.Terminal);
+    },
+  );
+
+  test("keeps metadata that holds no credential of the request", async () => {
+    const client = rejecting({ apiKey: SECRET }, () => ({
+      "x-echo-authorization": `Bearer ${OTHER}`,
+      "x-trace": "abc",
+    }));
+    const error = await list(client);
+    expect(error.metadata.get("x-echo-authorization")).toBe(`Bearer ${OTHER}`);
+    expect(error.metadata.get("x-trace")).toBe("abc");
+    expect(classifyFailure(error)).toBe(FailureClass.Terminal);
+  });
+
+  /** A stream whose end-of-stream message carries the error and its metadata. */
+  function failingStream(authorization: string): Response {
+    const data = new TextEncoder().encode(
+      JSON.stringify({
+        error: { code: "permission_denied", message: "denied" },
+        metadata: {
+          "x-echo-authorization": [authorization],
+          "x-trace": ["abc"],
+        },
+      }),
+    );
+    // Flag 2 marks the end-of-stream message of the Connect protocol.
+    const envelope = new Uint8Array(5 + data.length);
+    envelope[0] = 2;
+    new DataView(envelope.buffer).setUint32(1, data.length);
+    envelope.set(data, 5);
+    return new Response(envelope, {
+      status: 200,
+      headers: { "content-type": "application/connect+proto" },
+    });
+  }
+
+  test.each([
+    ["an API key", { apiKey: SECRET }],
+    ["an access token", { accessToken: () => SECRET }],
+  ])(
+    "removes %s from the metadata of a stream failure",
+    async (_name, credential) => {
+      const client = new OwnSandClient({
+        origin: "https://api.test",
+        organizationId: "org_1",
+        webrtc: false,
+        env: {},
+        ...credential,
+        fetch: async (input, init) =>
+          failingStream(new Request(input, init).headers.get("authorization")!),
+      });
+      const error: any = await (async () => {
+        try {
+          for await (const _ of client.relay.exec({})) {
+            // Drain until the stream error.
+          }
+        } catch (e) {
+          return e;
+        }
+        return undefined;
+      })();
+      expect(error).toBeInstanceOf(ConnectError);
+      expect(error.code).toBe(Code.PermissionDenied);
+      expect(metadataText(error)).not.toContain(SECRET);
+      expect(error.metadata.get("x-echo-authorization")).toBe(
+        "Bearer [redacted]",
+      );
+      expect(error.metadata.get("x-trace")).toBe("abc");
+      expect(classifyFailure(error)).toBe(FailureClass.Terminal);
+    },
+  );
+
+  test("rebuilds an error whose metadata alone holds the secret", () => {
+    const error = new ConnectError("denied", Code.PermissionDenied, {
+      "x-echo": `Bearer ${KEY}`,
+    });
+    const redacted = redactError(error, [KEY]) as ConnectError;
+    expect(redacted).not.toBe(error);
+    expect(redacted.metadata.get("x-echo")).toBe("Bearer [redacted]");
+    expect(error.metadata.get("x-echo")).toBe(`Bearer ${KEY}`);
+  });
+
+  test("keeps the identity of an error with clean metadata", () => {
+    const error = new ConnectError("permission denied", Code.PermissionDenied, {
+      "x-trace": "abc",
+    });
+    expect(redactError(error, [SECRET])).toBe(error);
+  });
+});

@@ -14,6 +14,7 @@ import { BillingService } from "@delino/ownsand-protos/v1/billing_pb";
 import {
   BillingReason,
   ErrorDetailSchema,
+  PlacementFailureReason,
   SandboxState,
   SnapshotExportState,
   SnapshotState,
@@ -194,6 +195,27 @@ export function billingReasonOf(error: unknown): BillingReason | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * Whether the control plane refused a request before any reservation because
+ * no device can run the sandbox now: an `unavailable` error with an
+ * `ErrorDetail` whose `placement_failure_reason` says so. Such a request
+ * created no sandbox. An `unavailable` error without the reason (a proxy
+ * error, a lost reply or an older control plane) says nothing about that.
+ */
+export function isNoDeviceAvailable(error: unknown): error is ConnectError {
+  return (
+    error instanceof ConnectError &&
+    error.code === Code.Unavailable &&
+    error
+      .findDetails(ErrorDetailSchema)
+      .some(
+        (detail) =>
+          detail.placementFailureReason ===
+          PlacementFailureReason.NO_DEVICE_AVAILABLE,
+      )
+  );
 }
 
 /**

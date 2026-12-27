@@ -86,7 +86,7 @@ function mount(
   );
 }
 
-test.each(["ios", "android"])(
+test.each(["ios", "android", "linux"])(
   "%s opens chat without computer setup",
   async (platform) => {
     const calls: string[] = [];
@@ -108,8 +108,16 @@ test.each(["ios", "android"])(
     await screen.findByRole("heading", { name: "Chat" });
     expect(screen.queryByText("My computer")).toBeNull();
     expect(screen.queryByText(source["chat.setup"])).toBeNull();
+    if (platform === "linux") {
+      await waitFor(() => expect(calls).toContain("lino_notify"));
+      expect(document.querySelector(".lino-mobile")).toBeNull();
+    }
     expect(new Set(calls)).toEqual(
-      new Set(platform === "ios" ? ["GetHome", "lino_share"] : ["GetHome"]),
+      new Set([
+        "GetHome",
+        ...(platform === "ios" ? ["lino_share"] : []),
+        ...(platform === "linux" ? ["lino_notify"] : []),
+      ]),
     );
   },
 );

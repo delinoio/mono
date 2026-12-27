@@ -38,6 +38,7 @@ import {
   uploadPlay,
   verifyUpdate,
 } from "./delidev-release.mjs";
+import { lino } from "./lino-release.mjs";
 import { workflowJob } from "./workflow-job.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -251,6 +252,14 @@ test(
       }),
       /jar verified/,
     );
+    cpSync(join(input, "DeliDev.aab"), join(input, "Lino.aab"));
+    await signAndroid(input, out, { ...lino, env });
+    assert.match(
+      execFileSync("jarsigner", ["-verify", join(out, "Lino.aab")], {
+        encoding: "utf8",
+      }),
+      /jar verified/,
+    );
     await assert.rejects(
       signAndroid(input, out, {
         env: { ...env, ANDROID_UPLOAD_KEYSTORE_PASSWORD: "wrong" },
@@ -279,7 +288,13 @@ const playKey = JSON.stringify({
   token_uri: "https://oauth2.googleapis.com/token",
 });
 
-function play({ releases = [], bundles = [], draftApp = false, track = "qa" }) {
+function play({
+  releases = [],
+  bundles = [],
+  draftApp = false,
+  track = "qa",
+  identifier = "io.delino.delidev",
+}) {
   const calls = [];
   let status;
   const answer = (value, code = 200) =>
@@ -288,10 +303,9 @@ function play({ releases = [], bundles = [], draftApp = false, track = "qa" }) {
     const { pathname, search } = new URL(url);
     if (pathname === "/token") return answer({ access_token: "token" });
     assert.equal(headers.authorization, "Bearer token");
-    const path = pathname.replace(
-      /^(\/upload)?\/androidpublisher\/v3\/applications\/io\.delino\.delidev\/edits/,
-      "$1",
-    );
+    const prefix = `/androidpublisher/v3/applications/${identifier}/edits`;
+    const path = pathname.replace(prefix, "");
+    assert.notEqual(path, pathname);
     // Google rejects raw bytes without the upload type.
     assert.equal(
       search,
@@ -708,4 +722,16 @@ test("the app reads the manifest that the release uploads", () => {
   assert.ok(
     existsSync(join(root, "apps/delidev/src-tauri/entitlements/helper.plist")),
   );
+});
+
+test("Lino sends its own bundle to the Lino app on Google Play", async (t) => {
+  const { directory, env } = playInput(t);
+  rmSync(join(directory, "DeliDev.aab"));
+  write(join(directory, "Lino.aab"), "bundle");
+  const service = play({ identifier: "io.delino.lino" });
+  const { fetcher } = service;
+  await checkPlay({ ...lino, env, fetcher });
+  await uploadPlay(directory, { ...lino, env, fetcher });
+  assert.ok(service.calls.includes("POST /upload/e/bundles"));
+  assert.equal(service.calls.at(-1), "POST /e:commit");
 });

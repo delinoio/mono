@@ -544,6 +544,7 @@ export function FormDialog({
   title,
   description,
   submitLabel,
+  validate,
   onSubmit,
   onOpenChange,
   children,
@@ -558,6 +559,12 @@ export function FormDialog({
   submitDisabled?: boolean;
   /** A wider panel for forms with several fields per row. */
   wide?: boolean;
+  /**
+   * Checks the fields before a submit. Return `false` after showing field
+   * errors: `onSubmit` does not run, and the dialog moves to the first invalid
+   * field.
+   */
+  validate?: () => boolean;
   /** Apply dialog follow-up only while the opening is current. Refresh data either way. */
   onSubmit: (opening: DialogOpening) => Promise<unknown>;
   onOpenChange: (open: boolean) => void;
@@ -573,6 +580,21 @@ export function FormDialog({
     setError(undefined);
   }
   const dialogOpening = useDialogOpening(open);
+  const form = useRef<HTMLFormElement>(null);
+  // Counts the rejected submits, so that each one moves to the invalid field.
+  const [rejections, setRejections] = useState(0);
+  // A long form on a short screen can show no sign of a failed submit. The
+  // fields stay enabled for a rejected submit, so their invalid state is in
+  // the document of this commit.
+  useLayoutEffect(() => {
+    if (rejections === 0) return;
+    const invalid = form.current?.querySelector<HTMLElement>(
+      '[aria-invalid="true"]',
+    );
+    invalid?.focus({ preventScroll: true });
+    // Center the control, so its label and message are visible too.
+    invalid?.scrollIntoView({ block: "center" });
+  }, [rejections]);
   // The control that held the focus at the submit. A browser drops the focus of
   // a control when its fieldset is disabled, also for a submit that only shows
   // a validation error, so give it back when the fields are enabled again.
@@ -587,6 +609,11 @@ export function FormDialog({
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!open || pending || submitDisabled) return;
+    if (validate?.() === false) {
+      setError(undefined);
+      setRejections((count) => count + 1);
+      return;
+    }
     const opening = dialogOpening.begin();
     const focused = document.activeElement;
     submittedFrom.current =
@@ -621,7 +648,7 @@ export function FormDialog({
         {description ? (
           <DialogDescription>{description}</DialogDescription>
         ) : null}
-        <form className="form" onSubmit={submit} noValidate>
+        <form ref={form} className="form" onSubmit={submit} noValidate>
           {/* The fields stay disabled while a request is in flight: the request
               holds the values from the submit, so a later edit would be dropped
               when a successful request closes the form. Cancel stays enabled. */}
