@@ -1241,6 +1241,7 @@ export function ModelsPage({
                               type="checkbox"
                               aria-label={t("models.selectForComparison", {
                                 id,
+                                provider,
                               })}
                               checked={checked}
                               onChange={() => toggleSelect(k)}
@@ -1295,6 +1296,10 @@ export function ModelsPage({
                                 <button
                                   type="button"
                                   className="link"
+                                  aria-label={t("models.edit", {
+                                    id,
+                                    provider,
+                                  })}
                                   onClick={() =>
                                     open({
                                       action: "model.set",
@@ -1326,7 +1331,10 @@ export function ModelsPage({
                               <button
                                 type="button"
                                 className="link"
-                                aria-label={t("models.inspect", { id })}
+                                aria-label={t("models.inspect", {
+                                  id,
+                                  provider,
+                                })}
                                 onClick={() => open({ row, page: "Models" })}
                               >
                                 {t("common.inspect")}

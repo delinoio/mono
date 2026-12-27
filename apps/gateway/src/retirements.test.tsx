@@ -6,7 +6,6 @@ import {
   fireEvent,
   render,
   screen,
-  within,
 } from "@testing-library/react";
 import { Console } from "./console";
 import { rememberSession, type Values } from "./operations";
@@ -353,9 +352,10 @@ test("a page refresh reads the open list again", async () => {
 
 /** Opens **Edit** for a catalog model and returns the retirement input. */
 async function editModel(id: string) {
-  const inspect = await screen.findByRole("button", { name: `Inspect ${id}` });
-  const tableRow = within(inspect.closest("tr")!);
-  fireEvent.click(tableRow.getByRole("button", { name: "Edit" }));
+  const edit = await screen.findByRole("button", {
+    name: new RegExp(`^Edit ${id} from `),
+  });
+  fireEvent.click(edit);
   return screen.getByLabelText<HTMLInputElement>(/^Retirement/);
 }
 
