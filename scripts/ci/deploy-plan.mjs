@@ -443,19 +443,20 @@ function npmPackage({ dir, manifest }) {
   };
 }
 
-// The jobs of `deploy.yml` and `delidev-release.mjs` build, sign and publish
-// exactly this app. `deploy.googlePlay` tells whether a release also signs the
-// Android app and uploads it to Google Play.
-const nativeAppName = "@apps/delidev";
+// Each native app has its own build jobs and Play credentials.
+const nativeApps = new Map([
+  ["@apps/delidev", "apps/delidev"],
+  ["@apps/lino", "apps/lino"],
+]);
 
 function nativeApp({ dir, manifest }) {
   const { name, deploy } = manifest;
   if (
-    name !== nativeAppName ||
+    nativeApps.get(name) !== dir ||
     Object.keys(deploy).some((key) => !["target", "googlePlay"].includes(key))
   )
     throw new DeployPlanError(
-      `${name}: deploy.target ${DeployTarget.NativeApp} is allowed only for ${nativeAppName} and allows no other deploy field than googlePlay`,
+      `${name}: deploy.target ${DeployTarget.NativeApp} is allowed only for @apps/delidev and @apps/lino in their app directories and allows no other deploy field than googlePlay`,
     );
   if (typeof deploy.googlePlay !== "boolean")
     throw new DeployPlanError(`${name}: deploy.googlePlay must be a boolean`);
@@ -474,8 +475,11 @@ function nativeApp({ dir, manifest }) {
 // without the public key of the update signatures would never update itself,
 // so the change that releases the app must have the key.
 function checkNativeAppReleases(repoRoot, packages) {
+  // Only DeliDev publishes an automatic update manifest.
   const app = packages.find(
-    ({ manifest }) => manifest.deploy?.target === DeployTarget.NativeApp,
+    ({ manifest }) =>
+      manifest.name === "@apps/delidev" &&
+      manifest.deploy?.target === DeployTarget.NativeApp,
   );
   const changesetConfig = join(repoRoot, ".changeset", "config.json");
   if (!app || !existsSync(changesetConfig)) return;
@@ -1248,6 +1252,10 @@ export function main({
     }),
   );
   if (env.GITHUB_OUTPUT) {
+    const delidev = result.nativeApps.find(
+      (app) => app.name === "@apps/delidev",
+    );
+    const lino = result.nativeApps.find((app) => app.name === "@apps/lino");
     appendFileSync(
       env.GITHUB_OUTPUT,
       [
@@ -1263,9 +1271,10 @@ export function main({
         `has_static_sites=${result.staticSites.length > 0}`,
         `has_binaries=${result.binaries.length > 0}`,
         `has_npm_packages=${result.npmPackages.length > 0}`,
-        `delidev_version=${result.nativeApps[0]?.version ?? ""}`,
-        `delidev_google_play=${result.nativeApps[0]?.googlePlay ?? false}`,
-        `lino_version=${result.releases.find((release) => release.name === "@apps/lino")?.version ?? ""}`,
+        `delidev_version=${delidev?.version ?? ""}`,
+        `delidev_google_play=${delidev?.googlePlay ?? false}`,
+        `lino_version=${lino?.version ?? ""}`,
+        `lino_google_play=${lino?.googlePlay ?? false}`,
         `gateway_version=${result.binaries.find((d) => d.dir === "cmds/delino-gateway")?.version ?? ""}`,
         // The macOS build job runs only for a cgo platform, and the macOS
         // signing job only for a darwin platform.
