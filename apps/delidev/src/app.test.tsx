@@ -2240,6 +2240,74 @@ test("renders Gateway request traces using string Status, DurationMS, and MicroU
   expect(screen.getByText(/\$1\.50/)).toBeTruthy();
 });
 
+test("derives Gateway provider health from model health records", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "provider.list") {
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify([
+            {
+              Name: "anthropic",
+              BaseURL: "https://api.anthropic.com",
+              Models: {
+                "claude-sonnet-4": { Status: "healthy" },
+                "claude-opus-4": { Status: "unhealthy" },
+              },
+            },
+            {
+              Name: "openai",
+              BaseURL: "https://api.openai.com",
+              Models: {
+                "gpt-5": { Status: "stale" },
+              },
+            },
+            {
+              Name: "google",
+              BaseURL: "https://generativelanguage.googleapis.com",
+              Models: {},
+            },
+            {
+              Name: "mistral",
+              BaseURL: "https://api.mistral.ai",
+              Models: {
+                "mistral-large": { Status: "healthy" },
+              },
+            },
+          ]),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  fireEvent.click(await screen.findByRole("tab", { name: /Provider Keys/ }));
+  expect(
+    (await screen.findByText("Unhealthy")).getAttribute("data-variant"),
+  ).toBe("danger");
+  expect(screen.getByText("Stale").getAttribute("data-variant")).toBe(
+    "warning",
+  );
+  expect(screen.getByText("Unknown").getAttribute("data-variant")).toBe(
+    "neutral",
+  );
+  expect(screen.getByText("Healthy").getAttribute("data-variant")).toBe(
+    "success",
+  );
+});
+
 test("invites organization members and creates session secrets in Workspace Admin", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),

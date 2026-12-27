@@ -63,12 +63,71 @@ interface GatewayVirtualKey {
   Models?: string[];
 }
 
+enum ProviderHealthStatus {
+  Healthy = "healthy",
+  Unhealthy = "unhealthy",
+  Stale = "stale",
+  Unknown = "unknown",
+}
+
+interface GatewayModelHealth {
+  Status?: string;
+  Attempts?: number;
+  Successes?: number;
+  Errors?: number;
+  Timeouts?: number;
+}
+
 interface GatewayProvider {
   Name?: string;
   BaseURL?: string;
   Local?: boolean;
-  Healthy?: boolean;
-  Status?: string;
+  Models?: Record<string, GatewayModelHealth>;
+}
+
+function deriveProviderHealth(provider: GatewayProvider): {
+  status: ProviderHealthStatus;
+  variant: BadgeVariant;
+  label: string;
+} {
+  const models =
+    provider.Models && typeof provider.Models === "object"
+      ? Object.values(provider.Models)
+      : [];
+  if (models.length === 0) {
+    return {
+      status: ProviderHealthStatus.Unknown,
+      variant: BadgeVariant.Neutral,
+      label: "Unknown",
+    };
+  }
+  const statuses = models.map((m) => m.Status?.toLowerCase());
+  if (statuses.includes(ProviderHealthStatus.Unhealthy)) {
+    return {
+      status: ProviderHealthStatus.Unhealthy,
+      variant: BadgeVariant.Danger,
+      label: "Unhealthy",
+    };
+  }
+  if (statuses.includes(ProviderHealthStatus.Stale)) {
+    return {
+      status: ProviderHealthStatus.Stale,
+      variant: BadgeVariant.Warning,
+      label: "Stale",
+    };
+  }
+  if (statuses.every((s) => s === ProviderHealthStatus.Healthy)) {
+    return {
+      status: ProviderHealthStatus.Healthy,
+      variant: BadgeVariant.Success,
+      label: "Healthy",
+    };
+  }
+  return {
+    status: ProviderHealthStatus.Unknown,
+    variant: BadgeVariant.Neutral,
+    label: "Unknown",
+  };
 }
 
 interface GatewayCredential {
@@ -819,37 +878,31 @@ export function GatewayWorkspace({
                 <EmptyState title={t("gateway.noProviders")} />
               ) : (
                 <ul className="list">
-                  {providers.data.map((p) => (
-                    <li key={p.Name ?? "provider"} className="list-row">
-                      <div className="list-main">
-                        <span className="list-title">{p.Name}</span>
-                        <span className="list-sub mono">
-                          {p.BaseURL || "—"}
-                        </span>
-                      </div>
-                      <div className="list-end">
-                        <Badge
-                          variant={
-                            p.Healthy === false
-                              ? BadgeVariant.Warning
-                              : BadgeVariant.Success
-                          }
-                        >
-                          {p.Status ||
-                            (p.Healthy === false ? "Degraded" : "Healthy")}
-                        </Badge>
-                        {p.Name ? (
-                          <Button
-                            size={ButtonSize.Small}
-                            variant={ButtonVariant.Danger}
-                            onClick={() => deleteProvider.mutate(p.Name!)}
-                          >
-                            {t("common.delete")}
-                          </Button>
-                        ) : null}
-                      </div>
-                    </li>
-                  ))}
+                  {providers.data.map((p) => {
+                    const health = deriveProviderHealth(p);
+                    return (
+                      <li key={p.Name ?? "provider"} className="list-row">
+                        <div className="list-main">
+                          <span className="list-title">{p.Name}</span>
+                          <span className="list-sub mono">
+                            {p.BaseURL || "—"}
+                          </span>
+                        </div>
+                        <div className="list-end">
+                          <Badge variant={health.variant}>{health.label}</Badge>
+                          {p.Name ? (
+                            <Button
+                              size={ButtonSize.Small}
+                              variant={ButtonVariant.Danger}
+                              onClick={() => deleteProvider.mutate(p.Name!)}
+                            >
+                              {t("common.delete")}
+                            </Button>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </SectionCard>
