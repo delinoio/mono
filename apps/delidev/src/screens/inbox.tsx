@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
+import { Product as AccountsProduct } from "@delino/accounts-protos/v1/organization_pb";
 import { SessionState } from "@delino/sandcrew-protos/v1/common_pb";
 import { SessionService } from "@delino/sandcrew-protos/v1/session_pb";
 import {
@@ -101,9 +102,14 @@ export function Inbox({
     [orgTransport],
   );
 
+  const hasSandCrew = workspace.hasProductAccess(AccountsProduct.SANDCREW);
+  const hasSandFlow = workspace.hasProductAccess(AccountsProduct.SANDFLOW);
+  const hasSandRun = workspace.hasProductAccess(AccountsProduct.SANDRUN);
+
   // 1. SandCrew sessions awaiting input or paused
   const waitingSessions = useQuery({
     queryKey: ["sessions", organizationId, true],
+    enabled: hasSandCrew,
     refetchInterval: 10000,
     queryFn: ({ signal }) =>
       pages(signal, async (pageToken) => {
@@ -128,6 +134,7 @@ export function Inbox({
   // 2. SandFlow runs awaiting human approval (best-effort)
   const pendingApprovals = useQuery({
     queryKey: ["inbox-sandflow-approvals", organizationId],
+    enabled: hasSandFlow,
     refetchInterval: 15000,
     queryFn: async ({ signal }) => {
       try {
@@ -188,6 +195,7 @@ export function Inbox({
   // 3. SandRun failed/expired/queued requests (best-effort)
   const runAlerts = useQuery({
     queryKey: ["inbox-sandrun-alerts", organizationId],
+    enabled: hasSandRun,
     refetchInterval: 20000,
     queryFn: async ({ signal }) => {
       try {
@@ -350,6 +358,25 @@ export function Inbox({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [visibleItems, selected, organizationId, intervene]);
 
+  const permissionsError =
+    hasSandCrew && waitingSessions.isError ? waitingSessions.error : undefined;
+
+  const isLoading =
+    filter === InboxFilter.Permissions
+      ? hasSandCrew && waitingSessions.isLoading
+      : filter === InboxFilter.Approvals
+        ? hasSandFlow && pendingApprovals.isLoading
+        : filter === InboxFilter.Alerts
+          ? hasSandRun && runAlerts.isLoading
+          : visibleItems.length === 0 &&
+            ((hasSandCrew && waitingSessions.isLoading) ||
+              (hasSandFlow && pendingApprovals.isLoading) ||
+              (hasSandRun && runAlerts.isLoading));
+
+  const showPermissionsFailure =
+    permissionsError !== undefined &&
+    (filter === InboxFilter.Permissions || filter === InboxFilter.All);
+
   return (
     <div className="section-stack">
       <PageHeader
@@ -431,162 +458,170 @@ export function Inbox({
             </Button>
           </form>
         </section>
-      ) : waitingSessions.isError ? (
-        <Failure
-          error={waitingSessions.error}
-          retry={waitingSessions.refetch}
-        />
-      ) : !waitingSessions.data ? (
+      ) : filter === InboxFilter.Permissions && showPermissionsFailure ? (
+        <Failure error={permissionsError} retry={waitingSessions.refetch} />
+      ) : isLoading ? (
         <LoadingList rows={4} />
       ) : visibleItems.length === 0 ? (
-        <EmptyState title={t("inbox.empty")} />
+        showPermissionsFailure ? (
+          <Failure error={permissionsError} retry={waitingSessions.refetch} />
+        ) : (
+          <EmptyState title={t("inbox.empty")} />
+        )
       ) : (
-        <div className="inbox-split">
-          <ul className="inbox-queue" aria-label={t("nav.inbox")}>
-            {visibleItems.map((item) => {
-              const isSelected = selected?.id === item.id;
-              return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className={
-                      isSelected
-                        ? "inbox-card inbox-card-selected"
-                        : "inbox-card"
+        <>
+          {showPermissionsFailure ? (
+            <Failure error={permissionsError} retry={waitingSessions.refetch} />
+          ) : null}
+          <div className="inbox-split">
+            <ul className="inbox-queue" aria-label={t("nav.inbox")}>
+              {visibleItems.map((item) => {
+                const isSelected = selected?.id === item.id;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className={
+                        isSelected
+                          ? "inbox-card inbox-card-selected"
+                          : "inbox-card"
+                      }
+                      aria-pressed={isSelected}
+                      onClick={() => setSelectedId(item.id)}
+                    >
+                      <span className="inbox-card-head">
+                        <span
+                          className={
+                            item.category === InboxFilter.Alerts
+                              ? "inbox-dot inbox-dot-danger"
+                              : "inbox-dot inbox-dot-warning"
+                          }
+                          aria-hidden="true"
+                        />
+                        <span className="inbox-card-title">{item.title}</span>
+                      </span>
+                      <span className="list-sub">{item.subtitle}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {selected ? (
+              <section className="inbox-detail section">
+                <div className="inbox-detail-head">
+                  <Badge
+                    variant={
+                      selected.category === InboxFilter.Alerts
+                        ? BadgeVariant.DangerSubtle
+                        : BadgeVariant.Warning
                     }
-                    aria-pressed={isSelected}
-                    onClick={() => setSelectedId(item.id)}
                   >
-                    <span className="inbox-card-head">
-                      <span
-                        className={
-                          item.category === InboxFilter.Alerts
-                            ? "inbox-dot inbox-dot-danger"
-                            : "inbox-dot inbox-dot-warning"
-                        }
-                        aria-hidden="true"
-                      />
-                      <span className="inbox-card-title">{item.title}</span>
-                    </span>
-                    <span className="list-sub">{item.subtitle}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-
-          {selected ? (
-            <section className="inbox-detail section">
-              <div className="inbox-detail-head">
-                <Badge
-                  variant={
-                    selected.category === InboxFilter.Alerts
-                      ? BadgeVariant.DangerSubtle
-                      : BadgeVariant.Warning
-                  }
-                >
-                  {selected.product}
-                </Badge>
-                <h2 className="section-title">{selected.title}</h2>
-                <p className="muted">{selected.subtitle}</p>
-              </div>
-
-              {selected.category === InboxFilter.Permissions ? (
-                <div className="inbox-detail-actions">
-                  <Badge variant={sessionStateTone(selected.state)}>
-                    {t(
-                      selected.state === SessionState.PAUSED
-                        ? "enum.sessionState.paused"
-                        : "enum.sessionState.waitingForInput",
-                    )}
+                    {selected.product}
                   </Badge>
-                  <div className="form-actions">
-                    {selected.state === SessionState.PAUSED ? (
-                      <Button
-                        disabled={resumeSession.isPending}
-                        onClick={() => resumeSession.mutate(selected.sessionId)}
-                      >
-                        {t("sandbox.resume")}
-                      </Button>
-                    ) : null}
-                    <Link
-                      to={hrefOf(
-                        "sessions",
-                        organizationId,
-                        selected.sessionId,
+                  <h2 className="section-title">{selected.title}</h2>
+                  <p className="muted">{selected.subtitle}</p>
+                </div>
+
+                {selected.category === InboxFilter.Permissions ? (
+                  <div className="inbox-detail-actions">
+                    <Badge variant={sessionStateTone(selected.state)}>
+                      {t(
+                        selected.state === SessionState.PAUSED
+                          ? "enum.sessionState.paused"
+                          : "enum.sessionState.waitingForInput",
                       )}
+                    </Badge>
+                    <div className="form-actions">
+                      {selected.state === SessionState.PAUSED ? (
+                        <Button
+                          disabled={resumeSession.isPending}
+                          onClick={() =>
+                            resumeSession.mutate(selected.sessionId)
+                          }
+                        >
+                          {t("sandbox.resume")}
+                        </Button>
+                      ) : null}
+                      <Link
+                        to={hrefOf(
+                          "sessions",
+                          organizationId,
+                          selected.sessionId,
+                        )}
+                        className="dui-button"
+                        data-variant="primary"
+                        data-size="medium"
+                      >
+                        {t("inbox.openSession")} →
+                      </Link>
+                    </div>
+                  </div>
+                ) : selected.category === InboxFilter.Approvals ? (
+                  <div className="inbox-detail-actions">
+                    <pre className="code-block">{selected.prompt}</pre>
+                    <div className="form-actions">
+                      <Button
+                        disabled={intervene.isPending}
+                        onClick={() =>
+                          intervene.mutate({
+                            runId: selected.runId,
+                            stepId: selected.stepId,
+                            approve: true,
+                          })
+                        }
+                      >
+                        {t("workflows.approve")} (A)
+                      </Button>
+                      <Button
+                        variant={ButtonVariant.Danger}
+                        disabled={intervene.isPending}
+                        onClick={() =>
+                          intervene.mutate({
+                            runId: selected.runId,
+                            stepId: selected.stepId,
+                            approve: false,
+                          })
+                        }
+                      >
+                        {t("workflows.reject")} (D)
+                      </Button>
+                      <Link
+                        to={hrefOf("workflows", selected.workflowId)}
+                        className="dui-button"
+                        data-variant="secondary"
+                        data-size="medium"
+                      >
+                        {t("common.open")}
+                      </Link>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="inbox-detail-actions">
+                    <Link
+                      to={hrefOf("compute")}
                       className="dui-button"
                       data-variant="primary"
                       data-size="medium"
                     >
-                      {t("inbox.openSession")} →
+                      {t("inbox.inspectInCompute")} →
                     </Link>
                   </div>
-                </div>
-              ) : selected.category === InboxFilter.Approvals ? (
-                <div className="inbox-detail-actions">
-                  <pre className="code-block">{selected.prompt}</pre>
-                  <div className="form-actions">
-                    <Button
-                      disabled={intervene.isPending}
-                      onClick={() =>
-                        intervene.mutate({
-                          runId: selected.runId,
-                          stepId: selected.stepId,
-                          approve: true,
-                        })
-                      }
-                    >
-                      {t("workflows.approve")} (A)
-                    </Button>
-                    <Button
-                      variant={ButtonVariant.Danger}
-                      disabled={intervene.isPending}
-                      onClick={() =>
-                        intervene.mutate({
-                          runId: selected.runId,
-                          stepId: selected.stepId,
-                          approve: false,
-                        })
-                      }
-                    >
-                      {t("workflows.reject")} (D)
-                    </Button>
-                    <Link
-                      to={hrefOf("workflows", selected.workflowId)}
-                      className="dui-button"
-                      data-variant="secondary"
-                      data-size="medium"
-                    >
-                      {t("common.open")}
-                    </Link>
-                  </div>
-                </div>
-              ) : (
-                <div className="inbox-detail-actions">
-                  <Link
-                    to={hrefOf("compute")}
-                    className="dui-button"
-                    data-variant="primary"
-                    data-size="medium"
-                  >
-                    {t("inbox.inspectInCompute")} →
-                  </Link>
-                </div>
-              )}
+                )}
 
-              <div className="inbox-shortcuts muted">
-                <span>J / K {t("inbox.shortcut.navigate")}</span>
-                <span>·</span>
-                <span>A {t("workflows.approve")}</span>
-                <span>·</span>
-                <span>D {t("workflows.reject")}</span>
-                <span>·</span>
-                <span>Enter {t("common.open")}</span>
-              </div>
-            </section>
-          ) : null}
-        </div>
+                <div className="inbox-shortcuts muted">
+                  <span>J / K {t("inbox.shortcut.navigate")}</span>
+                  <span>·</span>
+                  <span>A {t("workflows.approve")}</span>
+                  <span>·</span>
+                  <span>D {t("workflows.reject")}</span>
+                  <span>·</span>
+                  <span>Enter {t("common.open")}</span>
+                </div>
+              </section>
+            ) : null}
+          </div>
+        </>
       )}
     </div>
   );

@@ -405,10 +405,16 @@ function WorkspaceInner({
     },
   });
 
+  const hasSandCrewAccess =
+    productRoleForMember(selectedOrg?.raw, AccountsProduct.SANDCREW) !==
+    ProductRole.UNSPECIFIED;
+
   // Live badge count for waiting/paused SandCrew sessions in the active org.
   const inboxSummary = useQuery({
     queryKey: ["inbox-badge", session, activeOrgId],
-    enabled: Boolean(session && baseTransport && activeOrgId),
+    enabled: Boolean(
+      session && baseTransport && activeOrgId && hasSandCrewAccess,
+    ),
     refetchInterval: 15000,
     queryFn: async ({ signal }) => {
       if (!baseTransport || !activeOrgId) return 0;

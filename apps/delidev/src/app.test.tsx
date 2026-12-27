@@ -734,3 +734,90 @@ test("requests FAILED and EXPIRED states when loading SandRun alerts in Inbox", 
     },
   });
 });
+
+test("gates SandCrew inbox queries by product access and isolates SandCrew errors from SandRun alerts", async () => {
+  // 1. Member with SandRun grant only should not call ListSessions and still sees alerts.
+  const sandrunOnly = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path }) => {
+      const name = String(path).split("/").at(-1)!;
+      const org = {
+        organizationId: "org",
+        name: "Ops",
+        slug: "ops",
+        kind: "ORGANIZATION_KIND_TEAM",
+        membership: {
+          membershipId: "m-1",
+          userId: "u-1",
+          role: "ORGANIZATION_ROLE_MEMBER",
+          grants: [
+            {
+              product: "PRODUCT_SANDRUN",
+              role: "PRODUCT_ROLE_MEMBER",
+            },
+          ],
+        },
+      };
+      if (name === "EnsurePersonalOrganization") {
+        return { status: 200, body: JSON.stringify({ organization: org }) };
+      }
+      if (name === "ListOrganizations") {
+        return { status: 200, body: JSON.stringify({ organizations: [org] }) };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListRequests") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            requests: [
+              {
+                requestId: "req-1",
+                sourceKey: "ops-alert",
+                state: "REQUEST_STATE_FAILED",
+                startAttempts: 1,
+              },
+            ],
+          }),
+        };
+      }
+      throw { code: "permission-denied" };
+    });
+
+  const view = renderApp(sandrunOnly, "#/inbox");
+  expect((await screen.findAllByText("ops-alert")).length).toBeGreaterThan(0);
+  expect(
+    sandrunOnly
+      .argsOf("sand_rpc")
+      .some(
+        (call) =>
+          call.path === "/delino.sandcrew.v1.SessionService/ListSessions",
+      ),
+  ).toBe(false);
+  view.unmount();
+
+  // 2. When SandCrew fails, SandRun alerts remain visible in All and Alerts tabs.
+  const sandcrewFails = signedIn({
+    ListSessions: () => {
+      throw { code: "internal" };
+    },
+    ListRequests: () => ({
+      requests: [
+        {
+          requestId: "req-2",
+          sourceKey: "deploy-alert",
+          state: "REQUEST_STATE_EXPIRED",
+          startAttempts: 1,
+        },
+      ],
+    }),
+  });
+  renderApp(sandcrewFails, "#/inbox");
+  expect((await screen.findAllByText("deploy-alert")).length).toBeGreaterThan(
+    0,
+  );
+  expect(
+    await screen.findByText("DeliDev could not do this. Try again."),
+  ).toBeTruthy();
+});
