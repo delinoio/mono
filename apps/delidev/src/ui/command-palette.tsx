@@ -98,13 +98,6 @@ export function CommandPalette({
         run: () => go(hrefOf("environments")),
       },
       {
-        id: "nav-gateway",
-        label: t("nav.gateway"),
-        group: t("palette.group.navigate"),
-        hint: "Gateway",
-        run: () => go(hrefOf("gateway")),
-      },
-      {
         id: "nav-admin",
         label: t("nav.admin"),
         group: t("palette.group.navigate"),

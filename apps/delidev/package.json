@@ -27,7 +27,6 @@
     "@delino/byoa-protocol": "workspace:*",
     "@delino/byoa-react": "workspace:*",
     "@delino/byoa-tauri": "workspace:*",
-    "@delino/gateway-protos": "workspace:*",
     "@delino/ownsand-protos": "workspace:*",
     "@delino/sandcrew-protos": "workspace:*",
     "@delino/sandflow-protos": "workspace:*",

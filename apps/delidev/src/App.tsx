@@ -17,7 +17,6 @@ import { BillingWorkspace } from "./screens/billing.tsx";
 import { ComputeWorkspace } from "./screens/compute.tsx";
 import { ConsentScreen } from "./screens/consent.tsx";
 import { EnvironmentsWorkspace } from "./screens/environments.tsx";
-import { GatewayWorkspace } from "./screens/gateway.tsx";
 import { Inbox } from "./screens/inbox.tsx";
 import { LocalAgentsWorkspace } from "./screens/local-agents.tsx";
 import { NewSession, Sessions } from "./screens/sessions.tsx";
@@ -170,12 +169,6 @@ function Shell({ route }: { route: string[] }) {
       title: "nav.environments",
       product: "OwnSand",
       intro: "environments.intro",
-    },
-    [NavSection.Gateway]: {
-      nav: NavSection.Gateway,
-      title: "nav.gateway",
-      product: "Gateway",
-      intro: "gateway.intro",
     },
     [NavSection.Admin]: {
       nav: NavSection.Admin,
@@ -356,16 +349,6 @@ function Shell({ route }: { route: string[] }) {
             organizationName={orgName}
             initialTab={parts[0] === orgId ? parts[1] : parts[0]}
           />
-        </ErrorBoundary>
-      </ShellFrame>
-    );
-  }
-
-  if (section === NavSection.Gateway) {
-    return (
-      <ShellFrame active={NavSection.Gateway}>
-        <ErrorBoundary route={routeKey}>
-          <GatewayWorkspace organizationId={orgId} organizationName={orgName} />
         </ErrorBoundary>
       </ShellFrame>
     );

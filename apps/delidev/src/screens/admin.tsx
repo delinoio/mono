@@ -76,7 +76,6 @@ const ALL_PRODUCTS: Array<{ product: AccountsProduct; label: string }> = [
   { product: AccountsProduct.SANDRUN, label: "SandRun" },
   { product: AccountsProduct.OWNSAND, label: "OwnSand" },
   { product: AccountsProduct.SANDFLOW, label: "SandFlow" },
-  { product: AccountsProduct.GATEWAY, label: "Gateway" },
 ];
 
 export function AdminWorkspace({
