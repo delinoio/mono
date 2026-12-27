@@ -150,8 +150,16 @@ impl Auth {
     pub fn new() -> reqwest::Result<Self> {
         #[cfg(not(target_os = "ios"))]
         let _ = rustls::crypto::ring::default_provider().install_default();
+        let builder = Client::builder();
+        #[cfg(target_os = "android")]
+        let builder = builder.tls_certs_only(
+            webpki_root_certs::TLS_SERVER_ROOT_CERTS
+                .iter()
+                .map(|root| reqwest::Certificate::from_der(root))
+                .collect::<reqwest::Result<Vec<_>>>()?,
+        );
         Ok(Self {
-            client: Client::builder()
+            client: builder
                 .https_only(true)
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(10))

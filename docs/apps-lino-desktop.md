@@ -25,6 +25,8 @@ A person signs in from a normal user account. The operating system requests admi
 
 The iOS and Android hosts use the same native Logto client and device flow, but request only `openid offline_access lino:use` and the Lino API resource. The wrapper forwards the public build settings as `TAURI_LINO_LOGTO_ENDPOINT` and `TAURI_LINO_LOGTO_APP_ID` because the pinned CLI filters other names when it starts Xcode or Gradle. Remove the aliases when it forwards the original names.
 
+On Android, the native client verifies HTTPS certificates for Logto and the Lino API against the Mozilla roots bundled with the app, not the device trust store. The system browser uses its own trust settings.
+
 Register only `lino_status`, `lino_sign_in`, `lino_sign_out`, `lino_rpc` and `lino_open`. Accept the assistant procedures but not `ConfigureExecution` or any OwnSand, SandRun or SandCrew procedure. Mobile builds exclude the desktop module and its installation, enrollment and service management code. A file input lets the user choose attachments.
 
 ## Storage
