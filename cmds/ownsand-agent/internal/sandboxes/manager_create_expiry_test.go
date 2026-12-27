@@ -3,6 +3,8 @@
 package sandboxes
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,6 +72,20 @@ func TestCreateEnforcesMaximumDeadline(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// requireExpiryAborted checks the reply of a create that Tick claimed for its
+// maximum TTL end: ABORTED with the CREATING entry, and no mention of a delete.
+func requireExpiryAborted(t *testing.T, entry *ownsandv1.SandboxStateEntry, err error) {
+	t.Helper()
+	var ce *CommandError
+	if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED ||
+		entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+		t.Fatalf("create = %v, %v, want CREATING and ABORTED", entry, err)
+	}
+	if !strings.Contains(ce.Message, "maximum lifetime") {
+		t.Fatalf("message = %q, want the maximum TTL end", ce.Message)
 	}
 }
 

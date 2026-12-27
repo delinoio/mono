@@ -391,16 +391,16 @@ func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 	return m.publishRunning(ctx, sb, vm)
 }
 
-// interruptedCreateLocked reports the state owned by a concurrent end.
-// The caller holds m.mu.
+// interruptedCreateLocked returns the reply of a create whose sandbox another
+// operation marked as ending first: the current entry with ABORTED. The
+// control plane keeps its state for that code, and the end that took over
+// reports its result through state updates. The caller holds m.mu.
 func (m *Manager) interruptedCreateLocked(sb *sandbox) (*ownsandv1.SandboxStateEntry, error) {
-	entry := sb.rec.Entry(m.epoch)
+	message := "sandbox was deleted while it was being created"
 	if sb.createExpiryClaimed && !m.removing {
-		// A command error can turn CREATING into CREATE_FAILED on the control
-		// plane before Tick has the command lock to report expiry.
-		return entry, nil
+		message = "sandbox reached its maximum lifetime while it was being created"
 	}
-	return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox was deleted while it was being created")
+	return sb.rec.Entry(m.epoch), cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "%s", message)
 }
 
 // endExpiredCreate ends an expired startup while the caller holds sb.cmdMu.

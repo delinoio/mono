@@ -90,12 +90,13 @@ func TestTTLExpiryCancelsRunningCreate(t *testing.T) {
 	e.m.Tick(ctx, false)
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
 	result := <-done
-	if result.err != nil {
-		t.Fatalf("create returned an error while Tick owned expiry: %v", result.err)
+	// Tick owns the end, so Create replies ABORTED with the saved CREATING entry.
+	requireExpiryAborted(t, result.entry, result.err)
+	if result.entry.GetSandboxId() != id {
+		t.Fatalf("create returned entry %v, want sandbox %s", result.entry, id)
 	}
-	// Tick owns the end, so Create returns the saved CREATING entry.
-	if result.entry.GetSandboxId() != id || result.entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
-		t.Fatalf("create returned entry %v, want sandbox %s in CREATING", result.entry, id)
+	if e.rt.hasFiles(id) {
+		t.Fatal("runtime files remain after the TTL end")
 	}
 	if reason := endReason(e.m, id); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
 		t.Fatalf("end reason %v, want MAX_TTL_EXPIRED", reason)
