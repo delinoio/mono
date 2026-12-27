@@ -28,13 +28,11 @@
   "none": "None",
   "active": "Active",
   "delete": "Delete",
-  "cancel": "Cancel",
   "billing": "Billing",
   "overview": "Overview",
   "email": "Email",
   "permissions": "Permissions",
   "products": "Products",
   "missing": "You do not have access to this page.",
-  "slug": "Organization URL",
-  "confirm": "Confirm"
+  "slug": "Organization URL"
 }

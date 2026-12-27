@@ -28,13 +28,11 @@
   "none": "无",
   "active": "有效",
   "delete": "删除",
-  "cancel": "取消",
   "billing": "计费",
   "overview": "概览",
   "email": "电子邮箱",
   "permissions": "权限",
   "products": "产品",
   "missing": "您没有权限访问此页面。",
-  "slug": "组织网址",
-  "confirm": "确认"
+  "slug": "组织网址"
 }

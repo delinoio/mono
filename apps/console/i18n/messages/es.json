@@ -28,13 +28,11 @@
   "none": "Ninguna",
   "active": "Activa",
   "delete": "Eliminar",
-  "cancel": "Cancelar",
   "billing": "Facturación",
   "overview": "Vista general",
   "email": "Correo electrónico",
   "permissions": "Permisos",
   "products": "Productos",
   "missing": "No tiene acceso a esta página.",
-  "slug": "URL de la organización",
-  "confirm": "Confirmar"
+  "slug": "URL de la organización"
 }

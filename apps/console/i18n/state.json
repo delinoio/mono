@@ -29,15 +29,13 @@
     "messages/none": "dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91",
     "messages/active": "92340695899bd2d86223e4a007620e0d6502fc0e08809773634c7e0743764a9c",
     "messages/delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
-    "messages/cancel": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
     "messages/billing": "3ac8bbca9a74cfbd627307e9d650a132610e64f42f984817a488daf5f2f3d750",
     "messages/overview": "d4b1ea5708dd532930a85188b45aff6f0a3ed458500c7577e0127a538eb0d100",
     "messages/email": "969ccbd3cf6300ecd5c880459d81ae9027df7517563184a1b8b15282db230621",
     "messages/permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
     "messages/products": "4edc8bfafc6bd936b849f38c009454eac0febc8982f990e734724156584d56f9",
     "messages/missing": "aade821c5b78c19924de61f2dca671121ed40ae6cc1ac26898ec53604000e869",
-    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d",
-    "messages/confirm": "eebdd24a77d9ad32222660c07777163bf5f6732df2b172351f3f8d5783e4f529"
+    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d"
   },
   "ja": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -69,15 +67,13 @@
     "messages/none": "dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91",
     "messages/active": "92340695899bd2d86223e4a007620e0d6502fc0e08809773634c7e0743764a9c",
     "messages/delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
-    "messages/cancel": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
     "messages/billing": "3ac8bbca9a74cfbd627307e9d650a132610e64f42f984817a488daf5f2f3d750",
     "messages/overview": "d4b1ea5708dd532930a85188b45aff6f0a3ed458500c7577e0127a538eb0d100",
     "messages/email": "969ccbd3cf6300ecd5c880459d81ae9027df7517563184a1b8b15282db230621",
     "messages/permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
     "messages/products": "4edc8bfafc6bd936b849f38c009454eac0febc8982f990e734724156584d56f9",
     "messages/missing": "aade821c5b78c19924de61f2dca671121ed40ae6cc1ac26898ec53604000e869",
-    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d",
-    "messages/confirm": "eebdd24a77d9ad32222660c07777163bf5f6732df2b172351f3f8d5783e4f529"
+    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d"
   },
   "zh-Hans": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -109,15 +105,13 @@
     "messages/none": "dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91",
     "messages/active": "92340695899bd2d86223e4a007620e0d6502fc0e08809773634c7e0743764a9c",
     "messages/delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
-    "messages/cancel": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
     "messages/billing": "3ac8bbca9a74cfbd627307e9d650a132610e64f42f984817a488daf5f2f3d750",
     "messages/overview": "d4b1ea5708dd532930a85188b45aff6f0a3ed458500c7577e0127a538eb0d100",
     "messages/email": "969ccbd3cf6300ecd5c880459d81ae9027df7517563184a1b8b15282db230621",
     "messages/permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
     "messages/products": "4edc8bfafc6bd936b849f38c009454eac0febc8982f990e734724156584d56f9",
     "messages/missing": "aade821c5b78c19924de61f2dca671121ed40ae6cc1ac26898ec53604000e869",
-    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d",
-    "messages/confirm": "eebdd24a77d9ad32222660c07777163bf5f6732df2b172351f3f8d5783e4f529"
+    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d"
   },
   "es": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -149,15 +143,13 @@
     "messages/none": "dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91",
     "messages/active": "92340695899bd2d86223e4a007620e0d6502fc0e08809773634c7e0743764a9c",
     "messages/delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
-    "messages/cancel": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
     "messages/billing": "3ac8bbca9a74cfbd627307e9d650a132610e64f42f984817a488daf5f2f3d750",
     "messages/overview": "d4b1ea5708dd532930a85188b45aff6f0a3ed458500c7577e0127a538eb0d100",
     "messages/email": "969ccbd3cf6300ecd5c880459d81ae9027df7517563184a1b8b15282db230621",
     "messages/permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
     "messages/products": "4edc8bfafc6bd936b849f38c009454eac0febc8982f990e734724156584d56f9",
     "messages/missing": "aade821c5b78c19924de61f2dca671121ed40ae6cc1ac26898ec53604000e869",
-    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d",
-    "messages/confirm": "eebdd24a77d9ad32222660c07777163bf5f6732df2b172351f3f8d5783e4f529"
+    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d"
   },
   "fr": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -189,15 +181,13 @@
     "messages/none": "dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91",
     "messages/active": "92340695899bd2d86223e4a007620e0d6502fc0e08809773634c7e0743764a9c",
     "messages/delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
-    "messages/cancel": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
     "messages/billing": "3ac8bbca9a74cfbd627307e9d650a132610e64f42f984817a488daf5f2f3d750",
     "messages/overview": "d4b1ea5708dd532930a85188b45aff6f0a3ed458500c7577e0127a538eb0d100",
     "messages/email": "969ccbd3cf6300ecd5c880459d81ae9027df7517563184a1b8b15282db230621",
     "messages/permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
     "messages/products": "4edc8bfafc6bd936b849f38c009454eac0febc8982f990e734724156584d56f9",
     "messages/missing": "aade821c5b78c19924de61f2dca671121ed40ae6cc1ac26898ec53604000e869",
-    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d",
-    "messages/confirm": "eebdd24a77d9ad32222660c07777163bf5f6732df2b172351f3f8d5783e4f529"
+    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d"
   },
   "de": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -229,15 +219,13 @@
     "messages/none": "dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91",
     "messages/active": "92340695899bd2d86223e4a007620e0d6502fc0e08809773634c7e0743764a9c",
     "messages/delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
-    "messages/cancel": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
     "messages/billing": "3ac8bbca9a74cfbd627307e9d650a132610e64f42f984817a488daf5f2f3d750",
     "messages/overview": "d4b1ea5708dd532930a85188b45aff6f0a3ed458500c7577e0127a538eb0d100",
     "messages/email": "969ccbd3cf6300ecd5c880459d81ae9027df7517563184a1b8b15282db230621",
     "messages/permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
     "messages/products": "4edc8bfafc6bd936b849f38c009454eac0febc8982f990e734724156584d56f9",
     "messages/missing": "aade821c5b78c19924de61f2dca671121ed40ae6cc1ac26898ec53604000e869",
-    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d",
-    "messages/confirm": "eebdd24a77d9ad32222660c07777163bf5f6732df2b172351f3f8d5783e4f529"
+    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d"
   },
   "pt-BR": {
     "messages/language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -269,14 +257,12 @@
     "messages/none": "dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91",
     "messages/active": "92340695899bd2d86223e4a007620e0d6502fc0e08809773634c7e0743764a9c",
     "messages/delete": "e2d0a54968ead24efc0dffa6ac78fc606dceec34a0f586177a74a54cc2272cf8",
-    "messages/cancel": "19766ed6ccb2f4a32778eed80d1928d2c87a18d7c275ccb163ec6709d3eb2e27",
     "messages/billing": "3ac8bbca9a74cfbd627307e9d650a132610e64f42f984817a488daf5f2f3d750",
     "messages/overview": "d4b1ea5708dd532930a85188b45aff6f0a3ed458500c7577e0127a538eb0d100",
     "messages/email": "969ccbd3cf6300ecd5c880459d81ae9027df7517563184a1b8b15282db230621",
     "messages/permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
     "messages/products": "4edc8bfafc6bd936b849f38c009454eac0febc8982f990e734724156584d56f9",
     "messages/missing": "aade821c5b78c19924de61f2dca671121ed40ae6cc1ac26898ec53604000e869",
-    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d",
-    "messages/confirm": "eebdd24a77d9ad32222660c07777163bf5f6732df2b172351f3f8d5783e4f529"
+    "messages/slug": "b28b7c735d64a7aa38639685575c8b6a12f6c3e0c8dacfbf8846996e1816da9d"
   }
 }

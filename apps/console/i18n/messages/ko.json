@@ -28,13 +28,11 @@
   "none": "없음",
   "active": "활성",
   "delete": "삭제",
-  "cancel": "취소",
   "billing": "결제",
   "overview": "개요",
   "email": "이메일",
   "permissions": "권한",
   "products": "제품",
   "missing": "이 페이지에 접근할 권한이 없습니다.",
-  "slug": "조직 URL",
-  "confirm": "확인"
+  "slug": "조직 URL"
 }

@@ -3,7 +3,6 @@ import { createI18n } from "delino-i18n/react";
 import registry from "../i18n/locales.json";
 import source from "../i18n/messages/en.json";
 
-export type MessageKey = keyof typeof source;
 export const { useI18n, I18nProvider, loadInitialLanguage } = createI18n({
   registry,
   source,
