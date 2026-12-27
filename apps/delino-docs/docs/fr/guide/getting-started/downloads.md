@@ -142,8 +142,8 @@ L’agent d’appareil s’exécute en tant que service Windows. Pour l’instal
 
 Delino CLI utilise une clé API pour chaque service :
 
-- **OwnSand :** créez une clé d’organisation dans **Clés API** dans la [console OwnSand](https://ownsand.delino.io), puis affectez-la à la variable `OWNSAND_API_KEY`.
-- **SandRun :** créez une clé personnelle dans **Clés API** dans la [console SandRun](https://sandrun.delino.io), puis affectez-la à la variable `SANDRUN_API_KEY`. Cette clé fonctionne uniquement pour les sessions de développement et le serveur MCP.
+- **OwnSand :** créez une clé d’organisation dans **Clés API** dans la [console OwnSand](https://console.delino.io/products/ownsand), puis affectez-la à la variable `OWNSAND_API_KEY`.
+- **SandRun :** créez une clé personnelle dans **Clés API** dans la [console SandRun](https://console.delino.io/products/sandrun), puis affectez-la à la variable `SANDRUN_API_KEY`. Cette clé fonctionne uniquement pour les sessions de développement et le serveur MCP.
 
 Dans Bash, cette commande lit la clé sans l’afficher :
 

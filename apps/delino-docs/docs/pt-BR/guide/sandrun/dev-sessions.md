@@ -37,7 +37,7 @@ Uma sessão pode ter os seguintes estados:
 | `resume-queued` | Você retomou a sessão, e ela está aguardando até que o dispositivo possa continuá-la.                                                                   |
 | `resuming`      | A sessão está sendo retomada.                                                                                                                           |
 | `ended`         | Você excluiu a sessão ou ela atingiu um limite de tempo.                                                                                                |
-| `canceled`      | A sessão foi excluída antes de iniciar, ou o perfil dela ou o vínculo com o OwnSand foi removido.                                                       |
+| `canceled`      | A sessão foi excluída antes de iniciar ou o perfil foi removido.                                                                                        |
 | `expired`       | A sessão ultrapassou o tempo máximo de espera na fila.                                                                                                  |
 | `failed`        | Não foi possível iniciar o sandbox, nenhum dispositivo pode executar o perfil, não foi possível restaurar uma sessão em pausa ou o sandbox foi perdido. |
 

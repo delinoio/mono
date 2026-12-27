@@ -105,7 +105,7 @@ En la misma página, **Historial del saldo** muestra todos los cambios del saldo
 
 Los propietarios y administradores de una organización de OwnSand también pueden consultar el uso de su organización durante el mes en curso:
 
-- En la [consola de OwnSand](https://ownsand.delino.io), abra **Configuración** y, a continuación, **Facturación y uso**. Esta página muestra los datos en GiB y GiB-mes.
+- En la [consola de OwnSand](https://console.delino.io/products/ownsand), abra **Configuración** y, a continuación, **Facturación y uso**. Esta página muestra los datos en GiB y GiB-mes.
 - El comando `delino ownsand billing status` muestra si la organización está autorizada, bloqueada o suspendida. Si usted utiliza una clave de API, no muestra el saldo ni el uso.
 
 Todavía no se incluye el uso de los últimos 10 minutos aproximadamente. El saldo y los costes se muestran en créditos exactos con hasta tres decimales.

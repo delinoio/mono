@@ -4,12 +4,12 @@ Vous utilisez un seul compte Delino pour tous les services hébergés de Delino,
 
 ## Concepts
 
-- Un **compte Delino** identifie une personne. Il vous permet de vous connecter à Delino Accounts, à la console OwnSand et à la console SandRun.
-- Une **organisation** appartient à un seul service. Une organisation OwnSand regroupe des appareils et des bacs à sable. Une organisation SandRun regroupe des profils d’exécuteur et des intégrations.
+- Un seul compte Delino vous identifie dans [Delino Console](https://console.delino.io) et [Delino Accounts](https://accounts.delino.io).
+- Une organisation a une liste de membres commune aux produits. OwnSand gère les appareils et les bacs à sable. SandRun gère les profils de runner et les intégrations.
 - Un **compte de facturation** dispose d’un crédit prépayé et de ses propres membres. Il couvre les frais des organisations OwnSand qui lui sont associées. 1 USD hors taxes correspond à 1 000 crédits.
 - Le **crédit** est une somme que vous payez d’avance. L’utilisation des organisations associées en est déduite.
 
-Les organisations OwnSand, les organisations SandRun et les comptes de facturation ont chacun leurs propres membres et rôles. Un membre d’une organisation OwnSand ne peut pas consulter le compte de facturation de celle-ci, sauf si vous l’invitez également à rejoindre ce compte.
+Les comptes de facturation ont leurs propres membres et rôles. Invitez le membre de l’équipe au compte pour qu’il puisse le consulter.
 
 Un compte de facturation peut couvrir les frais de plusieurs organisations, mais chaque organisation est associée à un seul compte de facturation au maximum.
 
@@ -33,7 +33,7 @@ Vous devez disposer d’un compte Delino. Pour associer une organisation à un c
 2. Sélectionnez **Créer un compte de facturation**, saisissez un nom et sélectionnez **Créer**. La page du nouveau compte de facturation s’ouvre, et vous en êtes le propriétaire.
 3. Dans **Vue d’ensemble**, sélectionnez **S’abonner**. Finalisez le paiement sur la page de paiement de Polar.
 4. Attendez que l’abonnement affiche le statut **Actif**. La page se met à jour lorsque Polar confirme le paiement. Le crédit apparaît dans **Solde**, parfois peu après la mise à jour du statut.
-5. Dans la [console OwnSand](https://ownsand.delino.io), ouvrez l’organisation, puis **Paramètres** et **Facturation et consommation**.
+5. Dans la [console OwnSand](https://console.delino.io/products/ownsand), ouvrez l’organisation, puis **Paramètres** et **Facturation et consommation**. Les liens des produits ouvrent votre organisation personnelle. Pour travailler en équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez le produit depuis cette organisation.
 6. Sélectionnez **Associer un compte de facturation**, choisissez le compte de facturation et sélectionnez **Associer**.
 
 La page **Facturation et consommation** affiche désormais le statut **Actif**, le nom du compte de facturation et le solde. Dans Delino Accounts, l’organisation apparaît dans **Organisations**.

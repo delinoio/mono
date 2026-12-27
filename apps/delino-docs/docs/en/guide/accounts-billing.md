@@ -4,12 +4,12 @@ You use one Delino account for all hosted Delino services, and you manage billin
 
 ## Concepts
 
-- A **Delino account** identifies one person. You use it to sign in to Delino Accounts, the OwnSand console and the SandRun console.
-- An **organization** belongs to one service. An OwnSand organization holds devices and sandboxes. A SandRun organization holds runner profiles and integrations.
+- One Delino account identifies you in [Delino Console](https://console.delino.io) and [Delino Accounts](https://accounts.delino.io).
+- An organization has one member list across products. OwnSand manages devices and sandboxes. SandRun manages runner profiles and integrations.
 - A **billing account** holds prepaid credits (1 USD buys 1,000 credits) and has its own members. It pays for the OwnSand organizations that are linked to it.
 - **Credit** is money that you pay in advance. Usage by the linked organizations reduces it.
 
-OwnSand organizations, SandRun organizations and billing accounts each have their own members and roles. A member of an OwnSand organization cannot see its billing account unless you also invite that person to the billing account.
+Billing accounts have separate members and roles. Invite a team member to the billing account before they can see it.
 
 A billing account can pay for more than one organization, but each organization has at most one billing account.
 
@@ -33,7 +33,7 @@ You need a Delino account. To link an organization, you must be the owner of the
 2. Select **Create billing account**, enter a name and select **Create**. The page of the new billing account opens, and you are its owner.
 3. In **Overview**, select **Start subscription**. Complete the payment in the Polar checkout.
 4. Wait until the subscription shows **Active**. The page updates when Polar confirms the payment. The credit appears in **Balance**, sometimes a short time after the status changes.
-5. In the [OwnSand console](https://ownsand.delino.io), open the organization, then **Settings**, and then **Billing & Usage**.
+5. In the [OwnSand console](https://console.delino.io/products/ownsand), open the organization, then **Settings**, and then **Billing & Usage**. Product links open your personal organization. To work with a team, select its organization in Delino Console first, then open the product there.
 6. Select **Link a billing account**, choose the billing account and select **Link**.
 
 **Billing & Usage** now shows the status **Active**, the name of the billing account and the balance. In Delino Accounts, the organization appears in **Organizations**.

@@ -1,10 +1,10 @@
 # Conta Delino
 
-Sua conta Delino vale para todos os serviços hospedados da Delino. Você a cria uma única vez e a usa no [Delino Accounts](https://accounts.delino.io), no [console do OwnSand](https://ownsand.delino.io) e no [console do SandRun](https://sandrun.delino.io).
+Uma conta Delino identifica você no [Delino Console](https://console.delino.io) e no [Delino Accounts](https://accounts.delino.io).
 
 ## Criar uma conta
 
-1. Abra um dos consoles. Se a página de login não abrir, selecione **Entrar com Delino**.
+1. [Delino Console](https://console.delino.io) → **Entrar com Delino**
 2. Na página de login, crie uma conta. Você pode usar uma conta do Google ou inserir um nome de usuário, uma senha e um endereço de e-mail.
 3. Se você inseriu um endereço de e-mail, confirme-o com o código que receber.
 
@@ -22,7 +22,7 @@ Use um destes métodos:
 
 A página de login também pode solicitar que você configure um segundo fator de autenticação: um aplicativo autenticador, uma chave de acesso ou códigos de recuperação.
 
-Os consoles compartilham seu login. Depois que você entra em um deles, os outros usam a mesma sessão da Delino nesse navegador.
+Entre no [Delino Console](https://console.delino.io). Sua organização pessoal é criada automaticamente.
 
 Se você esqueceu sua senha, entre com seu endereço de e-mail e um código. Não é possível redefinir a senha na página de login.
 
@@ -49,7 +49,7 @@ Você pode fazer o seguinte por conta própria:
 
 - **Sair de uma conta de faturamento:** consulte [Membros e funções](/pt-BR/guide/accounts-billing/members#leave).
 - **Excluir uma conta de faturamento:** consulte [Membros e funções](/pt-BR/guide/accounts-billing/members#delete).
-- **Sair de uma organização ou excluí-la:** use o console do serviço. Consulte [OwnSand](/pt-BR/guide/ownsand) e [SandRun](/pt-BR/guide/sandrun).
+- Gerencie os membros da equipe no [Delino Console](https://console.delino.io) em **Configurações** → **Membros**. Só o proprietário pode nomear administradores ou transferir a propriedade. Um administrador pode remover membros comuns.
 
 ## Dados no Delino Accounts
 

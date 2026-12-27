@@ -38,19 +38,21 @@ CLI 需要在环境变量 `SANDRUN_API_KEY` 中设置[个人 API 密钥](/zh-Han
 error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
 ```
 
-请使用[控制台](https://sandrun.delino.io)执行以下任务：
+请使用[控制台](https://console.delino.io/products/sandrun)执行以下任务：
 
 | 命令                                   | 控制台页面                     |
 | -------------------------------------- | ------------------------------ |
 | `org create`、`org list`、`org delete` | **组织**和**设置**             |
 | `org-settings`                         | **设置**                       |
 | `member`                               | **成员**                       |
-| `ownsand`、`github`                    | **集成**                       |
+| `github`                               | **集成**                       |
 | `profile`                              | **运行器配置**                 |
 | `request`、`runner`、`status`          | **请求**、**运行器**、**概览** |
 | `api-key`                              | **API 密钥**                   |
 
 ## 选择组织
+
+请从设置中复制组织 ID。网址中的组织名称是短名称，并非 ID。
 
 CLI 按以下顺序使用第一个可用的值：
 

@@ -18,10 +18,10 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 Führen Sie die Prüfung als Root aus. Wenn keine Ausgabe erscheint, aktivieren Sie die Virtualisierung in der Firmware des Rechners oder in den Einstellungen seines Hypervisors.
 
-## 1. Organisation erstellen {#create-an-organization}
+## 1. Organisation auswählen {#create-an-organization}
 
-1. Melden Sie sich bei der [OwnSand-Konsole](https://ownsand.delino.io) an.
-2. Wählen Sie **Organisation erstellen**, geben Sie einen Namen ein und wählen Sie **Erstellen**. Sie werden Inhaber der Organisation.
+1. Melden Sie sich bei [Delino Console](https://console.delino.io) an. Ihre persönliche Organisation wird automatisch erstellt.
+2. Wählen Sie für ein Team **Organisation erstellen** und geben Sie einen Namen und eine URL ein. Sie werden Inhaber. Organisation auswählen → **OwnSand**.
 3. Öffnen Sie **Einstellungen** und kopieren Sie die **Organisations-ID**. Sie benötigen sie später.
 
 ## 2. Abrechnungskonto verknüpfen {#link-billing}

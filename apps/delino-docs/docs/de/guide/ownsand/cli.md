@@ -96,6 +96,10 @@ Für `--state` bei `sandbox list` sind die Werte `creating`, `running`, `paused`
 
 ### Organisation
 
+Verwalten Sie Teammitglieder in [Delino Console](https://console.delino.io) unter **Einstellungen** → **Mitglieder**. Nur der Inhaber kann Administratoren ernennen oder die Inhaberschaft übertragen. Administratoren können einfache Mitglieder entfernen. Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
+
+Verwenden Sie im gehosteten Dienst von Delino die Console für die Erstellung, Übertragung und Löschung von Teams und für Einladungen. Die entsprechenden CLI-Befehle gelten für eigenständige Installationen.
+
 | Befehl                                                    | Zugriff       | Optionen                                                                         |
 | --------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------- |
 | `delino ownsand billing status`                           | API-Schlüssel | Bei Verwendung eines API-Schlüssels werden weder Guthaben noch Nutzung angezeigt |

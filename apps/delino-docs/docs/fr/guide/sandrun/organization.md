@@ -1,6 +1,6 @@
 # Organisation
 
-Une organisation dans SandRun possède ses propres membres, clés, paramètres et historique. Vous les gérez dans la [console SandRun](https://sandrun.delino.io).
+Une organisation a une liste de membres commune aux produits. OwnSand gère les appareils et les bacs à sable. SandRun gère les profils de runner et les intégrations. SandRun utilise les appareils OwnSand de la même organisation. Vous n’avez pas à fournir de clé API OwnSand à SandRun.
 
 ## Rôles
 
@@ -13,35 +13,28 @@ Une organisation dans SandRun possède ses propres membres, clés, paramètres e
 | Supprimer une session de développement                                                                                      | Toutes               | Toutes               | Ses propres sessions uniquement |
 | Annuler des demandes et supprimer des exécuteurs                                                                            | Oui                  | Oui                  | Non                             |
 | Modifier les profils d’exécuteur                                                                                            | Oui                  | Oui                  | Non                             |
-| Modifier la liaison avec OwnSand et les installations GitHub                                                                | Oui                  | Oui                  | Non                             |
-| Inviter et supprimer des membres et modifier les rôles                                                                      | Oui                  | Oui                  | Non                             |
+| Gérer les installations GitHub                                                                                              | Oui                  | Oui                  | Non                             |
 | Modifier la limite de sessions de développement                                                                             | Oui                  | Oui                  | Non                             |
 | Transférer la propriété et supprimer l’organisation                                                                         | Oui                  | Non                  | Non                             |
 
-Chaque organisation a exactement un propriétaire. Le rôle dans OwnSand n’a aucune incidence sur le rôle dans SandRun.
+Le propriétaire administre tous les produits. Dans **Paramètres** → **Autorisations**, il accorde aux autres membres, y compris aux administrateurs de l’organisation, un accès par produit.
 
 Personne ne peut consulter un identifiant d’accès enregistré. La console indique uniquement quand il a été défini.
 
 ## Inviter un membre
 
-1. Ouvrez **Membres** et sélectionnez **Inviter une personne**.
-2. Sélectionnez le **Rôle** : **Administrateur** ou **Membre**. Sélectionnez **Créer le lien**.
-3. Copiez le lien et envoyez-le à la personne. La console ne l’affiche qu’une seule fois.
-
-Le lien est valable pour une seule personne et expire au bout de 7 jours. La personne ouvre le lien, se connecte avec un compte Delino et sélectionne **Rejoindre l’organisation**. SandRun n’envoie aucun e-mail.
-
-Pour annuler une invitation, sélectionnez **Révoquer** dans la liste des invitations en attente. SandRun révoque également les invitations en attente émises par une personne qui quitte l’organisation ou qui n’est plus administrateur ni propriétaire.
+Dans **Paramètres** → **Membres**, le propriétaire ou un administrateur de l’équipe saisit l’adresse e-mail du membre et partage le lien d’invitation. Le destinataire doit se connecter avec cette adresse principale vérifiée et accepter sous 7 jours.
 
 ## Modifier un rôle ou supprimer un membre
 
-Sur la page **Membres**, sélectionnez un rôle dans la ligne du membre ou sélectionnez **Retirer**. Pour quitter vous-même l’organisation, sélectionnez **Quitter l’organisation**.
+Gérez les membres de l’équipe dans [Delino Console](https://console.delino.io) sous **Paramètres** → **Membres**. Seul le propriétaire peut nommer des administrateurs ou transférer la propriété. Un administrateur peut retirer des membres ordinaires.
 
 Lorsqu’une personne quitte l’organisation ou en est supprimée, SandRun effectue immédiatement les opérations suivantes :
 
 - Il révoque les clés API personnelles et les invitations en attente de cette personne dans l’organisation.
 - Il met fin aux sessions de développement de cette personne et supprime leurs bacs à sable.
 
-Les profils d’exécuteur, les intégrations et les autres travaux ne sont pas affectés. Si cette personne connaissait la clé API OwnSand, remplacez-la.
+Les autres travaux, les profils de runner et les intégrations sont conservés.
 
 Le propriétaire ne peut pas quitter l’organisation ni en être supprimé. Transférez d’abord la propriété.
 
@@ -68,9 +61,7 @@ La page **Événements d’audit** affiche les modifications apportées à l’o
 
 SandRun enregistre les actions suivantes :
 
-- la création et la suppression de l’organisation, le transfert de propriété et les modifications des paramètres
-- les invitations, les adhésions de nouveaux membres, les changements de rôle et les suppressions de membres
-- les modifications de la liaison avec OwnSand, des installations GitHub et des identifiants d’accès associés
+- les modifications des paramètres, installations GitHub et identifiants
 - les modifications des profils d’exécuteur
 - les demandes annulées et les exécuteurs supprimés par un utilisateur
 - la création et la révocation de clés API personnelles
@@ -80,24 +71,15 @@ SandRun n’enregistre pas les commandes ni les transferts de fichiers des sessi
 
 ## Transférer la propriété
 
-1. Le nouveau propriétaire doit être membre de l’organisation.
-2. Ouvrez **Paramètres**, sélectionnez la personne dans **Nouveau propriétaire**, puis sélectionnez **Transférer**.
-
-Vous devenez administrateur. Seul le nouveau propriétaire peut vous rendre la propriété de l’organisation.
+Sous **Paramètres** → **Membres**, le propriétaire peut transférer l’équipe à un autre membre. L’ancien propriétaire devient administrateur de l’organisation. Vérifiez les accès aux produits après le transfert.
 
 ## Supprimer l’organisation
 
-**Avertissement :** Cette action est irréversible. SandRun annule toutes les demandes en attente, supprime tous les exécuteurs et retire tous les membres, clés, intégrations et profils.
+Seul le propriétaire peut supprimer l’équipe sous **Paramètres** → **Membres**. Cette action supprime définitivement l’accès à l’organisation pour tous les produits. Vous ne pouvez pas supprimer une organisation personnelle séparément.
 
-1. Ouvrez **Paramètres** et sélectionnez **Supprimer l’organisation**.
-2. Dans chaque organisation GitHub, désinstallez l’application GitHub SandRun. SandRun ne peut pas la désinstaller.
-3. Révoquez la clé API OwnSand dans la console OwnSand.
-
-Si un appareil est hors ligne, la suppression du bac à sable peut échouer. Réessayez plus tard.
-
-L’organisation OwnSand, ses appareils et ses modèles ne sont pas affectés.
+Dans chaque organisation GitHub, désinstallez l’application GitHub SandRun. SandRun ne peut pas la désinstaller.
 
 ## Étapes suivantes
 
 - [Sécurité et données](/fr/guide/sandrun/security)
-- [Liaison avec OwnSand](/fr/guide/sandrun/ownsand-link)
+- [Utiliser les appareils OwnSand](/fr/guide/sandrun/ownsand-link)

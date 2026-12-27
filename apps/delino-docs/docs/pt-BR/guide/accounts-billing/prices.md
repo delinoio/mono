@@ -105,7 +105,7 @@ O **Extrato** na mesma página mostra todas as alterações do saldo, da mais re
 
 Os proprietários e administradores de uma organização do OwnSand também podem ver o uso da organização no mês atual:
 
-- No [console do OwnSand](https://ownsand.delino.io), abra **Configurações** e, em seguida, **Faturamento e uso**. Essa página mostra os valores em GiB e GiB-mês.
+- No [console do OwnSand](https://console.delino.io/products/ownsand), abra **Configurações** e, em seguida, **Faturamento e uso**. Essa página mostra os valores em GiB e GiB-mês.
 - O comando `delino ownsand billing status` mostra se a organização está autorizada, bloqueada ou suspensa. Quando executado com uma chave de API, ele não mostra o saldo nem o uso.
 
 O uso dos últimos 10 minutos, aproximadamente, ainda não está incluído. O saldo e os custos são exibidos em créditos exatos com até três casas decimais.

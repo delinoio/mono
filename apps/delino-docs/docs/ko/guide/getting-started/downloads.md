@@ -142,8 +142,8 @@ Windows용 파일에는 코드 서명이 없으므로 브라우저로 다운로�
 
 Delino CLI는 서비스별로 API 키를 사용합니다.
 
-- **OwnSand:** [OwnSand 콘솔](https://ownsand.delino.io)의 **API 키**에서 조직 키를 만들고 `OWNSAND_API_KEY`로 설정하세요.
-- **SandRun:** [SandRun 콘솔](https://sandrun.delino.io)의 **API 키**에서 개인 키를 만들고 `SANDRUN_API_KEY`로 설정하세요. 이 키는 개발 세션과 MCP 서버에서만 작동합니다.
+- **OwnSand:** [OwnSand 콘솔](https://console.delino.io/products/ownsand)의 **API 키**에서 조직 키를 만들고 `OWNSAND_API_KEY`로 설정하세요.
+- **SandRun:** [SandRun 콘솔](https://console.delino.io/products/sandrun)의 **API 키**에서 개인 키를 만들고 `SANDRUN_API_KEY`로 설정하세요. 이 키는 개발 세션과 MCP 서버에서만 작동합니다.
 
 Bash에서 다음 명령을 사용하면 키를 화면에 표시하지 않고 입력할 수 있습니다.
 

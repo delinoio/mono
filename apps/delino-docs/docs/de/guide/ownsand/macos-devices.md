@@ -16,7 +16,7 @@ Sie benötigen weder Firecracker noch einen anderen Hypervisor.
 
 ## Agenten installieren
 
-1. Erstellen Sie eine Organisation und verknüpfen Sie ein Abrechnungskonto. Die Schritte finden Sie in der [Schnellstartanleitung](/de/guide/ownsand/quickstart#create-an-organization).
+1. Organisation auswählen → [OwnSand](/de/guide/ownsand/quickstart#create-an-organization) → [Abrechnung](/de/guide/ownsand/quickstart#link-billing)
 2. Laden Sie `ownsand-agent-darwin-arm64` und `SHA256SUMS` aus dem neuesten [Release des Geräteagenten](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true) herunter.
 3. Überprüfen und installieren Sie die Datei:
 

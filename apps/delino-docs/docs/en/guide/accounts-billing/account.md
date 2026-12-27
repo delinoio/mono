@@ -1,10 +1,10 @@
 # Delino account
 
-A Delino account identifies you in all hosted Delino services. You create it once and use it in [Delino Accounts](https://accounts.delino.io), the [OwnSand console](https://ownsand.delino.io) and the [SandRun console](https://sandrun.delino.io).
+One Delino account identifies you in [Delino Console](https://console.delino.io) and [Delino Accounts](https://accounts.delino.io).
 
 ## Create an account
 
-1. Open one of the consoles. If the sign-in page does not open, select **Sign in with Delino**.
+1. [Delino Console](https://console.delino.io) → **Sign in with Delino**
 2. On the sign-in page, create an account. You can use a Google account, or enter a username, a password and an email address.
 3. If you entered an email address, confirm it with the code that you receive.
 
@@ -22,7 +22,7 @@ Use one of these methods:
 
 The sign-in page can also ask you to set up a second factor: an authenticator app, a passkey or backup codes.
 
-The consoles share your sign-in. After you sign in to one of them, the others use the same Delino session in that browser.
+Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically.
 
 If you forgot your password, sign in with your email address and a code. You cannot reset a password on the sign-in page.
 
@@ -49,7 +49,7 @@ You can do the following yourself:
 
 - **Leave a billing account:** See [Members and roles](/guide/accounts-billing/members#leave).
 - **Delete a billing account:** See [Members and roles](/guide/accounts-billing/members#delete).
-- **Leave or delete an organization:** Use the console of the service. See [OwnSand](/guide/ownsand) and [SandRun](/guide/sandrun).
+- Manage team members in [Delino Console](https://console.delino.io) under **Settings** → **Members**. Only the owner can appoint admins or transfer ownership. An admin can remove ordinary members.
 
 ## Data in Delino Accounts
 

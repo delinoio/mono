@@ -1,6 +1,6 @@
 # Organisation
 
-Eine Organisation in SandRun hat eigene Mitglieder, Schlüssel, Einstellungen und einen eigenen Verlauf. Sie verwalten diese in der [SandRun-Konsole](https://sandrun.delino.io).
+Alle Produkte einer Organisation nutzen dieselbe Mitgliederliste. OwnSand verwaltet Geräte und Sandboxes. SandRun verwaltet Runner-Profile und Integrationen. SandRun nutzt die OwnSand-Geräte derselben Organisation. Sie müssen keinen OwnSand-API-Schlüssel an SandRun weitergeben.
 
 ## Rollen
 
@@ -13,35 +13,28 @@ Eine Organisation in SandRun hat eigene Mitglieder, Schlüssel, Einstellungen un
 | Eine Entwicklungssitzung löschen                                                           | Alle    | Alle          | Nur eigene |
 | Anfragen abbrechen und Runner löschen                                                      | Ja      | Ja            | Nein       |
 | Runner-Profile ändern                                                                      | Ja      | Ja            | Nein       |
-| Die OwnSand-Verknüpfung und GitHub-Installationen ändern                                   | Ja      | Ja            | Nein       |
-| Mitglieder einladen und entfernen sowie Rollen ändern                                      | Ja      | Ja            | Nein       |
+| GitHub-Installationen verwalten                                                            | Ja      | Ja            | Nein       |
 | Das Limit für Entwicklungssitzungen ändern                                                 | Ja      | Ja            | Nein       |
 | Die Inhaberschaft übertragen und die Organisation löschen                                  | Ja      | Nein          | Nein       |
 
-Jede Organisation hat genau einen Inhaber. Die Rolle in OwnSand hat keinen Einfluss auf die Rolle in SandRun.
+Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
 
 Niemand kann gespeicherte Zugangsdaten einsehen. Die Konsole zeigt nur an, wann sie festgelegt wurden.
 
 ## Ein Mitglied einladen
 
-1. Öffnen Sie **Mitglieder** und wählen Sie **Person einladen**.
-2. Wählen Sie unter **Rolle** die Option **Administrator** oder **Mitglied**. Wählen Sie **Link erstellen**.
-3. Kopieren Sie den Link und senden Sie ihn an die Person. Die Konsole zeigt den Link nur einmal an.
-
-Der Link gilt für eine Person und läuft nach 7 Tagen ab. Die Person öffnet ihn, meldet sich mit einem Delino-Konto an und wählt **Organisation beitreten**. SandRun versendet keine E-Mail.
-
-Um eine Einladung zurückzuziehen, wählen Sie in der Liste der ausstehenden Einladungen **Widerrufen**. SandRun widerruft auch die ausstehenden Einladungen, die eine Person erstellt hat, wenn sie die Organisation verlässt oder nicht mehr Administrator oder Inhaber ist.
+Unter **Einstellungen** → **Mitglieder** gibt der Inhaber oder ein Administrator des Teams die E-Mail-Adresse des Mitglieds ein und teilt den Einladungslink. Der Empfänger muss sich mit dieser bestätigten primären E-Mail-Adresse anmelden und die Einladung innerhalb von 7 Tagen annehmen.
 
 ## Eine Rolle ändern oder ein Mitglied entfernen
 
-Wählen Sie auf der Seite **Mitglieder** in der Zeile des Mitglieds eine Rolle oder **Entfernen**. Um die Organisation selbst zu verlassen, wählen Sie **Organisation verlassen**.
+Verwalten Sie Teammitglieder in [Delino Console](https://console.delino.io) unter **Einstellungen** → **Mitglieder**. Nur der Inhaber kann Administratoren ernennen oder die Inhaberschaft übertragen. Administratoren können einfache Mitglieder entfernen.
 
 Wenn eine Person die Organisation verlässt oder entfernt wird, führt SandRun sofort folgende Schritte aus:
 
 - SandRun widerruft die persönlichen API-Schlüssel und die ausstehenden Einladungen der Person in dieser Organisation.
 - SandRun beendet die Entwicklungssitzungen der Person und löscht ihre Sandboxes.
 
-Runner-Profile, Integrationen und andere Arbeiten sind davon nicht betroffen. Ersetzen Sie den OwnSand-API-Schlüssel, wenn die Person ihn kannte.
+Andere Aufträge, Runner-Profile und Integrationen bleiben erhalten.
 
 Der Inhaber kann die Organisation weder verlassen noch aus ihr entfernt werden. Übertragen Sie zuerst die Inhaberschaft.
 
@@ -68,9 +61,7 @@ Unter **Audit-Ereignisse** sehen Sie die Änderungen in der Organisation, die ne
 
 SandRun protokolliert folgende Aktionen:
 
-- Erstellung und Löschung der Organisation, Übertragung der Inhaberschaft und Änderungen der Einstellungen
-- Einladungen, neue Mitglieder, Rollenänderungen und Entfernungen von Mitgliedern
-- Änderungen an der OwnSand-Verknüpfung, an GitHub-Installationen und den zugehörigen Zugangsdaten
+- Änderungen an Einstellungen, GitHub-Installationen und Zugangsdaten
 - Änderungen an Runner-Profilen
 - von Benutzern abgebrochene Anfragen und gelöschte Runner
 - Erstellung und Widerruf persönlicher API-Schlüssel
@@ -80,24 +71,15 @@ SandRun protokolliert weder Befehle noch Dateiübertragungen in Entwicklungssitz
 
 ## Die Inhaberschaft übertragen
 
-1. Der neue Inhaber muss Mitglied der Organisation sein.
-2. Öffnen Sie **Einstellungen**, wählen Sie unter **Neuer Inhaber** die Person aus und wählen Sie **Übertragen**.
-
-Sie werden Administrator. Nur der neue Inhaber kann Ihnen die Inhaberschaft zurückübertragen.
+Unter **Einstellungen** → **Mitglieder** kann der Inhaber das Team an ein anderes Mitglied übertragen. Der bisherige Inhaber wird Administrator der Organisation. Prüfen Sie anschließend die Produktzugriffe.
 
 ## Die Organisation löschen
 
-**Warnung:** Sie können diese Aktion nicht rückgängig machen. SandRun bricht alle wartenden Anfragen ab, löscht alle Runner und entfernt alle Mitglieder, Schlüssel, Integrationen und Profile.
+Nur der Inhaber kann ein Team unter **Einstellungen** → **Mitglieder** löschen. Dadurch entfällt der Zugriff auf die Organisation in allen Produkten dauerhaft. Eine persönliche Organisation lässt sich nicht separat löschen.
 
-1. Öffnen Sie **Einstellungen** und wählen Sie **Organisation löschen**.
-2. Deinstallieren Sie die SandRun GitHub App in jeder GitHub-Organisation. SandRun kann sie nicht deinstallieren.
-3. Widerrufen Sie den OwnSand-API-Schlüssel in der OwnSand-Konsole.
-
-Wenn ein Gerät offline ist, kann das Löschen der Sandbox fehlschlagen. Versuchen Sie es später erneut.
-
-Die OwnSand-Organisation, ihre Geräte und ihre Vorlagen sind davon nicht betroffen.
+Deinstallieren Sie die SandRun GitHub App in jeder GitHub-Organisation. SandRun kann sie nicht deinstallieren.
 
 ## Nächste Schritte
 
 - [Sicherheit und Daten](/de/guide/sandrun/security)
-- [OwnSand-Verknüpfung](/de/guide/sandrun/ownsand-link)
+- [OwnSand-Geräte verwenden](/de/guide/sandrun/ownsand-link)

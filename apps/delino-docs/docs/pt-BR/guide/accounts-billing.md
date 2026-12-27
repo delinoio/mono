@@ -4,12 +4,12 @@ Você usa uma única conta Delino para todos os serviços hospedados da Delino e
 
 ## Conceitos
 
-- Uma **conta Delino** identifica uma pessoa. Você a usa para entrar no Delino Accounts, no console do OwnSand e no console do SandRun.
-- Uma **organização** pertence a um serviço. Uma organização do OwnSand contém dispositivos e sandboxes. Uma organização do SandRun contém perfis de executor e integrações.
+- Uma conta Delino identifica você no [Delino Console](https://console.delino.io) e no [Delino Accounts](https://accounts.delino.io).
+- Todos os produtos de uma organização usam a mesma lista de membros. O OwnSand gerencia dispositivos e sandboxes. O SandRun gerencia perfis de runner e integrações.
 - Uma **conta de faturamento** mantém créditos pré-pagos e tem seus próprios membros. Ela paga pelo uso das organizações do OwnSand vinculadas a ela. 1 USD antes dos impostos equivale a 1.000 créditos.
 - **Crédito** é o valor que você paga antecipadamente. O uso das organizações vinculadas reduz esse valor.
 
-As organizações do OwnSand, as organizações do SandRun e as contas de faturamento têm, cada uma, seus próprios membros e funções. Um membro de uma organização do OwnSand não pode ver a conta de faturamento da organização, a menos que você também o convide para a conta de faturamento.
+As contas de faturamento têm membros e funções próprios. Convide o membro da equipe para a conta para que ele possa vê-la.
 
 Uma conta de faturamento pode pagar pelo uso de mais de uma organização, mas cada organização pode ter no máximo uma conta de faturamento.
 
@@ -33,7 +33,7 @@ Você precisa de uma conta Delino. Para vincular uma organização, você deve s
 2. Selecione **Criar conta de faturamento**, insira um nome e selecione **Criar**. A página da nova conta de faturamento é aberta, e você é o proprietário dela.
 3. Em **Visão geral**, selecione **Iniciar assinatura**. Conclua o pagamento na página de pagamento da Polar.
 4. Aguarde até que o status da assinatura seja **Ativa**. A página é atualizada quando a Polar confirma o pagamento. Os créditos aparecem em **Saldo**, às vezes pouco depois da atualização do status.
-5. No [console do OwnSand](https://ownsand.delino.io), abra a organização, depois **Configurações** e, em seguida, **Faturamento e uso**.
+5. No [console do OwnSand](https://console.delino.io/products/ownsand), abra a organização, depois **Configurações** e, em seguida, **Faturamento e uso**. Os links de produtos abrem sua organização pessoal. Para trabalhar em equipe, selecione a organização da equipe no Delino Console e abra o produto nela.
 6. Selecione **Vincular uma conta de faturamento**, escolha a conta de faturamento e selecione **Vincular**.
 
 A página **Faturamento e uso** agora mostra o status **Ativa**, o nome da conta de faturamento e o saldo. No Delino Accounts, a organização aparece em **Organizações**.

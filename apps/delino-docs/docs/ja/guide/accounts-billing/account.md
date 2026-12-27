@@ -1,10 +1,10 @@
 # Delino アカウント
 
-Delino アカウントは、Delino がホストするすべてのサービスで使う個人用のアカウントです。一度作成すれば、[Delino Accounts](https://accounts.delino.io)、[OwnSand コンソール](https://ownsand.delino.io)、[SandRun コンソール](https://sandrun.delino.io) で使用できます。
+1 つの Delino アカウントで [Delino Console](https://console.delino.io) と [Delino Accounts](https://accounts.delino.io) にログインできます。
 
 ## アカウントを作成する
 
-1. いずれかのコンソールを開きます。ログインページが開かない場合は、**Delinoでログイン**を選択します。
+1. [Delino Console](https://console.delino.io) → **Delino でログイン**
 2. ログインページでアカウントを作成します。Google アカウントを使用するか、ユーザー名、パスワード、メールアドレスを入力します。
 3. メールアドレスを入力した場合は、届いたコードでメールアドレスを確認します。
 
@@ -22,7 +22,7 @@ Delino アカウントは、Delino がホストするすべてのサービスで
 
 ログインページで、第 2 認証要素として認証アプリ、パスキー、バックアップコードのいずれかを設定するよう求められる場合もあります。
 
-ログイン状態は共有されます。いずれかのコンソールにログインすると、同じブラウザの他のコンソールでも同じ Delino セッションが使われます。
+[Delino Console](https://console.delino.io) にログインしてください。個人組織が自動的に作成されます。
 
 パスワードを忘れた場合は、メールアドレスとコードでログインしてください。ログインページではパスワードをリセットできません。
 
@@ -49,7 +49,7 @@ Delino アカウントは、Delino がホストするすべてのサービスで
 
 - **請求先アカウントから脱退する：**[メンバーとロール](/ja/guide/accounts-billing/members#leave)を参照してください。
 - **請求先アカウントを削除する：**[メンバーとロール](/ja/guide/accounts-billing/members#delete)を参照してください。
-- **組織から脱退する、または組織を削除する：**各サービスのコンソールを使用します。[OwnSand](/ja/guide/ownsand) と [SandRun](/ja/guide/sandrun) を参照してください。
+- [Delino Console](https://console.delino.io) の **設定** → **メンバー** でチームのメンバーを管理してください。管理者の指定とオーナー権限の譲渡はオーナーのみ可能です。管理者は一般メンバーを削除できます。
 
 ## Delino Accounts のデータ
 

@@ -7,12 +7,12 @@ SandRun は、GitHub Actions ワークフローのジョブを、所有するデ
 以下が必要です。
 
 - github.com 上の GitHub 組織と、組織のオーナーなど、その組織の管理者アクセス権を持つ GitHub アカウント。SandRun は、このようなアカウントの場合にのみ組織を接続します。個人アカウントと GitHub Enterprise Server はサポートされていません。
-- SandRun 組織のオーナーまたは管理者のロールと、有効な [OwnSand との連携](/ja/guide/sandrun/ownsand-link)。
+- Delino の組織の SandRun 管理者権限が必要です。 [OwnSand デバイスの使用](/ja/guide/sandrun/ownsand-link).
 - [GitHub Actions ジョブの要件](/ja/guide/sandrun/images)を満たすイメージ。BusyBox ベースイメージは要件を満たしていません。
 
 ## GitHub 組織を接続する
 
-1. [SandRun コンソール](https://sandrun.delino.io)で**連携**を開き、**GitHub を接続**を選択します。
+1. [SandRun コンソール](https://console.delino.io/products/sandrun)で**連携**を開き、**GitHub を接続**を選択します。
 2. GitHub で組織を選択します。すべてのリポジトリを選択するか、SandRun でジョブを実行するリポジトリだけを選択します。アプリをインストールし、リクエストを承認します。
 3. GitHub から SandRun コンソールに戻ると、コンソールがインストールを連携します。組織の選択を求められた場合は、操作を開始した SandRun 組織を選択し、**インストールを連携**を選択します。
 

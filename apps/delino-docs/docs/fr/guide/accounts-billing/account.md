@@ -1,10 +1,10 @@
 # Compte Delino
 
-Votre compte Delino est valable pour tous les services hébergés de Delino. Vous le créez une seule fois et l’utilisez dans [Delino Accounts](https://accounts.delino.io), la [console OwnSand](https://ownsand.delino.io) et la [console SandRun](https://sandrun.delino.io).
+Un seul compte Delino vous identifie dans [Delino Console](https://console.delino.io) et [Delino Accounts](https://accounts.delino.io).
 
 ## Créer un compte
 
-1. Ouvrez l’une des consoles. Si la page de connexion ne s’ouvre pas, sélectionnez **Se connecter avec Delino**.
+1. [Delino Console](https://console.delino.io) → **Se connecter avec Delino**
 2. Sur la page de connexion, créez un compte. Vous pouvez utiliser un compte Google ou saisir un nom d’utilisateur, un mot de passe et une adresse e-mail.
 3. Si vous avez saisi une adresse e-mail, confirmez-la à l’aide du code que vous recevez.
 
@@ -22,7 +22,7 @@ Utilisez l’une des méthodes suivantes :
 
 La page de connexion peut également vous demander de configurer un second facteur d’authentification : une application d’authentification, une clé d’accès ou des codes de secours.
 
-Les consoles partagent votre connexion. Une fois que vous êtes connecté à l’une d’elles, les autres utilisent la même session Delino dans ce navigateur.
+Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement.
 
 Si vous avez oublié votre mot de passe, connectez-vous avec votre adresse e-mail et un code. La page de connexion ne permet pas de réinitialiser le mot de passe.
 
@@ -49,7 +49,7 @@ Vous pouvez effectuer vous-même les opérations suivantes :
 
 - **Quitter un compte de facturation :** consultez [Membres et rôles](/fr/guide/accounts-billing/members#leave).
 - **Supprimer un compte de facturation :** consultez [Membres et rôles](/fr/guide/accounts-billing/members#delete).
-- **Quitter ou supprimer une organisation :** utilisez la console du service concerné. Consultez [OwnSand](/fr/guide/ownsand) et [SandRun](/fr/guide/sandrun).
+- Gérez les membres de l’équipe dans [Delino Console](https://console.delino.io) sous **Paramètres** → **Membres**. Seul le propriétaire peut nommer des administrateurs ou transférer la propriété. Un administrateur peut retirer des membres ordinaires.
 
 ## Données dans Delino Accounts
 

@@ -30,7 +30,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 Do all steps in PowerShell as administrator.
 
-1. Create an organization and link a billing account. The [quickstart](/guide/ownsand/quickstart#create-an-organization) has the steps.
+1. Select your organization → [OwnSand](/guide/ownsand/quickstart#create-an-organization) → [Billing](/guide/ownsand/quickstart#link-billing)
 2. Download `ownsand-agent-windows-amd64.exe` and `SHA256SUMS` from the newest [device agent release](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
 3. Compare the hash with the entry in `SHA256SUMS`:
 

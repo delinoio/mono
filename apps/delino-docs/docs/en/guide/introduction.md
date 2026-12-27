@@ -43,8 +43,8 @@ Use BYOA by Delino ("Bring Your Own Agent") when you develop a desktop applicati
 
 A team has a Linux server and two Macs. It wants to use them for CI, coding agents and testing a desktop app.
 
-1. An admin creates an OwnSand organization, links a billing account and adds the three computers as devices. The admin sets how much of each computer the sandboxes can use.
-2. The admin creates a SandRun organization, links it to the OwnSand organization and connects GitHub.
+1. The owner creates a team in Delino Console, links a billing account in OwnSand and adds the three computers with limits for each one.
+2. The owner grants a team member admin access to SandRun. The admin connects GitHub in the same organization.
 3. The admin creates runner profiles, for example `linux-build` with a high priority and `mac-test` with a lower priority.
 4. A developer pushes a commit. The workflow uses the label `sandrun-linux-build`, so SandRun creates a sandbox on the Linux server and runs the job in it.
 5. A coding agent on a laptop needs to test a change on macOS. It creates a dev session, copies the project into the sandbox and runs the tests on one of the Macs.
@@ -62,7 +62,7 @@ At the end of the month, the billing account shows the OwnSand usage for all thi
 | Sandbox disks and local snapshots                | The device that runs the sandbox.                                                                                                               |
 | Exported snapshots                               | Storage that Delino manages. A snapshot leaves a device only when you export it.                                                                |
 | Command output and file contents                 | Sent directly between your computer and the device when the network allows it. Otherwise, a Delino relay forwards them and does not store them. |
-| Organizations, members, devices and sandbox list | The OwnSand and SandRun control planes, which Delino hosts.                                                                                     |
+| Organizations, members, devices and sandbox list | Delino Accounts, OwnSand, SandRun                                                                                                               |
 | Billing accounts, usage, credit and invoices     | Delino Accounts. Polar processes payments and keeps the payment details.                                                                        |
 
 ## Source code and licenses

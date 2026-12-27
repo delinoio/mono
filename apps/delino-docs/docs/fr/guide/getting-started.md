@@ -26,18 +26,17 @@ Si vous avez choisi Delino Gateway ou BYOA, consultez dès maintenant le [guide 
 
 ## Se connecter {#sign-in}
 
-1. Ouvrez la [console OwnSand](https://ownsand.delino.io) ou la [console SandRun](https://sandrun.delino.io).
-2. Si la page de connexion ne s’affiche pas, sélectionnez **Se connecter avec Delino**.
-3. Connectez-vous ou créez un compte. Le même compte fonctionne dans les deux consoles et dans [Delino Accounts](https://accounts.delino.io).
+Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement.
 
 Une fois la connexion établie, la console affiche vos organisations. Consultez la page [Compte Delino](/fr/guide/accounts-billing/account) pour connaître les méthodes de connexion.
 
 ## Créer ou rejoindre une organisation {#organization}
 
-Une organisation regroupe des appareils ou des exécuteurs, ainsi que ses membres. OwnSand et SandRun ont chacun leurs propres organisations et listes de membres.
+Une organisation a une liste de membres commune aux produits. OwnSand gère les appareils et les bacs à sable. SandRun gère les profils de runner et les intégrations. Les liens des produits ouvrent votre organisation personnelle. Pour travailler en équipe, sélectionnez d’abord son organisation dans Delino Console, puis ouvrez le produit depuis cette organisation.
 
-- **Pour créer une organisation :** sélectionnez **Créer une organisation** et saisissez un nom. Vous en devenez propriétaire.
-- **Pour rejoindre une organisation :** ouvrez le lien d’invitation envoyé par un administrateur et acceptez l’invitation. Vous pouvez également coller le lien dans la liste des organisations de la console.
+- Pour une équipe, sélectionnez **Créer une organisation** et saisissez un nom et une URL. Vous devenez propriétaire.
+- Dans **Paramètres** → **Membres**, le propriétaire ou un administrateur de l’équipe saisit l’adresse e-mail du membre et partage le lien d’invitation. Le destinataire doit se connecter avec cette adresse principale vérifiée et accepter sous 7 jours.
+- Le propriétaire administre tous les produits. Dans **Paramètres** → **Autorisations**, il accorde aux autres membres, y compris aux administrateurs de l’organisation, un accès par produit.
 
 Une organisation OwnSand a besoin d’un compte de facturation dès le départ. Sans ce compte, OwnSand refuse les nouveaux appareils, bacs à sable et instantanés. Pour le préparer :
 
@@ -48,7 +47,7 @@ Consultez la procédure complète dans [Comptes et facturation](/fr/guide/accoun
 
 ## Installer les outils en ligne de commande
 
-Vous pouvez effectuer la plupart des tâches dans les consoles, sans outil en ligne de commande. Un téléchargement est nécessaire dans les cas suivants :
+Vous pouvez effectuer la plupart des tâches dans Delino Console. Téléchargez ces outils selon vos besoins.
 
 - **Agent d’appareil OwnSand :** sur chaque ordinateur qui exécute des bacs à sable.
 - **CLI Delino :** pour les scripts, les transferts de fichiers, les sessions de développement et le serveur MCP de SandRun.
@@ -59,7 +58,7 @@ La page [Téléchargements](/fr/guide/getting-started/downloads) répertorie les
 ## Poursuivre avec un produit
 
 1. **OwnSand :** [Ajouter un appareil et créer un bac à sable](/fr/guide/ownsand).
-2. **SandRun :** [Associer OwnSand et créer un profil d’exécuteur](/fr/guide/sandrun).
+2. **SandRun:** [Créer un profil de runner](/fr/guide/sandrun).
 3. **Delino Gateway :** [Démarrer la passerelle et envoyer une requête de test](/fr/guide/gateway).
 4. **BYOA :** [Créer une petite application qui exécute un agent](/fr/guide/byoa/quickstart).
 

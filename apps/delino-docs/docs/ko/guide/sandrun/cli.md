@@ -38,19 +38,21 @@ CLI를 사용하려면 `SANDRUN_API_KEY` 환경 변수에 [개인 API 키](/ko/g
 error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
 ```
 
-다음 작업에는 [콘솔](https://sandrun.delino.io)을 사용하세요.
+다음 작업에는 [콘솔](https://console.delino.io/products/sandrun)을 사용하세요.
 
 | 명령어                                 | 콘솔 페이지                  |
 | -------------------------------------- | ---------------------------- |
 | `org create`, `org list`, `org delete` | **조직**, **설정**           |
 | `org-settings`                         | **설정**                     |
 | `member`                               | **멤버**                     |
-| `ownsand`, `github`                    | **연동**                     |
+| `github`                               | **연동**                     |
 | `profile`                              | **러너 프로필**              |
 | `request`, `runner`, `status`          | **요청**, **러너**, **개요** |
 | `api-key`                              | **API 키**                   |
 
 ## 조직 선택
+
+설정에서 조직 ID를 복사하세요. URL의 조직 이름은 ID가 아닌 슬러그입니다.
 
 CLI는 다음 중 가장 먼저 찾은 값을 사용합니다.
 

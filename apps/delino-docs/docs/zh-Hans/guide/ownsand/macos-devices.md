@@ -16,7 +16,7 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 
 ## 安装代理程序
 
-1. 创建组织并关联结算账户。具体步骤请参阅[快速入门](/zh-Hans/guide/ownsand/quickstart#create-an-organization)。
+1. 选择组织 → [OwnSand](/zh-Hans/guide/ownsand/quickstart#create-an-organization) → [计费](/zh-Hans/guide/ownsand/quickstart#link-billing)
 2. 从最新的[设备代理程序发布版本](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-darwin-arm64` 和 `SHA256SUMS`。
 3. 校验文件并安装：
 

@@ -7,23 +7,20 @@ Este guia mostra como configurar o SandRun e executar um comando em uma sessão 
 Você precisa de:
 
 - Uma organização do OwnSand com um dispositivo Linux online. O dispositivo deve ter a imagem base do Linux, e seus limites devem permitir 2 vCPUs, 2048 MiB de memória e 10 GiB de disco. O [guia de início rápido do OwnSand](/pt-BR/guide/ownsand/quickstart) explica como adicionar um dispositivo e vincular uma conta de faturamento.
-- A função de proprietário ou administrador na organização do OwnSand para criar uma chave de API.
+- Acesso de administrador ao SandRun nessa organização.
 - `git` no seu computador.
 
-## 1. Crie uma organização
+## 1. Selecione sua organização
 
-1. Abra o [console do SandRun](https://sandrun.delino.io) e selecione **Entrar com o Delino**.
-2. Selecione **Criar organização**, insira um nome e selecione **Criar**.
+Entre no [Delino Console](https://console.delino.io). Sua organização pessoal é criada automaticamente. Selecione a organização proprietária dos dispositivos.
 
-Você é o proprietário da nova organização. A página **Visão geral** exibe o cartão **Configurar o SandRun** com as próximas etapas.
+O proprietário administra todos os produtos. Em **Configurações** → **Permissões**, ele concede acesso por produto aos demais membros, inclusive aos administradores da organização.
 
-## 2. Vincule o OwnSand
+## 2. Verifique o grupo de dispositivos
 
-1. No [console do OwnSand](https://ownsand.delino.io), abra **Chaves de API**, selecione **Criar chave de API** e copie a chave. Ela começa com `osk_`.
-2. No console do SandRun, abra **Integrações** e selecione **Vincular OwnSand**.
-3. Insira o **ID da organização OwnSand** e a **Chave de API do OwnSand** e selecione **Vincular**. O ID da organização é o UUID que aparece após `/orgs/` no endereço do console do OwnSand.
+O SandRun usa os dispositivos do OwnSand da mesma organização. Você não precisa fornecer uma chave de API do OwnSand ao SandRun.
 
-O vínculo aparece como **Ativo**, e a página **Visão geral** lista seus dispositivos em **Pool de dispositivos**.
+**SandRun** → **Visão geral**. Verifique se o dispositivo Linux está online no grupo de dispositivos do SandRun.
 
 ## 3. Crie um perfil de executor
 
@@ -68,7 +65,7 @@ O comando `delino version` exibe o número da versão.
 
 ## 6. Forneça a chave à CLI
 
-O ID da organização é o UUID que aparece após `/orgs/` no endereço do console do SandRun.
+Copie o ID da organização nas configurações. O nome no URL não é o ID.
 
 No Bash:
 

@@ -13,9 +13,8 @@ SandRun pilote les tâches et vos appareils les exécutent. Cette page explique 
 
 | Données                                                                             | Stockage par SandRun                                              |
 | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Organisation, membres, invitations, paramètres et profils d’exécuteur               | Jusqu’à leur suppression ou à celle de l’organisation             |
-| Clé API OwnSand                                                                     | Chiffrée, jusqu’à son remplacement ou sa suppression              |
-| Clés API personnelles et liens d’invitation                                         | Uniquement un hachage et les premiers caractères pour l’affichage |
+| Paramètres et profils de runner                                                     | Jusqu’à leur suppression ou à celle de l’organisation             |
+| Clé API personnelle                                                                 | Uniquement un hachage et les premiers caractères pour l’affichage |
 | Demandes et exécuteurs : horaires, états, appareil, nom du dépôt et nom de la tâche | Au moins 30 jours après leur fin                                  |
 | Libellés des sessions de développement                                              | Avec la demande                                                   |
 | Événements d’audit                                                                  | 90 jours                                                          |
@@ -30,11 +29,10 @@ Les commandes, les sorties et les fichiers des sessions de développement transi
 
 ## Identifiants
 
-| Identifiant                          | Qui peut le lire                                                                                                                             |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Clé API OwnSand                      | Personne, une fois que vous l’avez enregistrée. SandRun l’utilise pour créer des bacs à sable. Elle n’est jamais présente dans un exécuteur. |
-| Enregistrement GitHub d’un exécuteur | Le code exécuté dans la tâche. L’enregistrement est valable pour un seul exécuteur et une seule tâche.                                       |
-| Clé API personnelle                  | La personne qui l’a créée, uniquement au moment de sa création                                                                               |
+| Identifiant                          | Qui peut le lire                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| Enregistrement GitHub d’un exécuteur | Le code exécuté dans la tâche. L’enregistrement est valable pour un seul exécuteur et une seule tâche. |
+| Clé API personnelle                  | La personne qui l’a créée, uniquement au moment de sa création                                         |
 
 Une session de développement ne reçoit aucun identifiant de SandRun. Elle contient uniquement ce que vous y copiez ou lui transmettez.
 
@@ -46,7 +44,7 @@ Une session de développement ne reçoit aucun identifiant de SandRun. Elle cont
 
 ## Recommandations
 
-1. Utilisez une clé API OwnSand réservée à SandRun.
+1. SandRun utilise les appareils OwnSand de la même organisation. Vous n’avez pas à fournir de clé API OwnSand à SandRun.
 2. N’enregistrez pas d’identifiants dans les modèles. Toutes les tâches et sessions qui utilisent le modèle peuvent les lire.
 3. Choisissez des durées de validité courtes pour les clés API personnelles et utilisez une clé par programme.
 4. N’exécutez pas de tâches pour des dépôts publics, sauf si vous acceptez qu’un fork puisse exécuter du code sur vos appareils. Consultez [GitHub Actions](/fr/guide/sandrun/github-actions).
@@ -54,11 +52,10 @@ Une session de développement ne reçoit aucun identifiant de SandRun. Elle cont
 
 ## Remplacer un identifiant
 
-| Identifiant         | Étapes                                                                                                                                                                                   |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Clé API OwnSand     | Créez une clé dans OwnSand, sélectionnez **Remplacer la clé API** dans **Intégrations**, puis révoquez l’ancienne clé. Consultez [Liaison avec OwnSand](/fr/guide/sandrun/ownsand-link). |
-| Clé API personnelle | Créez une clé, configurez vos programmes pour l’utiliser, puis révoquez l’ancienne clé. Consultez [Organisation](/fr/guide/sandrun/organization).                                        |
-| Application GitHub  | Aucune action requise. SandRun crée un nouvel enregistrement pour chaque exécuteur.                                                                                                      |
+| Identifiant         | Étapes                                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clé API personnelle | Créez une clé, configurez vos programmes pour l’utiliser, puis révoquez l’ancienne clé. Consultez [Organisation](/fr/guide/sandrun/organization). |
+| Application GitHub  | Aucune action requise. SandRun crée un nouvel enregistrement pour chaque exécuteur.                                                               |
 
 Si un identifiant a fuité, révoquez-le d’abord. L’exécution des tâches et des sessions s’interrompt alors jusqu’à ce que vous saisissiez le nouvel identifiant.
 
@@ -67,7 +64,7 @@ Si un identifiant a fuité, révoquez-le d’abord. L’exécution des tâches e
 | Origine                          | Destination                                                                                    |
 | -------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Votre ordinateur (CLI, MCP, SDK) | `https://sandrun.api.delino.io`                                                                |
-| Navigateur                       | `https://sandrun.delino.io`, `https://sandrun.api.delino.io` et la page de connexion de Delino |
+| Navigateur                       | `https://console.delino.io`, `https://sandrun.api.delino.io` et la page de connexion de Delino |
 | Exécuteur pour GitHub Actions    | GitHub et les serveurs utilisés par vos tâches                                                 |
 
 SandRun ne se connecte jamais directement à votre réseau. Il utilise la connexion ouverte par l’agent OwnSand de l’appareil.

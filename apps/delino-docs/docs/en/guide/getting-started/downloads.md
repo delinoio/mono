@@ -142,8 +142,8 @@ The device agent runs as a Windows service. See the [OwnSand guide](/guide/ownsa
 
 The Delino CLI uses an API key for each service:
 
-- **OwnSand:** Create an organization key in **API keys** in the [OwnSand console](https://ownsand.delino.io), and set it as `OWNSAND_API_KEY`.
-- **SandRun:** Create a personal key in **API keys** in the [SandRun console](https://sandrun.delino.io), and set it as `SANDRUN_API_KEY`. This key works only for dev sessions and the MCP server.
+- **OwnSand:** Create an organization key in **API keys** in the [OwnSand console](https://console.delino.io/products/ownsand), and set it as `OWNSAND_API_KEY`.
+- **SandRun:** Create a personal key in **API keys** in the [SandRun console](https://console.delino.io/products/sandrun), and set it as `SANDRUN_API_KEY`. This key works only for dev sessions and the MCP server.
 
 In Bash, this command reads the key without showing it:
 

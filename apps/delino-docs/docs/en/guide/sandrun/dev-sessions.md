@@ -37,7 +37,7 @@ A session has these states:
 | `resume-queued` | You resumed the session, and it is waiting until its device can continue it.                                                 |
 | `resuming`      | The session is continuing.                                                                                                   |
 | `ended`         | You deleted the session, or it reached a time limit.                                                                         |
-| `canceled`      | The session was deleted before it started, or its profile or the OwnSand link was removed.                                   |
+| `canceled`      | The session was deleted before it started or its profile was removed.                                                        |
 | `expired`       | The session waited longer than the maximum queue wait.                                                                       |
 | `failed`        | The sandbox could not start, no device can run the profile, a paused session could not be restored, or the sandbox was lost. |
 

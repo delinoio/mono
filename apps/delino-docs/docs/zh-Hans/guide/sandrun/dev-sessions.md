@@ -37,7 +37,7 @@ delino sandrun session create --label "fix login" --wait 10m macos-dev
 | `resume-queued` | 您已恢复会话，会话正在等待其设备能够继续运行它。                           |
 | `resuming`      | 会话正在恢复运行。                                                         |
 | `ended`         | 您删除了会话，或会话已达到时间限制。                                       |
-| `canceled`      | 会话在启动前被删除，或其配置或 OwnSand 关联已被移除。                      |
+| `canceled`      | 会话在启动前被删除，或其配置文件已被移除。                                 |
 | `expired`       | 会话的等待时间已超过最长排队等待时间。                                     |
 | `failed`        | 沙箱无法启动、没有设备能够运行该配置、已暂停的会话无法还原，或沙箱已丢失。 |
 

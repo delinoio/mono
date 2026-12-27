@@ -37,7 +37,7 @@ Eine Sitzung kann folgende Status haben:
 | `resume-queued` | Sie haben die Sitzung fortgesetzt, und sie wartet, bis ihr Gerät sie weiter ausführen kann.                                                                                           |
 | `resuming`      | Die Sitzung wird fortgesetzt.                                                                                                                                                         |
 | `ended`         | Sie haben die Sitzung gelöscht, oder sie hat ein Zeitlimit erreicht.                                                                                                                  |
-| `canceled`      | Die Sitzung wurde vor dem Start gelöscht oder ihr Profil oder die OwnSand-Verknüpfung wurde entfernt.                                                                                 |
+| `canceled`      | Die Sitzung wurde vor dem Start gelöscht oder ihr Profil wurde entfernt.                                                                                                              |
 | `expired`       | Die Sitzung hat die maximale Wartezeit in der Warteschlange überschritten.                                                                                                            |
 | `failed`        | Die Sandbox konnte nicht gestartet werden, kein Gerät kann das Profil ausführen, eine pausierte Sitzung konnte nicht wiederhergestellt werden oder die Sandbox ist verloren gegangen. |
 

@@ -96,6 +96,10 @@ O comando `device get --output json` mostra as verificações do hipervisor de u
 
 ### Organização
 
+Gerencie os membros da equipe no [Delino Console](https://console.delino.io) em **Configurações** → **Membros**. Só o proprietário pode nomear administradores ou transferir a propriedade. Um administrador pode remover membros comuns. O proprietário administra todos os produtos. Em **Configurações** → **Permissões**, ele concede acesso por produto aos demais membros, inclusive aos administradores da organização.
+
+No serviço hospedado pela Delino, use o Console para criar, transferir e excluir equipes e enviar convites. Os comandos correspondentes se aplicam a instalações independentes.
+
 | Comando                                                   | Acesso       | Opções                                             |
 | --------------------------------------------------------- | ------------ | -------------------------------------------------- |
 | `delino ownsand billing status`                           | Chave de API | Com uma chave de API, não mostra o saldo nem o uso |

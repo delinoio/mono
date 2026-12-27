@@ -142,8 +142,8 @@ O agente de dispositivo é executado como um serviço do Windows. Consulte o [gu
 
 O Delino CLI usa uma chave de API para cada serviço:
 
-- **OwnSand:** crie uma chave de organização em **Chaves de API** no [console do OwnSand](https://ownsand.delino.io) e defina-a como `OWNSAND_API_KEY`.
-- **SandRun:** crie uma chave pessoal em **Chaves de API** no [console do SandRun](https://sandrun.delino.io) e defina-a como `SANDRUN_API_KEY`. Essa chave funciona apenas para sessões de desenvolvimento e para o servidor MCP.
+- **OwnSand:** crie uma chave de organização em **Chaves de API** no [console do OwnSand](https://console.delino.io/products/ownsand) e defina-a como `OWNSAND_API_KEY`.
+- **SandRun:** crie uma chave pessoal em **Chaves de API** no [console do SandRun](https://console.delino.io/products/sandrun) e defina-a como `SANDRUN_API_KEY`. Essa chave funciona apenas para sessões de desenvolvimento e para o servidor MCP.
 
 No Bash, este comando lê a chave sem exibi-la:
 

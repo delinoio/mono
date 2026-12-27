@@ -142,8 +142,8 @@ Windows 用のファイルにはコード署名がないため、ブラウザで
 
 Delino CLI はサービスごとに API キーを使用します。
 
-- **OwnSand:** [OwnSand コンソール](https://ownsand.delino.io)の **API キー**で組織キーを作成し、`OWNSAND_API_KEY` に設定してください。
-- **SandRun:** [SandRun コンソール](https://sandrun.delino.io)の **API キー**で個人キーを作成し、`SANDRUN_API_KEY` に設定してください。このキーは開発セッションと MCP サーバーでのみ使用できます。
+- **OwnSand:** [OwnSand コンソール](https://console.delino.io/products/ownsand)の **API キー**で組織キーを作成し、`OWNSAND_API_KEY` に設定してください。
+- **SandRun:** [SandRun コンソール](https://console.delino.io/products/sandrun)の **API キー**で個人キーを作成し、`SANDRUN_API_KEY` に設定してください。このキーは開発セッションと MCP サーバーでのみ使用できます。
 
 Bash では、次のコマンドを使用すると、キーを画面に表示せずに読み込むことができます。
 

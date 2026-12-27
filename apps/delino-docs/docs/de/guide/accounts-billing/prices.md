@@ -105,7 +105,7 @@ Unter **Kontoverlauf** auf derselben Seite sehen Sie alle Änderungen des Kontos
 
 Inhaber und Administratoren einer OwnSand-Organisation können auch die Nutzung ihrer Organisation im laufenden Monat einsehen:
 
-- Öffnen Sie in der [OwnSand-Konsole](https://ownsand.delino.io) **Einstellungen** und dann **Abrechnung & Nutzung**. Auf dieser Seite werden GiB und GiB-Monate angezeigt.
+- Öffnen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) **Einstellungen** und dann **Abrechnung & Nutzung**. Auf dieser Seite werden GiB und GiB-Monate angezeigt.
 - Der Befehl `delino ownsand billing status` zeigt an, ob die Organisation zugelassen, gesperrt oder ausgesetzt ist. Bei Verwendung eines API-Schlüssels zeigt er weder den Kontostand noch die Nutzung an.
 
 Die Nutzung der letzten etwa 10 Minuten ist noch nicht enthalten. Kontostand und Kosten erscheinen exakt in Credits mit bis zu drei Nachkommastellen.

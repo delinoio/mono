@@ -142,8 +142,8 @@ Windows 文件没有代码签名，因此打开通过浏览器下载的文件时
 
 Delino CLI 为每项服务使用单独的 API 密钥：
 
-- **OwnSand：** 在 [OwnSand 控制台](https://ownsand.delino.io)的 **API 密钥**页面创建组织密钥，并将其设为 `OWNSAND_API_KEY` 环境变量的值。
-- **SandRun：** 在 [SandRun 控制台](https://sandrun.delino.io)的 **API 密钥**页面创建个人密钥，并将其设为 `SANDRUN_API_KEY` 环境变量的值。此密钥仅适用于开发会话和 MCP 服务器。
+- **OwnSand：** 在 [OwnSand 控制台](https://console.delino.io/products/ownsand)的 **API 密钥**页面创建组织密钥，并将其设为 `OWNSAND_API_KEY` 环境变量的值。
+- **SandRun：** 在 [SandRun 控制台](https://console.delino.io/products/sandrun)的 **API 密钥**页面创建个人密钥，并将其设为 `SANDRUN_API_KEY` 环境变量的值。此密钥仅适用于开发会话和 MCP 服务器。
 
 在 Bash 中，以下命令可读取密钥而不显示输入内容：
 

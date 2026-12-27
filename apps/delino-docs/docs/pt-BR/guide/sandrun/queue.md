@@ -53,7 +53,7 @@ Uma solicitação grande pode esperar por muito tempo enquanto as pequenas usam 
 | **Falha ao iniciar o executor**             | Três tentativas de iniciar um executor falharam.                                                         | Teste a imagem. Consulte [Imagens de executor](/pt-BR/guide/sandrun/images).                                  |
 | **Executor perdido**                        | O sandbox foi encerrado inesperadamente.                                                                 | Verifique o **Motivo do encerramento** do executor. Se for um limite de tempo, aumente o TTL máximo.          |
 | **Perfil excluído**                         | Alguém excluiu o perfil de executor.                                                                     | Crie o perfil novamente e reinicie a tarefa.                                                                  |
-| **Integração removida**                     | Alguém removeu o vínculo com o OwnSand ou a instalação do GitHub, ou o GitHub suspendeu o aplicativo.    | Restabeleça a conexão e reinicie a tarefa.                                                                    |
+| **Integração removida**                     | A instalação do GitHub foi removida ou suspensa.                                                         | Restabeleça a conexão e reinicie a tarefa.                                                                    |
 | **Sessão excluída**                         | Alguém excluiu a sessão de desenvolvimento ou o executor dela.                                           | —                                                                                                             |
 | **Tempo de vida da sessão expirado**        | A sessão de desenvolvimento atingiu o TTL de inatividade ou o TTL máximo.                                | Aumente os limites de tempo do perfil.                                                                        |
 | **Falha na restauração**                    | O OwnSand não conseguiu restaurar a sessão de desenvolvimento em pausa.                                  | Crie uma nova sessão.                                                                                         |
@@ -101,7 +101,7 @@ Proprietários e administradores podem excluir um executor na página **Executor
 
 ## Pool de dispositivos
 
-A seção **Pool de dispositivos** da página **Visão geral** mostra o uso e os limites de vCPUs, memória e espaço em disco de cada dispositivo, além do número de executores do SandRun por estado. Os recursos usados incluem todos os sandboxes da organização do OwnSand. Se o limite de vCPUs for maior que o número de vCPUs, o dispositivo usa sobrealocação (overcommit). Você pode alterar os limites no [console do OwnSand](https://ownsand.delino.io).
+A seção **Pool de dispositivos** da página **Visão geral** mostra o uso e os limites de vCPUs, memória e espaço em disco de cada dispositivo, além do número de executores do SandRun por estado. Os recursos usados incluem todos os sandboxes da organização do OwnSand. Se o limite de vCPUs for maior que o número de vCPUs, o dispositivo usa sobrealocação (overcommit). Você pode alterar os limites no [console do OwnSand](https://console.delino.io/products/ownsand).
 
 ## Próximas etapas
 

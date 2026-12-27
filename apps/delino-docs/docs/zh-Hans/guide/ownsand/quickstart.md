@@ -18,10 +18,10 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 以 root 身份运行此检查。如果没有任何输出，请在机器的固件或虚拟机监控程序的设置中启用虚拟化。
 
-## 1. 创建组织 {#create-an-organization}
+## 1. 选择组织 {#create-an-organization}
 
-1. 登录 [OwnSand 控制台](https://ownsand.delino.io)。
-2. 选择**创建组织**，输入名称，然后选择**创建**。您将成为该组织的所有者。
+1. 请登录 [Delino Console](https://console.delino.io)。系统会自动创建您的个人组织。
+2. 如需团队组织，请选择**创建组织**，输入名称和网址。您将成为所有者。 选择组织 → **OwnSand**.
 3. 打开**设置**，复制**组织 ID**。稍后会用到它。
 
 ## 2. 关联结算账户 {#link-billing}

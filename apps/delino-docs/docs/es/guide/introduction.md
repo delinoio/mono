@@ -43,8 +43,8 @@ Use BYOA de Delino ("Bring Your Own Agent") cuando desarrolle una aplicación de
 
 Un equipo tiene un servidor Linux y dos Mac. Quiere usarlos para CI, agentes de programación y pruebas de una aplicación de escritorio.
 
-1. Un administrador crea una organización de OwnSand, vincula una cuenta de facturación y añade los tres equipos como dispositivos. El administrador define qué proporción de los recursos de cada equipo pueden usar los sandboxes.
-2. El administrador crea una organización de SandRun, la vincula a la organización de OwnSand y conecta GitHub.
+1. El propietario crea un equipo en Delino Console, vincula una cuenta de facturación en OwnSand y añade los tres equipos con sus límites.
+2. El propietario concede a un miembro permisos de administrador de SandRun. El administrador conecta GitHub en la misma organización.
 3. El administrador crea perfiles de ejecutor, por ejemplo, `linux-build` con prioridad alta y `mac-test` con prioridad más baja.
 4. Un desarrollador envía un commit. El flujo de trabajo usa la etiqueta `sandrun-linux-build`, por lo que SandRun crea un sandbox en el servidor Linux y ejecuta el trabajo en él.
 5. Un agente de programación que se ejecuta en un portátil necesita probar un cambio en macOS. Crea una sesión de desarrollo, copia el proyecto en el sandbox y ejecuta las pruebas en uno de los Mac.
@@ -62,7 +62,7 @@ Al final del mes, la cuenta de facturación muestra el uso de OwnSand correspond
 | Discos de los sandboxes e instantáneas locales                            | El dispositivo que ejecuta el sandbox.                                                                                                                                      |
 | Instantáneas exportadas                                                   | Almacenamiento gestionado por Delino. Una instantánea solo sale de un dispositivo cuando usted la exporta.                                                                  |
 | Salida de comandos y contenido de archivos                                | Se transmiten directamente entre su equipo y el dispositivo cuando la red lo permite. De lo contrario, un servidor de retransmisión de Delino los reenvía sin almacenarlos. |
-| Organizaciones, miembros, dispositivos y lista de sandboxes               | Los planos de control de OwnSand y SandRun, alojados por Delino.                                                                                                            |
+| Organizaciones, miembros, dispositivos y lista de sandboxes               | Delino Accounts, OwnSand, SandRun                                                                                                                                           |
 | Cuentas de facturación, uso, crédito y facturas                           | Delino Accounts. Polar procesa los pagos y conserva los datos de pago.                                                                                                      |
 
 ## Código fuente y licencias

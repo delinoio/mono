@@ -7,12 +7,12 @@ SandRun runs GitHub Actions jobs on your devices. When GitHub queues a job with 
 You need:
 
 - A GitHub organization on github.com, and a GitHub account with admin access to it, such as an organization owner. SandRun connects the organization only for such an account. Personal accounts and GitHub Enterprise Server are not supported.
-- The owner or admin role in the SandRun organization, and an active [OwnSand link](/guide/sandrun/ownsand-link).
+- Admin access to SandRun in your Delino organization. [Use OwnSand devices](/guide/sandrun/ownsand-link).
 - An image that meets the [requirements for GitHub Actions jobs](/guide/sandrun/images). The BusyBox base image does not.
 
 ## Connect a GitHub organization
 
-1. In the [SandRun console](https://sandrun.delino.io), open **Integrations** and select **Connect GitHub**.
+1. In the [SandRun console](https://console.delino.io/products/sandrun), open **Integrations** and select **Connect GitHub**.
 2. In GitHub, select the organization. Select all repositories, or only those whose jobs you want SandRun to run. Install the app and approve the request.
 3. GitHub returns to the SandRun console, and the console links the installation. If the console asks for an organization, select the SandRun organization you started from and select **Link installation**.
 
