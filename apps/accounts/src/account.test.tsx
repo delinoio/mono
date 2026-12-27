@@ -441,6 +441,90 @@ describe("account management pages", () => {
     });
   });
 
+  test("Danger zone: signs out after deletion succeeds even if the dialog is canceled while pending", async () => {
+    const api = createFakeApi();
+    api.userId = ADMIN;
+    let releaseDelete!: () => void;
+    api.gates.set(
+      "DeleteAccount",
+      new Promise<void>((resolve) => {
+        releaseDelete = resolve;
+      }),
+    );
+    const { signOuts } = renderApp("/account/danger", { api });
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Delete account" }),
+    );
+    fireEvent.change(await screen.findByLabelText("Type DELETE to confirm"), {
+      target: { value: "DELETE" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete account permanently" }),
+    );
+
+    await waitFor(() => {
+      expect(api.calls.some((call) => call.method === "DeleteAccount")).toBe(
+        true,
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(signOuts).toHaveLength(0);
+
+    releaseDelete();
+
+    await waitFor(() => {
+      expect(api.accountDeleted).toBe(true);
+      expect(signOuts).toHaveLength(1);
+    });
+  });
+
+  test("Danger zone: signs out after deletion succeeds even if the user navigates away while pending", async () => {
+    const api = createFakeApi();
+    api.userId = ADMIN;
+    let releaseDelete!: () => void;
+    api.gates.set(
+      "DeleteAccount",
+      new Promise<void>((resolve) => {
+        releaseDelete = resolve;
+      }),
+    );
+    const { signOuts } = renderApp("/account/danger", { api });
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Delete account" }),
+    );
+    fireEvent.change(await screen.findByLabelText("Type DELETE to confirm"), {
+      target: { value: "DELETE" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete account permanently" }),
+    );
+
+    await waitFor(() => {
+      expect(api.calls.some((call) => call.method === "DeleteAccount")).toBe(
+        true,
+      );
+    });
+
+    fireEvent.click(screen.getByRole("link", { name: "Profile" }));
+    expect(
+      await screen.findByRole("heading", { name: "Profile", level: 1 }),
+    ).toBeTruthy();
+    expect(signOuts).toHaveLength(0);
+
+    releaseDelete();
+
+    await waitFor(() => {
+      expect(api.accountDeleted).toBe(true);
+      expect(signOuts).toHaveLength(1);
+    });
+  });
+
   test("Sidebar navigation switches cleanly across all six account sections", async () => {
     renderApp("/account");
     expect(

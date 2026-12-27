@@ -75,11 +75,15 @@ export function DangerSection() {
     }
     setConfirmInputError(undefined);
     await deletion.submit(
-      () => deleteAccount.mutateAsync({}),
+      async () => {
+        await deleteAccount.mutateAsync({});
+        // Sign out unconditionally once deletion succeeds, even if the dialog
+        // was dismissed or the route unmounted while the request was pending.
+        void auth.signOut();
+      },
       () => {
         setConfirmOpen(false);
         toast.success(currentI18n.current.t("account.danger.deleted"));
-        void auth.signOut();
       },
     );
   };

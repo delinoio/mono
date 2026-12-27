@@ -195,7 +195,7 @@ export interface FakeApi {
   /**
    * Holds every call of a method until the promise settles, so that a test
    * can observe what the page does while a request is still in flight. Only
-   * `GetBillingAccount`, `GetInvoiceUrl`, `ListBillingAccounts`,
+   * `DeleteAccount`, `GetBillingAccount`, `GetInvoiceUrl`, `ListBillingAccounts`,
    * `ListLedgerEntries`, `ListInvoices` and `ListUsageSummary` honor a gate. `AcceptInvitation` honors a gate
    * per invitation token, under the key `AcceptInvitation:<token>`, so that a
    * test can hold the request of one link while another link goes through.
@@ -1024,6 +1024,7 @@ export function createFakeApi({
       },
       async deleteAccount(req) {
         record("DeleteAccount", req);
+        await api.gates.get("DeleteAccount");
         const ownsAny = [...api.accounts.values()].some(
           (account) =>
             !account.deleted &&
