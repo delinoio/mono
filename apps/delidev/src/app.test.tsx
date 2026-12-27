@@ -388,6 +388,119 @@ test("switches organizations globally from the sidebar switcher", async () => {
   expect(await screen.findByText("Platform deploy")).toBeTruthy();
 });
 
+test("updates org-qualified routes and leaves previous sessions when switching organizations", async () => {
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org-1",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_PERSONAL",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org-1",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_PERSONAL",
+              },
+              {
+                organizationId: "org-2",
+                name: "Platform",
+                slug: "platform",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListSessionSecrets") {
+        return { status: 200, body: JSON.stringify({ secrets: [] }) };
+      }
+      if (name === "ListSessions") {
+        const orgId = (body as Record<string, unknown>).organizationId;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            sessions: [
+              {
+                sessionId: `s-${orgId}`,
+                label: orgId === "org-2" ? "Platform deploy" : "Eng task",
+                state: "SESSION_STATE_RUNNING",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "GetSession") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            session: {
+              sessionId: "s-org-1",
+              label: "Eng task",
+              state: "SESSION_STATE_RUNNING",
+            },
+          }),
+        };
+      }
+      if (name === "ListSessionEvents") {
+        return { status: 200, body: JSON.stringify({ events: [] }) };
+      }
+      if (name === "ListRunnerProfiles") {
+        const orgId = (body as Record<string, unknown>).organizationId;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            profiles: [
+              {
+                runnerProfileId: `p-${orgId}`,
+                name: orgId === "org-2" ? "Platform runner" : "Eng runner",
+                allowed: true,
+                selectable: true,
+              },
+            ],
+          }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/sessions/org-1/s-org-1");
+  expect(await screen.findByRole("heading", { name: "Eng task" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Organization" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Platform" }));
+  expect(await screen.findByText("Platform deploy")).toBeTruthy();
+  expect(window.location.hash).toBe("#/sessions");
+
+  // Also test org-qualified new-session route updates to the newly selected org.
+  window.location.hash = "#/sessions/org-2/new";
+  fireEvent(window, new HashChangeEvent("hashchange"));
+  expect(await screen.findByText("Platform runner")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Organization" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Engineering" }));
+  expect(await screen.findByText("Eng runner")).toBeTruthy();
+  expect(window.location.hash).toBe("#/sessions/org-1/new");
+});
+
 test("opens the command palette with Cmd+K and navigates to Settings", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),

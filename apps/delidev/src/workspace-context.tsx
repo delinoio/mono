@@ -37,6 +37,7 @@ import { loadAppInfo, PlatformFamily } from "./app-info.ts";
 import { useI18n } from "./i18n.ts";
 import { call, ErrorCode, failedWith } from "./ipc.ts";
 import { createQueryClient } from "./queries.ts";
+import { hrefOf, navigate, parseRoute } from "./router.tsx";
 
 export interface AuthStatus {
   configured: boolean;
@@ -307,7 +308,7 @@ function WorkspaceInner({
 
   const orgList = organizations.data ?? [];
 
-  const selectOrg = useCallback((organizationId: string) => {
+  const persistOrgId = useCallback((organizationId: string) => {
     setSelectedOrgId(organizationId);
     try {
       window.localStorage.setItem(SELECTED_ORG_STORAGE, organizationId);
@@ -316,11 +317,38 @@ function WorkspaceInner({
     }
   }, []);
 
+  const selectOrg = useCallback(
+    (organizationId: string) => {
+      persistOrgId(organizationId);
+      const [section, first, second] = parseRoute(window.location.hash);
+      if (
+        section === "sessions" &&
+        first &&
+        first !== "local" &&
+        first !== "new"
+      ) {
+        if (second === "new") {
+          navigate(hrefOf("sessions", organizationId, "new"));
+        } else {
+          navigate(hrefOf("sessions"));
+        }
+      } else if (
+        first &&
+        (section === "inbox" ||
+          section === "runs" ||
+          section === "environments")
+      ) {
+        navigate(hrefOf(section));
+      }
+    },
+    [persistOrgId],
+  );
+
   useEffect(() => {
     if (urlOrgId && orgList.some((org) => org.organizationId === urlOrgId)) {
-      if (selectedOrgId !== urlOrgId) selectOrg(urlOrgId);
+      if (selectedOrgId !== urlOrgId) persistOrgId(urlOrgId);
     }
-  }, [urlOrgId, orgList, selectedOrgId, selectOrg]);
+  }, [urlOrgId, orgList, selectedOrgId, persistOrgId]);
 
   const selectedOrg = useMemo(() => {
     if (urlOrgId) {

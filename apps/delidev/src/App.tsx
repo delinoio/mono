@@ -276,6 +276,7 @@ function Shell({ route }: { route: string[] }) {
         <ShellFrame active={NavSection.Sessions}>
           <ErrorBoundary route={routeKey}>
             <NewSession
+              key={orgId}
               organizationId={orgId}
               organizationName={orgName}
               product="SandCrew"
