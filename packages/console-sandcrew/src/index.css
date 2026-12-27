@@ -737,6 +737,7 @@ h2 {
   flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   padding: 10px 12px;
   border-radius: 16px;
 }
@@ -760,7 +761,7 @@ h2 {
 }
 
 .chat-context-title {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
 }
 
@@ -786,11 +787,25 @@ h2 {
 .chat-context-actions {
   display: inline-flex;
   align-items: center;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 55%;
   gap: 6px;
 }
 
+.chat-context-actions .dui-badge {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 8px;
+  line-height: 1.333;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .chat-context-menu-trigger {
+  flex-shrink: 0;
   min-width: 36px;
   min-height: 36px;
   padding: 0 8px;

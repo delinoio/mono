@@ -136,6 +136,21 @@ describe("mobile CSS cascade and responsive layout", () => {
       /@media \(max-width: 760px\), \(pointer: coarse\) \{[\s\S]*?\.chat-permission-options \.dui-button \{[\s\S]*?min-height:\s*44px;/,
     );
   });
+
+  test("bounds and truncates the compact chat header status badge without clipping the menu button", () => {
+    expect(css).toMatch(
+      /\.chat-context-title \{[\s\S]*?flex:\s*1 1 0;[\s\S]*?min-width:\s*0;/,
+    );
+    expect(css).toMatch(
+      /\.chat-context-actions \{[\s\S]*?flex:\s*0 1 auto;[\s\S]*?min-width:\s*0;[\s\S]*?max-width:\s*55%;/,
+    );
+    expect(css).toMatch(
+      /\.chat-context-actions \.dui-badge \{[\s\S]*?display:\s*block;[\s\S]*?min-width:\s*0;[\s\S]*?overflow:\s*hidden;[\s\S]*?text-overflow:\s*ellipsis;[\s\S]*?white-space:\s*nowrap;/,
+    );
+    expect(css).toMatch(
+      /\.chat-context-menu-trigger \{[\s\S]*?flex-shrink:\s*0;/,
+    );
+  });
 });
 
 describe("mobile chat header", () => {
