@@ -199,6 +199,56 @@ func TestMaxTTLCancelsUnpublishedCapture(t *testing.T) {
 	}
 }
 
+// startCancelableCapture starts a capture whose runtime call returns as soon
+// as the capture context ends and never returns otherwise.
+func startCancelableCapture(t *testing.T, e *env, sandboxID, snapID string) chan claimedCreateResult {
+	t.Helper()
+	e.rt.snapReturnsOnCancel = true
+	_, done := startBlockedCapture(t, e, sandboxID, snapID)
+	return done
+}
+
+// TestMaxTTLCancelsCaptureWhenIdleDeadlineIsEarlier passes both deadlines
+// before a tick. The selected end reason is IDLE_TTL_EXPIRED, yet the passed
+// maximum deadline still cancels the unpublished capture.
+func TestMaxTTLCancelsCaptureWhenIdleDeadlineIsEarlier(t *testing.T) {
+	e := newEnv(t)
+	sandboxID := e.create(10*time.Minute, 30*time.Minute).GetSandboxId()
+	snapID, _ := uuidv7.NewString()
+	done := startCancelableCapture(t, e, sandboxID, snapID)
+	e.clk.Advance(31 * time.Minute)
+	e.m.Tick(t.Context(), false)
+	requireMaxTTLAbort(t, e, awaitCapture(t, done), snapID)
+	waitState(t, e.m, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
+	if reason := endReason(e.m, sandboxID); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+		t.Fatalf("end reason %v, want IDLE_TTL_EXPIRED", reason)
+	}
+}
+
+// TestMaxTTLCancelsCaptureAfterIdleTeardownStarted ticks at the idle
+// deadline, which sets the ending flag and leaves the capture running, and
+// ticks again after the maximum deadline. The second tick cancels the capture.
+func TestMaxTTLCancelsCaptureAfterIdleTeardownStarted(t *testing.T) {
+	e := newEnv(t)
+	sandboxID := e.create(10*time.Minute, 30*time.Minute).GetSandboxId()
+	snapID, _ := uuidv7.NewString()
+	done := startCancelableCapture(t, e, sandboxID, snapID)
+	e.clk.Advance(11 * time.Minute)
+	e.m.Tick(t.Context(), false)
+	select {
+	case res := <-done:
+		t.Fatalf("capture returned at the idle deadline: %v, %v", res.entry, res.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	e.clk.Advance(20 * time.Minute)
+	e.m.Tick(t.Context(), false)
+	requireMaxTTLAbort(t, e, awaitCapture(t, done), snapID)
+	waitState(t, e.m, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
+	if reason := endReason(e.m, sandboxID); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
+		t.Fatalf("end reason %v, want IDLE_TTL_EXPIRED", reason)
+	}
+}
+
 // TestIdleTTLLeavesCaptureRunning keeps the idle-TTL behavior: the capture
 // publishes, and the sandbox ends afterward. The teardown must start and first
 // delete the VM only after the READY snapshot was published, even when the test
