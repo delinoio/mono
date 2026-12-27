@@ -41,7 +41,7 @@ The server reads these environment variables without a service prefix, with the 
 | `SANDRUN_M2M_CLIENT_ID`     | yes      |                                  | Machine-to-machine application ID for `https://sandrun.api.delino.io`.                   |
 | `SANDRUN_M2M_CLIENT_SECRET` | yes      |                                  | Its secret. Service secret.                                                              |
 | `SANDRUN_API_ORIGIN`        | no       | `https://sandrun.api.delino.io`  | Origin of the SandRun API.                                                               |
-| `CORS_ORIGINS`              | no       | `https://sandcrew.delino.io`     | Comma-separated origins, with the SandRun format rules.                                  |
+| `CORS_ORIGINS`              | no       | `https://console.delino.io`      | Comma-separated origins, with the SandRun format rules.                                  |
 | `SANDCREW_SECRET_KEYS`      | yes      |                                  | Service secret; see [Credentials and secrets](#credentials-and-secrets).                 |
 | `R2_ENDPOINT`               | yes      |                                  | R2 S3 account endpoint.                                                                  |
 | `R2_BUCKET`                 | yes      |                                  | Bucket of transcript chunks.                                                             |
@@ -66,7 +66,7 @@ The server reads these environment variables without a service prefix, with the 
 
 - Business APIs: the public services of the [protos contract](protos-sandcrew-api-contract.md).
 - Operational endpoints: `GET /healthz` without authentication, and `GET /metrics` on `METRICS_ADDR`.
-- Browser access: CORS allows only `https://sandcrew.delino.io` in production and the console's loopback development origins locally.
+- Browser access: CORS allows only `https://console.delino.io` in production and the console's loopback development origins locally.
 
 ### Authentication
 

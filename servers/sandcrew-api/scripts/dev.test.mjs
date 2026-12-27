@@ -28,13 +28,9 @@ const CleanupTimeout = 10_000;
 // The tests that put a fake `go` first on PATH run a POSIX shell script, so
 // Windows is skipped like the accounts-api launcher tests.
 const skip = process.platform === "win32";
-const ProductionOrigin = "https://sandcrew.delino.io";
+const ProductionOrigin = "https://console.delino.io";
 const DefaultCorsOrigins = [
   ProductionOrigin,
-  "http://127.0.0.1:13700",
-  "https://sandcrew.delino.localhost",
-  "http://sandcrew.delino.localhost",
-  "https://console.delino.io",
   "http://127.0.0.1:14100",
   "https://console.delino.localhost",
   "http://console.delino.localhost",

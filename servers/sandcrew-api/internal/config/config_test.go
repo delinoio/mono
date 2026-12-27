@@ -39,7 +39,7 @@ func TestLoad(t *testing.T) {
 		c.R2Endpoint != "https://bucket.test" ||
 		c.VAPID != nil ||
 		c.PostHogHost != "https://us.i.posthog.com" ||
-		c.CORSOrigins[0] != "https://sandcrew.delino.io" {
+		len(c.CORSOrigins) != 1 || c.CORSOrigins[0] != "https://console.delino.io" {
 		t.Fatal("defaults", err)
 	}
 	for k := range m {
