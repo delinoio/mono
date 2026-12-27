@@ -184,3 +184,28 @@ describe("sandbox create corrected values", () => {
     },
   );
 });
+
+describe("sandbox create invalid submit focus", () => {
+  for (const height of [568, 1000]) {
+    testCreateForm(
+      `focuses the first invalid field at 320x${height}`,
+      async ({ browser, screen, attempts }) => {
+        await browser.setViewport({ width: 320, height });
+        const dialog = screen.getByRole("dialog", "Create a sandbox");
+        const vcpus = dialog.getByLabel("vCPUs");
+        const create = dialog.getByRole("button", "Create");
+
+        await vcpus.fill("0");
+        await create.scrollIntoView();
+        await create.tap();
+        await expect(vcpus).toBeFocused();
+        // The label above the field and the message below it are visible too.
+        await expect(dialog.getByText("vCPUs")).toBeInViewport();
+        await expect(
+          dialog.getByText("Enter at least 1 vCPU."),
+        ).toBeInViewport();
+        expect(await attempts(), "CreateSandbox attempts").toBe(0);
+      },
+    );
+  }
+});

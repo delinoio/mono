@@ -157,6 +157,43 @@ describe("sandbox create form integer drafts", () => {
   );
 
   test(
+    "focuses the first invalid field of each rejected submit",
+    async () => {
+      const { dialog, requests } = await openForm();
+      const { vcpu, disk, idle } = fields(dialog);
+      const labelsInput = within(dialog).getByLabelText(
+        "Labels",
+      ) as HTMLTextAreaElement;
+
+      await type(disk, "0");
+      await type(labelsInput, "oops");
+      await create(dialog);
+      expect(document.activeElement).toBe(disk);
+
+      // A later check of a corrected field leaves the focus where it is.
+      await act(async () => {
+        idle.focus();
+      });
+      await type(disk, "30");
+      await blur(disk);
+      expectValid(dialog, disk, DISK_REQUIRED);
+      expect(document.activeElement).toBe(idle);
+
+      // A submit with the same errors moves the focus again.
+      await create(dialog);
+      expect(document.activeElement).toBe(labelsInput);
+
+      // The first field in the form wins, not the first one reported.
+      await type(vcpu, "0");
+      await type(idle, "0");
+      await create(dialog);
+      expect(document.activeElement).toBe(vcpu);
+      expect(requests).toHaveLength(0);
+    },
+    10 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
     "shows no new error before the next submit",
     async () => {
       const { dialog, requests } = await openForm();
