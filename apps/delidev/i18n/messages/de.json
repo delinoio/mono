@@ -553,5 +553,6 @@
   "sessions.inspector.secrets": "Sitzungs-Secrets",
   "sessions.openLocalAgents": "Lokale Agents öffnen",
   "sessions.vendor": "Agent-Anbieter",
-  "admin.retentionUnlimited": "Pausierte Sitzungen unbegrenzt aufbewahren"
+  "admin.retentionUnlimited": "Pausierte Sitzungen unbegrenzt aufbewahren",
+  "common.refresh": "Aktualisieren"
 }

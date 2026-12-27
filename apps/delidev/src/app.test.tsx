@@ -3357,3 +3357,53 @@ test("waits for selected billing account settings before enabling Save and surfa
   });
   await waitFor(() => expect(saveButton.disabled).toBe(false));
 });
+
+test("polls pending subscriptions until checkout activation arrives and enables top-up", async () => {
+  let subReads = 0;
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListBillingAccounts: () => ({
+      billingAccounts: [{ billingAccountId: "ba-1", name: "Primary Billing" }],
+    }),
+    GetBalance: () => ({ balanceUsdMicros: "10000000", creditGrants: [] }),
+    GetSubscription: () => {
+      subReads++;
+      return {
+        subscription: {
+          status:
+            subReads === 1
+              ? "SUBSCRIPTION_STATUS_PENDING"
+              : "SUBSCRIPTION_STATUS_ACTIVE",
+          priceUsdMicros: "10000000",
+        },
+      };
+    },
+    GetAutoTopUpSettings: () => ({
+      settings: {
+        enabled: false,
+        thresholdUsdMicros: "10000000",
+        amountUsdMicros: "25000000",
+        monthlyCapUsdMicros: "250000000",
+      },
+    }),
+    GetAlertSettings: () => ({
+      settings: { lowBalanceThresholdUsdMicros: "10000000" },
+    }),
+    ListLedgerEntries: () => ({ ledgerEntries: [] }),
+    ListInvoices: () => ({ invoices: [] }),
+    ListLinkedOrganizations: () => ({ linkedOrganizations: [] }),
+  });
+
+  renderApp(backend, "#/billing");
+  expect(await screen.findByText("PENDING")).toBeTruthy();
+  const topUpButton = screen.getByRole("button", {
+    name: /Top up credits/,
+  }) as HTMLButtonElement;
+  expect(topUpButton.disabled).toBe(true);
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
+
+  // Polling refreshes the pending subscription to ACTIVE without manual navigation.
+  expect(await screen.findByText("ACTIVE", {}, { timeout: 5000 })).toBeTruthy();
+  await waitFor(() => expect(topUpButton.disabled).toBe(false));
+  expect(subReads).toBeGreaterThanOrEqual(2);
+});

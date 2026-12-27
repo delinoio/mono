@@ -553,5 +553,6 @@
   "sessions.inspector.secrets": "セッションシークレット",
   "sessions.openLocalAgents": "ローカルエージェントを開く",
   "sessions.vendor": "エージェントベンダー",
-  "admin.retentionUnlimited": "一時停止セッションを無期限に保持"
+  "admin.retentionUnlimited": "一時停止セッションを無期限に保持",
+  "common.refresh": "更新"
 }

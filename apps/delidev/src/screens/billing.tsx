@@ -9,6 +9,7 @@ import { BillingAccountService } from "@delino/accounts-protos/v1/billing_accoun
 import {
   CreditService,
   LedgerEntryKind,
+  type Subscription,
   SubscriptionStatus,
 } from "@delino/accounts-protos/v1/credit_pb";
 import {
@@ -109,6 +110,9 @@ export function BillingWorkspace() {
   const [selectedAccountId, setSelectedAccountId] = useState("");
   const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const [topUpOpen, setTopUpOpen] = useState(false);
+  const [awaitingCheckoutAccountId, setAwaitingCheckoutAccountId] = useState<
+    string | null
+  >(null);
   const [pendingTopUps, setPendingTopUps] = useState<
     Record<string, PendingTopUpAttempt>
   >({});
@@ -158,9 +162,14 @@ export function BillingWorkspace() {
       creditApi.getBalance({ billingAccountId: accountId }, { signal }),
   });
 
-  const subscription = useQuery({
+  const subscription = useQuery<Subscription | null>({
     queryKey: ["billing-subscription", accountId],
     enabled: Boolean(accountId),
+    refetchInterval: (query) =>
+      query.state.data?.status === SubscriptionStatus.PENDING ||
+      awaitingCheckoutAccountId === accountId
+        ? 2500
+        : false,
     queryFn: async ({ signal }) => {
       const res = await creditApi.getSubscription(
         { billingAccountId: accountId },
@@ -270,6 +279,7 @@ export function BillingWorkspace() {
     mutationFn: () =>
       creditApi.startSubscription({ billingAccountId: accountId }),
     onSuccess: async (res) => {
+      setAwaitingCheckoutAccountId(accountId);
       if (res.checkoutUrl) {
         await openExternalUrl(res.checkoutUrl);
       }
@@ -485,7 +495,34 @@ export function BillingWorkspace() {
 
   const sub = subscription.data;
   const subActive = sub?.status === SubscriptionStatus.ACTIVE;
+  const subPending =
+    sub?.status === SubscriptionStatus.PENDING ||
+    awaitingCheckoutAccountId === accountId;
   const activePendingTopUp = accountId ? pendingTopUps[accountId] : undefined;
+
+  useEffect(() => {
+    if (subActive && awaitingCheckoutAccountId === accountId) {
+      setAwaitingCheckoutAccountId(null);
+      void balance.refetch();
+      void ledger.refetch();
+    }
+  }, [subActive, awaitingCheckoutAccountId, accountId, balance, ledger]);
+
+  useEffect(() => {
+    if (!accountId || !subPending) return;
+    const refresh = () => {
+      void subscription.refetch();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [accountId, subPending, subscription]);
 
   return (
     <div className="section-stack">
@@ -624,35 +661,47 @@ export function BillingWorkspace() {
                 <SectionCard
                   title={t("billing.subscription")}
                   action={
-                    !sub ||
-                    sub.status === SubscriptionStatus.NONE ||
-                    sub.status === SubscriptionStatus.CANCELED ||
-                    sub.status === SubscriptionStatus.PENDING ? (
-                      <Button
-                        size={ButtonSize.Small}
-                        disabled={startSub.isPending}
-                        onClick={() => startSub.mutate()}
-                      >
-                        {t("billing.startSub")}
-                      </Button>
-                    ) : sub.cancelAtPeriodEnd ? (
-                      <Button
-                        size={ButtonSize.Small}
-                        disabled={resumeSub.isPending}
-                        onClick={() => resumeSub.mutate()}
-                      >
-                        {t("billing.resumeSub")}
-                      </Button>
-                    ) : (
-                      <Button
-                        size={ButtonSize.Small}
-                        variant={ButtonVariant.Danger}
-                        disabled={cancelSub.isPending}
-                        onClick={() => cancelSub.mutate()}
-                      >
-                        {t("billing.cancelSub")}
-                      </Button>
-                    )
+                    <div className="header-action-row">
+                      {subPending ? (
+                        <Button
+                          size={ButtonSize.Small}
+                          variant={ButtonVariant.Secondary}
+                          disabled={subscription.isFetching}
+                          onClick={() => void subscription.refetch()}
+                        >
+                          {t("common.refresh")}
+                        </Button>
+                      ) : null}
+                      {!sub ||
+                      sub.status === SubscriptionStatus.NONE ||
+                      sub.status === SubscriptionStatus.CANCELED ||
+                      sub.status === SubscriptionStatus.PENDING ? (
+                        <Button
+                          size={ButtonSize.Small}
+                          disabled={startSub.isPending}
+                          onClick={() => startSub.mutate()}
+                        >
+                          {t("billing.startSub")}
+                        </Button>
+                      ) : sub.cancelAtPeriodEnd ? (
+                        <Button
+                          size={ButtonSize.Small}
+                          disabled={resumeSub.isPending}
+                          onClick={() => resumeSub.mutate()}
+                        >
+                          {t("billing.resumeSub")}
+                        </Button>
+                      ) : (
+                        <Button
+                          size={ButtonSize.Small}
+                          variant={ButtonVariant.Danger}
+                          disabled={cancelSub.isPending}
+                          onClick={() => cancelSub.mutate()}
+                        >
+                          {t("billing.cancelSub")}
+                        </Button>
+                      )}
+                    </div>
                   }
                 >
                   <p className="muted section-lead">

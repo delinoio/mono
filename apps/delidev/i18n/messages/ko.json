@@ -553,5 +553,6 @@
   "sessions.inspector.secrets": "세션 시크릿",
   "sessions.openLocalAgents": "로컬 에이전트 열기",
   "sessions.vendor": "에이전트 벤더",
-  "admin.retentionUnlimited": "일시 중지된 세션 무기한 보관"
+  "admin.retentionUnlimited": "일시 중지된 세션 무기한 보관",
+  "common.refresh": "새로고침"
 }

@@ -553,5 +553,6 @@
   "sessions.inspector.secrets": "Segredos de sessão",
   "sessions.openLocalAgents": "Abrir agentes locais",
   "sessions.vendor": "Fornecedor do agente",
-  "admin.retentionUnlimited": "Manter sessões pausadas indefinidamente"
+  "admin.retentionUnlimited": "Manter sessões pausadas indefinidamente",
+  "common.refresh": "Atualizar"
 }
