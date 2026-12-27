@@ -1,5 +1,13 @@
 # @apps/delino-docs
 
+## 0.5.6
+
+### Patch Changes
+
+- 2dfa037: Update all eight languages for Delino Console, shared organizations, product permissions and device setup.
+- e7f8c84: List dev session pause and resume among the SandRun audit events, and use the console's word for removing a member in the Korean guide.
+- 2e2f9c4: Update the OwnSand guides for the Firecracker jail, the signed Linux image, placement by host load and the status output, in all languages.
+
 ## 0.5.5
 
 ### Patch Changes

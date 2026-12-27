@@ -1,5 +1,11 @@
 # ownsand-agent
 
+## 0.4.1
+
+### Patch Changes
+
+- 2dfa037: Link the systemd unit to OwnSand in Delino Console.
+
 ## 0.4.0
 
 ### Minor Changes

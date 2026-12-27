@@ -1,5 +1,12 @@
 # @apps/delino-site
 
+## 0.2.7
+
+### Patch Changes
+
+- 7bf8a78: Correct the Go SDK, mobile sharing, task requirements and documentation
+  claims on delino.io, and reword the marketing text in all languages.
+
 ## 0.2.6
 
 ### Patch Changes

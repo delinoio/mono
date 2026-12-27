@@ -1,5 +1,11 @@
 # @apps/delidev
 
+## 0.3.4
+
+### Patch Changes
+
+- 2dfa037: Open the current product and organization in Delino Console from DeliDev.
+
 ## 0.3.3
 
 ### Patch Changes

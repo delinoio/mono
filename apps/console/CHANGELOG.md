@@ -1,5 +1,16 @@
 # @apps/console
 
+## 0.1.2
+
+### Patch Changes
+
+- d0b744a: Label the button that invites a member "Invite", and ask for confirmation in full sentences before transferring ownership, removing a member or deleting an organization.
+- 6ece4f8: Let OwnSand members manage personal API keys separately from organization keys in Console.
+- 2e2f9c4: Fix the Korean title of the new invitation link in the console.
+- e7f8c84: Use one Korean term for the maximum lifetime of a runner profile in SandCrew.
+- e7f8c84: Stop saying that a paused SandCrew session always frees its vCPUs and memory: on some devices it keeps them.
+- e7f8c84: Use the usual Korean words for memory and paused in SandFlow.
+
 ## 0.1.1
 
 ### Patch Changes

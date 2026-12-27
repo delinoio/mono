@@ -1,5 +1,11 @@
 # @servers/sandflow-api
 
+## 0.0.3
+
+### Patch Changes
+
+- e7f8c84: Call the workflow manager by the same name as the console in the error for a missing decision.
+
 ## 0.0.2
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # delino-cli
 
+## 0.1.4
+
+### Patch Changes
+
+- 2dfa037: Direct users to Delino Console to link OwnSand billing accounts, check device access and complete GitHub setup.
+- e7f8c84: Stop telling MCP clients that SandRun dev sessions can be Windows sandboxes.
+
 ## 0.1.3
 
 ### Patch Changes

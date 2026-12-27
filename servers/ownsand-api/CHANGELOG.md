@@ -1,5 +1,11 @@
 # @servers/ownsand-api
 
+## 0.6.5
+
+### Patch Changes
+
+- 6576b6e: Use Delino Console as the default browser origin for OwnSand and SandRun. Remove the former app origins from both development launchers.
+
 ## 0.6.4
 
 ### Patch Changes
