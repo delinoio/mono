@@ -641,9 +641,6 @@ importers:
       delino-i18n:
         specifier: workspace:*
         version: link:../delino-i18n
-      delino-ui:
-        specifier: workspace:*
-        version: link:../delino-ui
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -654,9 +651,6 @@ importers:
       '@rsbuild/core':
         specifier: 2.3.10
         version: 2.3.10
-      '@rsbuild/plugin-react':
-        specifier: 2.1.1
-        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
       '@rstest/core':
         specifier: 0.12.6
         version: 0.12.6(happy-dom@21.0.4)
@@ -891,9 +885,6 @@ importers:
       '@rsbuild/core':
         specifier: 2.3.10
         version: 2.3.10
-      '@rsbuild/plugin-react':
-        specifier: 2.1.1
-        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
       '@rstest/core':
         specifier: 0.12.6
         version: 0.12.6(happy-dom@21.0.4)
