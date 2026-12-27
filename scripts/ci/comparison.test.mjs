@@ -101,6 +101,7 @@ const noChecks = {
   workspace: false,
   workflows: false,
   delidev: false,
+  lino: false,
   licenses: false,
 };
 

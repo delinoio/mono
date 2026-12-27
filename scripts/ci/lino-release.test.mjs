@@ -115,6 +115,10 @@ test("checkApp requires the Lino executable, the exact arm64 build and bundled n
   };
   const runner = (tool, args) => (tool === "lipo" ? "arm64" : fields[args[1]]);
   assert.equal(checkApp(app, version, runner), licenses);
+  const intel = (tool, args) =>
+    tool === "lipo" ? "x86_64" : runner(tool, args);
+  assert.equal(checkApp(app, version, intel, "x86_64"), licenses);
+  assert.throws(() => checkApp(app, version, runner, "x86_64"), /architecture/);
   assert.throws(() => checkApp(app, "0.1.2", runner), /version/);
   assert.throws(
     () =>
@@ -229,7 +233,16 @@ test("draft verifies the tag and preserves existing releases and drafts", (t) =>
   };
   const signed = join(dir, "signed");
   mkdirSync(signed);
-  const names = ["Lino_0.1.1_macos-arm64.dmg", "LICENSE-APACHE", "NOTICE"];
+  const names = [
+    "Lino_0.1.1_macos-arm64.dmg",
+    "Lino_0.1.1_macos-x64.dmg",
+    "Lino_0.1.1_windows-x64-setup.exe",
+    "Lino_0.1.1_linux-x64.AppImage",
+    "Lino_0.1.1_linux-x64.deb",
+    "Lino_0.1.1_linux-x64.rpm",
+    "LICENSE-APACHE",
+    "NOTICE",
+  ];
   for (const name of names) writeFileSync(join(signed, name), name);
   const calls = [];
   let sha = "moved";
@@ -269,7 +282,7 @@ test("draft verifies the tag and preserves existing releases and drafts", (t) =>
     "--latest=false",
   ]);
   assert.deepEqual(
-    calls[0].slice(-4),
+    calls[0].slice(-names.length - 1),
     [...names, "SHA256SUMS"].map((name) => join(signed, name)),
   );
   assert.equal(
@@ -283,20 +296,47 @@ test("draft verifies the tag and preserves existing releases and drafts", (t) =>
   );
 });
 
-test("the manual workflow isolates signing from the build and downloads by artifact ID", () => {
+test("desktop retries and deployments verify the tag before signing the selected artifacts", () => {
   const workflow = readFileSync(
-    new URL("../../.github/workflows/lino-macos.yml", import.meta.url),
+    new URL("../../.github/workflows/lino-desktop.yml", import.meta.url),
     "utf8",
   );
-  const [build, sign] = workflow.split("\n  draft:\n");
-  assert.match(build, /workflow_dispatch:/);
-  assert.match(build, /if: github.ref == 'refs\/heads\/main'/);
-  assert.match(build, /ref: \$\{\{ needs.plan.outputs.revision \}\}/);
-  assert.match(build, /native-version\.mjs set @apps\/lino/);
-  assert.doesNotMatch(build, /secrets\.|contents: write|environment: releases/);
+  const deploy = readFileSync(
+    new URL("../../.github/workflows/deploy.yml", import.meta.url),
+    "utf8",
+  );
+  const prepare = workflowJob(deploy, "prepare-lino-desktop");
+  const plan = workflowJob(workflow, "plan");
+  const sign = workflowJob(workflow, "draft");
+  // Four serial notarizations can take 45 minutes each.
+  const limit = Number(sign.match(/^ {4}timeout-minutes: (\d+)$/m)?.[1]);
+  assert.ok(limit >= 4 * 45 + 15);
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(plan, /if: github.ref == 'refs\/heads\/main'/);
+  assert.match(plan, /lino-release\.mjs plan refs\/remotes\/origin\/main/);
+  assert.match(plan, /steps.release.outputs.revision != inputs.revision/);
+  assert.match(plan, /steps.release.outputs.version != inputs.version/);
+  assert.match(prepare, /needs.release.result == 'success'/);
+  for (const platform of ["macos", "windows", "linux"]) {
+    const build = workflowJob(workflow, `build-${platform}`);
+    assert.match(build, /if: inputs.revision == ''/);
+    assert.ok(build.includes(`platform: ${platform}`));
+    assert.ok(
+      prepare.includes(`needs.build-lino-${platform}.outputs.artifact`),
+    );
+    assert.ok(
+      sign.includes(
+        `inputs.${platform} || needs.build-${platform}.outputs.artifact`,
+      ),
+    );
+    assert.ok(sign.includes(`env.${platform.toUpperCase()}_ID == ''`));
+    assert.doesNotMatch(
+      build,
+      /secrets:|contents: write|environment: releases/,
+    );
+  }
   assert.match(sign, /environment: releases/);
-  assert.match(sign, /if: needs\.build\.outputs\.artifact == ''\s+run: exit 1/);
-  assert.match(sign, /artifact-ids: \$\{\{ needs.build.outputs.artifact \}\}/);
+  assert.match(sign, /artifact-ids: .*MACOS_ID.*WINDOWS_ID.*LINUX_ID/);
   assert.doesNotMatch(sign, /upload-artifact|pnpm install|tauri build/);
 });
 
@@ -307,16 +347,25 @@ test("deployment builds Lino alongside other builds and uploads that archive onl
   );
   assert.match(
     deploy,
-    /git diff --quiet .* HEAD -- .*lino-ios-build\.yml .*lino-ios\.yml scripts\/ci\//,
+    /git diff --quiet .* HEAD -- .*ci-lino\.yml .*lino-desktop\.yml .*lino-ios\.yml scripts\/ci\//,
   );
   assert.match(
     deploy,
     /lino_version: \$\{\{ steps.plan.outputs.lino_version \}\}/,
   );
+  for (const platform of ["macos", "windows", "linux", "ios", "android"]) {
+    const job = workflowJob(deploy, `build-lino-${platform}`);
+    assert.ok(job.includes(`platform: ${platform}`));
+    assert.ok(job.includes("needs.plan.outputs.lino_version != ''"));
+    assert.ok(
+      workflowJob(deploy, "release").includes(`build-lino-${platform},`),
+    );
+    assert.doesNotMatch(job, /secrets:|environment:/);
+  }
   const build = workflowJob(deploy, "build-lino-ios");
   assert.match(build, /^    needs: plan$/m);
   assert.match(build, /^    if: needs\.plan\.outputs\.lino_version != ''$/m);
-  assert.match(build, /uses: \.\/\.github\/workflows\/lino-ios-build\.yml/);
+  assert.match(build, /uses: \.\/\.github\/workflows\/ci-lino\.yml/);
   assert.match(build, /revision: \$\{\{ needs\.plan\.outputs\.sha \}\}/);
   assert.match(
     build,
@@ -376,24 +425,32 @@ test("Deploy passes only the required Lino signing and upload secrets", () => {
   assert.equal(job.match(/\$\{\{ secrets\./g)?.length, names.size);
 });
 
-test("the reusable iOS build returns an unsigned archive ID without signing secrets", () => {
+test("the Lino build matrix checks all hosts and returns one unsigned artifact per release call", () => {
   const build = readFileSync(
-    new URL("../../.github/workflows/lino-ios-build.yml", import.meta.url),
+    new URL("../../.github/workflows/ci-lino.yml", import.meta.url),
     "utf8",
   );
-  assert.match(build, /value: \$\{\{ jobs\.build\.outputs\.artifact \}\}/);
+  assert.match(build, /value: \$\{\{ jobs\.lino-build\.outputs\.artifact \}\}/);
   assert.match(
     build,
     /artifact: \$\{\{ steps\.upload\.outputs\.artifact-id \}\}/,
   );
   assert.match(
     build,
-    /if: steps\.upload\.outputs\.artifact-id == ''\s+run: exit 1/,
+    /if: inputs.version != '' && steps\.upload\.outputs\.artifact-id == ''\s+run: exit 1/,
   );
   assert.match(build, /ref: \$\{\{ inputs\.revision \}\}/);
   assert.match(build, /VERSION: \$\{\{ inputs\.version \}\}/);
   assert.match(build, /native-version\.mjs set @apps\/lino/);
   assert.match(build, /tauri ios build --ci --archive-only --no-sign/);
+  assert.match(build, /sdkmanager" --install "platforms;android-37\.0"/);
+  assert.match(build, /tauri android build --ci --aab/);
+  assert.match(build, /--bundles nsis/);
+  assert.match(build, /--bundles deb,rpm/);
+  assert.match(build, /--bundles appimage/);
+  assert.match(build, /for arch in aarch64 x86_64/);
+  assert.match(build, /arm64-v8a armeabi-v7a x86 x86_64/);
+  assert.equal(build.match(/git diff --exit-code/g)?.length, 2);
   assert.doesNotMatch(build, /secrets\.|contents: write|environment: releases/);
 });
 
@@ -418,7 +475,7 @@ test("TestFlight verifies the tag on both paths and rebuilds only for a reviewed
   );
   const build = workflowJob(workflow, "build");
   assert.match(build, /needs: plan\s+if: inputs\.revision == ''/);
-  assert.match(build, /uses: \.\/\.github\/workflows\/lino-ios-build\.yml/);
+  assert.match(build, /uses: \.\/\.github\/workflows\/ci-lino\.yml/);
   assert.match(build, /revision: \$\{\{ needs\.plan\.outputs\.revision \}\}/);
   assert.match(build, /version: \$\{\{ needs\.plan\.outputs\.version \}\}/);
   assert.doesNotMatch(
