@@ -22,6 +22,8 @@ Los espacios de trabajo no tienen roles propios. Para separar los permisos de ac
 
 Un administrador solo puede asignar los roles `viewer` y `member`. Un propietario puede asignar todos los roles. Usted no puede cambiar su propio rol y cada organización debe conservar al menos un propietario.
 
+En las versiones posteriores a la 0.6.4, solo una persona con el rol `owner` en un equipo puede cambiar la pertenencia a equipos de un propietario de la organización.
+
 En la consola, abra **Acceso** para ver los miembros, los ámbitos, las cuentas de servicio y sus propias sesiones. En la CLI, `identity.list` muestra las organizaciones, los equipos, los espacios de trabajo, las personas y los roles que usted puede ver, junto con sus ID.
 
 ## Crear un equipo o un espacio de trabajo

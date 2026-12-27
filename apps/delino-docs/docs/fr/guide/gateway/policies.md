@@ -146,6 +146,7 @@ Les restrictions suivantes s’appliquent à toute politique comportant des règ
 - La passerelle refuse les téléversements multipart, la synthèse vocale, les téléchargements de fichiers et de vidéos ainsi que les connexions Realtime, car elle ne peut pas les examiner.
 - La passerelle retient des parties d’un flux jusqu’à ce qu’elle puisse les vérifier. Les premiers éléments de texte peuvent donc arriver plus tard.
 - Lorsqu’une règle bloque une réponse, le fournisseur a déjà effectué le travail. La requête passe à l’état `uncertain` et vous devez [régulariser son coût](/fr/guide/gateway/usage#settle).
+- Avec des règles de contenu, dans les versions ultérieures à la 0.6.4, une requête de sortie audio reçoit le code d’état 403 et la passerelle bloque les réponses qui contiennent de l’audio, car elle ne peut pas l’inspecter. Une politique qui n’a que des règles d’outils conserve la sortie audio.
 
 La passerelle n’exécute jamais d’outil. Le programme qui exécute l’outil doit effectuer sa propre vérification des autorisations. Le journal des requêtes enregistre l’identifiant de la règle et le résultat, mais pas le texte correspondant.
 

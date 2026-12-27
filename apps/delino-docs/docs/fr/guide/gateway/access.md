@@ -22,6 +22,8 @@ Un espace de travail n’a pas de rôles propres. Pour séparer les accès, util
 
 Un administrateur peut uniquement attribuer les rôles `viewer` et `member`. Un propriétaire peut attribuer tous les rôles. Vous ne pouvez pas modifier votre propre rôle, et une organisation doit conserver au moins un propriétaire.
 
+Dans les versions ultérieures à la 0.6.4, seule une personne ayant le rôle `owner` dans une équipe peut modifier les appartenances aux équipes d’un propriétaire de l’organisation.
+
 Dans la console, ouvrez **Accès** pour consulter les membres, les périmètres, les comptes de service et vos sessions. Dans la CLI, `identity.list` affiche les organisations, les équipes, les espaces de travail, les utilisateurs et les rôles que vous pouvez voir, ainsi que leurs identifiants.
 
 ## Créer une équipe ou un espace de travail

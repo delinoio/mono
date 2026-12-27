@@ -130,7 +130,7 @@ Hybridでは、引き続き自分のインストール環境がすべてのリ�
 ### インストール環境を接続する
 
 1. インストール環境でプロバイダー、プロバイダーキー、ルートを設定します。[ローカル管理セッション](/ja/guide/gateway/cli#session)は `DELINO_GATEWAY_TOKEN` と `DELINO_GATEWAY_WORKSPACE` に、クラウドトークンは `DELINO_GATEWAY_CLOUD_TOKEN` に保持します。
-2. インストール環境を登録します。名前は人が識別するためのものです。
+2. インストール環境を登録します。名前は、人がインストール環境を識別するためのものです。各インストール環境には、取り消すまで固有の名前が必要です。また、Gateway Cloud は、取り消し済みのものを含め、アカウントごとのインストール環境の数を制限しています。
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"

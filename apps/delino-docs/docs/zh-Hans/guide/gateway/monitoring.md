@@ -113,6 +113,8 @@ printf '%s\n' '{"ID":"<request-id>"}' |
 
 如果投递失败，网关会先等待 1 秒，再等待 2 秒，然后等待 4 秒，以此类推。达到 `MaxAttempts` 后，网关会保留该事件。要使用相同的 ID 重新发送事件，请在**健康状态**中打开**告警规则与 Webhook**，然后选择**按事件 ID 重试**，或调用 `monitor.replay` 并传入 `ID`。
 
+在高于 0.6.4 的版本中，网关会将保留的事件保存 30 天。之后会丢弃该事件，您无法再次发送。`monitor.get` 的 `Discarded` 字段统计这些事件。
+
 ### 不使用 Webhook 记录告警 {#recorded-alerts}
 
 省略 `Destination` 和 `MaxAttempts`，即可将该规则的告警保留在网关中。此时，网关不会为该规则发起任何出站调用。此功能需要 0.3.0 或更高版本。
@@ -138,6 +140,8 @@ printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
 ```
 
 响应中包含标签和所选字段。请勿在标签中使用内部名称。
+
+在高于 0.6.4 的版本中，如果新设置的 `Label` 已由另一个工作区发布，`monitor.configure` 会拒绝该请求。
 
 ## 收集指标和追踪数据 {#metrics}
 

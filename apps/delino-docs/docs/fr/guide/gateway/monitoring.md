@@ -113,6 +113,8 @@ La passerelle envoie une requête HTTPS `POST` avec un corps au format JSON :
 
 En cas d’échec de la livraison, la passerelle réessaie au bout de 1 seconde, puis de 2, puis de 4, et ainsi de suite. Une fois le nombre de tentatives défini par `MaxAttempts` atteint, elle met l’événement en attente. Pour le renvoyer avec le même ID, ouvrez **Règles d’alerte et Webhooks** dans **Santé** et sélectionnez **Réessayer par ID d’événement**, ou utilisez `monitor.replay` avec l’`ID`.
 
+Dans les versions ultérieures à la 0.6.4, la passerelle conserve un événement mis en attente pendant 30 jours. Elle le supprime ensuite et vous ne pouvez plus le renvoyer. Le champ `Discarded` de `monitor.get` comptabilise ces événements.
+
 ### Enregistrer les alertes sans webhook {#recorded-alerts}
 
 Omettez `Destination` et `MaxAttempts` pour conserver les alertes d’une règle dans la passerelle. La passerelle n’effectue alors aucun appel sortant pour cette règle. Cette fonctionnalité nécessite la version 0.3.0 ou une version ultérieure.
@@ -138,6 +140,8 @@ Consultez les alertes dans le champ `Alerts` de `monitor.get`. La passerelle con
 ```
 
 La réponse contient le libellé et les champs sélectionnés. N’utilisez pas de noms internes dans un libellé.
+
+Dans les versions ultérieures à la 0.6.4, `monitor.configure` refuse un nouveau `Label` qu’un autre espace de travail publie déjà.
 
 ## Collecter les métriques et les traces {#metrics}
 
