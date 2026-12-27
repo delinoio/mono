@@ -3,6 +3,7 @@ import {
   type AgentId,
   AgentSetup,
   ByoaProvider,
+  type RunResult,
   RunStatus,
   RunView,
   useRun,
@@ -176,6 +177,18 @@ export function isLocalRunBusy(status: RunStatus): boolean {
   );
 }
 
+export function resumableSessionId(
+  run: Pick<RunResult, "sessionId" | "request">,
+  agent: AgentId,
+  workingDirectory: string,
+): string | undefined {
+  if (!run.sessionId || !run.request) return undefined;
+  return run.request.agent === agent &&
+    run.request.workingDirectory === workingDirectory
+    ? run.sessionId
+    : undefined;
+}
+
 function LocalAgentRunner({ directories }: { directories: string[] }) {
   const { t } = useI18n();
   const [agent, setAgent] = useState<AgentId>();
@@ -204,7 +217,7 @@ function LocalAgentRunner({ directories }: { directories: string[] }) {
                 agent,
                 workingDirectory: activeDir,
                 prompt: prompt.trim(),
-                sessionId: run.sessionId,
+                sessionId: resumableSessionId(run, agent, activeDir),
               });
               setPrompt("");
             }}

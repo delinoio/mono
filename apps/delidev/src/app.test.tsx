@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { RunStatus } from "@delino/byoa-react";
+import { AgentId, RunStatus } from "@delino/byoa-react";
 import { expect, test } from "@rstest/core";
 import {
   fireEvent,
@@ -12,7 +12,7 @@ import source from "../i18n/messages/en.json";
 import { App } from "./App.tsx";
 import { formatCredits, formatUsd } from "./api.ts";
 import { I18nProvider } from "./i18n.ts";
-import { isLocalRunBusy } from "./screens/local-agents.tsx";
+import { isLocalRunBusy, resumableSessionId } from "./screens/local-agents.tsx";
 import { FakeBackend } from "./testing/fake-backend.ts";
 import { renderApp } from "./testing/render.tsx";
 
@@ -578,4 +578,31 @@ test("treats Starting, Running, and WaitingForPermission local runs as busy", ()
   expect(isLocalRunBusy(RunStatus.WaitingForPermission)).toBe(true);
   expect(isLocalRunBusy(RunStatus.Idle)).toBe(false);
   expect(isLocalRunBusy(RunStatus.Completed)).toBe(false);
+});
+
+test("only reuses a local BYOA session ID when agent and directory match", () => {
+  const prev = {
+    sessionId: "sess-1",
+    request: {
+      agent: AgentId.CLAUDE_CODE,
+      workingDirectory: "/work/repo-a",
+      prompt: "hi",
+    },
+  };
+  expect(resumableSessionId(prev, AgentId.CLAUDE_CODE, "/work/repo-a")).toBe(
+    "sess-1",
+  );
+  expect(
+    resumableSessionId(prev, AgentId.CODEX, "/work/repo-a"),
+  ).toBeUndefined();
+  expect(
+    resumableSessionId(prev, AgentId.CLAUDE_CODE, "/work/repo-b"),
+  ).toBeUndefined();
+  expect(
+    resumableSessionId(
+      { sessionId: "", request: prev.request },
+      AgentId.CLAUDE_CODE,
+      "/work/repo-a",
+    ),
+  ).toBeUndefined();
 });
