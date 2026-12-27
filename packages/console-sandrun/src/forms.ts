@@ -288,19 +288,58 @@ function multiplicity(n: number, factor: number): number {
 
 /** A number with a period as the decimal separator, with an optional exponent. */
 const DURATION_TEXT = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+/** A number whose periods can group thousands, such as `1.000`. */
+const PERIOD_GROUPED = /^-?[1-9]\d{0,2}(?:\.\d{3})+(?:[eE][+-]?\d+)?$/;
+
+/** Returns the decimal and grouping separators of a language. */
+function numberSeparators(lang: string): { decimal: string; group?: string } {
+  const parts = new Intl.NumberFormat(lang).formatToParts(1234567.5);
+  return {
+    decimal: parts.find((part) => part.type === "decimal")?.value ?? ".",
+    group: parts.find((part) => part.type === "group")?.value,
+  };
+}
 
 /**
- * Reads the text of a duration field. Returns the number, which is what
+ * Reads the text of a duration field in the selected language. Returns the
+ * number with a period as the decimal separator, which is what
  * parseProfileDurationFieldDraft takes, `""` for an empty field, or
- * `undefined` for text that is not a number. Only a truly empty text is an
- * empty field.
+ * `undefined` for text that is not a number.
  *
- * A native number input cannot do this: it hides text that is not a number.
+ * A native number input cannot do this: the browser reads it with its own
+ * locale instead of the console language and drops or rejects a decimal comma,
+ * so `1,5` could become `15`. A language with a decimal comma also accepts a
+ * period, unless the period can group thousands there (`1.000`), because that
+ * text could mean one thousand. A language with a decimal period accepts no
+ * comma. Only a truly empty text is an empty field.
  */
-export function readDurationText(text: string): string | undefined {
+export function readDurationText(
+  text: string,
+  lang: string,
+): string | undefined {
   if (text === "") return "";
-  const number = text.trim();
+  let number = text.trim();
+  const { decimal, group } = numberSeparators(lang);
+  if (decimal === ",") {
+    if (number.includes(",")) {
+      if (number.includes(".")) return undefined;
+      number = number.replace(",", ".");
+    } else if (group === "." && PERIOD_GROUPED.test(number)) {
+      return undefined;
+    }
+  }
+  // A second comma or any other separator fails here.
   return DURATION_TEXT.test(number) ? number : undefined;
+}
+
+/**
+ * Returns the text that a duration field shows for a saved value, with the
+ * decimal separator of the selected language, so that readDurationText reads
+ * it back as the same number.
+ */
+export function formatDurationText(value: number | null, lang: string): string {
+  if (value === null) return "";
+  return String(value).replace(".", numberSeparators(lang).decimal);
 }
 
 /**

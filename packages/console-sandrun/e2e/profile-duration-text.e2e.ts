@@ -81,4 +81,70 @@ describe("runner profile duration fields", () => {
         .getByLabel("Maximum TTL (hours)"),
     ).toHaveValue("2.5");
   });
+
+  test("reads a typed and pasted decimal comma in German", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+    // The browser stays in en-US, so only the console language is German. A
+    // stored selection applies on the next load.
+    await browser.evaluate(() => {
+      localStorage.setItem("delino.language", "de");
+      return null;
+    });
+    await app.open(`/orgs/${MOCK_IDS.acme}/profiles`);
+    await screen.getByRole("button", "Runner-Profil erstellen").tap();
+
+    const dialog = screen.getByRole("dialog", "Runner-Profil erstellen");
+    const maxTtl = dialog.getByLabel("Maximale Lebensdauer (Stunden)");
+    const idleTtl = dialog.getByLabel("Maximale Leerlaufdauer (Minuten)");
+    // Copy the text in another field, so that the paste is a real one.
+    await dialog.getByLabel("Name").fill("1,5");
+    await dialog.getByLabel("Name").tap();
+    await browser.keyboard.press("ControlOrMeta+A");
+    await browser.keyboard.press("ControlOrMeta+C");
+    await idleTtl.tap();
+    await browser.keyboard.press("ControlOrMeta+A");
+    await browser.keyboard.press("ControlOrMeta+V");
+    await expect(idleTtl).toHaveValue("1,5");
+    await maxTtl.tap();
+    await browser.keyboard.press("ControlOrMeta+A");
+    await browser.keyboard.type("1,5");
+    await dialog.getByLabel("Name").fill("german-comma");
+    await expect(maxTtl).toHaveValue("1,5");
+    await app.screenshot("german-typed-and-pasted-decimal-comma");
+    await dialog.getByRole("button", "Profil erstellen").tap();
+    await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
+
+    const row = screen
+      .getByRole("listitem")
+      .filter({ hasText: "german-comma ·" });
+    await row.getByRole("button", "Bearbeiten").tap();
+    const edit = screen.getByRole("dialog", "german-comma bearbeiten");
+    await expect(edit.getByLabel("Maximale Lebensdauer (Stunden)")).toHaveValue(
+      "1,5",
+    );
+    await expect(
+      edit.getByLabel("Maximale Leerlaufdauer (Minuten)"),
+    ).toHaveValue("1,5");
+    await app.screenshot("german-saved-decimal-comma");
+
+    // A period that can group thousands is flagged instead of read as 1.
+    const editedTtl = edit.getByLabel("Maximale Lebensdauer (Stunden)");
+    await editedTtl.tap();
+    await browser.keyboard.press("ControlOrMeta+A");
+    await browser.keyboard.type("1.000");
+    await edit.getByRole("button", "Änderungen speichern").tap();
+    await expect(
+      edit.getByText(
+        "Geben Sie für die maximale TTL einen Wert größer als null ein.",
+      ),
+    ).toBeVisible();
+    await app.screenshot("german-rejects-grouped-number");
+  });
 });

@@ -38,6 +38,7 @@ import {
 import {
   clearedTtlComparisonError,
   emptyProfileForm,
+  formatDurationText,
   formFromProfile,
   HOUR_MS,
   MAX_WARM_COUNT,
@@ -389,7 +390,7 @@ function ProfileDialog({
   onClose: () => void;
 }) {
   const i18n = useI18n();
-  const { t } = i18n;
+  const { lang, t } = i18n;
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
   const initial = useMemo(
@@ -616,14 +617,15 @@ function ProfileDialog({
           <TextField
             key={field}
             label={t(label)}
-            // A text field: a number input hides text that is no number.
+            // A text field: a number input follows the browser locale, not the
+            // console language, and hides text that is no number.
             inputMode="decimal"
             autoComplete="off"
-            defaultValue={String(initial[field] ?? "")}
+            defaultValue={formatDurationText(initial[field], lang)}
             onChange={(event) => {
               // Text that is no number is not an empty field, which has a
               // meaning for the maximum TTL of a dev session profile.
-              const draft = readDurationText(event.currentTarget.value);
+              const draft = readDurationText(event.currentTarget.value, lang);
               const next =
                 draft === undefined
                   ? Number.NaN

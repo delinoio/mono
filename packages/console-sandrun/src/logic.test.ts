@@ -31,6 +31,7 @@ import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
 import {
   clearedTtlComparisonError,
   emptyProfileForm,
+  formatDurationText,
   formFromProfile,
   MAX_LINUX_WORKSPACE_PARENT_SEGMENT_BYTES,
   MAX_MACOS_WORKSPACE_PATH_BYTES,
@@ -667,20 +668,74 @@ describe("runner profile form", () => {
   });
 
   test.each([
-    ["1.5", "1.5"],
-    [" 1.5 ", "1.5"],
-    ["-1.5", "-1.5"],
-    [".5", ".5"],
-    ["1001e-3", "1001e-3"],
-    ["", ""],
-  ])("reads the duration text %j", (text, expected) => {
-    expect(readDurationText(text)).toBe(expected);
+    ["en", "1.5", "1.5"],
+    ["en", " 1.5 ", "1.5"],
+    ["en", "1.000", "1.000"],
+    ["en", "-1.5", "-1.5"],
+    ["en", ".5", ".5"],
+    ["en", "1001e-3", "1001e-3"],
+    ["ko", "1.5", "1.5"],
+    ["ja", "1.5", "1.5"],
+    ["zh-Hans", "1.5", "1.5"],
+    ["de", "1,5", "1.5"],
+    ["de", "1.5", "1.5"],
+    ["de", "0.005", "0.005"],
+    ["de", "1,000", "1.000"],
+    ["de", "1,5e-1000", "1.5e-1000"],
+    ["es", "1,5", "1.5"],
+    ["fr", "1,5", "1.5"],
+    // A period does not group thousands in French.
+    ["fr", "1.000", "1.000"],
+    ["pt-BR", "1,5", "1.5"],
+  ])("reads the duration text in %s: %j", (lang, text, expected) => {
+    expect(readDurationText(text, lang)).toBe(expected);
   });
 
-  test.each(["e", "-", ".", " ", "1,5", "1h", "0x10", "Infinity"])(
-    "rejects the duration text %j",
-    (text) => {
-      expect(readDurationText(text)).toBeUndefined();
+  test.each([
+    ["en", "e"],
+    ["en", "-"],
+    ["en", "."],
+    ["en", " "],
+    ["en", "1,5"],
+    ["en", "1,000"],
+    ["en", "1h"],
+    ["en", "0x10"],
+    ["en", "Infinity"],
+    ["ko", "1,5"],
+    // Periods that can mean thousands in a decimal comma language.
+    ["de", "1.000"],
+    ["de", "12.345.678"],
+    ["es", "1.000"],
+    ["pt-BR", "1.000"],
+    ["de", "1.000,5"],
+    ["de", "1,000.5"],
+    ["de", "1,5,0"],
+    ["fr", "1 000"],
+    ["de", ","],
+  ])("rejects the duration text in %s: %j", (lang, text) => {
+    expect(readDurationText(text, lang)).toBeUndefined();
+  });
+
+  test("keeps only an empty duration text empty", () => {
+    for (const lang of ["en", "de"]) {
+      expect(readDurationText("", lang)).toBe("");
+    }
+  });
+
+  test.each(["en", "ko", "es", "fr", "de", "pt-BR"])(
+    "reads the duration text that it shows in %s as the saved value",
+    (lang) => {
+      expect(formatDurationText(null, lang)).toBe("");
+      // 1 ms and 1001 ms in hours and minutes have long decimals, and very
+      // small values use an exponent.
+      for (const value of [1.5, 1.001, 1 / 60_000, 1 / 3_600_000, 1e-7, 30]) {
+        const shown = formatDurationText(value, lang);
+        const draft = readDurationText(shown, lang);
+        expect(draft).toBe(String(value));
+        expect(parseProfileDurationFieldDraft(draft!, 3_600_000, value)).toBe(
+          value,
+        );
+      }
     },
   );
 
