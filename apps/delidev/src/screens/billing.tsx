@@ -67,6 +67,14 @@ enum BillingTab {
 
 const CREDIT_INPUT_STEP = 10;
 
+interface PendingTopUpAttempt {
+  billingAccountId: string;
+  amountUsdMicros: bigint;
+  idempotencyKey: string;
+  inputKey: string;
+  paymentUrl: string;
+}
+
 function usdToMicros(usd: number): bigint {
   return BigInt(Math.round(usd * 100)) * 10_000n;
 }
@@ -101,6 +109,9 @@ export function BillingWorkspace() {
   const [selectedAccountId, setSelectedAccountId] = useState("");
   const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const [topUpOpen, setTopUpOpen] = useState(false);
+  const [pendingTopUps, setPendingTopUps] = useState<
+    Record<string, PendingTopUpAttempt>
+  >({});
   const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
 
   const billingAccountsApi = useMemo(
@@ -448,6 +459,7 @@ export function BillingWorkspace() {
 
   const sub = subscription.data;
   const subActive = sub?.status === SubscriptionStatus.ACTIVE;
+  const activePendingTopUp = accountId ? pendingTopUps[accountId] : undefined;
 
   return (
     <div className="section-stack">
@@ -528,6 +540,23 @@ export function BillingWorkspace() {
             />
           ) : (
             <div className="section-stack">
+              {activePendingTopUp ? (
+                <Banner
+                  variant={BannerVariant.Info}
+                  actions={
+                    <Button
+                      size={ButtonSize.Small}
+                      variant={ButtonVariant.Secondary}
+                      onClick={() => setTopUpOpen(true)}
+                    >
+                      {t("billing.topUpRetryLink")}
+                    </Button>
+                  }
+                >
+                  {t("billing.topUpPending")} (
+                  {formatUsd(activePendingTopUp.amountUsdMicros, lang)})
+                </Banner>
+              ) : null}
               <StatGrid className="kpi-grid">
                 <StatCard
                   label={t("billing.balance")}
@@ -927,6 +956,21 @@ export function BillingWorkspace() {
           creditApi={creditApi}
           billingAccountId={accountId}
           topUpIds={topUpIds}
+          pendingAttempt={activePendingTopUp}
+          onPending={(attempt) =>
+            setPendingTopUps((prev) => ({
+              ...prev,
+              [attempt.billingAccountId]: attempt,
+            }))
+          }
+          onClearPending={() =>
+            setPendingTopUps((prev) => {
+              if (!prev[accountId]) return prev;
+              const next = { ...prev };
+              delete next[accountId];
+              return next;
+            })
+          }
           onCompleted={() => {
             void balance.refetch();
             void ledger.refetch();
@@ -1018,6 +1062,9 @@ function TopUpDialog({
   creditApi,
   billingAccountId,
   topUpIds,
+  pendingAttempt,
+  onPending,
+  onClearPending,
   onCompleted,
 }: {
   open: boolean;
@@ -1025,28 +1072,47 @@ function TopUpDialog({
   creditApi: ReturnType<typeof createClient<typeof CreditService>>;
   billingAccountId: string;
   topUpIds: ReturnType<typeof useRequestIds>;
+  pendingAttempt: PendingTopUpAttempt | undefined;
+  onPending: (attempt: PendingTopUpAttempt) => void;
+  onClearPending: () => void;
   onCompleted: () => void;
 }) {
   const { t, lang } = useI18n();
   const [amountUsd, setAmountUsd] = useState<number | null>(50);
-  const micros = usdToMicros(amountUsd ?? 25);
+  const micros = pendingAttempt
+    ? pendingAttempt.amountUsdMicros
+    : usdToMicros(amountUsd ?? 25);
 
   const charge = useMutation({
     mutationFn: async () => {
-      const key = `${billingAccountId}:${micros.toString()}`;
+      const inputKey =
+        pendingAttempt?.inputKey ?? `${billingAccountId}:${micros.toString()}`;
+      const idempotencyKey =
+        pendingAttempt?.idempotencyKey ?? topUpIds.forInput(inputKey);
+      const amountUsdMicros = pendingAttempt?.amountUsdMicros ?? micros;
       const res = await creditApi.createTopUp({
         billingAccountId,
-        idempotencyKey: topUpIds.forInput(key),
-        amountUsdMicros: micros,
+        idempotencyKey,
+        amountUsdMicros,
       });
-      topUpIds.done(key);
-      return res;
+      if (!res.paymentUrl) {
+        topUpIds.done(inputKey);
+      }
+      return { res, inputKey, idempotencyKey, amountUsdMicros };
     },
-    onSuccess: async (res) => {
-      onOpenChange(false);
+    onSuccess: async ({ res, inputKey, idempotencyKey, amountUsdMicros }) => {
       if (res.paymentUrl) {
+        onPending({
+          billingAccountId,
+          amountUsdMicros,
+          idempotencyKey,
+          inputKey,
+          paymentUrl: res.paymentUrl,
+        });
         await openExternalUrl(res.paymentUrl);
       } else {
+        onClearPending();
+        onOpenChange(false);
         toast.success(t("billing.topUpStarted"));
       }
       onCompleted();
@@ -1060,10 +1126,20 @@ function TopUpDialog({
         <DialogTitle>{t("billing.topUp")}</DialogTitle>
         <DialogDescription>{t("billing.topUpHelp")}</DialogDescription>
         <div className="form">
+          {pendingAttempt ? (
+            <Banner variant={BannerVariant.Info}>
+              {t("billing.topUpPending")}
+            </Banner>
+          ) : null}
           <NumberInput
             label={t("billing.topUpAmountUsd")}
-            value={amountUsd}
+            value={
+              pendingAttempt
+                ? Number(pendingAttempt.amountUsdMicros / 1_000_000n)
+                : amountUsd
+            }
             onValueChange={setAmountUsd}
+            disabled={Boolean(pendingAttempt)}
             min={25}
             max={10000}
           />
@@ -1080,11 +1156,28 @@ function TopUpDialog({
           <DialogClose variant={ButtonVariant.Secondary}>
             {t("common.cancel")}
           </DialogClose>
+          {pendingAttempt ? (
+            <Button
+              variant={ButtonVariant.Secondary}
+              disabled={charge.isPending}
+              onClick={() => {
+                topUpIds.done(pendingAttempt.inputKey);
+                onClearPending();
+              }}
+            >
+              {t("billing.topUpClearPending")}
+            </Button>
+          ) : null}
           <Button
-            disabled={!amountUsd || amountUsd < 25 || charge.isPending}
+            disabled={
+              (!pendingAttempt && (!amountUsd || amountUsd < 25)) ||
+              charge.isPending
+            }
             onClick={() => charge.mutate()}
           >
-            {t("billing.topUp")} ({formatUsd(micros, lang)})
+            {pendingAttempt
+              ? t("billing.topUpRetryLink")
+              : `${t("billing.topUp")} (${formatUsd(micros, lang)})`}
           </Button>
         </DialogActions>
       </DialogContent>

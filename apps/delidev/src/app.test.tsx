@@ -3116,3 +3116,99 @@ test("uses credits with 10-credit increments for auto top-up and alert threshold
     },
   });
 });
+
+test("retains top-up idempotency key while bank confirmation paymentUrl is pending", async () => {
+  const keys: string[] = [];
+  const openedUrls: string[] = [];
+  let attempt = 0;
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListBillingAccounts: () => ({
+      billingAccounts: [{ billingAccountId: "ba-1", name: "Primary Billing" }],
+    }),
+    GetBalance: () => ({ balanceUsdMicros: "50000000", creditGrants: [] }),
+    GetSubscription: () => ({
+      subscription: {
+        status: "SUBSCRIPTION_STATUS_ACTIVE",
+        priceUsdMicros: "10000000",
+      },
+    }),
+    GetAutoTopUpSettings: () => ({
+      settings: {
+        enabled: false,
+        thresholdUsdMicros: "10000000",
+        amountUsdMicros: "25000000",
+        monthlyCapUsdMicros: "250000000",
+      },
+    }),
+    GetAlertSettings: () => ({
+      settings: { lowBalanceThresholdUsdMicros: "10000000" },
+    }),
+    ListLedgerEntries: () => ({ ledgerEntries: [] }),
+    ListInvoices: () => ({ invoices: [] }),
+    ListLinkedOrganizations: () => ({ linkedOrganizations: [] }),
+    CreateTopUp: (body) => {
+      attempt++;
+      keys.push(String(body.idempotencyKey));
+      if (attempt <= 2) {
+        return {
+          paymentUrl: `https://polar.sh/checkout/topup-confirm-${attempt}`,
+        };
+      }
+      return {};
+    },
+  }).on("sand_open_external", ({ url }) => {
+    openedUrls.push(String(url));
+  });
+
+  renderApp(backend, "#/billing");
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Top up credits/ }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: /Top up credits/ }),
+  );
+
+  // Pending bank confirmation keeps the dialog open and preserves the key.
+  await waitFor(() =>
+    expect(openedUrls).toEqual(["https://polar.sh/checkout/topup-confirm-1"]),
+  );
+  expect(
+    await within(dialog).findByRole("button", {
+      name: "Request fresh confirmation link",
+    }),
+  ).toBeTruthy();
+
+  // Close and reopen the dialog: the pending attempt and its original key stay intact.
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(
+    screen.getByRole("button", { name: "Request fresh confirmation link" }),
+  );
+  const reopened = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(reopened).getByRole("button", {
+      name: "Request fresh confirmation link",
+    }),
+  );
+  await waitFor(() =>
+    expect(openedUrls).toEqual([
+      "https://polar.sh/checkout/topup-confirm-1",
+      "https://polar.sh/checkout/topup-confirm-2",
+    ]),
+  );
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+
+  // Starting a fresh top-up after clearing issues a new key and closes when accepted without paymentUrl.
+  fireEvent.click(
+    within(reopened).getByRole("button", { name: "Start a new top-up" }),
+  );
+  fireEvent.click(
+    within(reopened).getByRole("button", { name: /Top up credits/ }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(keys).toHaveLength(3);
+  expect(keys[2]).not.toBe(keys[0]);
+});
