@@ -58,11 +58,10 @@ import {
 } from "../pagination.ts";
 import { can, Permission } from "../roles.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
+import { ALL, useSandboxFilters } from "../sandbox-filters.tsx";
 import { enumText, type Text } from "../text.ts";
 import { CreateSandboxDialog } from "../components/create-sandbox-dialog.tsx";
 import { DeviceListNotice } from "../components/device-list-notice.tsx";
-
-const ALL = "all";
 
 /** Route `sandboxes`: the sandbox list with filters and creation. */
 export function SandboxesPage() {
@@ -70,18 +69,13 @@ export function SandboxesPage() {
   const i18n = useI18n();
   const { t, lang } = i18n;
   const queryClient = useQueryClient();
-  const [state, setState] = useState<string>(ALL);
-  const [search, setSearch] = useState("");
+  // Kept above the routes, so returning to the list restores the filters.
+  const [filters, changeFilters] = useSandboxFilters(organizationId);
   // `missing` becomes true once a complete inventory omits the selected device.
   // It stays true across later pending, partial or failed inventory reads until
   // the inventory lists the device again or the user changes the filter.
-  const [deviceFilter, setDeviceFilter] = useState<{
-    id: string;
-    name: string | undefined;
-    missing: boolean;
-  } | null>(null);
-  // The saved "Show ended sandboxes" preference. It applies only under All states.
-  const [includeEnded, setIncludeEnded] = useState(false);
+  // The saved "Show ended sandboxes" preference applies only under All states.
+  const { state, search, device: deviceFilter, includeEnded } = filters;
   const [creating, setCreating] = useState(false);
   const deviceList = useDevices(organizationId);
   const { devices } = deviceList;
@@ -111,7 +105,7 @@ export function SandboxesPage() {
       : deviceFilter.missing || deviceList.isComplete;
     const name = deviceName ?? deviceFilter.name;
     if (name !== deviceFilter.name || missing !== deviceFilter.missing) {
-      setDeviceFilter({ id: deviceFilter.id, name, missing });
+      changeFilters({ device: { id: deviceFilter.id, name, missing } });
     }
   }
   const missingDeviceLabel = deviceFilter?.missing
@@ -345,7 +339,7 @@ export function SandboxesPage() {
             label={t("sandboxes.filters.search")}
             placeholder={t("sandboxes.filters.searchPlaceholder")}
             value={search}
-            onValueChange={setSearch}
+            onValueChange={(value) => changeFilters({ search: value })}
             type="search"
             autoComplete="off"
           />
@@ -353,7 +347,7 @@ export function SandboxesPage() {
         <Select
           label={t("sandboxes.filters.state")}
           value={state}
-          onValueChange={(v) => setState(v ?? ALL)}
+          onValueChange={(v) => changeFilters({ state: v ?? ALL })}
         >
           <SelectOption value={ALL}>
             {t("sandboxes.filters.allStates")}
@@ -370,11 +364,12 @@ export function SandboxesPage() {
           label={t("sandboxes.filters.device")}
           value={deviceId ?? ALL}
           onValueChange={(id) =>
-            setDeviceFilter(
-              id === null || id === ALL
-                ? null
-                : { id, name: deviceNames.get(id), missing: false },
-            )
+            changeFilters({
+              device:
+                id === null || id === ALL
+                  ? null
+                  : { id, name: deviceNames.get(id), missing: false },
+            })
           }
         >
           <SelectOption value={ALL}>
@@ -390,7 +385,9 @@ export function SandboxesPage() {
           label={t("sandboxes.filters.showEnded")}
           checked={effectiveIncludeEnded}
           disabled={explicitState !== undefined}
-          onCheckedChange={(checked) => setIncludeEnded(checked === true)}
+          onCheckedChange={(checked) =>
+            changeFilters({ includeEnded: checked === true })
+          }
         />
       </div>
       <div className="muted device-filter-status" role="status">
