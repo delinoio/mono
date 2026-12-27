@@ -76,13 +76,16 @@ async function openForm(stored: { workspace: Values; keys?: Values }) {
       Permissions: { w: ["manage_keys", "manage", "view"] },
     },
     "key.list": [],
-    "policy.set": {},
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
     const input = JSON.parse(inputJson || "{}") as Values;
     let result = results[action] ?? null;
-    if (action === "policy.set") sent.push(input);
+    // The gateway returns the policy that it stored.
+    if (action === "policy.set") {
+      sent.push(input);
+      result = input;
+    }
     if (action === "policy.get") {
       const key = String(input.Key ?? "");
       reads.push(key);
@@ -208,6 +211,16 @@ test("a submission keeps a value that changed while the form was open", async ()
   stored.TrustedCustomer = false;
   form.type("Requests / min (RPM)", "90");
   expect((await form.submit()).TrustedCustomer).toBe(false);
+});
+
+test("the result of a replacement never renders the kept patterns", async () => {
+  const form = await openForm({ workspace: record() });
+  form.type("Requests / min (RPM)", "90");
+  expect((await form.submit()).Guard).toEqual(guard);
+  const result = screen.getByRole("dialog");
+  await waitFor(() => expect(result.textContent).toContain('"RPM": 90'));
+  expect(result.textContent).toContain('"Pattern": "••••••"');
+  expect(document.body.textContent).not.toContain("secret-[0-9]+");
 });
 
 test("a submission needs the confirmation", async () => {

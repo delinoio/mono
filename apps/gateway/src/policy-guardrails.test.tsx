@@ -152,3 +152,37 @@ test("policies report no guard rules when no layer sets one", async () => {
   }));
   await within(card).findByText(/No custom content or tool guardrails/);
 });
+
+// Submits the Look up by ID dialog for the workspace and returns its result.
+async function lookUpPolicy() {
+  fireEvent.click(screen.getByRole("button", { name: "Look up by ID" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Inspect policy" }),
+  );
+  await within(dialog).findByText("Request ID request-1");
+  return dialog;
+}
+
+test("a looked up policy never renders guard patterns", async () => {
+  await openGuardrails(() => ({
+    Inherited: [policyLayer(workspaceGuard)],
+    Direct: policyLayer(),
+  }));
+  const dialog = await lookUpPolicy();
+  expect(dialog.textContent).toContain('"ID": "r1"');
+  expect(dialog.textContent).toContain('"Action": "block"');
+  expect(dialog.textContent).toContain('"Pattern": "••••••"');
+  expect(document.body.textContent).not.toContain("sk-live-secret");
+});
+
+test("a looked up policy shows its other fields and masks secret names", async () => {
+  await openGuardrails(() => ({
+    Inherited: [{ ...policyLayer(), Limits: { RPM: 4321 }, Token: "tk-1" }],
+    Direct: policyLayer(),
+  }));
+  const dialog = await lookUpPolicy();
+  expect(dialog.textContent).toContain('"RPM": 4321');
+  expect(dialog.textContent).toContain('"Token": "••••••"');
+  expect(dialog.textContent).not.toContain("tk-1");
+});
