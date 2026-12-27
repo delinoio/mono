@@ -708,3 +708,19 @@ test("places inline Start and Event validation errors cleanly below the input ro
     expect(error.classList.contains("field-error")).toBe(true);
   }
 });
+
+test("discarding a rejected memory draft clears its error and restores the saved document", async () => {
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [{ revision: 1, markdown: "beta" }] }),
+    saveMemory: () => {
+      throw new ConnectError("invalid memory document", Code.InvalidArgument);
+    },
+  });
+  await screen.findByDisplayValue("beta");
+  enter("Markdown", "too long");
+  fireEvent.click(screen.getByRole("button", { name: messages.save }));
+  await screen.findByText(/invalid memory document/);
+  fireEvent.click(screen.getByRole("button", { name: messages.discard }));
+  await screen.findByDisplayValue("beta");
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});

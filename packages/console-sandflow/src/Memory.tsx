@@ -60,6 +60,11 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
         { onSuccess: () => edit(undefined) },
       );
   }
+  function discard() {
+    edit(undefined);
+    // Only a rejected save has an error that belongs to the discarded draft.
+    if (save.isError) save.reset();
+  }
   return (
     <div className="stack">
       <small>{t("memoryHint")}</small>
@@ -90,7 +95,7 @@ export function MemoryPanel({ workflowId }: { workflowId: string }) {
               <Button
                 variant={ButtonVariant.Secondary}
                 disabled={save.isPending}
-                onClick={() => edit(undefined)}
+                onClick={discard}
               >
                 {t("discard")}
               </Button>
