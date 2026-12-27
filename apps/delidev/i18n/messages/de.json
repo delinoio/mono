@@ -51,6 +51,7 @@
   "enum.sessionState.ended": "Beendet",
   "enum.permissionMode.autoApprove": "Automatisch genehmigen",
   "enum.permissionMode.ask": "Vor der Tool-Ausführung nachfragen",
+  "enum.permissionMode.readOnly": "Schreibgeschützt",
   "errors.permissionDenied": "Sie haben dafür keine Berechtigung.",
   "session.untitled": "Unbenannte Sitzung",
   "auth.signIn": "Mit Delino anmelden",
