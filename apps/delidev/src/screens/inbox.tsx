@@ -149,7 +149,16 @@ export function Inbox({
             ) {
               continue;
             }
-            const step = run.steps.find(
+            let detail;
+            try {
+              detail = (
+                await workflowService.getRun({ runId: run.runId }, { signal })
+              ).run;
+            } catch (error) {
+              if (signal.aborted) throw error;
+              continue;
+            }
+            const step = (detail?.steps ?? []).find(
               (s) =>
                 s.kind === StepKind.APPROVAL &&
                 (s.status === WorkflowStatus.WAITING ||

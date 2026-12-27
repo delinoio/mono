@@ -242,17 +242,24 @@ test("aggregates waiting sessions and workflow approvals in the unified Inbox", 
           runId: "run-1",
           workflowId: "wf-1",
           status: "STATUS_WAITING",
-          steps: [
-            {
-              stepId: "step-1",
-              name: "Deploy staging",
-              kind: "KIND_APPROVAL",
-              status: "STATUS_WAITING",
-              payloadJson: "Promote build #42?",
-            },
-          ],
         },
       ],
+    }),
+    GetRun: () => ({
+      run: {
+        runId: "run-1",
+        workflowId: "wf-1",
+        status: "STATUS_WAITING",
+        steps: [
+          {
+            stepId: "step-1",
+            name: "Deploy staging",
+            kind: "KIND_APPROVAL",
+            status: "STATUS_WAITING",
+            payloadJson: "Promote build #42?",
+          },
+        ],
+      },
     }),
     Intervene: () => ({ run: { runId: "run-1" } }),
     ListRequests: () => ({ requests: [] }),
