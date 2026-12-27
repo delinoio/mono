@@ -397,6 +397,44 @@ test("creates a SandRun runner profile from the Compute workspace", async () => 
   );
 });
 
+test("supplies a valid maxTtl when creating a GitHub job runner profile", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    CreateRunnerProfile: () => ({
+      profile: { runnerProfileId: "prof-gh", name: "linux-gh" },
+    }),
+  });
+  renderApp(backend, "#/compute/org");
+  fireEvent.click(await screen.findByRole("button", { name: /New Profile/ }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.input(within(dialog).getByLabelText("Profile name"), {
+    target: { value: "linux-gh" },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("combobox", { name: "Workload kind" }),
+  );
+  fireEvent.click(await screen.findByRole("option", { name: "GitHub job" }));
+  expect(within(dialog).getByLabelText("Max TTL (h)")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual(
+      expect.objectContaining({
+        session: "one",
+        path: "/delino.sandrun.v1.RunnerProfileService/CreateRunnerProfile",
+        body: expect.objectContaining({
+          organizationId: "org",
+          profile: expect.objectContaining({
+            name: "linux-gh",
+            workloadKind: "WORKLOAD_KIND_GITHUB_JOB",
+            maxTtl: "21600s",
+          }),
+        }),
+      }),
+    ),
+  );
+});
+
 test("runs a SandFlow workflow and approves a waiting step inline", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),

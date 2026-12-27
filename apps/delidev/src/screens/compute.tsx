@@ -1227,6 +1227,13 @@ function CreateProfileDialog({
   const [memoryGib, setMemoryGib] = useState<number | null>(8);
   const [diskGib, setDiskGib] = useState<number | null>(40);
   const [workspacePath, setWorkspacePath] = useState("/workspace");
+  const [maxTtlHours, setMaxTtlHours] = useState<number | null>(6);
+  const validMaxTtl =
+    kind !== WorkloadKind.GITHUB_JOB ||
+    (maxTtlHours !== null &&
+      Number.isInteger(maxTtlHours) &&
+      maxTtlHours >= 1 &&
+      maxTtlHours <= 168);
 
   const create = useMutation({
     mutationFn: () =>
@@ -1246,6 +1253,10 @@ function CreateProfileDialog({
           },
           networkMode: NetworkMode.OUTBOUND,
           idleTtl: durationFromMs(30 * 60_000),
+          maxTtl:
+            kind === WorkloadKind.GITHUB_JOB
+              ? durationFromMs((maxTtlHours ?? 6) * 3600_000)
+              : undefined,
           maxQueueWait: durationFromMs(15 * 60_000),
         },
       }),
@@ -1267,7 +1278,7 @@ function CreateProfileDialog({
           className="form"
           onSubmit={(event) => {
             event.preventDefault();
-            if (name.trim()) create.mutate();
+            if (name.trim() && validMaxTtl) create.mutate();
           }}
         >
           <TextField
@@ -1314,7 +1325,15 @@ function CreateProfileDialog({
               onValueChange={setWorkspacePath}
               required
             />
-          ) : null}
+          ) : (
+            <NumberInput
+              label="Max TTL (h)"
+              value={maxTtlHours}
+              onValueChange={setMaxTtlHours}
+              min={1}
+              max={168}
+            />
+          )}
           <div className="field-row">
             <NumberInput
               label="vCPU"
@@ -1342,7 +1361,10 @@ function CreateProfileDialog({
             <DialogClose variant={ButtonVariant.Secondary}>
               {t("common.cancel")}
             </DialogClose>
-            <Button type="submit" disabled={create.isPending || !name.trim()}>
+            <Button
+              type="submit"
+              disabled={create.isPending || !name.trim() || !validMaxTtl}
+            >
               {t("common.create")}
             </Button>
           </DialogActions>
