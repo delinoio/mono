@@ -93,14 +93,14 @@ func (s *Service) checkBilling(ctx context.Context, q db.Querier, orgID string, 
 func billingMessage(reason ownsandv1.BillingReason, linked bool) string {
 	switch reason {
 	case ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED:
-		return "billing account required: the organization has no linked billing account; the organization owner links one in the organization settings, and billing is managed at " + billing.AccountsWebURL
+		return "billing account required: the organization has no linked billing account; the organization owner can link one in the organization settings; manage billing at " + billing.AccountsWebURL
 	case ownsandv1.BillingReason_BILLING_REASON_BLOCKED:
 		return "billing blocked: the linked billing account has no active subscription or a balance of 0 or less; manage billing at " + billing.AccountsWebURL
 	case ownsandv1.BillingReason_BILLING_REASON_SUSPENDED:
 		if !linked {
 			// The block can start before an unlink, so the message does not say
 			// that the link was missing for all 3 days.
-			return "billing suspended: the organization has no linked billing account and was blocked for 3 days, so running sandboxes are paused and the data path is blocked; the organization owner links one in the organization settings, and billing is managed at " + billing.AccountsWebURL
+			return "billing suspended: the organization has no linked billing account and was blocked for 3 days, so running sandboxes are paused and the data path is blocked; the organization owner can link one in the organization settings; manage billing at " + billing.AccountsWebURL
 		}
 		return "billing suspended: non-payment continued for 3 days, so running sandboxes are paused and the data path is blocked; manage billing at " + billing.AccountsWebURL
 	}
