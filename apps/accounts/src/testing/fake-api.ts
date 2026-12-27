@@ -145,6 +145,11 @@ export interface FakeApi {
   /** The signed-in user; change it to switch roles. */
   userId: string;
   /**
+   * The users who own a team organization. Account deletion is refused for
+   * them, and their deletion status names no team.
+   */
+  teamOwnerIds: Set<string>;
+  /**
    * The primary email address of each fixture user. `AcceptInvitation`
    * compares the signed-in user's address with the invitation address; a user
    * without an entry has no address and never matches.
@@ -833,6 +838,7 @@ export function createFakeApi({
   ]);
   const api = {
     userId: OWNER,
+    teamOwnerIds: new Set<string>(),
     userEmails: new Map([
       [OWNER, "owner@example.com"],
       [ADMIN, "admin@example.com"],
@@ -1009,7 +1015,7 @@ export function createFakeApi({
             name: account.name,
           }));
         return {
-          canDelete: blockers.length === 0,
+          canDelete: blockers.length === 0 && !api.teamOwnerIds.has(api.userId),
           blockingBillingAccounts: blockers,
           latestExport: api.accountLatestExport,
         };
@@ -1037,6 +1043,12 @@ export function createFakeApi({
         if (ownsAny) {
           throw new ConnectError(
             "transfer ownership or delete all owned billing accounts before deleting your account",
+            Code.FailedPrecondition,
+          );
+        }
+        if (api.teamOwnerIds.has(api.userId)) {
+          throw new ConnectError(
+            "transfer or delete owned teams before deleting the account",
             Code.FailedPrecondition,
           );
         }

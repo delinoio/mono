@@ -6,9 +6,11 @@ import { BillingService } from "@delino/ownsand-protos/v1/billing_pb";
 import {
   Arch,
   BaseImage,
+  ErrorDetailSchema,
   GuestOs,
   HostOs,
   NetworkMode,
+  PlacementFailureReason,
   Role,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
@@ -160,6 +162,75 @@ describe("mock createSandbox placement", () => {
     const after = await client.listSandboxes({ organizationId });
     expect(after.sandboxes).toHaveLength(before.sandboxes.length);
   });
+});
+
+describe("mock createSandbox capacity", () => {
+  const organizationId = MOCK_IDS.acme;
+  // build-box-1 allows 16 vCPUs, 65536 MiB and 500 GiB per sandbox, holds 10
+  // of 24 effective vCPUs, 20480 MiB and 80 GiB.
+  const request = (resources: {
+    vcpuCount?: number;
+    memoryMib?: bigint;
+    diskGib?: bigint;
+  }) => ({
+    organizationId,
+    idempotencyKey: uuidV7(),
+    source: {
+      source: { case: "baseImage" as const, value: BaseImage.LINUX },
+    },
+    resources: { vcpuCount: 1, memoryMib: 1024n, diskGib: 10n, ...resources },
+    idleTtl: { seconds: 600n },
+    maxTtl: { seconds: 3600n },
+    placement: { deviceId: MOCK_IDS.buildBox },
+  });
+  const reasonsOf = (error: unknown) =>
+    ConnectError.from(error)
+      .findDetails(ErrorDetailSchema)
+      .map((detail) => detail.placementFailureReason);
+
+  test.each([
+    [{ vcpuCount: 15 }, "vCPU"],
+    [{ memoryMib: 45057n }, "memory"],
+    [{ diskGib: 421n }, "disk"],
+  ])("refuses a request without free capacity: %o", async (resources, name) => {
+    const client = createClient(SandboxService, createMockTransport());
+    const before = await client.listSandboxes({ organizationId });
+    const req = request(resources);
+    const error = await client.createSandbox(req).catch((e: unknown) => e);
+    expect(error).toMatchObject({
+      code: Code.Unavailable,
+      rawMessage: `no device can run the sandbox: running sandboxes hold the ${name} capacity`,
+    });
+    expect(reasonsOf(error)).toEqual([
+      PlacementFailureReason.NO_DEVICE_AVAILABLE,
+    ]);
+    const after = await client.listSandboxes({ organizationId });
+    expect(after.sandboxes).toHaveLength(before.sandboxes.length);
+    // The refusal reserves no key.
+    await client.createSandbox({
+      ...request({}),
+      idempotencyKey: req.idempotencyKey,
+    });
+  });
+
+  test("fills the free capacity exactly", async () => {
+    const client = createClient(SandboxService, createMockTransport());
+    await client.createSandbox(
+      request({ vcpuCount: 14, memoryMib: 45056n, diskGib: 420n }),
+    );
+  });
+
+  test.each([{ vcpuCount: 17 }, { memoryMib: 65537n }, { diskGib: 501n }])(
+    "rejects a request above the device limit without a reason: %o",
+    async (resources) => {
+      const client = createClient(SandboxService, createMockTransport());
+      const error = await client
+        .createSandbox(request(resources))
+        .catch((e: unknown) => e);
+      expect(error).toMatchObject({ code: Code.FailedPrecondition });
+      expect(reasonsOf(error)).toEqual([]);
+    },
+  );
 });
 
 describe("mock createSandbox base image placement", () => {

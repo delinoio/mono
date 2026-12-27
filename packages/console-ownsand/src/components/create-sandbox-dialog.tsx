@@ -34,6 +34,7 @@ import {
   dispatchDeadlineKey,
   dispatchDeadlineRemainingMs,
   invalidateServices,
+  isNoDeviceAvailable,
 } from "../api.ts";
 import { useOrg } from "./shell.tsx";
 import {
@@ -409,6 +410,7 @@ export function CreateSandboxDialog({
   const expired = attempt?.status === CreateStatus.Expired;
   const recovering = retryAttempt !== undefined || expired;
   const replayAuthError = retryAttempt?.replayAuthError;
+  const replayRefusal = attempt?.replayRefusal;
   const fieldsLocked = attempt !== undefined;
   // Requests of earlier openings that the draft offers to recover.
   const earlier = fieldsLocked
@@ -599,13 +601,16 @@ export function CreateSandboxDialog({
         const attemptOrg = submission.request.organizationId;
         let res;
         let authError: ConnectError | undefined;
+        let refusal: string | undefined;
         let rejected = false;
         try {
           res = await create.mutateAsync(submission.request);
         } catch (error) {
+          // Unavailable is uncertain, except when the control plane says that
+          // no device can run the sandbox: it refused before any reservation.
           if (
             submission.status === CreateStatus.Pending &&
-            isCreateRejection(error)
+            (isCreateRejection(error) || isNoDeviceAvailable(error))
           ) {
             store.remove(attemptOrg, submission.key);
             if (!opening.isCurrent()) return;
@@ -614,8 +619,11 @@ export function CreateSandboxDialog({
           }
           rejected = isCreateRejection(error);
           // An error on a replay cannot rule out a reservation from the
-          // first request. Unavailable is also ambiguous on the first
-          // request, even when the cached device state is offline.
+          // first request. A placement refusal covers only this delivery, so
+          // the dialog shows its reason and keeps the request. Without that
+          // reason, Unavailable is ambiguous on the first request too, even
+          // when the cached device state is offline.
+          refusal = isNoDeviceAvailable(error) ? error.rawMessage : undefined;
           authError =
             submission.status === CreateStatus.Unconfirmed &&
             error instanceof ConnectError &&
@@ -650,6 +658,7 @@ export function CreateSandboxDialog({
             ...current,
             replaying: false,
             replayAuthError: authError,
+            replayRefusal: refusal,
             status:
               deadlineReached || current.status === CreateStatus.Expired
                 ? CreateStatus.Expired
@@ -910,6 +919,13 @@ export function CreateSandboxDialog({
                   ? t("sandboxes.createDialog.unconfirmedExpired")
                   : t("sandboxes.createDialog.unconfirmedRetry")}
               </p>
+              {replayRefusal === undefined ? null : (
+                <p>
+                  {t("sandboxes.createDialog.retryNoDevice", {
+                    message: replayRefusal,
+                  })}
+                </p>
+              )}
             </div>
           )}
         </div>

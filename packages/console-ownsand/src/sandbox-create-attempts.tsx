@@ -59,6 +59,13 @@ export interface CreateAttempt {
    * clears it.
    */
   readonly replayAuthError?: ConnectError;
+  /**
+   * The server message of the latest replay, when placement refused it
+   * because no device can run the sandbox. The refusal covers the replay
+   * only, so the outcome of the first request stays uncertain. The next
+   * outcome of any other kind clears it.
+   */
+  readonly replayRefusal?: string;
   readonly sourceLabel: string;
   readonly deviceLabel: string | undefined;
 }

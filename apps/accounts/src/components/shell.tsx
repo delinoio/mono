@@ -30,6 +30,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { sharedNameAccountIds } from "../account-names.ts";
 import { useAuth } from "../auth.tsx";
 import { suiteAppUrls } from "../config.ts";
 import { errorMessage } from "../format.ts";
@@ -375,6 +376,7 @@ function BillingAccountSwitcher({
     },
   );
   const items = accounts.items;
+  const sharedNameIds = sharedNameAccountIds(items);
   const label =
     currentName ??
     items.find((item) => sameBillingAccountId(item.billingAccountId, currentId))
@@ -479,14 +481,36 @@ function BillingAccountSwitcher({
               </>
             ) : (
               <>
-                {items.map((account) => (
-                  <MenuItem
-                    key={account.billingAccountId}
-                    value={account.billingAccountId}
-                  >
-                    {account.name}
-                  </MenuItem>
-                ))}
+                {items.map((account) => {
+                  const current = sameBillingAccountId(
+                    account.billingAccountId,
+                    currentId,
+                  );
+                  return (
+                    <MenuItem
+                      key={account.billingAccountId}
+                      value={account.billingAccountId}
+                      className="account-switcher-item"
+                      data-current={current ? "" : undefined}
+                      aria-current={current ? "true" : undefined}
+                    >
+                      {account.name}
+                      {current ? (
+                        <span
+                          className="account-switcher-current-dot"
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                      {sharedNameIds.has(account.billingAccountId) ? (
+                        <span className="account-switcher-id">
+                          {t("billingAccounts.accountId", {
+                            id: account.billingAccountId,
+                          })}
+                        </span>
+                      ) : null}
+                    </MenuItem>
+                  );
+                })}
                 {accounts.isLoadingMore ||
                 (accounts.continuationError !== undefined &&
                   accounts.isFetching) ? (

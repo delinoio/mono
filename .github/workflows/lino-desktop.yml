@@ -1,0 +1,130 @@
+name: Prepare Lino desktop installers
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      macos:
+        required: true
+        type: string
+      windows:
+        required: true
+        type: string
+      linux:
+        required: true
+        type: string
+    secrets:
+      APPLE_DEVELOPER_ID_CERTIFICATE_P12:
+        required: true
+      APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD:
+        required: true
+      APPLE_NOTARY_API_KEY:
+        required: true
+      APPLE_NOTARY_API_KEY_ID:
+        required: true
+      APPLE_NOTARY_API_ISSUER_ID:
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: lino-desktop-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      revision: ${{ steps.release.outputs.revision }}
+      tag_id: ${{ steps.release.outputs.tag_id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - id: release
+        run: node scripts/ci/lino-release.mjs plan refs/remotes/origin/main
+      - name: Require the tag of this deployment
+        if: inputs.revision != '' && (steps.release.outputs.revision != inputs.revision || steps.release.outputs.version != inputs.version)
+        run: exit 1
+
+  build-macos:
+    needs: plan
+    if: inputs.revision == ''
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
+    with:
+      platform: macos
+      revision: ${{ needs.plan.outputs.revision }}
+      version: ${{ needs.plan.outputs.version }}
+
+  build-windows:
+    needs: plan
+    if: inputs.revision == ''
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
+    with:
+      platform: windows
+      revision: ${{ needs.plan.outputs.revision }}
+      version: ${{ needs.plan.outputs.version }}
+
+  build-linux:
+    needs: plan
+    if: inputs.revision == ''
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
+    with:
+      platform: linux
+      revision: ${{ needs.plan.outputs.revision }}
+      version: ${{ needs.plan.outputs.version }}
+
+  draft:
+    needs: [plan, build-macos, build-windows, build-linux]
+    if: ${{ !cancelled() && !failure() && needs.plan.result == 'success' }}
+    runs-on: macos-15
+    timeout-minutes: 210
+    environment: releases
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      MACOS_ID: ${{ inputs.macos || needs.build-macos.outputs.artifact }}
+      WINDOWS_ID: ${{ inputs.windows || needs.build-windows.outputs.artifact }}
+      LINUX_ID: ${{ inputs.linux || needs.build-linux.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Require an exact build artifact
+        if: env.MACOS_ID == '' || env.WINDOWS_ID == '' || env.LINUX_ID == ''
+        run: exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ env.MACOS_ID }},${{ env.WINDOWS_ID }},${{ env.LINUX_ID }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign and notarize the apps and disk images
+        env:
+          APPLE_DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12 }}
+          APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+        run: node scripts/ci/lino-release.mjs sign
+      - name: Stage the installers for acceptance
+        env:
+          TAG_ID: ${{ needs.plan.outputs.tag_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/lino-release.mjs draft

@@ -619,7 +619,7 @@ function LinkedOrganizationsPreview() {
       ) : orgs.isLoadingError ? (
         <ErrorNotice error={orgs.error} onRetry={() => void orgs.refetch()} />
       ) : (
-        <ul className="list" role="list">
+        <ul className="list" role="list" aria-label={t("organizations.title")}>
           {preview.map((org) => {
             const status = org.status?.status ?? BillingStatus.UNSPECIFIED;
             return (

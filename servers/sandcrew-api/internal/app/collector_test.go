@@ -4,10 +4,12 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -381,4 +383,201 @@ func TestProtocolVersions(t *testing.T) {
 		return e.metric("collector_lag_events") > 0 && e.metric("collector_event_age_seconds") > 0
 	})
 	time.Sleep(time.Millisecond)
+}
+
+// A response without its event breaks only its own stream.
+func TestResponseWithoutEvent(t *testing.T) {
+	e := newEnv(t).setup()
+	c := e.manual()
+	s, m := e.idleSession(c)
+	other, n := e.idleSession(c)
+	last, otherLast := e.sequence(s.SessionId), e.sequence(other.SessionId)
+	attaches := len(m.g.Attaches(m.x))
+	// The open stream is the one of the bridge start.
+	m.g.SendEmptyResponse()
+	e.eventually("the next attach", func() bool { return len(m.g.Attaches(m.x)) > attaches })
+	m.emit(says("after"))
+	n.emit(says("other"))
+	e.eventually("the events", func() bool {
+		return e.sequence(s.SessionId) == last+1 && e.sequence(other.SessionId) == otherLast+1 && e.offset(s.SessionId) == m.g.StdoutSize(m.x)
+	})
+	if len(e.events(alice, s.SessionId)) != last+1 || len(e.events(alice, other.SessionId)) != otherLast+1 {
+		t.Fatal("transcript")
+	}
+}
+
+// A response without its event confirms no attach.
+func TestResponseWithoutEventBeforeAttach(t *testing.T) {
+	e := newEnv(t).setup()
+	s, m := e.idleSession(e.manual())
+	last := e.sequence(s.SessionId)
+	e.stop()
+	e.exec(`UPDATE sessions SET runtime=((runtime::jsonb-'bridge_started')||'{"catching_up":true}')::json WHERE session_id=$1`, s.SessionId)
+	// The wait after the broken stream leaves time to read the state.
+	e.options.Timing.BackoffMin, e.options.Timing.BackoffMax = time.Second, time.Second
+	m.g.SendEmptyResponse()
+	e.start()
+	e.eventually("the broken stream", func() bool {
+		return slices.ContainsFunc(e.logs.records("sandrun_call"), func(r map[string]any) bool {
+			return r["rpc"] == "AttachDevSessionExec" && r["code"] == "unavailable"
+		})
+	})
+	attach := `SELECT format('%s/%s',coalesce(runtime->>'bridge_started','false'),coalesce(runtime->>'catching_up','false')) FROM sessions WHERE session_id=$1`
+	if got := scalar[string](e, attach, s.SessionId); got != "false/true" {
+		t.Fatal(got)
+	}
+	e.eventually("the attach", func() bool { return scalar[string](e, attach, s.SessionId) == "true/false" })
+	m.emit(says("after"))
+	e.eventually("the event", func() bool { return e.sequence(s.SessionId) == last+1 })
+}
+
+// SandRun answers a bridge start with a response without its event. The
+// collector attaches to that exec instead of starting another one.
+func TestResponseWithoutEventAtStart(t *testing.T) {
+	e := newEnv(t).setup()
+	c := e.manual()
+	var once sync.Once
+	e.fake.Before("ExecDevSession", func(_ context.Context, k sandrunfake.Call) error {
+		for _, g := range e.fake.Guests() {
+			if g.ID() == k.Dev {
+				once.Do(g.SendEmptyResponse)
+			}
+		}
+		return nil
+	})
+	s, m := e.idleSession(c)
+	m.emit(says("after"))
+	e.eventually("the event", func() bool { return e.offset(s.SessionId) == m.g.StdoutSize(m.x) })
+	if len(m.g.Attaches(m.x)) == 0 || len(c) != 0 {
+		t.Fatal("not attached to the first exec")
+	}
+}
+
+// failOnce makes the database reject the first count updates of a session that
+// match the condition.
+func (e *env) failOnce(condition string, count int) {
+	e.t.Helper()
+	e.exec("CREATE SEQUENCE faults")
+	e.exec(fmt.Sprintf(`CREATE FUNCTION fault() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF nextval('faults') <= %d THEN RAISE lock_not_available; END IF; RETURN NEW; END $$`, count))
+	e.exec("CREATE TRIGGER fault BEFORE UPDATE ON sessions FOR EACH ROW WHEN (" + condition + ") EXECUTE FUNCTION fault()")
+}
+
+// attachTimes records when SandRun receives each attach.
+func (e *env) attachTimes() func() []time.Time {
+	var mu sync.Mutex
+	var times []time.Time
+	e.fake.Before("AttachDevSessionExec", func(context.Context, sandrunfake.Call) error {
+		mu.Lock()
+		defer mu.Unlock()
+		times = append(times, time.Now())
+		return nil
+	})
+	return func() []time.Time { mu.Lock(); defer mu.Unlock(); return slices.Clone(times) }
+}
+
+const (
+	attachState = `SELECT format('%s/%s',coalesce(runtime->>'bridge_started','false'),coalesce(runtime->>'catching_up','false')) FROM sessions WHERE session_id=$1`
+	catchUpEnds = "OLD.runtime::jsonb ? 'catching_up' AND NOT NEW.runtime::jsonb ? 'catching_up'"
+)
+
+// The database rejects the write of the attach state while the session runs.
+// The collector waits longer each time and replays nothing.
+func TestAttachStateFailure(t *testing.T) {
+	e := newEnv(t).setup()
+	s, m := e.idleSession(e.manual())
+	last := e.sequence(s.SessionId)
+	e.stop()
+	const wait = 200 * time.Millisecond
+	e.options.Timing.BackoffMin, e.options.Timing.BackoffMax = wait, 10*time.Second
+	times := e.attachTimes()
+	e.start()
+	e.eventually("the first attach", func() bool { return len(times()) == 1 })
+	m.emit(says("before"))
+	e.eventually("the event", func() bool { return e.sequence(s.SessionId) == last+1 })
+	recoveries := e.metric("collector_recoveries")
+	// A later attach of the same collector writes the end of a catch up.
+	e.exec(`UPDATE sessions SET runtime=(runtime::jsonb||'{"catching_up":true}')::json WHERE session_id=$1`, s.SessionId)
+	e.failOnce(catchUpEnds, 3)
+	e.fake.Rotate()
+	m.emit(says("during"))
+	e.eventually("the attach state", func() bool { return scalar[string](e, attachState, s.SessionId) == "true/false" })
+	e.eventually("the event", func() bool { return e.sequence(s.SessionId) == last+2 })
+	got := times()[1:]
+	if len(got) != 4 {
+		t.Fatal(len(got))
+	}
+	// The jitter takes at most a fifth of each step.
+	for i, step := range []time.Duration{wait, 2 * wait, 4 * wait} {
+		if gap := got[i+1].Sub(got[i]); gap < step*4/5 {
+			t.Fatal(i, gap)
+		}
+	}
+	if e.metric("collector_recoveries") != recoveries || len(e.events(alice, s.SessionId)) != last+2 {
+		t.Fatal("recovery")
+	}
+}
+
+// A commit can apply although its call failed. The first attach of a collector
+// that had nothing to recover then still recovers nothing.
+func TestAttachStateFailureAfterCommit(t *testing.T) {
+	e := newEnv(t).setup()
+	s, m := e.idleSession(e.manual())
+	last := e.sequence(s.SessionId)
+	e.stop()
+	e.exec(`UPDATE sessions SET runtime=(runtime::jsonb-'bridge_started')::json WHERE session_id=$1`, s.SessionId)
+	e.failOnce("NOT OLD.runtime::jsonb ? 'bridge_started' AND NEW.runtime::jsonb ? 'bridge_started'", 1)
+	e.options.Timing.BackoffMin, e.options.Timing.BackoffMax = time.Second, time.Second
+	recoveries := e.metric("collector_recoveries")
+	times := e.attachTimes()
+	e.start()
+	e.eventually("the failed write", func() bool { return scalar[bool](e, "SELECT is_called FROM faults") })
+	// Stands for the commit that applied.
+	e.exec(`UPDATE sessions SET runtime=(runtime::jsonb||'{"bridge_started":true}')::json WHERE session_id=$1`, s.SessionId)
+	m.emit(says("after"))
+	e.eventually("the event", func() bool { return e.sequence(s.SessionId) == last+1 })
+	if len(times()) != 2 || e.metric("collector_recoveries") != recoveries {
+		t.Fatal(len(times()), e.metric("collector_recoveries", "RESTART"))
+	}
+}
+
+// A database failure on a stored event keeps the collector, which attaches
+// again after the wait.
+func TestStoreFailure(t *testing.T) {
+	e := newEnv(t).setup()
+	s, m := e.idleSession(e.manual())
+	last, attaches, recoveries := e.sequence(s.SessionId), len(m.g.Attaches(m.x)), e.metric("collector_recoveries")
+	e.failOnce("OLD.last_sequence <> NEW.last_sequence", 1)
+	m.emit(says("after"))
+	e.eventually("the event", func() bool { return e.sequence(s.SessionId) == last+1 })
+	if len(m.g.Attaches(m.x)) != attaches+1 || len(e.events(alice, s.SessionId)) != last+1 || e.metric("collector_recoveries") != recoveries {
+		t.Fatal("retry")
+	}
+}
+
+// An attach that finds its session ended or deleted ends the collector.
+func TestAttachStateOfEndedSession(t *testing.T) {
+	for name, change := range map[string]string{
+		"ENDED":   "UPDATE sessions SET state=10,end_reason=1,ended_at=now() WHERE session_id=$1",
+		"DELETED": "DELETE FROM sessions WHERE session_id=$1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t).setup()
+			s, _ := e.idleSession(e.manual())
+			var attaches atomic.Int32
+			e.fake.Before("AttachDevSessionExec", func(ctx context.Context, _ sandrunfake.Call) error {
+				attaches.Add(1)
+				if _, err := e.db.Pool.Exec(ctx, change, s.SessionId); err != nil {
+					t.Error(err)
+				}
+				return nil
+			})
+			e.fake.Rotate()
+			e.eventually("the attach", func() bool { return attaches.Load() == 1 })
+			e.quiet("a retry", func() bool { return attaches.Load() != 1 })
+			if records := e.logs.records("collector_stopped"); len(records) != 0 {
+				t.Fatal(records)
+			}
+		})
+	}
 }

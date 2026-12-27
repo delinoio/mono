@@ -5848,6 +5848,60 @@ describe("settings", () => {
     ).toBeTruthy();
   });
 
+  test.each([
+    ["personal", `/orgs/${ACME}/settings`, "Your Claude Code credential"],
+    [
+      "organization",
+      `/orgs/${ACME}/settings/organization`,
+      "Organization Claude Code credential",
+    ],
+  ])(
+    "names the %s scope in the credential dialog",
+    async (_scope, path, title) => {
+      renderConsole(path);
+      await click(
+        await screen.findByRole("button", {
+          // The mock seeds an organization credential and no personal one.
+          name: /^(Set|Replace) the Claude Code credential$/,
+        }),
+      );
+      expect(await screen.findByRole("dialog", { name: title })).toBeTruthy();
+    },
+  );
+
+  test("ties the file error to the auth.json input while it shows", async () => {
+    renderConsole(`/orgs/${ACME}/settings`);
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const form = within(dialog);
+    await choose(
+      form.getByRole("combobox", { name: "Kind" }),
+      "Codex auth.json",
+    );
+    const input = form.getByLabelText("auth.json file");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(input.getAttribute("aria-describedby")).toBeNull();
+
+    await click(form.getByRole("button", { name: "Save credential" }));
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    const error = document.getElementById(
+      input.getAttribute("aria-describedby") ?? "",
+    );
+    expect(error?.textContent).toBe("Choose the auth.json file.");
+
+    const file = new File(["{}"], "auth.json", { type: "application/json" });
+    await act(async () =>
+      fireEvent.change(input, { target: { files: [file] } }),
+    );
+    expect(await form.findByText("Selected: auth.json")).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(input.getAttribute("aria-describedby")).toBeNull();
+  });
+
   test("drops a credential file read that ends after the dialog closes", async () => {
     renderConsole(`/orgs/${ACME}/settings`);
     const open = async () => {

@@ -52,7 +52,12 @@ import {
   deferNextReply,
 } from "./testing/form-submit-deferral.ts";
 import { listItems } from "./testing/list-rows.ts";
-import { fakeCheckout, renderApp, settle } from "./testing/render.tsx";
+import {
+  fakeCheckout,
+  renderApp,
+  renderAppWithI18n,
+  settle,
+} from "./testing/render.tsx";
 
 /** A token of an earlier link that waits in `sessionStorage`. */
 const EARLIER_INVITATION_TOKEN = "bai_earlier-token";
@@ -724,6 +729,26 @@ describe("overview", () => {
   });
 });
 
+describe("same-named billing accounts", () => {
+  test("shows the ID of each in the list, also while a search hides one", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 2);
+    const [twinId, twin] = [...api.accounts.entries()].at(-2)!;
+    const [uniqueId] = [...api.accounts.entries()].at(-1)!;
+    twin.name = api.accounts.get(ACCOUNT_ID)!.name;
+    renderApp("/billing", { api });
+
+    expect(await screen.findByText(`Account ID: ${ACCOUNT_ID}`)).toBeTruthy();
+    expect(screen.getByText(`Account ID: ${twinId}`)).toBeTruthy();
+    expect(screen.queryByText(`Account ID: ${uniqueId}`)).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Search billing accounts"), {
+      target: { value: "Acme" },
+    });
+    expect(screen.getByText(`Account ID: ${twinId}`)).toBeTruthy();
+  });
+});
+
 describe("list semantics", () => {
   /**
    * WebKit drops the implicit list role of a `list-style: none` list, so each
@@ -779,6 +804,18 @@ describe("list semantics", () => {
       await screen.findByRole("list", { name: "Linked organizations" }),
     );
   });
+
+  test.each([
+    { language: "en", name: "Linked organizations" },
+    { language: "ko", name: "연결된 조직" },
+  ])(
+    "linked organizations preview on Overview ($language)",
+    async ({ language, name }) => {
+      window.localStorage.setItem("delino.language", language);
+      await renderAppWithI18n(ACCOUNT_PATH);
+      expectExplicitList(await screen.findByRole("list", { name }));
+    },
+  );
 });
 
 describe("billing confirmations after a role refresh", () => {

@@ -2,10 +2,11 @@ name: Deploy
 # Pending changesets on `main` select the jobs to run. Builds run in parallel
 # and signing starts as each job's inputs become available. Deploy servers
 # (Fly.io and the shared VPS), then static sites (Cloudflare Pages). Both
-# deployments can overlap DeliDev builds and signing and the Lino iOS build.
+# deployments can overlap DeliDev builds and signing and all Lino builds.
 # Wait for all selected builds, signatures and deployments before tagging.
-# After tagging, publish binaries, npm packages and DeliDev, and upload Lino
-# to TestFlight. The Gateway image on GHCR waits for binary publication.
+# After tagging, publish binaries, npm packages and DeliDev. Stage the Lino
+# desktop draft and upload Lino to TestFlight. The Gateway image on GHCR
+# waits for binary publication.
 # The PlanetScale Postgres database has no migration job yet; see
 # docs/repository-workflow-contract.md#deployment-workflow.
 on:
@@ -51,6 +52,7 @@ jobs:
       delidev_version: ${{ steps.plan.outputs.delidev_version }}
       delidev_google_play: ${{ steps.plan.outputs.delidev_google_play }}
       lino_version: ${{ steps.plan.outputs.lino_version }}
+      lino_google_play: ${{ steps.plan.outputs.lino_google_play }}
       gateway_version: ${{ steps.plan.outputs.gateway_version }}
       has_cgo_binaries: ${{ steps.plan.outputs.has_cgo_binaries }}
       has_darwin_binaries: ${{ steps.plan.outputs.has_darwin_binaries }}
@@ -84,7 +86,7 @@ jobs:
         env:
           DISPATCH_SHA: ${{ github.sha }}
         run: |
-          if ! git diff --quiet "$DISPATCH_SHA" HEAD -- .github/workflows/deploy.yml .github/workflows/lino-ios-build.yml .github/workflows/lino-ios.yml scripts/ci/; then
+          if ! git diff --quiet "$DISPATCH_SHA" HEAD -- .github/workflows/deploy.yml .github/workflows/ci-lino.yml .github/workflows/lino-desktop.yml .github/workflows/lino-ios.yml scripts/ci/; then
             echo "::error::The deploy workflow or its scripts changed on main after this run was dispatched at $DISPATCH_SHA. Start a new deployment."
             exit 1
           fi
@@ -420,12 +422,53 @@ jobs:
       ref: ${{ needs.plan.outputs.sha }}
       version: ${{ needs.plan.outputs.delidev_version }}
 
+  build-lino-macos:
+    name: Build Lino for macOS
+    needs: plan
+    if: needs.plan.outputs.lino_version != ''
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
+    with:
+      platform: macos
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
+
+  build-lino-windows:
+    name: Build Lino for Windows
+    needs: plan
+    if: needs.plan.outputs.lino_version != ''
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
+    with:
+      platform: windows
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
+
+  build-lino-linux:
+    name: Build Lino for Linux
+    needs: plan
+    if: needs.plan.outputs.lino_version != ''
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
+    with:
+      platform: linux
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
+
+  build-lino-android:
+    name: Build Lino for Android
+    needs: plan
+    if: needs.plan.outputs.lino_version != ''
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
+    with:
+      platform: android
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
+
   build-lino-ios:
     name: Build Lino for iOS
     needs: plan
     if: needs.plan.outputs.lino_version != ''
-    uses: ./.github/workflows/lino-ios-build.yml # zizmor: ignore[self-repository]
+    uses: ./.github/workflows/ci-lino.yml # zizmor: ignore[self-repository]
     with:
+      platform: ios
       revision: ${{ needs.plan.outputs.sha }}
       version: ${{ needs.plan.outputs.lino_version }}
 
@@ -703,6 +746,53 @@ jobs:
           compression-level: 0
           retention-days: 30
 
+  sign-lino-android:
+    name: Sign Lino for Android
+    needs: [plan, build-lino-android]
+    if: needs.plan.outputs.lino_google_play == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # An empty ID would download all artifacts.
+      - name: Require the artifact ID
+        if: needs.build-lino-android.outputs.artifact == ''
+        run: |
+          echo "::error::Missing Android artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-lino-android.outputs.artifact }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign with the upload key
+        env:
+          VERSION: ${{ needs.plan.outputs.lino_version }}
+          ANDROID_UPLOAD_KEYSTORE: ${{ secrets.LINO_ANDROID_UPLOAD_KEYSTORE }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.LINO_ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: node scripts/ci/lino-release.mjs sign-android "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
+      - name: Check the access to the Google Play app
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_KEY: ${{ secrets.LINO_GOOGLE_PLAY_SERVICE_ACCOUNT_KEY }}
+        run: node scripts/ci/lino-release.mjs check-play
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lino-signed-android-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
   sign-delidev-updates:
     name: Sign the DeliDev updates
     needs: [plan, build-delidev, sign-delidev-macos]
@@ -763,7 +853,7 @@ jobs:
 
   deploy-servers:
     name: Deploy servers
-    # DeliDev and Lino iOS jobs can run alongside both deployments.
+    # DeliDev and Lino jobs can run alongside both deployments.
     # `!failure()` allows skipped jobs when the plan selects only some targets.
     needs:
       [
@@ -1040,13 +1130,18 @@ jobs:
         sign-ownsand-windows,
         build-npm-packages,
         build-delidev,
+        build-lino-macos,
+        build-lino-windows,
+        build-lino-linux,
+        build-lino-android,
         build-lino-ios,
         sign-delidev-macos,
         sign-delidev-ios,
         sign-delidev-android,
+        sign-lino-android,
         sign-delidev-updates,
       ]
-    # Wait for both deployments, the DeliDev builds and signatures, and Lino iOS.
+    # Wait for both deployments, the DeliDev builds and signatures, and all Lino builds.
     # Jobs skipped by the plan do not block the release.
     if: ${{ !cancelled() && !failure() && needs.plan.outputs.has_changesets == 'true' }}
     runs-on: ubuntu-latest
@@ -1461,6 +1556,38 @@ jobs:
           GOOGLE_PLAY_SERVICE_ACCOUNT_KEY: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY }}
         run: node scripts/ci/delidev-release.mjs upload-play "$RUNNER_TEMP/signed"
 
+  upload-lino-play:
+    name: Release Lino for internal testing on Google Play
+    needs: [plan, sign-lino-android, release]
+    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.plan.outputs.lino_google_play == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: releases
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # An empty ID would download all artifacts.
+      - name: Require the artifact ID
+        if: needs.sign-lino-android.outputs.artifact_id == ''
+        run: |
+          echo "::error::Missing Android artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign-lino-android.outputs.artifact_id }}
+          path: ${{ runner.temp }}/signed
+      - name: Upload the app bundle
+        env:
+          VERSION: ${{ needs.plan.outputs.lino_version }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_KEY: ${{ secrets.LINO_GOOGLE_PLAY_SERVICE_ACCOUNT_KEY }}
+        run: node scripts/ci/lino-release.mjs upload-play "$RUNNER_TEMP/signed"
+
   upload-lino-testflight:
     name: Upload Lino to TestFlight
     needs: [plan, build-lino-ios, release]
@@ -1475,6 +1602,26 @@ jobs:
       APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
       LINO_APPLE_APP_STORE_PROVISIONING_PROFILE: ${{ secrets.LINO_APPLE_APP_STORE_PROVISIONING_PROFILE }}
       LINO_SHARE_APPLE_APP_STORE_PROVISIONING_PROFILE: ${{ secrets.LINO_SHARE_APPLE_APP_STORE_PROVISIONING_PROFILE }}
+      APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+      APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+      APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+
+  prepare-lino-desktop:
+    needs:
+      [plan, build-lino-macos, build-lino-windows, build-lino-linux, release]
+    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.plan.outputs.lino_version != '' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/lino-desktop.yml # zizmor: ignore[self-repository]
+    with:
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
+      macos: ${{ needs.build-lino-macos.outputs.artifact }}
+      linux: ${{ needs.build-lino-linux.outputs.artifact }}
+      windows: ${{ needs.build-lino-windows.outputs.artifact }}
+    secrets:
+      APPLE_DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12 }}
+      APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
       APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
       APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
       APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}

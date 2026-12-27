@@ -78,11 +78,8 @@ const changesetInputs = new Set([
 // `planFixtures` select, because those tests read them.
 const workspaceNodeTest = "scripts/ci/workspace-node.test.mjs";
 const fixtureTestInputs = new Map([
-  [".github/workflows/lino-macos.yml", ["scripts/ci/lino-release.test.mjs"]],
-  [
-    ".github/workflows/lino-ios-build.yml",
-    ["scripts/ci/lino-release.test.mjs"],
-  ],
+  [".github/workflows/lino-desktop.yml", ["scripts/ci/lino-release.test.mjs"]],
+  [".github/workflows/ci-lino.yml", ["scripts/ci/lino-release.test.mjs"]],
   [".github/workflows/lino-ios.yml", ["scripts/ci/lino-release.test.mjs"]],
   [".github/workflows/nightly-tests.yml", ["scripts/ci/ci-workflows.test.mjs"]],
   [
@@ -635,6 +632,30 @@ export function isDelidevBuildInput(path) {
   );
 }
 
+const linoBuildInputs = new Set([
+  ".github/workflows/ci-lino.yml",
+  ".nvmrc",
+  "Cargo.lock",
+  "Cargo.toml",
+  "rust-toolchain",
+  "LICENSE-APACHE",
+  "NOTICE",
+  "apps/delidev/appimage-licenses.mjs",
+  "apps/delidev/third-party-licenses.mjs",
+  "apps/delidev/cef-notices.mjs",
+  "apps/delidev/notice-destinations.mjs",
+]);
+
+export function isLinoBuildInput(path) {
+  return (
+    linoBuildInputs.has(path) ||
+    (/^(?:apps\/lino|apps\/delidev\/license-texts|crates\/native-session)\//.test(
+      path,
+    ) &&
+      !/\.md$|\.test\.[cm]?[jt]sx?$/.test(path))
+  );
+}
+
 // The dependency license check: the manifests and lockfiles that select the
 // dependencies of the npm workspace, the root Go module and the Cargo workspace,
 // the toolchain files of its workflow, and the check with its policy, its
@@ -782,6 +803,7 @@ export function plan(cwd, base, head) {
     workspace,
     workflows,
     delidev,
+    lino: paths.some(isLinoBuildInput),
     licenses,
   };
 }
@@ -873,6 +895,7 @@ export function main(env = process.env, cwd) {
     // The app builds use macOS and Windows runners, so they follow the rule of
     // the platform jobs below.
     delidev: scheduled || (diffPlan.delidev && !mainPush),
+    lino: scheduled || (diffPlan.lino && !mainPush),
     licenses: diffPlan.licenses || mainPush,
     goPlatforms: scheduled || (diffPlan.go && !mainPush),
     rustPlatforms: scheduled || (diffPlan.rust && !mainPush),
@@ -906,6 +929,7 @@ export function main(env = process.env, cwd) {
     workspaceReason: reasonOf(diffPlan.workspace),
     workflowsReason: reasonOf(diffPlan.workflows),
     delidevReason: platformReasonOf(diffPlan.delidev),
+    linoReason: platformReasonOf(diffPlan.lino),
     licensesReason: reasonOf(diffPlan.licenses),
     goPlatformsReason: platformReasonOf(diffPlan.go),
     rustPlatformsReason: platformReasonOf(diffPlan.rust),
