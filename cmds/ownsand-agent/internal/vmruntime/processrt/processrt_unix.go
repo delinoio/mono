@@ -108,10 +108,18 @@ func signalSandboxGroups(procs []process, helperPID int, groups []int, sig sysca
 
 // sandboxMembers returns, for each group of groups, its members in procs that
 // belong to the sandbox of the helper. unknown holds, for each group, the
-// lookup errors of processes that could not be classified.
+// lookup errors of processes that could not be classified, and the
+// incomplete-inventory errors of a hidden parent of a worker of the group.
 func sandboxMembers(procs []process, helperPID int, groups []int) (members map[int][]process, unknown map[int]error) {
 	members, unknown = map[int][]process{}, map[int]error{}
-	_, below := walkGroups(procs, []int{helperPID}, nil)
+	below, hidden := sandboxAncestry(procs, helperPID)
+	for _, h := range hidden {
+		for _, p := range procs {
+			if p.pid == h.worker && slices.Contains(groups, p.pgid) {
+				unknown[p.pgid] = errors.Join(unknown[p.pgid], h.err)
+			}
+		}
+	}
 	for _, p := range procs {
 		pgid := p.pgid
 		if p.unreadable {
@@ -135,6 +143,67 @@ func sandboxMembers(procs []process, helperPID int, groups []int) (members map[i
 		}
 	}
 	return members, unknown
+}
+
+// hiddenParent describes an unreadable process whose parent link the listing
+// hides, together with the readable worker that it parents and the walk could
+// not reach from the helper.
+type hiddenParent struct {
+	pid    int
+	worker int
+	// err is the incomplete-inventory error of this parent. It is nil when the
+	// parent is not in the session of the helper and so cannot be below it.
+	err error
+	// recovered is true when the session of the helper confirms the parent,
+	// so that the walk can continue from it.
+	recovered bool
+}
+
+// sessionConfirmedParents classifies each unreadable process that parents a
+// readable process outside seen (the PIDs that the walk from the helper
+// reached). A parent in the session of the helper can be below the helper
+// behind its hidden parent link: it is recovered, and the inventory is
+// incomplete. A parent of another session is unrelated. A parent whose
+// session lookup failed has an unknown relation, so the inventory is
+// incomplete and the parent is not recovered.
+//
+// descendantGroups (discovery), sandboxAncestry (signaling) and pendingWorker
+// (the stop confirmation) share it, so every scan recovers the same inventory.
+func sessionConfirmedParents(procs []process, seen map[int]bool, helperPID int) []hiddenParent {
+	var out []hiddenParent
+	for _, u := range unreachableUnreadableParents(procs, seen) {
+		related, err := inHelperSession(u.pid, helperPID)
+		switch {
+		case err != nil:
+			out = append(out, hiddenParent{pid: u.pid, worker: u.worker, err: fmt.Errorf("worker inventory is incomplete: process details of PID %d, the parent of worker PID %d, are unreadable: %w", u.pid, u.worker, err)})
+		case related:
+			out = append(out, hiddenParent{pid: u.pid, worker: u.worker, recovered: true, err: fmt.Errorf("worker inventory is incomplete: process details of PID %d, the parent of worker PID %d, are unreadable", u.pid, u.worker)})
+		}
+	}
+	return out
+}
+
+// sandboxAncestry returns the PIDs below the helper in the parent-process
+// tree, including the PIDs below an unreadable parent that the session of the
+// helper confirms (see sessionConfirmedParents), and the hidden parents that
+// make the inventory incomplete. A worker that left the session of the helper
+// behind such a parent is below the helper too, so it belongs to the sandbox.
+func sandboxAncestry(procs []process, helperPID int) (below map[int]bool, hidden []hiddenParent) {
+	_, below = walkGroups(procs, []int{helperPID}, nil)
+	hidden = sessionConfirmedParents(procs, below, helperPID)
+	var roots []int
+	for _, h := range hidden {
+		if h.recovered {
+			roots = append(roots, h.pid)
+		}
+	}
+	if len(roots) > 0 {
+		_, more := walkGroups(procs, roots, nil)
+		for pid := range more {
+			below[pid] = true
+		}
+	}
+	return below, hidden
 }
 
 // inSandbox reports whether the process pid belongs to the sandbox of the
@@ -188,17 +257,11 @@ func descendantGroups(ctx context.Context, rootPID int, list func(context.Contex
 	// the helper. Decide for each such parent whether it can be below the
 	// helper and, if so, walk on from it.
 	var roots []int
-	for _, u := range unreachableUnreadableParents(procs, seen) {
-		related, err := inHelperSession(u.pid, rootPID)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("worker inventory is incomplete: process details of PID %d, the parent of worker PID %d, are unreadable: %w", u.pid, u.worker, err))
-			continue
+	for _, h := range sessionConfirmedParents(procs, seen, rootPID) {
+		errs = append(errs, h.err)
+		if h.recovered {
+			roots = append(roots, h.pid)
 		}
-		if !related {
-			continue
-		}
-		errs = append(errs, fmt.Errorf("worker inventory is incomplete: process details of PID %d, the parent of worker PID %d, are unreadable", u.pid, u.worker))
-		roots = append(roots, u.pid)
 	}
 	if len(roots) > 0 {
 		more, _ := walkGroups(procs, roots, exclude)
@@ -311,9 +374,46 @@ func confirmUnreadable(p process, groups map[int]bool) error {
 	return nil
 }
 
+// ownedGroups returns the groups of groups that belong to the sandbox
+// according to procs. A group belongs to it when at least one current member
+// belongs to the sandbox (see inSandbox). That member proves the group ID
+// names a worker group and not an unrelated group that took the ID over, so
+// every current member of the group, also one that was reparented to another
+// process and fails the ancestry test itself, must be stopped. below holds the
+// PIDs below the helper (see sandboxAncestry). When a lookup fails, it
+// returns the process and the error.
+func ownedGroups(procs []process, helperPID int, below map[int]bool, groups map[int]bool) (map[int]bool, process, error) {
+	owned := map[int]bool{}
+	for _, p := range procs {
+		if p.unreadable || !groups[p.pgid] || owned[p.pgid] {
+			continue
+		}
+		member, err := p.stillInGroup()
+		if err != nil {
+			return nil, p, err
+		}
+		if !member {
+			continue
+		}
+		inside, err := inSandbox(p.pid, helperPID, below)
+		if err != nil {
+			return nil, p, err
+		}
+		if inside {
+			owned[p.pgid] = true
+		}
+	}
+	return owned, process{}, nil
+}
+
 // pendingWorker returns the first worker whose stop still needs confirmation.
 // A zero process and a nil error mean that no workers remain unconfirmed.
 // It adds to groups the groups that a listing shows below the helper.
+//
+// Each scan decides for each tracked group, from its own listing, whether the
+// group belongs to the sandbox (see ownedGroups), then checks every current
+// member of an owned group. Before it sends the stop again, it checks that
+// the group still has a member that belongs to the sandbox.
 func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, error) {
 	// Without a helper there is no process tree to find more groups in.
 	if len(groups) == 0 && v.helper.pid == 0 {
@@ -335,7 +435,11 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 		return process{}, err
 	}
 	confirmed := make(map[int]int)
-	_, below := walkGroups(procs, []int{v.helper.pid}, nil)
+	below, _ := sandboxAncestry(procs, v.helper.pid)
+	owned, failed, err := ownedGroups(procs, v.helper.pid, below, groups)
+	if err != nil {
+		return failed, err
+	}
 	for _, p := range procs {
 		if err := ctx.Err(); err != nil {
 			return process{}, err
@@ -351,19 +455,15 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 		if !groups[p.pgid] {
 			continue
 		}
+		if !owned[p.pgid] {
+			// The worker group ended and its ID names an unrelated group now.
+			continue
+		}
 		member, err := p.stillInGroup()
 		if err != nil {
 			return p, err
 		}
 		if !member {
-			continue
-		}
-		owned, err := inSandbox(p.pid, v.helper.pid, below)
-		if err != nil {
-			return p, err
-		}
-		if !owned {
-			// The worker group ended and its ID names an unrelated group now.
 			continue
 		}
 		stopped, err := observe(ctx, p.pid)
@@ -379,7 +479,12 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 				return p, err
 			}
 			// A child forked after the first signal can still be running
-			// in a discovered group. Send the stop again to reach it.
+			// in a discovered group. Send the stop again to reach it, as
+			// long as a member of the sandbox keeps the group ID.
+			stillOwned, err := groupHasSandboxMember(procs, v.helper.pid, below, p.pgid)
+			if err != nil || !stillOwned {
+				return p, err
+			}
 			if err := signalGroupID(p.pgid, sigStop); err != nil {
 				return p, fmt.Errorf("stop exec worker group %d again: %w", p.pgid, err)
 			}
@@ -397,7 +502,11 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 	if err := v.trackDescendants(ctx, procs, groups); err != nil {
 		return process{}, err
 	}
-	_, below = walkGroups(procs, []int{v.helper.pid}, nil)
+	below, _ = sandboxAncestry(procs, v.helper.pid)
+	owned, failed, err = ownedGroups(procs, v.helper.pid, below, groups)
+	if err != nil {
+		return failed, err
+	}
 	for _, p := range procs {
 		if p.unreadable {
 			// A worker that became unreadable after the first listing is
@@ -410,19 +519,26 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 		if !groups[p.pgid] || confirmed[p.pid] == p.pgid {
 			continue
 		}
+		if !owned[p.pgid] {
+			continue
+		}
 		member, err := p.stillInGroup()
 		if err != nil {
 			return p, err
 		}
-		if !member {
-			continue
-		}
-		owned, err := inSandbox(p.pid, v.helper.pid, below)
-		if err != nil || owned {
-			return p, err
+		if member {
+			return p, nil
 		}
 	}
 	return process{}, nil
+}
+
+// groupHasSandboxMember reports whether the group pgid still has a current
+// member in procs that belongs to the sandbox. below holds the PIDs below the
+// helper.
+func groupHasSandboxMember(procs []process, helperPID int, below map[int]bool, pgid int) (bool, error) {
+	owned, _, err := ownedGroups(procs, helperPID, below, map[int]bool{pgid: true})
+	return owned[pgid], err
 }
 
 // trackDescendants adds to groups the process group of every process that
