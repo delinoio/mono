@@ -36,6 +36,8 @@ A native `POST` to `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/
 
 Apply the tool name and type policies of the guard to every tool call block in requests and responses, including Anthropic `mcp_tool_use` blocks. An `mcp_tool_use` block has the tool type `mcp`.
 
+Serialize every multipart/form-data request again from the values that admission validated, in `Parse` as well as in `Resolve`, also for `/v1/files` and for a request whose model does not change. Write each part with a new `Content-Disposition` that has only the parsed `name` and, when the client sent one, the decoded `filename`, plus at most one `Content-Type`, and set the request content type to the one of the new body. Keep the file bytes, the part order, repeated fields and part content types. Reject a part with more than one `Content-Disposition` or `Content-Type` header. Forward no other part header, no preamble and no epilogue, so that a provider with other parsing rules reads the same fields.
+
 Accept the envelopes that the supported coding agents send on ordinary calls and forward them unchanged: the `beta` query parameter, `context_management` and `safeguards` for `/v1/messages`, `beta` and `context_management` for its token count, and `client_metadata` for `/v1/responses`. Equal credentials in more than one header identify one caller. Reject different credentials.
 
 Tool policies also cover a provider tool that a request enables without a tool list. A non-null `web_search_options` of `/v1/chat/completions`, including an empty object, is the tool with name and type `web_search`. Decide it before a provider call.
