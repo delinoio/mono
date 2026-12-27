@@ -167,6 +167,9 @@ h2 {
 .breadcrumb {
   margin: 0 0 8px;
   font-size: 0.875rem;
+  /* A long billing account name without break opportunities would push the
+     page into horizontal scroll, so break it anywhere. */
+  overflow-wrap: anywhere;
 }
 
 .page-header {
@@ -937,8 +940,15 @@ h1[tabindex="-1"]:focus {
   justify-content: space-between;
 }
 
+/* Wraps a `Switch` whose label and description the row already shows, so only
+   the control is visible. The `.dui-switch-text` label stays for assistive
+   technology. */
 .switch-control-only {
-  width: auto !important;
+  flex: none;
+}
+
+.preferences-switch-row .switch-control-only .dui-switch-field {
+  width: auto;
 }
 
 .switch-control-only .dui-switch-text {
@@ -958,6 +968,16 @@ h1[tabindex="-1"]:focus {
   margin: 0 0 10px;
   font-size: 0.875rem;
   font-weight: 700;
+}
+
+/* The blocker sentence and its action name the billing account. The list clips
+   its overflow, so a long name without break opportunities must wrap inside
+   the row. */
+.deletion-checklist .list-main > .muted,
+.deletion-checklist .service-card-link {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .checklist-row-blocked {

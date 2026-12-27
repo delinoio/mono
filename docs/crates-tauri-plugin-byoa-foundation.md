@@ -44,6 +44,7 @@ tauri::Builder::default().plugin(tauri_plugin_byoa::init(|app| {
 - `createTauriTransport()` returns a [`Transport`](protos-byoa-contract.md#typescript-package).
 - `connect` rejects with `CommandNotFound` when the plugin does not find `byoa`, and with `StartFailed` for each other failure, for example a missing plugin or permission.
 - After `close()`, the transport reports `Closed` at once and ignores later messages. The process can need some seconds to end.
+- A `send` that is pending or queued when the connection ends rejects with the reason that ended the connection if the plugin rejects it: `Closed` after `close()`, and `UnexpectedExit` after an unexpected exit. A rejection while the connection is open has the reason `UnexpectedExit`. A `send` that starts after the end rejects with `Closed`.
 - `@tauri-apps/api` is a peer dependency. The package accepts the version that `delidev` uses and the version that the last `byoa` release needs, so that applications on that release can install it. It uses only `@tauri-apps/api/core`, which is the same in both versions. The package does not import React or `@delino/byoa-react`.
 
 ## Storage

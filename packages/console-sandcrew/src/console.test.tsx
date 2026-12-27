@@ -7779,4 +7779,101 @@ describe("notification click routing in the router", () => {
     expect(window.history.length).toBe(before + 1);
     expect(events).toEqual([{ ready: true, protocol: 2 }, { committed: true }]);
   });
+
+  // The console embed mounts the router, so the tab shows `/{slug}/sandcrew/…`
+  // while the worker still sends `/orgs/{org}/…`.
+  describe("in a mounted console", () => {
+    const mount = { slug: "acme", organizationId: ACME };
+    const MOUNTED_CHAT = "/acme/sandcrew/sessions/s1";
+
+    afterEach(() => {
+      rs.restoreAllMocks();
+    });
+
+    function renderAt(path: string) {
+      window.history.replaceState(null, "", path);
+      render(
+        <RouterProvider mount={mount}>
+          <Probe />
+        </RouterProvider>,
+      );
+      return {
+        before: window.history.length,
+        push: rs.spyOn(window.history, "pushState"),
+      };
+    }
+
+    test.each([
+      {
+        name: "claim and go",
+        messages: [{ commit: true, protocol: 2 }, { go: true }],
+        answers: [{ claimed: true }, { committed: true }],
+      },
+      {
+        name: "a commit without a protocol",
+        messages: [{ commit: true }],
+        answers: [{ committed: true }],
+      },
+    ])(
+      "a tab that already shows the chat adds no history entry after $name",
+      async ({ messages, answers }) => {
+        const { before, push } = renderAt(MOUNTED_CHAT);
+        const { port, events } = deliver(CHAT);
+        await tick();
+        for (const message of messages) {
+          port.postMessage(message);
+          await tick();
+        }
+        expect(push).not.toHaveBeenCalled();
+        expect(window.location.pathname).toBe(MOUNTED_CHAT);
+        expect(window.history.length).toBe(before);
+        expect(events).toEqual([{ ready: true, protocol: 2 }, ...answers]);
+      },
+    );
+
+    test("a tab that shows another chat adds one history entry after go", async () => {
+      const { before, push } = renderAt(MOUNTED_CHAT);
+      const { port, events } = deliver(`/orgs/${ACME}/sessions/s2`);
+      await tick();
+      port.postMessage({ commit: true, protocol: 2 });
+      await tick();
+      // A claim does not navigate: only `go` does.
+      expect(push).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe(MOUNTED_CHAT);
+      port.postMessage({ go: true });
+      await tick();
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(window.location.pathname).toBe("/acme/sandcrew/sessions/s2");
+      expect(window.history.length).toBe(before + 1);
+      expect(events).toEqual([
+        { ready: true, protocol: 2 },
+        { claimed: true },
+        { committed: true },
+      ]);
+    });
+
+    test.each([
+      {
+        name: "a target outside the organization's sessions",
+        path: MOUNTED_CHAT,
+        target: `/orgs/${ACME}/`,
+      },
+      {
+        name: "a click on the sign-in callback",
+        path: "/callback?code=abc&state=xyz",
+        target: CHAT,
+      },
+    ])("declines $name", async ({ path, target }) => {
+      const { before, push } = renderAt(path);
+      const { port, events } = deliver(target);
+      await tick();
+      port.postMessage({ commit: true, protocol: 2 });
+      port.postMessage({ go: true });
+      await tick();
+      expect(events).toEqual([{ ready: false }]);
+      expect(push).not.toHaveBeenCalled();
+      expect(window.location.pathname + window.location.search).toBe(path);
+      expect(window.history.length).toBe(before);
+    });
+  });
 });

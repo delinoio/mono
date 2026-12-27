@@ -224,6 +224,14 @@ func indentation(data []byte, offset int) (string, bool) {
 	return string(line), len(bytes.TrimLeft(line, " \t")) == 0
 }
 
+// leadingSpace returns the white space that starts the line of offset. It is
+// the prefix for json.Indent, which writes the prefix after every newline, so
+// the other text of a line must not be part of it.
+func leadingSpace(data []byte, offset int) string {
+	line := data[bytes.LastIndexByte(data[:offset], '\n')+1:]
+	return string(line[:len(line)-len(bytes.TrimLeft(line, " \t"))])
+}
+
 func splice(data []byte, start, end int, text string) []byte {
 	return slices.Concat(data[:start], []byte(text), data[end:])
 }
@@ -257,8 +265,7 @@ func (c jsonConfig) set(data []byte, path []string, raw string) ([]byte, error) 
 		if i := node.member(key); i >= 0 {
 			if depth == len(path)-1 {
 				old := node.members[i].node
-				prefix, _ := indentation(data, node.members[i].start)
-				return splice(data, old.start, old.end, layout(raw, strings.TrimLeft(prefix, "\n"))), nil
+				return splice(data, old.start, old.end, layout(raw, leadingSpace(data, node.members[i].start))), nil
 			}
 			node = node.members[i].node
 			continue
@@ -275,8 +282,7 @@ func (c jsonConfig) set(data []byte, path []string, raw string) ([]byte, error) 
 
 func insertMember(data []byte, node jsonNode, unit string, text func(string) string) []byte {
 	if len(node.members) == 0 {
-		line := data[bytes.LastIndexByte(data[:node.start], '\n')+1:]
-		outer := string(line[:len(line)-len(bytes.TrimLeft(line, " \t"))])
+		outer := leadingSpace(data, node.start)
 		inner := "\n" + outer + unit + text(outer+unit)
 		end := node.start + 1
 		if len(bytes.TrimSpace(data[end:node.end-1])) == 0 {

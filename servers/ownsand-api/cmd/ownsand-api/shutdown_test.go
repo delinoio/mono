@@ -773,7 +773,6 @@ func TestServerShutdownRetainsListenerCloseFailure(t *testing.T) {
 				var logs bytes.Buffer
 				logger := slog.New(slog.NewJSONHandler(&logs, nil))
 				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
 				exited := make(chan struct{})
 				done := make(chan error, 1)
 				go func() {
@@ -781,7 +780,12 @@ func TestServerShutdownRetainsListenerCloseFailure(t *testing.T) {
 					done <- runServers(ctx, func() {}, newServer(handler, logger), public, logger, 3*time.Second,
 						func() {}, func() {}, &fakeUsage{drain: func(context.Context) error { return nil }}, metricsSrv, metrics)
 				}()
-				defer joinShutdownServer(t, exited)
+				// Cancel before joining, so that an early t.Fatal does not leave the
+				// join waiting on a server that is still serving.
+				defer func() {
+					cancel()
+					joinShutdownServer(t, exited)
+				}()
 
 				client := &http.Client{Transport: &http.Transport{}}
 				t.Cleanup(client.CloseIdleConnections)

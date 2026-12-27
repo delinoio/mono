@@ -140,6 +140,99 @@ test("reports the end of the process once", async () => {
   ).rejects.toMatchObject({ reason: "closed" });
 });
 
+/** Stands in for a plugin that keeps each `send` pending. */
+function pendingPlugin() {
+  const calls: string[] = [];
+  const sends: PromiseWithResolvers<void>[] = [];
+  let emit: Emit = () => {};
+  mockIPC((command, payload) => {
+    calls.push(command);
+    if (command === "plugin:byoa|connect") {
+      const { events } = payload as { events: Channel };
+      emit = (event) => events.onmessage(event);
+      return 7;
+    }
+    if (command === "plugin:byoa|send") {
+      const send = Promise.withResolvers<void>();
+      sends.push(send);
+      return send.promise;
+    }
+  });
+  return { calls, sends, emit: (event: unknown) => emit(event) };
+}
+
+/** The plugin rejects a line for a connection that it removed with `null`. */
+const notConnected = null;
+
+test("rejects a pending send as closed after close()", async () => {
+  for (const error of [notConnected, "the line was not written"]) {
+    const { sends, emit } = pendingPlugin();
+    const target = handlers();
+    const connection = await createTauriTransport().connect(target);
+    await nextTask();
+    const sending = connection.send(create(ClientMessageSchema, { id: "1" }));
+    const rejected = expect(sending).rejects.toMatchObject({
+      name: "TransportError",
+      reason: "closed",
+      cause: error,
+    });
+    await rs.waitFor(() => expect(sends).toHaveLength(1));
+    await connection.close();
+    sends[0]?.reject(error);
+    await rejected;
+    emit(line("late"));
+    emit({ type: "closed", reason: "unexpected-exit" });
+    expect(target.reasons).toEqual(["closed"]);
+    expect(target.messages).toEqual([]);
+  }
+});
+
+test("rejects a queued send as closed after close()", async () => {
+  const { sends } = pendingPlugin();
+  const target = handlers();
+  const connection = await createTauriTransport().connect(target);
+  await nextTask();
+  const first = connection.send(create(ClientMessageSchema, { id: "1" }));
+  const second = connection.send(create(ClientMessageSchema, { id: "2" }));
+  const rejected = expect(second).rejects.toMatchObject({ reason: "closed" });
+  await rs.waitFor(() => expect(sends).toHaveLength(1));
+  await connection.close();
+  sends[0]?.resolve();
+  await first;
+  await rs.waitFor(() => expect(sends).toHaveLength(2));
+  sends[1]?.reject(notConnected);
+  await rejected;
+  expect(target.reasons).toEqual(["closed"]);
+});
+
+test("rejects a pending send as an unexpected exit", async () => {
+  const { sends, emit } = pendingPlugin();
+  const target = handlers();
+  const connection = await createTauriTransport().connect(target);
+  await nextTask();
+  const sending = connection.send(create(ClientMessageSchema, { id: "1" }));
+  const rejected = expect(sending).rejects.toMatchObject({
+    reason: "unexpected-exit",
+  });
+  await rs.waitFor(() => expect(sends).toHaveLength(1));
+  emit({ type: "closed", reason: "unexpected-exit" });
+  // A later close() does not change why the connection ended.
+  await connection.close();
+  sends[0]?.reject(notConnected);
+  await rejected;
+  expect(target.reasons).toEqual(["unexpected-exit"]);
+});
+
+test("does not send after close()", async () => {
+  const { calls } = pendingPlugin();
+  const connection = await createTauriTransport().connect(handlers());
+  await connection.close();
+  await expect(
+    connection.send(create(ClientMessageSchema, { id: "1" })),
+  ).rejects.toMatchObject({ reason: "closed" });
+  expect(calls).toEqual(["plugin:byoa|connect", "plugin:byoa|close"]);
+});
+
 test("closes the connection", async () => {
   const { calls, emit } = plugin();
   const target = handlers();
