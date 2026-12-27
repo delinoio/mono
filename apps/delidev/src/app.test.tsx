@@ -2177,6 +2177,69 @@ test("loads AI Gateway usage totals without unsupported day grouping and buckets
   expect(usageInputs).toEqual([{}]);
 });
 
+test("renders Gateway request traces using string Status, DurationMS, and MicroUSD", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "request.list") {
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify([
+            {
+              ID: "req-fail",
+              Provider: "anthropic",
+              Model: "claude-sonnet-4",
+              Status: "failed",
+              DurationMS: 412,
+              MicroUSD: 1_500_000,
+            },
+            {
+              ID: "req-unc",
+              Provider: "openai",
+              Model: "gpt-5",
+              Status: "uncertain",
+              DurationMS: 250,
+              MicroUSD: 0,
+            },
+            {
+              ID: "req-ok",
+              Provider: "anthropic",
+              Model: "claude-sonnet-4",
+              Status: "completed",
+              DurationMS: 95,
+              MicroUSD: 500_000,
+            },
+          ]),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  fireEvent.click(await screen.findByRole("tab", { name: "Observability" }));
+  const failedBadge = await screen.findByText("failed");
+  expect(failedBadge.getAttribute("data-variant")).toBe("danger");
+  expect(screen.getByText("uncertain").getAttribute("data-variant")).toBe(
+    "warning",
+  );
+  expect(screen.getByText("completed").getAttribute("data-variant")).toBe(
+    "success",
+  );
+  expect(screen.getByText(/412 ms/)).toBeTruthy();
+  expect(screen.getByText(/\$1\.50/)).toBeTruthy();
+});
+
 test("invites organization members and creates session secrets in Workspace Admin", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),

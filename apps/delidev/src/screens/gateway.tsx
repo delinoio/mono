@@ -82,14 +82,42 @@ interface GatewayAlias {
   Routes?: Array<{ Provider?: string; Model?: string }>;
 }
 
+enum GatewayTraceStatus {
+  Completed = "completed",
+  Reconciled = "reconciled",
+  Failed = "failed",
+  Denied = "denied",
+  Uncertain = "uncertain",
+  Cancelled = "cancelled",
+  Running = "running",
+  Queued = "queued",
+}
+
 interface GatewayRequestRecord {
   ID?: string;
+  Alias?: string;
   Model?: string;
   Provider?: string;
-  Status?: number;
-  LatencyMS?: number;
-  CostMicroUSD?: number | string;
-  CreatedAt?: string;
+  Status?: string;
+  DurationMS?: number;
+  MicroUSD?: number | string;
+  At?: string;
+}
+
+function traceBadgeVariant(status: string | undefined): BadgeVariant {
+  switch (status?.toLowerCase()) {
+    case GatewayTraceStatus.Completed:
+    case GatewayTraceStatus.Reconciled:
+      return BadgeVariant.Success;
+    case GatewayTraceStatus.Failed:
+    case GatewayTraceStatus.Denied:
+      return BadgeVariant.Danger;
+    case GatewayTraceStatus.Uncertain:
+    case GatewayTraceStatus.Cancelled:
+      return BadgeVariant.Warning;
+    default:
+      return BadgeVariant.Neutral;
+  }
 }
 
 interface GatewayUsageTotals {
@@ -875,31 +903,37 @@ export function GatewayWorkspace({
               <EmptyState title={t("gateway.noRequests")} />
             ) : (
               <ul className="list">
-                {requests.data.map((r, index) => (
-                  <li key={r.ID ?? String(index)} className="list-row">
-                    <div className="list-main">
-                      <span className="list-title mono">
-                        {r.Provider}/{r.Model}
-                      </span>
-                      <span className="list-sub">
-                        {r.ID}
-                        {r.LatencyMS ? ` · ${r.LatencyMS} ms` : ""}
-                        {r.CostMicroUSD
-                          ? ` · ${formatUsd(toBigIntMicros(r.CostMicroUSD), lang)}`
-                          : ""}
-                      </span>
-                    </div>
-                    <Badge
-                      variant={
-                        r.Status && r.Status >= 400
-                          ? BadgeVariant.Danger
-                          : BadgeVariant.Success
-                      }
-                    >
-                      {r.Status ?? 200}
-                    </Badge>
-                  </li>
-                ))}
+                {requests.data.map((r, index) => {
+                  const statusLabel = r.Status?.trim() || "unknown";
+                  const costMicros =
+                    r.MicroUSD !== undefined
+                      ? toBigIntMicros(r.MicroUSD)
+                      : null;
+                  const targetLabel =
+                    [r.Provider, r.Model].filter(Boolean).join("/") ||
+                    r.Alias ||
+                    r.ID ||
+                    "—";
+                  return (
+                    <li key={r.ID ?? String(index)} className="list-row">
+                      <div className="list-main">
+                        <span className="list-title mono">{targetLabel}</span>
+                        <span className="list-sub">
+                          {r.ID}
+                          {typeof r.DurationMS === "number"
+                            ? ` · ${r.DurationMS} ms`
+                            : ""}
+                          {costMicros !== null && costMicros > 0n
+                            ? ` · ${formatUsd(costMicros, lang)}`
+                            : ""}
+                        </span>
+                      </div>
+                      <Badge variant={traceBadgeVariant(r.Status)}>
+                        {statusLabel}
+                      </Badge>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </SectionCard>
