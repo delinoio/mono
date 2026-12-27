@@ -80,6 +80,19 @@ export default defineConfig(async (env) => {
           new rspack.NormalModuleReplacementPlugin(
             /^\.\/(mock\/mock-api\.ts|App\.tsx)$/,
             (request) => {
+              if (
+                request.request === "./App.tsx" &&
+                request.contextInfo.issuer ===
+                  fileURLToPath(
+                    new URL(
+                      "../../../packages/console-sandrun/src/embed.tsx",
+                      import.meta.url,
+                    ),
+                  )
+              ) {
+                request.request = "../e2e/embedded-console-fixture.tsx";
+                return;
+              }
               const product = ["ownsand", "sandrun"].find(
                 (name) =>
                   request.contextInfo.issuer ===
