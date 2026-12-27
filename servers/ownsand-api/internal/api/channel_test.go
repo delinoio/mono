@@ -39,6 +39,12 @@ import (
 func setupAgent(t *testing.T, env *testenv.Env, org *testenv.Org, limits *ownsandv1.DeviceLimits) (*testenv.Device, *testenv.FakeAgent) {
 	t.Helper()
 	dev := env.EnrollDeviceT(t, org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+	return dev, connectAgent(t, env, org, dev, limits)
+}
+
+// connectAgent sets the limits of an enrolled device and connects its agent.
+func connectAgent(t *testing.T, env *testenv.Env, org *testenv.Org, dev *testenv.Device, limits *ownsandv1.DeviceLimits) *testenv.FakeAgent {
+	t.Helper()
 	if limits == nil {
 		limits = &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100}
 	}
@@ -49,7 +55,7 @@ func setupAgent(t *testing.T, env *testenv.Env, org *testenv.Org, limits *ownsan
 	}
 	agent := env.NewFakeAgentT(t, dev)
 	agent.Connect()
-	return dev, agent
+	return agent
 }
 
 // TestHeartbeatStoresUpdateState checks that a heartbeat stores the update

@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file delino/accounts/v1/credit.proto.
  */
 export const file_delino_accounts_v1_credit: GenFile = /*@__PURE__*/
-  fileDesc("Ch9kZWxpbm8vYWNjb3VudHMvdjEvY3JlZGl0LnByb3RvEhJkZWxpbm8uYWNjb3VudHMudjEimAMKC0xlZGdlckVudHJ5EhcKD2xlZGdlcl9lbnRyeV9pZBgBIAEoCRIaChJiaWxsaW5nX2FjY291bnRfaWQYAiABKAkSMQoEa2luZBgDIAEoDjIjLmRlbGluby5hY2NvdW50cy52MS5MZWRnZXJFbnRyeUtpbmQSGQoRYW1vdW50X3VzZF9taWNyb3MYBCABKAMSIAoYYmFsYW5jZV9hZnRlcl91c2RfbWljcm9zGAUgASgDEi8KC2NyZWF0ZV90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIdChVwYWRkbGVfdHJhbnNhY3Rpb25faWQYByABKAkSFwoPY3JlZGl0X2dyYW50X2lkGAggASgJEg8KB3NlcnZpY2UYCSABKAkSFwoPb3JnYW5pemF0aW9uX2lkGAogASgJEg0KBW1ldGVyGAsgASgJEjAKDHdpbmRvd19zdGFydBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIcXVhbnRpdHkYDSABKAMilwIKC0NyZWRpdEdyYW50EhcKD2NyZWRpdF9ncmFudF9pZBgBIAEoCRIzCgZzb3VyY2UYAiABKA4yIy5kZWxpbm8uYWNjb3VudHMudjEuTGVkZ2VyRW50cnlLaW5kEhsKE29yaWdpbmFsX3VzZF9taWNyb3MYAyABKAMSHAoUcmVtYWluaW5nX3VzZF9taWNyb3MYBCABKAMSHQoVcGFkZGxlX3RyYW5zYWN0aW9uX2lkGAUgASgJEi8KC2NyZWF0ZV90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtleHBpcmVfdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAitgEKDFN1YnNjcmlwdGlvbhI2CgZzdGF0dXMYASABKA4yJi5kZWxpbm8uYWNjb3VudHMudjEuU3Vic2NyaXB0aW9uU3RhdHVzEhwKFGNhbmNlbF9hdF9wZXJpb2RfZW5kGAIgASgIEjYKEmN1cnJlbnRfcGVyaW9kX2VuZBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASGAoQcHJpY2VfdXNkX21pY3JvcxgEIAEoAyK9AQoRQXV0b1RvcFVwU2V0dGluZ3MSDwoHZW5hYmxlZBgBIAEoCBIcChR0aHJlc2hvbGRfdXNkX21pY3JvcxgCIAEoAxIZChFhbW91bnRfdXNkX21pY3JvcxgDIAEoAxIeChZtb250aGx5X2NhcF91c2RfbWljcm9zGAQgASgDEhwKFGNvbnNlY3V0aXZlX2ZhaWx1cmVzGAUgASgFEiAKGG1vbnRoX3RvX2RhdGVfdXNkX21pY3JvcxgGIAEoAyI5Cg1BbGVydFNldHRpbmdzEigKIGxvd19iYWxhbmNlX3RocmVzaG9sZF91c2RfbWljcm9zGAEgASgDIqcBCgdJbnZvaWNlEh0KFXBhZGRsZV90cmFuc2FjdGlvbl9pZBgBIAEoCRIxCgRraW5kGAIgASgOMiMuZGVsaW5vLmFjY291bnRzLnYxLkxlZGdlckVudHJ5S2luZBIZChFhbW91bnRfdXNkX21pY3JvcxgDIAEoAxIvCgtjcmVhdGVfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiLwoRR2V0QmFsYW5jZVJlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJImgKEkdldEJhbGFuY2VSZXNwb25zZRIaChJiYWxhbmNlX3VzZF9taWNyb3MYASABKAMSNgoNY3JlZGl0X2dyYW50cxgCIAMoCzIfLmRlbGluby5hY2NvdW50cy52MS5DcmVkaXRHcmFudCJdChhMaXN0TGVkZ2VyRW50cmllc1JlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJIm0KGUxpc3RMZWRnZXJFbnRyaWVzUmVzcG9uc2USNwoObGVkZ2VyX2VudHJpZXMYASADKAsyHy5kZWxpbm8uYWNjb3VudHMudjEuTGVkZ2VyRW50cnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIjQKFkdldFN1YnNjcmlwdGlvblJlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJIlEKF0dldFN1YnNjcmlwdGlvblJlc3BvbnNlEjYKDHN1YnNjcmlwdGlvbhgBIAEoCzIgLmRlbGluby5hY2NvdW50cy52MS5TdWJzY3JpcHRpb24iNgoYU3RhcnRTdWJzY3JpcHRpb25SZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCSKIAQoZU3RhcnRTdWJzY3JpcHRpb25SZXNwb25zZRIdChVwYWRkbGVfdHJhbnNhY3Rpb25faWQYASABKAkSNgoMc3Vic2NyaXB0aW9uGAIgASgLMiAuZGVsaW5vLmFjY291bnRzLnYxLlN1YnNjcmlwdGlvbhIUCgxjaGVja291dF91cmwYAyABKAkiNwoZQ2FuY2VsU3Vic2NyaXB0aW9uUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkiVAoaQ2FuY2VsU3Vic2NyaXB0aW9uUmVzcG9uc2USNgoMc3Vic2NyaXB0aW9uGAEgASgLMiAuZGVsaW5vLmFjY291bnRzLnYxLlN1YnNjcmlwdGlvbiI3ChlSZXN1bWVTdWJzY3JpcHRpb25SZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCSJUChpSZXN1bWVTdWJzY3JpcHRpb25SZXNwb25zZRI2CgxzdWJzY3JpcHRpb24YASABKAsyIC5kZWxpbm8uYWNjb3VudHMudjEuU3Vic2NyaXB0aW9uImQKEkNyZWF0ZVRvcFVwUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkSFwoPaWRlbXBvdGVuY3lfa2V5GAIgASgJEhkKEWFtb3VudF91c2RfbWljcm9zGAMgASgDIioKE0NyZWF0ZVRvcFVwUmVzcG9uc2USEwoLcGF5bWVudF91cmwYASABKAkiOQobR2V0QXV0b1RvcFVwU2V0dGluZ3NSZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCSJXChxHZXRBdXRvVG9wVXBTZXR0aW5nc1Jlc3BvbnNlEjcKCHNldHRpbmdzGAEgASgLMiUuZGVsaW5vLmFjY291bnRzLnYxLkF1dG9Ub3BVcFNldHRpbmdzInUKHlVwZGF0ZUF1dG9Ub3BVcFNldHRpbmdzUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkSNwoIc2V0dGluZ3MYAiABKAsyJS5kZWxpbm8uYWNjb3VudHMudjEuQXV0b1RvcFVwU2V0dGluZ3MiWgofVXBkYXRlQXV0b1RvcFVwU2V0dGluZ3NSZXNwb25zZRI3CghzZXR0aW5ncxgBIAEoCzIlLmRlbGluby5hY2NvdW50cy52MS5BdXRvVG9wVXBTZXR0aW5ncyI1ChdHZXRBbGVydFNldHRpbmdzUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkiTwoYR2V0QWxlcnRTZXR0aW5nc1Jlc3BvbnNlEjMKCHNldHRpbmdzGAEgASgLMiEuZGVsaW5vLmFjY291bnRzLnYxLkFsZXJ0U2V0dGluZ3MibQoaVXBkYXRlQWxlcnRTZXR0aW5nc1JlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEjMKCHNldHRpbmdzGAIgASgLMiEuZGVsaW5vLmFjY291bnRzLnYxLkFsZXJ0U2V0dGluZ3MiUgobVXBkYXRlQWxlcnRTZXR0aW5nc1Jlc3BvbnNlEjMKCHNldHRpbmdzGAEgASgLMiEuZGVsaW5vLmFjY291bnRzLnYxLkFsZXJ0U2V0dGluZ3MiWAoTTGlzdEludm9pY2VzUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkSEQoJcGFnZV9zaXplGAIgASgFEhIKCnBhZ2VfdG9rZW4YAyABKAkiXgoUTGlzdEludm9pY2VzUmVzcG9uc2USLQoIaW52b2ljZXMYASADKAsyGy5kZWxpbm8uYWNjb3VudHMudjEuSW52b2ljZRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiUQoUR2V0SW52b2ljZVVybFJlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEh0KFXBhZGRsZV90cmFuc2FjdGlvbl9pZBgCIAEoCSIsChVHZXRJbnZvaWNlVXJsUmVzcG9uc2USEwoLaW52b2ljZV91cmwYASABKAkq3AEKElN1YnNjcmlwdGlvblN0YXR1cxIjCh9TVUJTQ1JJUFRJT05fU1RBVFVTX1VOU1BFQ0lGSUVEEAASHAoYU1VCU0NSSVBUSU9OX1NUQVRVU19OT05FEAESHwobU1VCU0NSSVBUSU9OX1NUQVRVU19QRU5ESU5HEAISHgoaU1VCU0NSSVBUSU9OX1NUQVRVU19BQ1RJVkUQAxIgChxTVUJTQ1JJUFRJT05fU1RBVFVTX1BBU1RfRFVFEAQSIAocU1VCU0NSSVBUSU9OX1NUQVRVU19DQU5DRUxFRBAFKqsCCg9MZWRnZXJFbnRyeUtpbmQSIQodTEVER0VSX0VOVFJZX0tJTkRfVU5TUEVDSUZJRUQQABIpCiVMRURHRVJfRU5UUllfS0lORF9TVUJTQ1JJUFRJT05fQ1JFRElUEAESIwofTEVER0VSX0VOVFJZX0tJTkRfTUFOVUFMX1RPUF9VUBACEiEKHUxFREdFUl9FTlRSWV9LSU5EX0FVVE9fVE9QX1VQEAMSGwoXTEVER0VSX0VOVFJZX0tJTkRfVVNBR0UQBBIcChhMRURHRVJfRU5UUllfS0lORF9FWFBJUlkQBRIcChhMRURHRVJfRU5UUllfS0lORF9SRUZVTkQQBhIpCiVMRURHRVJfRU5UUllfS0lORF9DSEFSR0VCQUNLX1JFVkVSU0FMEAcytgsKDUNyZWRpdFNlcnZpY2USWwoKR2V0QmFsYW5jZRIlLmRlbGluby5hY2NvdW50cy52MS5HZXRCYWxhbmNlUmVxdWVzdBomLmRlbGluby5hY2NvdW50cy52MS5HZXRCYWxhbmNlUmVzcG9uc2UScAoRTGlzdExlZGdlckVudHJpZXMSLC5kZWxpbm8uYWNjb3VudHMudjEuTGlzdExlZGdlckVudHJpZXNSZXF1ZXN0Gi0uZGVsaW5vLmFjY291bnRzLnYxLkxpc3RMZWRnZXJFbnRyaWVzUmVzcG9uc2USagoPR2V0U3Vic2NyaXB0aW9uEiouZGVsaW5vLmFjY291bnRzLnYxLkdldFN1YnNjcmlwdGlvblJlcXVlc3QaKy5kZWxpbm8uYWNjb3VudHMudjEuR2V0U3Vic2NyaXB0aW9uUmVzcG9uc2UScAoRU3RhcnRTdWJzY3JpcHRpb24SLC5kZWxpbm8uYWNjb3VudHMudjEuU3RhcnRTdWJzY3JpcHRpb25SZXF1ZXN0Gi0uZGVsaW5vLmFjY291bnRzLnYxLlN0YXJ0U3Vic2NyaXB0aW9uUmVzcG9uc2UScwoSQ2FuY2VsU3Vic2NyaXB0aW9uEi0uZGVsaW5vLmFjY291bnRzLnYxLkNhbmNlbFN1YnNjcmlwdGlvblJlcXVlc3QaLi5kZWxpbm8uYWNjb3VudHMudjEuQ2FuY2VsU3Vic2NyaXB0aW9uUmVzcG9uc2UScwoSUmVzdW1lU3Vic2NyaXB0aW9uEi0uZGVsaW5vLmFjY291bnRzLnYxLlJlc3VtZVN1YnNjcmlwdGlvblJlcXVlc3QaLi5kZWxpbm8uYWNjb3VudHMudjEuUmVzdW1lU3Vic2NyaXB0aW9uUmVzcG9uc2USXgoLQ3JlYXRlVG9wVXASJi5kZWxpbm8uYWNjb3VudHMudjEuQ3JlYXRlVG9wVXBSZXF1ZXN0GicuZGVsaW5vLmFjY291bnRzLnYxLkNyZWF0ZVRvcFVwUmVzcG9uc2USeQoUR2V0QXV0b1RvcFVwU2V0dGluZ3MSLy5kZWxpbm8uYWNjb3VudHMudjEuR2V0QXV0b1RvcFVwU2V0dGluZ3NSZXF1ZXN0GjAuZGVsaW5vLmFjY291bnRzLnYxLkdldEF1dG9Ub3BVcFNldHRpbmdzUmVzcG9uc2USggEKF1VwZGF0ZUF1dG9Ub3BVcFNldHRpbmdzEjIuZGVsaW5vLmFjY291bnRzLnYxLlVwZGF0ZUF1dG9Ub3BVcFNldHRpbmdzUmVxdWVzdBozLmRlbGluby5hY2NvdW50cy52MS5VcGRhdGVBdXRvVG9wVXBTZXR0aW5nc1Jlc3BvbnNlEm0KEEdldEFsZXJ0U2V0dGluZ3MSKy5kZWxpbm8uYWNjb3VudHMudjEuR2V0QWxlcnRTZXR0aW5nc1JlcXVlc3QaLC5kZWxpbm8uYWNjb3VudHMudjEuR2V0QWxlcnRTZXR0aW5nc1Jlc3BvbnNlEnYKE1VwZGF0ZUFsZXJ0U2V0dGluZ3MSLi5kZWxpbm8uYWNjb3VudHMudjEuVXBkYXRlQWxlcnRTZXR0aW5nc1JlcXVlc3QaLy5kZWxpbm8uYWNjb3VudHMudjEuVXBkYXRlQWxlcnRTZXR0aW5nc1Jlc3BvbnNlEmEKDExpc3RJbnZvaWNlcxInLmRlbGluby5hY2NvdW50cy52MS5MaXN0SW52b2ljZXNSZXF1ZXN0GiguZGVsaW5vLmFjY291bnRzLnYxLkxpc3RJbnZvaWNlc1Jlc3BvbnNlEmQKDUdldEludm9pY2VVcmwSKC5kZWxpbm8uYWNjb3VudHMudjEuR2V0SW52b2ljZVVybFJlcXVlc3QaKS5kZWxpbm8uYWNjb3VudHMudjEuR2V0SW52b2ljZVVybFJlc3BvbnNlQj9aPWdpdGh1Yi5jb20vZGVsaW5vaW8vbW9uby9wcm90b3MvZGVsaW5vL2FjY291bnRzL3YxO2FjY291bnRzdjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
+  fileDesc("Ch9kZWxpbm8vYWNjb3VudHMvdjEvY3JlZGl0LnByb3RvEhJkZWxpbm8uYWNjb3VudHMudjEimAMKC0xlZGdlckVudHJ5EhcKD2xlZGdlcl9lbnRyeV9pZBgBIAEoCRIaChJiaWxsaW5nX2FjY291bnRfaWQYAiABKAkSMQoEa2luZBgDIAEoDjIjLmRlbGluby5hY2NvdW50cy52MS5MZWRnZXJFbnRyeUtpbmQSGQoRYW1vdW50X3VzZF9taWNyb3MYBCABKAMSIAoYYmFsYW5jZV9hZnRlcl91c2RfbWljcm9zGAUgASgDEi8KC2NyZWF0ZV90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIdChVwYWRkbGVfdHJhbnNhY3Rpb25faWQYByABKAkSFwoPY3JlZGl0X2dyYW50X2lkGAggASgJEg8KB3NlcnZpY2UYCSABKAkSFwoPb3JnYW5pemF0aW9uX2lkGAogASgJEg0KBW1ldGVyGAsgASgJEjAKDHdpbmRvd19zdGFydBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIcXVhbnRpdHkYDSABKAMilwIKC0NyZWRpdEdyYW50EhcKD2NyZWRpdF9ncmFudF9pZBgBIAEoCRIzCgZzb3VyY2UYAiABKA4yIy5kZWxpbm8uYWNjb3VudHMudjEuTGVkZ2VyRW50cnlLaW5kEhsKE29yaWdpbmFsX3VzZF9taWNyb3MYAyABKAMSHAoUcmVtYWluaW5nX3VzZF9taWNyb3MYBCABKAMSHQoVcGFkZGxlX3RyYW5zYWN0aW9uX2lkGAUgASgJEi8KC2NyZWF0ZV90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtleHBpcmVfdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAitgEKDFN1YnNjcmlwdGlvbhI2CgZzdGF0dXMYASABKA4yJi5kZWxpbm8uYWNjb3VudHMudjEuU3Vic2NyaXB0aW9uU3RhdHVzEhwKFGNhbmNlbF9hdF9wZXJpb2RfZW5kGAIgASgIEjYKEmN1cnJlbnRfcGVyaW9kX2VuZBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASGAoQcHJpY2VfdXNkX21pY3JvcxgEIAEoAyK9AQoRQXV0b1RvcFVwU2V0dGluZ3MSDwoHZW5hYmxlZBgBIAEoCBIcChR0aHJlc2hvbGRfdXNkX21pY3JvcxgCIAEoAxIZChFhbW91bnRfdXNkX21pY3JvcxgDIAEoAxIeChZtb250aGx5X2NhcF91c2RfbWljcm9zGAQgASgDEhwKFGNvbnNlY3V0aXZlX2ZhaWx1cmVzGAUgASgFEiAKGG1vbnRoX3RvX2RhdGVfdXNkX21pY3JvcxgGIAEoAyI5Cg1BbGVydFNldHRpbmdzEigKIGxvd19iYWxhbmNlX3RocmVzaG9sZF91c2RfbWljcm9zGAEgASgDIqcBCgdJbnZvaWNlEh0KFXBhZGRsZV90cmFuc2FjdGlvbl9pZBgBIAEoCRIxCgRraW5kGAIgASgOMiMuZGVsaW5vLmFjY291bnRzLnYxLkxlZGdlckVudHJ5S2luZBIZChFhbW91bnRfdXNkX21pY3JvcxgDIAEoAxIvCgtjcmVhdGVfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiLwoRR2V0QmFsYW5jZVJlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJImgKEkdldEJhbGFuY2VSZXNwb25zZRIaChJiYWxhbmNlX3VzZF9taWNyb3MYASABKAMSNgoNY3JlZGl0X2dyYW50cxgCIAMoCzIfLmRlbGluby5hY2NvdW50cy52MS5DcmVkaXRHcmFudCJdChhMaXN0TGVkZ2VyRW50cmllc1JlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJIm0KGUxpc3RMZWRnZXJFbnRyaWVzUmVzcG9uc2USNwoObGVkZ2VyX2VudHJpZXMYASADKAsyHy5kZWxpbm8uYWNjb3VudHMudjEuTGVkZ2VyRW50cnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIjQKFkdldFN1YnNjcmlwdGlvblJlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJIlEKF0dldFN1YnNjcmlwdGlvblJlc3BvbnNlEjYKDHN1YnNjcmlwdGlvbhgBIAEoCzIgLmRlbGluby5hY2NvdW50cy52MS5TdWJzY3JpcHRpb24iNgoYU3RhcnRTdWJzY3JpcHRpb25SZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCSKIAQoZU3RhcnRTdWJzY3JpcHRpb25SZXNwb25zZRIdChVwYWRkbGVfdHJhbnNhY3Rpb25faWQYASABKAkSNgoMc3Vic2NyaXB0aW9uGAIgASgLMiAuZGVsaW5vLmFjY291bnRzLnYxLlN1YnNjcmlwdGlvbhIUCgxjaGVja291dF91cmwYAyABKAkiNwoZQ2FuY2VsU3Vic2NyaXB0aW9uUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkiVAoaQ2FuY2VsU3Vic2NyaXB0aW9uUmVzcG9uc2USNgoMc3Vic2NyaXB0aW9uGAEgASgLMiAuZGVsaW5vLmFjY291bnRzLnYxLlN1YnNjcmlwdGlvbiI3ChlSZXN1bWVTdWJzY3JpcHRpb25SZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCSJUChpSZXN1bWVTdWJzY3JpcHRpb25SZXNwb25zZRI2CgxzdWJzY3JpcHRpb24YASABKAsyIC5kZWxpbm8uYWNjb3VudHMudjEuU3Vic2NyaXB0aW9uInkKEkNyZWF0ZVRvcFVwUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkSFwoPaWRlbXBvdGVuY3lfa2V5GAIgASgJEhkKEWFtb3VudF91c2RfbWljcm9zGAMgASgDEhMKC3JlcGxheV9vbmx5GAQgASgIIlYKFFRvcFVwUmVwbGF5UmVqZWN0aW9uEj4KBnJlYXNvbhgBIAEoDjIuLmRlbGluby5hY2NvdW50cy52MS5Ub3BVcFJlcGxheVJlamVjdGlvblJlYXNvbiIqChNDcmVhdGVUb3BVcFJlc3BvbnNlEhMKC3BheW1lbnRfdXJsGAEgASgJIjkKG0dldEF1dG9Ub3BVcFNldHRpbmdzUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkiVwocR2V0QXV0b1RvcFVwU2V0dGluZ3NSZXNwb25zZRI3CghzZXR0aW5ncxgBIAEoCzIlLmRlbGluby5hY2NvdW50cy52MS5BdXRvVG9wVXBTZXR0aW5ncyJ1Ch5VcGRhdGVBdXRvVG9wVXBTZXR0aW5nc1JlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEjcKCHNldHRpbmdzGAIgASgLMiUuZGVsaW5vLmFjY291bnRzLnYxLkF1dG9Ub3BVcFNldHRpbmdzIloKH1VwZGF0ZUF1dG9Ub3BVcFNldHRpbmdzUmVzcG9uc2USNwoIc2V0dGluZ3MYASABKAsyJS5kZWxpbm8uYWNjb3VudHMudjEuQXV0b1RvcFVwU2V0dGluZ3MiNQoXR2V0QWxlcnRTZXR0aW5nc1JlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJIk8KGEdldEFsZXJ0U2V0dGluZ3NSZXNwb25zZRIzCghzZXR0aW5ncxgBIAEoCzIhLmRlbGluby5hY2NvdW50cy52MS5BbGVydFNldHRpbmdzIm0KGlVwZGF0ZUFsZXJ0U2V0dGluZ3NSZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCRIzCghzZXR0aW5ncxgCIAEoCzIhLmRlbGluby5hY2NvdW50cy52MS5BbGVydFNldHRpbmdzIlIKG1VwZGF0ZUFsZXJ0U2V0dGluZ3NSZXNwb25zZRIzCghzZXR0aW5ncxgBIAEoCzIhLmRlbGluby5hY2NvdW50cy52MS5BbGVydFNldHRpbmdzIlgKE0xpc3RJbnZvaWNlc1JlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJIl4KFExpc3RJbnZvaWNlc1Jlc3BvbnNlEi0KCGludm9pY2VzGAEgAygLMhsuZGVsaW5vLmFjY291bnRzLnYxLkludm9pY2USFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIlEKFEdldEludm9pY2VVcmxSZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCRIdChVwYWRkbGVfdHJhbnNhY3Rpb25faWQYAiABKAkiLAoVR2V0SW52b2ljZVVybFJlc3BvbnNlEhMKC2ludm9pY2VfdXJsGAEgASgJKtwBChJTdWJzY3JpcHRpb25TdGF0dXMSIwofU1VCU0NSSVBUSU9OX1NUQVRVU19VTlNQRUNJRklFRBAAEhwKGFNVQlNDUklQVElPTl9TVEFUVVNfTk9ORRABEh8KG1NVQlNDUklQVElPTl9TVEFUVVNfUEVORElORxACEh4KGlNVQlNDUklQVElPTl9TVEFUVVNfQUNUSVZFEAMSIAocU1VCU0NSSVBUSU9OX1NUQVRVU19QQVNUX0RVRRAEEiAKHFNVQlNDUklQVElPTl9TVEFUVVNfQ0FOQ0VMRUQQBSqrAgoPTGVkZ2VyRW50cnlLaW5kEiEKHUxFREdFUl9FTlRSWV9LSU5EX1VOU1BFQ0lGSUVEEAASKQolTEVER0VSX0VOVFJZX0tJTkRfU1VCU0NSSVBUSU9OX0NSRURJVBABEiMKH0xFREdFUl9FTlRSWV9LSU5EX01BTlVBTF9UT1BfVVAQAhIhCh1MRURHRVJfRU5UUllfS0lORF9BVVRPX1RPUF9VUBADEhsKF0xFREdFUl9FTlRSWV9LSU5EX1VTQUdFEAQSHAoYTEVER0VSX0VOVFJZX0tJTkRfRVhQSVJZEAUSHAoYTEVER0VSX0VOVFJZX0tJTkRfUkVGVU5EEAYSKQolTEVER0VSX0VOVFJZX0tJTkRfQ0hBUkdFQkFDS19SRVZFUlNBTBAHKn4KGlRvcFVwUmVwbGF5UmVqZWN0aW9uUmVhc29uEi4KKlRPUF9VUF9SRVBMQVlfUkVKRUNUSU9OX1JFQVNPTl9VTlNQRUNJRklFRBAAEjAKLFRPUF9VUF9SRVBMQVlfUkVKRUNUSU9OX1JFQVNPTl9OT1RfQVZBSUxBQkxFEAEytgsKDUNyZWRpdFNlcnZpY2USWwoKR2V0QmFsYW5jZRIlLmRlbGluby5hY2NvdW50cy52MS5HZXRCYWxhbmNlUmVxdWVzdBomLmRlbGluby5hY2NvdW50cy52MS5HZXRCYWxhbmNlUmVzcG9uc2UScAoRTGlzdExlZGdlckVudHJpZXMSLC5kZWxpbm8uYWNjb3VudHMudjEuTGlzdExlZGdlckVudHJpZXNSZXF1ZXN0Gi0uZGVsaW5vLmFjY291bnRzLnYxLkxpc3RMZWRnZXJFbnRyaWVzUmVzcG9uc2USagoPR2V0U3Vic2NyaXB0aW9uEiouZGVsaW5vLmFjY291bnRzLnYxLkdldFN1YnNjcmlwdGlvblJlcXVlc3QaKy5kZWxpbm8uYWNjb3VudHMudjEuR2V0U3Vic2NyaXB0aW9uUmVzcG9uc2UScAoRU3RhcnRTdWJzY3JpcHRpb24SLC5kZWxpbm8uYWNjb3VudHMudjEuU3RhcnRTdWJzY3JpcHRpb25SZXF1ZXN0Gi0uZGVsaW5vLmFjY291bnRzLnYxLlN0YXJ0U3Vic2NyaXB0aW9uUmVzcG9uc2UScwoSQ2FuY2VsU3Vic2NyaXB0aW9uEi0uZGVsaW5vLmFjY291bnRzLnYxLkNhbmNlbFN1YnNjcmlwdGlvblJlcXVlc3QaLi5kZWxpbm8uYWNjb3VudHMudjEuQ2FuY2VsU3Vic2NyaXB0aW9uUmVzcG9uc2UScwoSUmVzdW1lU3Vic2NyaXB0aW9uEi0uZGVsaW5vLmFjY291bnRzLnYxLlJlc3VtZVN1YnNjcmlwdGlvblJlcXVlc3QaLi5kZWxpbm8uYWNjb3VudHMudjEuUmVzdW1lU3Vic2NyaXB0aW9uUmVzcG9uc2USXgoLQ3JlYXRlVG9wVXASJi5kZWxpbm8uYWNjb3VudHMudjEuQ3JlYXRlVG9wVXBSZXF1ZXN0GicuZGVsaW5vLmFjY291bnRzLnYxLkNyZWF0ZVRvcFVwUmVzcG9uc2USeQoUR2V0QXV0b1RvcFVwU2V0dGluZ3MSLy5kZWxpbm8uYWNjb3VudHMudjEuR2V0QXV0b1RvcFVwU2V0dGluZ3NSZXF1ZXN0GjAuZGVsaW5vLmFjY291bnRzLnYxLkdldEF1dG9Ub3BVcFNldHRpbmdzUmVzcG9uc2USggEKF1VwZGF0ZUF1dG9Ub3BVcFNldHRpbmdzEjIuZGVsaW5vLmFjY291bnRzLnYxLlVwZGF0ZUF1dG9Ub3BVcFNldHRpbmdzUmVxdWVzdBozLmRlbGluby5hY2NvdW50cy52MS5VcGRhdGVBdXRvVG9wVXBTZXR0aW5nc1Jlc3BvbnNlEm0KEEdldEFsZXJ0U2V0dGluZ3MSKy5kZWxpbm8uYWNjb3VudHMudjEuR2V0QWxlcnRTZXR0aW5nc1JlcXVlc3QaLC5kZWxpbm8uYWNjb3VudHMudjEuR2V0QWxlcnRTZXR0aW5nc1Jlc3BvbnNlEnYKE1VwZGF0ZUFsZXJ0U2V0dGluZ3MSLi5kZWxpbm8uYWNjb3VudHMudjEuVXBkYXRlQWxlcnRTZXR0aW5nc1JlcXVlc3QaLy5kZWxpbm8uYWNjb3VudHMudjEuVXBkYXRlQWxlcnRTZXR0aW5nc1Jlc3BvbnNlEmEKDExpc3RJbnZvaWNlcxInLmRlbGluby5hY2NvdW50cy52MS5MaXN0SW52b2ljZXNSZXF1ZXN0GiguZGVsaW5vLmFjY291bnRzLnYxLkxpc3RJbnZvaWNlc1Jlc3BvbnNlEmQKDUdldEludm9pY2VVcmwSKC5kZWxpbm8uYWNjb3VudHMudjEuR2V0SW52b2ljZVVybFJlcXVlc3QaKS5kZWxpbm8uYWNjb3VudHMudjEuR2V0SW52b2ljZVVybFJlc3BvbnNlQj9aPWdpdGh1Yi5jb20vZGVsaW5vaW8vbW9uby9wcm90b3MvZGVsaW5vL2FjY291bnRzL3YxO2FjY291bnRzdjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
 
 /**
  * One change of the balance. The ledger is append-only; entries are kept for
@@ -630,7 +630,8 @@ export type CreateTopUpRequest = Message<"delino.accounts.v1.CreateTopUpRequest"
    * outcome that is still unknown returns `unavailable`, including after the
    * timeout.
    * If the server removes the top-up because Polar left the charge unapplied,
-   * a retry with the same key can start a new charge.
+   * a request with the same key and without replay_only can start a new
+   * charge.
    *
    * @generated from field: string idempotency_key = 2;
    */
@@ -643,6 +644,20 @@ export type CreateTopUpRequest = Message<"delino.accounts.v1.CreateTopUpRequest"
    * @generated from field: int64 amount_usd_micros = 3;
    */
   amountUsdMicros: bigint;
+
+  /**
+   * Set it on every retry of a request that the caller already sent. A
+   * replay-only request returns the recorded outcome of a stored top-up and
+   * never records or charges a new one. Without a stored top-up of the billing
+   * account and key inside the 24 hours, it fails with `not_found` and a
+   * TopUpReplayRejection error detail. That happens when the window ended,
+   * when the first request never reached the server or is not recorded yet,
+   * and when the server removed the top-up. To buy credit again, the caller
+   * sends a new request with a new key and without this field.
+   *
+   * @generated from field: bool replay_only = 4;
+   */
+  replayOnly: boolean;
 };
 
 /**
@@ -651,6 +666,27 @@ export type CreateTopUpRequest = Message<"delino.accounts.v1.CreateTopUpRequest"
  */
 export const CreateTopUpRequestSchema: GenMessage<CreateTopUpRequest> = /*@__PURE__*/
   messageDesc(file_delino_accounts_v1_credit, 18);
+
+/**
+ * Error detail of a replay-only CreateTopUp failure with `not_found`. It tells
+ * the failure from a missing billing account, which has no such detail. The
+ * server attaches it with connect.NewErrorDetail.
+ *
+ * @generated from message delino.accounts.v1.TopUpReplayRejection
+ */
+export type TopUpReplayRejection = Message<"delino.accounts.v1.TopUpReplayRejection"> & {
+  /**
+   * @generated from field: delino.accounts.v1.TopUpReplayRejectionReason reason = 1;
+   */
+  reason: TopUpReplayRejectionReason;
+};
+
+/**
+ * Describes the message delino.accounts.v1.TopUpReplayRejection.
+ * Use `create(TopUpReplayRejectionSchema)` to create a new message.
+ */
+export const TopUpReplayRejectionSchema: GenMessage<TopUpReplayRejection> = /*@__PURE__*/
+  messageDesc(file_delino_accounts_v1_credit, 19);
 
 /**
  * Without payment_url, Polar accepted the charge. The credit arrives later
@@ -677,7 +713,7 @@ export type CreateTopUpResponse = Message<"delino.accounts.v1.CreateTopUpRespons
  * Use `create(CreateTopUpResponseSchema)` to create a new message.
  */
 export const CreateTopUpResponseSchema: GenMessage<CreateTopUpResponse> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 19);
+  messageDesc(file_delino_accounts_v1_credit, 20);
 
 /**
  * @generated from message delino.accounts.v1.GetAutoTopUpSettingsRequest
@@ -694,7 +730,7 @@ export type GetAutoTopUpSettingsRequest = Message<"delino.accounts.v1.GetAutoTop
  * Use `create(GetAutoTopUpSettingsRequestSchema)` to create a new message.
  */
 export const GetAutoTopUpSettingsRequestSchema: GenMessage<GetAutoTopUpSettingsRequest> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 20);
+  messageDesc(file_delino_accounts_v1_credit, 21);
 
 /**
  * @generated from message delino.accounts.v1.GetAutoTopUpSettingsResponse
@@ -711,7 +747,7 @@ export type GetAutoTopUpSettingsResponse = Message<"delino.accounts.v1.GetAutoTo
  * Use `create(GetAutoTopUpSettingsResponseSchema)` to create a new message.
  */
 export const GetAutoTopUpSettingsResponseSchema: GenMessage<GetAutoTopUpSettingsResponse> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 21);
+  messageDesc(file_delino_accounts_v1_credit, 22);
 
 /**
  * @generated from message delino.accounts.v1.UpdateAutoTopUpSettingsRequest
@@ -741,7 +777,7 @@ export type UpdateAutoTopUpSettingsRequest = Message<"delino.accounts.v1.UpdateA
  * Use `create(UpdateAutoTopUpSettingsRequestSchema)` to create a new message.
  */
 export const UpdateAutoTopUpSettingsRequestSchema: GenMessage<UpdateAutoTopUpSettingsRequest> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 22);
+  messageDesc(file_delino_accounts_v1_credit, 23);
 
 /**
  * @generated from message delino.accounts.v1.UpdateAutoTopUpSettingsResponse
@@ -758,7 +794,7 @@ export type UpdateAutoTopUpSettingsResponse = Message<"delino.accounts.v1.Update
  * Use `create(UpdateAutoTopUpSettingsResponseSchema)` to create a new message.
  */
 export const UpdateAutoTopUpSettingsResponseSchema: GenMessage<UpdateAutoTopUpSettingsResponse> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 23);
+  messageDesc(file_delino_accounts_v1_credit, 24);
 
 /**
  * @generated from message delino.accounts.v1.GetAlertSettingsRequest
@@ -775,7 +811,7 @@ export type GetAlertSettingsRequest = Message<"delino.accounts.v1.GetAlertSettin
  * Use `create(GetAlertSettingsRequestSchema)` to create a new message.
  */
 export const GetAlertSettingsRequestSchema: GenMessage<GetAlertSettingsRequest> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 24);
+  messageDesc(file_delino_accounts_v1_credit, 25);
 
 /**
  * @generated from message delino.accounts.v1.GetAlertSettingsResponse
@@ -792,7 +828,7 @@ export type GetAlertSettingsResponse = Message<"delino.accounts.v1.GetAlertSetti
  * Use `create(GetAlertSettingsResponseSchema)` to create a new message.
  */
 export const GetAlertSettingsResponseSchema: GenMessage<GetAlertSettingsResponse> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 25);
+  messageDesc(file_delino_accounts_v1_credit, 26);
 
 /**
  * @generated from message delino.accounts.v1.UpdateAlertSettingsRequest
@@ -817,7 +853,7 @@ export type UpdateAlertSettingsRequest = Message<"delino.accounts.v1.UpdateAlert
  * Use `create(UpdateAlertSettingsRequestSchema)` to create a new message.
  */
 export const UpdateAlertSettingsRequestSchema: GenMessage<UpdateAlertSettingsRequest> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 26);
+  messageDesc(file_delino_accounts_v1_credit, 27);
 
 /**
  * @generated from message delino.accounts.v1.UpdateAlertSettingsResponse
@@ -834,7 +870,7 @@ export type UpdateAlertSettingsResponse = Message<"delino.accounts.v1.UpdateAler
  * Use `create(UpdateAlertSettingsResponseSchema)` to create a new message.
  */
 export const UpdateAlertSettingsResponseSchema: GenMessage<UpdateAlertSettingsResponse> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 27);
+  messageDesc(file_delino_accounts_v1_credit, 28);
 
 /**
  * @generated from message delino.accounts.v1.ListInvoicesRequest
@@ -863,7 +899,7 @@ export type ListInvoicesRequest = Message<"delino.accounts.v1.ListInvoicesReques
  * Use `create(ListInvoicesRequestSchema)` to create a new message.
  */
 export const ListInvoicesRequestSchema: GenMessage<ListInvoicesRequest> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 28);
+  messageDesc(file_delino_accounts_v1_credit, 29);
 
 /**
  * @generated from message delino.accounts.v1.ListInvoicesResponse
@@ -885,7 +921,7 @@ export type ListInvoicesResponse = Message<"delino.accounts.v1.ListInvoicesRespo
  * Use `create(ListInvoicesResponseSchema)` to create a new message.
  */
 export const ListInvoicesResponseSchema: GenMessage<ListInvoicesResponse> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 29);
+  messageDesc(file_delino_accounts_v1_credit, 30);
 
 /**
  * @generated from message delino.accounts.v1.GetInvoiceUrlRequest
@@ -907,7 +943,7 @@ export type GetInvoiceUrlRequest = Message<"delino.accounts.v1.GetInvoiceUrlRequ
  * Use `create(GetInvoiceUrlRequestSchema)` to create a new message.
  */
 export const GetInvoiceUrlRequestSchema: GenMessage<GetInvoiceUrlRequest> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 30);
+  messageDesc(file_delino_accounts_v1_credit, 31);
 
 /**
  * @generated from message delino.accounts.v1.GetInvoiceUrlResponse
@@ -926,7 +962,7 @@ export type GetInvoiceUrlResponse = Message<"delino.accounts.v1.GetInvoiceUrlRes
  * Use `create(GetInvoiceUrlResponseSchema)` to create a new message.
  */
 export const GetInvoiceUrlResponseSchema: GenMessage<GetInvoiceUrlResponse> = /*@__PURE__*/
-  messageDesc(file_delino_accounts_v1_credit, 31);
+  messageDesc(file_delino_accounts_v1_credit, 32);
 
 /**
  * Stored status of the Polar subscription of a billing account. Only ACTIVE
@@ -1070,6 +1106,33 @@ export const LedgerEntryKindSchema: GenEnum<LedgerEntryKind> = /*@__PURE__*/
   enumDesc(file_delino_accounts_v1_credit, 1);
 
 /**
+ * Why CreateTopUp rejected a replay-only request.
+ *
+ * @generated from enum delino.accounts.v1.TopUpReplayRejectionReason
+ */
+export enum TopUpReplayRejectionReason {
+  /**
+   * @generated from enum value: TOP_UP_REPLAY_REJECTION_REASON_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * No top-up of the billing account and key is inside the replay window. The
+   * request started no charge. It does not tell whether an earlier request
+   * with the key charged.
+   *
+   * @generated from enum value: TOP_UP_REPLAY_REJECTION_REASON_NOT_AVAILABLE = 1;
+   */
+  NOT_AVAILABLE = 1,
+}
+
+/**
+ * Describes the enum delino.accounts.v1.TopUpReplayRejectionReason.
+ */
+export const TopUpReplayRejectionReasonSchema: GenEnum<TopUpReplayRejectionReason> = /*@__PURE__*/
+  enumDesc(file_delino_accounts_v1_credit, 2);
+
+/**
  * CreditService reads and manages the balance, the subscription, top-ups,
  * alerts and invoices of a billing account. Every RPC needs a user token
  * with the scope `accounts:billing` and a membership in the named billing
@@ -1177,8 +1240,10 @@ export const CreditService: GenService<{
    * matches a recorded top-up (see CreateTopUpRequest.idempotency_key) returns
    * the recorded outcome without checking the current subscription status, so
    * it also works after the subscription is canceled; an expired or
-   * mismatched key keeps its documented behavior. The credit arrives with the
-   * verified payment webhook as a MANUAL_TOP_UP ledger entry and credit grant,
+   * mismatched key keeps its documented behavior. A replay-only retry
+   * (CreateTopUpRequest.replay_only) never starts a new charge. The credit
+   * arrives with the verified payment webhook as a MANUAL_TOP_UP ledger entry
+   * and credit grant,
    * not with the response. A Polar rejection fails with `failed_precondition` and a
    * message without payment data; Polar unavailability fails with
    * `unavailable`.

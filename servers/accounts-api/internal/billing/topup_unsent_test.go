@@ -95,7 +95,7 @@ func TestManualTopUpRefusedConnectionCanBeRetried(t *testing.T) {
 	working := f.s.polar
 	f.refusePolarConnections()
 
-	_, err = f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, authorize, nil, nil)
+	_, err = f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, TopUpNewCharge, authorize, nil, nil)
 	if connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("CreateTopUp with a refused connection = %v, want unavailable", err)
 	}
@@ -104,7 +104,7 @@ func TestManualTopUpRefusedConnectionCanBeRetried(t *testing.T) {
 	}
 
 	f.s.polar = working
-	if _, err := f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, authorize, nil, nil); err != nil {
+	if _, err := f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, TopUpNewCharge, authorize, nil, nil); err != nil {
 		t.Fatalf("retry with the same key = %v", err)
 	}
 	if n := len(f.polar.Charges()); n != 1 {

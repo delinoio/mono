@@ -5513,6 +5513,96 @@ func TestSyncSkipsNestedWorktreesTrackedByOuterIndex(t *testing.T) {
 	}
 }
 
+// TestSyncDeletesTrackedPathsBelowSymlinkToNestedWorktree covers a tracked
+// directory that a symbolic link replaces. The paths below the link are missing
+// locally, also when the link resolves to a nested repository or linked
+// worktree: a symbolic link is not the root of a nested worktree.
+func TestSyncDeletesTrackedPathsBelowSymlinkToNestedWorktree(t *testing.T) {
+	t.Parallel()
+	needPOSIX(t)
+	initRepo := func(t *testing.T, dir, target string) {
+		t.Helper()
+		git(t, dir, "init", "-q", "--template=", "--object-format=sha1", filepath.Join(dir, filepath.FromSlash(target)))
+	}
+	for _, tc := range []struct {
+		name string
+		// tracked is the path below vendor that the outer index tracks.
+		tracked string
+		// worktree makes a directory below the sync root a Git working tree.
+		worktree func(t *testing.T, dir, target string)
+		// root is the directory that worktree converts, or "" for none.
+		root     string
+		uploaded int
+	}{
+		{name: "nested repository", tracked: "vendor/x.txt", root: "nested", worktree: initRepo, uploaded: 1},
+		{name: "linked worktree", tracked: "vendor/x.txt", root: "nested", uploaded: 1, worktree: func(t *testing.T, dir, target string) {
+			t.Helper()
+			other := newRepo(t, map[string]string{"other.txt": "other"}, nil, "")
+			git(t, other, "worktree", "add", "-q", "--force", "--detach", filepath.Join(dir, target))
+		}},
+		// nested itself is a plain directory here, so sync also uploads
+		// nested/n.txt.
+		{name: "nested repository below the link", tracked: "vendor/sub/x.txt", root: "nested/sub", worktree: initRepo, uploaded: 2},
+		// The link and nested/n.txt.
+		{name: "plain directory", tracked: "vendor/x.txt", uploaded: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			requireSymlinks(t)
+			c, srv, org := newTestClient(t, "")
+			ctx := context.Background()
+			dir := newRepo(t, map[string]string{"a.txt": "a", tc.tracked: "x"}, nil, "")
+			ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+			if _, err := c.Sync(ctx, params); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.RemoveAll(filepath.Join(dir, "vendor")); err != nil {
+				t.Fatal(err)
+			}
+			var skipped []string
+			if tc.root != "" {
+				tc.worktree(t, dir, tc.root)
+				skipped = []string{tc.root}
+			}
+			if err := os.MkdirAll(filepath.Join(dir, "nested"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "nested", "n.txt"), []byte("n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("nested", filepath.Join(dir, "vendor")); err != nil {
+				t.Fatal(err)
+			}
+
+			// The second and third sync have no further local change.
+			for i, want := range []struct{ uploaded, deleted int }{{tc.uploaded, 1}, {0, 0}, {0, 0}} {
+				res, err := c.Sync(ctx, params)
+				if err != nil {
+					t.Fatalf("sync %d: %v", i+1, err)
+				}
+				if res.Uploaded != want.uploaded || res.Deleted != want.deleted || !slices.Equal(res.Submodules, skipped) {
+					t.Fatalf("sync %d = %+v", i+1, res)
+				}
+				guestLink := filepath.Join(ds.GetWorkspacePath(), "vendor")
+				if target, err := os.Readlink(guestLink); err != nil || target != "nested" {
+					t.Fatalf("sync %d: guest vendor link = %q, %v", i+1, target, err)
+				}
+				m := guestManifest(t, ds)
+				if _, ok := m.Files[tc.tracked]; ok {
+					t.Fatalf("sync %d: manifest kept %s: %v", i+1, tc.tracked, m.Files)
+				}
+			}
+			// Without the link, the guest resolves the tracked path to nothing,
+			// so this also covers a file that moved into the link target.
+			if _, err := os.Lstat(filepath.Join(ds.GetWorkspacePath(), filepath.FromSlash(tc.tracked))); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("guest kept %s: %v", tc.tracked, err)
+			}
+		})
+	}
+}
+
 func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
 	t.Parallel()
 	entry := manifestEntry{Mode: modeFile, Size: 1}
