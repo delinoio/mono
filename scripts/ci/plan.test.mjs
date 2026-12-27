@@ -39,6 +39,7 @@ import {
   SCHEDULE_EVENT,
   e2eWorkspacePackages,
   isE2eApiInput,
+  isSandflowWorkerTestInput,
   isE2eInput,
   isGoInput,
   isLicenseInput,
@@ -185,6 +186,7 @@ test("planner skips empty comparisons and non-validation paths", (t) => {
     changesets: false,
     go: false,
     rust: false,
+    sandflowWorker: false,
     e2e: false,
     e2eApi: false,
     workspace: false,
@@ -200,6 +202,7 @@ test("planner skips empty comparisons and non-validation paths", (t) => {
     changesets: false,
     go: false,
     rust: false,
+    sandflowWorker: false,
     e2e: false,
     e2eApi: false,
     workspace: false,
@@ -225,6 +228,7 @@ test("documentation changes select formatting without fixtures", (t) => {
     changesets: false,
     go: false,
     rust: false,
+    sandflowWorker: false,
     e2e: false,
     e2eApi: false,
     workspace: false,
@@ -250,6 +254,7 @@ test("documentation and source paths select formatting in any extension case", (
       changesets: false,
       go: false,
       rust: false,
+      sandflowWorker: false,
       e2e: false,
       e2eApi: false,
       workspace: false,
@@ -593,6 +598,7 @@ test("VPS validation selects fixtures for provisioning inputs", async (t) => {
         changesets: false,
         go: false,
         rust: false,
+        sandflowWorker: false,
         e2e: false,
         e2eApi: false,
         workspace: false,
@@ -1851,12 +1857,16 @@ test("the real API suites cover all console dependencies", () => {
 // The repository directories of the Go packages that `entries` and their
 // imports use. The scan reads the source text, so it also follows the imports
 // of files for other platforms and needs no Go toolchain.
-function goImportClosure(entries) {
+function goImportClosure(entries, { testsOfEntries = false } = {}) {
   const directories = new Set(entries);
   for (const directory of directories) {
     for (const name of readdirSync(join(root, directory))) {
       if (!name.endsWith(".go")) continue;
-      if (name.endsWith("_test.go")) continue;
+      if (
+        name.endsWith("_test.go") &&
+        !(testsOfEntries && entries.includes(directory))
+      )
+        continue;
       const source = readFileSync(join(root, directory, name), "utf8");
       for (const [, imported] of source.matchAll(
         /^(?:import)?\s*(?:[\w.]+\s+)?"github\.com\/delinoio\/mono\/([^"]+)"$/gm,
@@ -1866,6 +1876,69 @@ function goImportClosure(entries) {
   }
   return [...directories];
 }
+
+test("the SandFlow worker test selection covers the Go inputs of those tests", () => {
+  const rustWorkflow = readFileSync(
+    join(root, ".github/workflows/ci-rust.yml"),
+    "utf8",
+  );
+  assert.match(
+    rustWorkflow,
+    /SANDFLOW_TEST_WORKER=.* go test -count=1 \.\/servers\/sandflow-api\/\.\.\./,
+  );
+  const server = "servers/sandflow-api";
+  const entries = readdirSync(join(root, server), { recursive: true })
+    .map((name) => posix.join(server, name))
+    .filter((path) => path.endsWith(".go"))
+    .map((path) => posix.dirname(path));
+  assert.ok(entries.includes(`${server}/internal/api`));
+  const directories = goImportClosure([...new Set(entries)], {
+    testsOfEntries: true,
+  });
+  for (const directory of directories)
+    assert.ok(isSandflowWorkerTestInput(`${directory}/example.go`), directory);
+});
+
+test("SandFlow worker Go inputs select the Linux Rust jobs only", async (t) => {
+  for (const [path, selected] of [
+    ["servers/sandflow-api/cmd/sandflow-api/main.go", true],
+    ["servers/sandflow-api/internal/api/worker_integration_test.go", true],
+    ["servers/sandflow-api/internal/db/migrations/00003_example.sql", true],
+    ["servers/internal/productaccess/client.go", true],
+    ["protos/delino/sandflow/v1/sandflow.pb.go", true],
+    ["go/sandrun/client.go", true],
+    ["go.mod", true],
+    ["go.sum", true],
+    ["servers/sandflow-api/Dockerfile", false],
+    ["servers/sandrun-api/internal/api/service.go", false],
+    ["protos/delino/ownsand/v1/ownsand.pb.go", false],
+    ["cmds/delino/main.go", false],
+  ]) {
+    await t.test(path, (t) => {
+      const f = fixture(t);
+      f.write(path);
+      const head = f.commit();
+      const output = join(f.cwd, "outputs");
+      t.mock.method(console, "log", () => {});
+      main(
+        {
+          CI_BASE: f.base,
+          CI_HEAD: head,
+          GITHUB_OUTPUT: output,
+          GITHUB_STEP_SUMMARY: join(f.cwd, "summary"),
+          GITHUB_EVENT_NAME: "pull_request",
+          GITHUB_REF: "refs/pull/1/merge",
+        },
+        f.cwd,
+      );
+      t.mock.restoreAll();
+      const outputs = readFileSync(output, "utf8");
+      assert.ok(outputs.includes(`\nrust=${selected}\n`), outputs);
+      assert.ok(outputs.includes("\nrustPlatforms=false\n"), outputs);
+      assert.ok(!outputs.includes("sandflowWorker"), outputs);
+    });
+  }
+});
 
 test("the real API suite selection covers the Go packages that it builds", () => {
   const commands = [
@@ -2128,6 +2201,7 @@ test("CI workflow changes select only their own suites and wiring tests", (t) =>
         changesets: false,
         go: false,
         rust: false,
+        sandflowWorker: false,
         e2e: false,
         e2eApi: false,
         workspace: false,
@@ -2206,6 +2280,7 @@ test("the actionlint config selects fixtures and workflow lint", async (t) => {
         changesets: false,
         go: false,
         rust: false,
+        sandflowWorker: false,
         e2e: false,
         e2eApi: false,
         workspace: false,
@@ -2234,6 +2309,7 @@ test("the workflow contract selects fixtures but not the workflow lint", async (
         changesets: false,
         go: false,
         rust: false,
+        sandflowWorker: false,
         e2e: false,
         e2eApi: false,
         workspace: false,
@@ -2283,6 +2359,7 @@ test("deleted inputs and renamed paths still select affected fixtures", (t) => {
     changesets: false,
     go: false,
     rust: false,
+    sandflowWorker: false,
     e2e: false,
     e2eApi: false,
     workspace: false,
@@ -2304,6 +2381,7 @@ test("deleted documentation has no remaining formatting input", (t) => {
     changesets: false,
     go: false,
     rust: false,
+    sandflowWorker: false,
     e2e: false,
     e2eApi: false,
     workspace: false,
@@ -2382,6 +2460,7 @@ test("planner accepts more than 1 MiB of changed paths", (t) => {
     changesets: false,
     go: false,
     rust: false,
+    sandflowWorker: false,
     e2e: false,
     e2eApi: false,
     workspace: false,
@@ -2559,6 +2638,7 @@ test("a later documentation-only main push still selects the fixtures and e2e of
     changesets: false,
     go: false,
     rust: false,
+    sandflowWorker: false,
     e2e: false,
     e2eApi: false,
     workspace: false,
@@ -3441,6 +3521,7 @@ test("planner selects formatting for non-UTF-8 names whether or not Rstack exclu
       changesets: false,
       go: false,
       rust: false,
+      sandflowWorker: false,
       e2e: false,
       e2eApi: false,
       workspace: false,

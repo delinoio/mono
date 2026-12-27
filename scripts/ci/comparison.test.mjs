@@ -95,6 +95,7 @@ const noChecks = {
   changesets: false,
   go: false,
   rust: false,
+  sandflowWorker: false,
   e2e: false,
   e2eApi: false,
   workspace: false,
