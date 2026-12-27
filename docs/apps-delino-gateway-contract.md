@@ -32,7 +32,7 @@ A failed Overview request never reads as incomplete setup. A setup step with an 
 
 Every team starts with a workspace named `Default`, so a workspace name does not identify a workspace. In the workspace picker, a workspace whose name another workspace has also names its team, and then its ID if the team does not tell them apart. Under **Workspaces** on Access, every row names its team. A team whose name another team has also names its organization. A team that `identity.list` does not return shows its ID.
 
-Keep Access available without a workspace. Use the signed-in account and current organization and team grants from `identity.list` for personal and scope actions. After a successful `session.revoke` from Access, remove that session from **Active sessions** without a manual refresh. A failed revoke leaves the list unchanged.
+Keep Access available without a workspace. Use the signed-in account and current organization and team grants from `identity.list` for personal and scope actions. Each listed session shows the end time from the `Expires` value of its `session.list` row. A row without that value states the 12-hour session lifetime instead. After a successful `session.revoke` from Access, remove that session from **Active sessions** without a manual refresh. A failed revoke leaves the list unchanged.
 
 On Policies, the **Effective limits** card shows the token cap and the request cap separately, in both the workspace and the virtual key scope. Each cap shows the smallest positive value of the returned `Limits` layers with its unit, or `Unlimited`.
 
