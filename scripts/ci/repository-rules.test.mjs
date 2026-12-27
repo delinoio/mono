@@ -1485,7 +1485,11 @@ test("the command reports problems and exits with 1", (t) => {
 // after code, and never the content of a literal.
 // The reported line numbers of one file with the given lines.
 function reportedCommentLines(path, ...lines) {
-  const text = lines.join("\n");
+  return reportedCommentLinesWith(path, "\n", lines);
+}
+
+function reportedCommentLinesWith(path, lineEnding, lines) {
+  const text = lines.join(lineEnding);
   return checkNonEnglishComments({ files: [path], read: () => text }).map(
     (problem) => Number(problem.path.slice(path.length + 1)),
   );
@@ -1698,6 +1702,126 @@ test("a here-document ends at its whole delimiter word", () => {
   assert.deepEqual(
     reportedCommentLines("a.sh", "values[1<<2]=x", "# 설명"),
     [2],
+  );
+});
+
+test("a shift in a shell array subscript does not open a here-document", () => {
+  for (const operand of ["shift", "2", "$shift", "${shift}", "SHIFT_2"]) {
+    assert.deepEqual(
+      reportedCommentLines(
+        "a.sh",
+        "shift=1",
+        `values[1<<${operand}]=x`,
+        "# 설명",
+      ),
+      [3],
+      operand,
+    );
+  }
+  assert.deepEqual(
+    reportedCommentLines(
+      "a.sh",
+      "echo ${values[1<<shift]}",
+      "values[a[1]<<shift]=x",
+      "# 설명",
+    ),
+    [3],
+  );
+  // The same text after a command word is a real here-document.
+  assert.deepEqual(
+    reportedCommentLines(
+      "a.sh",
+      "cat <<shift",
+      "values[1<<shift]=x # 설명",
+      "shift",
+      "echo ok # 설명",
+    ),
+    [4],
+  );
+  // A subscript that never closes ends with its line.
+  assert.deepEqual(
+    reportedCommentLines(
+      "a.sh",
+      "echo a[b",
+      "cat <<EOF",
+      "# 설명",
+      "EOF",
+      "# 설명",
+    ),
+    [5],
+  );
+});
+
+test("a here-document terminator matches on CRLF and LF line endings", () => {
+  for (const [opener, terminator] of [
+    ["EOF", "EOF"],
+    ["-EOF", "\tEOF"],
+    ["'EOF'", "EOF"],
+  ]) {
+    for (const lineEnding of ["\n", "\r\n"]) {
+      assert.deepEqual(
+        reportedCommentLinesWith("a.sh", lineEnding, [
+          `cat <<${opener}`,
+          "# 설명",
+          terminator,
+          "# 설명",
+        ]),
+        [4],
+        JSON.stringify([opener, lineEnding]),
+      );
+    }
+  }
+  // A carriage return that is not a line ending stays in the line.
+  assert.deepEqual(
+    reportedCommentLinesWith("a.sh", "\n", [
+      "cat <<EOF",
+      "# 설명",
+      "EOF\rx",
+      "# 설명",
+      "EOF",
+      "# 설명",
+    ]),
+    [6],
+  );
+});
+
+test("a shell case pattern does not close a command substitution", () => {
+  for (const open of ["a)", "(a)", "a|b)", "(a|b)"]) {
+    assert.deepEqual(
+      reportedCommentLines(
+        "a.sh",
+        `x="$(case a in ${open}`,
+        "# 설명",
+        'echo ok ;; esac)"',
+        "echo \"# not a comment\" '# nor this'",
+      ),
+      [2],
+      open,
+    );
+  }
+  assert.deepEqual(
+    reportedCommentLines(
+      "a.sh",
+      "x=$(case a in",
+      "  a) true # 설명",
+      "     ;;",
+      "  b) case c in c) true # 설명",
+      "     ;; esac ;;",
+      "  *) echo '# x' # 설명",
+      "esac) # 설명",
+      "echo $(echo case a in a) # 설명",
+    ),
+    [2, 4, 6, 7, 8],
+  );
+  // The last branch may omit its `;;`.
+  assert.deepEqual(
+    reportedCommentLines(
+      "a.sh",
+      "x=$(case a in a) true # 설명",
+      "esac)",
+      'echo "# x"',
+    ),
+    [1],
   );
 });
 

@@ -137,6 +137,21 @@ const HeredocPattern = /<<(-?)[ \t]*/y;
 const DelimiterPartPattern =
   /'([^'\n]*)'|"((?:\\.|[^"\\\n])*)"|\\(.)|([^\s;&|()<>'"\\]+)/y;
 const ShellWordBreakPattern = /[\s;&|()<>`]/;
+// The `case` keywords that decide whether a `)` closes a pattern or a command
+// substitution. The word ends at a word break.
+const CaseKeywordPattern = /(case|in|esac)(?=[\s;&|()<>`]|$)/y;
+// The end of a `case` branch.
+const CaseBranchEndPattern = /;;&?|;&/y;
+// Keywords after which a command starts.
+const CommandKeywordPattern =
+  /(?:^|[\s;&|(){}`])(?:then|do|else|elif|time)[ \t]+$/;
+// The `case` clause states: after `case`, up to `in`; between `in` or `;;` and
+// the `)` that ends a pattern; and in the commands of a branch.
+const CaseState = Object.freeze({
+  Subject: Symbol("subject"),
+  Pattern: Symbol("pattern"),
+  Body: Symbol("body"),
+});
 // `${` opens a parameter expansion. Before a blank or `|`, it opens a function
 // substitution instead, which holds code.
 const ShellParameterPattern = /\$\{(?![\s|])/y;
@@ -149,7 +164,8 @@ const ShellPatternExpansionPattern =
 function readHeredoc(text, start) {
   const opener = matchAt(HeredocPattern, text, start);
   const wordStart = start + opener[0].length;
-  // A digit or `=` there is the operand of a shift, as in `values[1<<2]`.
+  // A digit or `=` there is the operand of a shift, as in `values[1<<2]`. A
+  // named operand is the caller's concern: it knows the subscript context.
   if (/[\d=]/.test(text[wordStart] ?? "")) return null;
   let delimiter = null;
   let end = wordStart;
@@ -170,11 +186,31 @@ function skipHeredoc(text, start, { stripTabs, delimiter }) {
   while (index < text.length) {
     const end = lineEnd(text, index);
     let line = text.slice(index, end);
+    // A CRLF ending leaves its carriage return on the line. A terminator
+    // never contains one, so only that one is removed.
+    if (line.endsWith("\r")) line = line.slice(0, -1);
     if (stripTabs) line = line.replace(/^\t+/, "");
     index = end + 1;
     if (line === delimiter) break;
   }
   return index;
+}
+
+// Whether a command can start at `index`, so that a word there is a keyword.
+function startsCommand(text, index) {
+  let previous = index - 1;
+  while (previous >= 0 && (text[previous] === " " || text[previous] === "\t"))
+    previous -= 1;
+  if (previous < 0 || "\n;&|({`!".includes(text[previous])) return true;
+  return CommandKeywordPattern.test(text.slice(Math.max(0, index - 12), index));
+}
+
+// Whether the `[` at `index` opens the subscript of an array name, as in
+// `values[1<<shift]`, where `<<` is a shift. The name is a plain word.
+function opensSubscript(text, index) {
+  let start = index;
+  while (start > 0 && /\w/.test(text[start - 1])) start -= 1;
+  return start < index && !/\d/.test(text[start]);
 }
 
 // Skips `((...))`, where `<<` is a shift and not a here-document.
@@ -242,17 +278,45 @@ function scanShellDoubleQuoted(text, start, ranges) {
   return text.length;
 }
 
+// Moves the `case` clauses by one keyword that starts a command, and returns
+// whether the keyword was a part of a clause. `in` follows the subject, so only
+// the other keywords must start a command.
+function advanceCase(cases, keyword, atCommand) {
+  const state = cases.at(-1);
+  if (keyword === "in" && state === CaseState.Subject) {
+    cases[cases.length - 1] = CaseState.Pattern;
+  } else if (keyword === "case" && atCommand()) {
+    cases.push(CaseState.Subject);
+  } else if (
+    keyword === "esac" &&
+    (state === CaseState.Pattern || state === CaseState.Body) &&
+    atCommand()
+  ) {
+    cases.pop();
+  } else {
+    return false;
+  }
+  return true;
+}
+
 // Scans shell code. With `closer`, it returns after the end of a command
 // substitution.
 function scanShell(text, start, ranges, closer = null) {
   // For each open `(`, whether it opens a substitution, which is a part of
   // the word around it.
   const parentheses = [];
+  // The open `case` clauses, innermost last. Inside a pattern, the `)` that
+  // ends it does not close a command substitution.
+  const cases = [];
+  // The number of open array subscripts, where `<<` is a shift.
+  let subscripts = 0;
   let heredocs = [];
   let index = start;
   // A position where the word goes on, although the character before it
   // separates words elsewhere: after an escape or a substitution.
   let continued = -1;
+  let keyword;
+  let branchEnd;
   while (index < text.length) {
     const char = text[index];
     const startsWord =
@@ -263,6 +327,8 @@ function scanShell(text, start, ranges, closer = null) {
       if (text[index + 1] !== "\n" || !startsWord) continued = index + 2;
       index += 2;
     } else if (char === "\n") {
+      // A stray `[` ends with its line, which limits its effect.
+      subscripts = 0;
       index += 1;
       for (const heredoc of heredocs) index = skipHeredoc(text, index, heredoc);
       heredocs = [];
@@ -291,16 +357,38 @@ function scanShell(text, start, ranges, closer = null) {
       index = skipArithmetic(text, index);
     } else if (text.startsWith("<<<", index)) {
       index += 3;
+    } else if (text.startsWith("<<", index) && subscripts > 0) {
+      index += 2;
     } else if (text.startsWith("<<", index)) {
       const heredoc = readHeredoc(text, index);
       if (heredoc) heredocs.push(heredoc);
       index = heredoc?.end ?? index + 2;
+    } else if (
+      startsWord &&
+      (keyword = matchAt(CaseKeywordPattern, text, index)?.[1]) &&
+      advanceCase(cases, keyword, () => startsCommand(text, index))
+    ) {
+      index += keyword.length;
+    } else if (
+      cases.at(-1) === CaseState.Body &&
+      (branchEnd = matchAt(CaseBranchEndPattern, text, index))
+    ) {
+      cases[cases.length - 1] = CaseState.Pattern;
+      index += branchEnd[0].length;
     } else {
-      if (char === "(") {
+      if (char === "[" && opensSubscript(text, index)) {
+        subscripts += 1;
+      } else if (char === "]" && subscripts > 0) {
+        subscripts -= 1;
+      } else if (char === "(") {
         parentheses.push(index > 0 && "$<>".includes(text[index - 1]));
       } else if (char === ")") {
-        if (parentheses.length === 0 && closer === ")") return index + 1;
-        if (parentheses.pop()) continued = index + 1;
+        if (parentheses.length === 0 && cases.at(-1) === CaseState.Pattern) {
+          cases[cases.length - 1] = CaseState.Body;
+        } else {
+          if (parentheses.length === 0 && closer === ")") return index + 1;
+          if (parentheses.pop()) continued = index + 1;
+        }
       }
       index += 1;
     }
