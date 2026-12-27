@@ -53,6 +53,11 @@ export enum SessionDeviceKind {
   DeviceAuth = "device-auth",
 }
 
+enum SessionGrantRevokeTarget {
+  All = "all",
+  FirstParty = "firstParty",
+}
+
 export interface LogtoSession {
   id: string;
   device: string;
@@ -471,8 +476,11 @@ export function createLogtoAccountClient(
       return { apiAvailable: true, sessions, authorizedApps };
     },
     async revokeSession(id: string): Promise<void> {
+      const params = new URLSearchParams({
+        revokeGrantsTarget: SessionGrantRevokeTarget.All,
+      });
       await mutateOrThrow(
-        `/api/my-account/sessions/${encodeURIComponent(id)}`,
+        `/api/my-account/sessions/${encodeURIComponent(id)}?${params.toString()}`,
         { method: "DELETE" },
       );
     },
