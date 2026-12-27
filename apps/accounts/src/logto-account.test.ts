@@ -178,6 +178,54 @@ describe("createLogtoAccountClient", () => {
     ]);
   });
 
+  const iosAgent = (device: string, tokens: string) =>
+    `Mozilla/5.0 (${device}; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ${tokens} Mobile/15E148 Safari/604.1`;
+  const androidAgent = (tokens: string) =>
+    `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) ${tokens} Mobile Safari/537.36`;
+
+  test.each([
+    ["Chrome on Android", androidAgent("Chrome/131.0.0.0")],
+    ["Chrome on iPhone", iosAgent("iPhone", "CriOS/131.0.0.0")],
+    ["Chrome on iPad", iosAgent("iPad", "CriOS/131.0.0.0")],
+    ["Edge on Android", androidAgent("Chrome/131.0.0.0 EdgA/131.0.0.0")],
+    ["Edge on iPhone", iosAgent("iPhone", "EdgiOS/131.0.0.0 Version/17.0")],
+    [
+      "Firefox on Android",
+      "Mozilla/5.0 (Android 14; Mobile; rv:131.0) Gecko/131.0 Firefox/131.0",
+    ],
+    ["Firefox on iPhone", iosAgent("iPhone", "FxiOS/131.0")],
+    ["Opera on Android", androidAgent("Chrome/120.0.0.0 OPR/85.0.0.0")],
+    ["Opera on iPhone", iosAgent("iPhone", "OPT/4.0.0")],
+    [
+      "Samsung Internet on Android",
+      androidAgent("SamsungBrowser/25.0 Chrome/121.0.0.0"),
+    ],
+    ["Safari on iPad", iosAgent("iPad", "Version/17.5")],
+    ["Mobile browser on Android", "Dalvik/2.1.0 (Linux; U; Android 14)"],
+  ])("getSessions labels a mobile session as %s", async (device, userAgent) => {
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const body = String(input).endsWith("/api/my-account/sessions")
+        ? {
+            sessions: [{ lastSubmission: { signInContext: { userAgent } } }],
+          }
+        : { grants: [] };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    const client = createLogtoAccountClient(
+      "https://auth.delino.test",
+      async () => "account-token",
+    );
+    const result = await client.getSessions();
+
+    expect(result.sessions).toEqual([
+      expect.objectContaining({ device, kind: SessionDeviceKind.Mobile }),
+    ]);
+  });
+
   test("getSessions reads authorized application display names from grant.application.name", async () => {
     rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
