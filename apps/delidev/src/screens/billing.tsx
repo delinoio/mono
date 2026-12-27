@@ -428,6 +428,7 @@ export function BillingWorkspace() {
   // Profile & preferences state
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
+  const [preferencesInitialized, setPreferencesInitialized] = useState(false);
   const [billingNotices, setBillingNotices] = useState(true);
   const [productUpdates, setProductUpdates] = useState(false);
 
@@ -439,11 +440,20 @@ export function BillingWorkspace() {
   }, [profile.data]);
 
   useEffect(() => {
-    if (preferences.data) {
-      setBillingNotices(preferences.data.billingAndAccountNoticesEnabled);
-      setProductUpdates(preferences.data.productUpdatesEnabled);
+    if (!preferences.data) {
+      setPreferencesInitialized(false);
+      return;
     }
+    setBillingNotices(preferences.data.billingAndAccountNoticesEnabled);
+    setProductUpdates(preferences.data.productUpdatesEnabled);
+    setPreferencesInitialized(true);
   }, [preferences.data]);
+
+  const preferencesReady =
+    preferencesInitialized &&
+    preferences.isSuccess &&
+    !preferences.isFetching &&
+    Boolean(preferences.data);
 
   const saveProfile = useMutation({
     mutationFn: () =>
@@ -460,14 +470,19 @@ export function BillingWorkspace() {
   });
 
   const savePreferences = useMutation({
-    mutationFn: () =>
-      accountApi.updatePreferences({
-        language: preferences.data?.language ?? "",
-        timeZone: preferences.data?.timeZone ?? "",
-        appearance: preferences.data?.appearance || AccountAppearance.SYSTEM,
+    mutationFn: () => {
+      const current = preferences.data;
+      if (!current) {
+        throw new Error("Account preferences have not loaded");
+      }
+      return accountApi.updatePreferences({
+        language: current.language,
+        timeZone: current.timeZone,
+        appearance: current.appearance || AccountAppearance.SYSTEM,
         billingAndAccountNoticesEnabled: billingNotices,
         productUpdatesEnabled: productUpdates,
-      }),
+      });
+    },
     onSuccess: () => {
       toast.success(t("billing.preferencesSaved"));
       void preferences.refetch();
@@ -977,27 +992,39 @@ export function BillingWorkspace() {
 
             <div className="section-stack">
               <SectionCard title={t("billing.notifications")}>
-                <div className="form">
-                  <Switch
-                    checked={billingNotices}
-                    onCheckedChange={setBillingNotices}
-                    label={t("billing.billingNotices")}
+                {preferences.isError ? (
+                  <Failure
+                    error={preferences.error}
+                    retry={preferences.refetch}
                   />
-                  <Switch
-                    checked={productUpdates}
-                    onCheckedChange={setProductUpdates}
-                    label={t("billing.productUpdates")}
-                  />
-                  <div className="form-actions">
-                    <Button
-                      size={ButtonSize.Small}
-                      disabled={savePreferences.isPending}
-                      onClick={() => savePreferences.mutate()}
-                    >
-                      {t("common.save")}
-                    </Button>
+                ) : (
+                  <div className="form">
+                    <Switch
+                      checked={billingNotices}
+                      onCheckedChange={setBillingNotices}
+                      label={t("billing.billingNotices")}
+                    />
+                    <Switch
+                      checked={productUpdates}
+                      onCheckedChange={setProductUpdates}
+                      label={t("billing.productUpdates")}
+                    />
+                    <div className="form-actions">
+                      <Button
+                        size={ButtonSize.Small}
+                        disabled={
+                          !preferencesReady || savePreferences.isPending
+                        }
+                        onClick={() => {
+                          if (!preferencesReady) return;
+                          savePreferences.mutate();
+                        }}
+                      >
+                        {t("common.save")}
+                      </Button>
+                    </div>
                   </div>
-                </div>
+                )}
               </SectionCard>
 
               <SectionCard title={t("billing.dataAndDeletion")}>

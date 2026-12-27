@@ -3407,3 +3407,120 @@ test("polls pending subscriptions until checkout activation arrives and enables 
   await waitFor(() => expect(topUpButton.disabled).toBe(false));
   expect(subReads).toBeGreaterThanOrEqual(2);
 });
+
+test("waits for account preferences before enabling notification Save and preserves existing fields", async () => {
+  let resolvePrefs:
+    ((value: { status: number; body: string }) => void) | undefined;
+  const prefUpdates: Record<string, unknown>[] = [];
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListSessions") {
+        return { status: 200, body: JSON.stringify({ sessions: [] }) };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "GetProfile") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            profile: { displayName: "Ada", username: "ada" },
+          }),
+        };
+      }
+      if (name === "GetAccountDeletionStatus") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            canDelete: true,
+            blockingBillingAccounts: [],
+          }),
+        };
+      }
+      if (name === "GetPreferences") {
+        return new Promise((resolve) => {
+          resolvePrefs = resolve;
+        });
+      }
+      if (name === "UpdatePreferences") {
+        prefUpdates.push(body as Record<string, unknown>);
+        return {
+          status: 200,
+          body: JSON.stringify({ preferences: body }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/billing");
+  fireEvent.click(
+    await screen.findByRole("tab", { name: "Account & Security" }),
+  );
+  const notifSection = (await screen.findByText("Email preferences")).closest(
+    "section",
+  )!;
+  const saveButton = within(notifSection).getByRole("button", {
+    name: "Save",
+  }) as HTMLButtonElement;
+  expect(saveButton.disabled).toBe(true);
+
+  await waitFor(() => expect(resolvePrefs).toBeDefined());
+  resolvePrefs!({
+    status: 200,
+    body: JSON.stringify({
+      preferences: {
+        language: "ko",
+        timeZone: "Asia/Seoul",
+        appearance: "ACCOUNT_APPEARANCE_DARK",
+        billingAndAccountNoticesEnabled: true,
+        productUpdatesEnabled: false,
+      },
+    }),
+  });
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+
+  fireEvent.click(
+    within(notifSection).getByRole("switch", {
+      name: "Product updates and release announcements",
+    }),
+  );
+  fireEvent.click(saveButton);
+  await waitFor(() => expect(prefUpdates).toHaveLength(1));
+  expect(prefUpdates[0]).toMatchObject({
+    language: "ko",
+    timeZone: "Asia/Seoul",
+    appearance: "ACCOUNT_APPEARANCE_DARK",
+    billingAndAccountNoticesEnabled: true,
+    productUpdatesEnabled: true,
+  });
+});
