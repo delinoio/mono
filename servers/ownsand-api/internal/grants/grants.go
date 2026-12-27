@@ -281,7 +281,10 @@ func (r *Registry) Reserve(req Request, newID func() string) (g *Grant, existing
 	}
 	var predecessor *Grant
 	if req.ReplacesID != "" {
-		if p := r.byID[req.ReplacesID]; p != nil && req.sameOperation(p) && p.ChannelGen == req.ChannelGen && r.revocableLocked(p, now) {
+		// A grant with Replaces set is a pending successor: it shares the slot
+		// of its predecessor and holds none to hand on. A chain in one slot
+		// would free several grants at once when its middle ends.
+		if p := r.byID[req.ReplacesID]; p != nil && p.Replaces == "" && req.sameOperation(p) && p.ChannelGen == req.ChannelGen && r.revocableLocked(p, now) {
 			if p.Successor != "" {
 				return nil, false, ErrReplaceActive
 			}

@@ -675,6 +675,41 @@ func TestAckAtDeviceLimitKeepsSuccessorWithFreeSlot(t *testing.T) {
 	}
 }
 
+// TestPendingSuccessorIsNotReplaceable covers a request that names a pending
+// successor. That grant shares the slot of its predecessor and holds none of
+// its own, so the request is a separate grant under the limits. A chain of
+// successors in one slot would free several grants at once when its middle
+// ends, past the limit.
+func TestPendingSuccessorIsNotReplaceable(t *testing.T) {
+	for _, total := range []int{1, MaxPerDevice} {
+		t.Run(fmt.Sprintf("grants=%d", total), func(t *testing.T) {
+			c := &clock{t: time.Unix(1000, 0)}
+			r := New(c.now)
+			pred := grantsAtDeviceLimit(t, c, r, total)
+			rep := req("succ", "u", "op")
+			rep.ReplacesID = pred.ID
+			succ, _, err := r.Reserve(rep, newID)
+			if err != nil || succ.Replaces != pred.ID {
+				t.Fatalf("replacement: %v", err)
+			}
+			chained := req("chained", "u", "op")
+			chained.ReplacesID = succ.ID
+			g, _, err := r.Reserve(chained, newID)
+			if total == MaxPerDevice {
+				if !errors.Is(err, ErrLimit) {
+					t.Fatalf("replacement of a pending successor at the limit: %v", err)
+				}
+			} else if err != nil || g.Replaces != "" || succ.Successor != "" {
+				t.Fatalf("replacement of a pending successor: %v", err)
+			}
+			want := min(total+1, MaxPerDevice)
+			requireDeviceGrants(t, r, want, "with the second request")
+			r.Ack(succ.ID, ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_REJECTED_GRANT_LIMIT, "")
+			requireDeviceGrants(t, r, want, "after the successor was rejected")
+		})
+	}
+}
+
 // TestReplacesOf covers the locked snapshot of the predecessor link.
 func TestReplacesOf(t *testing.T) {
 	c := &clock{t: time.Unix(1000, 0)}
