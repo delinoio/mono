@@ -270,6 +270,20 @@ func TestBatchInputAuthorization(t *testing.T) {
 	})
 }
 
+// The hold of a batch is not below the estimates of its lines, which include
+// the 1-hour cache writes that they ask for.
+func TestBatchCacheWriteReservation(t *testing.T) {
+	t.Parallel()
+	f := newBatchFixture(t)
+	body := `{"model":"granted-model","messages":[{"role":"user","content":[{"type":"text","text":"` + strings.Repeat("a", 4000) + `","cache_control":{"type":"ephemeral","ttl":"1h"}}]}],"max_tokens":100}`
+	estimate := metering.Estimate([]byte(body), 100, metering.Price{InputUSD: "0.000001", OutputUSD: "0.000002"})
+	lines := strings.Repeat(`{"url":"/v1/chat/completions","body":`+body+"}\n", 2)
+	f.id(f.create(f.id(f.upload(lines))))
+	if held, _ := f.balance(); estimate.CacheWrite1h == 0 || held < 2*estimate.Expected {
+		t.Fatal("hold below the lines", held, estimate.Expected)
+	}
+}
+
 func TestBatchUsage(t *testing.T) {
 	t.Parallel()
 	const completed = `"status":"completed","model":"snapshot","request_counts":{"total":2,"completed":2,"failed":0},"usage":{"input_tokens":1000,"output_tokens":500,"total_tokens":1500}`
