@@ -705,3 +705,32 @@ test("opens SandRun console when no runner profile is available", async () => {
     ]),
   );
 });
+
+test("requests FAILED and EXPIRED states when loading SandRun alerts in Inbox", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({
+      requests: [
+        {
+          requestId: "req-fail",
+          sourceKey: "nightly-build",
+          state: "REQUEST_STATE_FAILED",
+          startAttempts: 1,
+        },
+      ],
+    }),
+  });
+  renderApp(backend, "#/inbox");
+  expect((await screen.findAllByText("nightly-build")).length).toBeGreaterThan(
+    0,
+  );
+  expect(backend.argsOf("sand_rpc")).toContainEqual({
+    session: "one",
+    path: "/delino.sandrun.v1.WorkService/ListRequests",
+    body: {
+      organizationId: "org",
+      states: ["REQUEST_STATE_FAILED", "REQUEST_STATE_EXPIRED"],
+      includeEnded: true,
+    },
+  });
+});

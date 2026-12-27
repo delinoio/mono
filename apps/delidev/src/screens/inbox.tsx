@@ -192,7 +192,12 @@ export function Inbox({
     queryFn: async ({ signal }) => {
       try {
         const { requests } = await workService.listRequests(
-          { organizationId, pageToken: "", includeEnded: true },
+          {
+            organizationId,
+            pageToken: "",
+            states: [RequestState.FAILED, RequestState.EXPIRED],
+            includeEnded: true,
+          },
           { signal },
         );
         return requests
