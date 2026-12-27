@@ -210,11 +210,11 @@ switch {
 case ownsand.IsBillingError(err):
 	// Billing blocks the call. A person must correct it.
 case errors.As(err, &dp):
-	// The connection to the sandbox failed. The command can have run.
+	// The connection to the sandbox failed. The command may have run.
 case connect.CodeOf(err) == connect.CodeUnavailable:
 	// Temporary: no device is free, or the device is offline. Try again later.
 default:
-	// The same request fails again.
+	// The same request would fail again.
 }
 ```
 

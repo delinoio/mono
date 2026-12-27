@@ -115,7 +115,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 
 ## 错误
 
-驱动程序返回的错误类型为 `*agent.Error`，包含 `Code`、`Message` 和 `RetryTime`。`agent.ProtoError(err)` 会将每个错误转换为协议消息，并隐藏未知错误的文本。请参阅[所有错误代码](/zh-Hans/guide/byoa/troubleshooting#error-codes)。
+驱动程序返回的错误类型为 `*agent.Error`，包含 `Code`、`Message` 和 `RetryTime`。`agent.ProtoError(err)` 会将每个错误转换为协议的错误消息类型，并隐藏未知错误的文本。请参阅[所有错误代码](/zh-Hans/guide/byoa/troubleshooting#error-codes)。
 
 ## 后续步骤
 

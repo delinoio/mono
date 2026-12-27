@@ -52,7 +52,7 @@ O comando é executado no dispositivo, independentemente da conexão. Se a conex
 - Ctrl+C encerra apenas a CLI. O comando continua em execução no sandbox. Para interromper um comando, use `--timeout` ou encerre o processo com um segundo comando.
 - A CLI não pode se reconectar a um comando que iniciou anteriormente. O SDK permite fazer isso.
 - Quando o tempo limite expira, o OwnSand solicita que os processos em um sandbox Linux ou macOS sejam encerrados e força o encerramento 10 segundos depois. Em um sandbox Windows, ele os encerra imediatamente.
-- O dispositivo mantém os últimos 8 MiB da saída padrão e os últimos 8 MiB da saída de erro padrão para o caso de queda da conexão. Se houver perda de dados além desse limite, a CLI exibe `warning: output was lost`. Para uma saída grande, grave-a em um arquivo no sandbox e leia o arquivo.
+- O dispositivo mantém os últimos 8 MiB da saída padrão e os últimos 8 MiB da saída de erro padrão para o caso de queda da conexão. Se a saída que a CLI deixou de receber passar desse limite, ela exibe `warning: output was lost`. Para uma saída grande, grave-a em um arquivo no sandbox e leia o arquivo.
 
 Para iniciar um processo que continue em execução após o término do comando, coloque-o em segundo plano e redirecione a saída para um arquivo:
 

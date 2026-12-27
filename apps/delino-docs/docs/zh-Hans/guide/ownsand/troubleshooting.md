@@ -77,7 +77,7 @@
 | `the device is offline`                                                                                                             | 请参阅[设备离线](#offline)                                                      |
 | `running sandboxes hold the vCPU capacity`，以及针对内存和磁盘的类似消息                                                            | 等待或删除沙箱。已暂停的沙箱也会占用资源容量                                    |
 | `the device does not have enough free disk space`                                                                                   | 删除快照，或释放设备上的磁盘空间                                                |
-| `the device runs two macOS guests`                                                                                                  | 等待或删除一个 macOS 沙箱                                                       |
+| `the device already runs two macOS guests`                                                                                          | 等待或删除一个 macOS 沙箱                                                       |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 源自同一原始沙箱的 macOS 沙箱一次只能运行一个。请等待或删除另一个沙箱           |
 | `the device has not reported its capabilities`                                                                                      | 代理刚刚建立连接。请在一分钟后重试                                              |
 | `the device is draining for an agent update`、`the device is installing an agent update`、`the device runs a revoked agent version` | 等待当前沙箱结束且[更新](/zh-Hans/guide/ownsand/manage-devices#updates)安装完成 |

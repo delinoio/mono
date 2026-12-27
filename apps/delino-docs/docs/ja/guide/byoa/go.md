@@ -115,7 +115,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 
 ## エラー
 
-ドライバーのエラーは、`Code`、`Message`、`RetryTime` を持つ `*agent.Error` 型です。`agent.ProtoError(err)` は各エラーをプロトコルのメッセージに変換し、不明なエラーのテキストを非表示にします。[すべてのエラーコード](/ja/guide/byoa/troubleshooting#error-codes)を参照してください。
+ドライバーのエラーは、`Code`、`Message`、`RetryTime` を持つ `*agent.Error` 型です。`agent.ProtoError(err)` は各エラーをプロトコルのエラーメッセージ型に変換し、不明なエラーのテキストを非表示にします。[すべてのエラーコード](/ja/guide/byoa/troubleshooting#error-codes)を参照してください。
 
 ## 次のステップ
 

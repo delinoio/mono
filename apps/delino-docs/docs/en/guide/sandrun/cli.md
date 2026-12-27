@@ -141,7 +141,7 @@ In text format, `session exec` and `session attach` exit with the exit code of t
 
 | Code      | Meaning                                                                      |
 | --------- | ---------------------------------------------------------------------------- |
-| `124`     | The `--timeout` stopped the command.                                         |
+| `124`     | `--timeout` stopped the command.                                             |
 | `125`     | The session ended before the command.                                        |
 | `127`     | The command could not start, for example because the program does not exist. |
 | `128` + n | Signal n ended the command.                                                  |
