@@ -101,6 +101,26 @@ func TestSettlementActualAndOverspend(t *testing.T) {
 	}
 }
 
+// Without parseable usage, a single embedContent request settles at its
+// estimate, which counts the top-level content and title.
+func TestSettlementGeminiEmbedContentEstimate(t *testing.T) {
+	t.Parallel()
+	f := newSettlement(t)
+	f.quote = metering.Estimate([]byte(`{"model":"models/code","content":{"parts":[{"text":"abcdefgh"}]},"title":"abcd"}`), 0, f.p)
+	if err := f.finish(native.Result{Status: 200, Body: []byte(`{"embedding":{"values":[0.1,0.2,0.3]}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	r := f.s.Usage.Records["ws"]["request"]
+	if r.Basis != metering.EstimateOnly || r.Usage.Input != 3 || r.MicroUSD != 3 {
+		t.Fatalf("%+v", r)
+	}
+	for _, a := range f.s.Ledger.Accounts {
+		if a.Used != 3 || a.Reserved != 0 {
+			t.Fatalf("%+v", a)
+		}
+	}
+}
+
 func TestSettlementUncertainAndReconcile(t *testing.T) {
 	t.Parallel()
 	for _, test := range []string{"uncertain", "unpriced", "lost", "blocked"} {

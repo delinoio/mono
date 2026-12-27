@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -288,6 +289,35 @@ func TestPlanGeminiBatchEmbedReservation(t *testing.T) {
 	}
 	if c := d.Admission.Candidates[0]; c.Cost != 8 || c.Tokens != 4 {
 		t.Fatalf("batch embedding reservation: %+v", c)
+	}
+}
+
+// A single embedContent body reserves the same tokens and cost as its
+// batch-item form, and attachment content is unpriced.
+func TestPlanGeminiEmbedContentReservation(t *testing.T) {
+	t.Parallel()
+	s, a, _, now := plannerFixture()
+	const path = "/v1beta/models/coding:embedContent"
+	s.space("w").Config.Providers["p"] = provider{Name: "p", Operations: []string{"/v1beta/models/{model}:embedContent"}}
+	parse := func(body string) native.Request {
+		q, err := native.Parse(httptest.NewRequest("POST", path, strings.NewReader(body)), []byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return q
+	}
+	q := parse(`{"model":"models/coding","content":{"parts":[{"text":"abcdefgh"}]},"title":"abcd"}`)
+	d, err := plan(s, a, q, nil, "", "id", "", nil, now)
+	if err != nil || d.Plan.Routes[0].Model != "small" || d.Quotes[0].Input != 3 {
+		t.Fatalf("embedding quote: %+v %v", d, err)
+	}
+	if c := d.Admission.Candidates[0]; c.Cost != 6 || c.Tokens != 3 || c.UnknownPrice {
+		t.Fatalf("embedding reservation: %+v", c)
+	}
+	s.space("w").Config.AllowUnknownPrice = true
+	d, err = plan(s, a, parse(`{"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]}}`), nil, "", "id", "", nil, now)
+	if err != nil || !d.Admission.Candidates[0].UnknownPrice {
+		t.Fatalf("attachment reservation: %+v %v", d, err)
 	}
 }
 

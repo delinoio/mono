@@ -166,7 +166,9 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 	nested, _ := request["generateContentRequest"].(map[string]any)
 	count := func(k string, v any) {
 		switch k {
-		case "input", "prompt", "messages", "contents", "system", "systemInstruction", "system_instruction", "instructions", "query", "documents", "text", "instances", "Text":
+		// A single native Gemini embedContent request carries its input in the
+		// top-level content and title, as each batchEmbedContents item does.
+		case "input", "prompt", "messages", "contents", "content", "title", "system", "systemInstruction", "system_instruction", "instructions", "query", "documents", "text", "instances", "Text":
 			scan(v, 0)
 		case "requests":
 			// A native Gemini batchEmbedContents request carries its inputs in

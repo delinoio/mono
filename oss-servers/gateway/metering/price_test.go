@@ -5,6 +5,7 @@ package metering
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -176,5 +177,42 @@ func TestEstimate(t *testing.T) {
 	}
 	if Estimate([]byte(`{"requests":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/wav","data":"..."}}]}}]}`), 0, p).Known {
 		t.Fatal("batch attachment counted as free")
+	}
+}
+
+// A single native Gemini embedContent body carries content and title at the top
+// level. It counts the same input as the same fields in one batch item.
+func TestEstimateGeminiEmbedContent(t *testing.T) {
+	p := Price{InputUSD: "0.000001", OutputUSD: "0.000002", BytesPerToken: 4}
+	for name, tc := range map[string]struct {
+		body  string
+		input int64
+	}{
+		"text":       {`"model":"models/code","content":{"parts":[{"text":"abcdefgh"}]},"title":"abcd"`, 3},
+		"title only": {`"content":{"parts":[{"text":""}]},"title":"abcdefghijkl"`, 3},
+	} {
+		for form, body := range map[string]string{"single": `{` + tc.body + `}`, "batch": `{"requests":[{` + tc.body + `}]}`} {
+			q := Estimate([]byte(body), 0, p)
+			if !q.Known || q.Incomplete || q.Input != tc.input || q.ContextInput != tc.input || q.Expected != tc.input || q.Maximum != tc.input {
+				t.Errorf("%s %s: %+v", name, form, q)
+			}
+		}
+	}
+	const audio = `"content":{"parts":[{"inlineData":{"mimeType":"audio/mpeg","data":"AAAA"}}]}`
+	for _, body := range []string{`{` + audio + `}`, `{"requests":[{` + audio + `}]}`} {
+		q := Estimate([]byte(body), 0, p)
+		unavailable := slices.ContainsFunc(q.Components, func(c Component) bool { return c.Name == "attachment" && c.Accuracy == Unavailable })
+		if q.Known || !q.Incomplete || !unavailable {
+			t.Errorf("%s: %+v", body, q)
+		}
+	}
+	// generateContent input stays unchanged.
+	if q := Estimate([]byte(`{"contents":[{"parts":[{"text":"abcdefgh"}]}]}`), 0, p); !q.Known || q.Input != 2 {
+		t.Errorf("generateContent: %+v", q)
+	}
+	for _, missing := range []Price{{OutputUSD: "0.000002"}, {InputUSD: "invalid"}} {
+		if q := Estimate([]byte(`{"content":{"parts":[{"text":"abcdefgh"}]}}`), 0, missing); q.Known {
+			t.Errorf("missing input rate counted as free: %+v", q)
+		}
 	}
 }
