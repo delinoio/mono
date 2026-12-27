@@ -367,7 +367,7 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 	}
 	if e.recovered {
 		// The earlier helper process lost the written ranges and open file.
-		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write was lost in a helper restart")
+		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write was lost when the helper restarted")
 	}
 	// Enforce the retention deadline at admission. The sweep only runs
 	// periodically, so a continuation or an identical finish replay can reach
@@ -388,7 +388,7 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 			return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write already finished")
 		}
 		if fieldsOf(req) != e.finish {
-			return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write already finished with other finish fields")
+			return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write already finished with different finish fields")
 		}
 		return e.result, nil
 	}

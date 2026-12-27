@@ -80,7 +80,7 @@ func TestPendingFailedCreateKeepsCapacity(t *testing.T) {
 			running:  func(c *ownsandv1.CreateSandboxCommand) { c.GuestOs = ownsandv1.GuestOs_GUEST_OS_MACOS },
 			retained: func(c *ownsandv1.CreateSandboxCommand) { c.GuestOs = ownsandv1.GuestOs_GUEST_OS_MACOS },
 			next:     func(c *ownsandv1.CreateSandboxCommand) { c.GuestOs = ownsandv1.GuestOs_GUEST_OS_MACOS },
-			message:  "two macOS guests already run",
+			message:  "two macOS guests are already running",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
