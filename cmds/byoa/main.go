@@ -70,6 +70,15 @@ Run "byoa <command> --help" for a command's flags.
 // errUsage marks an error that the flag package or a command already printed.
 var errUsage = errors.New("usage")
 
+// unknownAgentError reports an agent name that the user typed and byoa does not
+// support. It is wrong arguments, so the command exits with exitUsage, but no
+// command printed it yet.
+type unknownAgentError struct{ name string }
+
+func (e *unknownAgentError) Error() string {
+	return fmt.Sprintf("unknown agent %q; use codex, claude-code, grok, antigravity or opencode", e.name)
+}
+
 func (a *app) run(ctx context.Context, arguments []string) int {
 	if len(arguments) == 0 {
 		fmt.Fprint(a.stderr, usage)
@@ -97,6 +106,9 @@ func (a *app) run(ctx context.Context, arguments []string) int {
 	case err == nil, errors.Is(err, flag.ErrHelp):
 		return exitOK
 	case errors.Is(err, errUsage):
+		return exitUsage
+	case errors.As(err, new(*unknownAgentError)):
+		fmt.Fprintln(a.stderr, "byoa: "+err.Error())
 		return exitUsage
 	case errors.Is(err, context.Canceled), ctx.Err() != nil:
 		// The error of a stopped agent is a result of the interruption.
@@ -218,7 +230,7 @@ func (a *app) drivers(log *slog.Logger) []agent.Driver {
 func (a *app) driver(name string, log *slog.Logger) (agent.Driver, error) {
 	wanted, known := agentByName(name)
 	if !known {
-		return nil, fmt.Errorf("unknown agent %q; use codex, claude-code, grok, antigravity or opencode", name)
+		return nil, &unknownAgentError{name: name}
 	}
 	var selected agent.Driver
 	for _, driver := range a.drivers(log) {
