@@ -113,7 +113,7 @@ test("policies show the workspace guard and never render its patterns", async ()
 });
 
 test("policies show the inherited and own guards of a virtual key", async () => {
-  const card = await openGuardrails(({ Key }) =>
+  await openGuardrails(({ Key }) =>
     Key
       ? {
           Inherited: [
@@ -129,7 +129,10 @@ test("policies show the inherited and own guards of a virtual key", async () => 
       : { Inherited: [policyLayer()], Direct: policyLayer() },
   );
   await selectKey();
-  await within(card).findByText("web.search");
+  // The card of a loading key is gone, so find the card of the loaded key.
+  const card = (await screen.findByText("web.search")).closest(
+    "article",
+  ) as HTMLElement;
   expect(within(card).getByText("r1 · block")).toBeTruthy();
   expect(within(card).getByText("shell.exec")).toBeTruthy();
   expect(within(card).getByText("Parent key policy: parent-1")).toBeTruthy();

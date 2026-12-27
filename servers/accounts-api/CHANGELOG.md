@@ -1,5 +1,16 @@
 # @servers/accounts-api
 
+## 0.3.4
+
+### Patch Changes
+
+- d5e85d6: Allow the owner to delete a billing account that owes less than $0.01.
+- 48282a5: Exit with status 0 when a signal cancels a startup migration statement that waits on a lock.
+- bc5231d: Log an interrupted Resend 429 body read as a transport error.
+- f9f8f85: Reject Unicode white space in `EMAIL_FROM` at startup.
+- 61ceef5: Make a chargeback reversal consume only the exposure of its own chargeback.
+- f987dc9: Keep error-level log calls from panicking when `SENTRY_DSN` is set and the first error attribute is a value whose `Error` method panics, such as a nil pointer. The error report now uses the same text as standard output.
+
 ## 0.3.3
 
 ### Patch Changes

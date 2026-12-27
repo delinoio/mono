@@ -559,6 +559,9 @@ export function PoliciesPage({
     }
   }
 
+  // A selected key has no policy to show until its own reply arrives, and
+  // after a failure. The workspace policy must not stand in for it.
+  const keyPending = scopeMode === "key" && selectedKey !== "" && !keyPolicy;
   const activePolicy = maskGuardPatterns(
     redactValue(scopeMode === "key" && keyPolicy ? keyPolicy : asRecord(data)),
   );
@@ -718,9 +721,11 @@ export function PoliciesPage({
           {busy ? (
             <Badge tone={BadgeTone.Accent}>{t("policies.loadingPolicy")}</Badge>
           ) : (
-            <Badge tone={BadgeTone.Success} dot>
-              {t("policies.effectivePolicyActive")}
-            </Badge>
+            !keyPending && (
+              <Badge tone={BadgeTone.Success} dot>
+                {t("policies.effectivePolicyActive")}
+              </Badge>
+            )
           )}
           <button
             type="button"
@@ -738,160 +743,172 @@ export function PoliciesPage({
         </p>
       )}
 
-      <div className="policy-grid">
-        <article className="surface-card">
-          <h2>{t("policies.effectiveLimits")}</h2>
-          <div className="stat-tile-grid">
-            <div className="stat-tile">
-              <span className="stat-tile-label">{t("policies.budget")}</span>
-              <strong className="stat-tile-value">{budgetDisplay}</strong>
-            </div>
-            <div className="stat-tile">
-              <span className="stat-tile-label">
-                {t("common.requestsMinRpm")}
-              </span>
-              <strong className="stat-tile-value">{rpmDisplay}</strong>
-            </div>
-            <div className="stat-tile">
-              <span className="stat-tile-label">
-                {t("policies.concurrencyLimit")}
-              </span>
-              <strong className="stat-tile-value">{concurrencyDisplay}</strong>
-            </div>
-            <div className="stat-tile">
-              <span className="stat-tile-label">
-                {t("policies.tokenRequestCap")}
-              </span>
-              <strong className="stat-tile-value">{tokenCapDisplay}</strong>
-            </div>
-          </div>
-        </article>
+      {!keyPending && (
+        <>
+          <div className="policy-grid">
+            <article className="surface-card">
+              <h2>{t("policies.effectiveLimits")}</h2>
+              <div className="stat-tile-grid">
+                <div className="stat-tile">
+                  <span className="stat-tile-label">
+                    {t("policies.budget")}
+                  </span>
+                  <strong className="stat-tile-value">{budgetDisplay}</strong>
+                </div>
+                <div className="stat-tile">
+                  <span className="stat-tile-label">
+                    {t("common.requestsMinRpm")}
+                  </span>
+                  <strong className="stat-tile-value">{rpmDisplay}</strong>
+                </div>
+                <div className="stat-tile">
+                  <span className="stat-tile-label">
+                    {t("policies.concurrencyLimit")}
+                  </span>
+                  <strong className="stat-tile-value">
+                    {concurrencyDisplay}
+                  </strong>
+                </div>
+                <div className="stat-tile">
+                  <span className="stat-tile-label">
+                    {t("policies.tokenRequestCap")}
+                  </span>
+                  <strong className="stat-tile-value">{tokenCapDisplay}</strong>
+                </div>
+              </div>
+            </article>
 
-        <article className="surface-card">
-          <h2>{t("policies.accessAndRoutingRules")}</h2>
-          <dl className="kv-compact">
-            <div className="kv-row">
-              <dt>{t("policies.allowedModels")}</dt>
-              <dd className="pill-list">
-                <AllowedList
-                  list={effective.Models}
-                  unrestricted={t("policies.allWorkspaceAliases")}
-                />
-              </dd>
-            </div>
-            <div className="kv-row">
-              <dt>{t("policies.allowedProviders")}</dt>
-              <dd className="pill-list">
-                <AllowedList
-                  list={effective.Providers}
-                  unrestricted={t("policies.allConfiguredProviders")}
-                />
-              </dd>
-            </div>
-            <div className="kv-row">
-              <dt>{t("policies.localOnlyEnforcement")}</dt>
-              <dd>
-                <Badge
-                  tone={
-                    effective.LocalOnly ? BadgeTone.Success : BadgeTone.Neutral
-                  }
-                >
-                  {effective.LocalOnly
-                    ? t("policies.enabled")
-                    : t("common.disabled")}
-                </Badge>
-              </dd>
-            </div>
-          </dl>
-        </article>
-
-        <article className="surface-card">
-          <h2>{t("policies.contentAndToolGuardrails")}</h2>
-          {guardLayers.length === 0 ? (
-            <p className="caption mt-sm">
-              {t("policies.noCustomContentOrTool")}
-            </p>
-          ) : (
-            guardLayers.map((layer, layerIndex) => (
-              <section className="mt-md" key={layerIndex}>
-                <h3>{layer.label}</h3>
-                <dl className="kv-compact">
-                  {layer.settings.map((setting) => (
-                    <div className="kv-row" key={setting.label}>
-                      <dt>{setting.label}</dt>
-                      <dd className="pill-list">
-                        {setting.entries.length === 0 ? (
-                          <Badge tone={BadgeTone.Warning}>
-                            {t("policies.noneAllToolCallsAre")}
-                          </Badge>
-                        ) : (
-                          setting.entries.map((entry, entryIndex) => (
-                            <Badge key={entryIndex} mono>
-                              {entry}
-                            </Badge>
-                          ))
-                        )}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            ))
-          )}
-        </article>
-
-        <article className="surface-card">
-          <h2>{t("policies.queueAndPriority")}</h2>
-          <dl className="kv-compact">
-            <div className="kv-row">
-              <dt>{t("policies.priorityClasses")}</dt>
-              <dd className="pill-list">
-                {priorities.length > 0 ? (
-                  priorities.map((p, i) => (
+            <article className="surface-card">
+              <h2>{t("policies.accessAndRoutingRules")}</h2>
+              <dl className="kv-compact">
+                <div className="kv-row">
+                  <dt>{t("policies.allowedModels")}</dt>
+                  <dd className="pill-list">
+                    <AllowedList
+                      list={effective.Models}
+                      unrestricted={t("policies.allWorkspaceAliases")}
+                    />
+                  </dd>
+                </div>
+                <div className="kv-row">
+                  <dt>{t("policies.allowedProviders")}</dt>
+                  <dd className="pill-list">
+                    <AllowedList
+                      list={effective.Providers}
+                      unrestricted={t("policies.allConfiguredProviders")}
+                    />
+                  </dd>
+                </div>
+                <div className="kv-row">
+                  <dt>{t("policies.localOnlyEnforcement")}</dt>
+                  <dd>
                     <Badge
-                      key={p}
-                      tone={i === 0 ? BadgeTone.Accent : BadgeTone.Neutral}
+                      tone={
+                        effective.LocalOnly
+                          ? BadgeTone.Success
+                          : BadgeTone.Neutral
+                      }
                     >
-                      {p}
+                      {effective.LocalOnly
+                        ? t("policies.enabled")
+                        : t("common.disabled")}
                     </Badge>
-                  ))
-                ) : (
-                  <Badge>{t("policies.default")}</Badge>
-                )}
-              </dd>
-            </div>
-            <div className="kv-row">
-              <dt>{t("policies.maxQueueDepth")}</dt>
-              <dd className="tabular">
-                {typeof queue.Depth === "number" && queue.Depth > 0
-                  ? plural("policies.requests", queue.Depth)
-                  : t("policies.default")}
-              </dd>
-            </div>
-            <div className="kv-row">
-              <dt>{t("policies.queueDeadline")}</dt>
-              <dd className="tabular">
-                {typeof queue.MaxWaitSeconds === "number" &&
-                queue.MaxWaitSeconds > 0
-                  ? t("policies.s", { maxWaitSeconds: queue.MaxWaitSeconds })
-                  : t("policies.default")}
-              </dd>
-            </div>
-          </dl>
-        </article>
-      </div>
+                  </dd>
+                </div>
+              </dl>
+            </article>
 
-      <article className="surface-card">
-        <div className="card-header-compact">
-          <RawJsonDetails
-            value={activePolicy}
-            summary={plural(
-              "policies.rawJsonLayers",
-              Math.max(1, inherited.length),
-            )}
-          />
-        </div>
-      </article>
+            <article className="surface-card">
+              <h2>{t("policies.contentAndToolGuardrails")}</h2>
+              {guardLayers.length === 0 ? (
+                <p className="caption mt-sm">
+                  {t("policies.noCustomContentOrTool")}
+                </p>
+              ) : (
+                guardLayers.map((layer, layerIndex) => (
+                  <section className="mt-md" key={layerIndex}>
+                    <h3>{layer.label}</h3>
+                    <dl className="kv-compact">
+                      {layer.settings.map((setting) => (
+                        <div className="kv-row" key={setting.label}>
+                          <dt>{setting.label}</dt>
+                          <dd className="pill-list">
+                            {setting.entries.length === 0 ? (
+                              <Badge tone={BadgeTone.Warning}>
+                                {t("policies.noneAllToolCallsAre")}
+                              </Badge>
+                            ) : (
+                              setting.entries.map((entry, entryIndex) => (
+                                <Badge key={entryIndex} mono>
+                                  {entry}
+                                </Badge>
+                              ))
+                            )}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
+                ))
+              )}
+            </article>
+
+            <article className="surface-card">
+              <h2>{t("policies.queueAndPriority")}</h2>
+              <dl className="kv-compact">
+                <div className="kv-row">
+                  <dt>{t("policies.priorityClasses")}</dt>
+                  <dd className="pill-list">
+                    {priorities.length > 0 ? (
+                      priorities.map((p, i) => (
+                        <Badge
+                          key={p}
+                          tone={i === 0 ? BadgeTone.Accent : BadgeTone.Neutral}
+                        >
+                          {p}
+                        </Badge>
+                      ))
+                    ) : (
+                      <Badge>{t("policies.default")}</Badge>
+                    )}
+                  </dd>
+                </div>
+                <div className="kv-row">
+                  <dt>{t("policies.maxQueueDepth")}</dt>
+                  <dd className="tabular">
+                    {typeof queue.Depth === "number" && queue.Depth > 0
+                      ? plural("policies.requests", queue.Depth)
+                      : t("policies.default")}
+                  </dd>
+                </div>
+                <div className="kv-row">
+                  <dt>{t("policies.queueDeadline")}</dt>
+                  <dd className="tabular">
+                    {typeof queue.MaxWaitSeconds === "number" &&
+                    queue.MaxWaitSeconds > 0
+                      ? t("policies.s", {
+                          maxWaitSeconds: queue.MaxWaitSeconds,
+                        })
+                      : t("policies.default")}
+                  </dd>
+                </div>
+              </dl>
+            </article>
+          </div>
+
+          <article className="surface-card">
+            <div className="card-header-compact">
+              <RawJsonDetails
+                value={activePolicy}
+                summary={plural(
+                  "policies.rawJsonLayers",
+                  Math.max(1, inherited.length),
+                )}
+              />
+            </div>
+          </article>
+        </>
+      )}
     </>
   );
 }

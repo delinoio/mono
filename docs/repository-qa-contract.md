@@ -32,6 +32,8 @@ Postgres, Logto and the APIs use an internal Docker network. Logto and each API 
 
 The seed creates a Linux dev session profile named `qa-linux-dev` in SandRun with no maximum lifetime. It enables that profile in SandCrew organization settings and verifies it appears in both the new session form and the SandFlow workflow editor. This exercises delegated access across APIs without starting a job. It also creates a Gateway team and checks that the default workspace opens the provider setup page.
 
+Before exploration, the seed waits up to 90 seconds for the Acme catalog to show SandRun, SandCrew and Gateway Cloud as active. These services report first use asynchronously. The seed also opens Gateway Cloud and SandFlow from the catalog and checks that Back returns to it.
+
 The stack tests the control plane. GitHub, email, payment, object storage and model providers are offline. The APIs use fixture settings where required. There are no attached runtimes, VM workers, workflow workers or external execution jobs. Treat results that require those dependencies as unverified.
 
 ## Mobile
@@ -61,6 +63,8 @@ Only the QA frontend replaces Tauri commands with in-memory replies. Each launch
 Each Console area has two scenarios: `journey` checks a primary task and `navigation` checks a different path without saving changes. A full run starts 14 explorations and can use more Codex quota than a single pass. The runner queues all selected areas for `journey` first. Each free worker takes the next scenario without waiting for other workers to finish. With `--product`, both scenarios for that area can run at once.
 
 Each scenario has its own browser profile, Codex agent, five exploration steps and a five-minute budget. The shared sign-in setup supplies the generated password through an `e2e` secret and restores Alice's session before exploration. All scenarios share the seeded tenant. Changes that one scenario saves can appear in another.
+
+Console and product scenarios start at the Acme catalog. Product scenarios follow the product link before testing navigation. Accounts starts at the billing account list. Only test Back after following an in-app link from a known page; the previous entry for a fresh browser can be `about:blank`. Check screenshots before reporting a visible error: an accessibility announcement can remain in the semantic tree after the inline error disappears.
 
 Mobile uses one worker and one area named `<app>-<platform>`, with up to five steps and ten minutes. To check keyboard overlap, enable the software keyboard on the test device before the run. If it does not appear, the agent should note that keyboard behavior is unverified and continue with the other checks.
 

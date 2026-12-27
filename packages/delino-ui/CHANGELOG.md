@@ -1,5 +1,13 @@
 # delino-ui
 
+## 0.0.6
+
+### Patch Changes
+
+- b5c8378: Replace the cramped mobile sidebar strip with a slide-in left navigation Drawer at 900px and below, add compact 2-column mobile StatGrid layout, 100dvh Dialog bounds, and touch-friendly mobile controls.
+- 81fd9c9: Stop `DrawerContent` from guessing a description reference when the caller gave the content its own `id`, so server markup never points `aria-describedby` at an element that does not exist.
+- 6d1e2a8: Ignore `hidden` and `aria-hidden` images when `TooltipTrigger` decides whether the trigger has a name, in server markup and on the mounted trigger, so the tooltip names a trigger whose only image is hidden.
+
 ## 0.0.5
 
 ### Patch Changes

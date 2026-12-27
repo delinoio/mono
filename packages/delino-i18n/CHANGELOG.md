@@ -1,5 +1,14 @@
 # delino-i18n
 
+## 0.1.7
+
+### Patch Changes
+
+- a1601d9: Match an inline HTML tag against the original Markdown source and keep it inside one table cell. A code span no longer completes an invalid tag, and a tag no longer hides a link in the next cell, so both links are localized and route-checked.
+- 4b0908c: Keep two lists apart when a source-only section follows a list item that ends with a fenced or indented code block. The generated page now has the empty HTML comment between the lists, so the second list keeps its start number.
+- 605bf9a: Read anchors and tags in frontmatter flow collections. A quoted `link` key after a property is localized, and a bracket or `link:` text inside a decorated quoted string is no longer read as syntax. A flow collection in an explicit value line (`: actions: [{link: /guide}]`) keeps an exact preserved route.
+- 6a23d44: Add `useLatestTranslate` to `delino-i18n/react` and use it in the OwnSand, SandCrew and SandRun console modules instead of three local copies. The pages behave as before.
+
 ## 0.1.6
 
 ### Patch Changes

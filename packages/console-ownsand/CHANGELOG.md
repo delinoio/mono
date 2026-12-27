@@ -1,5 +1,22 @@
 # @apps/ownsand
 
+## 0.3.7
+
+### Patch Changes
+
+- 90ad9a6: Improve mobile and tablet responsive layout in the OwnSand console: render sandbox and device tables as stacked cards on narrow viewports, align compact breakpoints and filter grids, fix API keys heading order above the scope switcher, wrap the billing usage table in a focusable scroll region, and pad callback error notices.
+- 59d0cd6: Show the localized billing text, and not the English server message, when the control plane rejects an action with a billing reason that the console does not know.
+- 6a23d44: Add `useLatestTranslate` to `delino-i18n/react` and use it in the OwnSand, SandCrew and SandRun console modules instead of three local copies. The pages behave as before.
+- Updated dependencies [a1601d9]
+- Updated dependencies [4b0908c]
+- Updated dependencies [b5c8378]
+- Updated dependencies [605bf9a]
+- Updated dependencies [6a23d44]
+- Updated dependencies [81fd9c9]
+- Updated dependencies [6d1e2a8]
+  - delino-i18n@0.1.7
+  - delino-ui@0.0.6
+
 ## 0.3.6
 
 ### Patch Changes

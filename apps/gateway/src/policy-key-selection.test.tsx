@@ -134,3 +134,36 @@ test("a selected key shows its policy, and a failure shows only the error", asyn
   expect(screen.queryByText("model-a")).toBeNull();
   expect(busy()).toBe(false);
 });
+
+test("a loading key shows no workspace policy and no active badge", async () => {
+  const keys = await openKeyScope();
+  expect(screen.getByText("workspace-model")).toBeTruthy();
+
+  await keys.select("key-a");
+  expect(busy()).toBe(true);
+  expect(screen.queryByText("workspace-model")).toBeNull();
+  expect(screen.queryByText("Effective limits")).toBeNull();
+  expect(screen.queryByText("Effective policy active")).toBeNull();
+
+  await keys.settle("key-a", policy("model-a"));
+  expect(screen.getByText("model-a")).toBeTruthy();
+  expect(screen.getByText("Effective policy active")).toBeTruthy();
+});
+
+test("a failed key shows no workspace policy, and clearing the selection restores it", async () => {
+  const keys = await openKeyScope();
+  await keys.select("key-a");
+  await keys.settle("key-a", policy("model-a"));
+  await keys.select("key-b");
+  await keys.settle("key-b", new Error("failed"));
+
+  expect(screen.getByRole("alert").textContent).toContain("Request failed.");
+  expect(screen.queryByText("workspace-model")).toBeNull();
+  expect(screen.queryByText("model-a")).toBeNull();
+  expect(screen.queryByText("Effective limits")).toBeNull();
+  expect(screen.queryByText("Effective policy active")).toBeNull();
+
+  await keys.select("");
+  expect(screen.getByText("workspace-model")).toBeTruthy();
+  expect(screen.getByText("Effective policy active")).toBeTruthy();
+});

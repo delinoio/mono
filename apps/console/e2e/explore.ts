@@ -17,9 +17,11 @@ if (!model || !reasoningEffort)
 await using resources = new AsyncDisposableStack();
 const endpoint = await openBrowser(resources);
 const url =
-  area === "accounts"
-    ? qa.accounts + "/billing"
-    : qa.console + "/acme/" + (area === "console" ? "" : area);
+  area === "accounts" ? qa.accounts + "/billing" : qa.console + "/acme/";
+const entry =
+  area === "console" || area === "accounts"
+    ? ""
+    : `First click the ${area === "gateway" ? "Gateway Cloud" : area} product link in the Acme catalog. `;
 await runGoal({
   root,
   area: label,
@@ -27,8 +29,9 @@ await runGoal({
   reasoningEffort,
   session: "alice",
   goal:
+    entry +
     goals[scenario][area] +
-    " Focus on two short checks. For history checks, use Back and reopen links through the UI. The agent has no browser Forward action. Report only observed reproducible UX problems. Finish once you have tested the goal.",
+    " Focus on two short checks. Use Back only after navigating through a link from a known page. Reopen links through the UI; there is no Forward action. Verify visible errors with a screenshot: a status announcement alone does not prove an error is still displayed. Report only observed reproducible UX problems. Finish once you have tested the goal.",
   config: config(endpoint, url, resolve(cwd, area, scenario)),
   system:
     "Use only this local QA console and its linked local Accounts application. The user is signed in. Do not sign out, follow external links, enter credentials, send mail, make purchases or start workers. External services and compute are intentionally offline.",

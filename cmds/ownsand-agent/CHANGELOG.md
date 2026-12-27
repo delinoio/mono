@@ -1,5 +1,14 @@
 # ownsand-agent
 
+## 0.4.2
+
+### Patch Changes
+
+- 099bac3: Disable ICE multicast DNS so a session opens no listener on UDP port 5353.
+- ad5adcf: Cancel an unpublished snapshot capture when the maximum TTL passes after an earlier idle deadline.
+- 928bca8: Keep recovered process ancestry for worker cleanup and check every live member of an owned worker group before the process runtime reports a pause.
+- c6f5785: Keep the socket directory owner marker until the rest of the directory is removed, so a failed cleanup stays retryable.
+
 ## 0.4.1
 
 ### Patch Changes

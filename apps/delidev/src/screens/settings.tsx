@@ -2,25 +2,58 @@
 import { useQuery } from "@tanstack/react-query";
 import { Banner, BannerVariant } from "delino-ui/banner";
 import { PageHeader } from "delino-ui/page-header";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "delino-ui/segmented-control";
 import { Select, SelectOption } from "delino-ui/select";
 import { Skeleton } from "delino-ui/skeleton";
 import { useState } from "react";
 import { loadAppInfo, PlatformFamily, WebviewRuntime } from "../app-info.ts";
 import { useI18n } from "../i18n.ts";
 import { createLatestSelection } from "../latest-selection.ts";
+import { ThemePreference, useThemePreference } from "../theme.ts";
 import { Facts, SectionCard } from "../ui/screen.tsx";
+import { useWorkspace } from "../workspace-context.tsx";
 import { TelemetrySettings } from "./consent.tsx";
+import { AllowedFoldersCard } from "./local-agents.tsx";
 
 export function SettingsScreen() {
   const { t } = useI18n();
+  const workspace = useWorkspace();
+  const { theme, setTheme } = useThemePreference();
+
   return (
     <div className="section-stack">
       <PageHeader title={t("settings.title")} />
       <SectionCard title={t("settings.general")}>
-        <div className="settings-language">
-          <LanguageSelect />
+        <div className="settings-general-grid">
+          <div className="settings-language">
+            <LanguageSelect />
+          </div>
+          <div className="settings-theme">
+            <span className="dui-text-field-label">{t("settings.theme")}</span>
+            <SegmentedControl
+              aria-label={t("settings.theme")}
+              value={theme}
+              onValueChange={(value) => {
+                if (value) setTheme(value as ThemePreference);
+              }}
+            >
+              <SegmentedControlItem value={ThemePreference.System}>
+                {t("settings.theme.system")}
+              </SegmentedControlItem>
+              <SegmentedControlItem value={ThemePreference.Light}>
+                {t("settings.theme.light")}
+              </SegmentedControlItem>
+              <SegmentedControlItem value={ThemePreference.Dark}>
+                {t("settings.theme.dark")}
+              </SegmentedControlItem>
+            </SegmentedControl>
+          </div>
         </div>
       </SectionCard>
+      {workspace.isDesktop ? <AllowedFoldersCard /> : null}
       <SectionCard title={t("settings.privacy")}>
         <TelemetrySettings />
       </SectionCard>

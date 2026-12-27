@@ -1,5 +1,14 @@
 # @apps/delidev
 
+## 0.3.6
+
+### Patch Changes
+
+- Updated dependencies [b5c8378]
+- Updated dependencies [81fd9c9]
+- Updated dependencies [6d1e2a8]
+  - delino-ui@0.0.6
+
 ## 0.3.5
 
 ### Patch Changes

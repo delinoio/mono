@@ -771,6 +771,18 @@ describe("leave organization confirmation", () => {
   });
 });
 
+describe("organizations", () => {
+  test("focuses the invitation field when the signed-in page shows it", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+    await expect(screen.getByLabel("Invitation link or secret")).toBeFocused();
+  });
+});
+
 describe("organization creation", () => {
   const name = "New testing org";
   const recoveryNotice =
