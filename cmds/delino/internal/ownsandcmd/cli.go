@@ -373,8 +373,14 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 				// The stop leaves the tokens after the group unparsed, but
 				// the help is written only after the later arguments parse.
 				format := a.g.format
-				if err := a.validateHelpTail(fs, positional, args); err != nil {
-					return nil, false, err
+				// The tail of the flag set of sandbox exec holds only the
+				// arguments of the guest command, which stay outside the
+				// alias. The root flag set validates the tail of the exec
+				// command in validateHelpTail, up to the guest command.
+				if fs.Name() != execFlagSetName {
+					if err := a.validateHelpTail(fs, positional, args); err != nil {
+						return nil, false, err
+					}
 				}
 				if fs.Name() == rootFlagSetName {
 					if err := a.validateHelpCommand(positional, args, format); err != nil {
@@ -413,6 +419,9 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 const (
 	execGroup      = "sandbox"
 	execSubcommand = "exec"
+	// execFlagSetName is the name of the flag set of sandbox exec, as the
+	// command table passes it to the command.
+	execFlagSetName = execGroup + " " + execSubcommand
 )
 
 // validateHelpTail applies the global flags that fs knows in tail, the tokens
