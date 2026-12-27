@@ -260,8 +260,12 @@ export function CreateSandboxDialog({
   const vcpuDraft = useRef<NumberInputDraft>(null);
   const memoryDraft = useRef<NumberInputDraft>(null);
   const diskDraft = useRef<NumberInputDraft>(null);
-  const idleTtlDraft = useRef<NumberInputIntegerBoundsDraft>(null);
-  const maxTtlDraft = useRef<NumberInputIntegerBoundsDraft>(null);
+  // Each TTL field keeps two kinds of typed text for the submit to report:
+  // fractions and integers outside the bounds.
+  const idleTtlDraft = useRef<NumberInputDraft>(null);
+  const maxTtlDraft = useRef<NumberInputDraft>(null);
+  const idleTtlBoundsDraft = useRef<NumberInputIntegerBoundsDraft>(null);
+  const maxTtlBoundsDraft = useRef<NumberInputIntegerBoundsDraft>(null);
   const [vcpu, setVcpu] = useState<number | null>(2);
   const [memory, setMemory] = useState<number | null>(4096);
   const [disk, setDisk] = useState<number | null>(20);
@@ -282,8 +286,12 @@ export function CreateSandboxDialog({
   // to the state. It reads the inputs, so only handlers and effects call it.
   const readCheckedValues = (): CheckedValues => ({
     ttl: {
-      idleMinutes: idleTtlDraft.current?.valueOutsideBounds() ?? idleMinutes,
-      maxHours: maxTtlDraft.current?.valueOutsideBounds() ?? maxHours,
+      idleMinutes: idleTtlDraft.current?.hasFraction()
+        ? Number.NaN
+        : (idleTtlBoundsDraft.current?.valueOutsideBounds() ?? idleMinutes),
+      maxHours: maxTtlDraft.current?.hasFraction()
+        ? Number.NaN
+        : (maxTtlBoundsDraft.current?.valueOutsideBounds() ?? maxHours),
       noMaxTtl,
     },
     resources: {
@@ -804,7 +812,8 @@ export function CreateSandboxDialog({
           value={shown.idleMinutes}
           disabled={fieldsLocked}
           onValueChange={setIdleMinutes}
-          integerBoundsDraftRef={idleTtlDraft}
+          draftRef={idleTtlDraft}
+          integerBoundsDraftRef={idleTtlBoundsDraft}
           min={1}
           error={errors.idle}
         />
@@ -816,7 +825,8 @@ export function CreateSandboxDialog({
           value={shown.maxHours}
           disabled={fieldsLocked || shown.noMaxTtl}
           onValueChange={setMaxHours}
-          integerBoundsDraftRef={maxTtlDraft}
+          draftRef={maxTtlDraft}
+          integerBoundsDraftRef={maxTtlBoundsDraft}
           min={1}
           max={168}
           error={errors.max}

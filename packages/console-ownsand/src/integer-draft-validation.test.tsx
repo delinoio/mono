@@ -194,6 +194,47 @@ describe("sandbox create form integer drafts", () => {
   );
 
   test(
+    "keeps fractional TTLs and reports the whole units without a request",
+    async () => {
+      const { dialog, requests } = await openForm();
+      const { idle, max } = fields(dialog);
+      const idleError = "Enter the idle TTL as a whole number of minutes.";
+      const maxError = "Enter the maximum TTL as a whole number of hours.";
+
+      for (const [idleDraft, maxDraft] of [
+        ["1.5", "2.5"],
+        ["0.03", "0.03"],
+      ] as const) {
+        await type(idle, idleDraft);
+        await blur(idle);
+        await type(max, maxDraft);
+        await pressEnter(max);
+        await blur(max);
+        expect(idle.value).toBe(idleDraft);
+        expect(max.value).toBe(maxDraft);
+        await create(dialog);
+        expectInvalid(dialog, idle, idleError);
+        expectInvalid(dialog, max, maxError);
+        expect(idle.value).toBe(idleDraft);
+        expect(max.value).toBe(maxDraft);
+        expect(requests).toHaveLength(0);
+      }
+
+      await type(idle, "30");
+      await blur(idle);
+      await type(max, "2");
+      await blur(max);
+      expectValid(dialog, idle, idleError);
+      expectValid(dialog, max, maxError);
+      await create(dialog);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.idleTtl?.seconds).toBe(1_800n);
+      expect(requests[0]!.maxTtl?.seconds).toBe(7_200n);
+    },
+    10 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
     "shows no new error before the next submit",
     async () => {
       const { dialog, requests } = await openForm();
