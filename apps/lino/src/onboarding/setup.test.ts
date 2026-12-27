@@ -52,6 +52,8 @@ function fixture(
     configured?: boolean;
     runnerOrganizationId?: string;
     invalidLink?: boolean;
+    missingLink?: boolean;
+    linkedPoolId?: string;
     loseCreate?: boolean;
     sandboxFailed?: boolean;
     missingVendor?: boolean;
@@ -211,9 +213,10 @@ function fixture(
       getOwnSandLink: (request) => {
         if (request.organizationId !== runnerOrganizationId)
           throw new ConnectError("unknown runner", Code.PermissionDenied);
+        if (options.missingLink) return {};
         return {
           link: {
-            ownsandOrganizationId: organizationId,
+            ownsandOrganizationId: options.linkedPoolId ?? organizationId,
             state: options.invalidLink
               ? OwnSandLinkState.INVALID
               : OwnSandLinkState.ACTIVE,
@@ -370,6 +373,27 @@ describe("Lino computer setup", () => {
     await f.actions.retry();
     expect(f.snapshot().step).toBe("ready");
     expect(f.events.at(-1)).toBe("designated-assistant-CODEX");
+  });
+  it("waits for an active same-organization link before new setup", async () => {
+    for (const options of [
+      { missingLink: true },
+      { invalidLink: true },
+      { linkedPoolId: "other" },
+    ]) {
+      const f = fixture(options);
+      await f.actions.start("both");
+      expect(f.snapshot().error).toBe("configuration");
+      expect(f.requests).toEqual([{ action: "status" }]);
+      expect(f.events).toEqual(["list"]);
+      Object.assign(options, {
+        missingLink: false,
+        invalidLink: false,
+        linkedPoolId: "designated",
+      });
+      await f.actions.retry();
+      expect(f.snapshot().step).toBe("ready");
+      expect(f.events.at(-1)).toBe("designated-assistant-CODEX");
+    }
   });
   it("rechecks the machine on a canceled installation and never creates a second workspace", async () => {
     const f = fixture({ denyFirst: true });

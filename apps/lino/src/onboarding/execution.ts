@@ -19,17 +19,21 @@ import { minimum, pages, resources } from "./types.ts";
 
 const name = "lino-assistant";
 
-export async function configuredPool(transport: Transport) {
-  const { execution } = await createClient(LinoService, transport).getHome({});
-  if (!execution?.organizationId) return;
+export async function linkedPool(transport: Transport, organizationId: string) {
   const { link } = await createClient(
     OwnSandLinkService,
     transport,
-  ).getOwnSandLink({ organizationId: execution.organizationId });
+  ).getOwnSandLink({ organizationId });
   if (!link?.ownsandOrganizationId || link.state !== OwnSandLinkState.ACTIVE)
     throw "configuration";
+  return link.ownsandOrganizationId;
+}
+
+export async function configuredPool(transport: Transport) {
+  const { execution } = await createClient(LinoService, transport).getHome({});
+  if (!execution?.organizationId) return;
   return {
-    poolId: link.ownsandOrganizationId,
+    poolId: await linkedPool(transport, execution.organizationId),
     runnerOrganizationId: execution.organizationId,
   };
 }

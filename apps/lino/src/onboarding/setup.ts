@@ -22,7 +22,7 @@ import {
   replaceLimits,
   testDevice,
 } from "./device.ts";
-import { configuredPool, connectAssistant } from "./execution.ts";
+import { configuredPool, connectAssistant, linkedPool } from "./execution.ts";
 import {
   failures,
   initialState,
@@ -324,6 +324,11 @@ export function createSetup(
       org.callerRole !== Role.ADMIN
     )
       throw "permission_denied";
+    if (
+      !configured &&
+      (await linkedPool(guarded, organizationId)) !== organizationId
+    )
+      throw "configuration";
     if (!(await billing(org, accountId))) return;
 
     if (!current.installed || current.needsRepair) {
