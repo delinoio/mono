@@ -26,7 +26,7 @@ import {
 } from "../../logto-account.tsx";
 import { AccountSection, RouteId, routePath } from "../../router.tsx";
 
-const MAX_AVATAR_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_AVATAR_DATA_URI_BYTES = 512 * 1024;
 const ALLOWED_AVATAR_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{1,30}[a-z0-9])$/;
 
@@ -105,12 +105,18 @@ export function ProfileSection() {
       setPhotoError(t("account.profile.photoInvalidType"));
       return;
     }
-    if (file.size > MAX_AVATAR_FILE_BYTES) {
+    if (file.size > MAX_AVATAR_DATA_URI_BYTES) {
       setPhotoError(t("account.profile.photoTooLarge"));
       return;
     }
     try {
       const dataUrl = await readAvatarFile(file);
+      if (
+        new TextEncoder().encode(dataUrl).byteLength > MAX_AVATAR_DATA_URI_BYTES
+      ) {
+        setPhotoError(t("account.profile.photoTooLarge"));
+        return;
+      }
       setDraft((prev) => ({ ...prev, avatarUrl: dataUrl }));
     } catch {
       setPhotoError(t("account.profile.photoReadFailed"));

@@ -57,6 +57,52 @@ describe("account management pages", () => {
     expect(logtoAccount.openedUrls[0]).toContain("redirect=");
   });
 
+  test("Profile: rejects avatars whose base64 data URI exceeds the 512 KiB API limit", async () => {
+    const api = createFakeApi();
+    renderApp("/account", { api });
+
+    const nameInput = (await screen.findByLabelText(
+      "Display name",
+    )) as HTMLInputElement;
+    const fileInput = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    expect(fileInput).toBeTruthy();
+
+    // 400 KiB raw PNG encodes to ~546 KB as a base64 data URI (> 524,288 bytes).
+    const oversized = new File([new Uint8Array(400 * 1024)], "big.png", {
+      type: "image/png",
+    });
+    fireEvent.change(fileInput, { target: { files: [oversized] } });
+    expect(
+      await screen.findByText(
+        "Choose a smaller image (at most 512 KB encoded).",
+      ),
+    ).toBeTruthy();
+
+    // Accompanying profile edits still save cleanly without the rejected avatar.
+    fireEvent.change(nameInput, { target: { value: "Alex Saved" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.accountProfile.displayName).toBe("Alex Saved");
+      expect(api.accountProfile.avatarUrl).toBe("");
+    });
+
+    // A small PNG fits within the 512 KiB encoded limit and saves.
+    const small = new File([new Uint8Array([137, 80, 78, 71])], "small.png", {
+      type: "image/png",
+    });
+    fireEvent.change(fileInput, { target: { files: [small] } });
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeTruthy();
+    expect(
+      screen.queryByText("Choose a smaller image (at most 512 KB encoded)."),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.accountProfile.avatarUrl).toMatch(/^data:image\/png;base64,/);
+    });
+  });
+
   test("Security: renders passkeys as recommended, renames and removes a passkey, and guards last sign-in method", async () => {
     const logtoAccount = createFakeLogtoAccountClient();
     renderApp("/account/security", { logtoAccount });
