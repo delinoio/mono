@@ -29,7 +29,7 @@ func settingName(name string) bool {
 	return len(name) > 0 && len(name) <= 512 && strings.TrimSpace(name) == name && strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
-const invalidName = "Use 1 to 512 characters without surrounding spaces or control characters."
+const invalidName = "Use 1 to 512 bytes without surrounding spaces or control characters."
 
 func invalid(field, message, hint string) error { return schema.New(errInvalid, field, message, hint) }
 

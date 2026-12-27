@@ -9,6 +9,7 @@ import {
   type Organization,
   type OrganizationMember,
 } from "@delino/accounts-protos/v1/organization_pb";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertDialog,
@@ -98,9 +99,25 @@ export function Settings({
   const isCompactTable = useMediaQuery("(max-width: 760px)");
   const { organizationId, membership } = org;
   const [inviteEmail, setInviteEmail] = useState("");
+  // Workaround: after a rejected submit, the UI SDK Field keeps showing the
+  // browser's message until its form is reset, so emptying the field after a
+  // success would show "required". Changing this key remounts the invitation
+  // email field only. Remove when the UI SDK clears the state for a value that
+  // the app sets.
+  const [inviteFieldKey, setInviteFieldKey] = useState(0);
+  const [alreadyMemberEmail, setAlreadyMemberEmail] = useState<string | null>(
+    null,
+  );
   const [invitation, setInvitation] = useState<ActiveInvitation | null>(null);
   const [copied, setCopied] = useState(false);
-  const [orgName, setOrgName] = useState(org.name);
+  const [copyFailed, setCopyFailed] = useState(false);
+  // Null until the owner edits the field, so that it follows a rename made
+  // elsewhere and Save cannot revert that rename.
+  const [orgNameDraft, setOrgNameDraft] = useState<string | null>(null);
+  const orgName = orgNameDraft ?? org.name;
+  const orgNameChanged =
+    orgNameDraft !== null && orgNameDraft.trim() !== org.name;
+  const orgNameBlank = !orgName.trim();
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(
     null,
   );
@@ -216,11 +233,15 @@ export function Settings({
     if (!invitationUrl) return;
     try {
       await navigator.clipboard.writeText(invitationUrl);
+      setCopyFailed(false);
       setCopied(true);
       toast({ title: t("inviteLinkCopied") });
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard API may be unavailable in restricted contexts; user can still select the input.
+      // The browser denied the write or has no Clipboard API. The person can
+      // still copy the link from its field.
+      setCopied(false);
+      setCopyFailed(true);
     }
   }
 
@@ -656,28 +677,47 @@ export function Settings({
               event.preventDefault();
               const email = inviteEmail.trim();
               if (!email) return;
-              setInvitation(null);
-              setCopied(false);
+              setAlreadyMemberEmail(null);
               change.mutate(async () => {
-                const res = await api.inviteOrganizationMember({
-                  organizationId,
-                  email,
-                });
+                let res;
+                try {
+                  res = await api.inviteOrganizationMember({
+                    organizationId,
+                    email,
+                  });
+                } catch (error) {
+                  // The API answers this only for the inviter's own address.
+                  if (ConnectError.from(error).code !== Code.AlreadyExists) {
+                    throw error;
+                  }
+                  setAlreadyMemberEmail(email);
+                  return;
+                }
                 setInvitation({
                   id: res.invitationId,
                   expireTime: res.expireTime,
                 });
+                setCopied(false);
+                setCopyFailed(false);
                 setInviteEmail("");
+                setInviteFieldKey((key) => key + 1);
               });
             }}
           >
             <div className="console-inline-form-field">
               <TextField
+                key={inviteFieldKey}
                 label={t("email")}
                 name="email"
                 type="email"
                 required
                 placeholder={t("emailPlaceholder")}
+                error={
+                  alreadyMemberEmail !== null &&
+                  inviteEmail.trim() === alreadyMemberEmail ? (
+                    <span role="alert">{t("inviteAlreadyMember")}</span>
+                  ) : undefined
+                }
                 value={inviteEmail}
                 disabled={change.isPending}
                 onChange={(event) => setInviteEmail(event.currentTarget.value)}
@@ -739,6 +779,11 @@ export function Settings({
                   {t("revoke")}
                 </Button>
               </div>
+              {copyFailed ? (
+                <Banner variant={BannerVariant.Danger} role="alert">
+                  {t("copyLinkFailed")}
+                </Banner>
+              ) : null}
             </div>
           ) : null}
         </Card>
@@ -868,16 +913,21 @@ export function Settings({
               className="console-profile-form"
               onSubmit={(event) => {
                 event.preventDefault();
-                const trimmed = orgName.trim();
-                if (!trimmed) return;
+                if (orgNameBlank) {
+                  const field = event.currentTarget.elements.namedItem("name");
+                  (field as HTMLInputElement).focus();
+                  return;
+                }
+                if (!orgNameChanged) return;
                 change.mutate(
                   () =>
                     api.renameOrganization({
                       organizationId,
-                      name: trimmed,
+                      name: orgName.trim(),
                     }),
                   {
                     onSuccess: () => {
+                      setOrgNameDraft(null);
                       toast({ title: t("organizationRenamed") });
                     },
                   },
@@ -888,10 +938,15 @@ export function Settings({
                 <TextField
                   label={t("name")}
                   name="name"
-                  required
+                  // Not `required`: the browser would report an empty name in
+                  // its own language and leave a name of spaces unexplained.
+                  aria-required="true"
+                  error={orgNameBlank ? t("nameBlank") : undefined}
                   value={orgName}
                   disabled={change.isPending}
-                  onChange={(event) => setOrgName(event.currentTarget.value)}
+                  onChange={(event) =>
+                    setOrgNameDraft(event.currentTarget.value)
+                  }
                 />
               </div>
               <div className="console-profile-field">
@@ -904,7 +959,7 @@ export function Settings({
               </div>
               <Button
                 type="submit"
-                disabled={change.isPending}
+                disabled={change.isPending || !orgNameChanged}
                 data-pending={change.isPending ? "" : undefined}
                 pendingAnnouncement={t("loading")}
               >

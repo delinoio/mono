@@ -12,7 +12,7 @@ import {
   redactValue,
 } from "./format";
 import { plural, t } from "./i18n";
-import { display, type Values } from "./operations";
+import { display, maskGuardPatterns, type Values } from "./operations";
 import { Badge, RawJsonDetails } from "./ui";
 
 export interface RunRecord {
@@ -322,7 +322,13 @@ export function ResultContent({ method, data, oneTime, inspect }: Props) {
   }
 
   const token = oneTime ? extractOneTimeToken(data) : null;
-  const formatted = display(data, oneTime);
+  // Look up by ID and Replace policy open these results from the Policies page,
+  // and both responses carry the stored guard rules.
+  const shown =
+    method === "policy.get" || method === "policy.set"
+      ? maskGuardPatterns(data)
+      : data;
+  const formatted = display(shown, oneTime);
   return (
     <>
       {oneTime && (

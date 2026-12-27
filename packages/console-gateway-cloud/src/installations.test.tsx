@@ -30,7 +30,7 @@ import ownSource from "../i18n/messages/en.json";
 import type { Translate } from "./i18n.tsx";
 import {
   checkPolicy,
-  PolicyError,
+  FormError,
   installationState,
   InstallationsPage,
 } from "./installations.tsx";
@@ -202,6 +202,46 @@ test("registration explains a used name and the installation limit", async () =>
   expect(name.value).toBe("edge-seoul");
 });
 
+test("registration sends only a name of at most 128 UTF-8 bytes", async () => {
+  const names: string[] = [];
+  open({
+    listInstallations: () => ({ installations: [] }),
+    registerInstallation: ({ name }) => {
+      names.push(name);
+      throw new ConnectError("rejected", Code.AlreadyExists);
+    },
+  });
+  await screen.findByText("No installations yet");
+  click("Register installation");
+  const name = screen.getByLabelText<HTMLInputElement>("Name");
+  // The browser counts `maxlength` in UTF-16 code units, not in bytes.
+  expect(name.hasAttribute("maxlength")).toBe(false);
+
+  // 129 bytes each: Hangul syllables use 3 bytes and the emoji uses 4.
+  for (const value of ["가".repeat(43), "😀".repeat(33), "a".repeat(129)]) {
+    fireEvent.change(name, { target: { value } });
+    click("Register");
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "128 bytes",
+    );
+    expect(name.value).toBe(value);
+  }
+  expect(names).toEqual([]);
+
+  const accepted = ["가".repeat(42), "😀".repeat(32), "a".repeat(128)];
+  for (const [index, value] of [
+    ...accepted,
+    // The limit applies to the name without the surrounding whitespace.
+    `  ${accepted[0]}  `,
+  ].entries()) {
+    fireEvent.change(name, { target: { value } });
+    click("Register");
+    await waitFor(() => expect(names).toHaveLength(index + 1));
+    await screen.findByText(/already uses this name/);
+  }
+  expect(names).toEqual([...accepted, accepted[0]]);
+});
+
 test("publishing replaces the version that the editor shows", async () => {
   const published: unknown[] = [];
   open({
@@ -331,7 +371,7 @@ test("a policy must be one JSON object within the size limit", () => {
   for (const text of ["", "[]", "null", '"text"', "1"])
     expect(() => checkPolicy(text)).toThrow();
   expect(() => checkPolicy(JSON.stringify({ w: "é".repeat(1 << 20) }))).toThrow(
-    new PolicyError("cloud.policyTooLarge"),
+    new FormError("cloud.policyTooLarge"),
   );
 });
 

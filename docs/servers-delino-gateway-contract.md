@@ -86,6 +86,8 @@ A provider can require a bearer token for every operation (`Auth`), a conversati
 
 `action.describe` publishes the inputs of all management actions, and an input error locates its first problem. Follow the [API contract](protos-delino-gateway-contract.md#action-descriptions) for both. A validator returns a problem with its location and keeps its existing error, so the error code does not change.
 
+The limit of 512 for a setting name or a model ID counts UTF-8 bytes, not characters. This applies to the names of providers, pools, accounts, policies and aliases, to route, pool and catalog model IDs, and to the names of an imported configuration. A rejection that states this limit states it in bytes.
+
 ### Batch input
 
 The provider runs the model that a batch input file names, so the gateway reads it. Refuse an upload with the `batch` purpose unless every line is a request whose `body.model` is the same model, in the exact spelling of the fields that the gateway reads. These fields are `model`, `max_tokens`, `max_completion_tokens`, `max_output_tokens` and the fields of the input estimate, also inside a wrapped `generateContentRequest`, and the `content` and `title` of each `requests` item. Refuse a line that spells one of them in another letter case, such as `Messages` or `MAX_TOKENS`, also next to the exact name. Do not check the names inside content and tool data. Keep only the model and content-free quantities with the file, never its content. Keep input sizes rather than token counts, so that the estimation settings of each route apply to the batch. Keep the sizes apart by the longest cache lifetime that each line asks for with `cache_control`.

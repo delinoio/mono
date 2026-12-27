@@ -110,7 +110,7 @@ func validPool(sp *space, p pool) error {
 		}
 		for i, id := range ids {
 			if !settingName(id) || slices.Contains(ids[:i], id) {
-				return invalid(path+schema.Path(i), "Each upstream model ID must be different and must have 1 to 512 characters.", "")
+				return invalid(path+schema.Path(i), "Each upstream model ID must be different and must have 1 to 512 bytes.", "")
 			}
 		}
 	}
