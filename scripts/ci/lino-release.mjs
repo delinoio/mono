@@ -14,6 +14,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  checkPlay,
+  signAndroid,
+  uploadPlay,
   notarize,
   requireSecrets,
   requireVersion,
@@ -39,9 +42,9 @@ const otherInstallers = (version) => [
   ),
 ];
 const licenses = ["LICENSE-APACHE", "NOTICE"];
+export const lino = { product: "Lino", identifier: "io.delino.lino" };
 const ios = {
-  product: "Lino",
-  identifier: "io.delino.lino",
+  ...lino,
   extension: {
     product: "LinoShare",
     identifier: "io.delino.lino.share",
@@ -341,6 +344,18 @@ if (isWorkspaceCli(import.meta)) {
     case "draft":
       draft(process.env);
       break;
+    case "sign-android":
+      await signAndroid(process.argv[3], process.argv[4], {
+        ...lino,
+        env: process.env,
+      });
+      break;
+    case "check-play":
+      await checkPlay({ ...lino, env: process.env });
+      break;
+    case "upload-play":
+      await uploadPlay(process.argv[3], { ...lino, env: process.env });
+      break;
     case "sign-ios":
       await signIos(
         join(process.env.RUNNER_TEMP, "unsigned"),
@@ -357,7 +372,7 @@ if (isWorkspaceCli(import.meta)) {
       break;
     default:
       throw new Error(
-        "Expected plan, sign, draft, sign-ios or upload-testflight",
+        "Expected plan, sign, draft, sign-ios, upload-testflight, sign-android, check-play or upload-play",
       );
   }
 }

@@ -508,3 +508,30 @@ test("TestFlight verifies the tag on both paths and rebuilds only for a reviewed
     /secrets\.APPLE_APP_STORE_PROVISIONING_PROFILE|upload-artifact|pnpm install|tauri ios build/,
   );
 });
+
+test("only Lino Play signing and upload need the app-specific switch and credentials", () => {
+  const deploy = readFileSync(
+    new URL("../../.github/workflows/deploy.yml", import.meta.url),
+    "utf8",
+  );
+  const build = workflowJob(deploy, "build-lino-android");
+  assert.doesNotMatch(build, /google_play|secrets/);
+  const sign = workflowJob(deploy, "sign-lino-android");
+  const upload = workflowJob(deploy, "upload-lino-play");
+  for (const job of [sign, upload]) {
+    assert.match(job, /needs.plan.outputs.lino_google_play == 'true'/);
+    assert.match(job, /secrets.LINO_GOOGLE_PLAY_SERVICE_ACCOUNT_KEY/);
+    assert.doesNotMatch(job, /delidev|secrets\.ANDROID_|secrets\.GOOGLE_PLAY_/);
+  }
+  assert.match(
+    sign,
+    /artifact-ids: .*needs.build-lino-android.outputs.artifact /,
+  );
+  assert.match(sign, /secrets.LINO_ANDROID_UPLOAD_KEYSTORE_PASSWORD/);
+  assert.match(workflowJob(deploy, "release"), /sign-lino-android,/);
+  assert.match(upload, /needs.release.result == 'success'/);
+  assert.match(
+    upload,
+    /artifact-ids: .*needs.sign-lino-android.outputs.artifact_id/,
+  );
+});
