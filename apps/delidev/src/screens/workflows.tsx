@@ -526,8 +526,15 @@ function WorkflowEditor({
       }),
   });
 
+  const runnerProfileId =
+    draft.runnerProfileId || profiles.data?.[0]?.runnerProfileId || "";
+  const isGoal = draft.mode === Mode.GOAL;
+
   const save = useMutation({
-    mutationFn: () => service.saveWorkflow({ workflow: draft }),
+    mutationFn: () =>
+      service.saveWorkflow({
+        workflow: create(WorkflowSchema, { ...draft, runnerProfileId }),
+      }),
     onSuccess: ({ workflow }) => {
       if (workflow) {
         toast.success(t("workflows.saved"));
@@ -537,17 +544,13 @@ function WorkflowEditor({
     onError: () => toast.error(t("error.internal")),
   });
 
-  const runnerProfileId =
-    draft.runnerProfileId || profiles.data?.[0]?.runnerProfileId || "";
-  const isGoal = draft.mode === Mode.GOAL;
-
   return (
     <SectionCard title={initial ? initial.name : t("workflows.new")}>
       <form
         className="form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (draft.name.trim() && draft.source.trim()) {
+          if (draft.name.trim() && draft.source.trim() && runnerProfileId) {
             save.mutate();
           }
         }}
@@ -668,7 +671,10 @@ function WorkflowEditor({
           <Button
             type="submit"
             disabled={
-              save.isPending || !draft.name.trim() || !draft.source.trim()
+              save.isPending ||
+              !draft.name.trim() ||
+              !draft.source.trim() ||
+              !runnerProfileId
             }
           >
             {t("common.save")}

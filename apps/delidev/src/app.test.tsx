@@ -391,6 +391,46 @@ test("sends the current head revision when saving workflow memory", async () => 
   ]);
 });
 
+test("includes the displayed default runner profile when creating a workflow", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListWorkflows: () => ({ workflows: [] }),
+    ListRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "prof-default", name: "Default Runner" }],
+    }),
+    SaveWorkflow: (body) => ({
+      workflow: {
+        ...(body.workflow as Record<string, unknown>),
+        workflowId: "wf-new",
+        revision: 1,
+      },
+    }),
+  });
+  renderApp(backend, "#/workflows/org");
+  const nameInput = await screen.findByLabelText("Workflow name");
+  fireEvent.input(nameInput, { target: { value: "Deploy check" } });
+  const saveButton = screen.getByRole("button", { name: "Save" });
+  await waitFor(() =>
+    expect((saveButton as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.click(saveButton);
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual(
+      expect.objectContaining({
+        session: "one",
+        organizationId: "org",
+        path: "/delino.sandflow.v1.WorkflowService/SaveWorkflow",
+        body: {
+          workflow: expect.objectContaining({
+            name: "Deploy check",
+            runnerProfileId: "prof-default",
+          }),
+        },
+      }),
+    ),
+  );
+});
+
 test("aggregates waiting sessions and workflow approvals in the unified Inbox", async () => {
   const backend = signedIn({
     ListSessions: () => ({
