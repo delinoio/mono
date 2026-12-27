@@ -4,11 +4,13 @@ package api_test
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
@@ -135,6 +137,56 @@ func TestRemovalDuringFailedInitialConfigurationClosesWithoutCleanUp(t *testing.
 		}
 		if e.GetConfiguration() == nil {
 			t.Fatalf("the agent received %T on a channel whose initial configuration failed", e.GetMessage())
+		}
+	}
+}
+
+// TestRemovalWaitForStalledInitialConfigurationIsBounded removes a device
+// whose first configuration send never ends and then removes a second device.
+// The first removal event waits for the configuration only up to
+// Timing.InitialConfigurationWait, so the event worker closes the stuck channel
+// without a clean-up command, goes on with the next event, and the agent never
+// receives an envelope ahead of its configuration.
+func TestRemovalWaitForStalledInitialConfigurationIsBounded(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t, func(o *app.Options) { o.Timing.InitialConfigurationWait = 300 * time.Millisecond })
+	org := env.NewOrg("alice")
+	dev, agent, conn, release := openChannelWithPausedConfiguration(t, env, org)
+	other := env.EnrollDeviceT(t, org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+
+	if err := removeDeviceWithContext(t.Context(), org, dev.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeDeviceWithContext(t.Context(), org, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	lastID, err := events.LatestID(t.Context(), env.DB.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first configuration send stays paused throughout this phase.
+	testenv.Eventually(t, "the event worker to pass the removal of the stalled channel", func() bool {
+		cursor, ok := env.App.Control.ProcessedCursor()
+		return ok && cursor >= lastID
+	})
+	select {
+	case <-conn.Done():
+	default:
+		t.Fatal("the stalled channel stayed open after the wait ended")
+	}
+	if !strings.Contains(env.Logs.String(), "device_removal_cleanup_skipped") {
+		t.Fatal("the skipped clean-up is not logged")
+	}
+	requireNoEnvelopeFor(t, agent, 200*time.Millisecond)
+	release()
+	select {
+	case <-agent.Closed():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the channel handler did not end after the configuration send was released")
+	}
+	for _, e := range agent.Received() {
+		if e.GetCommand().GetCleanUp() != nil {
+			t.Fatal("the agent received a clean-up command although the wait for its configuration ended")
 		}
 	}
 }
