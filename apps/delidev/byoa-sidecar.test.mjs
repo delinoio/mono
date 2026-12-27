@@ -38,6 +38,13 @@ async function fixture(t) {
   writeFileSync(join(byoa, "NOTICE"), "byoa notice\n");
   writeFileSync(join(goroot, "LICENSE"), "go license\n");
   writeFileSync(join(dependency, "LICENSE"), "dependency license\n");
+  // Node takes the module format of an extensionless script from the nearest
+  // package.json. The fake tools use CommonJS, also when the temporary
+  // directory is inside a workspace that defaults to ES modules.
+  writeFileSync(
+    join(bin, "package.json"),
+    JSON.stringify({ type: "commonjs" }),
+  );
   writeFileSync(
     join(bin, "go"),
     `#!${process.execPath}
