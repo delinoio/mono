@@ -67,6 +67,7 @@ import {
   runnerProfilesQueryKey,
   useRunnerProfiles,
 } from "../runner-profiles.ts";
+import { FilterParam, useListFilters } from "../use-list-filters.ts";
 import { useOpenerFocus } from "../use-opener-focus.ts";
 
 const ALL_WORKLOADS = "all";
@@ -139,7 +140,9 @@ export function ProfilesPage() {
   // Only the ID is kept: the confirmation names the profile as the current list
   // has it, not as it was when the dialog opened.
   const [deletingId, setDeletingId] = useState<string>();
-  const [workloadFilter, setWorkloadFilter] = useState<string>(ALL_WORKLOADS);
+  const filters = useListFilters();
+  const workloadFilter =
+    filters.readChoice(FilterParam.Kind, KINDS) ?? ALL_WORKLOADS;
   const availableProfiles = usableQueryData(list);
   const canManageProfile = (
     profile: RunnerProfile,
@@ -221,7 +224,11 @@ export function ProfilesPage() {
                   aria-label={t("profiles.filter.workloadLabel")}
                   value={workloadFilter}
                   onValueChange={(value) => {
-                    if (value) setWorkloadFilter(value);
+                    if (!value) return;
+                    filters.write({
+                      [FilterParam.Kind]:
+                        value === ALL_WORKLOADS ? undefined : value,
+                    });
                   }}
                 >
                   <SegmentedControlItem value={ALL_WORKLOADS}>
