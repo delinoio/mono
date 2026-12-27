@@ -72,6 +72,7 @@
   "command": "Comando",
   "manager": "Gerente",
   "event": "Evento",
+  "eventOption": "Evento: {name}",
   "approval": "Aprovação",
   "timer": "Temporizador",
   "script": "Script",

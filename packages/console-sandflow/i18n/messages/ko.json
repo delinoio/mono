@@ -72,6 +72,7 @@
   "command": "명령",
   "manager": "매니저",
   "event": "이벤트",
+  "eventOption": "이벤트: {name}",
   "approval": "승인 요청",
   "timer": "타이머",
   "script": "스크립트",

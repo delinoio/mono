@@ -230,7 +230,9 @@ function Start({
               onChange={(e) => setEvent(e.target.value === "event")}
             >
               <option value="manual">{t("manual")}</option>
-              <option value="event">{eventName}</option>
+              <option value="event">
+                {t("eventOption", { name: eventName })}
+              </option>
             </select>
           </label>
         )}

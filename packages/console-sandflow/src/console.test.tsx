@@ -39,6 +39,7 @@ import { MemoryPanel } from "./Memory.tsx";
 import { Timeline } from "./Runs.tsx";
 import { I18nProvider } from "./i18n.ts";
 import messages from "../i18n/messages/en.json";
+import registry from "../i18n/locales.json";
 
 const originalMatchMedia = window.matchMedia;
 const originalConfirm = window.confirm;
@@ -581,6 +582,39 @@ test("saves twice in a row and keeps the view that the owner chose during a save
   await waitFor(() => expect(revisions).toEqual([1, 2, 3]));
   await waitFor(() => expect(pressed(messages.runs)).toBe("true"));
 });
+
+test("tells an event delivery apart from a manual start when the event has the manual label", async () => {
+  mount(<Workflows />, {
+    listWorkflows: () => ({
+      workflows: [
+        { workflowId: "one", name: "Check", eventName: messages.manual },
+      ],
+    }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByText(messages.noRuns);
+  const select = screen.getByLabelText(messages.triggers) as HTMLSelectElement;
+  expect([...select.options].map((option) => option.textContent)).toEqual([
+    messages.manual,
+    messages.eventOption.replace("{name}", messages.manual),
+  ]);
+});
+
+test.each(registry.locales.map((locale) => locale.lang))(
+  "keeps the manual and event trigger labels distinct in %s",
+  (lang) => {
+    const catalog = JSON.parse(
+      readFileSync(
+        new URL(`../i18n/messages/${lang}.json`, import.meta.url),
+        "utf8",
+      ),
+    ) as typeof messages;
+    expect(catalog.eventOption).toContain("{name}");
+    expect(catalog.eventOption.replace("{name}", catalog.manual)).not.toBe(
+      catalog.manual,
+    );
+  },
+);
 
 test("reuses a delivery ID when retrying a lost start response", async () => {
   const ids: string[] = [];

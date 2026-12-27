@@ -72,6 +72,7 @@
   "command": "Commande",
   "manager": "Gestionnaire",
   "event": "Événement",
+  "eventOption": "Événement : {name}",
   "approval": "Approbation",
   "timer": "Minuteur",
   "script": "Script",

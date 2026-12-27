@@ -72,6 +72,7 @@
   "command": "命令",
   "manager": "管理器",
   "event": "事件",
+  "eventOption": "事件：{name}",
   "approval": "审批",
   "timer": "计时器",
   "script": "脚本",
