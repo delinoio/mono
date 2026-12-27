@@ -24,13 +24,13 @@
 
 Delino Gateway または BYOA を選んだ場合は、ここから [Delino Gateway ガイド](/ja/guide/gateway)または [BYOA ガイド](/ja/guide/byoa)に進んでください。以降のセクションは OwnSand と SandRun が対象です。
 
-## サインインする {#sign-in}
+## ログインする {#sign-in}
 
 1. [OwnSand コンソール](https://ownsand.delino.io)または [SandRun コンソール](https://sandrun.delino.io)を開きます。
-2. サインインページが開かない場合は、**Delino でサインイン**を選択します。
-3. サインインするか、アカウントを作成します。両方のコンソールと [Delino Accounts](https://accounts.delino.io) で同じアカウントを使用できます。
+2. ログインページが開かない場合は、**Delino でログイン**を選択します。
+3. ログインするか、アカウントを作成します。両方のコンソールと [Delino Accounts](https://accounts.delino.io) で同じアカウントを使用できます。
 
-サインインすると、所属する組織がコンソールに表示されます。サインイン方法については、[Delino アカウント](/ja/guide/accounts-billing/account)を参照してください。
+ログインすると、所属する組織がコンソールに表示されます。ログイン方法については、[Delino アカウント](/ja/guide/accounts-billing/account)を参照してください。
 
 ## 組織を作成する、または組織に参加する {#organization}
 

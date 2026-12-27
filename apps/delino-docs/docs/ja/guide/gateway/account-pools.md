@@ -147,7 +147,7 @@ printf '%s\n' '{
 
 `Pool` を指定したルートには、`Model`、`Priority`、`TimeoutSeconds`、`Context`、`Features`、料金も指定できます。`Provider`、`Key`、`Weight`、`KeyPriority`、`Region`、`Version`、`RetentionDays` は指定できません。`LocalOnly` のエイリアスはプールを使用できません。
 
-1 つのエイリアスに複数の人のプールを含めることができます。各ユーザーが使用できるのは自分のプールだけです。プールを作成、変更できるのは所有者だけです。管理者はプールを削除できます。[バックアップを復元](/ja/guide/gateway/backup-upgrade#restore)しても、ほかのユーザーのプールは現在の状態のまま維持されます。
+1 つのエイリアスに複数の人のプールを含めることができます。各ユーザーが使用できるのは自分のプールだけです。プールを作成、変更できるのはオーナーだけです。管理者はプールを削除できます。[バックアップを復元](/ja/guide/gateway/backup-upgrade#restore)しても、ほかのユーザーのプールは現在の状態のまま維持されます。
 
 ## プランと使用量を確認する {#usage}
 

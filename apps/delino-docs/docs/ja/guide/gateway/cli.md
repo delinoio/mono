@@ -8,8 +8,8 @@
 | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `delino-gateway serve`                                                 | サーバーを起動します。[設定](/ja/guide/gateway/settings)を読み込みます。                                              |
 | `delino-gateway bootstrap <email>`                                     | 新しいインストール環境のオーナーを 1 回だけ作成します。データベースに直接接続します。                                 |
-| `delino-gateway init [<directory>]`                                    | [Docker Compose によるインストール](/ja/guide/gateway/docker-compose)用のファイルを書き出します。                     |
-| `delino-gateway login <email>`                                         | サインインし、個人セッションを出力します。                                                                            |
+| `delino-gateway init [<directory>]`                                    | [Docker Compose のインストール環境](/ja/guide/gateway/docker-compose)のファイルを書き出します。                       |
+| `delino-gateway login <email>`                                         | ログインし、個人セッションを出力します。                                                                              |
 | `delino-gateway whoami`                                                | [保存済みのログイン情報](#saved-login)を確認し、アカウントとワークスペースを表示します。                              |
 | `delino-gateway logout`                                                | セッションを終了し、保存済みのログイン情報を削除します。                                                              |
 | `delino-gateway rpc <action> [--input <file>]`                         | [管理アクション](#actions)を 1 つ実行します。                                                                         |
@@ -25,7 +25,7 @@
 | `delino-gateway mcp install <client>`                                  | Claude Code、Codex、OpenCode に MCP サーバーを登録します。                                                            |
 | `delino-gateway skill`                                                 | [エージェントスキル](/ja/guide/gateway/ai-agents#skill)を出力します。                                                 |
 | `delino-gateway skill install <client>`                                | 1 つのクライアントにエージェントスキルをインストールします。                                                          |
-| `delino-gateway cloud login`                                           | [Gateway Cloud](/ja/guide/gateway/cloud) にサインインし、アクセストークンを出力します。                               |
+| `delino-gateway cloud login`                                           | [Gateway Cloud](/ja/guide/gateway/cloud) にログインし、アクセストークンを出力します。                                 |
 | `delino-gateway cloud whoami`                                          | Gateway Cloud の保存済みのログイン情報を確認します。                                                                  |
 | `delino-gateway cloud logout`                                          | Gateway Cloud の保存済みのログイン情報を失効させ、削除します。                                                        |
 | `delino-gateway cloud rpc <action> [--input <file>]`                   | Gateway Cloud で管理アクションを実行します。                                                                          |
@@ -69,7 +69,7 @@
 | `DELINO_GATEWAY_KEY`            | `setup` で使用する仮想キー。                                                                                                                        |
 | `DELINO_GATEWAY_PROVIDER_KEY`   | `account connect` と `account reconnect` で使用するプロバイダーキー。                                                                               |
 | `DELINO_GATEWAY_CLOUD_TOKEN`    | `cloud` コマンドで使用するアクセストークン。                                                                                                        |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | `cloud login` のサインインエンドポイント。                                                                                                          |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT` | `cloud login` のログインエンドポイント。                                                                                                            |
 | `DELINO_GATEWAY_LOGTO_APP_ID`   | `cloud login` のアプリケーション ID。                                                                                                               |
 | `DELINO_GATEWAY_LOGIN_STORE`    | `keychain`（デフォルト）または `file`。[ログイン情報](#saved-login)の保存先。                                                                       |
 | `NO_COLOR`                      | 任意の値を設定すると、エラーの色表示が無効になります。                                                                                              |
@@ -96,7 +96,7 @@ delino-gateway login --token --save --url https://gateway.example.org < <token-f
 ```
 
 - CLI は、オペレーティングシステムのキーチェーンにログイン情報を保存します。使用可能なキーチェーンがない場合は、設定ディレクトリ（例：`~/.config`）内の `delino-gateway/logins.json` にトークンを暗号化せずに書き込み、その旨を通知します。このファイルを読み取れるのは自分のユーザーのみです。
-- スケジュールされたジョブの実行時など、キーチェーンがロックされているコンピューターでは、サインイン時に `DELINO_GATEWAY_LOGIN_STORE=file` を設定してください。
+- スケジュールされたジョブの実行時など、キーチェーンがロックされているコンピューターでは、ログイン時に `DELINO_GATEWAY_LOGIN_STORE=file` を設定してください。
 - CLI は、トークンの保存時に指定した URL にのみそのトークンを送信します。`DELINO_GATEWAY_TOKEN` は保存済みのログイン情報よりも優先されます。
 - `whoami` はログイン情報を確認し、サーバー、アカウント、ワークスペース、有効期限を表示します。トークンは表示しません。
 - `logout` はサーバー上のセッションを終了し、保存済みのログイン情報を削除します。サービスアカウントのトークンは失効させません。
@@ -232,7 +232,7 @@ delino-gateway actions alias.set
 | `oidc.login`                    | 連携済みのアカウントを持つユーザー               | `Token`                                             |
 | `oidc.link`                     | 自分のアカウント                                 | `Token`                                             |
 | `identity.list`、`session.list` | 自分のアカウント                                 | なし                                                |
-| `action.describe`               | サインインしているすべてのユーザー               | `Action`                                            |
+| `action.describe`               | ログインしているすべてのユーザー                 | `Action`                                            |
 | `session.revoke`                | 自分のアカウント                                 | `ID`                                                |
 | `organization.create`           | インストール環境のオーナー                       | `Name`                                              |
 | `team.create`                   | 組織で `manage` 権限を持つユーザー               | `Name`、`Organization`                              |

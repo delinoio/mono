@@ -64,7 +64,7 @@ SandRun は起動を 3 回試みました。コンソールには詳しい原因
 | `not signed in: run 'delino login' or set SANDRUN_API_KEY`                         | このターミナルで変数 `SANDRUN_API_KEY` が設定されていません。                                                                                                                                                                     |
 | `logto: the tenant endpoint and the application ID are required ...`               | このバージョンでは `delino login` を利用できません。API キーを使用してください。[CLI リファレンス](/ja/guide/sandrun/cli)を参照してください。                                                                                     |
 | `unauthenticated: invalid personal API key`                                        | キーが正しくないか、有効期限が切れているか、失効しています。新しいキーを作成してください。                                                                                                                                        |
-| `permission_denied: a personal API key is accepted only on DevSessionService RPCs` | このコマンドにはサインインが必要です。コンソールを使用してください。                                                                                                                                                              |
+| `permission_denied: a personal API key is accepted only on DevSessionService RPCs` | このコマンドにはログインが必要です。コンソールを使用してください。                                                                                                                                                                |
 | `not_found: organization not found`                                                | キーが別の組織に属しているか、その組織のメンバーではなくなっています。`--org` と `SANDRUN_ORG` を確認してください。                                                                                                               |
 | `this command needs an organization: ...`                                          | `delino sandrun org use <organization-id>` を実行してください。                                                                                                                                                                   |
 | `no dev session profile is named "..."`                                            | `delino sandrun session profiles` に表示される名前を使用してください。他の種類の処理用のプロファイルはここには表示されません。                                                                                                    |
@@ -97,4 +97,4 @@ SandRun は起動を 3 回試みました。コンソールには詳しい原因
 
 ## サポートを受ける
 
-問題が解決しない場合は、[GitHub の Delino リポジトリ](https://github.com/delinoio/mono/issues)で Issue を作成してください。CLI のバージョン、リクエストまたはランナーの ID、発生時刻を記載してください。ID は**ランナー**ページと `delino sandrun session get` で確認できます。キーや機密情報を含む出力は記載しないでください。
+問題が解決しない場合は、[GitHub の Delino リポジトリ](https://github.com/delinoio/mono/issues)で Issue を作成してください。CLI のバージョン、リクエストまたはランナーの ID、発生時刻を記載してください。ID は**ランナー**ページと `delino sandrun session get` で確認できます。キーやシークレットを含む出力は記載しないでください。

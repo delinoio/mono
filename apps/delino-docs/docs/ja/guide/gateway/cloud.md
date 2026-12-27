@@ -11,7 +11,7 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
 
 ## Web コンソールを使用する {#console}
 
-1. [Gateway Cloud コンソール](https://gateway.delino.io)を開き、Delino アカウントでサインインします。初回アクセス時にプライベートワークスペースが用意されます。
+1. [Gateway Cloud コンソール](https://gateway.delino.io)を開き、Delino アカウントでログインします。初回アクセス時にプライベートワークスペースが用意されます。
 2. プロバイダー、プロバイダーキー、エイリアスを追加します。各ページは、[Gateway Cloud で利用できない機能](#differences)を除き、自分のインストール環境のコンソールと同じです。
 3. 仮想キーを発行します。**概要**に SDK 用のベース URL が表示されます。
 4. 自分のサブスクリプションを複数使用するには、**アカウント** を開きます。**モデル** には、判断待ちの大きな料金変更が表示されます。
@@ -23,10 +23,10 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
 ## コマンドの使用準備 {#before-you-start}
 
 - `delino-gateway` バージョン 0.2.0 以降の[アーカイブまたはイメージをインストールします](/ja/guide/gateway/installation)。
-- アクセス権を付与した管理者から、プレビュー用のサインインエンドポイントとアプリケーション ID を取得します。コマンドにはこれらの値のデフォルトがありません。
+- アクセス権を付与した管理者から、プレビュー用のログインエンドポイントとアプリケーション ID を取得します。コマンドにはこれらの値のデフォルトがありません。
 - `jq` をインストールします。例では Bash を使用します。
 
-## コマンドでサインインする {#sign-in}
+## コマンドでログインする {#sign-in}
 
 1. 次の 2 つの値を設定します。
 
@@ -35,7 +35,7 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
    export DELINO_GATEWAY_LOGTO_APP_ID=<application-id>
    ```
 
-2. サインインを開始します。コマンドが Web アドレスとコードを表示します。そのアドレスを開き、サインインしてコードを入力します。
+2. ログインを開始します。コマンドが Web アドレスとコードを表示します。そのアドレスを開き、ログインしてコードを入力します。
 
    ```bash
    delino-gateway cloud login --save
@@ -50,7 +50,7 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 ```
 
-このトークンの有効期間は短いため、コマンドが `unauthenticated` を返したら再度サインインしてください。作業が終わったら、`unset DELINO_GATEWAY_CLOUD_TOKEN` を実行します。
+このトークンの有効期間は短いため、コマンドが `unauthenticated` を返したら再度ログインしてください。作業が終わったら、`unset DELINO_GATEWAY_CLOUD_TOKEN` を実行します。
 
 ## ホスト型推論を使用する {#hosted}
 
@@ -95,7 +95,7 @@ CLI は `cloud` コマンドで `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEWAY_TOK
 - 実際のプロバイダーはキーを必須とし、ベース URL のオリジンは Delino が承認した HTTPS オリジンでなければなりません。それ以外のオリジンでは、`provider.set` が `permission_denied` で失敗します。デフォルトでは、公開されたベース URL を持つすべてのプリセットのオリジンが承認されています。自分のネットワーク上のプロバイダーは使用できません。
 - プロバイダーキーは `Secret` に指定してください。シークレットストアへの参照は使用できません。
 - チーム、ワークスペース、[サービストークン](#service-tokens)は作成できますが、ユーザーの招待やロールの割り当てはできません。
-- バックアップと復元、エージェントの実行、スケジュールに基づくキーのローテーション、Webhook、ステータスの公開、プロバイダーの明細書、OIDC サインインは利用できません。
+- バックアップと復元、エージェントの実行、スケジュールに基づくキーのローテーション、Webhook、ステータスの公開、プロバイダーの明細書、OIDC ログインは利用できません。
 - `config.preview`、`config.apply`、`config.history`、`config.rollback` を使用して、[ワークスペース設定](/ja/guide/gateway/configuration)全体を変更できます。設定に含める各プロバイダーは、モックプロバイダーであるか、承認済みのオリジンを使用してキーを必須とするプロバイダーである必要があります。`config.import` はそれ以外のエンドポイントを削除し、警告を表示します。
 - `Health.ProbeInterval` は 0 または 1 分以上に設定する必要があります。プローブがない場合、[異常な状態のモデル](/ja/guide/gateway/routing#health)は復旧しません。
 - 監視ルールに `Destination` は指定できません。[記録されたアラート](/ja/guide/gateway/monitoring#recorded-alerts)は `monitor.get` で、プロバイダーのヘルスは `status.get` で確認します。

@@ -148,7 +148,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `invalid organization_id: must be a canonical UUID v7`     | **設定**から組織 ID をコピーしてください。組織名は使用できません                                     |
 | `unauthenticated: invalid API key`                         | キーが正しくないか、無効になっています                                                               |
 | `not_found: organization not found`                        | キーが所属する組織と `OWNSAND_ORG` で指定した組織が異なります                                        |
-| `permission_denied: API keys cannot perform this action`   | このコマンドにはサインインしたユーザーが必要です。コンソールを使用してください                       |
+| `permission_denied: API keys cannot perform this action`   | このコマンドにはログインしたユーザーが必要です。コンソールを使用してください                         |
 | `rate limit exceeded`                                      | 不正なリクエストが多すぎるか、リクエストの頻度が高すぎます。しばらく待ってからキーを確認してください |
 
 ## 請求 {#billing}
@@ -159,7 +159,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `billing blocked`          | サブスクリプションが有効でないか、残高が 0 以下です | 上記と同じです                                                                                                                         |
 | `billing suspended`        | 上記のいずれかの状態が 3 日間続きました             | 上記に加えて、OwnSand は実行中のサンドボックスを一時停止し、コマンドとファイル操作を拒否します                                         |
 
-解決するには、**設定**の**請求と使用量**で請求先アカウントをリンクするか、[Delino Accounts](https://accounts.delino.io) でサブスクリプションを更新し、クレジットを補充してください。約 1 分後に変更が OwnSand に反映されます。その後、OwnSand が一時停止したサンドボックスのうち、最大 TTL に達していないものが再開されます。読み取りと削除は常に可能です。請求の問題が解決するまで、拒否されたリクエストを再試行しないでください。
+解決するには、**設定**の**請求と使用量**で請求先アカウントをリンクするか、[Delino Accounts](https://accounts.delino.io) でサブスクリプションを更新し、クレジットをチャージしてください。約 1 分後に変更が OwnSand に反映されます。その後、OwnSand が一時停止したサンドボックスのうち、最大 TTL に達していないものが再開されます。読み取りと削除は常に可能です。請求の問題が解決するまで、拒否されたリクエストを再試行しないでください。
 
 `delino ownsand billing status` で現在の状態を確認できます。
 
