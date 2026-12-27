@@ -400,6 +400,29 @@ describe("dev session end of a work mutation response", () => {
     }
   });
 
+  test("ends the session of a FAILED runner that the control plane returns for a runner that ended on its own", () => {
+    for (const endReason of [
+      RunnerEndReason.SANDBOX_ENDED,
+      RunnerEndReason.UNSPECIFIED,
+      undefined,
+    ]) {
+      expect(
+        deletedRunnerDevSession({
+          requestId: "a",
+          kind: WorkloadKind.DEV_SESSION,
+          state: RunnerState.FAILED,
+          endReason,
+          endedAt,
+        }),
+      ).toEqual({
+        devSessionId: "a",
+        state: RequestState.ENDED,
+        endReason: RequestEndReason.UNSPECIFIED,
+        endedAt,
+      });
+    }
+  });
+
   test("ignores a runner that serves no dev session or is not deleted", () => {
     const runner = {
       requestId: "a",
@@ -493,6 +516,43 @@ describe("dev session of a runner that had already ended", () => {
     expect(read(queryClient, history)).toEqual([
       ["a", TTL_EXPIRED.state, RequestEndReason.SESSION_TTL_EXPIRED],
       ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+  });
+
+  test("shows no active state and no Delete action for a FAILED runner while the Dev Sessions read is held or failed", async () => {
+    const queryClient = new QueryClient();
+    const active = seed(
+      queryClient,
+      ORG,
+      { includeEnded: false },
+      page(session("a"), session("b")),
+    );
+    const history = seed(
+      queryClient,
+      ORG,
+      { includeEnded: true },
+      page(session("a"), session("b")),
+    );
+
+    await endCachedDevSession(
+      queryClient,
+      transport,
+      ORG,
+      deletedRunner(RunnerState.FAILED, RunnerEndReason.SANDBOX_ENDED),
+    );
+
+    expect(read(queryClient, active)).toEqual([
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+    expect(read(queryClient, history)).toEqual([
+      ["a", RequestState.ENDED, RequestEndReason.UNSPECIFIED],
+      ["b", RequestState.RUNNING, RequestEndReason.UNSPECIFIED],
+    ]);
+    await failRefresh(queryClient, history, Code.Unavailable);
+    expect(read(queryClient, history)?.[0]).toEqual([
+      "a",
+      RequestState.ENDED,
+      RequestEndReason.UNSPECIFIED,
     ]);
   });
 

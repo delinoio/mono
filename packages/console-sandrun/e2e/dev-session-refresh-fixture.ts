@@ -10,6 +10,7 @@ import {
 import {
   GuestOs,
   RequestState,
+  RunnerEndReason,
   RunnerState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
@@ -61,8 +62,14 @@ export const DEV_SESSION_REFRESH_CASES = [
  * pending or has failed.
  */
 export const DEV_SESSION_READ_MODES = ["hold-read", "fail-read"] as const;
+/**
+ * `failed-runner` holds the Dev Sessions reads like `hold-read`. Its runner
+ * deletion answers with the stored `FAILED` runner that a dev session
+ * runner gets when its sandbox ended on its own (`SANDBOX_ENDED`).
+ */
 export type DevSessionRefreshMode =
   | "success"
+  | "failed-runner"
   | "fail-cancel"
   | "fail-delete"
   | (typeof DEV_SESSION_READ_MODES)[number];
@@ -155,7 +162,11 @@ export function devSessionRefreshFixture(
               "Fixture rejected the Dev Sessions read.",
               Code.Unavailable,
             );
-          } else if (mutated && mode === "hold-read" && !recovered) {
+          } else if (
+            mutated &&
+            (mode === "hold-read" || mode === "failed-runner") &&
+            !recovered
+          ) {
             await pending.hold("hold-read", signal);
           }
         }
@@ -195,6 +206,27 @@ export function devSessionRefreshFixture(
             "Fixture rejected deletion.",
             Code.FailedPrecondition,
           );
+        }
+        if (mode === "failed-runner" && req.runnerId === runnerId) {
+          return work
+            .listRunners({ organizationId: req.organizationId })
+            .then(({ runners }) => {
+              const stored = runners.find(
+                (runner) => runner.runnerId === req.runnerId,
+              );
+              if (stored === undefined) {
+                throw new ConnectError("runner not found", Code.NotFound);
+              }
+              mutated = true;
+              return {
+                runner: {
+                  ...stored,
+                  state: RunnerState.FAILED,
+                  endReason: RunnerEndReason.SANDBOX_ENDED,
+                  endedAt: timestampNow(),
+                },
+              };
+            });
         }
         return work.deleteRunner(req).then((response) => {
           mutated = true;

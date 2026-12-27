@@ -83,10 +83,13 @@ export function deletedDevSession(session?: {
  * either state tells that the session cannot be active.
  *
  * A runner that was already terminal for a reason other than a user deletion
- * (for example `SANDBOX_ENDED`) ended the session on its own. The session is
- * `ENDED` with an unspecified reason, because the response does not tell why
- * the session ended. The list refetch that follows reads the authoritative
- * reason, such as `SESSION_TTL_EXPIRED`.
+ * (for example `SANDBOX_ENDED`) ended the session on its own. The control
+ * plane then returns the stored runner as `FAILED`, so `FAILED` ends the cached
+ * session too. The session is `ENDED` with an unspecified reason, because the
+ * response does not tell why the session ended, and a `FAILED` runner with no
+ * stated reason is never taken as a user deletion. The list refetch that
+ * follows reads the authoritative state and reason, such as
+ * `SESSION_TTL_EXPIRED`.
  */
 export function deletedRunnerDevSession(runner?: {
   requestId: string;
@@ -100,14 +103,18 @@ export function deletedRunnerDevSession(runner?: {
     runner.kind !== WorkloadKind.DEV_SESSION ||
     runner.requestId === "" ||
     (runner.state !== RunnerState.DELETING &&
-      runner.state !== RunnerState.DELETED)
+      runner.state !== RunnerState.DELETED &&
+      runner.state !== RunnerState.FAILED)
   ) {
     return undefined;
   }
+  // An unspecified reason tells a user deletion only while the runner is
+  // `DELETING` or `DELETED`. A `FAILED` runner ended on its own.
   const deletedByUser =
-    runner.endReason === undefined ||
-    runner.endReason === RunnerEndReason.UNSPECIFIED ||
-    runner.endReason === RunnerEndReason.DELETED_BY_USER;
+    runner.endReason === RunnerEndReason.DELETED_BY_USER ||
+    (runner.state !== RunnerState.FAILED &&
+      (runner.endReason === undefined ||
+        runner.endReason === RunnerEndReason.UNSPECIFIED));
   return {
     devSessionId: runner.requestId,
     state: RequestState.ENDED,

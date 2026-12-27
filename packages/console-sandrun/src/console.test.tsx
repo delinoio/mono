@@ -8763,6 +8763,53 @@ describe("work", () => {
       },
     );
 
+    test("ends the cached dev session when the deleted runner comes back as failed while the read is pending", async () => {
+      const scenario = DEV_SESSION_REFRESH_CASES[1];
+      const { transport, control } = devSessionRefreshFixture(
+        createMockTransport,
+        "failed-runner",
+      );
+      renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`, {
+        transport,
+        staleTime: Infinity,
+      });
+      const rowName = new RegExp(scenario.session);
+      const initial = await screen.findByRole("row", { name: rowName });
+      expect(
+        within(initial).getByRole("button", { name: "Delete" }),
+      ).toBeTruthy();
+      await click(endedFilter());
+      await screen.findByRole("row", { name: /compiler check/ });
+
+      await navigate(scenario.page);
+      const active = await screen.findByRole("row", {
+        name: new RegExp(scenario.workRow),
+      });
+      await click(
+        within(active).getByRole("button", { name: scenario.action }),
+      );
+      const dialog = await screen.findByRole("alertdialog", {
+        name: scenario.dialog,
+      });
+      await click(
+        within(dialog).getByRole("button", { name: scenario.confirm }),
+      );
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+      await navigate("Dev sessions");
+      await waitFor(() =>
+        expect(control.pendingReads().length).toBeGreaterThan(0),
+      );
+      // The replacement read is held, so the table shows the cache.
+      expect(sessionRow(scenario.session)).toBeNull();
+      await click(endedFilter());
+      const ended = within(await screen.findByRole("row", { name: rowName }));
+      expect(ended.getByRole("cell", { name: "Ended" })).toBeTruthy();
+      expect(ended.queryByRole("cell", { name: "Running" })).toBeNull();
+      expect(ended.queryByRole("button", { name: "Delete" })).toBeNull();
+      control.settleReads();
+    });
+
     test.each(DEV_SESSION_REFRESH_CASES)(
       "keeps the error and active session after a rejected $page action",
       async (scenario) => {
