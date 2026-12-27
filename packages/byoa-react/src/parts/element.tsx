@@ -76,15 +76,20 @@ export function useCopy(text: string): { copied: boolean; copy: () => void } {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = () => {
-    navigator.clipboard.writeText(text).then(
-      () => {
+    // The text is visible, so the user can select it.
+    const fail = () => setCopied(false);
+    try {
+      // The call stays in the event handler, which keeps the user activation.
+      navigator.clipboard.writeText(text).then(() => {
         setCopied(true);
         clearTimeout(timer.current);
         timer.current = setTimeout(() => setCopied(false), copiedTime);
-      },
-      // The text is visible, so the user can select it.
-      () => setCopied(false),
-    );
+      }, fail);
+    } catch {
+      // An insecure context has no `navigator.clipboard`, so the call throws
+      // before a promise exists.
+      fail();
+    }
   };
   return { copied, copy };
 }
