@@ -120,6 +120,37 @@ describe("AgentSetup", () => {
     await agent.findByRole("button", { name: "Copied" });
   });
 
+  test("reports no copy when the page cannot copy", async () => {
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent) => errors.push(event.error);
+    window.addEventListener("error", onError);
+    const rejecting = rs.fn().mockRejectedValue(new Error("denied"));
+    try {
+      // An insecure context has no Clipboard API.
+      for (const clipboard of [undefined, { writeText: rejecting }]) {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: clipboard,
+        });
+        show(new FakeByoa(), <AgentSetup />);
+        const agent = await row("OpenCode");
+        fireEvent.click(
+          agent.getByRole("button", { name: "Set up, OpenCode" }),
+        );
+        await act(async () => {
+          fireEvent.click(agent.getByRole("button", { name: "Copy" }));
+        });
+        agent.getByRole("button", { name: "Copy" });
+        agent.getByText("curl -fsSL https://opencode.ai/install | bash");
+        cleanup();
+      }
+    } finally {
+      window.removeEventListener("error", onError);
+    }
+    expect(rejecting).toHaveBeenCalledTimes(1);
+    expect(errors).toEqual([]);
+  });
+
   test("completes a login with a code", async () => {
     const byoa = new FakeByoa();
     const openUrl = rs.fn();
