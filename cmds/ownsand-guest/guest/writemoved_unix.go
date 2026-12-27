@@ -92,18 +92,9 @@ func (m *writeManager) locateMovedStaging(e *writeEntry) error {
 // place. It skips directories that the helper may not read. Another read
 // failure is returned when the directory was not found.
 func findDirectory(start string, want fileIdentity) (string, error) {
-	dir := filepath.Clean(start)
-	for {
-		resolved, err := filepath.EvalSymlinks(dir)
-		if err == nil {
-			dir = resolved
-			break
-		}
-		parent := filepath.Dir(dir)
-		if !isAbsentError(err) || parent == dir {
-			return "", pathFree(err)
-		}
-		dir = parent
+	dir, err := resolveExistingAncestor(start)
+	if err != nil {
+		return "", err
 	}
 	var searched, found string
 	var failure error
@@ -156,4 +147,23 @@ func findDirectory(start string, want fileIdentity) (string, error) {
 		}
 	}
 	return "", failure
+}
+
+// resolveExistingAncestor returns the physical path of the nearest existing
+// ancestor of path, or of path itself. It removes missing final elements as
+// text and never cleans the rest, because a ".." after a symbolic link names
+// the parent of the link target, which can be on another file system than the
+// link. filepath.EvalSymlinks follows each link before it applies a "..".
+func resolveExistingAncestor(path string) (string, error) {
+	for {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			return resolved, nil
+		}
+		parent, _ := splitTarget(path)
+		if !isAbsentError(err) || parent == "" {
+			return "", pathFree(err)
+		}
+		path = parent
+	}
 }
