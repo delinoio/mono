@@ -93,7 +93,63 @@ function sandboxPagingTransport({ settling = false } = {}) {
   return { transport, calls };
 }
 
+const searchBox = () =>
+  screen.getByRole("searchbox", { name: "Search sandboxes" });
+
+async function search(value: string) {
+  await act(async () => {
+    fireEvent.input(searchBox(), { target: { value } });
+  });
+}
+
+const PARTIAL =
+  "The search is partial. It covers only the sandboxes loaded so far.";
+
 describe("sandboxes page against the mock paging", () => {
+  test(
+    "a search stays partial until the page that holds the only match loads",
+    async () => {
+      const mock = createMockTransport({ extraSandboxes: 48 });
+      const client = createClient(SandboxService, mock);
+      const request = { organizationId: MOCK_IDS.acme, pageSize: 50 };
+      const first = await client.listSandboxes(request);
+      const last = await client.listSandboxes({
+        ...request,
+        pageToken: first.nextPageToken,
+      });
+      const target = last.sandboxes[0]!.sandboxId;
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport: mock });
+      await screen.findByRole("button", { name: "Show more" }, WAIT);
+      // Without a search, the list makes no statement about the search.
+      expect(screen.queryByText(PARTIAL)).toBeNull();
+
+      await search(target);
+      expect(rows()).toHaveLength(0);
+      expect(screen.getByText(PARTIAL).getAttribute("role")).toBe("status");
+      expect(screen.getByText("No match in the loaded sandboxes")).toBeTruthy();
+      expect(screen.queryByText("No sandboxes match")).toBeNull();
+
+      // Rows that match in the loaded page do not make the search complete.
+      await search("-");
+      expect(rows()).toHaveLength(50);
+      expect(screen.getByText(PARTIAL)).toBeTruthy();
+
+      await search(target);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+      });
+      await waitFor(() => expect(rows()).toHaveLength(1), WAIT);
+      expect(screen.queryByText(PARTIAL)).toBeNull();
+
+      // With every page loaded, no match is the normal empty state.
+      await search("no-such-sandbox");
+      expect(screen.getByText("No sandboxes match")).toBeTruthy();
+      expect(screen.queryByText("No match in the loaded sandboxes")).toBeNull();
+      expect(screen.queryByText(PARTIAL)).toBeNull();
+    },
+    3 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
   test(
     "Show more supersedes a poll and appends the final row once",
     async () => {

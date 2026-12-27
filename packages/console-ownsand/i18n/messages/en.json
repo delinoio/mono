@@ -600,5 +600,7 @@
   "devices.kpi.memory": "Memory in use",
   "browser.open": "Open in browser",
   "browser.continue": "Continue here",
-  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu."
+  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu.",
+  "sandboxes.empty.partialTitle": "No match in the loaded sandboxes",
+  "sandboxes.search.partial": "The search is partial. It covers only the sandboxes loaded so far."
 }
