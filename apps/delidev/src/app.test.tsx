@@ -2429,6 +2429,58 @@ test("renders Gateway budget alerts from ledger.Alert fields", async () => {
   ).toBe("warning");
 });
 
+test("reads Gateway virtual key revocation from RevokedAt and ignores Go zero timestamps", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "key.list") {
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify([
+            {
+              ID: "vk-active",
+              Name: "active-key",
+              RevokedAt: "0001-01-01T00:00:00Z",
+            },
+            {
+              ID: "vk-revoked",
+              Name: "revoked-key",
+              RevokedAt: "2026-12-27T10:00:00Z",
+            },
+          ]),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  expect(
+    await screen.findByRole("tab", { name: "Virtual Keys (2)" }),
+  ).toBeTruthy();
+  // Active virtual keys KPI counts only the non-revoked key.
+  const activeCard = screen
+    .getByText("Active virtual keys")
+    .closest(".dui-stat-card");
+  expect(activeCard?.querySelector(".dui-stat-value")?.textContent).toBe("1");
+
+  fireEvent.click(screen.getByRole("tab", { name: "Virtual Keys (2)" }));
+  expect(await screen.findByText("active-key")).toBeTruthy();
+  expect(screen.getByText("revoked-key")).toBeTruthy();
+  // Only the active key renders a Revoke button.
+  expect(screen.getAllByRole("button", { name: "Revoke" })).toHaveLength(1);
+});
+
 test("invites organization members and creates session secrets in Workspace Admin", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),

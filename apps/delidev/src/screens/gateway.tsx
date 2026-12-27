@@ -55,12 +55,19 @@ interface GatewayVirtualKey {
   ID?: string;
   KeyID?: string;
   Name?: string;
-  Revoked?: boolean;
-  Canceled?: boolean;
+  RevokedAt?: string;
   MicroUSD?: number | string;
   SpentMicroUSD?: number | string;
   Requests?: number;
   Models?: string[];
+}
+
+function isVirtualKeyRevoked(key: GatewayVirtualKey): boolean {
+  const raw = key.RevokedAt?.trim();
+  if (!raw) return false;
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) return false;
+  return new Date(parsed).getUTCFullYear() > 1;
 }
 
 enum ProviderHealthStatus {
@@ -581,7 +588,7 @@ export function GatewayWorkspace({
   }, [usage.data, usageRecords.data]);
 
   const activeKeysCount = (keys.data ?? []).filter(
-    (k) => !k.Revoked && !k.Canceled,
+    (k) => !isVirtualKeyRevoked(k),
   ).length;
   const activeHybridCount = (installations.data ?? []).filter(
     (i) => !i.revoked,
@@ -886,8 +893,8 @@ export function GatewayWorkspace({
             ) : (
               <ul className="list">
                 {keys.data.map((k) => {
-                  const id = k.KeyID ?? k.ID ?? k.Name ?? "";
-                  const revoked = Boolean(k.Revoked || k.Canceled);
+                  const id = k.ID ?? k.KeyID ?? k.Name ?? "";
+                  const revoked = isVirtualKeyRevoked(k);
                   return (
                     <li key={id} className="list-row">
                       <div className="list-main">
