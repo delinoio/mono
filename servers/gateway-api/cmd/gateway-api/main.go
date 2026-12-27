@@ -66,6 +66,7 @@ type config struct {
 	providers              map[string]bool
 	corsOrigins            []string
 	modelsDev              string
+	publicOrigin           string
 	limits                 limits
 }
 
@@ -157,6 +158,15 @@ func load(get func(string) string, dev bool) (config, error) {
 		}
 		c.providers[origin] = true
 	}
+	// The hosted API answers at its Logto resource origin. The development
+	// listener has no public origin unless one is set.
+	c.publicOrigin = get("PUBLIC_ORIGIN")
+	if c.publicOrigin == "" && !dev {
+		c.publicOrigin = resource
+	}
+	if c.publicOrigin != "" && !validOrigin(c.publicOrigin) && !(dev && canonicalOrigin(c.publicOrigin)) {
+		return config{}, errors.New("invalid public origin")
+	}
 	cors := get("CORS_ORIGINS")
 	if cors == "" {
 		cors = defaultCORSOrigin
@@ -223,6 +233,9 @@ func run(ctx context.Context, c config) error {
 	defer engine.Close()
 	if err := engine.UseModelsDev(c.modelsDev); err != nil {
 		return errors.New("MODELS_DEV_URL")
+	}
+	if err := engine.UsePublicOrigin(c.publicOrigin); err != nil {
+		return errors.New("PUBLIC_ORIGIN")
 	}
 	control, err := openControl(ctx, c.database, c.key, c.limits)
 	if err != nil {

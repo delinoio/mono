@@ -86,6 +86,9 @@ func (g *gateway) configureServer(ctx context.Context) error {
 	if err := g.configureModelsDev(os.Getenv("MODELS_DEV_URL")); err != nil {
 		return err
 	}
+	if err := g.configurePublicOrigin(os.Getenv("PUBLIC_ORIGIN")); err != nil {
+		return err
+	}
 	if raw, ok := os.LookupEnv("OPENAI_BILLING"); ok {
 		var err error
 		g.billing, err = billingSources(raw, g.usageTTL)

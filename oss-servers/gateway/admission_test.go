@@ -4,11 +4,13 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -409,5 +411,91 @@ func TestUnhealthyModelFailedTrialDoublesTheWait(t *testing.T) {
 	}
 	if wait, err := strconv.Atoi(w.Header().Get("Retry-After")); err != nil || wait <= 60 || wait > 120 {
 		t.Fatalf("Retry-After %q, want a doubled wait", w.Header().Get("Retry-After"))
+	}
+}
+
+// Links of a managed video come from the configured public origin, never from
+// the Host header of the request, and only with a configured origin.
+func TestVideoLinksUsePublicOrigin(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"job-1","generation_id":"raw","status":"completed","polling_url":"https://provider.test/poll","urls":["https://provider.test/a?signed","https://provider.test/b?signed"],"unsigned_urls":["https://provider.test/a"]}`)
+	}))
+	t.Cleanup(upstream.Close)
+	for name, origin := range map[string]string{"configured": "https://gateway.example", "unset": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g, person, token, _ := admissionFixture(t)
+			if err := g.configurePublicOrigin(origin); err != nil {
+				t.Fatal(err)
+			}
+			if err := g.db.Update(t.Context(), func(s *state) error {
+				s.space(person.Workspace).Config.AllowUnknownPrice = true
+				for _, input := range []struct{ action, raw string }{
+					{"provider.set", `{"Name":"video","BaseURL":"` + upstream.URL + `","Operations":["/api/v1/videos"]}`},
+					{"alias.set", `{"Name":"clip","Routes":[{"Provider":"video","Model":"video-model","Context":2048}]}`},
+				} {
+					if _, err := g.configure(s, person.Actor, person.Workspace, input.action, []byte(input.raw), time.Now()); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/videos", strings.NewReader(`{"model":"clip","prompt":"hi"}`))
+			r.Host = "attacker.example"
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Authorization", "Bearer "+token)
+			w := httptest.NewRecorder()
+			g.handler(http.NotFoundHandler()).ServeHTTP(w, r)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%d %s", w.Code, w.Body)
+			}
+			var raw map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+				t.Fatal(err)
+			}
+			id, _ := raw["id"].(string)
+			if id == "" {
+				t.Fatal(w.Body)
+			}
+			path := "/api/v1/videos/" + id
+			want := map[string]any{
+				"polling_url":   origin + path,
+				"urls":          []any{origin + path + "/content?index=0", origin + path + "/content?index=1"},
+				"unsigned_urls": []any{origin + path + "/content?index=0"},
+			}
+			for key, value := range want {
+				if !reflect.DeepEqual(raw[key], value) {
+					t.Errorf("%s: got %v, want %v", key, raw[key], value)
+				}
+			}
+			if strings.Contains(w.Body.String(), "provider.test") || strings.Contains(w.Body.String(), "attacker.example") {
+				t.Errorf("an upstream or request host leaked: %s", w.Body)
+			}
+		})
+	}
+}
+
+func TestPublicOrigin(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]string{
+		"":                             "",
+		"https://gateway.example":      "https://gateway.example",
+		"https://gateway.example:8443": "https://gateway.example:8443",
+		"http://127.0.0.1:13800":       "http://127.0.0.1:13800",
+		"http://localhost:8080":        "http://localhost:8080",
+		"http://[::1]:8080":            "http://[::1]:8080",
+	} {
+		if got, err := publicOrigin(value); err != nil || got != want {
+			t.Errorf("%q: %q, %v", value, got, err)
+		}
+	}
+	for _, value := range []string{"gateway.example", "http://gateway.example", "ftp://gateway.example", "https://", "https://u@gateway.example", "https://gateway.example/", "https://gateway.example/base", "https://gateway.example?x=1", "https://gateway.example#f", "https://gateway.example?"} {
+		if got, err := publicOrigin(value); err == nil {
+			t.Errorf("accepted %q as %q", value, got)
+		}
 	}
 }

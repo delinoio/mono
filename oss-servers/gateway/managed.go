@@ -46,6 +46,11 @@ func OpenManaged(ctx context.Context, databaseURL string, key []byte, approved f
 // the data that another replica stored are in use.
 func (m *Managed) UseModelsDev(value string) error { return m.g.configureModelsDev(value) }
 
+// UsePublicOrigin sets the origin that clients use to reach this gateway, for
+// example https://gateway.example. Managed video responses build their links
+// from it. Without this call, those links are relative paths.
+func (m *Managed) UsePublicOrigin(value string) error { return m.g.configurePublicOrigin(value) }
+
 func (m *Managed) Close()                                       { m.g.db.Close() }
 func (m *Managed) Ping(ctx context.Context) error               { return m.g.db.Ping(ctx) }
 func (m *Managed) RunWorkers(ctx context.Context)               { m.g.workers(ctx) }

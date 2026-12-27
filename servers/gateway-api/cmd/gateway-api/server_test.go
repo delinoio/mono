@@ -79,6 +79,35 @@ func TestConfiguration(t *testing.T) {
 	}
 }
 
+func TestPublicOriginConfiguration(t *testing.T) {
+	env := testEnvironment()
+	env["ADDR"] = ":8080"
+	get := func(key string) string { return env[key] }
+	if c, err := load(get, false); err != nil || c.publicOrigin != resource {
+		t.Fatalf("production default: %q, %v", c.publicOrigin, err)
+	}
+	if c, err := load(get, true); err != nil || c.publicOrigin != "" {
+		t.Fatalf("development default: %q, %v", c.publicOrigin, err)
+	}
+	env["PUBLIC_ORIGIN"] = "https://gateway.example"
+	if c, err := load(get, false); err != nil || c.publicOrigin != "https://gateway.example" {
+		t.Fatalf("configured origin: %q, %v", c.publicOrigin, err)
+	}
+	for _, value := range []string{"http://gateway.example", "https://gateway.example/", "https://gateway.example/base", "https://user@gateway.example", "gateway.example"} {
+		env["PUBLIC_ORIGIN"] = value
+		if _, err := load(get, false); err == nil {
+			t.Errorf("accepted public origin %q", value)
+		}
+	}
+	env["PUBLIC_ORIGIN"] = "http://127.0.0.1:18800"
+	if _, err := load(get, false); err == nil {
+		t.Error("production accepted a plain HTTP public origin")
+	}
+	if c, err := load(get, true); err != nil || c.publicOrigin != "http://127.0.0.1:18800" {
+		t.Errorf("development loopback origin: %q, %v", c.publicOrigin, err)
+	}
+}
+
 func TestProviderApproval(t *testing.T) {
 	env := map[string]string{"MASTER_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)), "DATABASE_URL": "postgres://test", "LOGTO_ISSUER": "https://example.org/oidc"}
 	c, err := load(func(key string) string { return env[key] }, true)

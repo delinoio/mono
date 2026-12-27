@@ -103,7 +103,7 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		if !now.Before(op.deadline) {
 			return context.DeadlineExceeded
 		}
-		d.grant = resources.Grant{Workspace: a.Workspace, Key: cmp.Or(a.EphemeralID, a.KeyID)}
+		d.grant = resources.Grant{Workspace: a.Workspace, Key: cmp.Or(a.EphemeralID, a.KeyID), BaseURL: g.publicOrigin}
 		if cfg.ResourceSeconds > 0 {
 			d.grant.Expires = now.Add(time.Duration(cfg.ResourceSeconds) * time.Second)
 		}
