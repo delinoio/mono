@@ -57,6 +57,10 @@ test("plan follows the recorded deployment even when its version commit was repl
   git("commit", "--allow-empty", "-qm", "intervening change");
   git("cherry-pick", tag);
   assert.deepEqual(plan(root), expected);
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  git("checkout", "--detach", "-q", revision);
+  assert.deepEqual(plan(root, "refs/remotes/origin/main"), expected);
+  git("checkout", "-q", "main");
   git("commit", "--amend", "-qm", "unrelated change");
   assert.throws(() => plan(root), /deployment record/);
   git("commit", "--amend", "-qm", message);
@@ -247,7 +251,32 @@ test("the manual workflow isolates signing from the build and downloads by artif
   assert.doesNotMatch(sign, /upload-artifact|pnpm install|tauri build/);
 });
 
-test("TestFlight requires export review and signs the exact unsigned archive on a fresh runner", () => {
+test("deployment calls TestFlight only after tagging a Lino release", () => {
+  const deploy = readFileSync(
+    new URL("../../.github/workflows/deploy.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    deploy,
+    /git diff --quiet .* HEAD -- .*lino-ios\.yml scripts\/ci\//,
+  );
+  assert.match(
+    deploy,
+    /lino_version: \$\{\{ steps.plan.outputs.lino_version \}\}/,
+  );
+  const job = deploy.split("\n  upload-lino-testflight:\n")[1].split("\n\n")[0];
+  assert.match(job, /needs: \[plan, release\]/);
+  assert.match(
+    job,
+    /needs.release.result == 'success' && needs.plan.outputs.lino_version != ''/,
+  );
+  assert.match(job, /uses: \.\/\.github\/workflows\/lino-ios\.yml/);
+  assert.match(job, /revision: \$\{\{ needs.plan.outputs.sha \}\}/);
+  assert.match(job, /version: \$\{\{ needs.plan.outputs.lino_version \}\}/);
+  assert.doesNotMatch(job, /secrets:|export_reviewed/);
+});
+
+test("TestFlight checks deployment inputs or manual review before building and signing", () => {
   const workflow = readFileSync(
     new URL("../../.github/workflows/lino-ios.yml", import.meta.url),
     "utf8",
@@ -255,7 +284,17 @@ test("TestFlight requires export review and signs the exact unsigned archive on 
   const [build, sign] = workflow.split("\n  testflight:\n");
   assert.match(build, /workflow_dispatch:/);
   assert.match(build, /if: github.ref == 'refs\/heads\/main'/);
-  assert.match(build, /!inputs.export_reviewed \}\}\s+run: exit 1/);
+  assert.match(build, /workflow_call:/);
+  assert.match(
+    build,
+    /inputs.revision == '' && !inputs.export_reviewed \}\}\s+run: exit 1/,
+  );
+  assert.match(build, /ref: \$\{\{ github.sha \}\}\s+fetch-depth: 0/);
+  assert.match(build, /lino-release\.mjs plan refs\/remotes\/origin\/main/);
+  assert.match(
+    build,
+    /inputs.revision != '' && \(steps.release.outputs.revision != inputs.revision \|\| steps.release.outputs.version != inputs.version\)\s+run: exit 1/,
+  );
   assert.match(build, /ref: \$\{\{ needs.plan.outputs.revision \}\}/);
   assert.match(build, /native-version\.mjs set @apps\/lino/);
   assert.match(build, /tauri ios build --ci --archive-only --no-sign/);
