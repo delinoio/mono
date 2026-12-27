@@ -18,7 +18,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import { Textarea } from "delino-ui/textarea";
 import { toast } from "delino-ui/toast";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useI18n } from "../i18n.ts";
 import { call } from "../ipc.ts";
 import { hrefOf, Link } from "../router.tsx";
@@ -120,6 +120,14 @@ export function LocalAgentsWorkspace() {
   // the new connection picks up the updated Rust sidecar policy.
   const providerKey = dirs.join("\n");
   const transport = useMemo(() => createTauriTransport(), []);
+  const openLoginUrl = useCallback(
+    (url: string) => {
+      void call("byoa_open_login_url", { url }).catch(() =>
+        toast.error(t("error.internal")),
+      );
+    },
+    [t],
+  );
 
   if (!workspace.isDesktop) {
     return (
@@ -149,7 +157,11 @@ export function LocalAgentsWorkspace() {
         meta={<Badge variant={BadgeVariant.AccentSubtle}>BYOA</Badge>}
       />
       <AllowedFoldersCard />
-      <ByoaProvider key={providerKey} transport={transport}>
+      <ByoaProvider
+        key={providerKey}
+        transport={transport}
+        openUrl={openLoginUrl}
+      >
         <LocalAgentRunner directories={dirs} />
       </ByoaProvider>
     </div>

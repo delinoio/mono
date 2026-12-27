@@ -16,6 +16,8 @@ use tauri::{
     AppHandle, Manager, Runtime, State, plugin::TauriPlugin, utils::platform::current_exe,
 };
 use tauri_plugin_byoa::Policy;
+use tauri_plugin_opener::OpenerExt;
+use url::Url;
 use uuid::Uuid;
 
 use crate::{
@@ -187,6 +189,29 @@ pub async fn byoa_dirs_add(app: AppHandle, dirs: State<'_, AllowedDirs>) -> Resu
 #[tauri::command]
 pub fn byoa_dirs_remove(dirs: State<'_, AllowedDirs>, path: String) -> Result<Vec<String>> {
     dirs.remove(&path)
+}
+
+/// Validates a BYOA vendor login URL before opening it in the system browser.
+/// Only HTTPS URLs with a host and no embedded credentials are accepted.
+fn verify_login_url(raw: &str) -> Result<Url> {
+    let url = Url::parse(raw).map_err(|_| CommandError::invalid(Field::Resource))?;
+    if url.scheme() != "https"
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(CommandError::invalid(Field::Resource));
+    }
+    Ok(url)
+}
+
+/// Opens a verified HTTPS BYOA agent login URL in the system browser.
+#[tauri::command]
+pub fn byoa_open_login_url(app: AppHandle, url: String) -> Result<()> {
+    let verified = verify_login_url(&url)?;
+    app.opener()
+        .open_url(verified, None::<&str>)
+        .map_err(|_| CommandError::from(ErrorCode::BrowserUnavailable))
 }
 
 fn add_picked_directory(dirs: &AllowedDirs, picked: Option<PathBuf>) -> Result<Vec<String>> {
@@ -436,6 +461,36 @@ mod tests {
             ErrorCode::InvalidArgument
         );
         assert_eq!(store.list(), vec![canonical]);
+    }
+
+    #[test]
+    fn verify_login_url_allows_https_and_rejects_unsafe_urls() {
+        for allowed in [
+            "https://auth.openai.com/device",
+            "https://claude.ai/oauth/authorize?client_id=abc",
+            "https://accounts.google.com/o/oauth2/v2/auth",
+        ] {
+            assert!(
+                verify_login_url(allowed).is_ok(),
+                "expected {allowed} to be allowed"
+            );
+        }
+
+        for rejected in [
+            "http://auth.openai.com/device",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "https://user:pass@auth.openai.com/device",
+            "https://user@auth.openai.com/device",
+            "not-a-url",
+            "",
+        ] {
+            assert_eq!(
+                verify_login_url(rejected).unwrap_err().code,
+                ErrorCode::InvalidArgument,
+                "expected {rejected} to be rejected"
+            );
+        }
     }
 
     #[cfg(target_os = "linux")]
