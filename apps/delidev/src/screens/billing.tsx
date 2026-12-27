@@ -178,7 +178,7 @@ export function BillingWorkspace() {
         { billingAccountId: accountId },
         { signal },
       );
-      return res.settings ?? null;
+      return { billingAccountId: accountId, settings: res.settings ?? null };
     },
   });
 
@@ -190,7 +190,7 @@ export function BillingWorkspace() {
         { billingAccountId: accountId },
         { signal },
       );
-      return res.settings ?? null;
+      return { billingAccountId: accountId, settings: res.settings ?? null };
     },
   });
 
@@ -313,6 +313,12 @@ export function BillingWorkspace() {
   });
 
   // Auto top-up & alert local form state (in Delino prepaid credits; 1 USD = 1,000 credits)
+  const [autoTopUpLoadedAccountId, setAutoTopUpLoadedAccountId] = useState<
+    string | null
+  >(null);
+  const [alertsLoadedAccountId, setAlertsLoadedAccountId] = useState<
+    string | null
+  >(null);
   const [autoEnabled, setAutoEnabled] = useState(false);
   const [thresholdCredits, setThresholdCredits] = useState<number | null>(
     10_000,
@@ -328,21 +334,41 @@ export function BillingWorkspace() {
   >(10_000);
 
   useEffect(() => {
-    const s = autoTopUp.data;
-    if (!s) return;
+    const entry = autoTopUp.data;
+    if (!entry || entry.billingAccountId !== accountId || !entry.settings) {
+      setAutoTopUpLoadedAccountId(null);
+      return;
+    }
+    const s = entry.settings;
     setAutoEnabled(s.enabled);
     setThresholdCredits(microsToCreditsNumber(s.thresholdUsdMicros));
     setTopUpAmountCredits(microsToCreditsNumber(s.amountUsdMicros));
     setMonthlyCapCredits(microsToCreditsNumber(s.monthlyCapUsdMicros));
-  }, [autoTopUp.data]);
+    setAutoTopUpLoadedAccountId(accountId);
+  }, [accountId, autoTopUp.data]);
 
   useEffect(() => {
-    const a = alerts.data;
-    if (!a) return;
+    const entry = alerts.data;
+    if (!entry || entry.billingAccountId !== accountId || !entry.settings) {
+      setAlertsLoadedAccountId(null);
+      return;
+    }
     setAlertThresholdCredits(
-      microsToCreditsNumber(a.lowBalanceThresholdUsdMicros),
+      microsToCreditsNumber(entry.settings.lowBalanceThresholdUsdMicros),
     );
-  }, [alerts.data]);
+    setAlertsLoadedAccountId(accountId);
+  }, [accountId, alerts.data]);
+
+  const billingSettingsReady =
+    Boolean(accountId) &&
+    autoTopUpLoadedAccountId === accountId &&
+    alertsLoadedAccountId === accountId &&
+    autoTopUp.isSuccess &&
+    alerts.isSuccess &&
+    !autoTopUp.isFetching &&
+    !alerts.isFetching &&
+    Boolean(autoTopUp.data?.settings) &&
+    Boolean(alerts.data?.settings);
 
   const thresholdMin = autoEnabled ? 10_000 : 0;
   const amountMin = autoEnabled ? 25_000 : 0;
@@ -641,93 +667,110 @@ export function BillingWorkspace() {
                 </SectionCard>
 
                 <SectionCard title={t("billing.autoTopUp")}>
-                  <div className="form">
-                    <Switch
-                      checked={autoEnabled}
-                      onCheckedChange={setAutoEnabled}
-                      label={t("billing.enableAutoTopUp")}
+                  {autoTopUp.isError || alerts.isError ? (
+                    <Failure
+                      error={autoTopUp.error ?? alerts.error}
+                      retry={() => {
+                        void autoTopUp.refetch();
+                        void alerts.refetch();
+                      }}
                     />
-                    <div className="field-row">
-                      <NumberInput
-                        label={t("billing.thresholdCredits")}
-                        locale={lang}
-                        value={thresholdCredits}
-                        onValueChange={setThresholdCredits}
-                        min={thresholdMin}
-                        step={CREDIT_INPUT_STEP}
-                        error={
-                          thresholdCredits !== null &&
-                          thresholdCredits % CREDIT_INPUT_STEP !== 0
-                            ? t("billing.creditIncrementError")
-                            : undefined
-                        }
+                  ) : (
+                    <div className="form">
+                      <Switch
+                        checked={autoEnabled}
+                        onCheckedChange={setAutoEnabled}
+                        label={t("billing.enableAutoTopUp")}
                       />
-                      <NumberInput
-                        label={t("billing.topUpAmountCredits")}
-                        locale={lang}
-                        value={topUpAmountCredits}
-                        onValueChange={setTopUpAmountCredits}
-                        min={amountMin}
-                        max={amountMax}
-                        step={CREDIT_INPUT_STEP}
-                        description={
-                          topUpAmountCredits !== null &&
-                          topUpAmountCredits > 0 &&
-                          topUpAmountCredits % CREDIT_INPUT_STEP === 0
-                            ? formatUsd(
-                                creditsToMicros(topUpAmountCredits),
-                                lang,
-                              )
-                            : undefined
-                        }
-                        error={
-                          topUpAmountCredits !== null &&
-                          topUpAmountCredits % CREDIT_INPUT_STEP !== 0
-                            ? t("billing.creditIncrementError")
-                            : undefined
-                        }
-                      />
+                      <div className="field-row">
+                        <NumberInput
+                          label={t("billing.thresholdCredits")}
+                          locale={lang}
+                          value={thresholdCredits}
+                          onValueChange={setThresholdCredits}
+                          min={thresholdMin}
+                          step={CREDIT_INPUT_STEP}
+                          error={
+                            thresholdCredits !== null &&
+                            thresholdCredits % CREDIT_INPUT_STEP !== 0
+                              ? t("billing.creditIncrementError")
+                              : undefined
+                          }
+                        />
+                        <NumberInput
+                          label={t("billing.topUpAmountCredits")}
+                          locale={lang}
+                          value={topUpAmountCredits}
+                          onValueChange={setTopUpAmountCredits}
+                          min={amountMin}
+                          max={amountMax}
+                          step={CREDIT_INPUT_STEP}
+                          description={
+                            topUpAmountCredits !== null &&
+                            topUpAmountCredits > 0 &&
+                            topUpAmountCredits % CREDIT_INPUT_STEP === 0
+                              ? formatUsd(
+                                  creditsToMicros(topUpAmountCredits),
+                                  lang,
+                                )
+                              : undefined
+                          }
+                          error={
+                            topUpAmountCredits !== null &&
+                            topUpAmountCredits % CREDIT_INPUT_STEP !== 0
+                              ? t("billing.creditIncrementError")
+                              : undefined
+                          }
+                        />
+                      </div>
+                      <div className="field-row">
+                        <NumberInput
+                          label={t("billing.monthlyCapCredits")}
+                          locale={lang}
+                          value={monthlyCapCredits}
+                          onValueChange={setMonthlyCapCredits}
+                          min={capMin}
+                          step={CREDIT_INPUT_STEP}
+                          error={
+                            monthlyCapCredits !== null &&
+                            monthlyCapCredits % CREDIT_INPUT_STEP !== 0
+                              ? t("billing.creditIncrementError")
+                              : undefined
+                          }
+                        />
+                        <NumberInput
+                          label={t("billing.alertThresholdCredits")}
+                          locale={lang}
+                          value={alertThresholdCredits}
+                          onValueChange={setAlertThresholdCredits}
+                          min={0}
+                          step={CREDIT_INPUT_STEP}
+                          error={
+                            alertThresholdCredits !== null &&
+                            alertThresholdCredits % CREDIT_INPUT_STEP !== 0
+                              ? t("billing.creditIncrementError")
+                              : undefined
+                          }
+                        />
+                      </div>
+                      <div className="form-actions">
+                        <Button
+                          size={ButtonSize.Small}
+                          disabled={
+                            !billingSettingsReady ||
+                            !creditInputsValid ||
+                            saveAutoTopUp.isPending
+                          }
+                          onClick={() => {
+                            if (!billingSettingsReady) return;
+                            saveAutoTopUp.mutate();
+                          }}
+                        >
+                          {t("common.save")}
+                        </Button>
+                      </div>
                     </div>
-                    <div className="field-row">
-                      <NumberInput
-                        label={t("billing.monthlyCapCredits")}
-                        locale={lang}
-                        value={monthlyCapCredits}
-                        onValueChange={setMonthlyCapCredits}
-                        min={capMin}
-                        step={CREDIT_INPUT_STEP}
-                        error={
-                          monthlyCapCredits !== null &&
-                          monthlyCapCredits % CREDIT_INPUT_STEP !== 0
-                            ? t("billing.creditIncrementError")
-                            : undefined
-                        }
-                      />
-                      <NumberInput
-                        label={t("billing.alertThresholdCredits")}
-                        locale={lang}
-                        value={alertThresholdCredits}
-                        onValueChange={setAlertThresholdCredits}
-                        min={0}
-                        step={CREDIT_INPUT_STEP}
-                        error={
-                          alertThresholdCredits !== null &&
-                          alertThresholdCredits % CREDIT_INPUT_STEP !== 0
-                            ? t("billing.creditIncrementError")
-                            : undefined
-                        }
-                      />
-                    </div>
-                    <div className="form-actions">
-                      <Button
-                        size={ButtonSize.Small}
-                        disabled={!creditInputsValid || saveAutoTopUp.isPending}
-                        onClick={() => saveAutoTopUp.mutate()}
-                      >
-                        {t("common.save")}
-                      </Button>
-                    </div>
-                  </div>
+                  )}
                 </SectionCard>
               </div>
 

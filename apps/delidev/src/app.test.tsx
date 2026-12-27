@@ -3212,3 +3212,148 @@ test("retains top-up idempotency key while bank confirmation paymentUrl is pendi
   expect(keys).toHaveLength(3);
   expect(keys[2]).not.toBe(keys[0]);
 });
+
+test("waits for selected billing account settings before enabling Save and surfaces errors", async () => {
+  let resolveSecondAuto:
+    ((value: { status: number; body: string }) => void) | undefined;
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListSessions") {
+        return { status: 200, body: JSON.stringify({ sessions: [] }) };
+      }
+      if (name === "ListBillingAccounts") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            billingAccounts: [
+              { billingAccountId: "ba-1", name: "Primary Billing" },
+              { billingAccountId: "ba-2", name: "Secondary Billing" },
+            ],
+          }),
+        };
+      }
+      if (name === "GetBalance") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            balanceUsdMicros: "50000000",
+            creditGrants: [],
+          }),
+        };
+      }
+      if (name === "GetSubscription") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            subscription: {
+              status: "SUBSCRIPTION_STATUS_ACTIVE",
+              priceUsdMicros: "10000000",
+            },
+          }),
+        };
+      }
+      if (name === "GetAutoTopUpSettings") {
+        if ((body as Record<string, unknown>).billingAccountId === "ba-2") {
+          return new Promise((resolve) => {
+            resolveSecondAuto = resolve;
+          });
+        }
+        return {
+          status: 200,
+          body: JSON.stringify({
+            settings: {
+              enabled: true,
+              thresholdUsdMicros: "10000000",
+              amountUsdMicros: "25000000",
+              monthlyCapUsdMicros: "250000000",
+            },
+          }),
+        };
+      }
+      if (name === "GetAlertSettings") {
+        const threshold =
+          (body as Record<string, unknown>).billingAccountId === "ba-2"
+            ? "20000000"
+            : "10000000";
+        return {
+          status: 200,
+          body: JSON.stringify({
+            settings: { lowBalanceThresholdUsdMicros: threshold },
+          }),
+        };
+      }
+      if (name === "ListLedgerEntries") {
+        return { status: 200, body: JSON.stringify({ ledgerEntries: [] }) };
+      }
+      if (name === "ListInvoices") {
+        return { status: 200, body: JSON.stringify({ invoices: [] }) };
+      }
+      if (name === "ListLinkedOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({ linkedOrganizations: [] }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/billing");
+  const saveButton = (await screen.findByRole("button", {
+    name: "Save",
+  })) as HTMLButtonElement;
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+
+  // Switch billing accounts: Save must disable until ba-2 settings finish loading.
+  const accountSelect = screen.getByRole("combobox", {
+    name: "Billing account",
+  });
+  fireEvent.click(accountSelect);
+  fireEvent.click(
+    await screen.findByRole("option", { name: "Secondary Billing" }),
+  );
+  await waitFor(() => expect(saveButton.disabled).toBe(true));
+
+  await waitFor(() => expect(resolveSecondAuto).toBeDefined());
+  resolveSecondAuto!({
+    status: 200,
+    body: JSON.stringify({
+      settings: {
+        enabled: false,
+        thresholdUsdMicros: "30000000",
+        amountUsdMicros: "50000000",
+        monthlyCapUsdMicros: "500000000",
+      },
+    }),
+  });
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+});
