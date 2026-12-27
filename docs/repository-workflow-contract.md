@@ -448,6 +448,10 @@ To publish the [OwnSand Linux image](cmds-ownsand-linux-image.md), run `gh workf
 
 The `build` job builds amd64 and arm64 images on native runners. Both builds must succeed before the `publish` job signs the manifests and uploads the images to R2. Both jobs use the dispatch revision. Each build has a 180-minute limit and each publication has a 45-minute limit.
 
+### Lino release verification
+
+The macOS and TestFlight workflows require an exact list entry for the Lino tag in the deployment commit message. They accept both the current format with backticks (``- `@apps/lino@0.1.8` ``) and the earlier format without them (`- @apps/lino@0.1.8`). The full commit message must match the deployment record on the first-parent history of `main`.
+
 ### Lino macOS releases
 
 After `deploy.yml` creates the annotated `@apps/lino@<version>` tag, a maintainer can dispatch `lino-macos.yml` on `main` to prepare a [Lino desktop release](apps-lino-desktop.md#apple-silicon-release). The workflow does not create tags or change package versions on the remote. It checks the current version against the tag and the deployment record on the first-parent history of `main`. When deployment replays the version commit, the tag still identifies the original commit. The build checks out its parent, verifies it belongs to the history of `main` and applies the tagged version with `native-version.mjs set`.

@@ -28,7 +28,7 @@ function workspace(t) {
 const version = "0.1.1";
 const tag = "@apps/lino@" + version;
 
-test("plan follows the recorded deployment even when its version commit was replayed", (t) => {
+function recordedDeployment(t, entry) {
   const root = workspace(t);
   const git = (...args) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -45,9 +45,29 @@ test("plan follows the recorded deployment even when its version commit was repl
     "chore(release): version deployed packages\n\nDeployed revision: " +
     revision +
     "\nDeployment run: 42\n\n- " +
-    tag;
+    entry;
   git("commit", "-qm", message);
   git("tag", "-a", tag, "-m", tag + " deployed from " + revision);
+  return { root, git, revision, message };
+}
+
+test("plan accepts legacy deployment records with unquoted tags", (t) => {
+  const { root } = recordedDeployment(t, tag);
+  assert.equal(plan(root).version, version);
+});
+
+test("plan rejects an incomplete quote or a different version", (t) => {
+  for (const entry of ["`" + tag, "`" + tag + "0`"]) {
+    const { root } = recordedDeployment(t, entry);
+    assert.throws(() => plan(root), /deployment record/);
+  }
+});
+
+test("plan follows a quoted tag even when the version commit was replayed", (t) => {
+  const { root, git, revision, message } = recordedDeployment(
+    t,
+    "`" + tag + "`",
+  );
   const expected = {
     version,
     revision,
