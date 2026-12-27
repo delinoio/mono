@@ -127,5 +127,8 @@
   "sessionEnded": "세션이 종료되었습니다. 계속하려면 다시 로그인하세요.",
   "manageAccountFooter": "개인 프로필 및 결제 관리:",
   "accessDeniedTitle": "접근 권한 없음",
-  "signOutFailed": "로그아웃하지 못했습니다. 다시 시도하세요."
+  "signOutFailed": "로그아웃하지 못했습니다. 다시 시도하세요.",
+  "openMenu": "탐색 메뉴 열기",
+  "closeMenu": "탐색 메뉴 닫기",
+  "accountMenu": "계정 및 언어"
 }

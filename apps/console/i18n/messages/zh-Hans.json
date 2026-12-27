@@ -127,5 +127,8 @@
   "sessionEnded": "您的会话已结束。请重新登录以继续。",
   "manageAccountFooter": "管理个人资料与计费：",
   "accessDeniedTitle": "拒绝访问",
-  "signOutFailed": "无法退出登录。请重试。"
+  "signOutFailed": "无法退出登录。请重试。",
+  "openMenu": "打开导航菜单",
+  "closeMenu": "关闭导航菜单",
+  "accountMenu": "账号与语言"
 }

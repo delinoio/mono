@@ -127,5 +127,8 @@
   "sessionEnded": "Sua sessão foi encerrada. Entre novamente para continuar.",
   "manageAccountFooter": "Gerencie seu perfil pessoal e faturamento em",
   "accessDeniedTitle": "Acesso negado",
-  "signOutFailed": "Não foi possível sair. Tente novamente."
+  "signOutFailed": "Não foi possível sair. Tente novamente.",
+  "openMenu": "Abrir menu de navegação",
+  "closeMenu": "Fechar menu de navegação",
+  "accountMenu": "Conta e idioma"
 }

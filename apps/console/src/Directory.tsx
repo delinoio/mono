@@ -10,7 +10,11 @@ import {
   type Organization,
 } from "@delino/accounts-protos/v1/organization_pb";
 import { useQuery } from "@tanstack/react-query";
-import { AppShell, DelinoLogoMark } from "delino-ui/app-shell";
+import {
+  AppShell,
+  AppShellNavProvider,
+  DelinoLogoMark,
+} from "delino-ui/app-shell";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Banner, BannerVariant } from "delino-ui/banner";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
@@ -199,6 +203,7 @@ export function Directory({
   if (!directory.data)
     return (
       <AppShell
+        mobileNavDrawer
         topBar={
           <ConsoleTopBar
             minimal
@@ -305,36 +310,38 @@ export function Directory({
         </AppShell>
       );
     return (
-      <div className="console-product-shell">
-        <ConsoleTopBar
-          organizations={directory.data}
-          currentOrg={target}
-          selectedProduct={sandrunEntry}
-          onCreateOrganization={() => setCreateOpen(true)}
-          showAccountActions={Boolean(onSignOut)}
-          onSignOut={onSignOut}
-        />
-        {logoutBanner}
-        {rendered}
-        <CreateOrganizationDialog
-          open={createOpen}
-          onOpenChange={setCreateOpen}
-          pending={change.isPending}
-          error={change.isError}
-          onSubmit={({ name, slug: newSlug }) => {
-            change.mutate(async () =>
-              openOrganization(
-                (
-                  await api.createOrganization({
-                    name,
-                    slug: newSlug,
-                  })
-                ).organization,
-              ),
-            );
-          }}
-        />
-      </div>
+      <AppShellNavProvider>
+        <div className="console-product-shell">
+          <ConsoleTopBar
+            organizations={directory.data}
+            currentOrg={target}
+            selectedProduct={sandrunEntry}
+            onCreateOrganization={() => setCreateOpen(true)}
+            showAccountActions={Boolean(onSignOut)}
+            onSignOut={onSignOut}
+          />
+          {logoutBanner}
+          {rendered}
+          <CreateOrganizationDialog
+            open={createOpen}
+            onOpenChange={setCreateOpen}
+            pending={change.isPending}
+            error={change.isError}
+            onSubmit={({ name, slug: newSlug }) => {
+              change.mutate(async () =>
+                openOrganization(
+                  (
+                    await api.createOrganization({
+                      name,
+                      slug: newSlug,
+                    })
+                  ).organization,
+                ),
+              );
+            }}
+          />
+        </div>
+      </AppShellNavProvider>
     );
   }
 
@@ -350,36 +357,38 @@ export function Directory({
     renderProduct
   ) {
     return (
-      <div className="console-product-shell">
-        <ConsoleTopBar
-          organizations={directory.data}
-          currentOrg={org}
-          selectedProduct={selected}
-          onCreateOrganization={() => setCreateOpen(true)}
-          showAccountActions={Boolean(onSignOut)}
-          onSignOut={onSignOut}
-        />
-        {logoutBanner}
-        {renderProduct(org)}
-        <CreateOrganizationDialog
-          open={createOpen}
-          onOpenChange={setCreateOpen}
-          pending={change.isPending}
-          error={change.isError}
-          onSubmit={({ name, slug: newSlug }) => {
-            change.mutate(async () =>
-              openOrganization(
-                (
-                  await api.createOrganization({
-                    name,
-                    slug: newSlug,
-                  })
-                ).organization,
-              ),
-            );
-          }}
-        />
-      </div>
+      <AppShellNavProvider>
+        <div className="console-product-shell">
+          <ConsoleTopBar
+            organizations={directory.data}
+            currentOrg={org}
+            selectedProduct={selected}
+            onCreateOrganization={() => setCreateOpen(true)}
+            showAccountActions={Boolean(onSignOut)}
+            onSignOut={onSignOut}
+          />
+          {logoutBanner}
+          {renderProduct(org)}
+          <CreateOrganizationDialog
+            open={createOpen}
+            onOpenChange={setCreateOpen}
+            pending={change.isPending}
+            error={change.isError}
+            onSubmit={({ name, slug: newSlug }) => {
+              change.mutate(async () =>
+                openOrganization(
+                  (
+                    await api.createOrganization({
+                      name,
+                      slug: newSlug,
+                    })
+                  ).organization,
+                ),
+              );
+            }}
+          />
+        </div>
+      </AppShellNavProvider>
     );
   }
 
@@ -523,6 +532,7 @@ export function Directory({
     <>
       <ToastRegion aria-label={t("notifications")} />
       <AppShell
+        mobileNavDrawer
         topBar={
           <ConsoleTopBar
             organizations={directory.data}

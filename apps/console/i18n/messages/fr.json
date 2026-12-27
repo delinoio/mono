@@ -127,5 +127,8 @@
   "sessionEnded": "Votre session a expiré. Veuillez vous reconnecter pour continuer.",
   "manageAccountFooter": "Gérez votre profil personnel et votre facturation sur",
   "accessDeniedTitle": "Accès refusé",
-  "signOutFailed": "Impossible de vous déconnecter. Veuillez réessayer."
+  "signOutFailed": "Impossible de vous déconnecter. Veuillez réessayer.",
+  "openMenu": "Ouvrir le menu de navigation",
+  "closeMenu": "Fermer le menu de navigation",
+  "accountMenu": "Compte et langue"
 }
