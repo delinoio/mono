@@ -7,7 +7,7 @@ O SandRun executa jobs do GitHub Actions nos seus dispositivos. Quando o GitHub 
 Você precisa de:
 
 - Uma organização do GitHub em github.com e uma conta do GitHub com acesso de administrador a ela, como a de um proprietário da organização. O SandRun só conecta a organização para uma conta assim. Não há suporte para contas pessoais nem para o GitHub Enterprise Server.
-- Acesso de administrador ao SandRun na sua organização Delino. [Usar dispositivos do OwnSand](/pt-BR/guide/sandrun/ownsand-link).
+- Acesso de administrador ao SandRun na sua organização Delino e dispositivos do OwnSand nessa organização. Consulte [Usar dispositivos do OwnSand](/pt-BR/guide/sandrun/ownsand-link).
 - Uma imagem que atenda aos [requisitos para jobs do GitHub Actions](/pt-BR/guide/sandrun/images). A imagem base do BusyBox não atende a esses requisitos.
 
 ## Conectar uma organização do GitHub

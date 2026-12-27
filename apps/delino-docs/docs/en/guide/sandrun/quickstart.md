@@ -20,7 +20,7 @@ The owner has admin access to every product. For everyone else, including organi
 
 SandRun uses the OwnSand devices in the same organization. You do not need to share an OwnSand API key with SandRun.
 
-**SandRun** → **Overview**. Check that the Linux device is online in SandRun’s device pool.
+Open **SandRun** → **Overview**, and check that the Linux device is online in **Device pool**.
 
 ## 3. Create a runner profile
 
@@ -65,7 +65,7 @@ On Windows, rename `delino-windows-<architecture>.exe` to `delino.exe`, and move
 
 ## 6. Give the key to the CLI
 
-Use the organization ID from Settings. The organization name in the URL is a slug, not the ID.
+Copy the organization ID from **OwnSand** → **Settings**. SandRun uses the same ID. The name in the URL is a slug, not the ID.
 
 In Bash:
 

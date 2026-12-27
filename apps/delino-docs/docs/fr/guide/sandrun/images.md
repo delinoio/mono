@@ -74,7 +74,7 @@ Vous avez besoin de la [CLI Delino](/fr/guide/ownsand/cli) ou de la console OwnS
 
 7. Dans la console SandRun, créez ou modifiez un profil d’exécuteur. Dans **Source**, sélectionnez **Modèle OwnSand**, puis renseignez le champ **Identifiant du modèle**.
 
-Lorsque la liaison est active, SandRun vérifie le modèle à l’enregistrement du profil. Il refuse tout modèle qui n’existe pas ou dont le système invité est différent.
+SandRun vérifie le modèle à l’enregistrement du profil. Il refuse tout modèle qui n’existe pas ou dont le système invité est différent.
 
 **Avertissement :** chaque tâche ou session qui utilise le modèle a accès à tout son contenu. N’y enregistrez pas d’identifiants de longue durée. Si un outil nécessite un identifiant, utilisez-en un dont les droits d’accès sont aussi restreints que possible.
 

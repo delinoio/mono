@@ -4,7 +4,7 @@ Uma conta Delino identifica você no [Delino Console](https://console.delino.io)
 
 ## Criar uma conta
 
-1. [Delino Console](https://console.delino.io) → **Entrar com Delino**
+1. Abra o [Delino Console](https://console.delino.io) e selecione **Entrar com Delino**.
 2. Na página de login, crie uma conta. Você pode usar uma conta do Google ou inserir um nome de usuário, uma senha e um endereço de e-mail.
 3. Se você inseriu um endereço de e-mail, confirme-o com o código que receber.
 
@@ -19,12 +19,13 @@ Use um destes métodos:
 - Seu nome de usuário ou endereço de e-mail e sua senha.
 - Seu endereço de e-mail e um código enviado pela página de login.
 - Google.
+- Uma chave de acesso que você adicionou à sua conta.
 
 A página de login também pode solicitar que você configure um segundo fator de autenticação: um aplicativo autenticador, uma chave de acesso ou códigos de recuperação.
 
 Entre no [Delino Console](https://console.delino.io). Sua organização pessoal é criada automaticamente.
 
-Se você esqueceu sua senha, entre com seu endereço de e-mail e um código. Não é possível redefinir a senha na página de login.
+Se você esqueceu sua senha, entre com seu endereço de e-mail e um código. Não é possível redefinir a senha na página de login. Depois de entrar, você pode definir uma nova senha na página **Segurança** do [Delino Accounts](https://accounts.delino.io).
 
 ## Sair
 
@@ -36,20 +37,45 @@ Cada console tem um menu **Idioma** na parte superior da página, disponível an
 
 - Inicialmente, o console usa o idioma do seu navegador, se estiver disponível. Caso contrário, usa o inglês.
 - O navegador armazena sua seleção separadamente para cada console. Ela não é aplicada a outros navegadores ou dispositivos.
+- No Delino Accounts, você também pode salvar um idioma na sua conta na página **Preferências**.
 - A página de pagamento da Polar abre no idioma que você usa no Delino Accounts. A Polar não oferece suporte a chinês simplificado, portanto, nesse idioma, a página de pagamento aparece em inglês.
 - Os e-mails sobre convites e faturamento são sempre enviados em inglês. Algumas mensagens de erro do servidor também estão em inglês.
 
-Os valores e as datas seguem o formato do idioma selecionado. Insira um múltiplo de 10 créditos. `25000` / `25,000`.
+Os valores e as datas seguem o formato do idioma selecionado. Insira os créditos em múltiplos de 10, por exemplo `25000` ou `25,000`.
 
-## Perfil e exclusão da conta
+## Gerenciar sua conta {#manage-account}
 
-Esta versão não tem uma página para alterar o nome, o endereço de e-mail, a senha ou os métodos de login da sua conta. A página inicial do Delino Accounts exibe **Conta** com o rótulo **Em breve**. Também não há uma página para excluir uma conta Delino.
+Selecione **Gerenciar conta** na página inicial do [Delino Accounts](https://accounts.delino.io). O grupo **Conta** na barra lateral tem estas páginas:
 
-Você pode fazer o seguinte por conta própria:
+| Página                | O que você pode fazer                                                                                       |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Perfil**            | Alterar seu nome de exibição, nome de usuário e foto. Para mudar de endereço, selecione **Alterar e-mail**. |
+| **Segurança**         | Gerenciar chaves de acesso, senha, app autenticador e códigos de recuperação.                               |
+| **Sessões**           | Encerrar a sessão em outros dispositivos e revogar o acesso de aplicativos autorizados.                     |
+| **Contas conectadas** | Conectar ou desconectar os provedores com os quais você pode entrar.                                        |
+| **Preferências**      | Definir idioma, fuso horário, tema de cores e notificações por e-mail.                                      |
+| **Zona de perigo**    | Exportar os dados da conta ou excluir a conta.                                                              |
+
+Algumas dessas tarefas abrem as configurações de acesso da Delino, que podem pedir que você verifique sua identidade novamente.
+
+## Exportar seus dados ou excluir sua conta {#delete-account}
+
+Para exportar seus dados, abra **Zona de perigo** e selecione **Solicitar exportação de dados**. A Delino envia seu perfil, suas preferências e suas participações em contas de faturamento em formato JSON para o seu e-mail principal. Você pode solicitar até três exportações em 24 horas.
+
+Antes de excluir sua conta, faça o seguinte:
+
+- Transfira ou exclua cada conta de faturamento da qual você é o proprietário. Consulte [Membros e funções](/pt-BR/guide/accounts-billing/members#transfer).
+- Transfira ou exclua cada organização de equipe da qual você é o proprietário no [Delino Console](https://console.delino.io), em **Configurações** → **Membros**.
+
+Depois, em **Zona de perigo**, selecione **Excluir conta**, digite `DELETE` e confirme.
+
+**Aviso:** A exclusão não pode ser desfeita. Ela remove seu perfil, preferências, chaves de acesso, sessões e organização pessoal, e encerra sua participação em equipes e contas de faturamento compartilhadas.
+
+## Sair de uma conta de faturamento ou gerenciar uma equipe
 
 - **Sair de uma conta de faturamento:** consulte [Membros e funções](/pt-BR/guide/accounts-billing/members#leave).
 - **Excluir uma conta de faturamento:** consulte [Membros e funções](/pt-BR/guide/accounts-billing/members#delete).
-- Gerencie os membros da equipe no [Delino Console](https://console.delino.io) em **Configurações** → **Membros**. Só o proprietário pode nomear administradores ou transferir a propriedade. Um administrador pode remover membros comuns.
+- **Gerenciar os membros da equipe:** no [Delino Console](https://console.delino.io), abra **Configurações** → **Membros**. Somente o proprietário pode nomear administradores ou transferir a propriedade. Um administrador pode remover membros comuns.
 
 ## Dados no Delino Accounts
 

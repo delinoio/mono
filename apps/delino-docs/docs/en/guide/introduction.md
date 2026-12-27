@@ -16,7 +16,7 @@ Delino builds developer tools for teams that run AI workloads, sandboxes and CI 
 
 Use Delino Gateway when several applications or teams call model providers. Each application gets a workspace key and calls a model alias. You can change the provider, the model or the credentials behind an alias without changing the applications. You can also set budgets and see each request.
 
-Delino Gateway is a development preview. You host it on a Linux server with a PostgreSQL database. Delino also offers a hosted preview, [Gateway Cloud](/guide/gateway), which needs a Delino account.
+Delino Gateway is a development preview. You host it on a Linux server with a PostgreSQL database. Delino also offers a hosted preview, [Gateway Cloud](/guide/gateway/cloud), which needs a Delino account.
 
 ### OwnSand
 

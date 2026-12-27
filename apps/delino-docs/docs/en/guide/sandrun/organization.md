@@ -1,6 +1,6 @@
 # Organization
 
-An organization has one member list across products. OwnSand manages devices and sandboxes. SandRun manages runner profiles and integrations. SandRun uses the OwnSand devices in the same organization. You do not need to share an OwnSand API key with SandRun.
+An organization has one member list for all products. OwnSand manages the devices and sandboxes, and SandRun manages runner profiles and integrations. SandRun uses the OwnSand devices in the same organization, so you do not need to share an OwnSand API key with it.
 
 ## Roles
 
@@ -69,9 +69,9 @@ SandRun records these actions:
 
 SandRun does not record the commands or file transfers of dev sessions. Audit events never contain credentials, commands, output or files.
 
-## Transfer the ownership
+## Transfer ownership
 
-Under **Settings** → **Members**, the owner can transfer the team to another member. The former owner becomes an organization admin. Check product access after the transfer.
+Under **Settings** → **Members**, the owner can transfer ownership of a team to another member. The former owner becomes an organization admin. Check product access after the transfer.
 
 ## Delete the organization
 

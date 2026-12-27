@@ -74,7 +74,7 @@ Você precisa da [CLI do Delino](/pt-BR/guide/ownsand/cli) ou do console do OwnS
 
 7. No console do SandRun, crie ou edite um perfil de executor. Selecione **Modelo do OwnSand** em **Origem** e insira o **ID do modelo**.
 
-Quando o vínculo está ativo, o SandRun verifica o modelo ao salvar o perfil. Ele rejeita modelos que não existem ou que têm um sistema operacional convidado diferente.
+O SandRun verifica o modelo ao salvar o perfil. Ele rejeita modelos que não existem ou que têm um sistema operacional convidado diferente.
 
 **Aviso:** Todo o conteúdo do modelo fica disponível para cada job ou sessão que o utiliza. Não salve credenciais de longa duração no modelo. Se uma ferramenta precisar de uma credencial, use uma com o menor nível de acesso possível.
 

@@ -20,7 +20,7 @@ El propietario administra todos los productos. En **Configuración** → **Permi
 
 SandRun utiliza los dispositivos de OwnSand de la misma organización. No necesita compartir una clave de API de OwnSand con SandRun.
 
-**SandRun** → **Vista general**. Compruebe que el dispositivo Linux esté en línea en el grupo de dispositivos de SandRun.
+Abra **SandRun** → **Vista general** y compruebe en **Grupo de dispositivos** que el dispositivo Linux esté en línea.
 
 ## 3. Crear un perfil de ejecutor
 
@@ -65,7 +65,7 @@ En Windows, cambie el nombre de `delino-windows-<architecture>.exe` a `delino.ex
 
 ## 6. Proporcionar la clave a la CLI
 
-Copie el ID de la organización de la configuración. El nombre de la URL no es el ID.
+Copie el ID de la organización en **OwnSand** → **Configuración**. SandRun usa el mismo ID. El nombre de la URL no es el ID.
 
 En Bash:
 

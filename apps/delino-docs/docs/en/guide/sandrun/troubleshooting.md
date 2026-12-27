@@ -6,7 +6,6 @@ Find the state or the message that you see. The **Requests** and **Runners** pag
 
 | Message or problem                                                                              | Cause and fix                                                                                                                                                             |
 | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Runners are not starting**                                                                    | Select the organization that owns the devices. [Check the device pool](/guide/sandrun/ownsand-link).                                                                      |
 | **No devices** in **Device pool**                                                               | The OwnSand organization has no device. [Add a device](/guide/ownsand/quickstart).                                                                                        |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | The GitHub installation link is more than 10 minutes old or was already used. Select **Connect GitHub** again.                                                            |
 | **You do not have permission to do this.** after GitHub returns you to the console              | Your GitHub account does not have admin access to the GitHub organization. A person with that access must uninstall the app in GitHub and then select **Connect GitHub**. |
@@ -16,7 +15,7 @@ Find the state or the message that you see. The **Requests** and **Runners** pag
 
 ## A request stays queued
 
-1. Select the organization that owns the devices.
+1. Check that the devices belong to the organization that you selected.
 2. On the **Overview** page, check the **Device pool**. A device must be **Online** and have enough free vCPUs, memory and disk for the profile. Sandboxes that SandRun did not create also use the capacity.
 3. For macOS, count the macOS sandboxes on the Mac. The limit is two. With a macOS template, only one sandbox of this origin can run, and the sandbox from which you made the template also counts. See [Runner images](/guide/sandrun/images).
 4. If a runner stays in **Creating**, check the billing status in OwnSand. Without credit or an active subscription, OwnSand rejects new sandboxes. The request continues after you fix the [billing problem](/guide/accounts-billing/non-payment).

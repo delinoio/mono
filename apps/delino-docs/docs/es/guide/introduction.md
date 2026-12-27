@@ -16,7 +16,7 @@ Delino crea herramientas de desarrollo para equipos que ejecutan cargas de traba
 
 Use Delino Gateway cuando varias aplicaciones o equipos realicen llamadas a proveedores de modelos. Cada aplicación recibe una clave de espacio de trabajo y llama a un alias de modelo. Puede cambiar el proveedor, el modelo o las credenciales asociados a un alias sin modificar las aplicaciones. También puede establecer presupuestos y consultar cada solicitud.
 
-Delino Gateway es una versión preliminar en desarrollo. Usted lo aloja en un servidor Linux con una base de datos PostgreSQL. Delino también ofrece una versión preliminar alojada, [Gateway Cloud](/es/guide/gateway), que requiere una cuenta de Delino.
+Delino Gateway es una versión preliminar en desarrollo. Usted lo aloja en un servidor Linux con una base de datos PostgreSQL. Delino también ofrece una versión preliminar alojada, [Gateway Cloud](/es/guide/gateway/cloud), que requiere una cuenta de Delino.
 
 ### OwnSand
 

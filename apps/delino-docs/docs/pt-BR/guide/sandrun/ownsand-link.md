@@ -6,17 +6,17 @@ Entre no [Delino Console](https://console.delino.io). Sua organização pessoal 
 
 O proprietário administra todos os produtos. Em **Configurações** → **Permissões**, ele concede acesso por produto aos demais membros, inclusive aos administradores da organização.
 
-1. [OwnSand](/pt-BR/guide/ownsand/quickstart) → [Faturamento](/pt-BR/guide/accounts-billing)
-2. **SandRun** → **Visão geral**. Verifique o grupo de dispositivos.
+1. Adicione um dispositivo e vincule uma conta de faturamento no OwnSand. Consulte o [início rápido do OwnSand](/pt-BR/guide/ownsand/quickstart) e [Contas e faturamento](/pt-BR/guide/accounts-billing).
+2. Abra **SandRun** → **Visão geral** e verifique o pool de dispositivos.
 
 ## Como o SandRun usa os dispositivos
 
 - O OwnSand seleciona o dispositivo para cada executor. O SandRun não pode selecionar um dispositivo pelo nome.
 - O SandRun contabiliza os recursos de todos os sandboxes da organização do OwnSand, inclusive os criados por pessoas ou outros programas. O SandRun nunca exclui sandboxes que não criou.
 - Você pode alterar os limites dos dispositivos e o overcommit de vCPU no console do OwnSand. O SandRun exibe essas configurações em **Pool de dispositivos** na página **Visão geral**.
-- Os sandboxes dos executores têm os rótulos `sandrun.organization-id`, `sandrun.runner-id` e `sandrun.runner-profile-id` no OwnSand.
+- Os sandboxes dos executores são separados dos seus. O OwnSand não os lista, e os membros e as chaves de API da organização não podem executar comandos neles.
 
-**Aviso:** Os membros da organização do OwnSand podem executar comandos em qualquer sandbox, inclusive nos sandboxes dos executores do SandRun. Conceda acesso ao OwnSand somente a pessoas autorizadas a ver todas as tarefas.
+**Aviso:** Uma pessoa com acesso de administrador a um dispositivo pode ler os sandboxes nele, inclusive os dos executores do SandRun. Conceda esse acesso somente a pessoas autorizadas a ver todas as tarefas.
 
 ## Próximas etapas
 

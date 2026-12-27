@@ -11,15 +11,15 @@ Delino software is designed around a straightforward rule: keep your execution a
 
 ## Where your data stays
 
-| Data                                                    | Where it stays                                                                                                                                       |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Lino saved notes, links, files, and generated documents | Stored under your signed-in account with owner-scoped access. Deleting a memory removes its content, notes, inference, and links in one transaction. |
-| Lino background task execution                          | Runs inside a temporary read-only sandbox on your OwnSand device. Sandboxes have no access to your desktop or other local files.                     |
-| OwnSand sandbox disks and local snapshots               | Stay on the device that runs the sandbox. A snapshot leaves your device only if you explicitly export it.                                            |
-| Command output and sandbox file transfers               | Sent directly between your computer and your device when the network allows it; otherwise forwarded by a Delino relay without storage.               |
-| Self-hosted Delino Gateway database, keys, and logs     | Stay entirely inside your own Delino Gateway installation.                                                                                           |
-| BYOA agent prompts and sessions                         | Stay on the user’s computer and with the agent’s own model provider. Delino receives nothing.                                                        |
-| Billing accounts, credit, and invoices                  | Managed in [Delino Accounts](https://accounts.delino.io). Polar processes payments and holds payment details.                                        |
+| Data                                                    | Where it stays                                                                                                                                                             |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lino saved notes, links, files, and generated documents | Stored by Delino under your signed-in account, with access limited to that account. Deleting a memory removes its content, notes, inference, and links in one transaction. |
+| Lino background task execution                          | Runs inside a temporary read-only sandbox on your OwnSand device. Sandboxes have no access to your desktop or other local files.                                           |
+| OwnSand sandbox disks and local snapshots               | Stay on the device that runs the sandbox. A snapshot leaves your device only if you explicitly export it.                                                                  |
+| Command output and sandbox file transfers               | Sent directly between your computer and your device when the network allows it; otherwise forwarded by a Delino relay without storage.                                     |
+| Self-hosted Delino Gateway database, keys, and logs     | Stay entirely inside your own Delino Gateway installation.                                                                                                                 |
+| BYOA agent prompts and sessions                         | Stay on the user’s computer and with the agent’s own model provider. Delino receives nothing.                                                                              |
+| Billing accounts, credit, and invoices                  | Managed in [Delino Accounts](https://accounts.delino.io). Polar processes payments and holds payment details.                                                              |
 
 ## Explicit boundaries in Lino
 

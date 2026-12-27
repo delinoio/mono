@@ -13,7 +13,7 @@ SandRun s’adresse aux équipes qui possèdent déjà quelques machines et souh
 
 ## Concepts
 
-- SandRun utilise les appareils OwnSand de la même organisation. Vous n’avez pas à fournir de clé API OwnSand à SandRun.
+- Une **organisation** regroupe les membres, les paramètres et la file d’attente. SandRun utilise les appareils OwnSand de la même organisation : vous n’avez donc pas à lui fournir de clé API OwnSand.
 - Un **profil d’exécuteur** décrit un type d’exécuteur : le type de travail, le système d’exploitation invité, l’image, les ressources, les limites de durée et la priorité.
 - Une **demande** correspond à une unité de travail : une tâche ou une session de développement. Elle reste dans la file d’attente jusqu’à ce qu’un appareil dispose des ressources nécessaires.
 - Un **exécuteur** est un bac à sable OwnSand que SandRun crée à partir d’un profil d’exécuteur. Il traite au maximum une demande et n’est jamais réutilisé.
@@ -36,7 +36,7 @@ Tous les travaux suivent le même parcours :
 
 ## Limites actuelles
 
-- Les exécuteurs ne peuvent pas utiliser Windows. La console affiche Windows comme système invité, mais vous ne pouvez pas enregistrer un profil utilisant ce système.
+- Les exécuteurs ne peuvent pas encore utiliser Windows. Les systèmes invités Windows d’OwnSand ne disposent pas de l’accès réseau sortant dont SandRun a besoin : les profils d’exécuteur ne proposent donc que Linux et macOS.
 - Les tâches GitHub Actions nécessitent une organisation GitHub sur github.com. SandRun ne prend en charge ni les dépôts de comptes personnels ni GitHub Enterprise Server.
 - La CLI fonctionne avec une clé API personnelle, qui ne permet d’utiliser que les sessions de développement. Utilisez la console pour toutes les autres tâches. Consultez la [référence de la CLI](/fr/guide/sandrun/cli).
 - Les sessions de développement ne disposent ni d’un terminal interactif ni d’une entrée standard. Vous ne pouvez pas non plus rediriger un port.

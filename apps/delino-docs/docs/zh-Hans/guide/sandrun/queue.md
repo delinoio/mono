@@ -84,7 +84,7 @@ SandRun 绝不会为了处理其他请求而停止正在运行的任务。每当
 | **由用户删除**       | 组织所有者或管理员删除了运行器，或用户删除了开发会话。                                                                                                                                        |
 | **启动失败**         | 沙箱或运行器程序无法启动。                                                                                                                                                                    |
 | **沙箱已结束**       | OwnSand 结束了沙箱。括号中的文本是 OwnSand 中的结束原因：`IDLE_TTL_EXPIRED`、`MAX_TTL_EXPIRED`、`DEVICE_REMOVED`、`LOST_ON_DEVICE`（设备上已无该沙箱）、`CREATE_FAILED` 或 `RESTORE_FAILED`。 |
-| **清理**             | 由于运行器的配置、集成、OwnSand 关联或请求已不存在，SandRun 移除了该运行器。                                                                                                                  |
+| **清理**             | 由于运行器的配置、集成或请求已不存在，SandRun 移除了该运行器。                                                                                                                                |
 
 ## 取消请求
 

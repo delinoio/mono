@@ -16,7 +16,7 @@ Delino는 자체 하드웨어에서 AI 워크로드, 샌드박스, CI 작업을 
 
 여러 애플리케이션이나 팀에서 모델 제공업체를 호출할 때 Delino Gateway를 사용하세요. 각 애플리케이션은 워크스페이스 키를 받아 모델 별칭으로 호출합니다. 애플리케이션을 수정하지 않고도 별칭에 연결된 제공업체, 모델, 자격 증명을 바꿀 수 있습니다. 예산을 설정하고 각 요청을 확인할 수도 있습니다.
 
-Delino Gateway는 개발 프리뷰 버전이며, Linux 서버와 PostgreSQL 데이터베이스를 준비해 직접 호스팅합니다. Delino가 호스팅하는 프리뷰인 [Gateway Cloud](/ko/guide/gateway)도 있으며, 이용하려면 Delino 계정이 필요합니다.
+Delino Gateway는 개발 프리뷰 버전이며, Linux 서버와 PostgreSQL 데이터베이스를 준비해 직접 호스팅합니다. Delino가 호스팅하는 프리뷰인 [Gateway Cloud](/ko/guide/gateway/cloud)도 있으며, 이용하려면 Delino 계정이 필요합니다.
 
 ### OwnSand
 

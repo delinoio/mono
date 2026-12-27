@@ -36,19 +36,20 @@ Die Befehle, Ausgaben und Dateien von Entwicklungssitzungen werden über den San
 
 Eine Entwicklungssitzung erhält keine Zugangsdaten von SandRun. Sie enthält nur das, was Sie hineinkopieren oder an sie übergeben.
 
+SandRun nutzt die OwnSand-Geräte derselben Organisation. Deshalb müssen Sie keinen OwnSand-API-Schlüssel an SandRun weitergeben.
+
 ## Wer was sehen kann
 
 - Alle Mitglieder der SandRun-Organisation können die Anfragen, die Repository- und Jobnamen, die Bezeichnungen der Entwicklungssitzungen und die Audit-Ereignisse sehen.
 - Nur der Inhaber einer Entwicklungssitzung kann darin Befehle ausführen und Dateien lesen. Diese Regel gilt auch für Administratoren.
-- Mitglieder und API-Schlüssel der **OwnSand**-Organisation können in jeder Sandbox Befehle ausführen. Personen mit Administratorzugriff auf ein Gerät können die Sandboxes darauf auslesen. Gewähren Sie diesen Zugriff nur Personen, denen Sie alle Arbeiten anvertrauen.
+- Mitglieder und API-Schlüssel der Organisation können über OwnSand keine Befehle in den Sandboxes der Runner ausführen. Personen mit Administratorzugriff auf ein Gerät können die Sandboxes darauf auslesen. Gewähren Sie diesen Zugriff nur Personen, denen Sie alle Arbeiten anvertrauen.
 
 ## Empfehlungen
 
-1. SandRun nutzt die OwnSand-Geräte derselben Organisation. Sie müssen keinen OwnSand-API-Schlüssel an SandRun weitergeben.
-2. Speichern Sie keine Zugangsdaten in Vorlagen. Alle Jobs und Sitzungen, die die Vorlage verwenden, können diese Daten lesen.
-3. Wählen Sie für persönliche API-Schlüssel kurze Gültigkeitszeiträume und verwenden Sie für jedes Programm einen eigenen Schlüssel.
-4. Führen Sie keine Jobs für öffentliche Repositorys aus, es sei denn, Sie nehmen in Kauf, dass über einen Fork Code auf Ihren Geräten ausgeführt werden kann. Siehe [GitHub Actions](/de/guide/sandrun/github-actions).
-5. Prüfen Sie regelmäßig die [Audit-Ereignisse](/de/guide/sandrun/organization).
+1. Speichern Sie keine Zugangsdaten in Vorlagen. Alle Jobs und Sitzungen, die die Vorlage verwenden, können diese Daten lesen.
+2. Wählen Sie für persönliche API-Schlüssel kurze Gültigkeitszeiträume und verwenden Sie für jedes Programm einen eigenen Schlüssel.
+3. Führen Sie keine Jobs für öffentliche Repositorys aus, es sei denn, Sie nehmen in Kauf, dass über einen Fork Code auf Ihren Geräten ausgeführt werden kann. Siehe [GitHub Actions](/de/guide/sandrun/github-actions).
+4. Prüfen Sie regelmäßig die [Audit-Ereignisse](/de/guide/sandrun/organization).
 
 ## Zugangsdaten ersetzen
 
@@ -57,7 +58,7 @@ Eine Entwicklungssitzung erhält keine Zugangsdaten von SandRun. Sie enthält nu
 | Persönlicher API-Schlüssel | Erstellen Sie einen neuen Schlüssel, stellen Sie Ihre Programme darauf um und widerrufen Sie anschließend den alten Schlüssel. Siehe [Organisation](/de/guide/sandrun/organization). |
 | GitHub App                 | Sie müssen nichts tun. SandRun erstellt für jeden Runner eine neue Registrierung.                                                                                                    |
 
-Wenn Zugangsdaten bekannt geworden sind, widerrufen Sie sie zuerst. Die Arbeit steht dann still, bis Sie die neuen Zugangsdaten eingegeben haben.
+Wenn ein persönlicher API-Schlüssel bekannt geworden ist, widerrufen Sie ihn zuerst. Programme, die ihn verwenden, funktionieren erst wieder, wenn Sie ihnen einen neuen Schlüssel geben.
 
 ## Netzwerkzugriff
 

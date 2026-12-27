@@ -33,7 +33,7 @@ Exécutez des tâches GitHub Actions et des sessions de développement interacti
 
 ### BYOA by Delino
 
-Intégrez des agents de programmation — notamment OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI et OpenCode — à vos applications de bureau Tauri. Chaque utilisateur exécute l’agent avec son propre compte et son propre abonnement grâce à la commande `byoa`, au plugin Tauri et aux composants React.
+Intégrez à vos applications de bureau Tauri des agents de programmation tels qu’OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI et OpenCode. Chaque utilisateur exécute l’agent avec son propre compte et son propre abonnement grâce à la commande `byoa`, au plugin Tauri et aux composants React.
 
 [Consulter le guide BYOA](https://docs.delino.io/guide/byoa)
 
