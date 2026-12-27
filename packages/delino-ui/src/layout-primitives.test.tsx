@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, describe, expect, test } from "@rstest/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import {
   AppShell,
+  AppShellNavProvider,
   AppSidebar,
   AppSidebarGroup,
   AppSwitcher,
@@ -10,13 +18,21 @@ import {
   DelinoBrand,
   DelinoLogoMark,
   DelinoProduct,
+  MOBILE_NAV_REGISTER_EVENT,
+  MOBILE_NAV_TOGGLE_EVENT,
 } from "./app-shell.tsx";
 import { Banner, BannerVariant } from "./banner.tsx";
 import { DataTableRegion } from "./data-table.tsx";
 import { EmptyState } from "./empty-state.tsx";
 import { PageHeader } from "./page-header.tsx";
 import { StatCard, StatGrid, StatTone } from "./stat-card.tsx";
-import { block, effectiveDeclaration } from "./stylesheet-source.ts";
+import {
+  block,
+  css,
+  effectiveDeclaration,
+  findAtRuleBlock,
+  findRuleBlock,
+} from "./stylesheet-source.ts";
 
 afterEach(cleanup);
 
@@ -158,5 +174,286 @@ describe("AppShell and suite primitives", () => {
     );
     expect(defsIds.length).toBeGreaterThan(0);
     expect(new Set(defsIds).size).toBe(defsIds.length);
+  });
+
+  test("opens AppSidebar in a slide-in Drawer on compact viewports (<= 900px) when opted in", async () => {
+    using _matchMedia = rs
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query: string) => ({
+        matches: query === "(max-width: 900px)",
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }));
+
+    const { container } = render(
+      <AppShell
+        mobileNavDrawer
+        topBar={
+          <AppTopBar
+            menuLabel="Open menu"
+            closeMenuLabel="Close menu"
+            left={<DelinoBrand product="Console" />}
+          />
+        }
+        sidebar={
+          <AppSidebar
+            aria-label="Console navigation"
+            closeLabel="Close menu"
+            footer={<button type="button">Create organization</button>}
+          >
+            <AppSidebarGroup label="Products">
+              <li>
+                <a href="/studio/ownsand" onClick={(e) => e.preventDefault()}>
+                  OwnSand
+                </a>
+              </li>
+            </AppSidebarGroup>
+          </AppSidebar>
+        }
+      >
+        <p>Main content</p>
+      </AppShell>,
+    );
+
+    expect(
+      container
+        .querySelector(".dui-app-shell")
+        ?.getAttribute("data-mobile-nav"),
+    ).toBe("drawer");
+    const trigger = screen.getByRole("button", { name: "Open menu" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("link", { name: "OwnSand" })).toBeNull();
+
+    fireEvent.click(trigger);
+
+    const link = await screen.findByRole("link", { name: "OwnSand" });
+    expect(screen.getByText("Products")).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Create organization" }),
+    ).toBeDefined();
+
+    fireEvent.click(link);
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "OwnSand" })).toBeNull(),
+    );
+  });
+
+  test("keeps AppSidebar inline at <= 900px by default and when topBar is omitted without a shared provider", () => {
+    using _matchMedia = rs
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query: string) => ({
+        matches: query === "(max-width: 900px)",
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }));
+
+    // Existing apps using AppShell without mobileNavDrawer keep the inline sidebar.
+    const defaultView = render(
+      <AppShell
+        topBar={<AppTopBar left={<DelinoBrand product="Accounts" />} />}
+        sidebar={
+          <AppSidebar aria-label="Accounts navigation">
+            <AppSidebarGroup>
+              <li>
+                <a href="/members">Members</a>
+              </li>
+            </AppSidebarGroup>
+          </AppSidebar>
+        }
+      >
+        <p>Main content</p>
+      </AppShell>,
+    );
+    expect(
+      defaultView.container
+        .querySelector(".dui-app-shell")
+        ?.getAttribute("data-mobile-nav"),
+    ).toBeNull();
+    expect(screen.getByRole("link", { name: "Members" })).toBeDefined();
+    expect(
+      screen.queryByRole("button", { name: "Open navigation menu" }),
+    ).toBeNull();
+    cleanup();
+
+    // Embedded products with topBar={null} never trap their sidebar in an openerless drawer.
+    const embeddedView = render(
+      <AppShell
+        mobileNavDrawer
+        topBar={null}
+        sidebar={
+          <AppSidebar aria-label="Embedded navigation">
+            <AppSidebarGroup>
+              <li>
+                <a href="/sandboxes">Sandboxes</a>
+              </li>
+            </AppSidebarGroup>
+          </AppSidebar>
+        }
+      >
+        <p>Embedded content</p>
+      </AppShell>,
+    );
+    expect(
+      embeddedView.container
+        .querySelector(".dui-app-shell")
+        ?.getAttribute("data-mobile-nav"),
+    ).toBeNull();
+    expect(screen.getByRole("link", { name: "Sandboxes" })).toBeDefined();
+  });
+
+  test("connects embedded AppShell with topBar={null} to an enclosing AppShellNavProvider", async () => {
+    using _matchMedia = rs
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query: string) => ({
+        matches: query === "(max-width: 900px)",
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }));
+
+    const { container } = render(
+      <AppShellNavProvider>
+        <AppTopBar
+          menuLabel="Open product menu"
+          left={<DelinoBrand product="Console" />}
+        />
+        <AppShell
+          topBar={null}
+          sidebar={
+            <AppSidebar aria-label="Embedded product navigation">
+              <AppSidebarGroup label="Compute">
+                <li>
+                  <a href="/sandboxes" onClick={(e) => e.preventDefault()}>
+                    Sandboxes
+                  </a>
+                </li>
+              </AppSidebarGroup>
+            </AppSidebar>
+          }
+        >
+          <p>Product body</p>
+        </AppShell>
+      </AppShellNavProvider>,
+    );
+
+    expect(
+      container
+        .querySelector(".dui-app-shell")
+        ?.getAttribute("data-mobile-nav"),
+    ).toBe("drawer");
+    expect(screen.queryByRole("link", { name: "Sandboxes" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open product menu" }));
+    expect(
+      await screen.findByRole("link", { name: "Sandboxes" }),
+    ).toBeDefined();
+  });
+
+  test("bridges external mobile navigation registration and toggle events", () => {
+    using _matchMedia = rs
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query: string) => ({
+        matches: query === "(max-width: 900px)",
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }));
+
+    let toggles = 0;
+    const onToggle = () => {
+      toggles += 1;
+    };
+    window.addEventListener(MOBILE_NAV_TOGGLE_EVENT, onToggle);
+
+    try {
+      render(
+        <AppShellNavProvider>
+          <AppTopBar menuLabel="Open product menu" left={<DelinoBrand />} />
+        </AppShellNavProvider>,
+      );
+
+      expect(
+        screen.queryByRole("button", { name: "Open product menu" }),
+      ).toBeNull();
+
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(MOBILE_NAV_REGISTER_EVENT, {
+            detail: { active: true },
+          }),
+        );
+      });
+
+      const trigger = screen.getByRole("button", { name: "Open product menu" });
+      fireEvent.click(trigger);
+      expect(toggles).toBe(1);
+
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(MOBILE_NAV_REGISTER_EVENT, {
+            detail: { active: false },
+          }),
+        );
+      });
+      expect(
+        screen.queryByRole("button", { name: "Open product menu" }),
+      ).toBeNull();
+    } finally {
+      window.removeEventListener(MOBILE_NAV_TOGGLE_EVENT, onToggle);
+    }
+  });
+
+  test("preserves wrapping on AppTopBar by default and opts into compactSingleRow", () => {
+    const defaultBar = render(
+      <AppTopBar left={<DelinoBrand product="Accounts" />} />,
+    );
+    expect(
+      defaultBar.container
+        .querySelector("header")
+        ?.classList.contains("dui-topbar-compact-single-row"),
+    ).toBe(false);
+    cleanup();
+
+    const compactBar = render(
+      <AppTopBar compactSingleRow left={<DelinoBrand product="Console" />} />,
+    );
+    expect(
+      compactBar.container
+        .querySelector("header")
+        ?.classList.contains("dui-topbar-compact-single-row"),
+    ).toBe(true);
+
+    expect(effectiveDeclaration(block(".dui-topbar"), "flex-wrap")).toBe(
+      "wrap",
+    );
+    const compact900 = findAtRuleBlock(css, "@media (max-width: 900px)");
+    expect(compact900).not.toBeNull();
+    expect(findRuleBlock(compact900 ?? "", ".dui-topbar")).toBeNull();
+    expect(
+      effectiveDeclaration(
+        findRuleBlock(
+          compact900 ?? "",
+          ".dui-topbar.dui-topbar-compact-single-row",
+        ) ?? "",
+        "flex-wrap",
+      ),
+    ).toBe("nowrap");
   });
 });

@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import {
+  createContext,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   DelinoLogoMark,
   DelinoProduct,
   type DelinoLogoMarkProps,
   resolveDelinoProduct,
 } from "./brand-logos.tsx";
-import { ButtonSize, ButtonVariant } from "./button.tsx";
+import { Button, ButtonSize, ButtonVariant } from "./button.tsx";
+import { Drawer, DrawerClose, DrawerContent, DrawerTitle } from "./drawer.tsx";
 import {
   Menu,
   MenuContent,
@@ -23,8 +35,179 @@ export {
   type DelinoLogoMarkProps,
 };
 
+export const MOBILE_NAV_REGISTER_EVENT = "delino:mobile-nav-register";
+export const MOBILE_NAV_TOGGLE_EVENT = "delino:mobile-nav-toggle";
+export const MOBILE_NAV_STATE_EVENT = "delino:mobile-nav-state";
+export const MOBILE_NAV_HOST_READY_EVENT = "delino:mobile-nav-host-ready";
+
+const COMPACT_NAV_MEDIA_QUERY = "(max-width: 900px)";
+
 function joinClassName(base: string, className: string | undefined): string {
   return className ? `${base} ${className}` : base;
+}
+
+/** Tracks whether the viewport is in the compact mobile/tablet layout (`<= 900px`). */
+function useIsCompactViewport(): boolean {
+  const [compact, setCompact] = useState(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return false;
+    }
+    return window.matchMedia(COMPACT_NAV_MEDIA_QUERY).matches;
+  });
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const query = window.matchMedia(COMPACT_NAV_MEDIA_QUERY);
+    const update = () => setCompact(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  return compact;
+}
+
+export interface AppShellNavContextValue {
+  hasSidebar: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  toggle: () => void;
+  registerSidebar: () => () => void;
+}
+
+const AppShellNavContext = createContext<AppShellNavContextValue | null>(null);
+
+/** Reads the shared mobile navigation drawer state for the nearest `AppShellNavProvider`. */
+export function useAppShellNav(): AppShellNavContextValue | null {
+  return useContext(AppShellNavContext);
+}
+
+/**
+ * Coordinates mobile navigation drawer state between an `AppTopBar` and a
+ * nested `AppSidebar` (or an embedded product listening to the mobile nav
+ * custom events). Mount directly around a shared top bar and embedded product,
+ * or pass `mobileNavDrawer` to `AppShell` when a top bar is present.
+ */
+export function AppShellNavProvider({ children }: { children: ReactNode }) {
+  const [sidebarCount, setSidebarCount] = useState(0);
+  const [externalCount, setExternalCount] = useState(0);
+  const [open, setOpen] = useState(false);
+  const [externalOpen, setExternalOpen] = useState(false);
+
+  const registerSidebar = useCallback(() => {
+    setSidebarCount((count) => count + 1);
+    return () => {
+      setSidebarCount((count) => Math.max(0, count - 1));
+      setOpen(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onRegister = (event: Event) => {
+      const active = Boolean(
+        (event as CustomEvent<{ active?: boolean }>).detail?.active,
+      );
+      setExternalCount((count) => Math.max(0, count + (active ? 1 : -1)));
+      if (!active) setExternalOpen(false);
+    };
+    const onState = (event: Event) => {
+      const next = Boolean(
+        (event as CustomEvent<{ open?: boolean }>).detail?.open,
+      );
+      setExternalOpen(next);
+    };
+    window.addEventListener(MOBILE_NAV_REGISTER_EVENT, onRegister);
+    window.addEventListener(MOBILE_NAV_STATE_EVENT, onState);
+    window.dispatchEvent(new CustomEvent(MOBILE_NAV_HOST_READY_EVENT));
+    return () => {
+      window.removeEventListener(MOBILE_NAV_REGISTER_EVENT, onRegister);
+      window.removeEventListener(MOBILE_NAV_STATE_EVENT, onState);
+    };
+  }, []);
+
+  const hasSidebar = sidebarCount > 0 || externalCount > 0;
+  const effectiveOpen = sidebarCount > 0 ? open : externalOpen;
+
+  const toggle = useCallback(() => {
+    if (sidebarCount > 0) {
+      setOpen((current) => !current);
+    } else if (externalCount > 0 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(MOBILE_NAV_TOGGLE_EVENT));
+    }
+  }, [sidebarCount, externalCount]);
+
+  const value = useMemo<AppShellNavContextValue>(
+    () => ({
+      hasSidebar,
+      open: effectiveOpen,
+      setOpen,
+      toggle,
+      registerSidebar,
+    }),
+    [hasSidebar, effectiveOpen, toggle, registerSidebar],
+  );
+
+  return (
+    <AppShellNavContext.Provider value={value}>
+      {children}
+    </AppShellNavContext.Provider>
+  );
+}
+
+export interface MobileNavTriggerProps {
+  label?: string;
+  closeLabel?: string;
+  className?: string;
+}
+
+/**
+ * Compact menu button rendered in `AppTopBar` on viewports `<= 900px` when a
+ * sidebar or embedded product navigation drawer is registered.
+ */
+export function MobileNavTrigger({
+  label = "Open navigation menu",
+  closeLabel = "Close navigation menu",
+  className,
+}: MobileNavTriggerProps) {
+  const nav = useAppShellNav();
+  const isCompact = useIsCompactViewport();
+  if (!nav || !nav.hasSidebar || !isCompact) return null;
+
+  return (
+    <Button
+      type="button"
+      variant={ButtonVariant.Secondary}
+      size={ButtonSize.Small}
+      className={joinClassName("dui-mobile-nav-trigger", className)}
+      aria-label={nav.open ? closeLabel : label}
+      aria-expanded={nav.open}
+      onClick={nav.toggle}
+    >
+      <svg
+        viewBox="0 0 18 18"
+        width="18"
+        height="18"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M2.5 4.5h13M2.5 9h13M2.5 13.5h13"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+        />
+      </svg>
+    </Button>
+  );
 }
 
 /** Publishes the sticky top bar height as `--topbar-height` on `<html>`. */
@@ -55,6 +238,18 @@ export interface AppTopBarProps {
   left?: ReactNode;
   right?: ReactNode;
   minimal?: boolean;
+  /** Accessible label for the compact mobile navigation trigger button. */
+  menuLabel?: string;
+  /** Accessible label when the compact mobile navigation drawer is open. */
+  closeMenuLabel?: string;
+  /** Set to `false` to omit the automatic mobile navigation trigger button. */
+  showMobileNavTrigger?: boolean;
+  /**
+   * Keeps the top bar on a single non-wrapping row at `<= 900px`. Enable only
+   * when controls are already collapsed for narrow viewports; otherwise the bar
+   * wraps onto additional lines so crowded controls do not overflow or overlap.
+   */
+  compactSingleRow?: boolean;
   className?: string;
 }
 
@@ -66,19 +261,36 @@ export function AppTopBar({
   left,
   right,
   minimal = false,
+  menuLabel,
+  closeMenuLabel,
+  showMobileNavTrigger = true,
+  compactSingleRow = false,
   className,
 }: AppTopBarProps) {
   const barRef = useRef<HTMLElement>(null);
+  const nav = useAppShellNav();
+  const isCompact = useIsCompactViewport();
   useTopBarHeight(barRef);
+  const renderTrigger =
+    showMobileNavTrigger && !minimal && Boolean(nav?.hasSidebar) && isCompact;
+  const baseClass = [
+    "dui-topbar",
+    minimal ? "dui-topbar-minimal" : undefined,
+    compactSingleRow ? "dui-topbar-compact-single-row" : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <header
-      ref={barRef}
-      className={joinClassName(
-        minimal ? "dui-topbar dui-topbar-minimal" : "dui-topbar",
-        className,
-      )}
-    >
-      {left ? <div className="dui-topbar-left">{left}</div> : null}
+    <header ref={barRef} className={joinClassName(baseClass, className)}>
+      {renderTrigger || left ? (
+        <div className="dui-topbar-left">
+          {renderTrigger ? (
+            <MobileNavTrigger label={menuLabel} closeLabel={closeMenuLabel} />
+          ) : null}
+          {left}
+        </div>
+      ) : null}
       {right ? <div className="dui-topbar-right">{right}</div> : null}
     </header>
   );
@@ -214,21 +426,85 @@ export interface AppSidebarProps {
   "aria-label": string;
   header?: ReactNode;
   footer?: ReactNode;
+  /** Accessible label for the close button inside the compact mobile drawer. */
+  closeLabel?: string;
   children: ReactNode;
   className?: string;
 }
 
 /**
- * Grouped left sidebar on desktop (`>= 761px`) that collapses into a clean
- * horizontal scrollable navigation strip on compact viewports (`<= 760px`).
+ * Grouped left sidebar on desktop that collapses into a slide-in left `Drawer`
+ * on compact viewports (`<= 900px`) when mounted inside an `AppShellNavProvider`
+ * (or an `AppShell` with `mobileNavDrawer` and a `topBar`). Otherwise keeps the
+ * default inline layout (240px vertical column above `760px` and horizontal
+ * scrollable strip at `<= 760px`).
  */
 export function AppSidebar({
   "aria-label": ariaLabel,
   header,
   footer,
+  closeLabel = "Close navigation menu",
   children,
   className,
 }: AppSidebarProps) {
+  const nav = useAppShellNav();
+  const isCompact = useIsCompactViewport();
+  const registerSidebar = nav?.registerSidebar;
+
+  useEffect(() => {
+    if (!registerSidebar) return;
+    return registerSidebar();
+  }, [registerSidebar]);
+
+  if (isCompact && nav) {
+    return (
+      <Drawer side="left" open={nav.open} onOpenChange={nav.setOpen}>
+        <DrawerContent className="dui-sidebar-drawer">
+          <DrawerTitle className="dui-sr-only">{ariaLabel}</DrawerTitle>
+          <div className="dui-sidebar-drawer-top">
+            <div className="dui-sidebar-drawer-header">{header}</div>
+            <DrawerClose
+              variant={ButtonVariant.Secondary}
+              size={ButtonSize.Small}
+              className="dui-sidebar-drawer-close"
+              aria-label={closeLabel}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                width="16"
+                height="16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4 4l8 8M12 4l-8 8"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </DrawerClose>
+          </div>
+          <nav
+            className={joinClassName(
+              "dui-sidebar dui-sidebar-in-drawer",
+              className,
+            )}
+            aria-label={ariaLabel}
+            onClick={(event) => {
+              if ((event.target as Element | null)?.closest("a, button")) {
+                nav.setOpen(false);
+              }
+            }}
+          >
+            <div className="dui-sidebar-groups">{children}</div>
+            {footer ? <div className="dui-sidebar-footer">{footer}</div> : null}
+          </nav>
+        </DrawerContent>
+      </Drawer>
+    );
+  }
+
   return (
     <nav
       className={joinClassName("dui-sidebar", className)}
@@ -269,6 +545,12 @@ export interface AppShellProps {
   /** Optional full-width alert rendered directly below the top bar. */
   belowTopBar?: ReactNode;
   narrow?: boolean;
+  /**
+   * Opts this shell into slide-in mobile drawer navigation at `<= 900px`.
+   * Requires a `topBar` (or an enclosing `AppShellNavProvider`) so the drawer
+   * always has an opener.
+   */
+  mobileNavDrawer?: boolean;
   children: ReactNode;
   className?: string;
 }
@@ -282,11 +564,18 @@ export function AppShell({
   sidebar,
   belowTopBar,
   narrow = false,
+  mobileNavDrawer = false,
   children,
   className,
 }: AppShellProps) {
-  return (
-    <div className={joinClassName("dui-app-shell", className)}>
+  const existingNav = useAppShellNav();
+  const shouldWrapWithNav = !existingNav && mobileNavDrawer && Boolean(topBar);
+  const drawerEnabled = Boolean(existingNav) || shouldWrapWithNav;
+  const content = (
+    <div
+      className={joinClassName("dui-app-shell", className)}
+      data-mobile-nav={drawerEnabled ? "drawer" : undefined}
+    >
       {topBar}
       {belowTopBar}
       {sidebar ? (
@@ -312,5 +601,10 @@ export function AppShell({
         </main>
       )}
     </div>
+  );
+  return shouldWrapWithNav ? (
+    <AppShellNavProvider>{content}</AppShellNavProvider>
+  ) : (
+    content
   );
 }
