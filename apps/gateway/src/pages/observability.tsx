@@ -205,8 +205,17 @@ export function UsagePage({
       : []),
   ]);
 
+  // A page refresh loads all records. After Apply, keep the records that it
+  // returned, so that the filters stay in effect, and take only the reloaded
+  // version of each of them, for example after Settle.
   useEffect(() => {
-    setRecords(asArray<Values>(data));
+    const loaded = asArray<Values>(data);
+    if (!report) {
+      setRecords(loaded);
+      return;
+    }
+    const latest = new Map(loaded.map((r) => [r.ID, r]));
+    setRecords((shown) => shown.map((r) => latest.get(r.ID) ?? r));
   }, [data]);
 
   async function applyFilters(nextGroupBy = groupBy) {
@@ -251,8 +260,8 @@ export function UsagePage({
   }
 
   // Group locally when no report is keyed by the selected dimension. After
-  // Apply, use the records that it returned, so that the rows keep its filters
-  // even when a page refresh replaces the loaded records.
+  // Apply, use the records that it returned, so that the rows stay in line with
+  // the totals of that report.
   const localGroups = new Map<
     string,
     { key: string; requests: number; tokens: number; microUsd: number }
