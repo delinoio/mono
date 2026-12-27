@@ -31,9 +31,14 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 ## Substituir uma política
 
-**Aviso:** tanto `policy.set` quanto o console substituem a política inteira. Os campos que você omitir ficarão sem restrições depois disso. Leia a política atual primeiro.
+**Aviso:** `policy.set` substitui a política inteira. Os campos que você omitir ficarão sem restrições depois disso. Leia a política atual primeiro.
 
-No console, selecione **Substituir política**. O formulário **Guiado** começa com um orçamento de US$ 1, 60 solicitações por minuto e um limite de simultaneidade de 5. Ele não inclui janelas de orçamento, limites de tokens por minuto nem regras de rede. Se a política atual tiver algum desses itens, use **JSON avançado** ou a CLI.
+No console, selecione **Substituir política**. O formulário começa com os valores atuais da política selecionada e salva somente as suas alterações, portanto as demais configurações são mantidas. Se você esvaziar um campo, removerá esse limite ou essa restrição.
+
+- O formulário **Guiado** tem o orçamento, a taxa de solicitações, a simultaneidade, os tetos de solicitações e de tokens e os modelos e provedores permitidos. Para janelas de orçamento, limites de tokens por minuto, regras de rede e outras configurações, use **JSON avançado**.
+- O campo **Regras de conteúdo e ferramentas (JSON)** está sempre vazio. Deixe-o vazio para manter as regras armazenadas ou insira `{}` para removê-las.
+
+Para salvar, marque **Substituir a política selecionada** e depois selecione **Substituir política**. Na versão 0.6.4 e anteriores, o formulário não lê a política atual e redefine as configurações que ele não mostra.
 
 Com a CLI, indique o escopo com `Key` ou `Customer`. Se você omitir ambos, substituirá a política do espaço de trabalho.
 

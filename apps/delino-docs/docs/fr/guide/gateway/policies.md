@@ -31,9 +31,14 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 ## Remplacer une politique
 
-**Avertissement :** `policy.set` et la console remplacent l’intégralité de la politique. Tout champ omis n’impose ensuite plus aucune restriction. Consultez d’abord la politique actuelle.
+**Avertissement :** `policy.set` remplace l’intégralité de la politique. Tout champ omis n’impose ensuite plus aucune restriction. Consultez d’abord la politique actuelle.
 
-Dans la console, sélectionnez **Remplacer la politique**. Le formulaire **Assisté** propose initialement un budget de 1 USD, 60 requêtes par minute et une limite de 5 requêtes simultanées. Il ne contient ni fenêtres budgétaires, ni limites de jetons par minute, ni règles réseau. Si la politique actuelle comporte l’un de ces éléments, utilisez **JSON avancé** ou la CLI.
+Dans la console, sélectionnez **Remplacer la politique**. Le formulaire reprend les valeurs actuelles de la politique choisie et n’enregistre que vos modifications : les autres paramètres sont conservés. Si vous videz un champ, vous supprimez la limite ou la restriction correspondante.
+
+- Le formulaire **Assisté** contient le budget, le débit de requêtes, le nombre de requêtes simultanées, les plafonds de requêtes et de jetons, ainsi que les modèles et fournisseurs autorisés. Pour les fenêtres budgétaires, les limites de jetons par minute, les règles réseau et les autres paramètres, utilisez **JSON avancé**.
+- Le champ **Règles de contenu et d’outils (JSON)** est toujours vide. Laissez-le vide pour conserver les règles enregistrées, ou saisissez `{}` pour les supprimer.
+
+Pour enregistrer, cochez **Remplacer la politique sélectionnée**, puis sélectionnez **Remplacer la politique**. Dans la version 0.6.4 et les versions antérieures, le formulaire ne lit pas la politique actuelle et réinitialise les paramètres qu’il n’affiche pas.
 
 Avec la CLI, indiquez le niveau d’application à l’aide de `Key` ou de `Customer`. Si vous omettez ces deux champs, vous remplacez la politique de l’espace de travail.
 

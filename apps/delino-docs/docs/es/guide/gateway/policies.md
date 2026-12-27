@@ -31,9 +31,14 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 ## Reemplazar una política
 
-**Advertencia:** Tanto `policy.set` como la consola reemplazan toda la política. Los campos que omita quedarán sin restricciones. Consulte primero la política actual.
+**Advertencia:** `policy.set` reemplaza toda la política. Los campos que omita quedarán sin restricciones. Consulte primero la política actual.
 
-En la consola, seleccione **Reemplazar política**. El formulario **Guiado** comienza con un presupuesto de 1 USD, 60 solicitudes por minuto y una concurrencia de 5. No incluye ventanas de presupuesto, límites de tokens por minuto ni reglas de red. Si la política actual incluye alguno de estos elementos, utilice **JSON avanzado** o la CLI.
+En la consola, seleccione **Reemplazar política**. El formulario comienza con los valores actuales de la política seleccionada y guarda solo sus cambios, por lo que los demás ajustes se conservan. Si vacía un campo, elimina ese límite o restricción.
+
+- El formulario **Guiado** incluye el presupuesto, la tasa de solicitudes, la concurrencia, los topes de solicitudes y de tokens, y los modelos y proveedores permitidos. Para las ventanas de presupuesto, los límites de tokens por minuto, las reglas de red y otros ajustes, use **JSON avanzado**.
+- El campo **Reglas de contenido y herramientas (JSON)** siempre está vacío. Déjelo vacío para conservar las reglas almacenadas o introduzca `{}` para eliminarlas.
+
+Para guardar, marque **Reemplazar la política seleccionada** y, a continuación, seleccione **Reemplazar política**. En la versión 0.6.4 y anteriores, el formulario no lee la política actual y restablece los ajustes que no muestra.
 
 Con la CLI, especifique el ámbito mediante `Key` o `Customer`. Si no especifica ninguno de los dos, reemplazará la política del espacio de trabajo.
 
