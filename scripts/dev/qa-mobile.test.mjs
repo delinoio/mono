@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import {
+  mkdirSync,
+  mkdtempDisposableSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
 import { test } from "node:test";
 import { invoke as delidev } from "../../apps/console/e2e/mobile/delidev.mjs";
 import { invoke as lino } from "../../apps/console/e2e/mobile/lino.mjs";
 import { selectDevice } from "./qa/mobile.mjs";
+import { createReport } from "./qa/report.mjs";
 import { parseBashArgs } from "./qa/run.mjs";
 
 test("Console stays the default and mobile requires one app and platform", () => {
@@ -21,9 +30,11 @@ test("Console stays the default and mobile requires one app and platform", () =>
         smoke: true,
         areas: [`${app}-${platform}`],
         model: "gpt-6-luna",
-        reasoningEffort: "xhigh",
+        reasoningEffort: "high",
+        concurrency: 1,
       });
       assert.throws(() => parseBashArgs([...args, "--product", "console"]));
+      assert.throws(() => parseBashArgs([...args, "--concurrency", "2"]));
     }
   for (const args of [
     ["--app", "lino"],
@@ -42,6 +53,55 @@ test("Mobile exploration accepts model and effort overrides", () => {
   assert.deepEqual(
     parseBashArgs([...args, "--model=another-model", "--reasoning-effort=low"]),
     { ...parseBashArgs(args), model: "another-model", reasoningEffort: "low" },
+  );
+});
+
+test("Mobile reports keep a single area without a Console scenario directory", () => {
+  using temp = mkdtempDisposableSync(resolve(tmpdir(), "qa-mobile-"));
+  const job = { area: "lino-ios" };
+  const report = createReport(temp.path, [job], "Mobile");
+  const finding = {
+    id: "clip",
+    kind: "warning",
+    severity: 1,
+    path: "Chat",
+    title: "Clipped draft",
+    actual: "Text cut off",
+    expected: "Visible draft",
+    reproduction: ["Type a draft"],
+    artifactId: "proof",
+  };
+  report.record(job, finding);
+  const run = {
+    exitCode: 0,
+    explore: {
+      steps: [{ status: "passed" }],
+      ended: "finished",
+      findings: [finding],
+    },
+    results: [
+      {
+        attempts: [
+          {
+            artifacts: [{ kind: "screenshot", id: "proof", path: "draft.png" }],
+          },
+        ],
+      },
+    ],
+  };
+  mkdirSync(resolve(temp.path, job.area));
+  writeFileSync(
+    resolve(temp.path, job.area, "report.json"),
+    JSON.stringify({ run }),
+  );
+  assert.equal(report.finish(), 0);
+  const markdown = readFileSync(resolve(temp.path, "summary.md"), "utf8");
+  assert.match(markdown, /# Local Mobile Bug Bash/);
+  assert.ok(markdown.includes("./lino-ios/report.json"));
+  assert.ok(markdown.includes("./lino-ios/results/draft.png"));
+  assert.deepEqual(
+    JSON.parse(readFileSync(resolve(temp.path, "findings.jsonl"), "utf8")),
+    { ...job, finding },
   );
 });
 

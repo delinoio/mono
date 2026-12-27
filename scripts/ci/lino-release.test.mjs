@@ -118,6 +118,15 @@ test("iOS signing requires an iPhoneOS archive with the reviewed encryption sett
   const systemTls =
     "native-tls 0.2.18\nsecurity-framework 3.7.0\nrustls-pki-types 1.16.0\n";
   writeFileSync(notices, systemTls);
+  mkdirSync(
+    join(archive, "Products/Applications/Lino.app/PlugIns/LinoShare.appex"),
+    { recursive: true },
+  );
+  const share = {
+    CFBundleIdentifier: "io.delino.lino.share",
+    CFBundleExecutable: "LinoShare",
+    "NSExtension.NSExtensionPointIdentifier": "com.apple.share-services",
+  };
   const fields = {
     CFBundleIdentifier: "io.delino.lino",
     CFBundleExecutable: "Lino",
@@ -128,11 +137,19 @@ test("iOS signing requires an iPhoneOS archive with the reviewed encryption sett
   };
   const runner = (tool, args) => {
     if (tool === "lipo") return "arm64";
+    if (args.at(-1).includes("LinoShare.appex/"))
+      return share[args[1]] ?? fields[args[1]];
     if (args[1] === "ITSAppUsesNonExemptEncryption")
       assert.deepEqual(args.slice(3, 5), ["-expect", "bool"]);
     return fields[args[1]];
   };
   checkIosArchive(archive, version, runner);
+  share.CFBundleIdentifier = "io.delino.lino";
+  assert.throws(
+    () => checkIosArchive(archive, version, runner),
+    /share extension/,
+  );
+  share.CFBundleIdentifier = "io.delino.lino.share";
   assert.throws(() => checkIosArchive(archive, "0.1.2", runner), /version/);
   fields["CFBundleSupportedPlatforms.0"] = "iPhoneSimulator";
   assert.throws(() => checkIosArchive(archive, version, runner), /application/);
@@ -162,6 +179,17 @@ test("the Lino and DeliDev App Store profiles are not interchangeable", () => {
   };
   const now = Date.parse("2026-01-01");
   assert.equal(readProfile(profile, now, "io.delino.lino").uuid, "uuid");
+  const group = "group.io.delino.lino";
+  assert.throws(
+    () => readProfile(profile, now, "io.delino.lino", group),
+    /does not allow/,
+  );
+  profile.Entitlements["com.apple.security.application-groups"] = [group];
+  assert.equal(readProfile(profile, now, "io.delino.lino", group).team, "TEAM");
+  assert.throws(
+    () => readProfile(profile, now, "io.delino.lino.share", group),
+    /not io.delino.lino.share/,
+  );
   assert.throws(() => readProfile(profile, now), /not io.delino.delidev/);
   profile.Entitlements["application-identifier"] = "TEAM.io.delino.delidev";
   assert.throws(
@@ -390,6 +418,10 @@ test("TestFlight verifies the tag on both paths and rebuilds only for a reviewed
   assert.match(sign, /if: env\.ARCHIVE_ID == ''\s+run: exit 1/);
   assert.match(sign, /artifact-ids: \$\{\{ env\.ARCHIVE_ID \}\}/);
   assert.match(sign, /secrets\.LINO_APPLE_APP_STORE_PROVISIONING_PROFILE/);
+  assert.match(
+    sign,
+    /secrets\.LINO_SHARE_APPLE_APP_STORE_PROVISIONING_PROFILE/,
+  );
   assert.match(
     sign,
     /lino-release\.mjs sign-ios[\s\S]*needs.plan.outputs.tag_id[\s\S]*lino-release\.mjs upload-testflight/,

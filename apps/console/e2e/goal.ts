@@ -31,8 +31,10 @@ export async function runGoal({
     maxSteps: 5,
     timeoutMs,
     onEvent(event) {
-      if (event.type === "explore" && event.progress.phase === "step-started")
+      if (event.type !== "explore") return;
+      if (event.progress.phase === "step-started")
         console.log(area, event.progress.step.index, event.progress.step.title);
+      if (event.progress.phase === "finding") process.send?.(event.progress);
     },
     config: {
       ...config,

@@ -171,5 +171,7 @@
   "memory.attachment": "Contenu du fichier",
   "task.running": "En cours d’exécution",
   "settings.utc": "Les compteurs quotidiens sont remis à zéro à minuit UTC.",
-  "setup.console": "Ouvrir Delino Console"
+  "setup.console": "Ouvrir Delino Console",
+  "share.review": "Enregistrer les éléments partagés dans le compte {account} ?",
+  "share.discard": "Supprimer ces éléments partagés de cet iPhone ?"
 }
