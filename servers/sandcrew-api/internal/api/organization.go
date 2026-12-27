@@ -23,12 +23,24 @@ import (
 
 type organizations struct{ *Service }
 
-// ListOrganizations always reads SandRun, because it grants nothing and shows
-// a new membership at once.
 func (s organizations) ListOrganizations(ctx context.Context, r *connect.Request[pb.ListOrganizationsRequest]) (*connect.Response[pb.ListOrganizationsResponse], error) {
 	size, err := pageSize(r.Msg.PageSize)
 	if err != nil {
 		return nil, err
+	}
+	if s.Directory != nil {
+		grants, next, err := s.Directory.Client.List(ctx, from(ctx).user, int32(size), r.Msg.PageToken)
+		if connect.CodeOf(err) == connect.CodeInvalidArgument {
+			return nil, invalidf("invalid page_token")
+		}
+		if err != nil {
+			return nil, membership.ErrUnavailable
+		}
+		out := &pb.ListOrganizationsResponse{NextPageToken: next}
+		for _, grant := range grants {
+			out.Organizations = append(out.Organizations, &pb.Organization{OrganizationId: grant.OrganizationID, Name: grant.Name, CallerRole: membership.Role(grant)})
+		}
+		return connect.NewResponse(out), nil
 	}
 	res, err := s.SandRun.ListOrganizations(ctx, from(ctx).user, &sandrunv1.ListOrganizationsRequest{PageSize: int32(size), PageToken: r.Msg.PageToken})
 	if err != nil {
@@ -175,6 +187,9 @@ func (s organizations) UpdateOrganizationSettings(ctx context.Context, r *connec
 	}
 	var v settings
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if err := membership.Lock(ctx, tx, from(ctx).memberID); err != nil {
+			return err
+		}
 		// The insert locks the row also when it exists.
 		if _, err := tx.Exec(ctx, `INSERT INTO organization_settings(organization_id,updated_by) VALUES($1,$2)
  ON CONFLICT(organization_id) DO UPDATE SET organization_id=excluded.organization_id`, org, user); err != nil {
@@ -194,6 +209,9 @@ func (s organizations) UpdateOrganizationSettings(ctx context.Context, r *connec
 		}
 		if v.profiles == nil {
 			v.profiles = []string{}
+		}
+		if err := membership.QueueActivation(ctx, tx, from(ctx).memberID); err != nil {
+			return err
 		}
 		return tx.QueryRow(ctx, `UPDATE organization_settings SET allowed_runner_profile_ids=$2::text[]::uuid[],pause_delay_seconds=$3,paused_session_retention_days=$4,
  updated_by=$5,update_time=clock_timestamp() WHERE organization_id=$1 RETURNING update_time`, org, v.profiles, int64(v.pause/time.Second), v.retention, user).Scan(&v.updated)

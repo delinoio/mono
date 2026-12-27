@@ -55,7 +55,7 @@ func (s sessionAPI) CreateSession(ctx context.Context, r *connect.Request[pb.Cre
 	if actor.clientID != "" && (len(m.SessionSecretIds) != 0 || actor.readOnly && m.PermissionMode != pb.PermissionMode_PERMISSION_MODE_READ_ONLY) {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("the delegated scope does not allow these session options"))
 	}
-	c := sessions.Creation{DelegateClientID: actor.clientID, OrganizationID: org, UserID: user, ClientRequestID: m.ClientRequestId, Vendor: m.Vendor, RunnerProfileID: m.RunnerProfileId,
+	c := sessions.Creation{MembershipID: actor.memberID, DelegateClientID: actor.clientID, OrganizationID: org, UserID: user, ClientRequestID: m.ClientRequestId, Vendor: m.Vendor, RunnerProfileID: m.RunnerProfileId,
 		Message: m.FirstMessage, PermissionMode: m.PermissionMode, Label: m.Label, ModeID: m.ModeId, SecretIDs: m.SessionSecretIds}
 	for _, o := range m.ConfigOptions {
 		c.Options = append(c.Options, sessions.Option{ID: o.ConfigOptionId, Value: o.ValueId})
@@ -82,7 +82,7 @@ func (s sessionAPI) RestartSessionFromTranscript(ctx context.Context, r *connect
 	if err != nil {
 		return nil, err
 	}
-	cur, created, err := s.Sessions.Create(ctx, sessions.Creation{OrganizationID: org, UserID: user, ClientRequestID: m.ClientRequestId, Message: m.FirstMessage, PreviousSessionID: previous})
+	cur, created, err := s.Sessions.Create(ctx, sessions.Creation{MembershipID: from(ctx).memberID, OrganizationID: org, UserID: user, ClientRequestID: m.ClientRequestId, Message: m.FirstMessage, PreviousSessionID: previous})
 	if err != nil {
 		return nil, err
 	}

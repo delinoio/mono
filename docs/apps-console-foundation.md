@@ -48,6 +48,8 @@ The SandFlow route loads `@apps/sandflow/embed` with a separate query cache. It 
 
 Gateway Cloud loads the hosted workspace and Hybrid installation pages at `/{slug}/gateway`. Request `gateway:manage` for `https://gateway.api.delino.io`. `PUBLIC_GATEWAY_API_ORIGIN` can change the trusted API origin, not the audience. Use [shared directory mode](servers-gateway-api-contract.md#shared-directory) on the receiving API. The Access page lets a Gateway administrator create the first team and workspace.
 
+SandCrew loads `@apps/sandcrew/embed` at `/{slug}/sandcrew`, using `sandcrew:use` for `https://sandcrew.api.delino.io`. Override the trusted origin with `PUBLIC_SANDCREW_API_ORIGIN`. Enable [shared directory mode](servers-sandcrew-api-foundation.md#shared-directory). The web push worker sends an organization ID and session ID to the shell, which resolves the current slug only after sign-in and an access check.
+
 ## Change Triggers
 
 Update this contract when routes, module boundaries or shared session behavior change.

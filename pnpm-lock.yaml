@@ -134,6 +134,9 @@ importers:
       '@apps/gateway-cloud':
         specifier: workspace:*
         version: link:../gateway-cloud
+      '@apps/sandcrew':
+        specifier: workspace:*
+        version: link:../sandcrew
       '@apps/sandflow':
         specifier: workspace:*
         version: link:../sandflow

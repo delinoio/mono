@@ -42,6 +42,7 @@ type Config struct {
 	SandRunM2MClientID     string
 	SandRunM2MClientSecret string
 	SandRunAPIOrigin       string
+	AccountsAPIURL         string
 	CORSOrigins            []string
 	Keys                   *secrets.Keyring
 	R2Endpoint             string
@@ -207,9 +208,15 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 		*p = o
 	}
+	if value := get("ACCOUNTS_API_URL"); value != "" {
+		var ok bool
+		if c.AccountsAPIURL, ok = origin(value, true); !ok {
+			return Config{}, invalid("ACCOUNTS_API_URL")
+		}
+	}
 	cors := get("CORS_ORIGINS")
 	if cors == "" {
-		cors = "https://sandcrew.delino.io"
+		cors = "https://sandcrew.delino.io,https://console.delino.io"
 	}
 	for _, v := range strings.Split(cors, ",") {
 		v = strings.Trim(v, white)

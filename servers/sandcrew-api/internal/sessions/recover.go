@@ -12,6 +12,7 @@ import (
 
 	"github.com/delinoio/mono/internal/backoff"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/membership"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/metrics"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
 )
@@ -33,6 +34,7 @@ func (s *Service) resolve(ctx context.Context, id string) (*Session, error) {
 	if err != nil || i == nil {
 		return nil, err
 	}
+	ctx = sandrun.WithOrigin(ctx, i.Request.OriginClientID)
 	if i.Phase == phaseCleanup {
 		if s.cleanup(ctx, i) != nil {
 			return nil, errCreating
@@ -53,6 +55,11 @@ func (s *Service) resolve(ctx context.Context, id string) (*Session, error) {
 	}
 	if !i.Settled {
 		return nil, errCreating
+	}
+	if s.Directory != nil {
+		if _, err := s.Directory.Require(ctx, i.UserID, i.OrganizationID, i.Request.OriginClientID, i.Request.MembershipID, membership.Member); err != nil {
+			return nil, err
+		}
 	}
 	dev, err := s.findDev(ctx, i)
 	if err != nil {

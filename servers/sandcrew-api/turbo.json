@@ -16,6 +16,7 @@
         "SANDRUN_M2M_CLIENT_ID",
         "SANDRUN_M2M_CLIENT_SECRET",
         "SANDRUN_API_ORIGIN",
+        "ACCOUNTS_API_URL",
         "CORS_ORIGINS",
         "SANDCREW_SECRET_KEYS",
         "R2_ENDPOINT",

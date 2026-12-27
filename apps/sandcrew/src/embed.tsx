@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0
+import { ToastRegion } from "delino-ui/toast";
+import { useEffect, useMemo, useState } from "react";
+import { AnswerRetryProvider } from "./answer-retry.tsx";
+import { OrgPage } from "./App.tsx";
+import { AuthContextProvider, NOT_CONFIGURED } from "./auth.tsx";
+import { OrgShell } from "./components/shell.tsx";
+import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
+import { type Mount, RouterProvider, useRouter } from "./router.tsx";
+import "./index.css";
+
+type Props = Mount & {
+  userId: string;
+  lang: string;
+  token(): Promise<string | undefined>;
+  onSignOut(): Promise<void>;
+  onReset(): void;
+};
+
+function Pages({ lang, onReset }: Props) {
+  const { route } = useRouter();
+  const language = useI18n();
+  useEffect(() => {
+    if (language.lang !== lang) void language.setLanguage(lang).catch(onReset);
+  }, [lang, language.lang, language.setLanguage, onReset]);
+  if (!("organizationId" in route))
+    return <p role="alert">{language.t("notFound.title")}</p>;
+  return (
+    <>
+      <ToastRegion aria-label={language.t("common.notifications")} />
+      <OrgShell organizationId={route.organizationId}>
+        <OrgPage route={route} />
+      </OrgShell>
+    </>
+  );
+}
+
+export default function SandCrew(props: Props) {
+  const { slug, organizationId, userId, token, onSignOut, onReset } = props;
+  const mount = useMemo(
+    () => ({ slug, organizationId }),
+    [slug, organizationId],
+  );
+  const [initial, setInitial] =
+    useState<Awaited<ReturnType<typeof loadInitialLanguage>>>();
+  useEffect(() => {
+    void loadInitialLanguage().then(setInitial, onReset);
+  }, [onReset]);
+  return initial ? (
+    <I18nProvider initial={initial}>
+      <AuthContextProvider
+        value={{
+          ...NOT_CONFIGURED,
+          isAuthenticated: true,
+          userId,
+          getAccessToken: token,
+          signIn: async () => onReset(),
+          signOut: onSignOut,
+        }}
+      >
+        <AnswerRetryProvider>
+          <RouterProvider mount={mount}>
+            <Pages {...props} />
+          </RouterProvider>
+        </AnswerRetryProvider>
+      </AuthContextProvider>
+    </I18nProvider>
+  ) : null;
+}

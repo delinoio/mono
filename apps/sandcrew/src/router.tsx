@@ -108,7 +108,31 @@ export function sessionPath(organizationId: string, sessionId: string): string {
   return routePath({ id: RouteId.SessionChat, organizationId, sessionId });
 }
 
+export type Mount = { slug: string; organizationId: string };
+
+export function mountedPath(path: string, mount?: Mount) {
+  if (!mount) return path;
+  const prefix = `/${mount.slug}/sandcrew`;
+  const original = `/orgs/${mount.organizationId}/`;
+  if (path.startsWith(original))
+    return `${prefix}/${path.slice(original.length)}`;
+  if (path.startsWith(`${prefix}/`) || path === prefix) return path;
+  return `/${mount.slug}/`;
+}
+
+export function mountedRoute(path: string, mount?: Mount): Route {
+  if (!mount) return parseRoute(path);
+  const prefix = `/${mount.slug}/sandcrew`;
+  if (path === prefix || path === `${prefix}/`)
+    return { id: RouteId.SessionList, organizationId: mount.organizationId };
+  if (!path.startsWith(`${prefix}/`)) return { id: RouteId.NotFound };
+  return parseRoute(
+    `/orgs/${mount.organizationId}${path.slice(prefix.length)}`,
+  );
+}
+
 interface RouterValue {
+  mount?: Mount;
   route: Route;
   search: string;
   navigate: (
@@ -124,7 +148,13 @@ const RouterContext = createContext<RouterValue | undefined>(undefined);
  * A small history-API router. The console has a fixed set of routes, so a
  * routing library is not needed.
  */
-export function RouterProvider({ children }: { children: ReactNode }) {
+export function RouterProvider({
+  children,
+  mount,
+}: {
+  children: ReactNode;
+  mount?: Mount;
+}) {
   const [visit, setVisit] = useState(() => ({
     pathname: window.location.pathname,
   }));
@@ -146,7 +176,11 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   }, [updateVisit]);
   const navigate = useCallback(
     (path: string, options: { replace?: boolean; scroll?: boolean } = {}) => {
-      const url = new URL(path, window.location.origin);
+      const url = new URL(mountedPath(path, mount), window.location.origin);
+      if (mount && url.pathname === `/${mount.slug}/`) {
+        window.location.replace(url.pathname);
+        return;
+      }
       const target = url.pathname + url.search + url.hash;
       if (options.replace) {
         window.history.replaceState(null, "", target);
@@ -157,7 +191,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       setSearch(url.search);
       if (options.scroll !== false) window.scrollTo?.(0, 0);
     },
-    [updateVisit],
+    [updateVisit, mount],
   );
   // A notification click asks this tab to open a chat in-app, because the
   // browser reports a tab by the URL it was loaded with, not where it is now.
@@ -184,7 +218,13 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       // in its recovery flow. Navigating it away would drop that destination,
       // so it declines and the worker offers the chat to another tab or
       // opens a new window.
-      if (parseRoute(window.location.pathname).id === RouteId.SignInCallback) {
+      if (
+        parseRoute(window.location.pathname).id === RouteId.SignInCallback ||
+        (mount &&
+          !target.pathname.startsWith(
+            `/orgs/${mount.organizationId}/sessions/`,
+          ))
+      ) {
         port.postMessage({ ready: false });
         port.close();
         return;
@@ -229,8 +269,11 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     };
     container.addEventListener("message", onMessage);
     return () => container.removeEventListener("message", onMessage);
-  }, [navigate]);
-  const route = useMemo(() => parseRoute(visit.pathname), [visit]);
+  }, [navigate, mount]);
+  const route = useMemo(
+    () => mountedRoute(visit.pathname, mount),
+    [visit, mount],
+  );
   const isCurrentVisit = useCallback(
     () =>
       currentVisit.current === visit &&
@@ -240,11 +283,12 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       route,
+      mount,
       search,
       navigate,
       isCurrentVisit,
     }),
-    [route, search, navigate, isCurrentVisit],
+    [route, search, navigate, isCurrentVisit, mount],
   );
   return (
     <RouterContext.Provider value={value}>{children}</RouterContext.Provider>
@@ -273,7 +317,7 @@ export function Link({
   "aria-current"?: "page" | undefined;
   "aria-label"?: string;
 }) {
-  const { navigate } = useRouter();
+  const { navigate, mount } = useRouter();
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (
       event.button !== 0 ||
@@ -289,7 +333,7 @@ export function Link({
   };
   return (
     <a
-      href={to}
+      href={mountedPath(to, mount)}
       onClick={onClick}
       className={className}
       aria-current={ariaCurrent}

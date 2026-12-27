@@ -319,7 +319,7 @@ export function OrgShell({
   organizationId: string;
   children: ReactNode;
 }) {
-  const { route, navigate } = useRouter();
+  const { route, navigate, mount } = useRouter();
   const auth = useAuth();
   const { t, rich } = useI18n();
   const queryClient = useQueryClient();
@@ -453,19 +453,21 @@ export function OrgShell({
           </div>
         }
         footer={
-          <p className="sidenav-footer muted">
-            {rich("shell.managedInSandRun", {
-              link: (
-                <a
-                  href={SANDRUN_CONSOLE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {t("shell.sandrunConsole")}
-                </a>
-              ),
-            })}
-          </p>
+          mount ? undefined : (
+            <p className="sidenav-footer muted">
+              {rich("shell.managedInSandRun", {
+                link: (
+                  <a
+                    href={SANDRUN_CONSOLE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {t("shell.sandrunConsole")}
+                  </a>
+                ),
+              })}
+            </p>
+          )
         }
       >
         {NAV_GROUPS.map((group) => {
@@ -511,13 +513,15 @@ export function OrgShell({
   return (
     <AppShell
       topBar={
-        <TopBar
-          organizationSwitcher={
-            fullError || organizations === undefined
-              ? undefined
-              : { organizationId: apiOrganizationId, organizations }
-          }
-        />
+        mount ? null : (
+          <TopBar
+            organizationSwitcher={
+              fullError || organizations === undefined
+                ? undefined
+                : { organizationId: apiOrganizationId, organizations }
+            }
+          />
+        )
       }
       sidebar={sidebar}
       narrow={value === undefined}

@@ -25,10 +25,11 @@ type SessionDeleter interface {
 // Reconciler deletes the data of users who left an organization and of
 // deleted organizations.
 type Reconciler struct {
-	DB       *db.DB
-	API      sandrun.API
-	Sessions SessionDeleter
-	Log      *slog.Logger
+	Directory *Directory
+	DB        *db.DB
+	API       sandrun.API
+	Sessions  SessionDeleter
+	Log       *slog.Logger
 }
 
 // Every user that holds data in an organization, or that its settings or
@@ -45,7 +46,11 @@ type pair struct{ Org, User string }
 // Run checks every pair once. A pair that SandRun does not answer keeps its
 // data until the next run.
 func (r *Reconciler) Run(ctx context.Context) error {
-	rows, err := r.DB.Pool.Query(ctx, "SELECT DISTINCT organization_id::text,user_id FROM ("+pairs+") p ORDER BY 1,2")
+	sources := pairs
+	if r.Directory != nil {
+		sources += " UNION SELECT organization_id,user_id FROM directory_members"
+	}
+	rows, err := r.DB.Pool.Query(ctx, "SELECT DISTINCT organization_id::text,user_id FROM ("+sources+") p ORDER BY 1,2")
 	if err != nil {
 		return err
 	}
@@ -91,6 +96,13 @@ func (r *Reconciler) Run(ctx context.Context) error {
 
 // check reports whether the user left and all of the user's data is deleted.
 func (r *Reconciler) check(ctx context.Context, p pair) bool {
+	if r.Directory != nil {
+		deleted, err := r.reconcileDirectory(ctx, p)
+		if err != nil {
+			r.Log.WarnContext(ctx, "directory_reconcile_failed", "organization_id", p.Org, "user_id", p.User)
+		}
+		return err == nil && deleted
+	}
 	_, err := r.API.GetOrganization(ctx, p.User, p.Org)
 	if err == nil || sandrun.Code(err) != connect.CodeNotFound {
 		return false
@@ -100,6 +112,29 @@ func (r *Reconciler) check(ctx context.Context, p pair) bool {
 		return false
 	}
 	return true
+}
+
+func (r *Reconciler) reconcileDirectory(ctx context.Context, subject pair) (bool, error) {
+	var bound string
+	if err := r.DB.Pool.QueryRow(ctx, `SELECT COALESCE((SELECT membership_id::text FROM directory_members WHERE organization_id=$1 AND user_id=$2),'')`, subject.Org, subject.User).Scan(&bound); err != nil {
+		return false, err
+	}
+	current, err := r.Directory.Client.Membership(ctx, subject.User, subject.Org)
+	if err != nil {
+		return false, err
+	}
+	if bound != "" && current.ID != bound {
+		if _, err := r.DB.Pool.Exec(ctx, `UPDATE directory_members SET retiring=true WHERE membership_id=$1`, bound); err != nil {
+			return false, err
+		}
+		if err := r.deleteUser(ctx, subject); err != nil {
+			return false, err
+		}
+		if _, err := r.DB.Pool.Exec(ctx, `DELETE FROM directory_members WHERE membership_id=$1 AND NOT EXISTS(SELECT 1 FROM sessions WHERE organization_id=$2 AND owner_user_id=$3)`, bound, subject.Org, subject.User); err != nil {
+			return false, err
+		}
+	}
+	return current.OrganizationDeleted, nil
 }
 
 func (r *Reconciler) deleteUser(ctx context.Context, p pair) error {

@@ -21,6 +21,7 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/membership"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/metrics"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
 )
@@ -43,6 +44,7 @@ var (
 
 // Creation is one CreateSession or RestartSessionFromTranscript call.
 type Creation struct {
+	MembershipID                            string
 	DelegateClientID                        string
 	PermissionMode                          pb.PermissionMode
 	OrganizationID, UserID, ClientRequestID string
@@ -58,6 +60,8 @@ type Creation struct {
 // creationRequest is the validated request of an intent. The first message is
 // only in the encoded input.
 type creationRequest struct {
+	MembershipID      string            `json:"membership_id,omitempty"`
+	OriginClientID    string            `json:"origin_client_id,omitempty"`
 	DelegateClientID  string            `json:"delegate_client_id,omitempty"`
 	PermissionMode    pb.PermissionMode `json:"permission_mode,omitempty"`
 	Vendor            pb.AgentVendor    `json:"vendor"`
@@ -285,6 +289,7 @@ func (s *Service) prepare(ctx context.Context, c *Creation, id string) (*creatio
 		return nil, nil, err
 	}
 	r := &creationRequest{DelegateClientID: c.DelegateClientID, PermissionMode: c.PermissionMode, Vendor: c.Vendor, RunnerProfileID: c.RunnerProfileID, Label: c.Label, ModeID: c.ModeID, Options: c.Options, SecretIDs: c.SecretIDs, InputID: inputID}
+	r.MembershipID, r.OriginClientID = c.MembershipID, sandrun.Origin(ctx)
 	if restart {
 		prev, err := s.Load(ctx, c.PreviousSessionID)
 		if err != nil {
@@ -395,6 +400,9 @@ func (s *Service) insertIntent(ctx context.Context, c *Creation, print []byte, i
 		return err
 	}
 	return s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if err := membership.Lock(ctx, tx, c.MembershipID); err != nil {
+			return err
+		}
 		if c.DelegateClientID != "" && c.PermissionMode == pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
 			canceled, err := canceledCreation(ctx, tx, c.OrganizationID, c.UserID, c.DelegateClientID, c.ClientRequestID)
 			if err != nil {
@@ -487,7 +495,7 @@ func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSessi
 	}
 	state := &Session{
 		ID: i.SessionID, OrganizationID: i.OrganizationID, OwnerUserID: i.UserID, Vendor: r.Vendor, DevSessionID: dev.GetDevSessionId(),
-		Runtime: Runtime{StartPermission: r.PermissionMode, StartMode: r.ModeID, StartOptions: r.Options},
+		Runtime: Runtime{MembershipID: r.MembershipID, OriginClientID: r.OriginClientID, StartPermission: r.PermissionMode, StartMode: r.ModeID, StartOptions: r.Options},
 	}
 	runtime, err := json.Marshal(state.Runtime)
 	if err != nil {
@@ -501,6 +509,9 @@ func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSessi
 	var t *Tx
 	var before *Session
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if err := membership.Lock(ctx, tx, r.MembershipID); err != nil {
+			return err
+		}
 		if r.DelegateClientID != "" && r.PermissionMode == pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
 			var err error
 			canceled, err = canceledCreation(ctx, tx, i.OrganizationID, i.UserID, r.DelegateClientID, i.ClientRequestID)
@@ -532,6 +543,11 @@ func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSessi
 		}
 		if err = insertInput(ctx, tx, i.SessionID, r.InputID, i.Input); err != nil {
 			return err
+		}
+		if r.DelegateClientID == "" {
+			if err := membership.QueueActivation(ctx, tx, r.MembershipID); err != nil {
+				return err
+			}
 		}
 		// The row starts as QUEUED and gets the state of the dev session here.
 		t, before, err = s.change(ctx, tx, i.SessionID, func(t *Tx) error { t.Wake(); return t.applyDev(ctx, dev) })

@@ -30,6 +30,7 @@ import { VendorCredentialSection } from "../components/credentials.tsx";
 import { useOrg } from "../components/shell.tsx";
 import { ErrorNotice, PageHeader, QueryBoundary } from "../components/ui.tsx";
 import { sandrunProfilesUrl } from "../config.ts";
+import { useRouter } from "../router.tsx";
 import { durationMs, labels, profileSummary } from "../format.ts";
 import { type MessageKey, useI18n, useLatestTranslate } from "../i18n.ts";
 import { useRunnerProfiles } from "../queries.ts";
@@ -276,6 +277,7 @@ export function OrganizationSettingsPage() {
 }
 
 function SettingsForm({ settings }: { settings: OrganizationSettings }) {
+  const { mount } = useRouter();
   const { organizationId } = useOrg();
   const { t, lang } = useI18n();
   const latestT = useLatestTranslate();
@@ -400,7 +402,11 @@ function SettingsForm({ settings }: { settings: OrganizationSettings }) {
           </div>
           <a
             className="section-link"
-            href={sandrunProfilesUrl(organizationId)}
+            href={
+              mount
+                ? `/${mount.slug}/sandrun/profiles`
+                : sandrunProfilesUrl(organizationId)
+            }
             target="_blank"
             rel="noopener noreferrer"
           >
