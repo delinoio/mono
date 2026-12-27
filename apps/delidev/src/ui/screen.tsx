@@ -43,7 +43,6 @@ export enum NavSection {
   Workflows = "workflows",
   Compute = "compute",
   Environments = "environments",
-  Gateway = "gateway",
   Admin = "admin",
   Billing = "billing",
   Settings = "settings",
@@ -82,16 +81,10 @@ const INFRA_ITEMS: readonly {
     title: "nav.environments",
     product: AccountsProduct.OWNSAND,
   },
-  {
-    id: NavSection.Gateway,
-    title: "nav.gateway",
-    product: AccountsProduct.GATEWAY,
-  },
 ];
 
 const MOBILE_MORE_ITEMS: readonly { id: NavSection; title: MessageKey }[] = [
   { id: NavSection.Workflows, title: "nav.workflows" },
-  { id: NavSection.Gateway, title: "nav.gateway" },
   { id: NavSection.Admin, title: "nav.admin" },
   { id: NavSection.Billing, title: "nav.billing" },
   { id: NavSection.Settings, title: "settings.title" },
@@ -155,13 +148,6 @@ export function NavIcon({ id }: { id: NavSection }) {
         <svg {...common}>
           <path d="M10 2.5 16.5 6v8L10 17.5 3.5 14V6L10 2.5Z" />
           <path d="M10 10v7.5M10 10 16.5 6M10 10 3.5 6" />
-        </svg>
-      );
-    case NavSection.Gateway:
-      return (
-        <svg {...common}>
-          <path d="M10 3v4M10 13v4M3 10h4M13 10h4M5.5 5.5l2.2 2.2M12.3 12.3l2.2 2.2M14.5 5.5l-2.2 2.2M7.7 12.3l-2.2 2.2" />
-          <circle cx="10" cy="10" r="2.2" />
         </svg>
       );
     case NavSection.Admin:

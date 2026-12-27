@@ -2,7 +2,7 @@
 
 ## Goal
 
-DeliDev is the native desktop and mobile client for the Delino platform: [SandCrew](project-sandcrew.md), [SandRun](project-sandrun.md), [OwnSand](project-ownsand.md), [SandFlow](project-sandflow.md), [Delino Gateway Cloud](project-delino-gateway-cloud.md) and [Delino Accounts](project-accounts.md), together with local [BYOA](project-byoa.md) coding agents on desktop. People can manage organizations, run cloud and local coding agent sessions, answer permission and workflow approval requests, operate compute runners and sandboxes, manage AI Gateway routing and keys, and inspect account and shared billing state without leaving DeliDev for Delino Console. Sessions is the first screen. The [app foundation](apps-delidev-foundation.md#sand-workspace) specifies the screens, sign-in and data transport.
+DeliDev is a native desktop and mobile workspace for [SandCrew](project-sandcrew.md), [SandRun](project-sandrun.md), [OwnSand](project-ownsand.md), [SandFlow](project-sandflow.md) and [Delino Accounts](project-accounts.md), together with local [BYOA](project-byoa.md) coding agents on desktop. People can manage organizations, run cloud and local coding agent sessions, answer permission and workflow approval requests, operate compute runners and sandboxes, and inspect account and shared billing state. Sessions is the first screen. The [app foundation](apps-delidev-foundation.md#sand-workspace) specifies the screens, sign-in and data transport.
 
 Desktop builds use the same Chromium version on Linux, macOS and Windows. Android and iOS share the frontend and Rust core with desktop.
 
@@ -42,7 +42,7 @@ The Chromium Embedded Framework (CEF) has no Android or iOS port, so mobile targ
 - The app uses Tauri 3, which is in alpha. CEF support exists only in Tauri 3. Tauri crates and npm packages are pinned to exact alpha versions because alpha releases can break APIs.
 - Bundle identifier: `io.delino.delidev`. Product name: `DeliDev`.
 - Desktop bundles contain the [`byoa`](project-byoa.md) command as a [sidecar](apps-delidev-foundation.md#byoa-sidecar), so that the app can run the coding agents of the user.
-- Business flows use the generated Connect clients of Delino Accounts, SandCrew, SandRun, OwnSand, SandFlow and Gateway. The Rust shell supplies authenticated transport.
+- Business flows use the generated Connect clients of Delino Accounts, SandCrew, SandRun, OwnSand and SandFlow. The Rust shell supplies authenticated transport.
 - Cloud access needs a Delino account through Logto. External third-party web flows (Logto sign-in, Polar/Stripe billing checkout and invoice PDFs, GitHub App installation, and vendor OAuth logins) open in the system browser. Users can open settings and (on desktop) local BYOA agent setup without signing in to DeliDev. The [authentication contract](repository-auth-contract.md) and [billing contract](repository-billing-contract.md) apply.
 - DeliDev has no advertisements. It has no paid plan now, but Delino plans to add paid features later. The paid features are not selected yet. Before that change, record the paid features here, use Logto for the accounts that buy them and use Delino Accounts for billing under the [billing contract](repository-billing-contract.md).
 - Product analytics and error reports cover the whole app. The app asks for each one separately at its first start and sends only what the user selects. The [app foundation contract](apps-delidev-foundation.md#product-analytics-and-error-reports) owns the rules.

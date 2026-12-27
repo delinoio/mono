@@ -267,9 +267,6 @@ importers:
       '@delino/byoa-tauri':
         specifier: workspace:*
         version: link:../../packages/byoa-tauri
-      '@delino/gateway-protos':
-        specifier: workspace:*
-        version: link:../../protos/delino/gateway
       '@delino/ownsand-protos':
         specifier: workspace:*
         version: link:../../protos/delino/ownsand
