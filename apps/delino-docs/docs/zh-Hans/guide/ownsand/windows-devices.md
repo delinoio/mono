@@ -66,7 +66,9 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 ## 添加 Linux 基础镜像
 
-镜像构建脚本是一个 shell 脚本。请在装有 Docker 的 Linux、Mac 或 WSL 环境中运行该脚本，并使用 `amd64` 架构：
+如果使用 [Delino 提供的镜像](/zh-Hans/guide/ownsand/base-images#download-the-linux-image)，请运行 `.\ownsand-agent.exe image install`。如果还需要 Windows 基础镜像，请接着阅读[添加 Windows 基础镜像](#windows-base-image)。
+
+您也可以使用 shell 脚本自行构建小型镜像。请在装有 Docker 的 Linux、Mac 或 WSL 环境中运行该脚本，并使用 `amd64` 架构：
 
 ```sh
 git clone https://github.com/delinoio/mono.git

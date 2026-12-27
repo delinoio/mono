@@ -2,7 +2,7 @@
 
 La petite image Linux de base ne contient ni gestionnaire de paquets ni bibliothèques partagées. Cette page vous explique comment créer un système de fichiers racine à partir d’une distribution Linux, avec les paquets de votre choix, et l’installer sur un appareil. [SandRun](/fr/guide/sandrun) a besoin d’une image de ce type.
 
-Vous créez uniquement le fichier `rootfs.ext4`. Le noyau reste le fichier `vmlinux` de la petite image.
+Vous créez uniquement le fichier `rootfs.ext4`. Le noyau reste le fichier `vmlinux` déjà présent sur l’appareil.
 
 ## Éléments requis pour l’image
 
@@ -16,7 +16,7 @@ L’exemple de cette page remplit toutes ces conditions et ne nécessite pas de 
 
 ## Avant de commencer
 
-Vous avez besoin de Git, de Docker et de Go 1.26 ou version ultérieure. Si l’appareil ne dispose pas encore d’une image Linux, commencez par [créer la petite image](/fr/guide/ownsand/base-images#linux-image) et l’installer. Vous aurez besoin de son fichier `vmlinux`.
+Vous avez besoin de Git, de Docker et de Go 1.26 ou version ultérieure. Si l’appareil ne dispose pas encore d’une image Linux, commencez par [en télécharger ou en créer une](/fr/guide/ownsand/base-images#linux-image). Vous aurez besoin de son fichier `vmlinux`.
 
 Les commandes utilisent `amd64`. Pour un appareil `arm64`, remplacez `amd64` par `arm64` dans chaque commande.
 
@@ -117,7 +117,7 @@ Si le bac à sable se retrouve dans l’état `failed`, consultez la page [Dépa
 - `systemd` ne s’exécute pas. Les commandes telles que `systemctl` échouent et les paquets ne démarrent pas leurs services. Démarrez chaque service avec sa propre commande.
 - `HOME` vaut `/`. Si un programme a besoin du répertoire personnel de root, utilisez `--env HOME=/root`.
 - Les commandes s’exécutent en tant que `root`. Pour exécuter un programme sous un autre compte utilisateur, créez ce compte dans le Dockerfile et utilisez une commande telle que `runuser`.
-- Le noyau provient de la petite image et ne comporte aucun module. Docker, les systèmes de fichiers FUSE et les logiciels VPN qui nécessitent un module du noyau ne fonctionnent pas.
+- Le noyau reste le même qu’auparavant et ne comporte aucun module. Docker, les systèmes de fichiers FUSE et les logiciels VPN qui nécessitent un module du noyau ne fonctionnent pas.
 - `/tmp` réside en mémoire et peut occuper au maximum la moitié de la mémoire du bac à sable. Pour les fichiers temporaires volumineux, faites pointer `TMPDIR` vers un répertoire sur le disque, tel que `/var/tmp`.
 
 ## Ajouter des outils ultérieurement

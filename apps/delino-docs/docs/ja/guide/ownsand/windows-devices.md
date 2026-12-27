@@ -66,7 +66,9 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 ## Linux ベースイメージの追加
 
-イメージのビルドにはシェルスクリプトを使用します。Docker が利用できる Linux、Mac、または WSL で、アーキテクチャに `amd64` を指定して実行します。
+[Delino が提供するイメージ](/ja/guide/ownsand/base-images#download-the-linux-image)を使う場合は、`.\ownsand-agent.exe image install` を実行してください。Windows ベースイメージが必要な場合は、[Windows ベースイメージ](#windows-base-image)に進みます。
+
+シェルスクリプトを使って、小容量のイメージを自分でビルドすることもできます。Docker が利用できる Linux、Mac、または WSL で、アーキテクチャに `amd64` を指定して実行します。
 
 ```sh
 git clone https://github.com/delinoio/mono.git

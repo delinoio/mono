@@ -47,6 +47,8 @@ You do not need Firecracker or another hypervisor.
 
 ## Add the Linux base image
 
+To use the [image that Delino provides](/guide/ownsand/base-images#download-the-linux-image), run `sudo ownsand-agent image install`, and skip the two steps below. To build a small image instead:
+
 1. On this Mac or on another computer, build an `arm64` image. The build needs Git, Go 1.26 or later, and Docker.
 
    ```sh

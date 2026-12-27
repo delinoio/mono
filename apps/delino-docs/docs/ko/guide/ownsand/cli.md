@@ -142,7 +142,7 @@ Delino 호스팅 환경에서는 팀 생성, 소유권 이전, 삭제, 초대에
 - 목록에는 최대 50개 항목이 표시되며, `--page-size`를 사용하면 최대 200개까지 표시됩니다. 항목이 더 있으면 JSON에 `next_page_token` 필드가 포함됩니다. 텍스트 형식에서는 CLI가 `More results: pass --page-token <token>`을 출력합니다. 이 값을 `--page-token`에 전달하세요.
 - 결과는 표준 출력으로, 메시지와 오류는 표준 오류로 출력됩니다.
 
-다음 예시는 목록의 첫 페이지에서 `owner=ci` 레이블이 지정된 실행 중인 샌드박스를 모두 삭제합니다.
+다음 예시는 목록의 첫 페이지에서 `owner=ci` 라벨이 지정된 실행 중인 샌드박스를 모두 삭제합니다.
 
 ```bash
 delino ownsand sandbox list --state running --page-size 200 --output json |

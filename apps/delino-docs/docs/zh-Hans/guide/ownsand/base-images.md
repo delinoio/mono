@@ -27,6 +27,18 @@ Linux 镜像包含两个文件：
 | macOS   | `/Library/Application Support/ownsand-agent/images/linux/` |
 | Windows | `C:\ProgramData\ownsand-agent\images\linux\`               |
 
+### 下载镜像 {#download-the-linux-image}
+
+在设备上运行以下命令。在 Windows 上，请在以管理员身份打开的 PowerShell 中运行 `.\ownsand-agent.exe image install`。
+
+```sh
+sudo ownsand-agent image install
+```
+
+代理程序会下载适合该设备处理器的镜像并进行验证，然后输出 `Linux base image ready`。如果设备上已有 Linux 镜像，该命令会保留现有镜像。
+
+该镜像是一个 Debian 系统，包含 Bash、`apt-get`、Git、`curl` 和 TLS 证书。使用该镜像创建的沙箱至少需要 1 GiB 磁盘。
+
 ### 构建小型镜像
 
 脚本 `build-image.sh` 使用 Docker 构建这两个文件。它可以在 Linux、macOS 和 WSL 中运行。
@@ -45,7 +57,7 @@ cmds/ownsand-agent/images/linux/build-image.sh <amd64|arm64> <output-directory> 
 
 ### Linux 沙箱的运行环境
 
-以下说明同时适用于小型镜像和更大的镜像：
+以下说明适用于所有 Linux 镜像：
 
 - 命令以 `root` 身份运行。客户机辅助程序充当 init 进程，因此 `systemd` 及其服务不会运行。请自行使用命令启动所需的服务。
 - 主机名为 `sandbox`。

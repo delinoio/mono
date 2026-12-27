@@ -7,7 +7,7 @@ In dieser Anleitung fügen Sie ein Linux-Gerät hinzu, erstellen darauf eine San
 Sie benötigen:
 
 - Einen Linux-Rechner mit einem `amd64`- oder `arm64`-Prozessor, `systemd`, Root-Zugriff und Hardwarevirtualisierung. Eine virtuelle Maschine in der Cloud eignet sich nur, wenn sie verschachtelte Virtualisierung unterstützt.
-- Git, Docker und Go 1.26 oder höher zum Erstellen des Basis-Images. Sie können das Image auf einem anderen Computer erstellen und kopieren.
+- Git, Docker und Go 1.26 oder höher zum Erstellen des Basis-Images. Sie können das Image auf einem anderen Computer erstellen und kopieren. Diese Tools benötigen Sie nicht, wenn Sie das von Delino bereitgestellte [Image herunterladen](/de/guide/ownsand/base-images#download-the-linux-image).
 - Ein Delino-Konto. Sie können es bei der Anmeldung erstellen.
 
 Prüfen Sie, ob der Rechner Zugriff auf KVM hat:
@@ -59,6 +59,8 @@ Führen Sie diese Schritte auf dem Linux-Rechner aus.
 
 ## 4. Basis-Image erstellen {#build-the-base-image}
 
+Delino stellt auch ein signiertes Linux-Image mit Debian, `apt-get`, Git und `curl` bereit. Wenn Sie es verwenden, überspringen Sie diesen Schritt. Führen Sie in Schritt 5 anstelle der beiden Befehle, die das Image-Verzeichnis anlegen und die Dateien kopieren, `sudo ownsand-agent image install` aus.
+
 Beim Erstellen des Images wird ein Linux-Kernel heruntergeladen und kompiliert. Auf einem leistungsschwachen Rechner kann das lange dauern.
 
 ```sh
@@ -97,7 +99,7 @@ Dieses kleine Image enthält eine Shell und die grundlegenden Befehle von BusyBo
    sudo ownsand-agent status
    ```
 
-   Der Verbindungsstatus lautet `connected`, unter `base images` steht `BASE_IMAGE_LINUX` und jede Prüfung hat den Status `passed`. Falls eine Prüfung fehlschlägt, lesen Sie die Seite [Fehlerbehebung](/de/guide/ownsand/troubleshooting#device-checks).
+   Der Verbindungsstatus lautet `connected`, unter `base images` steht `linux` und jede Prüfung hat den Status `passed`. Falls eine Prüfung fehlschlägt, lesen Sie die Seite [Fehlerbehebung](/de/guide/ownsand/troubleshooting#device-checks).
 
 ## 6. Gerätelimits festlegen {#set-the-limits}
 

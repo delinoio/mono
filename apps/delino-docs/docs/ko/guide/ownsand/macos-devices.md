@@ -47,6 +47,8 @@ Firecracker나 다른 하이퍼바이저는 필요하지 않습니다.
 
 ## Linux 기본 이미지 추가
 
+[Delino가 제공하는 이미지](/ko/guide/ownsand/base-images#download-the-linux-image)를 사용하려면 `sudo ownsand-agent image install`을 실행하고 아래 두 단계는 건너뛰세요. 작은 이미지를 직접 빌드하려면 다음 단계를 따르세요.
+
 1. 이 Mac이나 다른 컴퓨터에서 `arm64` 이미지를 빌드합니다. 빌드하려면 Git, Go 1.26 이상, Docker가 필요합니다.
 
    ```sh

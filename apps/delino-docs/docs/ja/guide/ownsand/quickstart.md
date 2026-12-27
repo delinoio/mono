@@ -7,7 +7,7 @@
 以下が必要です。
 
 - `amd64` または `arm64` プロセッサを搭載し、`systemd`、root 権限、ハードウェア仮想化を利用できる Linux マシン。クラウドの仮想マシンは、ネストされた仮想化をサポートしている場合にのみ使用できます。
-- ベースイメージのビルドに必要な Git、Docker、Go 1.26 以降。別のコンピューターでイメージをビルドしてコピーすることもできます。
+- ベースイメージのビルドに必要な Git、Docker、Go 1.26 以降。別のコンピューターでイメージをビルドしてコピーすることもできます。Delino が提供する[イメージをダウンロードする](/ja/guide/ownsand/base-images#download-the-linux-image)場合、これらのツールは不要です。
 - Delino アカウント。ログイン時に作成できます。
 
 マシンで KVM にアクセスできることを確認します。
@@ -59,6 +59,8 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 ## 4. ベースイメージをビルドする {#build-the-base-image}
 
+Delino は、Debian、`apt-get`、Git、`curl` を含む署名付きの Linux イメージも提供しています。このイメージを使う場合は、この手順を省略してください。手順 5 では、イメージのディレクトリを作成してファイルをコピーする 2 つのコマンドの代わりに、`sudo ownsand-agent image install` を実行します。
+
 ビルド時に Linux カーネルをダウンロードしてコンパイルするため、性能の低いマシンでは時間がかかることがあります。
 
 ```sh
@@ -97,7 +99,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
    sudo ownsand-agent status
    ```
 
-   接続状態が `connected` で、`base images` に `BASE_IMAGE_LINUX` が表示され、各チェックの結果が `passed` になっていることを確認します。チェックに失敗した場合は、[トラブルシューティング](/ja/guide/ownsand/troubleshooting#device-checks)を参照してください。
+   接続状態が `connected` で、`base images` に `linux` が表示され、各チェックの結果が `passed` になっていることを確認します。チェックに失敗した場合は、[トラブルシューティング](/ja/guide/ownsand/troubleshooting#device-checks)を参照してください。
 
 ## 6. デバイスのリソース上限を設定する {#set-the-limits}
 

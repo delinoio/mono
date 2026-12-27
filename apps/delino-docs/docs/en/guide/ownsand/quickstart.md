@@ -7,7 +7,7 @@ This guide adds one Linux device, creates a sandbox on it and runs a command. Fo
 You need:
 
 - A Linux machine with an `amd64` or `arm64` processor, `systemd`, root access and hardware virtualization. A cloud virtual machine works only if it supports nested virtualization.
-- Git, Docker, and Go 1.26 or later, to build the base image. You can build the image on another computer and copy it.
+- Git, Docker, and Go 1.26 or later, to build the base image. You can build the image on another computer and copy it. You do not need these tools if you [download the image](/guide/ownsand/base-images#download-the-linux-image) that Delino provides.
 - A Delino account. You can create one when you sign in.
 
 Check that the machine has access to KVM:
@@ -59,6 +59,8 @@ Do these steps on the Linux machine.
 
 ## 4. Build the base image {#build-the-base-image}
 
+Delino also provides a signed Linux image with Debian, `apt-get`, Git and `curl`. To use it, skip this step. In step 5, run `sudo ownsand-agent image install` instead of the two commands that create the image directory and copy the files.
+
 The build downloads and compiles a Linux kernel, so it can take a long time on a small machine.
 
 ```sh
@@ -97,7 +99,7 @@ This small image has a shell and the basic BusyBox commands, but no package mana
    sudo ownsand-agent status
    ```
 
-   The connection is `connected`, `base images` shows `BASE_IMAGE_LINUX`, and each check is `passed`. If a check fails, see [Troubleshooting](/guide/ownsand/troubleshooting#device-checks).
+   The connection is `connected`, `base images` lists `linux`, and each check is `passed`. If a check fails, see [Troubleshooting](/guide/ownsand/troubleshooting#device-checks).
 
 ## 6. Set the device limits {#set-the-limits}
 

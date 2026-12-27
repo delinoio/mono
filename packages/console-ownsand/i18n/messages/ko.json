@@ -395,7 +395,7 @@
   "invitations.createDialog.description": "7일간 유효한 일회용 링크가 생성됩니다. 초대할 사람에게 링크를 보내세요.",
   "invitations.createDialog.submit": "링크 만들기",
   "invitations.createDialog.role": "역할",
-  "invitations.secret.title": "내 초대 링크",
+  "invitations.secret.title": "새 초대 링크",
   "invitations.secret.label": "초대 링크",
   "apiKeys.personal": "개인 API 키",
   "apiKeys.title": "API 키",

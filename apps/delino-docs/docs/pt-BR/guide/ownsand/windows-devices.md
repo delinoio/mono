@@ -66,7 +66,9 @@ O comando `service install` copia o agente para `C:\Program Files\OwnSand Agent`
 
 ## Adicionar a imagem base do Linux
 
-A imagem é criada por um script de shell. Execute-o no Linux, em um Mac ou no WSL com o Docker e use a arquitetura `amd64`:
+Para usar a [imagem que a Delino fornece](/pt-BR/guide/ownsand/base-images#download-the-linux-image), execute `.\ownsand-agent.exe image install`. Se precisar da imagem base do Windows, continue em [a imagem base do Windows](#windows-base-image).
+
+Você também pode compilar uma imagem pequena com um script de shell. Execute-o no Linux, em um Mac ou no WSL com o Docker e use a arquitetura `amd64`:
 
 ```sh
 git clone https://github.com/delinoio/mono.git

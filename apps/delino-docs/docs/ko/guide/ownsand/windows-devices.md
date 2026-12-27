@@ -66,7 +66,9 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 ## Linux 기본 이미지 추가
 
-이미지 빌드에는 셸 스크립트를 사용합니다. Docker가 설치된 Linux, Mac 또는 WSL에서 스크립트를 실행하고 아키텍처로 `amd64`를 사용합니다.
+[Delino가 제공하는 이미지](/ko/guide/ownsand/base-images#download-the-linux-image)를 사용하려면 `.\ownsand-agent.exe image install`을 실행하세요. Windows 기본 이미지가 필요하면 [Windows 기본 이미지](#windows-base-image)로 넘어가세요.
+
+작은 이미지는 셸 스크립트로 직접 빌드할 수도 있습니다. Docker가 설치된 Linux, Mac 또는 WSL에서 스크립트를 실행하고 아키텍처로 `amd64`를 사용합니다.
 
 ```sh
 git clone https://github.com/delinoio/mono.git

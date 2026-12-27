@@ -66,7 +66,9 @@ Do all steps in PowerShell as administrator.
 
 ## Add the Linux base image
 
-The image build is a shell script. Run it on Linux, on a Mac, or in WSL with Docker, and use the architecture `amd64`:
+To use the [image that Delino provides](/guide/ownsand/base-images#download-the-linux-image), run `.\ownsand-agent.exe image install`, and go to [the Windows base image](#windows-base-image) if you need it.
+
+You can also build a small image with a shell script. Run it on Linux, on a Mac, or in WSL with Docker, and use the architecture `amd64`:
 
 ```sh
 git clone https://github.com/delinoio/mono.git

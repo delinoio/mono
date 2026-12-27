@@ -7,7 +7,7 @@
 您需要：
 
 - 一台配备 `amd64` 或 `arm64` 处理器、安装了 `systemd`、拥有 root 访问权限且支持硬件虚拟化的 Linux 机器。云虚拟机只有在支持嵌套虚拟化时才能使用。
-- Git、Docker 和 Go 1.26 或更高版本，用于构建基础镜像。您可以在另一台计算机上构建镜像，然后将其复制过来。
+- Git、Docker 和 Go 1.26 或更高版本，用于构建基础镜像。您可以在另一台计算机上构建镜像，然后将其复制过来。如果您[下载 Delino 提供的镜像](/zh-Hans/guide/ownsand/base-images#download-the-linux-image)，则不需要这些工具。
 - 一个 Delino 账号。首次登录时即可创建。
 
 确认机器可以访问 KVM：
@@ -59,6 +59,8 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 
 ## 4. 构建基础镜像 {#build-the-base-image}
 
+Delino 还提供经过签名的 Linux 镜像，其中包含 Debian、`apt-get`、Git 和 `curl`。如果使用该镜像，请跳过本步骤。在第 5 步中，运行 `sudo ownsand-agent image install`，代替创建镜像目录和复制文件的两条命令。
+
 构建时会下载并编译 Linux 内核，因此在配置较低的机器上可能需要很长时间。
 
 ```sh
@@ -97,7 +99,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
    sudo ownsand-agent status
    ```
 
-   连接状态为 `connected`，`base images` 显示 `BASE_IMAGE_LINUX`，每项检查的结果均为 `passed`。如果有检查未通过，请参阅[故障排除](/zh-Hans/guide/ownsand/troubleshooting#device-checks)。
+   连接状态为 `connected`，`base images` 列出 `linux`，每项检查的结果均为 `passed`。如果有检查未通过，请参阅[故障排除](/zh-Hans/guide/ownsand/troubleshooting#device-checks)。
 
 ## 6. 设置设备限额 {#set-the-limits}
 

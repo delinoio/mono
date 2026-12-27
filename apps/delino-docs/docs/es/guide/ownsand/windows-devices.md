@@ -66,7 +66,9 @@ Realice todos los pasos en PowerShell como administrador.
 
 ## Añadir la imagen base de Linux
 
-La imagen se crea con un script de shell. Ejecútelo en Linux, en un Mac o en WSL con Docker y use la arquitectura `amd64`:
+Para usar la [imagen que proporciona Delino](/es/guide/ownsand/base-images#download-the-linux-image), ejecute `.\ownsand-agent.exe image install`. Si necesita la imagen base de Windows, continúe en [la imagen base de Windows](#windows-base-image).
+
+También puede crear una imagen pequeña con un script de shell. Ejecútelo en Linux, en un Mac o en WSL con Docker y use la arquitectura `amd64`:
 
 ```sh
 git clone https://github.com/delinoio/mono.git

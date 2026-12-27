@@ -47,6 +47,8 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 
 ## 添加 Linux 基础镜像
 
+如果使用 [Delino 提供的镜像](/zh-Hans/guide/ownsand/base-images#download-the-linux-image)，请运行 `sudo ownsand-agent image install`，并跳过下面两个步骤。如果要自行构建小型镜像，请执行以下步骤：
+
 1. 在这台 Mac 或其他计算机上构建 `arm64` 镜像。构建需要 Git、Go 1.26 或更高版本以及 Docker。
 
    ```sh

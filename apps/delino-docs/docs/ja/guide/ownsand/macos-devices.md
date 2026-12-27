@@ -47,6 +47,8 @@ Firecracker などのハイパーバイザーは必要ありません。
 
 ## Linux ベースイメージの追加
 
+[Delino が提供するイメージ](/ja/guide/ownsand/base-images#download-the-linux-image)を使う場合は、`sudo ownsand-agent image install` を実行し、以下の 2 つの手順は省略してください。小容量のイメージを自分でビルドする場合は、次の手順に従います。
+
 1. この Mac または別のコンピューターで `arm64` イメージをビルドします。ビルドには Git、Go 1.26 以降、Docker が必要です。
 
    ```sh

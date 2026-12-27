@@ -7,7 +7,7 @@ Neste guia, você adiciona um dispositivo Linux, cria um sandbox nele e executa 
 Você precisa de:
 
 - Uma máquina Linux com processador `amd64` ou `arm64`, `systemd`, acesso root e virtualização de hardware. Uma máquina virtual na nuvem só funciona se for compatível com a virtualização aninhada.
-- Git, Docker e Go 1.26 ou posterior para compilar a imagem base. Você pode compilar a imagem em outro computador e copiá-la.
+- Git, Docker e Go 1.26 ou posterior para compilar a imagem base. Você pode compilar a imagem em outro computador e copiá-la. Você não precisa dessas ferramentas se [baixar a imagem](/pt-BR/guide/ownsand/base-images#download-the-linux-image) que a Delino fornece.
 - Uma conta Delino. Você pode criá-la ao entrar.
 
 Verifique se a máquina tem acesso ao KVM:
@@ -59,6 +59,8 @@ Siga estas etapas na máquina Linux.
 
 ## 4. Compile a imagem base {#build-the-base-image}
 
+A Delino também fornece uma imagem Linux assinada com Debian, `apt-get`, Git e `curl`. Para usá-la, pule esta etapa. Na etapa 5, execute `sudo ownsand-agent image install` no lugar dos dois comandos que criam o diretório de imagens e copiam os arquivos.
+
 O processo de compilação baixa e compila um kernel Linux, por isso pode levar bastante tempo em uma máquina com poucos recursos.
 
 ```sh
@@ -97,7 +99,7 @@ Essa imagem pequena inclui um shell e os comandos básicos do BusyBox, mas não 
    sudo ownsand-agent status
    ```
 
-   O estado da conexão é `connected`, o campo `base images` exibe `BASE_IMAGE_LINUX` e o resultado de cada verificação é `passed`. Se alguma verificação falhar, consulte [Solução de problemas](/pt-BR/guide/ownsand/troubleshooting#device-checks).
+   O estado da conexão é `connected`, o campo `base images` exibe `linux` e o resultado de cada verificação é `passed`. Se alguma verificação falhar, consulte [Solução de problemas](/pt-BR/guide/ownsand/troubleshooting#device-checks).
 
 ## 6. Defina os limites do dispositivo {#set-the-limits}
 
