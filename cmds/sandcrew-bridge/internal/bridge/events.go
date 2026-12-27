@@ -28,7 +28,7 @@ func (b *Bridge) emit(event *sandcrewv1.BridgeEvent) bool {
 // wait for a reaction to it, such as the answer to a permission request. ok
 // is false when the log failed and the bridge stops.
 func (b *Bridge) publish(event *sandcrewv1.BridgeEvent) (published, ok bool) {
-	err := b.appendBounded(event)
+	originalLineBytes, err := b.appendBounded(event)
 	if errors.Is(err, eventlog.ErrEncode) {
 		// Only this event is lost; the log is intact. Record one protocol
 		// error with a fixed message (the event content is agent data and is
@@ -49,6 +49,7 @@ func (b *Bridge) publish(event *sandcrewv1.BridgeEvent) (published, ok bool) {
 		// message and keep the session alive.
 		b.logger.Warn("event line is over the line limit and cannot be bounded; dropping it",
 			"error_kind", "EVENT_LINE_TOO_LONG", "event_kind", eventKind(event),
+			"original_line_bytes", originalLineBytes,
 			"line_limit_bytes", eventlog.MaxLineBytes)
 		err = b.log.Append(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_BridgeError{BridgeError: &sandcrewv1.BridgeError{
 			Kind:    sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR,
@@ -87,15 +88,19 @@ func (b *Bridge) publish(event *sandcrewv1.BridgeEvent) (published, ok bool) {
 // eventlog.ErrLineTooLong and the caller records a fixed protocol error.
 // The log holds only the bounded copy: the omitted content is dropped, and
 // never written to the log, to stdout or to bridge.log.
-func (b *Bridge) appendBounded(event *sandcrewv1.BridgeEvent) error {
-	err := b.log.Append(event)
+//
+// originalLineBytes is the encoded line length (with the final newline) of the
+// event before any bounding, and is set only when that line was over the
+// limit. The caller needs it for the warning of a dropped event, because the
+// error of the last append attempt carries the size of a bounded copy.
+func (b *Bridge) appendBounded(event *sandcrewv1.BridgeEvent) (originalLineBytes int, err error) {
+	err = b.log.Append(event)
 	if !errors.Is(err, eventlog.ErrLineTooLong) {
-		return err
+		return 0, err
 	}
 	var tooLong *eventlog.LineTooLongError
-	lineBytes := 0
 	if errors.As(err, &tooLong) {
-		lineBytes = tooLong.Bytes
+		originalLineBytes = tooLong.Bytes
 	}
 	for _, maxBytes := range eventlog.BoundCaps {
 		bounded, changed := eventlog.BoundedClone(event, maxBytes)
@@ -113,15 +118,15 @@ func (b *Bridge) appendBounded(event *sandcrewv1.BridgeEvent) error {
 				"error_kind", "EVENT_LINE_BOUNDED",
 				"event_kind", eventKind(event),
 				"sequence", boundedEvent.GetSequence(),
-				"original_line_bytes", lineBytes,
+				"original_line_bytes", originalLineBytes,
 				"max_string_bytes", maxBytes,
 				"line_limit_bytes", eventlog.MaxLineBytes)
 			proto.Reset(event)
 			proto.Merge(event, boundedEvent)
 		}
-		return err
+		return originalLineBytes, err
 	}
-	return err
+	return originalLineBytes, err
 }
 
 func (b *Bridge) failed() bool {

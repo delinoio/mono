@@ -3,7 +3,9 @@
 package bridge
 
 import (
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -121,6 +123,44 @@ func TestUnboundableEventBecomesAProtocolError(t *testing.T) {
 		t.Fatalf("exit code %d", code)
 	}
 	h.checkLineLimit()
+}
+
+// The warning of a dropped event names the original line size, which the
+// operator needs to see how far over the limit the event was. The record holds
+// no event content.
+func TestDroppedEventWarningIncludesTheOriginalLineSize(t *testing.T) {
+	h := newHarness(t)
+	var logs syncBuffer
+	h.cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	h.run()
+	h.waitIdle()
+	h.write(prompt("oversize unboundable event"))
+	h.waitTurnEnded()
+	h.stop()
+	var records []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if record["error_kind"] == "EVENT_LINE_TOO_LONG" {
+			records = append(records, record)
+		}
+	}
+	if len(records) != 1 {
+		t.Fatalf("%d EVENT_LINE_TOO_LONG records, want 1", len(records))
+	}
+	record := records[0]
+	original, ok := record["original_line_bytes"].(float64)
+	if !ok || original <= eventlog.MaxLineBytes {
+		t.Fatalf("original_line_bytes = %v, want a number over %d", record["original_line_bytes"], eventlog.MaxLineBytes)
+	}
+	if record["event_kind"] != "plan" || record["line_limit_bytes"] != float64(eventlog.MaxLineBytes) {
+		t.Fatalf("record %v", record)
+	}
+	if _, ok := record["sequence"]; ok {
+		t.Fatalf("a dropped event has no sequence, record %v", record)
+	}
 }
 
 // In ASK mode, a permission request whose event cannot fit the line limit even
