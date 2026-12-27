@@ -4,7 +4,7 @@ pageType: home
 hero:
   name: Delino
   text: 运行在自有硬件上的开发者工具
-  tagline: 通过自己的网关发送模型请求，创建隔离的沙箱，并在自己的机器上运行 CI 作业和编码智能体。
+  tagline: 通过自己的网关发送模型请求，创建隔离的沙箱，并在自己的机器上运行 CI 作业和编程智能体。
   actions:
     - theme: brand
       text: 阅读文档
