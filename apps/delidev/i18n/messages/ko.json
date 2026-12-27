@@ -426,6 +426,7 @@
   "admin.scope": "범위",
   "admin.scope.org": "조직",
   "admin.scope.user": "개인 (본인 전용)",
+  "admin.secretAlreadyExists": "같은 이름의 세션 시크릿이 이미 존재합니다.",
   "admin.secretDeleted": "세션 시크릿을 삭제했습니다.",
   "admin.secretName": "환경 변수 이름",
   "admin.secretSaved": "세션 시크릿을 저장했습니다.",

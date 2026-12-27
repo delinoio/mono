@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { durationFromMs } from "@bufbuild/protobuf/wkt";
-import { createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import {
   OrganizationKind,
@@ -1015,6 +1015,7 @@ function AddSessionSecretDialog({
   const { t } = useI18n();
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
+  const [nameError, setNameError] = useState<string | undefined>(undefined);
 
   const save = useMutation({
     mutationFn: () =>
@@ -1022,20 +1023,35 @@ function AddSessionSecretDialog({
         organizationId,
         name: name.trim(),
         value,
-        writeMode: SessionSecretWriteMode.UNSPECIFIED,
+        writeMode: SessionSecretWriteMode.CREATE,
       }),
     onSuccess: () => {
       setName("");
       setValue("");
+      setNameError(undefined);
       onOpenChange(false);
       toast.success(t("admin.secretSaved"));
       onSaved();
     },
-    onError: () => toast.error(t("error.internal")),
+    onError: (err) => {
+      if (err instanceof ConnectError && err.code === Code.AlreadyExists) {
+        const message = t("admin.secretAlreadyExists");
+        setNameError(message);
+        toast.error(message);
+        return;
+      }
+      toast.error(t("error.internal"));
+    },
   });
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setNameError(undefined);
+        onOpenChange(next);
+      }}
+    >
       <DialogContent>
         <DialogTitle>{t("admin.addSecret")}</DialogTitle>
         <DialogDescription>{t("admin.addSecretHelp")}</DialogDescription>
@@ -1043,7 +1059,11 @@ function AddSessionSecretDialog({
           <TextField
             label={t("admin.secretName")}
             value={name}
-            onValueChange={setName}
+            onValueChange={(next) => {
+              setName(next);
+              if (nameError) setNameError(undefined);
+            }}
+            error={nameError}
             placeholder="GITHUB_TOKEN"
           />
           <Textarea

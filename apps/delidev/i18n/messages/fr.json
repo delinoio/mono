@@ -426,6 +426,7 @@
   "admin.scope": "Portée",
   "admin.scope.org": "Organisation",
   "admin.scope.user": "Personnel (vous uniquement)",
+  "admin.secretAlreadyExists": "Un secret de session portant ce nom existe déjà.",
   "admin.secretDeleted": "Secret de session supprimé.",
   "admin.secretName": "Nom de la variable d'environnement",
   "admin.secretSaved": "Secret de session enregistré.",

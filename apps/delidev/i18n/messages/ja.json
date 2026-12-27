@@ -426,6 +426,7 @@
   "admin.scope": "スコープ",
   "admin.scope.org": "組織",
   "admin.scope.user": "個人（自分のみ）",
+  "admin.secretAlreadyExists": "この名前のセッションシークレットは既に存在します。",
   "admin.secretDeleted": "セッションシークレットを削除しました。",
   "admin.secretName": "環境変数名",
   "admin.secretSaved": "セッションシークレットを保存しました。",

@@ -426,6 +426,7 @@
   "admin.scope": "作用域",
   "admin.scope.org": "组织",
   "admin.scope.user": "个人（仅限本人）",
+  "admin.secretAlreadyExists": "同名的会话密钥已存在。",
   "admin.secretDeleted": "会话密钥已删除。",
   "admin.secretName": "环境变量名",
   "admin.secretSaved": "会话密钥已保存。",

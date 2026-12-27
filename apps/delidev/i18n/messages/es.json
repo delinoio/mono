@@ -426,6 +426,7 @@
   "admin.scope": "Ámbito",
   "admin.scope.org": "Organización",
   "admin.scope.user": "Personal (solo usted)",
+  "admin.secretAlreadyExists": "Ya existe un secreto de sesión con este nombre.",
   "admin.secretDeleted": "Secreto de sesión eliminado.",
   "admin.secretName": "Nombre de la variable de entorno",
   "admin.secretSaved": "Secreto de sesión guardado.",

@@ -2534,6 +2534,7 @@ test("invites organization members and creates session secrets in Workspace Admi
           organizationId: "org",
           name: "API_TOKEN",
           value: "super-secret",
+          writeMode: "SESSION_SECRET_WRITE_MODE_CREATE",
         }),
       }),
     ),
@@ -2572,6 +2573,96 @@ test("preserves unlimited paused-session retention when saving SandCrew settings
   expect(
     (updates[0]!.settings as Record<string, unknown>).pausedSessionRetention,
   ).toEqual({ unlimited: true });
+});
+
+test("uses CREATE writeMode and handles already_exists when adding a session secret", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListSessions") {
+        return { status: 200, body: JSON.stringify({ sessions: [] }) };
+      }
+      if (name === "ListOrganizationMembers") {
+        return { status: 200, body: JSON.stringify({ members: [] }) };
+      }
+      if (name === "ListVendorCredentials") {
+        return { status: 200, body: JSON.stringify({ credentials: [] }) };
+      }
+      if (name === "ListSessionSecrets") {
+        return { status: 200, body: JSON.stringify({ secrets: [] }) };
+      }
+      if (name === "SetSessionSecret") {
+        calls.push(body as Record<string, unknown>);
+        return {
+          status: 409,
+          body: JSON.stringify({
+            code: "already_exists",
+            message: "A session secret with this name already exists.",
+          }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/admin");
+  fireEvent.click(
+    await screen.findByRole("tab", { name: "Credentials & Secrets" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Add session secret/ }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.input(within(dialog).getByLabelText("Environment variable name"), {
+    target: { value: "EXISTING_TOKEN" },
+  });
+  fireEvent.input(within(dialog).getByLabelText("Secret value"), {
+    target: { value: "new-value" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0]).toMatchObject({
+    organizationId: "org",
+    name: "EXISTING_TOKEN",
+    writeMode: "SESSION_SECRET_WRITE_MODE_CREATE",
+  });
+  expect(
+    await within(dialog).findByText(
+      "A session secret with this name already exists.",
+    ),
+  ).toBeTruthy();
 });
 
 test("displays prepaid credits in Account & Billing and opens Polar checkout on top-up", async () => {
