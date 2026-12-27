@@ -3,12 +3,14 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -179,6 +181,106 @@ func TestManagementAuthentication(t *testing.T) {
 		if _, err := api.authenticate(t.Context(), h); err == nil {
 			t.Fatal("accepted duplicate authorization")
 		}
+	}
+}
+
+func TestAuthenticationFailureDetails(t *testing.T) {
+	validator, token := testAuth(t)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	// The failures happen before any database use, so empty controls suffice.
+	api := server{validator: validator, control: &controlPlane{}}
+	srv := httptest.NewServer(api.handler())
+	t.Cleanup(srv.Close)
+	management := gatewayv1connect.NewManagementServiceClient(srv.Client(), srv.URL, connect.WithProtoJSON())
+	cloud := gatewayv1connect.NewCloudServiceClient(srv.Client(), srv.URL, connect.WithProtoJSON())
+	secret := token("alice", "other")
+	for _, tc := range []struct {
+		name    string
+		raw     string
+		code    connect.Code
+		outcome string
+	}{
+		{"invalid token", "invalid", connect.CodeUnauthenticated, "authentication_required"},
+		{"machine token", token("client", "gateway:manage"), connect.CodeUnauthenticated, "authentication_required"},
+		{"missing scope", secret, connect.CodePermissionDenied, "permission_denied"},
+	} {
+		calls := map[string]func() error{
+			"execute": func() error {
+				req := connect.NewRequest(&v1.ExecuteRequest{Action: "identity.list", InputJson: "{}"})
+				req.Header().Set("Authorization", "Bearer "+tc.raw)
+				_, err := management.Execute(t.Context(), req)
+				return err
+			},
+			"register": func() error {
+				req := connect.NewRequest(&v1.RegisterInstallationRequest{Name: "home"})
+				req.Header().Set("Authorization", "Bearer "+tc.raw)
+				_, err := cloud.RegisterInstallation(t.Context(), req)
+				return err
+			},
+		}
+		for call, run := range calls {
+			err := run()
+			var rpc *connect.Error
+			if !errors.As(err, &rpc) || rpc.Code() != tc.code {
+				t.Fatalf("%s %s returned %v", tc.name, call, err)
+			}
+			id := rpc.Meta().Get("X-Request-ID")
+			if id == "" || len(rpc.Details()) != 1 {
+				t.Fatalf("%s %s lacks request ID or detail: %v", tc.name, call, err)
+			}
+			value, err := rpc.Details()[0].Value()
+			if err != nil {
+				t.Fatal(err)
+			}
+			failure := value.(*v1.Failure)
+			if failure.RequestId != id || failure.Code != tc.outcome || failure.Retryable {
+				t.Errorf("%s %s failure %v does not match request ID %s", tc.name, call, failure, id)
+			}
+			if !strings.Contains(logs.String(), `"request_id":"`+id+`"`) {
+				t.Errorf("%s %s did not log request ID %s", tc.name, call, id)
+			}
+		}
+	}
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var entry map[string]any
+		if json.Unmarshal([]byte(line), &entry) != nil || entry["msg"] != "auth_rejected" {
+			continue
+		}
+		if entry["request_id"] == "" || entry["outcome"] == nil || entry["retryable"] != false {
+			t.Errorf("incomplete log %s", line)
+		}
+	}
+	if strings.Contains(logs.String(), secret) || strings.Contains(logs.String(), "Bearer") {
+		t.Error("log contains the credential")
+	}
+}
+
+func TestAuthenticationAcceptedLogsRequestID(t *testing.T) {
+	validator, token := testAuth(t)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	api := server{validator: validator}
+	raw := token("alice", "gateway:manage")
+	if _, err := api.authenticate(t.Context(), http.Header{"Authorization": {"Bearer " + raw}}); err != nil {
+		t.Fatal(err)
+	}
+	logged := false
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var entry map[string]any
+		if json.Unmarshal([]byte(line), &entry) == nil && entry["msg"] == "auth_accepted" {
+			logged = entry["request_id"] != nil && entry["request_id"] != ""
+		}
+	}
+	if !logged {
+		t.Fatalf("auth_accepted lacks a request ID: %s", logs.String())
+	}
+	if strings.Contains(logs.String(), raw) {
+		t.Error("log contains the token")
 	}
 }
 

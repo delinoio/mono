@@ -70,6 +70,8 @@ Browsers can call the Connect services only from the origins in `CORS_ORIGINS`. 
 
 Use shared telemetry for structured logs, runtime metrics and error reports. Enable OTLP, GlitchTip and Pyroscope with the [standard server settings](repository-defaults.md). Log request IDs and fixed outcomes. Never record headers, bodies, provider responses or secret values.
 
+When the service rejects a Logto user on `ManagementService/Execute` or `CloudService`, it generates a request ID. The error carries the ID in `X-Request-ID` and in a `Failure` detail with a common code and `retryable` set to false. An invalid token or a machine token gets `authentication_required`. A missing `gateway:manage` scope gets `permission_denied`. The `auth_rejected` record logs the same request ID, outcome and retryability, and `auth_accepted` logs a request ID.
+
 ## Build and Test
 
 Run `pnpm dev` or `pnpm --filter @servers/gateway-api dev` to serve the Cloud API at `http://127.0.0.1:18800`. The [web console](apps-delino-gateway-cloud-foundation.md) uses `https://console.delino.localhost`. The [self-hosted Gateway](servers-delino-gateway-contract.md#build-and-test) uses `https://gateway.oss.localhost`.

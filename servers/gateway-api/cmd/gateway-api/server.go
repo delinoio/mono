@@ -17,6 +17,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/productaccess"
+	"github.com/google/uuid"
 )
 
 type server struct {
@@ -70,17 +71,42 @@ func bearer(h http.Header) string {
 	return token
 }
 
+// authOutcome is a common Failure code. The Gateway engine uses the same
+// names for the same outcomes on the service-token path.
+type authOutcome string
+
+const (
+	outcomeAuthenticationRequired authOutcome = "authentication_required"
+	outcomePermissionDenied       authOutcome = "permission_denied"
+)
+
+// authRejected builds the error of a rejected Logto user. It carries the request
+// ID in the X-Request-ID header and in a Failure detail, and logs the same ID
+// with the fixed outcome. It never records the header or the token.
+func authRejected(ctx context.Context, id string, code connect.Code, outcome authOutcome, message string) error {
+	const retryable = false
+	slog.WarnContext(ctx, "auth_rejected", "request_id", id, "outcome", string(outcome), "retryable", retryable)
+	rpc := connect.NewError(code, errors.New(message))
+	rpc.Meta().Set("X-Request-ID", id)
+	rpc.Meta().Set("Cache-Control", "no-store")
+	if detail, err := connect.NewErrorDetail(&v1.Failure{RequestId: id, Code: string(outcome), Retryable: retryable}); err == nil {
+		rpc.AddDetail(detail)
+	} else {
+		slog.ErrorContext(ctx, "auth_failure_detail_failed", "request_id", id)
+	}
+	return rpc
+}
+
 func (s *server) subject(ctx context.Context, h http.Header) (string, error) {
+	id := uuid.Must(uuid.NewV7()).String()
 	user, err := s.validator.Validate(ctx, bearer(h))
 	if err != nil || user.MachineToMachine() {
-		slog.WarnContext(ctx, "auth_rejected", "reason", "user_token_required")
-		return "", connect.NewError(connect.CodeUnauthenticated, errors.New("user access token required"))
+		return "", authRejected(ctx, id, connect.CodeUnauthenticated, outcomeAuthenticationRequired, "user access token required")
 	}
 	if !user.HasScope("gateway:manage") {
-		slog.WarnContext(ctx, "auth_rejected", "reason", "scope")
-		return "", connect.NewError(connect.CodePermissionDenied, errors.New("gateway:manage required"))
+		return "", authRejected(ctx, id, connect.CodePermissionDenied, outcomePermissionDenied, "gateway:manage required")
 	}
-	slog.InfoContext(ctx, "auth_accepted", "subject", user.Subject)
+	slog.InfoContext(ctx, "auth_accepted", "request_id", id, "subject", user.Subject)
 	if s.directory == nil && len(h.Values(productaccess.OrganizationHeader)) != 0 {
 		return "", accessDenied()
 	}
