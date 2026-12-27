@@ -52,7 +52,8 @@ func TestAccountProfileLifecycle(t *testing.T) {
 	alex := env.AccountClient(env.Issuer.UserToken(t, "usr_alex"))
 	bob := env.AccountClient(env.Issuer.UserToken(t, "usr_bob"))
 
-	// First read hydrates defaults from Logto directory.
+	// First read hydrates defaults from Logto directory and reserves the
+	// directory username in account_profiles so another user cannot claim it.
 	got, err := alex.GetProfile(ctx, connect.NewRequest(&accountsv1.GetProfileRequest{}))
 	if err != nil {
 		t.Fatalf("GetProfile: %v", err)
@@ -63,6 +64,51 @@ func TestAccountProfileLifecycle(t *testing.T) {
 		got.Msg.Profile.PrimaryEmail != "alex@delino.io" ||
 		!got.Msg.Profile.EmailVerified {
 		t.Fatalf("unexpected initial profile: %+v", got.Msg.Profile)
+	}
+
+	// Another user cannot steal Alex's hydrated username.
+	_, err = bob.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+		DisplayName: "Bob",
+		Username:    "alexlogto",
+	}))
+	assertCode(t, err, connect.CodeAlreadyExists)
+
+	// Alex can save their own hydrated username without conflict.
+	if _, err := alex.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+		DisplayName: "Alex From Logto",
+		Username:    "alexlogto",
+	})); err != nil {
+		t.Fatalf("UpdateProfile keeping hydrated username: %v", err)
+	}
+
+	// If another user already claimed a handle before a directory user first
+	// calls GetProfile, hydration reconciles the conflict by clearing the
+	// duplicate handle rather than exposing the same handle to both users.
+	if _, err := bob.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+		DisplayName: "Bob",
+		Username:    "charlielogto",
+	})); err != nil {
+		t.Fatalf("Bob UpdateProfile claiming charlielogto: %v", err)
+	}
+	env.Directory.Set("usr_charlie", directory.User{
+		PrimaryEmail:  "charlie@delino.io",
+		EmailVerified: true,
+		Name:          "Charlie",
+		Username:      "charlielogto",
+	})
+	charlie := env.AccountClient(env.Issuer.UserToken(t, "usr_charlie"))
+	charlieGot, err := charlie.GetProfile(ctx, connect.NewRequest(&accountsv1.GetProfileRequest{}))
+	if err != nil {
+		t.Fatalf("Charlie GetProfile: %v", err)
+	}
+	if charlieGot.Msg.Profile.Username != "" {
+		t.Fatalf("expected conflicting hydrated username to be cleared, got %q", charlieGot.Msg.Profile.Username)
+	}
+	if _, err := charlie.UpdateProfile(ctx, connect.NewRequest(&accountsv1.UpdateProfileRequest{
+		DisplayName: "Charlie Updated",
+		Username:    charlieGot.Msg.Profile.Username,
+	})); err != nil {
+		t.Fatalf("Charlie UpdateProfile saving reconciled profile: %v", err)
 	}
 
 	// Update profile with a valid PNG data URI avatar.

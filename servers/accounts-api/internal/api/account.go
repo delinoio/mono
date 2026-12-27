@@ -222,6 +222,74 @@ func (s *Service) recordAccountAudit(ctx context.Context, tx pgx.Tx, userID, kin
 	return err
 }
 
+func (h *AccountHandler) hydrateProfile(ctx context.Context, userID string, dirUser directory.User) (displayName, username, avatarURL string, createTime, updateTime time.Time, err error) {
+	candidate := strings.ToLower(strings.TrimSpace(dirUser.Username))
+	if candidate != "" {
+		if _, vErr := accountUsername(candidate); vErr != nil {
+			candidate = ""
+		}
+	}
+	now := h.timestamp()
+	initialCreate := now
+	if !dirUser.CreatedAt.IsZero() {
+		initialCreate = dirUser.CreatedAt.UTC().Truncate(time.Microsecond)
+	}
+
+	tx, err := h.db.Pool.Begin(ctx)
+	if err != nil {
+		return "", "", "", time.Time{}, time.Time{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('account_profile:' || $1, 0))`, userID); err != nil {
+		return "", "", "", time.Time{}, time.Time{}, err
+	}
+
+	var deleting bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = $1)`, userID).Scan(&deleting); err != nil {
+		return "", "", "", time.Time{}, time.Time{}, err
+	}
+	if deleting {
+		return dirUser.Name, "", dirUser.Avatar, dirUser.CreatedAt, time.Time{}, nil
+	}
+
+	// Reserve the directory username in account_profiles before exposing it so
+	// hydration and UpdateProfile share one uniqueness namespace.
+	err = tx.QueryRow(ctx, `INSERT INTO account_profiles (user_id, display_name, username, avatar_url, create_time, update_time)
+		VALUES ($1, $2, $3, $4, $5, $5)
+		ON CONFLICT DO NOTHING
+		RETURNING display_name, username, avatar_url, create_time, update_time`,
+		userID, dirUser.Name, candidate, dirUser.Avatar, initialCreate).
+		Scan(&displayName, &username, &avatarURL, &createTime, &updateTime)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Either a concurrent request already created this user's row or
+		// another user already claimed candidate in account_profiles.
+		err = tx.QueryRow(ctx, `SELECT display_name, username, avatar_url, create_time, update_time
+			FROM account_profiles WHERE user_id = $1`, userID).
+			Scan(&displayName, &username, &avatarURL, &createTime, &updateTime)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = tx.QueryRow(ctx, `INSERT INTO account_profiles (user_id, display_name, username, avatar_url, create_time, update_time)
+				VALUES ($1, $2, '', $3, $4, $4)
+				ON CONFLICT (user_id) DO NOTHING
+				RETURNING display_name, username, avatar_url, create_time, update_time`,
+				userID, dirUser.Name, dirUser.Avatar, initialCreate).
+				Scan(&displayName, &username, &avatarURL, &createTime, &updateTime)
+			if errors.Is(err, pgx.ErrNoRows) {
+				err = tx.QueryRow(ctx, `SELECT display_name, username, avatar_url, create_time, update_time
+					FROM account_profiles WHERE user_id = $1`, userID).
+					Scan(&displayName, &username, &avatarURL, &createTime, &updateTime)
+			}
+		}
+	}
+	if err != nil {
+		return "", "", "", time.Time{}, time.Time{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", "", "", time.Time{}, time.Time{}, err
+	}
+	return displayName, username, avatarURL, createTime, updateTime, nil
+}
+
 func (h *AccountHandler) GetProfile(ctx context.Context, _ *connect.Request[accountsv1.GetProfileRequest]) (*connect.Response[accountsv1.GetProfileResponse], error) {
 	userID, err := callerUserID(ctx)
 	if err != nil {
@@ -241,11 +309,9 @@ func (h *AccountHandler) GetProfile(ctx context.Context, _ *connect.Request[acco
 
 	dirUser, hasDir := h.lookupDirectoryUser(ctx, userID)
 	if !rowFound && hasDir {
-		displayName = dirUser.Name
-		username = dirUser.Username
-		avatarURL = dirUser.Avatar
-		if !dirUser.CreatedAt.IsZero() {
-			createTime = dirUser.CreatedAt
+		displayName, username, avatarURL, createTime, updateTime, err = h.hydrateProfile(ctx, userID, dirUser)
+		if err != nil {
+			return nil, h.internal(ctx, "get_profile.hydrate", err)
 		}
 	}
 
@@ -644,7 +710,6 @@ func (h *AccountHandler) buildDataExportPayload(ctx context.Context, tx pgx.Tx, 
 	prof := exportedProfile{
 		UserID:       userID,
 		DisplayName:  dirUser.Name,
-		Username:     dirUser.Username,
 		PrimaryEmail: dirUser.PrimaryEmail,
 	}
 	var dbDisplayName, dbUsername string
@@ -654,6 +719,15 @@ func (h *AccountHandler) buildDataExportPayload(ctx context.Context, tx pgx.Tx, 
 		prof.Username = dbUsername
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
+	} else if candidate, vErr := accountUsername(strings.ToLower(strings.TrimSpace(dirUser.Username))); vErr == nil && candidate != "" {
+		var taken bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_profiles WHERE lower(username) = $1 AND user_id <> $2)`,
+			candidate, userID).Scan(&taken); err != nil {
+			return "", err
+		}
+		if !taken {
+			prof.Username = candidate
+		}
 	}
 
 	prefs := exportedPreferences{
