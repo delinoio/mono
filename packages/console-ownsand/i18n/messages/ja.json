@@ -397,6 +397,7 @@
   "invitations.createDialog.role": "ロール",
   "invitations.secret.title": "作成した招待リンク",
   "invitations.secret.label": "招待リンク",
+  "apiKeys.personal": "個人用 API キー",
   "apiKeys.title": "API キー",
   "apiKeys.description": "CI ジョブや AI エージェントなどのプログラムは、API キーを使ってサンドボックスを管理します。API キーではメンバー情報を読み取れません。",
   "apiKeys.create": "API キーを作成",

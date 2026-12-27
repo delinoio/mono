@@ -804,6 +804,54 @@ describe("roles", () => {
 });
 
 describe("API keys", () => {
+  test("a shared member can list, create and revoke only personal keys", async () => {
+    renderConsole("/studio/ownsand/api-keys", {
+      mount: { slug: "studio", organizationId: MOCK_IDS.northwind },
+    });
+    await screen.findByText("No API keys");
+    expect(screen.getByRole("link", { name: "API keys" })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Personal API keys" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "Organization" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Create API key" }));
+    fireEvent.input(await screen.findByRole("textbox", { name: "Name" }), {
+      target: { value: "my-runner" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Your new API key",
+    });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Revoke API key my-runner/ }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke key" }));
+    await screen.findByText("Revoked");
+    expect(screen.queryByRole("button", { name: /Revoke API key/ })).toBeNull();
+  });
+
+  test("an owner switches scopes without reusing the other key list", async () => {
+    const transport = createMockTransport();
+    const organizationId = MOCK_IDS.acme;
+    await createClient(ApiKeyService, transport).createApiKey(
+      { organizationId, name: "my-runner" },
+      { headers: { "Delino-Key-Scope": "personal" } },
+    );
+    renderConsole("/studio/ownsand/api-keys", {
+      mount: { slug: "studio", organizationId },
+      transport,
+    });
+    await screen.findByText("ci-runner");
+    expect(screen.queryByText("my-runner")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Personal API keys" }));
+    expect(screen.queryByText("ci-runner")).toBeNull();
+    await screen.findByText("my-runner");
+    fireEvent.click(screen.getByRole("radio", { name: "Organization" }));
+    expect(screen.queryByText("my-runner")).toBeNull();
+    await screen.findByText("ci-runner");
+  });
+
   test("focuses the name, shows the new key once and closes with Escape", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`);
     await screen.findByText(/ci-runner/);

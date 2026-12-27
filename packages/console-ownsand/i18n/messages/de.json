@@ -397,6 +397,7 @@
   "invitations.createDialog.role": "Rolle",
   "invitations.secret.title": "Ihr Einladungslink",
   "invitations.secret.label": "Einladungslink",
+  "apiKeys.personal": "Persönliche API-Schlüssel",
   "apiKeys.title": "API-Schlüssel",
   "apiKeys.description": "Programme wie CI-Jobs und KI-Agenten nutzen API-Schlüssel, um Sandboxes zu verwalten. Mit einem API-Schlüssel lassen sich keine Mitgliederdaten abrufen.",
   "apiKeys.create": "API-Schlüssel erstellen",

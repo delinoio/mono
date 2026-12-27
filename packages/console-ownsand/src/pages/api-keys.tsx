@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { Transport } from "@connectrpc/connect";
 import {
   createInfiniteQueryOptions,
+  TransportProvider,
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
@@ -42,6 +44,8 @@ import {
   uniqueRows,
   useFollowAllPages,
 } from "../pagination.ts";
+import { can, Permission } from "../roles.ts";
+import { useRouter } from "../router.tsx";
 import { useSecretMutation } from "../secret-mutation.ts";
 import { enumText, type MessageKey, type Text } from "../text.ts";
 
@@ -56,8 +60,78 @@ interface NameError {
   values?: Parameters<Text["t"]>[1];
 }
 
-/** Route `api-keys`: create, list and revoke organization API keys. */
+enum KeyScope {
+  Personal = "personal",
+  Organization = "organization",
+}
+
+// Connect Query includes the transport in the cache key. Keep the header
+// and the cache separate from organization keys, including during paging.
+function personalKeyTransport(base: Transport): Transport {
+  return {
+    unary(method, signal, timeout, headers, input, context) {
+      const requestHeaders = new Headers(headers);
+      if (method.parent === ApiKeyService) {
+        requestHeaders.set("Delino-Key-Scope", KeyScope.Personal);
+      }
+      return base.unary(
+        method,
+        signal,
+        timeout,
+        requestHeaders,
+        input,
+        context,
+      );
+    },
+    stream: (method, ...args) => base.stream(method, ...args),
+  };
+}
+
 export function ApiKeysPage() {
+  const { mount } = useRouter();
+  const { role } = useOrg();
+  const { t } = useI18n();
+  const base = useTransport();
+  const personal = useMemo(() => personalKeyTransport(base), [base]);
+  const [selection, setSelection] = useState(KeyScope.Organization);
+  const admin = can(role, Permission.ManageApiKeys);
+  const scope = admin ? selection : KeyScope.Personal;
+  if (!mount) return <KeyList scope={KeyScope.Organization} />;
+  return (
+    <>
+      {admin && (
+        <div className="subnav-bar">
+          <SegmentedControl
+            aria-label={t("apiKeys.title")}
+            value={scope}
+            onValueChange={(value) => {
+              if (
+                value === KeyScope.Organization ||
+                value === KeyScope.Personal
+              ) {
+                setSelection(value);
+              }
+            }}
+          >
+            <SegmentedControlItem value={KeyScope.Organization}>
+              {t("settings.organization")}
+            </SegmentedControlItem>
+            <SegmentedControlItem value={KeyScope.Personal}>
+              {t("apiKeys.personal")}
+            </SegmentedControlItem>
+          </SegmentedControl>
+        </div>
+      )}
+      <TransportProvider
+        transport={scope === KeyScope.Personal ? personal : base}
+      >
+        <KeyList key={scope} scope={scope} />
+      </TransportProvider>
+    </>
+  );
+}
+
+function KeyList({ scope }: { scope: KeyScope }) {
   const { organizationId } = useOrg();
   const [filter, setFilter] = useState<KeyFilter>(KeyFilter.All);
   const i18n = useI18n();
@@ -138,7 +212,9 @@ export function ApiKeysPage() {
   return (
     <>
       <PageHeader
-        title={t("apiKeys.title")}
+        title={t(
+          scope === KeyScope.Personal ? "apiKeys.personal" : "apiKeys.title",
+        )}
         description={t("apiKeys.description")}
         action={
           <Button onClick={() => setCreating(true)}>

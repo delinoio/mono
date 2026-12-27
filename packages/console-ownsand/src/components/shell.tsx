@@ -237,8 +237,8 @@ function NavIcon({ id }: { id: RouteId }) {
 }
 
 /** Sections of the navigation that a role may see. */
-export function visibleSections(role: Role | undefined) {
-  return SECTIONS.filter((s) => can(role, s.permission));
+export function visibleSections(role: Role | undefined, shared = false) {
+  return SECTIONS.filter((s) => canOpenSection(role, s.id, shared));
 }
 
 /**
@@ -246,7 +246,14 @@ export function visibleSections(role: Role | undefined) {
  * current section and a bookmark can name any section, so the shell checks
  * the role of the destination organization, not only the navigation.
  */
-export function canOpenSection(role: Role | undefined, id: RouteId): boolean {
+export function canOpenSection(
+  role: Role | undefined,
+  id: RouteId,
+  shared = false,
+): boolean {
+  if (shared && id === RouteId.Members) return false;
+  if (shared && id === RouteId.ApiKeys)
+    return can(role, Permission.ReadOrganization);
   const section = SECTIONS.find((s) => s.id === id);
   return section === undefined || can(role, section.permission);
 }
@@ -459,9 +466,7 @@ export function OrgShell({
         : route.id === RouteId.Device
           ? RouteId.Devices
           : route.id;
-    const allowed = visibleSections(role).filter(
-      (item) => !mount || item.id !== RouteId.Members,
-    );
+    const allowed = visibleSections(role, !!mount);
     sidebar = (
       <AppSidebar
         className="sidenav"
@@ -505,7 +510,7 @@ export function OrgShell({
       >
         {org.error ? <RefreshFailedNotice query={org} /> : null}
         <BillingBanner organizationId={organizationId} role={role} />
-        {canOpenSection(role, current) ? (
+        {canOpenSection(role, current, !!mount) ? (
           children
         ) : (
           <div className="notice notice-error" role="alert">
