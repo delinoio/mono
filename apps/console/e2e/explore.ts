@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { codex } from "@e2e-dev/acp";
-import { web } from "@e2e-dev/web";
+import { resolve } from "node:path";
 import { explore } from "e2e/runner";
-import { login, openBrowser, qa } from "./browser.ts";
+import { openBrowser } from "./browser.ts";
+import { config, root } from "./config.ts";
+import { qa } from "./state.ts";
 
 const goals: Record<string, string> = {
   console:
@@ -23,63 +25,48 @@ const goals: Record<string, string> = {
 if (process.env.CI) throw new Error("Console QA is local only.");
 const [area, cwd] = process.argv.slice(3);
 if (!Object.hasOwn(goals, area)) throw new Error("Unknown QA area");
-const browser = await openBrowser(true);
-try {
-  await login(browser.page);
-  const url =
-    area === "accounts"
-      ? qa.accounts + "/billing"
-      : qa.console + "/acme/" + (area === "console" ? "" : area);
-  await browser.page.goto(url);
-  const { endpoint } = browser;
-  const result = await explore({
-    cwd,
-    goal:
-      goals[area] +
-      " Focus on two short checks. Report only observed reproducible UX problems. Finish once you have tested the goal.",
-    maxSteps: 5,
-    timeoutMs: 300000,
-    onEvent(event) {
-      if (event.type === "explore" && event.progress.phase === "step-started")
-        console.log(area, event.progress.step.index, event.progress.step.title);
-    },
-    config: {
-      projectId: "@apps/console",
-      output: area,
-      reporters: ["list", "markdown"],
-      targets: [
-        {
-          engine: web({
-            connect: { cdpEndpoint: endpoint, reconnectEndpoint: endpoint },
-          }),
-          app: { url },
-        },
-      ],
-      agents: {
-        default: {
-          executor: codex({
-            system:
-              "Write findings and summaries in English. Use only this local QA console and its linked local Accounts application. The user is signed in. Do not sign out, follow external links, enter credentials, send mail, make purchases or start workers. External services and compute are intentionally offline.",
-            env: {
-              CODEX_API_KEY: "",
-              OPENAI_API_KEY: "",
-              DEFAULT_AUTH_REQUEST: "",
-            },
-          }),
-        },
+await using resources = new AsyncDisposableStack();
+const endpoint = await openBrowser(resources);
+const url =
+  area === "accounts"
+    ? qa.accounts + "/billing"
+    : qa.console + "/acme/" + (area === "console" ? "" : area);
+const result = await explore({
+  cwd: root,
+  session: "alice",
+  goal:
+    goals[area] +
+    " Focus on two short checks. For history checks, use Back and reopen links through the UI. The agent has no browser Forward action. Report only observed reproducible UX problems. Finish once you have tested the goal.",
+  maxSteps: 5,
+  timeoutMs: 300000,
+  onEvent(event) {
+    if (event.type === "explore" && event.progress.phase === "step-started")
+      console.log(area, event.progress.step.index, event.progress.step.title);
+  },
+  config: {
+    ...config(endpoint, url, resolve(cwd, area)),
+    agents: {
+      default: {
+        executor: codex({
+          system:
+            "Write findings and summaries in English. Use only this local QA console and its linked local Accounts application. The user is signed in. Do not sign out, follow external links, enter credentials, send mail, make purchases or start workers. External services and compute are intentionally offline.",
+          env: {
+            CODEX_API_KEY: "",
+            OPENAI_API_KEY: "",
+            DEFAULT_AUTH_REQUEST: "",
+          },
+        }),
       },
     },
-  });
-  console.log(
-    area,
-    result.status,
-    result.explore.ended,
-    result.explore.steps.length,
-    "steps",
-    result.explore.findings.length,
-    "findings",
-  );
-  process.exitCode = result.exitCode;
-} finally {
-  await browser.close();
-}
+  },
+});
+console.log(
+  area,
+  result.status,
+  result.explore.ended,
+  result.explore.steps.length,
+  "steps",
+  result.explore.findings.length,
+  "findings",
+);
+process.exitCode = result.exitCode;

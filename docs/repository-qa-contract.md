@@ -23,7 +23,7 @@ Use `codex login` to sign in with ChatGPT if needed. Exploration consumes that a
 
 The launcher generates a private Compose file with pinned images and a unique project name. It cross-compiles Linux binaries for the six APIs and builds the two web apps from their Rsbuild configs using explicit public settings. Caddy serves the apps and proxies Logto and the APIs through one dynamic IPv4 loopback port. The isolated browser resolves QA hosts and trusts the generated certificate by its public key for this run. It redirects suite navigation to local origins, blocks other requests and disables service workers. The host's DNS and certificate store stay unchanged.
 
-Postgres, Logto and the APIs use an internal Docker network. Logto and each API have separate databases. The local Logto tenant has two SPA registrations, six API resources, synthetic users, and service clients with scoped grants. The five product APIs use the Accounts directory. The browser signs in as Alice, creates Acme Robotics, switches to the personal organization and back, invites Bob, accepts in a separate browser, grants Bob OwnSand membership and checks his product menu. It verifies a successful RPC in each product under Acme and follows the billing link to Accounts. No product resource is required to make the catalog visible.
+Postgres, Logto and the APIs use an internal Docker network. Logto and each API have separate databases. The local Logto tenant has two SPA registrations, six API resources, synthetic users, and service clients with scoped grants. The five product APIs use the Accounts directory. The deterministic `e2e` suite signs in as Alice, creates Acme Robotics, switches to the personal organization and back, invites Bob, accepts in a clean browser context, grants Bob OwnSand membership and checks his product menu. It verifies a successful RPC in each product under Acme and follows the billing link to Accounts. No product resource is required to make the catalog visible.
 
 The seed creates a Linux dev session profile named `qa-linux-dev` in SandRun with no maximum lifetime. It enables that profile in SandCrew organization settings and verifies it appears in both the new session form and the SandFlow workflow editor. This exercises delegated access across APIs without starting a job. It also creates a Gateway team and checks that the default workspace opens the provider setup page.
 
@@ -31,7 +31,7 @@ The stack tests the control plane. GitHub, email, payment, object storage and mo
 
 ## Results
 
-The runner starts up to two independent browser profiles at once. Each area gets five exploration steps and a five-minute budget. The explorations share the seeded tenant.
+The runner starts up to two independent browser profiles at once. Each area runs the shared sign-in setup and restores Alice's session before Codex starts exploring. The setup supplies the generated password through an `e2e` secret. Each area gets five exploration steps and a five-minute budget. The explorations share the seeded tenant.
 
 Output lives under `apps/console/.e2e/qa/`, or `.t3-tmp/qa/` in a T3 worktree. Keep `active/` private. Each `reports/<timestamp>/` contains `summary.md`, `summary.json` and per-area runner reports with steps and available evidence. Check the actual steps, reproduce observations and compare them with the product contract before filing. Reports are local and may include test data.
 

@@ -100,6 +100,7 @@ async function up() {
     await ready();
     execFileSync(process.execPath, ["e2e/seed.ts", dir], {
       cwd: appDir,
+      env: { ...process.env, E2E_TELEMETRY_DISABLED: "1" },
       stdio: "inherit",
     });
     stop.signal.throwIfAborted();

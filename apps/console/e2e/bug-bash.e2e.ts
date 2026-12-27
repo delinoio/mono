@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, test, type Browser } from "@e2e-dev/web";
+import { expect, secrets } from "e2e";
+import { qa } from "./state.ts";
+
+const team = qa.console + "/acme/";
+const profileName = "qa-linux-dev";
+
+async function checkRpc(
+  browser: Browser,
+  service: string,
+  method: string,
+  action: () => Promise<unknown>,
+) {
+  const [response] = await Promise.all([
+    browser.waitForResponse(
+      (response) => {
+        const url = new URL(response.url);
+        return (
+          url.hostname === service + "-api.qa.test" &&
+          response.request.method !== "OPTIONS" &&
+          url.pathname.endsWith("/" + method)
+        );
+      },
+      { timeout: 15000 },
+    ),
+    action(),
+  ]);
+  expect(response.status, service + " " + method).toBe(200);
+}
+
+async function login(browser: Browser, username: "alice" | "bob") {
+  await browser.goto(qa.console);
+  const user = browser
+    .locator('input[name="identifier"],input[autocomplete="username"]')
+    .first();
+  await user.fill(username, { timeout: 15000 });
+  await user.press("Enter");
+  const password = browser.locator('input[type="password"]');
+  await expect(password).toBeVisible({ timeout: 10000 });
+  expect(new URL(await browser.url()).origin).toBe(
+    qa.env.PUBLIC_LOGTO_ENDPOINT,
+  );
+  await password.fill(secrets.get("qaPassword"));
+  await password.press("Enter");
+  await expect(browser.locator("aside select")).toBeVisible({ timeout: 15000 });
+}
+
+test.setup(
+  "Sign in to the local Console",
+  { sessions: ["alice"] },
+  async ({ app, browser, session }) => {
+    await login(browser, "alice");
+    if (new URL(app.baseUrl).origin === qa.accounts) {
+      await checkRpc(browser, "accounts", "ListBillingAccounts", () =>
+        app.open(),
+      );
+    }
+    await session.save("alice");
+  },
+);
+
+describe("Acme Robotics", { serial: true, session: "alice" }, () => {
+  test("Create and switch organizations", async ({ app, browser, screen }) => {
+    await app.open();
+    const selector = screen.getByLabel("Organization");
+    const personal = await selector.inputValue();
+    if (!(await browser.locator('aside select option[value="acme"]').count())) {
+      await browser.locator("details summary").tap();
+      await screen.getByLabel("Organization name").fill("Acme Robotics");
+      await screen.getByLabel("Organization URL").fill("acme");
+      await checkRpc(browser, "accounts", "CreateOrganization", () =>
+        screen.getByRole("button", "Create organization").tap(),
+      );
+    } else await selector.selectOption({ value: "acme" });
+    await expect(browser).toHaveURL(team);
+    await selector.selectOption({ value: personal });
+    await expect(browser).toHaveURL(qa.console + "/" + personal + "/");
+    await selector.selectOption({ value: "acme" });
+    await expect(browser).toHaveURL(team);
+  });
+
+  test("Invite Bob and grant OwnSand membership", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await checkRpc(browser, "accounts", "ListOrganizationMembers", () =>
+      app.open(team + "settings/members"),
+    );
+    await expect(screen.getByRole("button", "Invite")).toBeVisible();
+    const bob = screen.getByRole("article").filter({ hasText: "bob" });
+    if (!(await bob.count())) {
+      await screen.getByLabel("Email").fill("bob@example.test");
+      await checkRpc(browser, "accounts", "InviteOrganizationMember", () =>
+        screen.getByRole("button", "Invite").tap(),
+      );
+      const invitation = await screen
+        .getByLabel("Invitation link")
+        .inputValue();
+      expect(invitation.startsWith(qa.console + "/invite/")).toBe(true);
+      await app.clearState();
+      await login(browser, "bob");
+      await app.open(invitation);
+      await checkRpc(browser, "accounts", "AcceptOrganizationInvitation", () =>
+        screen.getByRole("button", "Accept invitation").tap(),
+      );
+      await expect(browser).toHaveURL(team);
+      await app.clearState();
+      await login(browser, "alice");
+      await app.open(team + "settings/permissions");
+      await checkRpc(browser, "accounts", "SetProductAccess", () =>
+        bob.getByLabel("OwnSand").selectOption({ label: "Member" }),
+      );
+    }
+  });
+
+  const methods: Record<string, string> = {
+    ownsand: "ListSandboxes",
+    sandrun: "ListRunnerProfiles",
+    sandcrew: "ListSessions",
+    sandflow: "ListWorkflows",
+    gateway: "Execute",
+  };
+  for (const product of qa.services.slice(1)) {
+    test("Check " + product, async ({ app, browser, screen }) => {
+      await checkRpc(browser, product, methods[product], () =>
+        app.open(team + (product === "sandrun" ? "sandrun/profiles" : product)),
+      );
+      await expect(
+        browser.locator('nav.product-bar a[href="/acme/"]'),
+      ).toBeVisible();
+      if (product === "sandrun") {
+        const profile = screen
+          .getByRole("listitem")
+          .filter({ hasText: profileName });
+        const create = screen
+          .getByRole("button", "Create runner profile")
+          .first();
+        await expect(create).toBeVisible();
+        if (!(await profile.count())) {
+          await create.tap();
+          const dialog = screen.getByRole("dialog", "Create a runner profile");
+          await dialog.getByLabel("Name").fill(profileName);
+          await dialog.getByRole("combobox", "Workload kind").tap();
+          await screen.getByRole("option", "Dev session").tap();
+          await dialog.getByLabel("Maximum TTL (hours)").fill("");
+          await dialog
+            .getByRole("textbox", "Workspace path")
+            .fill("/workspace");
+          await checkRpc(browser, product, "CreateRunnerProfile", () =>
+            dialog.getByRole("button", "Create profile").tap(),
+          );
+        }
+        await expect(profile.first()).toBeVisible();
+      }
+      if (product === "sandcrew") {
+        await app.open(team + "sandcrew/settings/organization");
+        const allowed = screen.getByRole("checkbox", profileName);
+        await expect(allowed).toBeVisible();
+        if (!(await allowed.isChecked())) {
+          await allowed.tap();
+          await checkRpc(browser, product, "UpdateOrganizationSettings", () =>
+            screen.getByRole("button", "Save settings").tap(),
+          );
+        }
+        await app.open(team + "sandcrew/sessions/new");
+        await expect(
+          screen.getByText(profileName, { exact: false }).first(),
+        ).toBeVisible();
+      }
+      if (product === "sandflow") {
+        await screen.getByRole("button", "+ New").tap();
+        await expect(
+          browser.locator("select option").filter({ hasText: profileName }),
+        ).toHaveCount(1);
+      }
+      if (product === "gateway") {
+        const access = screen.getByText("Open Access");
+        const playground = screen.getByText("Open Playground");
+        await expect(access.or(playground)).toBeVisible();
+        if (await access.isVisible()) {
+          await access.tap();
+          await screen.getByRole("button", "+ Team").tap();
+          await screen.getByLabel("Name").fill("QA Team");
+          await screen.getByRole("button", "Create team").tap();
+          await expect(
+            screen.getByRole("button", "+ Create workspace"),
+          ).toBeVisible();
+          await app.open(team + "gateway");
+        }
+        await expect(playground).toBeVisible();
+        await screen.getByText("Providers").first().tap();
+        await expect(
+          screen.getByRole("button", "+ Add provider"),
+        ).toBeVisible();
+      }
+    });
+  }
+
+  test("Open Accounts billing", async ({ app, browser, screen }) => {
+    await app.open(team + "settings/billing");
+    await checkRpc(browser, "accounts", "ListBillingAccounts", () =>
+      screen.getByRole("link", "Delino Accounts ↗").tap(),
+    );
+    expect(new URL(await browser.url()).origin).toBe(qa.accounts);
+  });
+
+  test("Check Bob's product menu", async ({ app, browser }) => {
+    await app.clearState();
+    await login(browser, "bob");
+    await app.open(team);
+    await expect(
+      browser.locator('aside a[href="/acme/ownsand"]'),
+    ).toBeVisible();
+    await expect(browser.locator('aside a[href="/acme/gateway"]')).toHaveCount(
+      0,
+    );
+  });
+});
