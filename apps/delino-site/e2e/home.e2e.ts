@@ -46,6 +46,26 @@ describe("home", () => {
     );
   });
 
+  test("discloses where Lino data is stored and which vendor processes it", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/privacy");
+
+    await expect(
+      screen.getByRole(
+        "cell",
+        /^Originals and generated documents are kept in Delino's hosted storage/,
+      ),
+    ).toBeVisible();
+    await expect(
+      screen.getByRole(
+        "cell",
+        /^Assistant state is kept in Delino's hosted storage\. The model vendor you select processes Lino turns\./,
+      ),
+    ).toBeVisible();
+  });
+
   test("renders the Lino spotlight and navigates to the new marketing pages", async ({
     app,
     browser,
