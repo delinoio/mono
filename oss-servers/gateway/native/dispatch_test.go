@@ -230,6 +230,38 @@ func TestStreamRequiresTerminalEvent(t *testing.T) {
 	}
 }
 
+// A retrieval with stream=true replays Responses events, so it needs the same
+// terminal signal as the creation that it resumes.
+func TestRetrieveStreamRequiresTerminalEvent(t *testing.T) {
+	r := httptest.NewRequest("GET", "/v1/responses/resp-1?stream=true", nil)
+	q, err := Parse(r, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const delta = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n"
+	for _, tc := range []struct {
+		terminal, code string
+		status         int
+		uncertain      bool
+	}{
+		{"", "uncertain", 502, true},
+		{"response.completed", "", 200, false},
+		{"response.incomplete", "", 200, false},
+		{"response.failed", "upstream_failure", 502, true},
+		{"error", "upstream_failure", 502, true},
+	} {
+		step := Step{Chunks: []string{delta}}
+		if tc.terminal != "" {
+			step.Chunks = append(step.Chunks, "data: {\"type\":\""+tc.terminal+"\"}\n\n")
+		}
+		w := httptest.NewRecorder()
+		res := Dispatch(t.Context(), w, r, q, Target{Mock: &step})
+		if res.Status != tc.status || res.Code != tc.code || res.Uncertain != tc.uncertain || !res.Committed || res.Retryable || !strings.HasPrefix(w.Body.String(), delta) {
+			t.Fatal(tc.terminal, res, w.Body.String())
+		}
+	}
+}
+
 func TestMediaStreamRequiresTerminalEvent(t *testing.T) {
 	const transcription = "--x\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ncode\r\n--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\naudio\r\n--x\r\nContent-Disposition: form-data; name=\"stream\"\r\n\r\ntrue\r\n--x--\r\n"
 	for _, tc := range []struct {
