@@ -319,6 +319,37 @@ test("uses NONE networking when creating a Windows sandbox", async () => {
   );
 });
 
+test("offers the Export action to retry a failed snapshot export", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListDevices: () => ({ devices: [] }),
+    ListSandboxes: () => ({ sandboxes: [] }),
+    ListSnapshots: () => ({
+      snapshots: [
+        {
+          snapshotId: "snap-failed",
+          guestOs: "GUEST_OS_LINUX",
+          state: "SNAPSHOT_STATE_READY",
+          exportState: "SNAPSHOT_EXPORT_STATE_EXPORT_FAILED",
+        },
+      ],
+    }),
+    ExportSnapshot: () => ({}),
+  });
+  renderApp(backend, "#/environments/org");
+  fireEvent.click(
+    await screen.findByRole("tab", { name: "Snapshots & Templates" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Export" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      path: "/delino.ownsand.v1.SnapshotService/ExportSnapshot",
+      body: { organizationId: "org", snapshotId: "snap-failed" },
+    }),
+  );
+});
+
 test("creates a SandRun runner profile from the Compute workspace", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),

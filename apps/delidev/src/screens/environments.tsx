@@ -740,7 +740,9 @@ export function EnvironmentsWorkspace({
                       </div>
                       <div className="list-end">
                         {snap.exportState ===
-                        SnapshotExportState.NOT_EXPORTED ? (
+                          SnapshotExportState.NOT_EXPORTED ||
+                        snap.exportState ===
+                          SnapshotExportState.EXPORT_FAILED ? (
                           <Button
                             size={ButtonSize.Small}
                             variant={ButtonVariant.Secondary}
