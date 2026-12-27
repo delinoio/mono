@@ -752,23 +752,28 @@ function findTable(text, lines, block) {
 // Scans the inline content of a paragraph or heading for code spans. The
 // lines before a table form an ordinary paragraph, and so do the lines after
 // its last row. `block` also holds the container markers that its continuation
-// lines consume.
-function scanBlockCode(text, start, end, ranges, block) {
+// lines consume. `segments` receives the range of each unit that inline syntax
+// never leaves: the lines of an ordinary paragraph or heading, or one table
+// cell.
+function scanBlockCode(text, start, end, ranges, block, segments) {
   const lines = blockLines(text, start, end);
   const table = findTable(text, lines, block);
+  const scanSegment = (segmentStart, segmentEnd) => {
+    segments.push({ start: segmentStart, end: segmentEnd });
+    scanInlineCode(text, segmentStart, segmentEnd, ranges, block.prefixes);
+  };
   if (!table) {
-    scanInlineCode(text, start, end, ranges, block.prefixes);
+    scanSegment(start, end);
     return;
   }
   const { header, end: rest } = table;
-  if (header > 0)
-    scanInlineCode(text, start, lines[header - 1].end, ranges, block.prefixes);
+  if (header > 0) scanSegment(start, lines[header - 1].end);
   // The delimiter row holds no backtick; the rows after it do.
   for (const row of [lines[header], ...lines.slice(header + 2, rest)])
     for (const cell of tableCells(text, row.start, row.end))
-      scanInlineCode(text, cell.start, cell.end, ranges, block.prefixes);
+      scanSegment(cell.start, cell.end);
   if (rest < lines.length)
-    scanBlockCode(text, lines[rest].start, end, ranges, block);
+    scanBlockCode(text, lines[rest].start, end, ranges, block, segments);
 }
 
 // The text that a Setext underline after `block` turns into a heading.
@@ -1112,6 +1117,10 @@ export function scanMarkdown(text, bodyStart = 0, definedLabels) {
   // The ranges of the paragraphs and headings, in document order. Inline
   // syntax never spans two of them.
   const blocks = [];
+  // The ranges inside the paragraphs and headings that inline syntax never
+  // leaves, in document order: the text between two table cell separators, or
+  // the lines of a paragraph or heading outside a table.
+  const segments = [];
   // The offsets of the lines where a reference definition can begin, in
   // document order: the paragraph lines whose text, after the container
   // markers, list item indentation and leading blanks, opens a label. The first
@@ -1157,7 +1166,7 @@ export function scanMarkdown(text, bodyStart = 0, definedLabels) {
       block.definitions ?? [],
     );
     const codeIndex = code.length;
-    scanBlockCode(text, inlineStart, block.end, code, block);
+    scanBlockCode(text, inlineStart, block.end, code, block, segments);
     scanInlineComments(text, inlineStart, block.end, code, codeIndex, rawHtml);
     if (block.level) {
       headings.push({
@@ -1175,10 +1184,14 @@ export function scanMarkdown(text, bodyStart = 0, definedLabels) {
     }
   }
   const scan = {
+    // The scanned text, unmasked. Inline HTML is matched against it, because
+    // the mask of a code span can turn an invalid tag into a valid one.
+    source: text,
     code,
     rawHtml,
     continuations,
     blocks,
+    segments,
     definitionStarts,
     prefixes,
   };
