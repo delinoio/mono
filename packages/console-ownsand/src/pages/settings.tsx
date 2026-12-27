@@ -135,6 +135,9 @@ export function SettingsPage() {
   // reports that it closed, so the dialog cannot restore the focus. This
   // page survives the refresh and does it when the section is gone.
   const transferConfirmed = useRef(false);
+  // The policy form is one section of this page, so the page holds its unsaved
+  // values and its pending save. A switch to another section keeps them.
+  const policyForm = useAgentPolicyForm();
   useEffect(() => {
     if (canTransfer || !transferConfirmed.current) return;
     transferConfirmed.current = false;
@@ -218,7 +221,7 @@ export function SettingsPage() {
               {enumText(i18n, labels.role, role)}
             </Detail>
           </dl>
-          <AgentPolicy />
+          <AgentPolicy form={policyForm} />
         </>
       ) : effectiveTab === SettingsTab.Billing && canViewBilling ? (
         <BillingSection />
@@ -254,18 +257,24 @@ function isNewerPolicy(
   );
 }
 
-function AgentPolicy() {
-  const { organizationId, role } = useOrg();
+/** The values that the user changed and did not save yet. */
+interface PolicyDraft {
+  mode?: AgentVersionPolicyMode;
+  version?: string;
+}
+
+/**
+ * The unsaved values and the save state of the agent version policy form. They
+ * live as long as the component that calls this hook: the Settings page, so
+ * they are dropped when the user leaves Settings or the organization.
+ */
+function useAgentPolicyForm() {
+  const { organizationId } = useOrg();
   const { signInError, startAction } = useActionSignInNotice();
-  const i18n = useI18n();
-  const { t, lang } = i18n;
   // Feedback after an awaited request uses the language active at that time.
   const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
-  const policy = useQuery(DeviceService.method.getAgentVersionPolicy, {
-    organizationId,
-  });
   const update = useMutation(DeviceService.method.updateAgentVersionPolicy, {
     onSuccess: ({ policy }, { organizationId }) => {
       if (policy !== undefined) {
@@ -289,28 +298,19 @@ function AgentPolicy() {
       return invalidateServices(queryClient, DeviceService);
     },
   });
-  const [draft, setDraft] = useState<{
-    mode?: AgentVersionPolicyMode;
-    version?: string;
-  }>({});
+  const [draft, setDraft] = useState<PolicyDraft>({});
   const [missingVersion, setMissingVersion] = useState(false);
-  const editable = can(role, Permission.ChangeAgentVersionPolicy);
-  const current = policy.data?.policy;
-  const mode =
-    draft.mode ?? (current?.mode || AgentVersionPolicyMode.FOLLOW_DEFAULT);
-  const version = draft.version ?? current?.pinnedVersion ?? "";
-  const pinnedVersion = version.trim();
-  const isPin = mode === AgentVersionPolicyMode.PIN;
-  const narrowModes = useMediaQuery(NARROW_MODES_QUERY);
   // The mutation stays pending through the readback. The fields stay disabled
   // until the submitted draft is cleared. The ref guards a second submission
   // in the same tick, before React disables the button.
   const saving = useRef(false);
-  const pending = update.isPending;
 
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
+  const save = async (
+    mode: AgentVersionPolicyMode,
+    pinnedVersion: string,
+  ): Promise<void> => {
     if (saving.current) return;
+    const isPin = mode === AgentVersionPolicyMode.PIN;
     if (isPin && pinnedVersion === "") {
       setMissingVersion(true);
       return;
@@ -335,6 +335,45 @@ function AgentPolicy() {
     }
   };
 
+  return {
+    draft,
+    editDraft(change: PolicyDraft) {
+      setDraft((draft) => ({ ...draft, ...change }));
+      if (change.version !== undefined) setMissingVersion(false);
+    },
+    missingVersion,
+    pending: update.isPending,
+    signInError,
+    save,
+  };
+}
+
+function AgentPolicy({
+  form,
+}: {
+  form: ReturnType<typeof useAgentPolicyForm>;
+}) {
+  const { organizationId, role } = useOrg();
+  const i18n = useI18n();
+  const { t, lang } = i18n;
+  const policy = useQuery(DeviceService.method.getAgentVersionPolicy, {
+    organizationId,
+  });
+  const { draft, editDraft, missingVersion, pending, signInError } = form;
+  const editable = can(role, Permission.ChangeAgentVersionPolicy);
+  const current = policy.data?.policy;
+  const mode =
+    draft.mode ?? (current?.mode || AgentVersionPolicyMode.FOLLOW_DEFAULT);
+  const version = draft.version ?? current?.pinnedVersion ?? "";
+  const pinnedVersion = version.trim();
+  const isPin = mode === AgentVersionPolicyMode.PIN;
+  const narrowModes = useMediaQuery(NARROW_MODES_QUERY);
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void form.save(mode, pinnedVersion);
+  };
+
   return (
     <section className="section" aria-labelledby="policy-title">
       <h2 id="policy-title">{t("agentPolicy.title")}</h2>
@@ -342,7 +381,7 @@ function AgentPolicy() {
       {signInError ? <ErrorNotice error={signInError} /> : null}
       <QueryBoundary query={policy} loading={t("agentPolicy.loading")}>
         {() => (
-          <form className="form" onSubmit={save}>
+          <form className="form" onSubmit={submit}>
             <SegmentedControl
               className="mode-control"
               orientation={narrowModes ? "vertical" : "horizontal"}
@@ -353,7 +392,7 @@ function AgentPolicy() {
                   (candidate) => String(candidate) === value,
                 );
                 if (selectedMode !== undefined) {
-                  setDraft((draft) => ({ ...draft, mode: selectedMode }));
+                  editDraft({ mode: selectedMode });
                 }
               }}
               disabled={!editable || pending}
@@ -368,10 +407,7 @@ function AgentPolicy() {
               <TextField
                 label={t("agentPolicy.pinnedVersion")}
                 value={version}
-                onValueChange={(v) => {
-                  setDraft((draft) => ({ ...draft, version: v }));
-                  setMissingVersion(false);
-                }}
+                onValueChange={(version) => editDraft({ version })}
                 error={
                   missingVersion && pinnedVersion === ""
                     ? t("agentPolicy.versionRequired", { example: "1.4.2" })
