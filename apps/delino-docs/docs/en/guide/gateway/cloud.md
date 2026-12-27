@@ -18,6 +18,8 @@ You need a [Delino account](/guide/accounts-billing/account).
 
 Use the **Installations** page to register and manage installations for [Hybrid](#hybrid).
 
+The console has no **Health** or **Configuration** page yet, and it cannot create service tokens. For alerts, the audit log, the [workspace configuration](/guide/gateway/configuration) and [service tokens](#service-tokens), use the command-line tool.
+
 The next sections describe the same tasks with the command-line tool.
 
 ## Prepare the command {#before-you-start}

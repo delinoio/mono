@@ -18,6 +18,8 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 
 **설치 환경** 페이지에서 [Hybrid](#hybrid)용 설치 환경을 등록하고 관리합니다.
 
+콘솔에는 아직 **상태**와 **구성** 페이지가 없으며, 서비스 토큰을 만들 수 없습니다. 알림, 감사 로그, [워크스페이스 구성](/ko/guide/gateway/configuration), [서비스 토큰](#service-tokens)은 명령줄 도구를 사용하세요.
+
 다음 섹션에서는 같은 작업을 명령어로 하는 방법을 설명합니다.
 
 ## 명령어 사용 준비 {#before-you-start}
