@@ -108,7 +108,7 @@
   "nav.sandboxes": "샌드박스",
   "nav.devices": "기기",
   "topBar.chooseOrganization": "조직 선택",
-  "organizations.empty.title": "아직 소속된 조직이 없습니다",
+  "organizations.empty.title": "이 제품에 액세스할 수 있는 조직이 없습니다",
   "sandboxes.empty.title": "조건에 맞는 샌드박스가 없습니다",
   "sandbox.pause": "일시 중지",
   "sandbox.resume": "재개",

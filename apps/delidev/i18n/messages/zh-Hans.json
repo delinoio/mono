@@ -108,7 +108,7 @@
   "nav.sandboxes": "沙箱",
   "nav.devices": "设备",
   "topBar.chooseOrganization": "选择组织",
-  "organizations.empty.title": "您尚未加入任何组织",
+  "organizations.empty.title": "没有授予您此产品访问权限的组织",
   "sandboxes.empty.title": "没有符合条件的沙箱",
   "sandbox.pause": "暂停",
   "sandbox.resume": "恢复",

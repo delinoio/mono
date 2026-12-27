@@ -170,9 +170,10 @@ export function Sand({
   }
 
   const openConsole = () => {
-    void call("sand_console", { product: tab.product.toLowerCase() }).catch(
-      error,
-    );
+    void call("sand_console", {
+      product: tab.product.toLowerCase(),
+      organizationId: session ? parts[0] : undefined,
+    }).catch(error);
   };
 
   if (!transport || !session) {

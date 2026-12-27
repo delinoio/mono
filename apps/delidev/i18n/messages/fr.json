@@ -108,7 +108,7 @@
   "nav.sandboxes": "Bacs à sable",
   "nav.devices": "Appareils",
   "topBar.chooseOrganization": "Choisir une organisation",
-  "organizations.empty.title": "Vous ne faites encore partie d’aucune organisation",
+  "organizations.empty.title": "Aucune organisation ne vous donne accès à ce produit",
   "sandboxes.empty.title": "Aucun bac à sable ne correspond aux filtres",
   "sandbox.pause": "Mettre en pause",
   "sandbox.resume": "Reprendre",

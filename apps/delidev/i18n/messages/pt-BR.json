@@ -108,7 +108,7 @@
   "nav.sandboxes": "Sandboxes",
   "nav.devices": "Dispositivos",
   "topBar.chooseOrganization": "Selecione uma organização",
-  "organizations.empty.title": "Você ainda não faz parte de uma organização",
+  "organizations.empty.title": "Nenhuma organização concede acesso a este produto",
   "sandboxes.empty.title": "Nenhum sandbox corresponde aos filtros",
   "sandbox.pause": "Pausar",
   "sandbox.resume": "Retomar",
