@@ -428,8 +428,9 @@ export function deviceSelectLabels(
 /**
  * The text of a billing rejection in the selected language. The error detail
  * carries the reason, so the text does not need the English message of the
- * control plane. A reason that this console does not know (a newer control
- * plane) shows that message as received.
+ * control plane, which is English in every language. A reason that this
+ * console does not know (a newer control plane) shows the general billing text
+ * of the language.
  */
 function billingErrorMessage(
   error: ConnectError,
@@ -444,7 +445,7 @@ function billingErrorMessage(
     case BillingReason.SUSPENDED:
       return text.t("errors.billingSuspended", { url });
     default:
-      return error.rawMessage || text.t("errors.billing", { url });
+      return text.t("errors.billing", { url });
   }
 }
 
