@@ -217,7 +217,7 @@ func (r *execRecords) load(logger *slog.Logger) []*execRecord {
 	}
 	items, err := os.ReadDir(r.dir)
 	if err != nil {
-		logger.Warn("list exec timeout records failed", "error", sanitizedError(pathFree(err)))
+		go logger.Warn("list exec timeout records failed", "error", sanitizedError(pathFree(err)))
 		return nil
 	}
 	var records []*execRecord
@@ -235,18 +235,18 @@ func (r *execRecords) load(logger *slog.Logger) []*execRecord {
 			content, err := os.ReadFile(path)
 			if err != nil {
 				// A later helper can still read it.
-				logger.Warn("read exec timeout record failed", "error", sanitizedError(pathFree(err)))
+				go logger.Warn("read exec timeout record failed", "error", sanitizedError(pathFree(err)))
 				continue
 			}
 			// A process group ID of 1 or less would signal unrelated processes.
 			if err := json.Unmarshal(content, &data); err != nil || data.Version != execRecordVersion || data.PID <= 1 {
-				logger.Warn("drop invalid exec timeout record")
+				go logger.Warn("drop invalid exec timeout record")
 				phase = 0
 			}
 		}
 		if phase == 0 || data.BootID != r.bootID {
 			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				logger.Warn("remove exec timeout record failed", "error", sanitizedError(pathFree(err)))
+				go logger.Warn("remove exec timeout record failed", "error", sanitizedError(pathFree(err)))
 			}
 			continue
 		}
@@ -259,20 +259,23 @@ func (r *execRecords) load(logger *slog.Logger) []*execRecord {
 }
 
 // recoverTimeouts enforces the timeouts of commands that an earlier helper
-// process started. New calls it before the server admits requests.
+// process started. New calls it before the server admits requests. It
+// schedules every timeout before it logs anything, and no log call waits
+// inside it: a logger that blocks must not keep a recovered command running.
 func (m *execManager) recoverTimeouts() {
 	for _, r := range m.records.load(m.logger) {
-		r.logger.Info("exec timeout recovered after restart", "pid", r.data.PID)
 		if r.phase == execPhaseTerminating {
 			go m.finishTimeout(r)
-			continue
+		} else {
+			time.AfterFunc(untilMonotonic(r.data.DeadlineNanos), func() { m.fireRecovered(r) })
 		}
-		time.AfterFunc(untilMonotonic(r.data.DeadlineNanos), func() { m.fireRecovered(r) })
+		go r.logger.Info("exec timeout recovered after restart", "pid", r.data.PID)
 	}
 }
 
 // fireRecovered is the timeout of a recovered command. Like the timer of a
 // live helper, it leaves the descendants of a command that already ended alone.
+// It schedules the escalation before it logs.
 func (m *execManager) fireRecovered(r *execRecord) {
 	stat, err := readProcessStat(r.data.PID)
 	if err != nil || stat.startTicks != r.data.StartTicks || stat.exited() {
@@ -282,12 +285,12 @@ func (m *execManager) fireRecovered(r *execRecord) {
 	r.terminating()
 	p, err := os.FindProcess(r.data.PID)
 	if err != nil {
-		r.logger.Warn("exec timeout cleanup unresolved; processes of the command may still run", "error", err)
+		go r.logger.Warn("exec timeout cleanup unresolved; processes of the command may still run", "error", err)
 		return
 	}
 	_ = procgroup.Signal(p, syscall.SIGTERM)
-	r.logger.Info("exec timeout reached; terminating")
 	m.finishTimeout(r)
+	go r.logger.Info("exec timeout reached; terminating")
 }
 
 // finishTimeout schedules the SIGKILL that is due killGrace after the deadline
@@ -301,7 +304,7 @@ func (m *execManager) finishTimeout(r *execRecord) {
 	}
 	p, err := os.FindProcess(r.data.PID)
 	if err != nil {
-		r.logger.Warn("exec timeout cleanup unresolved; processes of the command may still run", "error", err)
+		go r.logger.Warn("exec timeout cleanup unresolved; processes of the command may still run", "error", err)
 		return
 	}
 	m.mu.Lock()
