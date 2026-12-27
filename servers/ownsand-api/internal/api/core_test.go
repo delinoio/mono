@@ -653,19 +653,8 @@ func TestAPIKeyOrganizationIDCase(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
-	var org, other *testenv.Org
-	// Organization IDs contain hex letters in most cases; retry until the
-	// ID has a letter so that the uppercase spelling differs.
-	for i := 0; i < 50; i++ {
-		org = env.NewOrg("alice")
-		if strings.ToUpper(org.ID) != org.ID {
-			break
-		}
-	}
-	if strings.ToUpper(org.ID) == org.ID {
-		t.Skip("no organization ID with a hex letter")
-	}
-	other = env.NewOrg("bob")
+	org := newCaseOrg(t, env, "alice")
+	other := newCaseOrg(t, env, "bob")
 	key := env.Clients(org.APIKey)
 	list := func(id string) (*connect.Response[ownsandv1.ListDevicesResponse], error) {
 		return key.Device.ListDevices(ctx, connect.NewRequest(&ownsandv1.ListDevicesRequest{OrganizationId: id}))
@@ -674,14 +663,14 @@ func TestAPIKeyOrganizationIDCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	upper, err := list(strings.ToUpper(org.ID))
+	upper, err := list(mustUpper(t, org.ID))
 	if err != nil {
 		t.Fatalf("uppercase own organization id: %v", err)
 	}
 	if len(lower.Msg.GetDevices()) != len(upper.Msg.GetDevices()) {
 		t.Fatal("results differ between spellings")
 	}
-	if _, err := list(strings.ToUpper(other.ID)); testenv.Code(err) != connect.CodeNotFound {
+	if _, err := list(mustUpper(t, other.ID)); testenv.Code(err) != connect.CodeNotFound {
 		t.Fatalf("other organization: %v", err)
 	}
 	if _, err := list("not-a-uuid"); testenv.Code(err) != connect.CodeInvalidArgument {

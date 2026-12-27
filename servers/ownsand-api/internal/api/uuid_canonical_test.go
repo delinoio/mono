@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,22 +28,21 @@ import (
 // stores the identifier as text.
 
 // Fixed UUID v7 values for the identifiers that these tests choose
-// themselves: idempotency keys, operation, authorization and exec IDs, and
-// the sandbox ID of an unknown sandbox. Every value has hex letters, so its
-// uppercase spelling differs from its lowercase text whatever the wall clock
-// and the random bits of a generated ID are. The values differ from each
-// other, so one test can use several of them in one organization.
+// themselves: idempotency keys, operation and exec IDs, and the sandbox ID of
+// an unknown sandbox. Every value has hex letters, so its uppercase spelling
+// differs from its lowercase text whatever the wall clock and the random bits
+// of a generated ID are. The values differ from each other, so one test can
+// use several of them in one organization.
 //
 // The IDs that the server assigns (organization, device, sandbox, snapshot
 // and grant IDs) are not in this list: a test cannot choose them without a
-// hook in the production ID generation. The tests spell those in uppercase
-// through mustUpper, which fails the test with a clear message when an ID
-// has no hex letter. A UUID v7 from the system clock between 2026-08-14 and
-// 2039-09-07 always has a hex letter in its timestamp.
+// hook in the production ID generation. A test that spells one in uppercase
+// creates the entity through retryCaseID, which accepts only an ID that has a
+// hex letter, so the spellings differ whatever the clock and the random bits
+// are.
 const (
 	caseSandboxKey       = "01900000-0000-7000-8000-00000000c0a1"
 	caseReadID           = "01900000-0000-7000-8000-00000000c0a2"
-	caseReadAuthID       = "01900000-0000-7000-8000-00000000c0a3"
 	caseWriteID          = "01900000-0000-7000-8000-00000000c0a4"
 	caseExecID           = "01900000-0000-7000-8000-00000000c0a5"
 	caseUnknownSandboxID = "01900000-0000-7000-8000-00000000c0a6"
@@ -64,6 +64,78 @@ func mustUpper(t *testing.T, id string) string {
 	return upper
 }
 
+// caseIDAttempts bounds how often retryCaseID creates an entity.
+const caseIDAttempts = 8
+
+// retryCaseID calls create until the server-assigned ID of the entity has a
+// hex letter and returns that entity. A rejected entity stays unless create
+// removes it, so a caller must use only the returned one.
+func retryCaseID[T any](t *testing.T, create func(attempt int) T, id func(T) string) T {
+	t.Helper()
+	var last string
+	for attempt := range caseIDAttempts {
+		entity := create(attempt)
+		last = id(entity)
+		if _, differs := upperSpelling(last); differs {
+			return entity
+		}
+	}
+	t.Fatalf("%d server-assigned ids have no hex letter to uppercase, last %q", caseIDAttempts, last)
+	var none T
+	return none
+}
+
+// caseAttemptID returns the fixed idempotency key or authorization ID of one
+// attempt of retryCaseID. Each attempt needs its own, because a repeated one
+// returns what the earlier attempt created.
+func caseAttemptID(attempt int) string {
+	return fmt.Sprintf("01900000-0000-7000-8000-00000000a%03x", attempt)
+}
+
+// newCaseOrg is env.NewOrg with an organization ID that has a hex letter.
+func newCaseOrg(t *testing.T, env *testenv.Env, owner string) *testenv.Org {
+	t.Helper()
+	return retryCaseID(t, func(int) *testenv.Org { return env.NewOrg(owner) }, func(o *testenv.Org) string { return o.ID })
+}
+
+// setupCaseAgent is setupAgent with a device ID that has a hex letter. A
+// rejected device never connects, so no sandbox is placed on it.
+func setupCaseAgent(t *testing.T, env *testenv.Env, org *testenv.Org) (*testenv.Device, *testenv.FakeAgent) {
+	t.Helper()
+	dev := retryCaseID(t, func(int) *testenv.Device {
+		return env.EnrollDeviceT(t, org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+	}, func(d *testenv.Device) string { return d.ID })
+	return dev, connectAgent(t, env, org, dev, nil)
+}
+
+// createCaseSandbox creates a sandbox whose ID has a hex letter and waits
+// until it runs. It deletes a rejected sandbox, which frees its capacity.
+func createCaseSandbox(t *testing.T, org *testenv.Org, newReq func() *ownsandv1.CreateSandboxRequest) *ownsandv1.Sandbox {
+	t.Helper()
+	ctx := context.Background()
+	c := org.OwnerClient
+	return retryCaseID(t, func(int) *ownsandv1.Sandbox {
+		created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(newReq()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := created.Msg.GetSandbox().GetSandboxId()
+		waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+		if _, differs := upperSpelling(id); !differs {
+			if _, err := c.Sandbox.DeleteSandbox(ctx, connect.NewRequest(&ownsandv1.DeleteSandboxRequest{OrganizationId: org.ID, SandboxId: id})); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return created.Msg.GetSandbox()
+	}, (*ownsandv1.Sandbox).GetSandboxId)
+}
+
+// caseSnapshot is plainSnapshot with a snapshot ID that has a hex letter.
+func caseSnapshot(t *testing.T, org *testenv.Org, sandboxID string) string {
+	t.Helper()
+	return retryCaseID(t, func(int) string { return plainSnapshot(t, org, sandboxID) }, func(id string) string { return id })
+}
+
 // TestUppercaseIDsInDeletionCleanupPrefixes checks that the R2 clean-up jobs
 // of DeleteSnapshot and DeleteOrganization use the lowercase prefixes that the
 // signed object keys use, whichever case the caller wrote.
@@ -71,19 +143,19 @@ func TestUppercaseIDsInDeletionCleanupPrefixes(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
-	org := env.NewOrg("alice")
+	org := newCaseOrg(t, env, "alice")
 	_, agent := setupAgent(t, env, org, nil)
 	c := org.OwnerClient
-	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sandboxID := created.Msg.GetSandbox().GetSandboxId()
-	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-	snap, err := c.Snapshot.CreateSnapshot(ctx, connect.NewRequest(&ownsandv1.CreateSnapshotRequest{OrganizationId: mustUpper(t, org.ID), SandboxId: mustUpper(t, sandboxID)}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	sandboxID := createCaseSandbox(t, org, func() *ownsandv1.CreateSandboxRequest { return createReq(org.ID) }).GetSandboxId()
+	snap := retryCaseID(t, func(int) *connect.Response[ownsandv1.CreateSnapshotResponse] {
+		snap, err := c.Snapshot.CreateSnapshot(ctx, connect.NewRequest(&ownsandv1.CreateSnapshotRequest{OrganizationId: mustUpper(t, org.ID), SandboxId: mustUpper(t, sandboxID)}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap
+	}, func(r *connect.Response[ownsandv1.CreateSnapshotResponse]) string {
+		return r.Msg.GetSnapshot().GetSnapshotId()
+	})
 	snapID := snap.Msg.GetSnapshot().GetSnapshotId()
 	if snap.Msg.GetSnapshot().GetOrganizationId() != org.ID || snap.Msg.GetSnapshot().GetSourceSandboxId() != sandboxID {
 		t.Fatalf("snapshot = %v", snap.Msg.GetSnapshot())
@@ -111,7 +183,7 @@ func TestUppercaseIDsInDeletionCleanupPrefixes(t *testing.T) {
 		t.Fatalf("snapshot clean-up prefix = %q, want %q", prefix, want)
 	}
 
-	doomed := env.NewOrg("bob")
+	doomed := newCaseOrg(t, env, "bob")
 	if _, err := doomed.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: mustUpper(t, doomed.ID)})); err != nil {
 		t.Fatal(err)
 	}
@@ -131,21 +203,23 @@ func TestUppercaseIDsInSandboxRPCs(t *testing.T) {
 	t.Parallel()
 	env := longCommandWaitEnv(t)
 	ctx := context.Background()
-	org := env.NewOrg("alice")
-	dev, agent := setupAgent(t, env, org, nil)
+	org := newCaseOrg(t, env, "alice")
+	dev, agent := setupCaseAgent(t, env, org)
 	c := org.OwnerClient
 
-	upper := createReq(org.ID)
-	upper.OrganizationId = mustUpper(t, org.ID)
-	upper.IdempotencyKey = mustUpper(t, caseSandboxKey)
-	upper.Placement = &ownsandv1.Placement{DeviceId: proto.String(mustUpper(t, dev.ID))}
-	first, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(upper))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sandboxID := first.Msg.GetSandbox().GetSandboxId()
-	if first.Msg.GetSandbox().GetDeviceId() != dev.ID || first.Msg.GetSandbox().GetOrganizationId() != org.ID {
-		t.Fatalf("created = %v", first.Msg.GetSandbox())
+	var upper *ownsandv1.CreateSandboxRequest
+	attempt := 0
+	first := createCaseSandbox(t, org, func() *ownsandv1.CreateSandboxRequest {
+		upper = createReq(org.ID)
+		upper.OrganizationId = mustUpper(t, org.ID)
+		upper.IdempotencyKey = mustUpper(t, caseAttemptID(attempt))
+		upper.Placement = &ownsandv1.Placement{DeviceId: proto.String(mustUpper(t, dev.ID))}
+		attempt++
+		return upper
+	})
+	sandboxID := first.GetSandboxId()
+	if first.GetDeviceId() != dev.ID || first.GetOrganizationId() != org.ID {
+		t.Fatalf("created = %v", first)
 	}
 	// The lowercase spelling of the same request replays the sandbox.
 	lower := proto.Clone(upper).(*ownsandv1.CreateSandboxRequest)
@@ -157,16 +231,7 @@ func TestUppercaseIDsInSandboxRPCs(t *testing.T) {
 		t.Fatalf("replay across hex cases: %v %v", again, err)
 	}
 	// Source IDs written in uppercase resolve too.
-	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-	snap, err := c.Snapshot.CreateSnapshot(ctx, connect.NewRequest(&ownsandv1.CreateSnapshotRequest{OrganizationId: org.ID, SandboxId: sandboxID}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapID := snap.Msg.GetSnapshot().GetSnapshotId()
-	testenv.Eventually(t, "snapshot ready", func() bool {
-		s, err := c.Snapshot.GetSnapshot(ctx, connect.NewRequest(&ownsandv1.GetSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID}))
-		return err == nil && s.Msg.GetSnapshot().GetState() == ownsandv1.SnapshotState_SNAPSHOT_STATE_READY
-	})
+	snapID := caseSnapshot(t, org, sandboxID)
 	fromSnapshot := createReq(org.ID)
 	fromSnapshot.Source = &ownsandv1.SandboxSource{Source: &ownsandv1.SandboxSource_SnapshotId{SnapshotId: mustUpper(t, snapID)}}
 	fromSnapshot.Resources.DiskGib = 10
@@ -232,7 +297,7 @@ func TestUppercaseIDsInOrganizationRPCs(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
-	org := env.NewOrg("alice")
+	org := newCaseOrg(t, env, "alice")
 	c := org.OwnerClient
 	upper := mustUpper(t, org.ID)
 
@@ -275,7 +340,9 @@ func TestUppercaseIDsOnRelay(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
-	org, agent, sandboxID := runningSandbox(t, env)
+	org := newCaseOrg(t, env, "alice")
+	_, agent := setupAgent(t, env, org, nil)
+	sandboxID := createCaseSandbox(t, org, func() *ownsandv1.CreateSandboxRequest { return createReq(org.ID) }).GetSandboxId()
 	forwarded := make(chan *ownsandv1.DataFrame, 8)
 	r := agent.ConnectRelay(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
 		forwarded <- f
@@ -301,14 +368,18 @@ func TestUppercaseIDsOnRelay(t *testing.T) {
 	readID := caseReadID
 	salt, _ := relaybinding.NewSalt()
 	read := &ownsandv1.ReadFileRequest{OrganizationId: org.ID, SandboxId: sandboxID, ReadId: readID, Path: "/etc/x", BindingSalt: salt}
-	authID := caseReadAuthID
-	grant, err := key.DataPath.AuthorizeRelay(ctx, connect.NewRequest(&ownsandv1.AuthorizeRelayRequest{
-		OrganizationId: upperOrg, SandboxId: upperSandbox, OperationKind: ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE,
-		OperationId: mustUpper(t, readID), RequestDigest: relaybinding.ReadFileDigest(read), AuthorizationId: mustUpper(t, authID),
-	}))
-	if err != nil {
-		t.Fatalf("authorize with uppercase ids: %v", err)
-	}
+	var authID string
+	grant := retryCaseID(t, func(attempt int) *connect.Response[ownsandv1.AuthorizeRelayResponse] {
+		authID = caseAttemptID(attempt)
+		grant, err := key.DataPath.AuthorizeRelay(ctx, connect.NewRequest(&ownsandv1.AuthorizeRelayRequest{
+			OrganizationId: upperOrg, SandboxId: upperSandbox, OperationKind: ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE,
+			OperationId: mustUpper(t, readID), RequestDigest: relaybinding.ReadFileDigest(read), AuthorizationId: mustUpper(t, authID),
+		}))
+		if err != nil {
+			t.Fatalf("authorize with uppercase ids: %v", err)
+		}
+		return grant
+	}, func(r *connect.Response[ownsandv1.AuthorizeRelayResponse]) string { return r.Msg.GetGrantId() })
 	g := agent.WaitFor("relay grant", func(e *ownsandv1.AgentEnvelope) bool { return e.GetRelayGrant().GetGrantId() == grant.Msg.GetGrantId() }).GetRelayGrant()
 	if g.GetOperationId() != readID || g.GetSandboxId() != sandboxID {
 		t.Fatalf("grant for the agent = %v", g)
@@ -465,16 +536,9 @@ func withUpperID(t *testing.T, e *ownsandv1.SandboxStateEntry) *ownsandv1.Sandbo
 func TestUppercaseSandboxIDInCommandResultWakesWaiter(t *testing.T) {
 	t.Parallel()
 	env := longCommandWaitEnv(t)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	_, agent := setupAgent(t, env, org, nil)
-	c := org.OwnerClient
-	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := created.Msg.GetSandbox().GetSandboxId()
-	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	id := createCaseSandbox(t, org, func() *ownsandv1.CreateSandboxRequest { return createReq(org.ID) }).GetSandboxId()
 	// The agent answers the delete after the waiter registered, with the
 	// uppercase spelling of the ID.
 	//
@@ -575,13 +639,7 @@ func TestUppercaseSandboxIDInSandboxUpdateWakesWaiter(t *testing.T) {
 	ctx := context.Background()
 	org := env.NewOrg("alice")
 	_, agent := setupAgent(t, env, org, nil)
-	c := org.OwnerClient
-	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := created.Msg.GetSandbox().GetSandboxId()
-	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	id := createCaseSandbox(t, org, func() *ownsandv1.CreateSandboxRequest { return createReq(org.ID) }).GetSandboxId()
 	// The agent never answers the delete, so only an update can end the wait.
 	agent.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 		if cmd.GetDeleteSandbox() != nil {
@@ -614,16 +672,10 @@ func TestUppercaseSandboxIDInSandboxUpdateWakesWaiter(t *testing.T) {
 func TestUppercaseStaleAndUnknownSandboxUpdatesKeepWaiter(t *testing.T) {
 	t.Parallel()
 	env := longCommandWaitEnv(t)
-	ctx := context.Background()
 	org := env.NewOrg("alice")
 	_, agent := setupAgent(t, env, org, nil)
 	c := org.OwnerClient
-	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := created.Msg.GetSandbox().GetSandboxId()
-	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	id := createCaseSandbox(t, org, func() *ownsandv1.CreateSandboxRequest { return createReq(org.ID) }).GetSandboxId()
 	agent.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 		if cmd.GetDeleteSandbox() != nil {
 			return nil
@@ -689,12 +741,7 @@ func TestUppercaseSandboxIDInPauseResumeResults(t *testing.T) {
 	org := env.NewOrg("alice")
 	_, agent := setupAgent(t, env, org, nil)
 	c := org.OwnerClient
-	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := created.Msg.GetSandbox().GetSandboxId()
-	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	id := createCaseSandbox(t, org, func() *ownsandv1.CreateSandboxRequest { return createReq(org.ID) }).GetSandboxId()
 	agent.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 		res := fa.DefaultAnswer(cmd)
 		if r := res.GetSandbox(); r != nil && (cmd.GetPauseSandbox() != nil || cmd.GetResumeSandbox() != nil) {

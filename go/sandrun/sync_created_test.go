@@ -604,7 +604,7 @@ func TestInspectScriptStates(t *testing.T) {
 	}
 }
 
-// inspectPathDir returns a directory that holds only sh, xargs and, as tool
+// inspectPathDir returns a directory that holds only sh, xargs, ls and, as tool
 // selects, a fixture sha256sum or shasum. The fixture is a shell script that
 // uses no external command and knows the digests of the three file contents
 // that TestInspectScriptStates hashes.
@@ -612,7 +612,7 @@ func inspectPathDir(t *testing.T, tool inspectHashTool) string {
 	t.Helper()
 	dir := t.TempDir()
 	var sh string
-	for _, name := range []string{"sh", "xargs"} {
+	for _, name := range []string{"sh", "xargs", "ls"} {
 		target, err := exec.LookPath(name)
 		if err != nil {
 			t.Skipf("the inspect command needs %s: %v", name, err)
