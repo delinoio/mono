@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestsync"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
 	"github.com/delinoio/mono/go/uuidv7"
@@ -23,13 +24,22 @@ import (
 // elevated process, OWNSAND_HV_TEST_KERNEL and OWNSAND_HV_TEST_ROOTFS. With
 // OWNSAND_HV_TEST_OUTBOUND=1 the sandbox has a network, and a guest request to
 // http://example.com must succeed before and after the restore. The test does
-// not cover a host reboot.
+// not cover a host reboot. OWNSAND_HV_TEST_STATE_DIR keeps the agent state and
+// the console logs, as for the Linux lifecycle test.
 func TestHyperVMemoryStatePause(t *testing.T) {
 	kernel, rootfs := os.Getenv(envKernel), os.Getenv(envLifecycleRootfs)
 	if kernel == "" || rootfs == "" {
 		t.Skipf("set %s and %s to run the Hyper-V memory-state pause test", envKernel, envLifecycleRootfs)
 	}
 	vmsDir := t.TempDir()
+	if dir := os.Getenv(envStateDir); dir != "" {
+		st, err := store.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vmsDir = st.Path(store.VMsDir)
+		keepConsoleLogs(t, vmsDir, st.Path(consoleLogsDir))
+	}
 	defer logFailedVMConsoles(t, vmsDir)
 	newRuntime := func() (vmruntime.Runtime, vmruntime.MemoryStatePauser) {
 		rt, err := hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, VMsDir: vmsDir, MemoryStatePause: true, Logger: slog.Default()})
