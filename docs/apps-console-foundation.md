@@ -18,6 +18,8 @@ On sign-in ensure the personal organization, then list all pages of current memb
 
 ## Interfaces and Contracts
 
+The home link in the top bar and the sign-in, loading and authentication error cards show the Delino Console logo. The product switcher and catalog show each product’s own logo.
+
 `/` selects an accessible organization. `/{slug}/` shows its product catalog. Product roots are `/{slug}/ownsand`, `/{slug}/sandrun`, `/{slug}/sandcrew`, `/{slug}/sandflow` and `/{slug}/gateway`. Each has its own overview, navigation, settings and resource routes. Organization settings use `/{slug}/settings/{members,permissions,billing}`. Preserve the selected organization on product switches. Resolve an incoming route against current membership before showing resource data. Do not redirect an inaccessible deep link to the same resource in a different organization.
 
 For clients without a slug, resolve `/products/{product}` in the personal organization and `/orgs/{id}/{product}/...` against the current directory. Check product access before redirecting to the canonical slug. Reject unknown IDs and products.
