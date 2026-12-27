@@ -184,7 +184,7 @@
   "session.details": "세부 정보",
   "session.changedFiles": "변경된 파일",
   "session.noChangedFiles": "아직 기록된 파일 변경 사항이 없습니다.",
-  "session.attachedSecrets": "세션 시크릿",
+  "session.availableSecrets": "사용 가능한 시크릿",
   "session.noSecrets": "구성된 세션 시크릿이 없습니다.",
   "session.deleted": "세션이 삭제되었습니다.",
   "session.deleteTitle": "이 세션을 삭제하시겠습니까?",

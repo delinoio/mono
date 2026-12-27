@@ -184,7 +184,7 @@
   "session.details": "详情",
   "session.changedFiles": "已更改文件",
   "session.noChangedFiles": "尚未记录文件更改。",
-  "session.attachedSecrets": "会话密钥",
+  "session.availableSecrets": "可用密钥",
   "session.noSecrets": "未配置会话密钥。",
   "session.deleted": "会话已删除。",
   "session.deleteTitle": "要删除此会话吗？",

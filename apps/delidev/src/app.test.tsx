@@ -662,3 +662,29 @@ test("resets chat draft state when switching sessions from the cockpit rail", as
   )) as HTMLTextAreaElement;
   expect(nextField.value).toBe("");
 });
+
+test("labels organization secrets in the session inspector as available secrets", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [
+        { sessionId: "s-1", label: "Inspect", state: "SESSION_STATE_RUNNING" },
+      ],
+    }),
+    GetSession: () => ({
+      session: {
+        sessionId: "s-1",
+        label: "Inspect",
+        state: "SESSION_STATE_RUNNING",
+      },
+    }),
+    ListSessionEvents: () => ({ events: [] }),
+    ListSessionSecrets: () => ({
+      secrets: [{ sessionSecretId: "sec-1", name: "NPM_TOKEN" }],
+    }),
+  });
+  renderApp(backend, "#/sessions/org/s-1");
+  expect(
+    await screen.findByRole("heading", { name: "Available secrets" }),
+  ).toBeTruthy();
+  expect(await screen.findByText("NPM_TOKEN")).toBeTruthy();
+});

@@ -184,7 +184,7 @@
   "session.details": "詳細",
   "session.changedFiles": "変更されたファイル",
   "session.noChangedFiles": "ファイルの変更はまだ記録されていません。",
-  "session.attachedSecrets": "セッションシークレット",
+  "session.availableSecrets": "利用可能なシークレット",
   "session.noSecrets": "セッションシークレットは構成されていません。",
   "session.deleted": "セッションを削除しました。",
   "session.deleteTitle": "このセッションを削除しますか？",

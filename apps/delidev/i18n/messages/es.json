@@ -184,7 +184,7 @@
   "session.details": "Detalles",
   "session.changedFiles": "Archivos modificados",
   "session.noChangedFiles": "Aún no se han registrado cambios en archivos.",
-  "session.attachedSecrets": "Secretos de sesión",
+  "session.availableSecrets": "Secretos disponibles",
   "session.noSecrets": "No hay secretos de sesión configurados.",
   "session.deleted": "Sesión eliminada.",
   "session.deleteTitle": "¿Desea eliminar esta sesión?",

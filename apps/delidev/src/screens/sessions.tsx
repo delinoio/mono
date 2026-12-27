@@ -1067,7 +1067,7 @@ function SessionInspector({
 
       <div className="inspector-card">
         <div className="inspector-card-head">
-          <h3 className="inspector-label">{t("session.attachedSecrets")}</h3>
+          <h3 className="inspector-label">{t("session.availableSecrets")}</h3>
           <Link to={hrefOf("admin", "credentials")} className="text-link-small">
             {t("common.manage")}
           </Link>

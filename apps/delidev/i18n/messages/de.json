@@ -184,7 +184,7 @@
   "session.details": "Details",
   "session.changedFiles": "Geänderte Dateien",
   "session.noChangedFiles": "Noch keine Dateiänderungen aufgezeichnet.",
-  "session.attachedSecrets": "Sitzungs-Secrets",
+  "session.availableSecrets": "Verfügbare Secrets",
   "session.noSecrets": "Keine Sitzungs-Secrets konfiguriert.",
   "session.deleted": "Sitzung gelöscht.",
   "session.deleteTitle": "Möchten Sie diese Sitzung löschen?",
