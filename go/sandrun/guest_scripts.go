@@ -102,6 +102,21 @@ const posixLinked = `
     done
   }`
 
+// posixDenied is the sh function denied of the POSIX scripts. The test builtin
+// fails in the same way for a missing path and for a lookup that the guest user
+// may not make, for example below a directory without search permission, so
+// denied asks ls for the reason. It succeeds only for a denied lookup and then
+// leaves the ls message in lookup. LC_ALL=C keeps the reason in English. It
+// follows symbolic links, like test -e.
+const posixDenied = `
+  denied() {
+    lookup=$(LC_ALL=C ls -dL -- "$1" 2>&1 >/dev/null)
+    case $lookup in
+      *": Permission denied") return 0 ;;
+    esac
+    return 1
+  }`
+
 // posixSkip is the sh function skip of the apply command. It reports a path
 // that stays in the guest with a deleteSkippedPrefix line. A path that does
 // not exist needs no report.
@@ -229,7 +244,9 @@ if [ -n "$SANDRUN_SYNC_PENDING_UPDATES" ]; then rm -f "$SANDRUN_SYNC_PENDING_UPD
 if [ -n "$SANDRUN_SYNC_CREATED_RECORD" ]; then rm -f "$SANDRUN_SYNC_CREATED_RECORD" || status=$((status | 2)); fi
 if [ -n "$SANDRUN_SYNC_LOCK" ]; then rm -rf "$SANDRUN_SYNC_LOCK" || status=$((status | 1)); fi
 exit "$status"`,
-	opProbe: `p="$SANDRUN_DOWNLOAD_PATH"
+	// A denied lookup is not a missing path: the probe exits with code 1 and
+	// writes the ls message to standard error.
+	opProbe: `p="$SANDRUN_DOWNLOAD_PATH"` + posixDenied + `
 if [ -d "$p" ]; then
   tar -c -f "$SANDRUN_DOWNLOAD_ARCHIVE" --exclude '` + downloadArchiveExclude + `' -C "$p" . || exit 1
   kind=dir
@@ -238,6 +255,9 @@ elif [ -f "$p" ]; then
   kind=file
 elif [ -e "$p" ]; then
   exit 67
+elif denied "$p"; then
+  printf '%s\n' "$lookup" >&2
+  exit 1
 else
   exit 66
 fi
