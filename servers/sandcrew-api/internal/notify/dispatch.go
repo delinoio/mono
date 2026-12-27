@@ -23,7 +23,7 @@ func NewDispatcher(ctx context.Context, s *Sender) *Dispatcher {
 }
 
 // Notify sends one notification to the owner of the session. Send writes the
-// records of the failed deliveries.
+// records of the failures, so Notify does not log the returned error again.
 func (d *Dispatcher) Notify(session string, reason Reason) {
 	if d.sender.vapid == nil {
 		return

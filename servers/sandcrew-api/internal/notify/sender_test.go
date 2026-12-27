@@ -3,6 +3,7 @@
 package notify
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -15,8 +16,11 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"io"
+	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -175,5 +179,143 @@ func TestDelivery(t *testing.T) {
 			t.Fatal(code, n, err)
 		}
 		register()
+	}
+}
+
+// captureLogs returns the records that the default logger writes until the test
+// ends.
+func captureLogs(t *testing.T) func() []map[string]any {
+	t.Helper()
+	var buffer bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buffer, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return func() []map[string]any {
+		t.Helper()
+		var records []map[string]any
+		for decoder := json.NewDecoder(bytes.NewReader(buffer.Bytes())); decoder.More(); {
+			var record map[string]any
+			if err := decoder.Decode(&record); err != nil {
+				t.Fatal(err)
+			}
+			records = append(records, record)
+		}
+		return records
+	}
+}
+
+func TestDroppedNotificationRecords(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		step string
+		// setup makes one read of Send fail.
+		setup []string
+	}{
+		{name: "session lookup", step: "SESSION_LOOKUP", setup: []string{"ALTER TABLE sessions RENAME COLUMN label TO renamed"}},
+		{name: "subscription query", step: "SUBSCRIPTION_QUERY", setup: []string{"ALTER TABLE push_subscriptions RENAME TO renamed"}},
+		// The view fails only while it produces rows, as a cached statement of
+		// a broken query does.
+		{name: "subscription query while reading rows", step: "SUBSCRIPTION_QUERY", setup: []string{
+			"INSERT INTO push_subscriptions(push_subscription_id,user_id,endpoint,key_id,ciphertext) VALUES (gen_random_uuid(),'owner','endpoint','key','ciphertext')",
+			"ALTER TABLE push_subscriptions RENAME TO renamed",
+			"CREATE VIEW push_subscriptions AS SELECT * FROM renamed WHERE 1/(length(user_id)-length(user_id))=1",
+		}},
+		{name: "row collection", step: "SUBSCRIPTION_ROWS", setup: []string{
+			"ALTER TABLE push_subscriptions ALTER COLUMN endpoint DROP NOT NULL",
+			"INSERT INTO push_subscriptions(push_subscription_id,user_id,endpoint,key_id,ciphertext) VALUES (gen_random_uuid(),'owner',NULL,'key','ciphertext')",
+		}},
+		// The test holds a lock on the table and ends the dispatcher context
+		// while the lookup waits for it.
+		{name: "session lookup context end", step: "SESSION_LOOKUP"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d := dbtest.New(t)
+			_, id := dbtest.Session(t, d)
+			for _, sql := range test.setup {
+				if _, err := d.Pool.Exec(t.Context(), sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var calls atomic.Int32
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+			defer srv.Close()
+			records := captureLogs(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			dispatcher := NewDispatcher(ctx, New(d, config.Config{VAPID: &config.VAPID{}}, srv.Client()))
+			if test.setup != nil {
+				dispatcher.Notify(id, TurnEnded)
+			} else {
+				lock, err := d.Pool.Begin(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer lock.Rollback(context.Background())
+				if _, err := lock.Exec(t.Context(), "LOCK TABLE sessions IN ACCESS EXCLUSIVE MODE"); err != nil {
+					t.Fatal(err)
+				}
+				dispatcher.Notify(id, TurnEnded)
+				for waiting, deadline := false, time.Now().Add(10*time.Second); !waiting; time.Sleep(10 * time.Millisecond) {
+					if err := lock.QueryRow(t.Context(), "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE relation='sessions'::regclass AND NOT granted)").Scan(&waiting); err != nil || time.Now().After(deadline) {
+						t.Fatal("lookup did not wait for the lock", err)
+					}
+				}
+				cancel()
+			}
+			dispatcher.Wait()
+			got := records()
+			if len(got) != 1 {
+				t.Fatal("records", got)
+			}
+			// The exact field set shows that no subscription value is logged.
+			delete(got[0], "time")
+			want := map[string]any{"level": "WARN", "msg": "push_notification_failed", "session_id": id, "reason": "TURN_ENDED", "step": test.step}
+			if !maps.Equal(got[0], want) {
+				t.Fatal("record", got[0])
+			}
+			if calls.Load() != 0 {
+				t.Fatal("push sent")
+			}
+		})
+	}
+}
+
+func TestDeliveryRecords(t *testing.T) {
+	d := dbtest.New(t)
+	_, id := dbtest.Session(t, d)
+	ring, _ := secrets.ParseKeys("key:" + encoding.EncodeToString(make([]byte, 32)))
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	receiver, _ := ecdh.P256().GenerateKey(rand.Reader)
+	keys, _ := json.Marshal(Keys{encoding.EncodeToString(receiver.PublicKey().Bytes()), encoding.EncodeToString(make([]byte, 16))})
+	var calls, status atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(int(status.Load()))
+	}))
+	defer srv.Close()
+	s := New(d, config.Config{VAPID: &config.VAPID{PrivateKey: key}, Keys: ring}, srv.Client())
+	s.sleep = func(context.Context, time.Duration) error { return nil }
+	sub := dbtest.ID(t)
+	sealed := ring.Seal(keys, secrets.Binding{OwnerUserID: "owner", Kind: secrets.PushSubscription, EntityID: sub})
+	if _, err := d.Pool.Exec(t.Context(), "insert into push_subscriptions(push_subscription_id,user_id,endpoint,key_id,ciphertext) values ($1,'owner',$2,$3,$4)", sub, srv.URL+"/push", sealed.KeyID, sealed.Ciphertext); err != nil {
+		t.Fatal(err)
+	}
+	records := captureLogs(t)
+
+	if err := s.Send(t.Context(), dbtest.ID(t), TurnEnded); err != nil || calls.Load() != 0 || len(records()) != 0 {
+		t.Fatal("missing session", err, calls.Load(), records())
+	}
+	status.Store(201)
+	if err := s.Send(t.Context(), id, TurnEnded); err != nil || calls.Load() != 1 || len(records()) != 0 {
+		t.Fatal("successful delivery", err, calls.Load(), records())
+	}
+	status.Store(500)
+	if err := s.Send(t.Context(), id, TurnEnded); err == nil || calls.Load() != 5 {
+		t.Fatal("failed delivery", err, calls.Load())
+	}
+	got := records()
+	if len(got) != 1 || !slices.Equal(slices.Sorted(maps.Keys(got[0])), []string{"level", "msg", "push_subscription_id", "session_id", "time"}) ||
+		got[0]["msg"] != "push_delivery_failed" || got[0]["session_id"] != id || got[0]["push_subscription_id"] != sub {
+		t.Fatal("records", got)
 	}
 }
