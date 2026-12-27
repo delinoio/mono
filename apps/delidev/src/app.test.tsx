@@ -2017,3 +2017,1788 @@ test("counts changed lines accurately in the session Changed files inspector", a
   expect(within(inspector).getByText("+1")).toBeTruthy();
   expect(within(inspector).getByText("−1")).toBeTruthy();
 });
+
+test("manages AI Gateway virtual keys and hybrid installations natively", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    RegisterInstallation: () => ({
+      credentials: {
+        installationId: "inst-1",
+        token: "gw_tok_once",
+        signingKey: "AQID",
+      },
+    }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "usage.get") {
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify({
+            MicroUSD: 12_500_000,
+            Requests: 42,
+            Groups: {},
+          }),
+        };
+      }
+      if (action === "usage.list") {
+        return {
+          requestId: "r2b",
+          resultJson: JSON.stringify([
+            { ID: "u1", At: "2026-12-27T10:00:00Z", MicroUSD: 12_500_000 },
+          ]),
+        };
+      }
+      if (action === "key.issue") {
+        return {
+          requestId: "r3",
+          resultJson: JSON.stringify({ Token: "vk_secret_once" }),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  expect(await screen.findByText("$12.50")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Issue virtual key/ }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.input(within(dialog).getByLabelText("Key name"), {
+    target: { value: "ci-runner" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+  expect(await screen.findByText("vk_secret_once")).toBeTruthy();
+});
+
+test("revokes AI Gateway virtual keys using key.revoke", async () => {
+  const executed: Array<{ action: string; input: Record<string, unknown> }> =
+    [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      const input = JSON.parse(String(body.inputJson ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+      executed.push({ action, input });
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "key.list") {
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify([{ ID: "vk-1", Name: "ci-runner" }]),
+        };
+      }
+      if (action === "key.revoke") {
+        return { requestId: "r3", resultJson: "{}" };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  fireEvent.click(await screen.findByRole("tab", { name: /Virtual Keys/ }));
+  expect(await screen.findByText("ci-runner")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+  await waitFor(() =>
+    expect(executed).toContainEqual({
+      action: "key.revoke",
+      input: { KeyID: "vk-1" },
+    }),
+  );
+  expect(executed.some((e) => e.action === "key.cancel")).toBe(false);
+});
+
+test("loads AI Gateway usage totals without unsupported day grouping and buckets daily spend from usage.list", async () => {
+  const usageInputs: Record<string, unknown>[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      const input = JSON.parse(String(body.inputJson ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "usage.get") {
+        usageInputs.push(input);
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify({
+            MicroUSD: 5_000_000,
+            Requests: 7,
+            Groups: {
+              anthropic: { MicroUSD: 5_000_000, Requests: 7 },
+            },
+          }),
+        };
+      }
+      if (action === "usage.list") {
+        return {
+          requestId: "r3",
+          resultJson: JSON.stringify([
+            { ID: "u1", At: "2026-12-26T09:00:00Z", MicroUSD: 2_000_000 },
+            { ID: "u2", At: "2026-12-27T11:00:00Z", MicroUSD: 3_000_000 },
+          ]),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  expect(await screen.findByText("$5.00")).toBeTruthy();
+  expect(await screen.findByText("12-26")).toBeTruthy();
+  expect(screen.getByText("12-27")).toBeTruthy();
+  expect(usageInputs).toEqual([{}]);
+});
+
+test("renders Gateway request traces using string Status, DurationMS, and MicroUSD", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "request.list") {
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify([
+            {
+              ID: "req-fail",
+              Provider: "anthropic",
+              Model: "claude-sonnet-4",
+              Status: "failed",
+              DurationMS: 412,
+              MicroUSD: 1_500_000,
+            },
+            {
+              ID: "req-unc",
+              Provider: "openai",
+              Model: "gpt-5",
+              Status: "uncertain",
+              DurationMS: 250,
+              MicroUSD: 0,
+            },
+            {
+              ID: "req-ok",
+              Provider: "anthropic",
+              Model: "claude-sonnet-4",
+              Status: "completed",
+              DurationMS: 95,
+              MicroUSD: 500_000,
+            },
+          ]),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  fireEvent.click(await screen.findByRole("tab", { name: "Observability" }));
+  const failedBadge = await screen.findByText("failed");
+  expect(failedBadge.getAttribute("data-variant")).toBe("danger");
+  expect(screen.getByText("uncertain").getAttribute("data-variant")).toBe(
+    "warning",
+  );
+  expect(screen.getByText("completed").getAttribute("data-variant")).toBe(
+    "success",
+  );
+  expect(screen.getByText(/412 ms/)).toBeTruthy();
+  expect(screen.getByText(/\$1\.50/)).toBeTruthy();
+});
+
+test("derives Gateway provider health from model health records", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "provider.list") {
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify([
+            {
+              Name: "anthropic",
+              BaseURL: "https://api.anthropic.com",
+              Models: {
+                "claude-sonnet-4": { Status: "healthy" },
+                "claude-opus-4": { Status: "unhealthy" },
+              },
+            },
+            {
+              Name: "openai",
+              BaseURL: "https://api.openai.com",
+              Models: {
+                "gpt-5": { Status: "stale" },
+              },
+            },
+            {
+              Name: "google",
+              BaseURL: "https://generativelanguage.googleapis.com",
+              Models: {},
+            },
+            {
+              Name: "mistral",
+              BaseURL: "https://api.mistral.ai",
+              Models: {
+                "mistral-large": { Status: "healthy" },
+              },
+            },
+          ]),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  fireEvent.click(await screen.findByRole("tab", { name: /Provider Keys/ }));
+  expect(
+    (await screen.findByText("Unhealthy")).getAttribute("data-variant"),
+  ).toBe("danger");
+  expect(screen.getByText("Stale").getAttribute("data-variant")).toBe(
+    "warning",
+  );
+  expect(screen.getByText("Unknown").getAttribute("data-variant")).toBe(
+    "neutral",
+  );
+  expect(screen.getByText("Healthy").getAttribute("data-variant")).toBe(
+    "success",
+  );
+});
+
+test("sets RequiresKey true when adding a hosted Gateway provider", async () => {
+  const payloads: Array<{ action: string; input: Record<string, unknown> }> =
+    [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      const input = JSON.parse(String(body.inputJson ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+      payloads.push({ action, input });
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  fireEvent.click(await screen.findByRole("tab", { name: /Provider Keys/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Add provider/ }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.input(within(dialog).getByLabelText("Provider name"), {
+    target: { value: "anthropic" },
+  });
+  fireEvent.input(within(dialog).getByLabelText("Base URL"), {
+    target: { value: "https://api.anthropic.com" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(payloads).toContainEqual({
+      action: "provider.set",
+      input: {
+        Name: "anthropic",
+        BaseURL: "https://api.anthropic.com",
+        Local: false,
+        RequiresKey: true,
+        CreateOnly: true,
+      },
+    }),
+  );
+});
+
+test("renders Gateway budget alerts from ledger.Alert fields", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "budget.alerts") {
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify([
+            {
+              ID: "al-1",
+              ScopeID: "key:ci-runner",
+              Kind: "threshold",
+              Period: "daily",
+              Percent: 80,
+              Used: 8_000_000,
+              Amount: 10_000_000,
+            },
+            {
+              ID: "al-2",
+              ScopeID: "workspace",
+              Kind: "overage",
+              Period: "monthly",
+              Percent: 105,
+              Used: 105_000_000,
+              Amount: 100_000_000,
+            },
+            {
+              ID: "al-3",
+              ScopeID: "provider:anthropic",
+              Kind: "unknown_price",
+            },
+            {
+              ID: "al-4",
+              ScopeID: "provider:openai",
+              Kind: "unverified",
+            },
+          ]),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  expect(await screen.findByText("key:ci-runner · daily")).toBeTruthy();
+  expect(screen.getByText(/\$8\.00 \/ \$10\.00/)).toBeTruthy();
+  expect(screen.getByText("80% threshold").getAttribute("data-variant")).toBe(
+    "warning",
+  );
+  expect(screen.getByText("workspace · monthly")).toBeTruthy();
+  expect(screen.getByText("Overage").getAttribute("data-variant")).toBe(
+    "danger",
+  );
+  expect(screen.getByText("Unknown price").getAttribute("data-variant")).toBe(
+    "warning",
+  );
+  expect(
+    screen.getByText("Unverified charge").getAttribute("data-variant"),
+  ).toBe("warning");
+});
+
+test("reads Gateway virtual key revocation from RevokedAt and ignores Go zero timestamps", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListInstallations: () => ({ installations: [] }),
+    Execute: (body) => {
+      const action = String(body.action ?? "");
+      if (action === "identity.list") {
+        return {
+          requestId: "r1",
+          resultJson: JSON.stringify({
+            Workspaces: [{ ID: "ws-1", Name: "Default" }],
+          }),
+        };
+      }
+      if (action === "key.list") {
+        return {
+          requestId: "r2",
+          resultJson: JSON.stringify([
+            {
+              ID: "vk-active",
+              Name: "active-key",
+              RevokedAt: "0001-01-01T00:00:00Z",
+            },
+            {
+              ID: "vk-revoked",
+              Name: "revoked-key",
+              RevokedAt: "2026-12-27T10:00:00Z",
+            },
+          ]),
+        };
+      }
+      return { requestId: "r0", resultJson: "[]" };
+    },
+  });
+
+  renderApp(backend, "#/gateway");
+  expect(
+    await screen.findByRole("tab", { name: "Virtual Keys (2)" }),
+  ).toBeTruthy();
+  // Active virtual keys KPI counts only the non-revoked key.
+  const activeCard = screen
+    .getByText("Active virtual keys")
+    .closest(".dui-stat-card");
+  expect(activeCard?.querySelector(".dui-stat-value")?.textContent).toBe("1");
+
+  fireEvent.click(screen.getByRole("tab", { name: "Virtual Keys (2)" }));
+  expect(await screen.findByText("active-key")).toBeTruthy();
+  expect(screen.getByText("revoked-key")).toBeTruthy();
+  // Only the active key renders a Revoke button.
+  expect(screen.getAllByRole("button", { name: "Revoke" })).toHaveLength(1);
+});
+
+test("invites organization members and creates session secrets in Workspace Admin", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListOrganizationMembers: () => ({
+      members: [
+        {
+          membershipId: "m-1",
+          userId: "user-alice",
+          role: "ORGANIZATION_ROLE_MEMBER",
+          grants: [],
+        },
+      ],
+    }),
+    InviteOrganizationMember: () => ({ invitationId: "inv-123" }),
+    ListVendorCredentials: () => ({ credentials: [] }),
+    SetSessionSecret: () => ({
+      secret: { sessionSecretId: "sec-1", name: "API_TOKEN" },
+    }),
+  });
+
+  renderApp(backend, "#/admin");
+  expect(await screen.findByText("user-alice")).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: /Invite member/ })[0]!);
+  const inviteDialog = await screen.findByRole("dialog");
+  fireEvent.input(within(inviteDialog).getByLabelText("Email address"), {
+    target: { value: "bob@delino.io" },
+  });
+  fireEvent.click(
+    within(inviteDialog).getByRole("button", { name: "Send invitation" }),
+  );
+  expect(await screen.findByText("inv-123")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Credentials & Secrets" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Add session secret/ }),
+  );
+  const secretDialog = await screen.findByRole("dialog");
+  fireEvent.input(
+    within(secretDialog).getByLabelText("Environment variable name"),
+    { target: { value: "API_TOKEN" } },
+  );
+  fireEvent.input(within(secretDialog).getByLabelText("Secret value"), {
+    target: { value: "super-secret" },
+  });
+  fireEvent.click(within(secretDialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual(
+      expect.objectContaining({
+        path: "/delino.sandcrew.v1.CredentialService/SetSessionSecret",
+        body: expect.objectContaining({
+          organizationId: "org",
+          name: "API_TOKEN",
+          value: "super-secret",
+          writeMode: "SESSION_SECRET_WRITE_MODE_CREATE",
+        }),
+      }),
+    ),
+  );
+});
+
+test("preserves unlimited paused-session retention when saving SandCrew settings", async () => {
+  const updates: Record<string, unknown>[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListOrganizationMembers: () => ({ members: [] }),
+    GetOrganizationSettings: () => ({
+      settings: {
+        organizationId: "org",
+        allowedRunnerProfileIds: [],
+        pauseDelay: "1800s",
+        pausedSessionRetention: { unlimited: true },
+      },
+    }),
+    UpdateOrganizationSettings: (body) => {
+      updates.push(body);
+      return { settings: body.settings };
+    },
+  });
+
+  renderApp(backend, "#/admin");
+  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew Policy" }));
+  const unlimitedSwitch = await screen.findByRole("switch", {
+    name: "Keep paused sessions indefinitely",
+  });
+  await waitFor(() =>
+    expect(unlimitedSwitch.getAttribute("aria-checked")).toBe("true"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(updates).toHaveLength(1));
+  expect(
+    (updates[0]!.settings as Record<string, unknown>).pausedSessionRetention,
+  ).toEqual({ unlimited: true });
+});
+
+test("uses CREATE writeMode and handles already_exists when adding a session secret", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListSessions") {
+        return { status: 200, body: JSON.stringify({ sessions: [] }) };
+      }
+      if (name === "ListOrganizationMembers") {
+        return { status: 200, body: JSON.stringify({ members: [] }) };
+      }
+      if (name === "ListVendorCredentials") {
+        return { status: 200, body: JSON.stringify({ credentials: [] }) };
+      }
+      if (name === "ListSessionSecrets") {
+        return { status: 200, body: JSON.stringify({ secrets: [] }) };
+      }
+      if (name === "SetSessionSecret") {
+        calls.push(body as Record<string, unknown>);
+        return {
+          status: 409,
+          body: JSON.stringify({
+            code: "already_exists",
+            message: "A session secret with this name already exists.",
+          }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/admin");
+  fireEvent.click(
+    await screen.findByRole("tab", { name: "Credentials & Secrets" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Add session secret/ }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.input(within(dialog).getByLabelText("Environment variable name"), {
+    target: { value: "EXISTING_TOKEN" },
+  });
+  fireEvent.input(within(dialog).getByLabelText("Secret value"), {
+    target: { value: "new-value" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0]).toMatchObject({
+    organizationId: "org",
+    name: "EXISTING_TOKEN",
+    writeMode: "SESSION_SECRET_WRITE_MODE_CREATE",
+  });
+  expect(
+    await within(dialog).findByText(
+      "A session secret with this name already exists.",
+    ),
+  ).toBeTruthy();
+});
+
+test("disables product-grant selectors for organization admins while keeping invitations enabled", async () => {
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+              membership: {
+                role: "ORGANIZATION_ROLE_ADMIN",
+                grants: [],
+              },
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+                membership: {
+                  role: "ORGANIZATION_ROLE_ADMIN",
+                  grants: [],
+                },
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListSessions") {
+        return { status: 200, body: JSON.stringify({ sessions: [] }) };
+      }
+      if (name === "ListOrganizationMembers") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            members: [
+              {
+                membershipId: "m-1",
+                userId: "user-alice",
+                role: "ORGANIZATION_ROLE_MEMBER",
+                grants: [],
+              },
+            ],
+          }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/admin");
+  expect(await screen.findByText("user-alice")).toBeTruthy();
+  expect(
+    screen.getAllByRole("button", { name: /Invite member/ }).length,
+  ).toBeGreaterThan(0);
+  const sandcrewGrant = screen.getByRole("combobox", {
+    name: "SandCrew (user-alice)",
+  }) as HTMLButtonElement;
+  expect(sandcrewGrant.disabled).toBe(true);
+});
+
+test("hides organization-role selector for organization admins while keeping member removal and allowing owners to change roles", async () => {
+  const roleUpdates: Record<string, unknown>[] = [];
+  const makeBackend = (callerRole: string) =>
+    new FakeBackend()
+      .on("sand_status", () => ({ configured: true, session: "one" }))
+      .on("sand_rpc", ({ path, body }) => {
+        const name = String(path).split("/").at(-1)!;
+        const org = {
+          organizationId: "org",
+          name: "Engineering",
+          slug: "engineering",
+          kind: "ORGANIZATION_KIND_TEAM",
+          membership: {
+            role: callerRole,
+            grants: [],
+          },
+        };
+        if (name === "EnsurePersonalOrganization") {
+          return { status: 200, body: JSON.stringify({ organization: org }) };
+        }
+        if (name === "ListOrganizations") {
+          return {
+            status: 200,
+            body: JSON.stringify({ organizations: [org] }),
+          };
+        }
+        if (name === "ListBillingAccounts") {
+          return {
+            status: 200,
+            body: JSON.stringify({ billingAccounts: [] }),
+          };
+        }
+        if (name === "ListSessions") {
+          return { status: 200, body: JSON.stringify({ sessions: [] }) };
+        }
+        if (name === "ListOrganizationMembers") {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              members: [
+                {
+                  membershipId: "m-1",
+                  userId: "user-alice",
+                  role: "ORGANIZATION_ROLE_MEMBER",
+                  grants: [],
+                },
+              ],
+            }),
+          };
+        }
+        if (name === "SetOrganizationRole") {
+          roleUpdates.push(body as Record<string, unknown>);
+          return { status: 200, body: JSON.stringify({}) };
+        }
+        throw { code: "internal" };
+      });
+
+  const adminView = renderApp(
+    makeBackend("ORGANIZATION_ROLE_ADMIN"),
+    "#/admin",
+  );
+  expect(await screen.findByText("user-alice")).toBeTruthy();
+  expect(
+    screen.queryByRole("combobox", { name: "Organization role" }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+  adminView.unmount();
+
+  renderApp(makeBackend("ORGANIZATION_ROLE_OWNER"), "#/admin");
+  expect(await screen.findByText("user-alice")).toBeTruthy();
+  const orgRoleSelect = screen.getByRole("combobox", {
+    name: "Organization role",
+  });
+  fireEvent.click(orgRoleSelect);
+  fireEvent.click(await screen.findByRole("option", { name: "Admin" }));
+  await waitFor(() => expect(roleUpdates).toHaveLength(1));
+  expect(roleUpdates[0]).toMatchObject({
+    organizationId: "org",
+    membershipId: "m-1",
+    role: "ORGANIZATION_ROLE_ADMIN",
+  });
+});
+
+test("restricts team organization renaming to organization owners", async () => {
+  const renameRequests: Record<string, unknown>[] = [];
+  const makeBackend = (callerRole: string) =>
+    new FakeBackend()
+      .on("sand_status", () => ({ configured: true, session: "one" }))
+      .on("sand_rpc", ({ path, body }) => {
+        const name = String(path).split("/").at(-1)!;
+        const org = {
+          organizationId: "org",
+          name: "Engineering",
+          slug: "engineering",
+          kind: "ORGANIZATION_KIND_TEAM",
+          membership: {
+            role: callerRole,
+            grants: [],
+          },
+        };
+        if (name === "EnsurePersonalOrganization") {
+          return { status: 200, body: JSON.stringify({ organization: org }) };
+        }
+        if (name === "ListOrganizations") {
+          return {
+            status: 200,
+            body: JSON.stringify({ organizations: [org] }),
+          };
+        }
+        if (name === "ListBillingAccounts") {
+          return {
+            status: 200,
+            body: JSON.stringify({ billingAccounts: [] }),
+          };
+        }
+        if (name === "ListSessions") {
+          return { status: 200, body: JSON.stringify({ sessions: [] }) };
+        }
+        if (name === "ListOrganizationMembers") {
+          return {
+            status: 200,
+            body: JSON.stringify({ members: [] }),
+          };
+        }
+        if (name === "RenameOrganization") {
+          renameRequests.push(body as Record<string, unknown>);
+          return { status: 200, body: JSON.stringify({}) };
+        }
+        throw { code: "internal" };
+      });
+
+  const adminView = renderApp(
+    makeBackend("ORGANIZATION_ROLE_ADMIN"),
+    "#/admin",
+  );
+  expect(await screen.findByText("No members found.")).toBeTruthy();
+  expect(screen.queryByText("Team settings")).toBeNull();
+  expect(screen.queryByLabelText("Organization name")).toBeNull();
+  adminView.unmount();
+
+  renderApp(makeBackend("ORGANIZATION_ROLE_OWNER"), "#/admin");
+  const teamSection = (await screen.findByText("Team settings")).closest(
+    "section",
+  )!;
+  const nameInput = within(teamSection).getByLabelText("Organization name");
+  const saveButton = within(teamSection).getByRole("button", { name: "Save" });
+  fireEvent.input(nameInput, { target: { value: "Platform" } });
+  fireEvent.click(saveButton);
+  await waitFor(() => expect(renameRequests).toHaveLength(1));
+  expect(renameRequests[0]).toMatchObject({
+    organizationId: "org",
+    name: "Platform",
+  });
+});
+
+test("disables SandCrew settings Save until settings load for the current organization", async () => {
+  const resolvers = new Map<
+    string,
+    (value: { status: number; body: string }) => void
+  >();
+  const updates: Record<string, unknown>[] = [];
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org-1",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org-1",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+              {
+                organizationId: "org-2",
+                name: "Platform",
+                slug: "platform",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListSessions") {
+        return { status: 200, body: JSON.stringify({ sessions: [] }) };
+      }
+      if (name === "ListOrganizationMembers") {
+        return { status: 200, body: JSON.stringify({ members: [] }) };
+      }
+      if (name === "ListRunnerProfiles") {
+        return { status: 200, body: JSON.stringify({ profiles: [] }) };
+      }
+      if (name === "GetOrganizationSettings") {
+        const orgId = String((body as Record<string, unknown>).organizationId);
+        return new Promise((resolve) => {
+          resolvers.set(orgId, resolve);
+        });
+      }
+      if (name === "UpdateOrganizationSettings") {
+        updates.push(body as Record<string, unknown>);
+        return {
+          status: 200,
+          body: JSON.stringify({
+            settings: (body as Record<string, unknown>).settings,
+          }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/admin");
+  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew Policy" }));
+  const saveButton = (await screen.findByRole("button", {
+    name: "Save",
+  })) as HTMLButtonElement;
+  expect(saveButton.disabled).toBe(true);
+
+  await waitFor(() => expect(resolvers.has("org-1")).toBe(true));
+  resolvers.get("org-1")!({
+    status: 200,
+    body: JSON.stringify({
+      settings: {
+        organizationId: "org-1",
+        allowedRunnerProfileIds: [],
+        pauseDelay: "1800s",
+        pausedSessionRetention: { duration: "604800s" },
+      },
+    }),
+  });
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+
+  // Switch organization; Save must disable again until org-2 settings load.
+  const switcher = screen.getByRole("combobox", { name: "Organization" });
+  fireEvent.click(switcher);
+  fireEvent.click(await screen.findByRole("option", { name: "Platform" }));
+  await waitFor(() => expect(saveButton.disabled).toBe(true));
+
+  await waitFor(() => expect(resolvers.has("org-2")).toBe(true));
+  resolvers.get("org-2")!({
+    status: 200,
+    body: JSON.stringify({
+      settings: {
+        organizationId: "org-2",
+        allowedRunnerProfileIds: [],
+        pauseDelay: "3600s",
+        pausedSessionRetention: { unlimited: true },
+      },
+    }),
+  });
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+  expect(updates).toHaveLength(0);
+});
+
+test("blocks selecting ineligible runner profiles while allowing existing ones to be removed", async () => {
+  const updates: Record<string, unknown>[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListOrganizationMembers: () => ({ members: [] }),
+    GetOrganizationSettings: () => ({
+      settings: {
+        organizationId: "org",
+        allowedRunnerProfileIds: ["prof-existing-ineligible"],
+        pauseDelay: "1800s",
+        pausedSessionRetention: { duration: "1209600s" },
+      },
+    }),
+    ListRunnerProfiles: () => ({
+      profiles: [
+        {
+          runnerProfileId: "prof-selectable",
+          name: "Linux Small",
+          vcpuCount: 4,
+          selectable: true,
+          ineligibility: [],
+        },
+        {
+          runnerProfileId: "prof-ineligible",
+          name: "Windows Ephemeral",
+          vcpuCount: 4,
+          selectable: false,
+          ineligibility: [
+            "PROFILE_INELIGIBILITY_GUEST_OS_UNSUPPORTED",
+            "PROFILE_INELIGIBILITY_HAS_MAXIMUM_LIFETIME",
+          ],
+        },
+        {
+          runnerProfileId: "prof-existing-ineligible",
+          name: "Legacy Profile",
+          vcpuCount: 2,
+          selectable: false,
+          ineligibility: ["PROFILE_INELIGIBILITY_HAS_MAXIMUM_LIFETIME"],
+        },
+      ],
+    }),
+    UpdateOrganizationSettings: (body) => {
+      updates.push(body);
+      return { settings: body.settings };
+    },
+  });
+
+  renderApp(backend, "#/admin");
+  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew Policy" }));
+  const blocked = (await screen.findByRole("checkbox", {
+    name: /Windows Ephemeral/,
+  })) as HTMLButtonElement;
+  expect(blocked.disabled).toBe(true);
+  expect(
+    screen.getByText(/Guest OS is not supported by SandCrew/),
+  ).toBeTruthy();
+
+  const existing = screen.getByRole("checkbox", {
+    name: /Legacy Profile/,
+  }) as HTMLButtonElement;
+  await waitFor(() =>
+    expect(existing.getAttribute("aria-checked")).toBe("true"),
+  );
+  expect(existing.disabled).toBe(false);
+  fireEvent.click(existing);
+  await waitFor(() =>
+    expect(existing.getAttribute("aria-checked")).toBe("false"),
+  );
+  // Once deselected, an ineligible profile cannot be re-added.
+  expect(existing.disabled).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(updates).toHaveLength(1));
+  expect(
+    (updates[0]!.settings as Record<string, unknown>).allowedRunnerProfileIds ??
+      [],
+  ).toEqual([]);
+});
+
+test("preserves sub-minute pause delay seconds unless explicitly edited", async () => {
+  const updates: Record<string, unknown>[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListOrganizationMembers: () => ({ members: [] }),
+    GetOrganizationSettings: () => ({
+      settings: {
+        organizationId: "org",
+        allowedRunnerProfileIds: [],
+        pauseDelay: "90s",
+        pausedSessionRetention: { duration: "1209600s" },
+      },
+    }),
+    UpdateOrganizationSettings: (body) => {
+      updates.push(body);
+      return { settings: body.settings };
+    },
+  });
+
+  renderApp(backend, "#/admin");
+  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew Policy" }));
+  expect(await screen.findByText("90s")).toBeTruthy();
+
+  // Toggle retention without editing pause delay.
+  fireEvent.click(
+    screen.getByRole("switch", { name: "Keep paused sessions indefinitely" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(updates).toHaveLength(1));
+  expect(updates[0]!.updateMask).toBe(
+    "allowedRunnerProfileIds,pausedSessionRetention",
+  );
+  expect((updates[0]!.settings as Record<string, unknown>).pauseDelay).toBe(
+    "90s",
+  );
+
+  // Explicitly editing pause delay includes pause_delay in the update mask.
+  const pauseInput = screen.getByLabelText("Idle pause delay (minutes)");
+  fireEvent.input(pauseInput, { target: { value: "5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(updates).toHaveLength(2));
+  expect(String(updates[1]!.updateMask)).toContain("pauseDelay");
+  expect((updates[1]!.settings as Record<string, unknown>).pauseDelay).toBe(
+    "300s",
+  );
+});
+
+test("displays prepaid credits in Account & Billing and opens Polar checkout on top-up", async () => {
+  const openedUrls: string[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListBillingAccounts: () => ({
+      billingAccounts: [{ billingAccountId: "ba-1", name: "Primary Billing" }],
+    }),
+    GetBalance: () => ({
+      balanceUsdMicros: "50000000",
+      creditGrants: [],
+    }),
+    GetSubscription: () => ({
+      subscription: {
+        status: "SUBSCRIPTION_STATUS_ACTIVE",
+        priceUsdMicros: "10000000",
+      },
+    }),
+    GetAutoTopUpSettings: () => ({
+      settings: {
+        enabled: false,
+        thresholdUsdMicros: "10000000",
+        amountUsdMicros: "25000000",
+        monthlyCapUsdMicros: "250000000",
+      },
+    }),
+    GetAlertSettings: () => ({
+      settings: { lowBalanceThresholdUsdMicros: "10000000" },
+    }),
+    ListLedgerEntries: () => ({ ledgerEntries: [] }),
+    ListInvoices: () => ({ invoices: [] }),
+    ListLinkedOrganizations: () => ({ linkedOrganizations: [] }),
+    CreateTopUp: () => ({
+      paymentUrl: "https://polar.sh/checkout/topup-1",
+    }),
+  }).on("sand_open_external", ({ url }) => {
+    openedUrls.push(String(url));
+  });
+
+  renderApp(backend, "#/billing");
+  expect(await screen.findByText("50,000 credits")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Top up credits/ }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: /Top up credits/ }),
+  );
+  await waitFor(() =>
+    expect(openedUrls).toContain("https://polar.sh/checkout/topup-1"),
+  );
+});
+
+test("uses credits with 10-credit increments for auto top-up and alert thresholds", async () => {
+  const autoUpdates: Record<string, unknown>[] = [];
+  const alertUpdates: Record<string, unknown>[] = [];
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListBillingAccounts: () => ({
+      billingAccounts: [{ billingAccountId: "ba-1", name: "Primary Billing" }],
+    }),
+    GetBalance: () => ({ balanceUsdMicros: "50000000", creditGrants: [] }),
+    GetSubscription: () => ({
+      subscription: {
+        status: "SUBSCRIPTION_STATUS_ACTIVE",
+        priceUsdMicros: "10000000",
+      },
+    }),
+    GetAutoTopUpSettings: () => ({
+      settings: {
+        enabled: true,
+        thresholdUsdMicros: "12500000",
+        amountUsdMicros: "25000000",
+        monthlyCapUsdMicros: "250000000",
+      },
+    }),
+    GetAlertSettings: () => ({
+      settings: { lowBalanceThresholdUsdMicros: "10000000" },
+    }),
+    ListLedgerEntries: () => ({ ledgerEntries: [] }),
+    ListInvoices: () => ({ invoices: [] }),
+    ListLinkedOrganizations: () => ({ linkedOrganizations: [] }),
+    UpdateAutoTopUpSettings: (body) => {
+      autoUpdates.push(body);
+      return { settings: body.settings };
+    },
+    UpdateAlertSettings: (body) => {
+      alertUpdates.push(body);
+      return { settings: body.settings };
+    },
+  });
+
+  renderApp(backend, "#/billing");
+  const thresholdInput = (await screen.findByLabelText(
+    "Trigger below (credits)",
+  )) as HTMLInputElement;
+  await waitFor(() => expect(thresholdInput.value).toBe("12,500"));
+
+  // Non-multiple of 10 credits shows an error and disables Save.
+  fireEvent.input(thresholdInput, { target: { value: "12505" } });
+  expect(
+    await screen.findByText("Enter a whole multiple of 10 credits."),
+  ).toBeTruthy();
+  const saveButton = screen.getByRole("button", {
+    name: "Save",
+  }) as HTMLButtonElement;
+  expect(saveButton.disabled).toBe(true);
+
+  // Valid multiple of 10 credits converts cleanly to micro-USD.
+  fireEvent.input(thresholdInput, { target: { value: "15010" } });
+  const alertInput = screen.getByLabelText(
+    "Low-balance alert threshold (credits)",
+  );
+  fireEvent.input(alertInput, { target: { value: "5020" } });
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+  fireEvent.click(saveButton);
+
+  await waitFor(() => expect(autoUpdates).toHaveLength(1));
+  expect(autoUpdates[0]).toMatchObject({
+    billingAccountId: "ba-1",
+    settings: {
+      enabled: true,
+      thresholdUsdMicros: "15010000",
+      amountUsdMicros: "25000000",
+      monthlyCapUsdMicros: "250000000",
+    },
+  });
+  await waitFor(() => expect(alertUpdates).toHaveLength(1));
+  expect(alertUpdates[0]).toMatchObject({
+    billingAccountId: "ba-1",
+    settings: {
+      lowBalanceThresholdUsdMicros: "5020000",
+    },
+  });
+});
+
+test("retains top-up idempotency key while bank confirmation paymentUrl is pending", async () => {
+  const keys: string[] = [];
+  const openedUrls: string[] = [];
+  let attempt = 0;
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListBillingAccounts: () => ({
+      billingAccounts: [{ billingAccountId: "ba-1", name: "Primary Billing" }],
+    }),
+    GetBalance: () => ({ balanceUsdMicros: "50000000", creditGrants: [] }),
+    GetSubscription: () => ({
+      subscription: {
+        status: "SUBSCRIPTION_STATUS_ACTIVE",
+        priceUsdMicros: "10000000",
+      },
+    }),
+    GetAutoTopUpSettings: () => ({
+      settings: {
+        enabled: false,
+        thresholdUsdMicros: "10000000",
+        amountUsdMicros: "25000000",
+        monthlyCapUsdMicros: "250000000",
+      },
+    }),
+    GetAlertSettings: () => ({
+      settings: { lowBalanceThresholdUsdMicros: "10000000" },
+    }),
+    ListLedgerEntries: () => ({ ledgerEntries: [] }),
+    ListInvoices: () => ({ invoices: [] }),
+    ListLinkedOrganizations: () => ({ linkedOrganizations: [] }),
+    CreateTopUp: (body) => {
+      attempt++;
+      keys.push(String(body.idempotencyKey));
+      if (attempt <= 2) {
+        return {
+          paymentUrl: `https://polar.sh/checkout/topup-confirm-${attempt}`,
+        };
+      }
+      return {};
+    },
+  }).on("sand_open_external", ({ url }) => {
+    openedUrls.push(String(url));
+  });
+
+  renderApp(backend, "#/billing");
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Top up credits/ }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: /Top up credits/ }),
+  );
+
+  // Pending bank confirmation keeps the dialog open and preserves the key.
+  await waitFor(() =>
+    expect(openedUrls).toEqual(["https://polar.sh/checkout/topup-confirm-1"]),
+  );
+  expect(
+    await within(dialog).findByRole("button", {
+      name: "Request fresh confirmation link",
+    }),
+  ).toBeTruthy();
+
+  // Close and reopen the dialog: the pending attempt and its original key stay intact.
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(
+    screen.getByRole("button", { name: "Request fresh confirmation link" }),
+  );
+  const reopened = await screen.findByRole("dialog");
+  fireEvent.click(
+    within(reopened).getByRole("button", {
+      name: "Request fresh confirmation link",
+    }),
+  );
+  await waitFor(() =>
+    expect(openedUrls).toEqual([
+      "https://polar.sh/checkout/topup-confirm-1",
+      "https://polar.sh/checkout/topup-confirm-2",
+    ]),
+  );
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+
+  // Starting a fresh top-up after clearing issues a new key and closes when accepted without paymentUrl.
+  fireEvent.click(
+    within(reopened).getByRole("button", { name: "Start a new top-up" }),
+  );
+  fireEvent.click(
+    within(reopened).getByRole("button", { name: /Top up credits/ }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(keys).toHaveLength(3);
+  expect(keys[2]).not.toBe(keys[0]);
+});
+
+test("waits for selected billing account settings before enabling Save and surfaces errors", async () => {
+  let resolveSecondAuto:
+    ((value: { status: number; body: string }) => void) | undefined;
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListSessions") {
+        return { status: 200, body: JSON.stringify({ sessions: [] }) };
+      }
+      if (name === "ListBillingAccounts") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            billingAccounts: [
+              { billingAccountId: "ba-1", name: "Primary Billing" },
+              { billingAccountId: "ba-2", name: "Secondary Billing" },
+            ],
+          }),
+        };
+      }
+      if (name === "GetBalance") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            balanceUsdMicros: "50000000",
+            creditGrants: [],
+          }),
+        };
+      }
+      if (name === "GetSubscription") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            subscription: {
+              status: "SUBSCRIPTION_STATUS_ACTIVE",
+              priceUsdMicros: "10000000",
+            },
+          }),
+        };
+      }
+      if (name === "GetAutoTopUpSettings") {
+        if ((body as Record<string, unknown>).billingAccountId === "ba-2") {
+          return new Promise((resolve) => {
+            resolveSecondAuto = resolve;
+          });
+        }
+        return {
+          status: 200,
+          body: JSON.stringify({
+            settings: {
+              enabled: true,
+              thresholdUsdMicros: "10000000",
+              amountUsdMicros: "25000000",
+              monthlyCapUsdMicros: "250000000",
+            },
+          }),
+        };
+      }
+      if (name === "GetAlertSettings") {
+        const threshold =
+          (body as Record<string, unknown>).billingAccountId === "ba-2"
+            ? "20000000"
+            : "10000000";
+        return {
+          status: 200,
+          body: JSON.stringify({
+            settings: { lowBalanceThresholdUsdMicros: threshold },
+          }),
+        };
+      }
+      if (name === "ListLedgerEntries") {
+        return { status: 200, body: JSON.stringify({ ledgerEntries: [] }) };
+      }
+      if (name === "ListInvoices") {
+        return { status: 200, body: JSON.stringify({ invoices: [] }) };
+      }
+      if (name === "ListLinkedOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({ linkedOrganizations: [] }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/billing");
+  const saveButton = (await screen.findByRole("button", {
+    name: "Save",
+  })) as HTMLButtonElement;
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+
+  // Switch billing accounts: Save must disable until ba-2 settings finish loading.
+  const accountSelect = screen.getByRole("combobox", {
+    name: "Billing account",
+  });
+  fireEvent.click(accountSelect);
+  fireEvent.click(
+    await screen.findByRole("option", { name: "Secondary Billing" }),
+  );
+  await waitFor(() => expect(saveButton.disabled).toBe(true));
+
+  await waitFor(() => expect(resolveSecondAuto).toBeDefined());
+  resolveSecondAuto!({
+    status: 200,
+    body: JSON.stringify({
+      settings: {
+        enabled: false,
+        thresholdUsdMicros: "30000000",
+        amountUsdMicros: "50000000",
+        monthlyCapUsdMicros: "500000000",
+      },
+    }),
+  });
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+});
+
+test("polls pending subscriptions until checkout activation arrives and enables top-up", async () => {
+  let subReads = 0;
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListBillingAccounts: () => ({
+      billingAccounts: [{ billingAccountId: "ba-1", name: "Primary Billing" }],
+    }),
+    GetBalance: () => ({ balanceUsdMicros: "10000000", creditGrants: [] }),
+    GetSubscription: () => {
+      subReads++;
+      return {
+        subscription: {
+          status:
+            subReads === 1
+              ? "SUBSCRIPTION_STATUS_PENDING"
+              : "SUBSCRIPTION_STATUS_ACTIVE",
+          priceUsdMicros: "10000000",
+        },
+      };
+    },
+    GetAutoTopUpSettings: () => ({
+      settings: {
+        enabled: false,
+        thresholdUsdMicros: "10000000",
+        amountUsdMicros: "25000000",
+        monthlyCapUsdMicros: "250000000",
+      },
+    }),
+    GetAlertSettings: () => ({
+      settings: { lowBalanceThresholdUsdMicros: "10000000" },
+    }),
+    ListLedgerEntries: () => ({ ledgerEntries: [] }),
+    ListInvoices: () => ({ invoices: [] }),
+    ListLinkedOrganizations: () => ({ linkedOrganizations: [] }),
+  });
+
+  renderApp(backend, "#/billing");
+  expect(await screen.findByText("PENDING")).toBeTruthy();
+  const topUpButton = screen.getByRole("button", {
+    name: /Top up credits/,
+  }) as HTMLButtonElement;
+  expect(topUpButton.disabled).toBe(true);
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
+
+  // Polling refreshes the pending subscription to ACTIVE without manual navigation.
+  expect(await screen.findByText("ACTIVE", {}, { timeout: 5000 })).toBeTruthy();
+  await waitFor(() => expect(topUpButton.disabled).toBe(false));
+  expect(subReads).toBeGreaterThanOrEqual(2);
+});
+
+test("waits for account preferences before enabling notification Save and preserves existing fields", async () => {
+  let resolvePrefs:
+    ((value: { status: number; body: string }) => void) | undefined;
+  const prefUpdates: Record<string, unknown>[] = [];
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListSessions") {
+        return { status: 200, body: JSON.stringify({ sessions: [] }) };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "GetProfile") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            profile: { displayName: "Ada", username: "ada" },
+          }),
+        };
+      }
+      if (name === "GetAccountDeletionStatus") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            canDelete: true,
+            blockingBillingAccounts: [],
+          }),
+        };
+      }
+      if (name === "GetPreferences") {
+        return new Promise((resolve) => {
+          resolvePrefs = resolve;
+        });
+      }
+      if (name === "UpdatePreferences") {
+        prefUpdates.push(body as Record<string, unknown>);
+        return {
+          status: 200,
+          body: JSON.stringify({ preferences: body }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/billing");
+  fireEvent.click(
+    await screen.findByRole("tab", { name: "Account & Security" }),
+  );
+  const notifSection = (await screen.findByText("Email preferences")).closest(
+    "section",
+  )!;
+  const saveButton = within(notifSection).getByRole("button", {
+    name: "Save",
+  }) as HTMLButtonElement;
+  expect(saveButton.disabled).toBe(true);
+
+  await waitFor(() => expect(resolvePrefs).toBeDefined());
+  resolvePrefs!({
+    status: 200,
+    body: JSON.stringify({
+      preferences: {
+        language: "ko",
+        timeZone: "Asia/Seoul",
+        appearance: "ACCOUNT_APPEARANCE_DARK",
+        billingAndAccountNoticesEnabled: true,
+        productUpdatesEnabled: false,
+      },
+    }),
+  });
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+
+  fireEvent.click(
+    within(notifSection).getByRole("switch", {
+      name: "Product updates and release announcements",
+    }),
+  );
+  fireEvent.click(saveButton);
+  await waitFor(() => expect(prefUpdates).toHaveLength(1));
+  expect(prefUpdates[0]).toMatchObject({
+    language: "ko",
+    timeZone: "Asia/Seoul",
+    appearance: "ACCOUNT_APPEARANCE_DARK",
+    billingAndAccountNoticesEnabled: true,
+    productUpdatesEnabled: true,
+  });
+});
+
+test("disables profile Save until GetProfile completes and preserves username and avatar", async () => {
+  let resolveProfile:
+    ((value: { status: number; body: string }) => void) | undefined;
+  const profileUpdates: Record<string, unknown>[] = [];
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_TEAM",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListSessions") {
+        return { status: 200, body: JSON.stringify({ sessions: [] }) };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "GetPreferences") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            preferences: {
+              language: "en",
+              timeZone: "UTC",
+              appearance: "ACCOUNT_APPEARANCE_SYSTEM",
+              billingAndAccountNoticesEnabled: true,
+              productUpdatesEnabled: false,
+            },
+          }),
+        };
+      }
+      if (name === "GetAccountDeletionStatus") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            canDelete: true,
+            blockingBillingAccounts: [],
+          }),
+        };
+      }
+      if (name === "GetProfile") {
+        return new Promise((resolve) => {
+          resolveProfile = resolve;
+        });
+      }
+      if (name === "UpdateProfile") {
+        profileUpdates.push(body as Record<string, unknown>);
+        return {
+          status: 200,
+          body: JSON.stringify({ profile: body }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/billing");
+  fireEvent.click(
+    await screen.findByRole("tab", { name: "Account & Security" }),
+  );
+  const profileSection = (
+    await screen.findByText("Shared Delino profile")
+  ).closest("section")!;
+  const displayNameInput = within(profileSection).getByLabelText(
+    "Display name",
+  ) as HTMLInputElement;
+  const saveButton = within(profileSection).getByRole("button", {
+    name: "Save",
+  }) as HTMLButtonElement;
+
+  fireEvent.input(displayNameInput, { target: { value: "Early Edit" } });
+  expect(displayNameInput.value).toBe("Early Edit");
+  expect(saveButton.disabled).toBe(true);
+  expect(profileUpdates).toHaveLength(0);
+
+  await waitFor(() => expect(resolveProfile).toBeDefined());
+  resolveProfile!({
+    status: 200,
+    body: JSON.stringify({
+      profile: {
+        displayName: "Ada Lovelace",
+        username: "ada",
+        avatarUrl: "https://example.com/ada.png",
+      },
+    }),
+  });
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+  expect(displayNameInput.value).toBe("Ada Lovelace");
+
+  fireEvent.input(displayNameInput, { target: { value: "Ada L." } });
+  fireEvent.click(saveButton);
+  await waitFor(() => expect(profileUpdates).toHaveLength(1));
+  expect(profileUpdates[0]).toMatchObject({
+    displayName: "Ada L.",
+    username: "ada",
+    avatarUrl: "https://example.com/ada.png",
+  });
+});
