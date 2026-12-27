@@ -466,6 +466,104 @@ test("polls dev sessions while an asynchronous transition is pending", async () 
   expect(polls).toBeGreaterThanOrEqual(2);
 });
 
+test("clears the displayed SandRun API-key secret when switching organizations", async () => {
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path, body }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "EnsurePersonalOrganization") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organization: {
+              organizationId: "org-1",
+              name: "Engineering",
+              slug: "engineering",
+              kind: "ORGANIZATION_KIND_PERSONAL",
+            },
+          }),
+        };
+      }
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [
+              {
+                organizationId: "org-1",
+                name: "Engineering",
+                slug: "engineering",
+                kind: "ORGANIZATION_KIND_PERSONAL",
+              },
+              {
+                organizationId: "org-2",
+                name: "Platform",
+                slug: "platform",
+                kind: "ORGANIZATION_KIND_TEAM",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "ListBillingAccounts") {
+        return { status: 200, body: JSON.stringify({ billingAccounts: [] }) };
+      }
+      if (name === "ListRequests") {
+        return { status: 200, body: JSON.stringify({ requests: [] }) };
+      }
+      if (name === "ListRunners") {
+        return { status: 200, body: JSON.stringify({ runners: [] }) };
+      }
+      if (name === "ListRunnerProfiles") {
+        return { status: 200, body: JSON.stringify({ profiles: [] }) };
+      }
+      if (name === "ListGitHubInstallations") {
+        return { status: 200, body: JSON.stringify({ installations: [] }) };
+      }
+      if (name === "GetOwnSandLink") {
+        return { status: 200, body: JSON.stringify({}) };
+      }
+      if (name === "ListApiKeys") {
+        const orgId = (body as Record<string, unknown>).organizationId;
+        return {
+          status: 200,
+          body: JSON.stringify({
+            apiKeys:
+              orgId === "org-2"
+                ? [
+                    {
+                      apiKeyId: "k-2",
+                      name: "Platform key",
+                      displayPrefix: "srk_plat",
+                      state: "API_KEY_STATE_ACTIVE",
+                    },
+                  ]
+                : [],
+          }),
+        };
+      }
+      if (name === "CreateApiKey") {
+        return {
+          status: 200,
+          body: JSON.stringify({ secret: "srk_org1_secret_value" }),
+        };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/compute/org-1/api-keys");
+  const keyNameInput = await screen.findByLabelText("Key name");
+  fireEvent.input(keyNameInput, { target: { value: "Eng key" } });
+  fireEvent.click(screen.getByRole("button", { name: /Create/ }));
+  expect(await screen.findByText("srk_org1_secret_value")).toBeTruthy();
+
+  const switcher = screen.getByRole("combobox", { name: "Organization" });
+  fireEvent.click(switcher);
+  fireEvent.click(await screen.findByRole("option", { name: "Platform" }));
+  expect(await screen.findByText("Platform key")).toBeTruthy();
+  expect(screen.queryByText("srk_org1_secret_value")).toBeNull();
+});
+
 test("runs a SandFlow workflow and approves a waiting step inline", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),

@@ -911,6 +911,7 @@ export function ComputeWorkspace({
 
         <TabsPanel value={ComputeTab.ApiKeys}>
           <SandRunApiKeysSection
+            key={organizationId}
             organizationId={organizationId}
             keys={apiKeys.data}
             isError={apiKeys.isError}
@@ -1132,14 +1133,28 @@ function SandRunApiKeysSection({
 }) {
   const { t } = useI18n();
   const [name, setName] = useState("");
-  const [secret, setSecret] = useState("");
+  const [createdSecret, setCreatedSecret] = useState<{
+    organizationId: string;
+    value: string;
+  }>();
+  const secret =
+    createdSecret?.organizationId === organizationId ? createdSecret.value : "";
 
   const create = useMutation({
-    mutationFn: () =>
-      keyService.createApiKey({ organizationId, name: name.trim() }),
+    mutationFn: async () => {
+      const targetOrgId = organizationId;
+      const res = await keyService.createApiKey({
+        organizationId: targetOrgId,
+        name: name.trim(),
+      });
+      return { organizationId: targetOrgId, secret: res.secret };
+    },
     onSuccess: (res) => {
       setName("");
-      setSecret(res.secret);
+      setCreatedSecret({
+        organizationId: res.organizationId,
+        value: res.secret,
+      });
       void refetch();
     },
   });
