@@ -139,6 +139,9 @@ func cloudCall[Req, Res any, P interface {
 }](ctx context.Context, o options, out io.Writer, token string, msg *Req, call func(context.Context, *connect.Request[Req]) (*connect.Response[Res], error)) error {
 	req := connect.NewRequest(msg)
 	req.Header().Set("Authorization", "Bearer "+token)
+	if org := os.Getenv("DELINO_GATEWAY_CLOUD_ORGANIZATION_ID"); org != "" {
+		req.Header().Set("Delino-Organization-Id", org)
+	}
 	result, err := call(ctx, req)
 	if err != nil {
 		return fmt.Errorf("cloud request failed (%s). Check installation state before retrying", connect.CodeOf(err))

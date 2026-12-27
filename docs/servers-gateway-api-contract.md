@@ -22,6 +22,14 @@ Use the [Gateway v1 management service](protos-delino-gateway-contract.md). Call
 
 Users can connect their [own accounts and pools](servers-delino-gateway-contract.md#owned-accounts-and-pools). `account.connect` creates only providers that pass the same approval as `provider.set` and rejects `Ref`.
 
+### Shared directory
+
+For the [shared Console](project-console.md), set `ACCOUNTS_API_URL` to the HTTPS origin of Accounts and configure `LOGTO_M2M_CLIENT_ID` and `LOGTO_M2M_CLIENT_SECRET` for the Gateway machine client with `accounts:product-access`. Set these together on every replica. The default browser origin then becomes `https://console.delino.io`. Without this mode a user request with an organization header fails. Switch traffic only after the internal reset; do not reuse the old hosted store.
+
+In this mode the following rules replace personal provisioning. Every Logto management request must specify one `Delino-Organization-Id` UUID. Check the Gateway grant with Accounts on each call. The membership ID identifies the actor and owns private Hybrid registrations. Gateway admins manage teams and workspaces. Members can view and use them. `identity.list` shows the organization but does not create a team or workspace. `team.create` creates the first workspace. Commit a pending activation with each successful team or workspace creation. Retry unacknowledged notifications every 15 seconds. Accounts keeps the first activation only.
+
+Service tokens and virtual keys select their own owner, not a request header. Verify the owner's current membership before management or inference. Reject a different membership after the owner leaves and rejoins. Keep the existing team, workspace, key and service restrictions. Installation token and signature checks for Hybrid fetch and delivery stay independent of the browser session.
+
 ### Service tokens
 
 A Logto user creates a [service account](servers-delino-gateway-contract.md#service-accounts) with `service.create` for one of their teams or workspaces and removes it with `service.revoke`. `Scope` cannot be an organization. The issued `dgsa_` token is a bearer credential only for `ManagementService/Execute`. It has the permissions that the user selected, within the workspaces of its scope, and gets the same restrictions as the user: approved provider origins, no secret references, no local providers and required keys. It cannot create teams or workspaces, manage services, roles or sessions, reach `CloudService` or the Hybrid service, or run inference.

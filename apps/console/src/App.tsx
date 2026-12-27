@@ -32,6 +32,7 @@ import {
   type Config,
   resource,
   sandflowResource,
+  gatewayResource,
   origin as apiOrigin,
 } from "./config.ts";
 import { useI18n } from "./i18n.ts";
@@ -39,6 +40,7 @@ import { Directory } from "./Directory.tsx";
 import { callbackTarget } from "./catalog.ts";
 
 const SandFlow = lazy(() => import("@apps/sandflow/embed"));
+const Gateway = lazy(() => import("@apps/gateway-cloud/embed"));
 
 function Header({ children }: { children?: ReactNode }) {
   const { t, lang, locales, switching, setLanguage } = useI18n();
@@ -237,13 +239,26 @@ function Session({
           expire={() => setExpired(true)}
         >
           <Directory
-            sandflow={(org) => (
-              <SandFlowPage
-                key={org.membership?.membershipId}
-                organizationId={org.organizationId}
-                expire={() => setExpired(true)}
-              />
-            )}
+            modules={{
+              gateway: (org) => (
+                <ProductPage
+                  key={org.membership?.membershipId}
+                  organizationId={org.organizationId}
+                  product="gateway"
+                  signOut={signOut}
+                  expire={() => setExpired(true)}
+                />
+              ),
+              sandflow: (org) => (
+                <ProductPage
+                  product="sandflow"
+                  signOut={signOut}
+                  key={org.membership?.membershipId}
+                  organizationId={org.organizationId}
+                  expire={() => setExpired(true)}
+                />
+              ),
+            }}
           />
         </ApiProvider>
       ) : (
@@ -358,27 +373,48 @@ function ApiProvider({
   );
 }
 
-function SandFlowPage({
+function ProductPage({
+  product,
+  signOut,
   organizationId,
   expire,
 }: {
+  product: "sandflow" | "gateway";
+  signOut(): void;
   organizationId: string;
   expire(): void;
 }) {
   const { getAccessTokenOrThrow } = useLogto();
   const { lang, t } = useI18n();
+  const gateway = product === "gateway";
+  const audience = gateway ? gatewayResource : sandflowResource;
+  const origin = apiOrigin(
+    (gateway
+      ? import.meta.env.PUBLIC_GATEWAY_API_ORIGIN
+      : import.meta.env.PUBLIC_SANDFLOW_API_ORIGIN
+    )?.trim() || audience,
+  );
   return (
     <ApiProvider
-      origin={apiOrigin(
-        import.meta.env.PUBLIC_SANDFLOW_API_ORIGIN?.trim() || sandflowResource,
-      )}
-      audience={sandflowResource}
+      origin={origin}
+      audience={audience}
       organizationId={organizationId}
       token={getAccessTokenOrThrow}
       expire={expire}
     >
       <Suspense fallback={<p role="status">{t("loading")}</p>}>
-        <SandFlow organizationId={organizationId} lang={lang} />
+        {gateway ? (
+          <Gateway
+            organizationId={organizationId}
+            origin={origin}
+            lang={lang}
+            token={() => getAccessTokenOrThrow(audience)}
+            onSignOut={signOut}
+            onReset={expire}
+          />
+        ) : (
+          <SandFlow organizationId={organizationId} lang={lang} />
+        )}
       </Suspense>
     </ApiProvider>
   );

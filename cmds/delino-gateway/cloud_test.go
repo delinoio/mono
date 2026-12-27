@@ -65,6 +65,7 @@ func (c testCloud) PublishPolicy(_ context.Context, req *connect.Request[v1.Publ
 }
 
 func TestCloudCommandsUseSeparateCredentials(t *testing.T) {
+	t.Setenv("DELINO_GATEWAY_CLOUD_ORGANIZATION_ID", "studio")
 	t.Setenv("DELINO_GATEWAY_TOKEN", "local")
 	t.Setenv("DELINO_GATEWAY_URL", "https://local.example")
 	t.Setenv("DELINO_GATEWAY_WORKSPACE", "local")
@@ -80,6 +81,9 @@ func TestCloudCommandsUseSeparateCredentials(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle(gatewayv1connect.NewCloudServiceHandler(testCloud{t: t}))
 	mux.HandleFunc(executePath, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Delino-Organization-Id") != "studio" {
+			t.Error("missing Cloud organization")
+		}
 		var msg map[string]string
 		if json.NewDecoder(r.Body).Decode(&msg) != nil || msg["workspace"] != "hosted" || msg["action"] != "usage.get" || r.Header.Get("Authorization") != "Bearer cloud" {
 			t.Error("incorrect hosted request")

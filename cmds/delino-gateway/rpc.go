@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -137,6 +138,9 @@ func (o options) call(ctx context.Context, action string, input []byte, token st
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Connect-Protocol-Version", "1")
+	if org := os.Getenv("DELINO_GATEWAY_CLOUD_ORGANIZATION_ID"); o.flags.Kind == login.Cloud && org != "" {
+		req.Header.Set("Delino-Organization-Id", org)
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

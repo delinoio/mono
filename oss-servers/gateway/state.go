@@ -56,19 +56,20 @@ type gateway struct {
 }
 
 type state struct {
-	Identity  identity.State
-	Keys      keys.State
-	Ledger    ledger.State
-	Catalog   catalog.State
-	Routing   routing.State
-	Usage     metering.State
-	Resources resources.State
-	Privacy   privacy.State
-	Monitor   monitor.State
-	Hybrid    hybrid.State
-	Spaces    map[string]*space
-	Requests  map[string]*trace
-	Audit     []audit
+	PendingActivations map[string]string `json:",omitempty"`
+	Identity           identity.State
+	Keys               keys.State
+	Ledger             ledger.State
+	Catalog            catalog.State
+	Routing            routing.State
+	Usage              metering.State
+	Resources          resources.State
+	Privacy            privacy.State
+	Monitor            monitor.State
+	Hybrid             hybrid.State
+	Spaces             map[string]*space
+	Requests           map[string]*trace
+	Audit              []audit
 	// Batches attributes the usage that a running batch will report.
 	Batches map[string]metering.Record `json:",omitempty"`
 	// Refusals holds the totals of refused management calls by action and outcome.

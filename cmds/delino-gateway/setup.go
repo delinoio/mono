@@ -722,7 +722,7 @@ func (o options) setupKey(ctx context.Context, in io.Reader, files setupFiles, a
 }
 
 func issueSetupKey(ctx context.Context, client setupClient, connection login.Connection) (string, string, error) {
-	request := options{url: connection.URL, workspace: connection.Workspace}
+	request := options{url: connection.URL, workspace: connection.Workspace, flags: login.Request{Kind: connection.Kind}}
 	call := func(action string, input any, result any) error {
 		data, err := json.Marshal(input)
 		if err != nil {

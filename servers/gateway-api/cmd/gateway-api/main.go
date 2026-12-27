@@ -23,8 +23,10 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway"
 	"github.com/delinoio/mono/oss-servers/gateway/catalog"
 	"github.com/delinoio/mono/oss-servers/gateway/monitor"
+	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/internal/weborigin"
 )
@@ -58,6 +60,7 @@ type limits struct {
 }
 
 type config struct {
+	directory              accessDirectory
 	addr, database, issuer string
 	key                    []byte
 	providers              map[string]bool
@@ -136,6 +139,13 @@ func load(get func(string) string, dev bool) (config, error) {
 	if !ok || !validOrigin(tenant) {
 		return config{}, errors.New("invalid issuer")
 	}
+	if origin := get("ACCOUNTS_API_URL"); origin != "" {
+		client, secret := get("LOGTO_M2M_CLIENT_ID"), get("LOGTO_M2M_CLIENT_SECRET")
+		if !validOrigin(origin) || client == "" || secret == "" {
+			return config{}, errors.New("invalid Accounts directory settings")
+		}
+		c.directory = productaccess.New(origin, c.issuer+"/token", client, secret, accounts.Product_PRODUCT_GATEWAY)
+	}
 	origins := get("PROVIDER_ORIGINS")
 	if origins == "" {
 		origins = strings.Join(catalog.Origins(), ",")
@@ -150,6 +160,12 @@ func load(get func(string) string, dev bool) (config, error) {
 	cors := get("CORS_ORIGINS")
 	if cors == "" {
 		cors = defaultCORSOrigin
+		if c.directory != nil {
+			cors = "https://console.delino.io"
+			if dev {
+				cors += ",https://console.delino.localhost,http://127.0.0.1:14100"
+			}
+		}
 		if dev {
 			cors += ",https://gateway.delino.localhost,http://127.0.0.1:13900"
 		}
@@ -220,11 +236,17 @@ func run(ctx context.Context, c config) error {
 	}
 	defer control.pool.Close()
 	api := &server{control: control, engine: engine, validator: logtojwt.NewValidator(logtojwt.Config{Issuer: c.issuer, Audience: resource, JWKSURL: c.issuer + "/jwks"})}
+	api.directory = c.directory
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", c.addr)
 	if err != nil {
 		return errors.New("listen")
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
+	if api.directory != nil {
+		done := make(chan struct{})
+		go func() { defer close(done); api.activations(workerCtx) }()
+		defer func() { cancel(); <-done }()
+	}
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); engine.RunWorkers(workerCtx) }()
 	defer func() { cancel(); <-stopped }()

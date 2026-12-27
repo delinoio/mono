@@ -46,6 +46,7 @@ type Request struct {
 // Connection is what a command needs to call a server. Token is empty when the
 // user is not signed in, and Source is then None. Never print or log Token.
 type Connection struct {
+	Kind                  Kind
 	URL, Token, Workspace string
 	Source                Source
 	// The remaining fields come from a saved login only. ExpiresAt is zero when
@@ -77,7 +78,7 @@ func BaseURL(raw string) (string, error) {
 // environment never uses a saved server or workspace. A saved token goes only
 // to the server that it was saved for. An expired Cloud token is refreshed.
 func Resolve(ctx context.Context, q Request) (Connection, error) {
-	c := Connection{URL: q.URL, Workspace: q.Workspace, Source: None}
+	c := Connection{Kind: q.Kind, URL: q.URL, Workspace: q.Workspace, Source: None}
 	fallback := CloudURL
 	if q.Kind == Cloud {
 		c.Token = os.Getenv("DELINO_GATEWAY_CLOUD_TOKEN")

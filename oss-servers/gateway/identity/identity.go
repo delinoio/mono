@@ -84,9 +84,10 @@ type Session struct {
 
 type account struct {
 	User
-	Salt            string
-	Digest          []byte
-	Issuer, Subject string
+	DirectoryOrganization string `json:",omitempty"`
+	Salt                  string
+	Digest                []byte
+	Issuer, Subject       string
 	// Recovered is the time of the last password reset with a recovery ticket.
 	Recovered time.Time `json:",omitzero"`
 }
@@ -391,7 +392,7 @@ func (s *State) ExternalActor(subject string, create bool, now time.Time) (strin
 		return "", ErrUnauthenticated
 	}
 	for _, a := range s.Accounts {
-		if a.Subject == subject {
+		if a.DirectoryOrganization == "" && a.Subject == subject {
 			return a.ID, nil
 		}
 	}
@@ -410,4 +411,49 @@ func (s *State) ExternalActor(subject string, create bool, now time.Time) (strin
 	org := s.organization(actor, "Default", now)
 	s.team(org.ID, "Default", now)
 	return actor, nil
+}
+
+type DirectoryMember struct {
+	Organization, Membership, Subject string
+	Role                              Role
+}
+
+func (s *State) DirectoryActor(member DirectoryMember) (string, error) {
+	if s.Owner != "" || member.Subject == "" || member.Membership == "" || member.Organization == "" || (member.Role != Admin && member.Role != Member) {
+		return "", ErrDenied
+	}
+	if s.Accounts == nil {
+		s.Accounts = map[string]account{}
+		s.Organizations = map[string]Organization{}
+		s.Teams = map[string]Team{}
+		s.Workspaces = map[string]Workspace{}
+		s.Bindings = map[string]map[string]Role{}
+	}
+	actor, org := member.Membership, member.Organization
+	if previous, exists := s.Accounts[actor]; exists && (previous.Subject != member.Subject || previous.DirectoryOrganization != org) {
+		return "", ErrDenied
+	}
+	s.Accounts[actor] = account{User: User{ID: actor}, Subject: member.Subject, DirectoryOrganization: org}
+	s.Organizations[org] = Organization{ID: org, Name: org}
+	s.bind(actor, org, member.Role)
+	return actor, nil
+}
+
+func (s *State) ServiceMember(token string, now time.Time) (DirectoryMember, error) {
+	actor, err := s.AuthenticateService(token, now)
+	if err != nil {
+		return DirectoryMember{}, err
+	}
+	return s.KeyMember(s.Services[actor].Owner)
+}
+
+func (s *State) KeyMember(actor string) (DirectoryMember, error) {
+	if service, ok := s.Services[actor]; ok {
+		actor = service.Owner
+	}
+	owner := s.Accounts[actor]
+	if owner.DirectoryOrganization == "" {
+		return DirectoryMember{}, ErrDenied
+	}
+	return DirectoryMember{Membership: owner.ID, Organization: owner.DirectoryOrganization, Subject: owner.Subject}, nil
 }

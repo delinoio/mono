@@ -327,6 +327,12 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 				rejected = explain(action, raw, e)
 				return rejected
 			}
+			if caller != nil && caller.member != nil && (action == "team.create" || action == "workspace.create") {
+				if s.PendingActivations == nil {
+					s.PendingActivations = map[string]string{}
+				}
+				s.PendingActivations[caller.member.Membership] = caller.member.Organization
+			}
 			if session, ok := value.(identity.Session); ok {
 				entry.Actor = session.Actor
 				entry.Target = session.ID

@@ -57,7 +57,7 @@ func (m *manager) connection(ctx context.Context) (login.Connection, error) {
 
 // onlyWorkspace selects the workspace of a caller who has exactly one.
 func onlyWorkspace(ctx context.Context, c login.Connection) (string, error) {
-	_, raw, err := options{url: c.URL}.call(ctx, "identity.list", []byte("{}"), c.Token)
+	_, raw, err := options{url: c.URL, flags: login.Request{Kind: c.Kind}}.call(ctx, "identity.list", []byte("{}"), c.Token)
 	if err != nil {
 		return "", err
 	}
@@ -81,7 +81,7 @@ func (m *manager) Call(ctx context.Context, action string, input, result any) er
 	if err != nil {
 		return errors.New("could not encode the input of " + action)
 	}
-	_, raw, err := options{url: c.URL, workspace: c.Workspace}.call(ctx, action, data, c.Token)
+	_, raw, err := options{url: c.URL, workspace: c.Workspace, flags: login.Request{Kind: c.Kind}}.call(ctx, action, data, c.Token)
 	var refused *rpcFailure
 	if errors.As(err, &refused) {
 		message := refused.message

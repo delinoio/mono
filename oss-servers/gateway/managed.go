@@ -17,6 +17,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/monitor"
+	"github.com/delinoio/mono/oss-servers/gateway/native"
 	"github.com/delinoio/mono/oss-servers/gateway/schema"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 )
@@ -49,6 +50,35 @@ func (m *Managed) Close()                                       { m.g.db.Close()
 func (m *Managed) Ping(ctx context.Context) error               { return m.g.db.Ping(ctx) }
 func (m *Managed) RunWorkers(ctx context.Context)               { m.g.workers(ctx) }
 func (m *Managed) Infer(w http.ResponseWriter, r *http.Request) { m.g.infer(w, r) }
+
+func (m *Managed) InferMember(w http.ResponseWriter, r *http.Request, allowed func(identity.DirectoryMember) (bool, error)) {
+	var member identity.DirectoryMember
+	err := m.g.db.View(r.Context(), func(snapshot *state) error {
+		access, err := snapshot.Keys.Authenticate(native.Token(r), r.Header.Get("X-Delino-Gateway-Run"), time.Now())
+		if err != nil {
+			return identity.ErrUnauthenticated
+		}
+		member, err = snapshot.Identity.KeyMember(access.Owner)
+		return err
+	})
+	if errors.Is(err, identity.ErrUnauthenticated) || errors.Is(err, identity.ErrDenied) {
+		native.Error(w, r, 401, "invalid_api_key", newID(), false)
+		return
+	}
+	var ok bool
+	if err == nil {
+		ok, err = allowed(member)
+	}
+	if err != nil {
+		native.Error(w, r, 503, "unavailable", newID(), true)
+		return
+	}
+	if !ok {
+		native.Error(w, r, 403, "permission_denied", newID(), false)
+		return
+	}
+	m.g.infer(w, r)
+}
 
 // Serve runs handler on listener until ctx ends and then drains it as the
 // standalone server does. Request contexts do not end with ctx. Requests in
@@ -91,11 +121,69 @@ func (m *Managed) ExecuteService(ctx context.Context, token string, req *connect
 // restrictions. Only a subject can provision or manage identities.
 type externalCaller struct {
 	subject, token string
+	member         *identity.DirectoryMember
 	approved       func(string) bool
+}
+
+func (m *Managed) ExecuteMember(ctx context.Context, member identity.DirectoryMember, token string, req *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error) {
+	caller := &externalCaller{token: token, member: &member, approved: m.g.approved}
+	if token == "" {
+		caller.subject = member.Subject
+	}
+	return m.g.execute(ctx, req, caller)
+}
+
+func (m *Managed) ServiceMember(ctx context.Context, token string) (identity.DirectoryMember, error) {
+	var member identity.DirectoryMember
+	err := m.g.db.View(ctx, func(snapshot *state) error {
+		var err error
+		member, err = snapshot.Identity.ServiceMember(token, time.Now())
+		return err
+	})
+	return member, err
+}
+
+func (m *Managed) DeliverActivations(ctx context.Context, deliver func(context.Context, string, string) bool) error {
+	var pending map[string]string
+	if err := m.g.db.View(ctx, func(snapshot *state) error {
+		pending = maps.Clone(snapshot.PendingActivations)
+		return nil
+	}); err != nil {
+		return err
+	}
+	for membership, organization := range pending {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !deliver(ctx, organization, membership) {
+			delete(pending, membership)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	return m.g.db.Update(ctx, func(snapshot *state) error {
+		for membership := range pending {
+			delete(snapshot.PendingActivations, membership)
+		}
+		return nil
+	})
 }
 
 // actor resolves the caller inside the management transaction.
 func (c externalCaller) actor(s *state, action string, now time.Time) (string, error) {
+	if c.member != nil {
+		if c.token != "" {
+			owner, err := s.Identity.ServiceMember(c.token, now)
+			if err != nil || owner.Membership != c.member.Membership || owner.Organization != c.member.Organization || owner.Subject != c.member.Subject {
+				return "", identity.ErrDenied
+			}
+		}
+		actor, err := s.Identity.DirectoryActor(*c.member)
+		if err != nil || c.token == "" {
+			return actor, err
+		}
+	}
 	if c.token != "" {
 		return s.Identity.AuthenticateService(c.token, now)
 	}

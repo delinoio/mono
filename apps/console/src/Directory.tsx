@@ -20,9 +20,11 @@ function openOrganization(org?: Organization) {
 }
 
 export function Directory({
-  sandflow,
+  modules,
 }: {
-  sandflow?: (org: Organization) => ReactNode;
+  modules?: Partial<
+    Record<(typeof products)[number]["path"], (org: Organization) => ReactNode>
+  >;
 }) {
   const { t } = useI18n();
   const transport = useTransport();
@@ -91,13 +93,14 @@ export function Directory({
   const selected = products.find((item) => item.path === section);
   const missing = <p role="alert">{t("missing")}</p>;
   const membership = org?.membership;
+  const renderProduct = selected && modules?.[selected.path];
   if (
     org &&
     membership &&
-    selected?.path === "sandflow" &&
+    selected &&
     !rest.length &&
     access(membership, selected.product) &&
-    sandflow
+    renderProduct
   ) {
     return (
       <>
@@ -116,7 +119,7 @@ export function Directory({
           )}
           <a href={`/${org.slug}/settings/members`}>{t("settings")}</a>
         </nav>
-        {sandflow(org)}
+        {renderProduct(org)}
       </>
     );
   }

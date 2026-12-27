@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect"
+	"github.com/delinoio/mono/oss-servers/gateway"
+	"github.com/delinoio/mono/oss-servers/gateway/identity"
+	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
+	"github.com/delinoio/mono/servers/internal/productaccess"
+)
+
+type testDirectory map[string]productaccess.Grant
+
+func (directory testDirectory) Check(_ context.Context, user, org string) (productaccess.Grant, error) {
+	grant, ok := directory[user]
+	if !ok || org != grant.OrganizationID {
+		return productaccess.Grant{}, productaccess.ErrDenied
+	}
+	return grant, nil
+}
+
+func (testDirectory) Activate(context.Context, string, string) error { return nil }
+
+func TestDirectoryWorkspaces(t *testing.T) {
+	const org = "01977670-155b-7000-a000-000000000001"
+	const admin = "01977670-155b-7000-a000-000000000002"
+	const member = "01977670-155b-7000-a000-000000000003"
+	const other = "01977670-155b-7000-a000-000000000004"
+	ctx := t.Context()
+	engine, err := gateway.OpenManaged(ctx, fixture.NewEmptyURL(t), make([]byte, 32), func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	validator, token := testAuth(t)
+	directory := testDirectory{
+		"alice": {OrganizationID: org, MembershipID: admin, Role: accounts.ProductRole_PRODUCT_ROLE_ADMIN},
+		"bob":   {OrganizationID: org, MembershipID: member, Role: accounts.ProductRole_PRODUCT_ROLE_MEMBER},
+		"carol": {OrganizationID: other, MembershipID: "01977670-155b-7000-a000-000000000005", Role: accounts.ProductRole_PRODUCT_ROLE_ADMIN},
+	}
+	api := server{engine: engine, validator: validator, directory: directory}
+	call := func(user, organization, workspace, action, input string, want connect.Code) string {
+		t.Helper()
+		request := connect.NewRequest(&v1.ExecuteRequest{Workspace: workspace, Action: action, InputJson: input})
+		auth := user
+		if !strings.HasPrefix(auth, identity.ServiceTokenPrefix) {
+			auth = token(user, "gateway:manage")
+		}
+		request.Header().Set("Authorization", "Bearer "+auth)
+		if organization != "" {
+			request.Header().Set(productaccess.OrganizationHeader, organization)
+		}
+		result, err := api.Execute(ctx, request)
+		if err != nil {
+			if connect.CodeOf(err) != want {
+				t.Fatalf("%s: %v", action, err)
+			}
+			return ""
+		}
+		if want != 0 {
+			t.Fatalf("unexpected success: %s", action)
+		}
+		return result.Msg.ResultJson
+	}
+	deliver := func(want int, complete bool) {
+		t.Helper()
+		count := 0
+		err := engine.DeliverActivations(ctx, func(_ context.Context, organization, membership string) bool {
+			count++
+			if organization != org || membership != admin {
+				t.Error("incorrect attribution")
+			}
+			return complete
+		})
+		if err != nil || count != want {
+			t.Fatalf("deliveries: %d, %v", count, err)
+		}
+	}
+	call("alice", "", "", "identity.list", "{}", connect.CodePermissionDenied)
+	call("alice", other, "", "identity.list", "{}", connect.CodePermissionDenied)
+	var result identity.Directory
+	if err := json.Unmarshal([]byte(call("alice", org, "", "identity.list", "{}", 0)), &result); err != nil || len(result.Workspaces) != 0 || len(result.Organizations) != 1 || result.Organizations[0].ID != org {
+		t.Fatal("unexpected initial directory", err)
+	}
+	input := `{"Organization":"` + org + `","Name":"Studio"}`
+	call("bob", org, "", "team.create", input, connect.CodePermissionDenied)
+	deliver(0, true)
+	call("alice", org, "", "team.create", input, 0)
+	deliver(1, false)
+	deliver(1, true)
+	deliver(0, true)
+	if err := json.Unmarshal([]byte(call("bob", org, "", "identity.list", "{}", 0)), &result); err != nil || len(result.Workspaces) != 1 {
+		t.Fatal("workspace not shared", err)
+	}
+	workspace := result.Workspaces[0].ID
+	call("bob", org, workspace, "usage.get", "{}", 0)
+	call("carol", other, workspace, "usage.get", "{}", connect.CodePermissionDenied)
+	call("bob", org, workspace, "key.issue", "{}", connect.CodePermissionDenied)
+	var issued struct{ Token string }
+	if err := json.Unmarshal([]byte(call("alice", org, workspace, "key.issue", "{}", 0)), &issued); err != nil || issued.Token == "" {
+		t.Fatal("key not issued")
+	}
+	var service struct{ Token string }
+	if err := json.Unmarshal([]byte(call("alice", org, "", "service.create", `{"Name":"read","Role":"viewer","Scope":"`+workspace+`","Permissions":["view"]}`, 0)), &service); err != nil || service.Token == "" {
+		t.Fatal("service not issued")
+	}
+	call(service.Token, "", workspace, "usage.get", "{}", 0)
+	delete(directory, "alice")
+	call("alice", org, workspace, "usage.get", "{}", connect.CodePermissionDenied)
+	call(service.Token, "", workspace, "usage.get", "{}", connect.CodePermissionDenied)
+	directory["alice"] = productaccess.Grant{OrganizationID: org, MembershipID: "01977670-155b-7000-a000-000000000006", Role: accounts.ProductRole_PRODUCT_ROLE_ADMIN}
+	call(service.Token, "", workspace, "usage.get", "{}", connect.CodePermissionDenied)
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req.Header.Set("Authorization", "Bearer "+issued.Token)
+	response := httptest.NewRecorder()
+	api.infer(response, req)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("old key returned %d", response.Code)
+	}
+}

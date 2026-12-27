@@ -105,6 +105,18 @@ function open(hash = "") {
   return { onReset, onSignOut };
 }
 
+test("a shared console scopes all management calls to its organization", async () => {
+  setHost({ ...getHost()!, organizationId: "studio" });
+  open();
+  await screen.findByText("https://api.example/v1");
+  expect(calls.length).toBeGreaterThan(0);
+  for (const { init } of calls) {
+    expect(new Headers(init.headers).get("Delino-Organization-Id")).toBe(
+      "studio",
+    );
+  }
+});
+
 test("a hosted console calls its API with the access token only", async () => {
   const { onSignOut } = open();
   await screen.findByText("https://api.example/v1");
