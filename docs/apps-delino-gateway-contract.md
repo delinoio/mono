@@ -28,6 +28,8 @@ On Overview, the Workspace health card reports that all models are healthy only 
 
 Keep Access available without a workspace. Use the signed-in account and current organization and team grants from `identity.list` for personal and scope actions. After a successful `session.revoke` from Access, remove that session from **Active sessions** without a manual refresh. A failed revoke leaves the list unchanged.
 
+On Policies, the **Effective limits** card shows the token cap and the request cap separately, in both the workspace and the virtual key scope. Each cap shows the smallest positive value of the returned `Limits` layers with its unit, or `Unlimited`.
+
 On Policies, the virtual key scope shows only the reply for the selected key. A new selection removes the policy of the previous key, and a late reply or error for an earlier selection changes nothing.
 
 On Policies, the guardrail card shows the guard settings of each `Inherited` entry and of `Direct` in the `policy.get` response. Show each layer separately, because allowlists of different layers intersect. Show each content rule's ID and action and every tool list entry. Show an empty allowlist as a denial of all tool calls. Show the empty state only when no layer sets a rule or restricts tools. Never render guard rule patterns on this page, including its raw JSON view, because a pattern can contain the text that it matches.

@@ -19,8 +19,15 @@ afterEach(() => {
 
 type List = string[] | null;
 
-/** Signs in on Policies with `Effective` as the lists of both scopes. */
-async function openPolicies(Models: List, Providers: List) {
+/**
+ * Signs in on Policies with `Effective` as the lists and `Limits` as the layer
+ * limits of both scopes.
+ */
+async function openPolicies(
+  Models: List,
+  Providers: List,
+  Limits: Values[] = [],
+) {
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -34,7 +41,7 @@ async function openPolicies(Models: List, Providers: List) {
       Permissions: { w: ["manage_keys", "manage", "view"] },
     },
     "key.list": [{ ID: "key-a" }],
-    "policy.get": { Effective: { Models, Providers } },
+    "policy.get": { Effective: { Models, Providers }, Limits },
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action } = JSON.parse(String(options?.body));
@@ -102,5 +109,43 @@ test.each([
     await selectKey();
     expect(row("Allowed models")).toBe(models);
     expect(row("Allowed providers")).toBe(providers);
+  },
+);
+
+test.each([
+  {
+    name: "only a token cap",
+    Limits: [{ Tokens: 4567 }],
+    tokens: "4,567 tokens",
+    requests: "Unlimited",
+  },
+  {
+    name: "only a request cap",
+    Limits: [{ Requests: 123 }],
+    tokens: "Unlimited",
+    requests: "123 requests",
+  },
+  {
+    name: "both caps",
+    Limits: [{ Tokens: 4567, Requests: 123 }],
+    tokens: "4,567 tokens",
+    requests: "123 requests",
+  },
+  {
+    name: "the smallest cap of each layer",
+    Limits: [{ Tokens: 4567 }, { Tokens: 9000, Requests: 1 }],
+    tokens: "4,567 tokens",
+    requests: "1 request",
+  },
+])(
+  "both scopes show $name in the effective limits",
+  async ({ Limits, tokens, requests }) => {
+    await openPolicies(null, null, Limits);
+    expect(row("Token cap")).toBe(tokens);
+    expect(row("Request cap")).toBe(requests);
+
+    await selectKey();
+    expect(row("Token cap")).toBe(tokens);
+    expect(row("Request cap")).toBe(requests);
   },
 );
