@@ -163,6 +163,13 @@ export function AgentCards() {
 | `Run.Status`、`Run.Detail`、`Run.Cancel`                        | 运行状态、运行结束后的说明和停止运行的控件。                                                            |
 | `Run.useCurrentRun()`、`Run.useToolTitle(call)`                 | 最近的 `Run.Root` 所包含的运行，以及使用相对路径的工具调用标题。                                        |
 
+### 由应用程序管理的运行
+
+`Run.PermissionOptions`、`Run.CancelButton` 和 `Run.Diff` 不依赖 `ByoaProvider` 和 `useRun` 也能使用，例如用于显示远程会话中的运行。此时，连接和错误处理由您的应用程序负责。
+
+- `Run.PermissionOptions` 为 `options` 中的每一项显示一个按钮，并使用所选选项的 ID 调用 `onAnswer`。在 `onAnswer` 返回的 Promise 结束之前，所有按钮都处于禁用状态。如需使用您自己的按钮，请传入 `renderButton`。
+- 当 `status` 为 `Starting`、`Running` 或 `WaitingForPermission` 时，`Run.CancelButton` 将其子元素显示为按钮，并在用户选择该按钮时调用 `onCancel`。
+
 ### 更改元素
 
 每个组件都接受其对应元素的常规属性以及 `render` 属性。`render` 可以是一个元素，也可以是一个接收这些属性的函数：

@@ -163,6 +163,13 @@ Un composant n’affiche rien lorsqu’il n’a aucun rôle à jouer dans l’é
 | `Run.Status`, `Run.Detail`, `Run.Cancel`                        | État, explication de la fin d’une exécution et contrôle permettant de l’arrêter.                                          |
 | `Run.useCurrentRun()`, `Run.useToolTitle(call)`                 | Exécution du `Run.Root` le plus proche et titre d’un appel d’outil avec des chemins relatifs.                             |
 
+### Exécutions gérées par votre application
+
+`Run.PermissionOptions`, `Run.CancelButton` et `Run.Diff` fonctionnent aussi sans `ByoaProvider` ni `useRun`, par exemple pour afficher une exécution d’une session distante. Votre application gère alors la connexion et les erreurs.
+
+- `Run.PermissionOptions` affiche un bouton pour chaque entrée de `options` et appelle `onAnswer` avec l’ID de l’option sélectionnée. Tous les boutons restent désactivés tant que la promesse renvoyée par `onAnswer` n’est pas réglée. Pour utiliser votre propre bouton, transmettez `renderButton`.
+- `Run.CancelButton` affiche ses éléments enfants sous forme de bouton tant que `status` vaut `Starting`, `Running` ou `WaitingForPermission`, et appelle `onCancel` lorsque l’utilisateur le sélectionne.
+
 ### Changer d’élément
 
 Chaque composant accepte les propriétés habituelles de son élément ainsi que la propriété `render`. La valeur de `render` est un élément ou une fonction qui reçoit les propriétés :
