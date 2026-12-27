@@ -28,6 +28,18 @@ func Valid(key string) bool {
 	return true
 }
 
+// ProductFromKey returns the product of a stable identifier.
+func ProductFromKey(key string) (accountsv1.Product, bool) {
+	if !Valid(key) {
+		return accountsv1.Product_PRODUCT_UNSPECIFIED, false
+	}
+	v, ok := accountsv1.Product_value["PRODUCT_"+strings.ToUpper(key)]
+	if !ok || v == 0 {
+		return accountsv1.Product_PRODUCT_UNSPECIFIED, false
+	}
+	return accountsv1.Product(v), true
+}
+
 // ServiceFromKey returns the service of a stable identifier.
 func ServiceFromKey(key string) (accountsv1.ServiceId, bool) {
 	if !Valid(key) {
