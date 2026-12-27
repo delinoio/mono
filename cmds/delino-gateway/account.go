@@ -76,10 +76,10 @@ const accountHelp = `Connect your own AI subscriptions to a gateway
 
 The key (by default, the first of these that is available):
   DELINO_GATEWAY_PROVIDER_KEY, or one key on standard input (--stdin)
-  --batch         Several accounts on standard input: NAME=KEY or one JSON object per line
   --open          Open the provider's key page and read the key in the terminal without echo
   --local-form    Open a one-time page on this computer where the person pastes the key
   --oauth         Sign in at OpenRouter. Add --no-callback to enter the code by hand
+  --batch         Several accounts on standard input: NAME=KEY or one JSON object per line
   --no-browser    Print the address instead of opening a browser
 
 The account:
@@ -388,7 +388,7 @@ func (o options) printResults(out io.Writer, results []connect.Result, list bool
 		}
 	}
 	if bad > 0 {
-		return fmt.Errorf("%d of %d accounts need attention. See the result", bad, len(results))
+		return fmt.Errorf("accounts that need attention: %d of %d. See the result", bad, len(results))
 	}
 	return nil
 }

@@ -209,7 +209,7 @@ func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap 
 		return errSaveUsage
 	}
 	if command != "rpc" && o.input != "" {
-		return errors.New("use --input with rpc")
+		return errors.New("--input works only with rpc and cloud publish")
 	}
 	var result any
 	switch {

@@ -224,7 +224,7 @@ func (k *Connector) steps(w workspace, o Overview) []Step {
 		out = append(out, k.reconnect(o.Name))
 	}
 	if o.Models != nil && *o.Models == 0 {
-		const unknown = "The gateway knows no models for this account. "
+		const unknown = "The gateway knows of no models for this account. "
 		if w.indexed == nil {
 			add(StepModels, unknown+"Add each model that you want with model.set, or read the index of the provider with model.sync.", "")
 		} else if i := slices.IndexFunc(o.Providers, func(name string) bool { return w.indexed[name] }); i >= 0 {
