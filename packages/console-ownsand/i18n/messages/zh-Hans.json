@@ -596,5 +596,7 @@
   "browser.continue": "在此处继续",
   "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。",
   "billing.credits.one": "{count} 点额度",
-  "billing.credits.other": "{count} 点额度"
+  "billing.credits.other": "{count} 点额度",
+  "sandboxes.empty.partialTitle": "已加载的沙箱中没有匹配项",
+  "sandboxes.search.partial": "当前为部分搜索，仅涵盖目前已加载的沙箱。"
 }

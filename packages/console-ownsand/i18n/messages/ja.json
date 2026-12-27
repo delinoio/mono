@@ -596,5 +596,7 @@
   "browser.continue": "ここで続ける",
   "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。",
   "billing.credits.one": "{count} クレジット",
-  "billing.credits.other": "{count} クレジット"
+  "billing.credits.other": "{count} クレジット",
+  "sandboxes.empty.partialTitle": "読み込んだサンドボックスに一致するものはありません",
+  "sandboxes.search.partial": "検索は一部のみが対象です。これまでに読み込んだサンドボックスだけを検索しています。"
 }

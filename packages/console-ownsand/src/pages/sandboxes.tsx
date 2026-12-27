@@ -261,6 +261,11 @@ export function SandboxesPage() {
   // The query keeps the rejected error while the restart is in flight.
   const rejectionShown = rejection !== null && !isTerminalError(list.error);
   const repeatedShown = repeatedContinuation && !isTerminalError(list.error);
+  // Search filters only the loaded rows. While another page is not loaded (not
+  // requested yet, failed or rejected) or a repeated token ended paging, a
+  // missing match says nothing about the rest of the list.
+  const searchPartial =
+    normalizedSearch !== "" && (list.hasNextPage || repeatedContinuation);
   const boundaryQuery = {
     data: list.data,
     error:
@@ -400,7 +405,12 @@ export function SandboxesPage() {
       <QueryBoundary query={boundaryQuery} loading={t("sandboxes.loading")}>
         {() => (
           <>
-            {visibleSandboxes.length === 0 ? (
+            <div className="muted search-partial-status" role="status">
+              {searchPartial ? t("sandboxes.search.partial") : null}
+            </div>
+            {visibleSandboxes.length === 0 && searchPartial ? (
+              <Empty title={t("sandboxes.empty.partialTitle")} />
+            ) : visibleSandboxes.length === 0 ? (
               <Empty title={t("sandboxes.empty.title")}>
                 {t("sandboxes.empty.description")}
                 {deviceList.isComplete &&

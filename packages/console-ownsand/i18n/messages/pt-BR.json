@@ -596,5 +596,7 @@
   "browser.continue": "Continuar aqui",
   "browser.help": "Se a página não abrir, selecione “Abrir no navegador” no menu do aplicativo.",
   "billing.credits.one": "{count} crédito",
-  "billing.credits.other": "{count} créditos"
+  "billing.credits.other": "{count} créditos",
+  "sandboxes.empty.partialTitle": "Nenhuma correspondência nos sandboxes carregados",
+  "sandboxes.search.partial": "A pesquisa é parcial. Ela inclui apenas os sandboxes carregados até agora."
 }

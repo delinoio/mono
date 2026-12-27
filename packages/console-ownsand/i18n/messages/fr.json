@@ -596,5 +596,7 @@
   "browser.continue": "Continuer ici",
   "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application.",
   "billing.credits.one": "{count} crédit",
-  "billing.credits.other": "{count} crédits"
+  "billing.credits.other": "{count} crédits",
+  "sandboxes.empty.partialTitle": "Aucune correspondance dans les bacs à sable chargés",
+  "sandboxes.search.partial": "La recherche est partielle. Elle porte uniquement sur les bacs à sable chargés jusqu’à présent."
 }
