@@ -1096,12 +1096,14 @@ h1[tabindex="-1"]:focus {
 
   .table-responsive-cards .labels,
   .table-responsive-cards .labels > li,
-  .table-responsive-cards .labels .dui-badge {
+  .table-responsive-cards .dui-badge,
+  .table-responsive-cards td[data-card-slot="status"] {
     max-inline-size: 100%;
   }
 
-  .table-responsive-cards .labels .dui-badge {
+  .table-responsive-cards .dui-badge {
     padding-block: 4px;
+    line-height: 1.25;
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -1114,7 +1116,7 @@ h1[tabindex="-1"]:focus {
   }
 
   .table-responsive-cards td[data-card-slot="title"] {
-    grid-column: 1 / 5;
+    grid-column: 1 / 4;
     font-weight: 600;
     font-size: 0.9375rem;
   }
@@ -1126,7 +1128,7 @@ h1[tabindex="-1"]:focus {
   }
 
   .table-responsive-cards td[data-card-slot="status"] {
-    grid-column: 5 / 7;
+    grid-column: 4 / 7;
     justify-self: end;
     align-self: start;
   }
@@ -1177,6 +1179,15 @@ h1[tabindex="-1"]:focus {
 
   .detail-kv-row dd {
     text-align: start;
+  }
+
+  .table-responsive-cards td[data-card-slot="title"],
+  .table-responsive-cards td[data-card-slot="status"] {
+    grid-column: 1 / -1;
+  }
+
+  .table-responsive-cards td[data-card-slot="status"] {
+    justify-self: start;
   }
 }
 

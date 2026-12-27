@@ -59,16 +59,28 @@ describe("mobile layout CSS rules", () => {
       /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.table-responsive-cards\s+tbody\s+tr\s*\{/,
     );
     expect(css).toMatch(
-      /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.table-responsive-cards\s+\.labels,\s*\.table-responsive-cards\s+\.labels\s*>\s*li,\s*\.table-responsive-cards\s+\.labels\s+\.dui-badge\s*\{[^}]*max-inline-size:\s*100%;/,
+      /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.table-responsive-cards\s+\.labels,\s*\.table-responsive-cards\s+\.labels\s*>\s*li,\s*\.table-responsive-cards\s+\.dui-badge,\s*\.table-responsive-cards\s+td\[data-card-slot="status"\]\s*\{[^}]*max-inline-size:\s*100%;/,
     );
     expect(css).toMatch(
-      /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.table-responsive-cards\s+\.labels\s+\.dui-badge\s*\{[^}]*padding-block:\s*4px;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/,
+      /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.table-responsive-cards\s+\.dui-badge\s*\{[^}]*padding-block:\s*4px;[^}]*line-height:\s*1\.25;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/,
+    );
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.table-responsive-cards\s+td\[data-card-slot="title"\]\s*\{[^}]*grid-column:\s*1\s*\/\s*4;/,
+    );
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.table-responsive-cards\s+td\[data-card-slot="status"\]\s*\{[^}]*grid-column:\s*4\s*\/\s*7;/,
     );
     expect(css).toMatch(
       /@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.filters\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/,
     );
     expect(css).toMatch(
       /@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.detail-kv-row\s+dd\s*\{[^}]*text-align:\s*start;/,
+    );
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.table-responsive-cards\s+td\[data-card-slot="title"\],\s*\.table-responsive-cards\s+td\[data-card-slot="status"\]\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;/,
+    );
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.table-responsive-cards\s+td\[data-card-slot="status"\]\s*\{[^}]*justify-self:\s*start;/,
     );
     expect(css).toMatch(/\.pagination-actions\s*\{[^}]*margin-top:\s*16px;/);
   });
