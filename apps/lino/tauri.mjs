@@ -4,8 +4,15 @@ import { buildThirdPartyLicenses } from "../delidev/third-party-licenses.mjs";
 
 const args = process.argv.slice(2);
 const [command] = args;
+const mobile = command === "ios" || command === "android";
+const action = mobile ? args[1] : command;
+if (mobile && ["build", "dev", "open"].includes(action)) {
+  for (const key of ["LINO_LOGTO_ENDPOINT", "LINO_LOGTO_APP_ID"]) {
+    process.env[`TAURI_${key}`] = process.env[key] ?? "";
+  }
+}
 if (
-  ["bundle", "build"].includes(command) &&
+  ["bundle", "build"].includes(action) &&
   !args.some((arg) => ["--help", "-h"].includes(arg))
 ) {
   let target;
@@ -23,6 +30,6 @@ if (
     "../../../LICENSE-APACHE": "licenses/LICENSE-APACHE",
     "../../../NOTICE": "licenses/NOTICE",
   });
-  args.splice(1, 0, "--config", JSON.stringify(config));
+  args.splice(mobile ? 2 : 1, 0, "--config", JSON.stringify(config));
 }
 await run(args, "pnpm tauri");

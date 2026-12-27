@@ -21,10 +21,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/delinoio/mono/cmds/internal/loglevel"
 	"github.com/delinoio/mono/cmds/ownsand-agent/runtimelog"
 	"github.com/delinoio/mono/cmds/ownsand-guest/guest"
 	"github.com/delinoio/mono/cmds/ownsand-guest/guestlisten"
+	"github.com/delinoio/mono/internal/loglevel"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 )
 

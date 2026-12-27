@@ -624,13 +624,6 @@ func parseProcessList(out []byte) ([]process, error) {
 	return procs, nil
 }
 
-// groupsBelow walks the parent links from rootPID and returns the sorted,
-// distinct process groups of its descendants that are not in exclude.
-func groupsBelow(procs []process, rootPID int, exclude map[int]bool) []int {
-	groups, _ := walkGroups(procs, []int{rootPID}, exclude)
-	return sortedGroups(groups)
-}
-
 // walkGroups walks the parent links of the readable processes from roots. It
 // returns the distinct process groups of the descendants that are not in
 // exclude, and every PID that it reached, the roots included. An unreadable

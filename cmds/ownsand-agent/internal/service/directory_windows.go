@@ -8,6 +8,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/protectedacl"
 )
 
 // Program Files protects the installation from writes by standard users.
@@ -39,34 +41,8 @@ func CreateLauncherDirectory(dir string) error {
 	if err != nil {
 		return err
 	}
-	if !matchesLauncherDirectoryACL(actual, descriptor) {
+	if !protectedacl.Matches(actual, descriptor) {
 		return errors.New("the service launcher directory must be owned by Administrators and writable only by SYSTEM and Administrators")
 	}
 	return nil
-}
-
-func matchesLauncherDirectoryACL(actual, expected *windows.SECURITY_DESCRIPTOR) bool {
-	owner, _, err := actual.Owner()
-	wantOwner, _, _ := expected.Owner()
-	if err != nil || owner == nil || !owner.Equals(wantOwner) {
-		return false
-	}
-	control, _, err := actual.Control()
-	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
-		return false
-	}
-	acl, _, err := actual.DACL()
-	wantACL, _, _ := expected.DACL()
-	if err != nil || acl == nil || acl.AceCount != wantACL.AceCount {
-		return false
-	}
-	for i := uint32(0); i < uint32(acl.AceCount); i++ {
-		var entry, want *windows.ACCESS_ALLOWED_ACE
-		if windows.GetAce(acl, i, &entry) != nil || windows.GetAce(wantACL, i, &want) != nil ||
-			entry.Header != want.Header || entry.Mask != want.Mask ||
-			!(*windows.SID)(unsafe.Pointer(&entry.SidStart)).Equals((*windows.SID)(unsafe.Pointer(&want.SidStart))) {
-			return false
-		}
-	}
-	return true
 }

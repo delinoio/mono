@@ -7,9 +7,9 @@ import {
 import { Banner, BannerVariant } from "delino-ui/banner";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { EmptyState } from "delino-ui/empty-state";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.ts";
-import { native, uuidV7 } from "./ipc.ts";
+import { native, PlatformContext, uuidV7 } from "./ipc.ts";
 import { Sources } from "./Memories.tsx";
 import {
   DateTime,
@@ -69,7 +69,7 @@ export function Chat({
   references: Reference[];
   removeReference: (id: string) => void;
   openMemory: (id: string) => void;
-  setup: () => void;
+  setup?: () => void;
 }) {
   const { t, lang } = useI18n();
   const client = useLino();
@@ -77,13 +77,7 @@ export function Chat({
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Attachment[]>([]);
   const [title, setTitle] = useState("");
-  const [mac, setMac] = useState(false);
-  useEffect(() => {
-    void native
-      .status()
-      .then((s) => setMac(s.platform === "macos"))
-      .catch(() => setMac(false));
-  }, []);
+  const mac = useContext(PlatformContext) === "macos";
   const [recognize, setRecognize] = useState(false);
   const [limit, setLimit] = useState(false);
   const [saved, setSaved] = useState<string[]>([]);
@@ -238,7 +232,7 @@ export function Chat({
         }
       }}
     >
-      {!data.execution?.organizationId && (
+      {setup && !data.execution?.organizationId && (
         <div className="lino-chat-banner">
           <Banner
             variant={BannerVariant.Info}

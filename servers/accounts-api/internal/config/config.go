@@ -6,7 +6,6 @@ package config
 
 import (
 	"fmt"
-	"log/slog"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/delinoio/mono/internal/loglevel"
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
 	"github.com/delinoio/mono/servers/accounts-api/internal/stableid"
@@ -59,63 +59,12 @@ const DefaultWebOrigin = "https://accounts.delino.io"
 // to the network by accident.
 const DefaultAddr = "127.0.0.1:18100"
 
-// LogLevel is the accepted set of log level values.
-type LogLevel string
-
-const (
-	LogLevelDebug LogLevel = "debug"
-	LogLevelInfo  LogLevel = "info"
-	LogLevelWarn  LogLevel = "warn"
-	LogLevelError LogLevel = "error"
-)
-
-// SlogLevel converts the configured level to a slog level.
-func (l LogLevel) SlogLevel() slog.Level {
-	switch l {
-	case LogLevelDebug:
-		return slog.LevelDebug
-	case LogLevelWarn:
-		return slog.LevelWarn
-	case LogLevelError:
-		return slog.LevelError
-	default:
-		return slog.LevelInfo
-	}
-}
-
-// asciiLower returns value with only the ASCII letters A-Z converted to lower
-// case. It deliberately does not use strings.ToLower, which applies Unicode
-// case mapping: U+0130 (capital I with dot above) followed by "NFO" would
-// lower-case to "info" and pass validation, although the value is not one of
-// the documented level names.
-func asciiLower(value string) string {
-	var b strings.Builder
-	b.Grow(len(value))
-	for i := 0; i < len(value); i++ {
-		c := value[i]
-		if 'A' <= c && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		b.WriteByte(c)
-	}
-	return b.String()
-}
-
-func parseLogLevel(value string) (LogLevel, error) {
-	switch level := LogLevel(asciiLower(value)); level {
-	case LogLevelDebug, LogLevelInfo, LogLevelWarn, LogLevelError:
-		return level, nil
-	default:
-		return "", fmt.Errorf("%s must be one of debug, info, warn, error; got %q", EnvLogLevel, value)
-	}
-}
-
 // Config is the validated server configuration. The fields that hold
 // secrets (DatabaseURL, DirectDatabaseURL, LogtoM2MClientSecret, ResendAPIKey,
 // PaddleAPIKey and PolarWebhookSecret) must never be logged.
 type Config struct {
 	Addr     string
-	LogLevel LogLevel
+	LogLevel loglevel.Name
 
 	// DatabaseURL is the Postgres connection URL of the request pool. It can
 	// point to a transaction pooler such as PgBouncer when DirectDatabaseURL
@@ -192,7 +141,7 @@ var polarID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 func Load(lookup func(string) (string, bool)) (Config, error) {
 	cfg := Config{
 		Addr:          DefaultAddr,
-		LogLevel:      LogLevelInfo,
+		LogLevel:      loglevel.Info,
 		RunMigrations: true,
 		LogtoAudience: DefaultAudience,
 		CORSOrigins:   []string{DefaultWebOrigin},
@@ -207,9 +156,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	if value := lookupNonEmpty(lookup, EnvLogLevel); value != "" {
-		level, err := parseLogLevel(value)
+		level, err := loglevel.ParseName(value)
 		if err != nil {
-			return Config{}, err
+			return Config{}, fmt.Errorf("%s must be one of debug, info, warn, error; got %q", EnvLogLevel, value)
 		}
 		cfg.LogLevel = level
 	}

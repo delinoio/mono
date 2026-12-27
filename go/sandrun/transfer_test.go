@@ -368,10 +368,15 @@ func TestTransferWriteDeadline(t *testing.T) {
 		name    string
 		backoff bool
 		caller  error
+		// extra is added to the caller deadline.
+		extra time.Duration
 	}{
 		{name: "stalled RPC"},
 		{name: "oversized backoff", backoff: true},
 		{name: "earlier caller deadline", caller: context.DeadlineExceeded},
+		// Connect advertises whole milliseconds, rounded down. A server
+		// that received the deadline would end the RPC before the caller.
+		{name: "earlier caller deadline between milliseconds", caller: context.DeadlineExceeded, extra: 500 * time.Microsecond},
 		{name: "caller deadline during backoff", caller: context.DeadlineExceeded, backoff: true},
 		{name: "caller cancellation during RPC", caller: context.Canceled},
 		{name: "caller cancellation during backoff", caller: context.Canceled, backoff: true},
@@ -404,7 +409,7 @@ func TestTransferWriteDeadline(t *testing.T) {
 					c.timing.retryBudget = 3 * time.Second
 					if tc.caller == context.DeadlineExceeded {
 						var cancel context.CancelFunc
-						ctx, cancel = context.WithTimeout(ctx, 300*time.Millisecond)
+						ctx, cancel = context.WithTimeout(ctx, 300*time.Millisecond+tc.extra)
 						defer cancel()
 					} else {
 						var cancel context.CancelFunc

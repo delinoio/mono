@@ -63,11 +63,12 @@ const home = {
 function mount(
   rpc: (name: string, message: Call["message"]) => unknown,
   cmd?: (name: string, args: unknown) => unknown,
+  platform = "macos",
 ) {
   mockIPC(
     (name, args) => {
       if (name === "lino_status")
-        return { configured: true, sessionId: "session", platform: "macos" };
+        return { configured: true, sessionId: "session", platform };
       if (name !== "lino_rpc") return cmd?.(name, args);
       const { sessionId, procedure, message } = args as Call;
       expect(sessionId).toBe("session");
@@ -84,6 +85,29 @@ function mount(
     </StrictMode>,
   );
 }
+
+test.each(["ios", "android"])(
+  "%s opens chat without computer setup",
+  async (platform) => {
+    const calls: string[] = [];
+    mount(
+      (name) => {
+        calls.push(name);
+        return {
+          ...home,
+          execution: undefined,
+          briefings: [{ briefingId: "urgent", urgent: true }],
+        };
+      },
+      (name) => calls.push(name),
+      platform,
+    );
+    await screen.findByRole("heading", { name: "Chat" });
+    expect(screen.queryByText("My computer")).toBeNull();
+    expect(screen.queryByText(source["chat.setup"])).toBeNull();
+    expect(new Set(calls)).toEqual(new Set(["GetHome"]));
+  },
+);
 
 test("Connect JSON uses the native session and preserves typed errors", async () => {
   let sent: unknown;

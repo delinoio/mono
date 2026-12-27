@@ -31,13 +31,13 @@ Diese Filter funktionieren mit beiden Aktionen: `Provider`, `Account`, `Provider
 
 Das Gateway verwendet den Preis, der zum Zeitpunkt der Anfrage galt. Eine spätere Preisänderung wirkt sich nicht auf ältere Datensätze aus. Das Feld `Basis` eines Datensatzes gibt an, woher der Betrag stammt:
 
-| Basis       | Bedeutung                                                                                                                     |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `measured`  | Vom Anbieter gemeldete Tokenzahlen, multipliziert mit dem Preis der Route.                                                    |
-| `provider`  | Der Anbieter hat die Kosten gemeldet, wie es etwa OpenRouter tut, oder eine Person hat die Anfrage abgerechnet.               |
-| `estimated` | Der Anbieter hat keine Tokenzahlen gemeldet. Das Gateway hat seine eigene Schätzung vor der Anfrage verwendet.                |
-| `free`      | Die Route ist kostenlos.                                                                                                      |
-| `unknown`   | Der Preis oder eine Mengenangabe fehlt. `Unpriced` zählt diese Anfragen. Ihre Kosten sind nicht in der Gesamtsumme enthalten. |
+| Basis       | Bedeutung                                                                                                                                             |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `measured`  | Vom Anbieter gemeldete Tokenzahlen, multipliziert mit dem Preis der Route.                                                                            |
+| `provider`  | Der Anbieter hat die Kosten gemeldet, wie es etwa OpenRouter tut, oder eine Person hat die Anfrage abgerechnet.                                       |
+| `estimated` | Der Anbieter hat für eine Antwort, die kein Stream ist, keine Tokenzahlen gemeldet. Das Gateway hat seine eigene Schätzung vor der Anfrage verwendet. |
+| `free`      | Die Route ist kostenlos.                                                                                                                              |
+| `unknown`   | Der Preis oder eine Mengenangabe fehlt. `Unpriced` zählt diese Anfragen. Ihre Kosten sind nicht in der Gesamtsumme enthalten.                         |
 
 Eine Schätzung geht von 4 Byte pro Eingabetoken und höchstens 256 Ausgabetokens aus. Bei einer langen Antwort kann sie daher viel zu niedrig ausfallen. OpenAI-kompatible Streams melden Tokenzahlen nur, wenn sie in der Anfrage angefordert werden. Senden Sie dieses Feld bei jeder Streaming-Chat-Anfrage mit:
 
@@ -45,13 +45,15 @@ Eine Schätzung geht von 4 Byte pro Eingabetoken und höchstens 256 Ausgabetoken
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
+In Versionen nach 0.6.4 schätzt das Gateway einen abgeschlossenen Stream ohne gemeldete Tokenzahlen nicht. Sofern die Route nicht kostenlos ist, bleibt die Anfrage [nicht abgerechnet](#settle), und ihre Basis ist `unknown`, bis Sie sie abrechnen.
+
 Die Eingabe- und Ausgabezahlen enthalten auch zwischengespeicherte Tokens und Reasoning-Tokens. `CacheWrite` zählt die Token, die der Anbieter in seinen Cache geschrieben hat. Wenn weder die Route noch der [Modellkatalog](/de/guide/gateway/providers#models) `CachedUSD` oder `CacheWriteUSD` enthält, verwendet das Gateway für diese Tokens den normalen Eingabepreis. [Cache-Schreibvorgänge von Anthropic](/de/guide/gateway/routing#price-tiers) sind eine Ausnahme: Sie kosten je nach Laufzeit mehr. Ohne `ReasoningUSD` verwendet es den Ausgabepreis.
 
 Bei einem Abonnement sind die Kosten der Wert der Nutzung zu Listenpreisen und keine Forderung des Anbieters. [Pools aus eigenen Konten](/de/guide/gateway/account-pools#usage) zeigt, wie Sie diesen Wert mit der Tarifgebühr vergleichen.
 
 ## Eine Anfrage mit ungewissen Kosten abrechnen {#settle}
 
-Eine Anfrage ist nicht abgerechnet, wenn das Gateway ihre endgültigen Kosten nicht kennt. Mögliche Ursachen sind ein Verbindungsabbruch, eine Zeitüberschreitung nach dem Senden der Anfrage, ein abgebrochener Stream, eine blockierte Antwort oder ein gestoppter Gateway-Prozess. Der Status lautet `uncertain`, und die Anfrage behält ihre Reservierung in allen Budgets.
+Eine Anfrage ist nicht abgerechnet, wenn das Gateway ihre endgültigen Kosten nicht kennt. Mögliche Ursachen sind ein Verbindungsabbruch, eine Zeitüberschreitung nach dem Senden der Anfrage, ein abgebrochener Stream, eine blockierte Antwort oder ein gestoppter Gateway-Prozess. Bei diesen Ursachen lautet der Status `uncertain`. In Versionen nach 0.6.4 sind auch ein abgeschlossener Stream ohne Tokenzahlen auf einer kostenpflichtigen Route und ein [Batch](/de/guide/gateway/inference-api#resources), dessen Nutzung noch nicht erfasst ist, nicht abgerechnet, obwohl die Anfrage nicht fehlgeschlagen ist. Eine nicht abgerechnete Anfrage behält ihre Reservierung in allen Budgets.
 
 1. Öffnen Sie in der Konsole **Anfragen** und wählen Sie den Filter **Nicht abgerechnet** aus. Mit der CLI:
 

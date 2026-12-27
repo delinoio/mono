@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 fn main() {
     #[cfg(target_os = "macos")]
-    {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/desktop/recognize.m");
         cc::Build::new()
             .file("src/desktop/recognize.m")
@@ -11,6 +11,10 @@ fn main() {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }
-    #[cfg(any(target_os = "macos", windows))]
-    tauri_build::build();
+    if matches!(
+        std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("macos" | "windows" | "ios" | "android")
+    ) {
+        tauri_build::build();
+    }
 }

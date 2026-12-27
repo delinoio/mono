@@ -49,3 +49,26 @@ func TestParse(t *testing.T) {
 		}
 	}
 }
+
+func TestNameSlogLevel(t *testing.T) {
+	for name, want := range map[Name]slog.Level{
+		Debug: slog.LevelDebug,
+		Info:  slog.LevelInfo,
+		Warn:  slog.LevelWarn,
+		Error: slog.LevelError,
+		"":    slog.LevelInfo,
+	} {
+		if got := name.SlogLevel(); got != want {
+			t.Errorf("%q.SlogLevel() = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestParseName(t *testing.T) {
+	if got, err := ParseName("iNfO"); err != nil || got != Info {
+		t.Errorf("ParseName(iNfO) = %q, %v, want %q", got, err, Info)
+	}
+	if got, err := ParseName("İNFO"); err == nil || got != "" {
+		t.Errorf("ParseName(İNFO) = %q, %v, want an error and no name", got, err)
+	}
+}

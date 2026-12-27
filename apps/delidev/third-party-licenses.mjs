@@ -249,7 +249,7 @@ export function buildThirdPartyLicenses(
     // The pinned CLI copies the resources of an iOS build before it runs
     // `beforeBuildCommand`, which writes the npm license file. Remove this
     // when the CLI copies them after the command, as it does for Android.
-    run("pnpm", ["--dir", appDir, "build"]);
+    run("pnpm", ["--dir", directory, "build"]);
   } else {
     targets = [
       requestedTarget ?? run("rustc", ["--print", "host-tuple"]).trim(),

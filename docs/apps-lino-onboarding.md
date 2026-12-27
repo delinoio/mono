@@ -2,7 +2,7 @@
 
 ## Scope
 
-The setup controller in `apps/lino/src/onboarding/` connects the signed-in user's computer to the independent OwnSand service. It prepares the execution settings that the Lino service uses when the desktop is closed.
+The setup controller in `apps/lino/src/onboarding/` connects the signed-in user's computer to the independent OwnSand service. It prepares the execution settings that the Lino service uses when the desktop is closed. Only macOS and Windows mount this controller. The mobile apps neither poll device status nor install, enroll or manage OwnSand.
 
 ## Runtime and Language
 

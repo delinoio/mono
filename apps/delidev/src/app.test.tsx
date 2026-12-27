@@ -543,3 +543,27 @@ test("keeps a focusable heading while opening an uncached conversation", async (
   );
   expect(document.activeElement).toBe(heading);
 });
+
+test("shows the platform family in words, not as the raw IPC value", async () => {
+  renderApp(
+    new FakeBackend().on("app_info", () => ({
+      version: "0.0.1",
+      runtime: "wry",
+      platform: "mobile",
+      os: "android",
+    })),
+    "#/settings",
+  );
+  expect(await screen.findByText("Mobile (android)")).toBeTruthy();
+});
+
+test("shows the chosen language while its catalog still loads", async () => {
+  renderApp(new FakeBackend(), "#/settings");
+  const select = await screen.findByRole("combobox", { name: "Language" });
+  fireEvent.click(select);
+  const korean = await screen.findByRole("option", { name: "한국어" });
+  // The catalog is a separate chunk, so it cannot load before this turn ends.
+  fireEvent.click(korean);
+  expect(select.textContent).toContain("한국어");
+  await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
+});

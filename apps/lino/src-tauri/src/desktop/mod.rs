@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-mod auth;
+use crate::auth;
 mod installer;
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
