@@ -43,7 +43,7 @@ For Gateway Cloud with a shared directory, set `DELINO_GATEWAY_CLOUD_ORGANIZATIO
 
 The local page listens on a random port of `127.0.0.1` at a path with 256 random bits. It accepts one submission and closes after it, after 10 minutes or with the command. Accept a request only with the exact `Host`, and a submission only with the exact `Origin`, without a cross-site `Sec-Fetch-Site`, and with the token of the page. Send `no-store` and a content security policy that permits no script, no external resource and no frame. Do not log requests.
 
-The OpenRouter sign-in follows its [documented PKCE flow](https://openrouter.ai/docs/guides/overview/auth/oauth) with `S256`. The verifier stays in the process. The callback uses `localhost`, because OpenRouter documents only that name, on the same server and with a random path and `state`. `--no-callback` omits the callback and asks for the code. No other provider has a sign-in flow. Never reuse the login of another tool.
+The OpenRouter sign-in follows its [documented PKCE flow](https://openrouter.ai/docs/guides/overview/auth/oauth) with `S256`. The verifier stays in the process. The callback uses `localhost`, because OpenRouter documents only that name, on the same server and with a random path and `state`. `--no-callback` omits the callback and asks for the code. No other provider has a sign-in flow. Never reuse the login of another tool. `--key-limit` and `--key-expiration` set defaults only for the key that this sign-in creates, so refuse them for every other way to get the key: an option that selects another way while the arguments are parsed, and an automatic choice of another way before the key is used.
 
 ### MCP server
 

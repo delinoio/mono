@@ -42,6 +42,35 @@ func TestParseAccount(t *testing.T) {
 			t.Errorf("accepted %q", args)
 		}
 	}
+	// Only the OpenRouter sign-in applies the key options. parseAccount refuses
+	// them with every other option that selects the key.
+	for _, option := range [][]string{{"--key-limit", "5"}, {"--key-expiration", "30-days"}} {
+		for _, command := range [][]string{{"connect", "openrouter", "--name", "a", "--pool", "p"}, {"reconnect", "a"}} {
+			for _, source := range []keySource{sourceStdin, sourcePrompt, sourceForm} {
+				args := append(slices.Clone(command), string(source))
+				if _, err := parseAccount(args); err != nil {
+					t.Fatal(args, err)
+				}
+				if _, err := parseAccount(append(args, option...)); err == nil || err.Error() != accountUsage {
+					t.Errorf("%q %q: %v", args, option, err)
+				}
+			}
+			for _, source := range [][]string{nil, {"--oauth"}} {
+				o, err := parseAccount(slices.Concat(command, source, option))
+				if err != nil || o.key == (connect.KeyOptions{}) {
+					t.Errorf("%q %q %q: %+v %v", command, source, option, o.key, err)
+				}
+			}
+		}
+		// A batch connect has no name, so it is otherwise valid.
+		batch := []string{"connect", "openrouter", "--pool", "p", "--batch"}
+		if _, err := parseAccount(batch); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseAccount(append(batch, option...)); err == nil || err.Error() != accountUsage {
+			t.Errorf("batch %q: %v", option, err)
+		}
+	}
 	// The OpenRouter sign-in creates a key, so refuse a wrong account before it.
 	for field, option := range map[string][]string{"/Name": {"--name", " x"}, "/Pool": {"--pool", vendorKey + "\n"}, "/Tier": {"--tier", "101"}} {
 		for _, source := range []string{"--oauth", "--stdin"} {
@@ -103,6 +132,46 @@ func TestReadKey(t *testing.T) {
 			t.Error("accepted", source)
 		}
 	}
+}
+
+// The automatic choice is known only when the command reads the key. Refuse the
+// key options there for every way that cannot apply them.
+func TestReadKeyOptions(t *testing.T) {
+	limited := accountOptions{own: true, key: connect.KeyOptions{LimitUSD: "5"}, noBrowser: true}
+	openRouter := keyInput{args: limited, service: connect.Service{ID: connect.OpenRouterService}, notice: io.Discard}
+	replace, other := openRouter, openRouter
+	replace.replace, other.service.ID = true, "x"
+	refused := func(name, stdin string, input keyInput) {
+		t.Helper()
+		var notice bytes.Buffer
+		input.in, input.notice = strings.NewReader(stdin), &notice
+		if _, err := input.read(t.Context()); !errors.Is(err, errKeyOptions) || notice.Len() != 0 {
+			t.Errorf("%s: %v %q", name, err, notice.String())
+		}
+	}
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_TTY", "")
+	t.Setenv("DISPLAY", ":0")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv(providerKeyVariable, vendorKey)
+	refused("environment", "", openRouter)
+	t.Setenv(providerKeyVariable, "")
+	refused("standard input", vendorKey+"\n", openRouter)
+	// These two would open the local page.
+	refused("reconnect", "", replace)
+	refused("other service", "", other)
+
+	// A new OpenRouter account without another way signs in.
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	var notice bytes.Buffer
+	openRouter.in, openRouter.notice = strings.NewReader(""), &notice
+	if _, err := openRouter.read(ctx); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(notice.String(), "Open this page") {
+		t.Errorf("sign-in: %v %q", err, notice.String())
+	}
+
+	t.Setenv("DISPLAY", "")
+	refused("no browser", "", openRouter)
 }
 
 // A program can leave the pipe open after the key. A signal then cancels the
