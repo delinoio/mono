@@ -42,6 +42,11 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isWorkspaceCli } from "../../../scripts/ci/workspace-node.mjs";
+import {
+  applyAbsoluteTemporaryDirs,
+  applyEnvDefault,
+  isUnset,
+} from "../../internal/devlauncher/env.mjs";
 
 const ForwardedSignal = Object.freeze({
   Interrupt: "SIGINT",
@@ -69,42 +74,6 @@ const DevelopmentConsoleOrigins = Object.freeze([
 ]);
 const ProductionConsoleOrigin = "https://sandcrew.delino.io";
 const DevelopmentMetricsAddr = "127.0.0.1:19700";
-
-// Match the server's ASCII white space rule when deciding whether a value is unset.
-const AsciiWhiteSpaceOnly = /^[\t\n\v\f\r ]*$/;
-const isUnset = (value) =>
-  value === undefined || AsciiWhiteSpaceOnly.test(value);
-
-function applyEnvDefault(env, name, value, platform) {
-  // Windows treats case variants as one variable. Use Node's spawn sort order
-  // to choose between explicit values, and keep only the chosen spelling.
-  const aliases =
-    platform === "win32"
-      ? Object.keys(env)
-          .filter((key) => key.toUpperCase() === name)
-          .sort()
-      : [];
-  const key =
-    aliases.find((alias) => !isUnset(env[alias])) ?? aliases[0] ?? name;
-  for (const alias of aliases) {
-    if (alias !== key) delete env[alias];
-  }
-  if (isUnset(env[key])) env[key] = value;
-}
-
-// The build and the server run with the package directory as their working
-// directory (Go creates its work directory below TMPDIR, TMP or TEMP), so a
-// relative temporary directory would name a different place for them than for
-// the launcher. Resolve it against the invoking directory. Mutates `env`.
-function applyAbsoluteTemporaryDirs(env, platform) {
-  // Windows treats case variants of a name as one variable.
-  for (const key of Object.keys(env)) {
-    const name = platform === "win32" ? key.toUpperCase() : key;
-    if (["TMPDIR", "TMP", "TEMP"].includes(name) && env[key]) {
-      env[key] = resolve(env[key]);
-    }
-  }
-}
 
 export function resolveChildEnv(baseEnv, platform = process.platform) {
   const env = { ...baseEnv };
