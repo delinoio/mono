@@ -431,6 +431,20 @@ func TestBillingStatus(t *testing.T) {
 	}
 }
 
+// suspendedRejections names every action the server rejects while an
+// organization is suspended (docs/servers-ownsand-api-foundation.md#enforcement).
+var suspendedRejections = []string{
+	"creating or resuming a sandbox",
+	"creating or exporting a snapshot",
+	"creating a template",
+	"creating an enrollment token",
+	"enrolling a device",
+	"running or attaching to a command",
+	"reading or writing a file",
+	"opening a session",
+	"authorizing a relay",
+}
+
 func TestBillingStatusSuspended(t *testing.T) {
 	r := newRunner(t)
 	r.signInAs("owner")
@@ -448,7 +462,7 @@ func TestBillingStatusSuspended(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	for _, want := range []string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "rejects exec and file operations", "pauses its running sandboxes automatically", "A pause can still be pending", "https://accounts.delino.io"} {
+	for _, want := range append([]string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "pauses its running sandboxes automatically", "A pause can still be pending", "https://accounts.delino.io"}, suspendedRejections...) {
 		if !strings.Contains(res.stdout, want) {
 			t.Fatalf("stdout misses %q:\n%s", want, res.stdout)
 		}
@@ -462,13 +476,52 @@ func TestBillingStatusSuspended(t *testing.T) {
 	if jsonRes.code != ExitOK {
 		t.Fatalf("%+v", jsonRes)
 	}
-	for _, want := range []string{"A pause can still be pending", "rejects exec and file operations", "https://accounts.delino.io"} {
+	if err := json.Unmarshal([]byte(jsonRes.stdout), new(map[string]any)); err != nil {
+		t.Fatalf("standard output must hold only the JSON object: %v: %q", err, jsonRes.stdout)
+	}
+	for _, want := range append([]string{"pauses its running sandboxes automatically", "A pause can still be pending", "https://accounts.delino.io"}, suspendedRejections...) {
 		if !strings.Contains(jsonRes.stderr, want) {
 			t.Fatalf("the JSON mode note on standard error misses %q: %+v", want, jsonRes)
 		}
 	}
 	if strings.Contains(jsonRes.stderr, "are paused") {
 		t.Fatalf("the note must not claim completed pauses: %q", jsonRes.stderr)
+	}
+}
+
+// TestBillingPhaseNotes checks which rejected actions each phase names,
+// independently of the billing link.
+func TestBillingPhaseNotes(t *testing.T) {
+	const blockedNote = "The organization is blocked: OwnSand rejects new sandboxes, resumes, snapshots, templates and device enrollment."
+	for _, linked := range []bool{true, false} {
+		for _, phase := range []ownsandv1.BillingPhase{
+			ownsandv1.BillingPhase_BILLING_PHASE_ALLOWED,
+			ownsandv1.BillingPhase_BILLING_PHASE_BLOCKED,
+			ownsandv1.BillingPhase_BILLING_PHASE_SUSPENDED,
+		} {
+			var out strings.Builder
+			(&app{}).billingNotes(&out, "org", &ownsandv1.OrganizationBilling{Phase: phase, Linked: linked}, false, false)
+			got := out.String()
+			if strings.Contains(got, "organization settings page") == linked {
+				t.Errorf("linked %v, %v: no-link note: %q", linked, phase, got)
+			}
+			switch phase {
+			case ownsandv1.BillingPhase_BILLING_PHASE_ALLOWED:
+				if strings.Contains(got, "The organization is") {
+					t.Errorf("linked %v: allowed has a phase note: %q", linked, got)
+				}
+			case ownsandv1.BillingPhase_BILLING_PHASE_BLOCKED:
+				if !strings.Contains(got, blockedNote) || strings.Contains(got, "file") || strings.Contains(got, "command") {
+					t.Errorf("linked %v: blocked note: %q", linked, got)
+				}
+			case ownsandv1.BillingPhase_BILLING_PHASE_SUSPENDED:
+				for _, want := range suspendedRejections {
+					if !strings.Contains(got, want) {
+						t.Errorf("linked %v: suspended note misses %q: %q", linked, want, got)
+					}
+				}
+			}
+		}
 	}
 }
 
