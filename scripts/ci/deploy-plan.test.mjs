@@ -3605,6 +3605,28 @@ test("check does not read an entitlements plist for a deployable without one", (
   check(dir);
 });
 
+test("only a Lino version bump selects its TestFlight upload independently of DeliDev", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "lino-plan-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const input = join(dir, "status.json");
+  const output = join(dir, "output");
+  const lino = ["@apps/lino", "0.1.3"];
+  const delidev = ["@apps/delidev", "0.3.4"];
+  for (const [changes, linoVersion, delidevVersion] of [
+    [status(lino), "0.1.3", ""],
+    [status([...lino, "none"]), "", ""],
+    [status(delidev), "", "0.3.4"],
+    [status(delidev, lino), "0.1.3", "0.3.4"],
+  ]) {
+    writeFileSync(input, JSON.stringify(changes));
+    writeFileSync(output, "");
+    main({ argv: [input], env: { GITHUB_OUTPUT: output }, repoRoot: root });
+    const result = readFileSync(output, "utf8").split("\n");
+    assert.ok(result.includes(`lino_version=${linoVersion}`));
+    assert.ok(result.includes(`delidev_version=${delidevVersion}`));
+  }
+});
+
 test("only a Gateway version bump selects image publication", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "gateway-plan-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

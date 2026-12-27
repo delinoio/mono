@@ -1265,6 +1265,7 @@ export function main({
         `has_npm_packages=${result.npmPackages.length > 0}`,
         `delidev_version=${result.nativeApps[0]?.version ?? ""}`,
         `delidev_google_play=${result.nativeApps[0]?.googlePlay ?? false}`,
+        `lino_version=${result.releases.find((release) => release.name === "@apps/lino")?.version ?? ""}`,
         `gateway_version=${result.binaries.find((d) => d.dir === "cmds/delino-gateway")?.version ?? ""}`,
         // The macOS build job runs only for a cgo platform, and the macOS
         // signing job only for a darwin platform.

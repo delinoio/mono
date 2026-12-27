@@ -49,6 +49,7 @@ jobs:
       has_npm_packages: ${{ steps.plan.outputs.has_npm_packages }}
       delidev_version: ${{ steps.plan.outputs.delidev_version }}
       delidev_google_play: ${{ steps.plan.outputs.delidev_google_play }}
+      lino_version: ${{ steps.plan.outputs.lino_version }}
       gateway_version: ${{ steps.plan.outputs.gateway_version }}
       has_cgo_binaries: ${{ steps.plan.outputs.has_cgo_binaries }}
       has_darwin_binaries: ${{ steps.plan.outputs.has_darwin_binaries }}
@@ -82,7 +83,7 @@ jobs:
         env:
           DISPATCH_SHA: ${{ github.sha }}
         run: |
-          if ! git diff --quiet "$DISPATCH_SHA" HEAD -- .github/workflows/deploy.yml scripts/ci/; then
+          if ! git diff --quiet "$DISPATCH_SHA" HEAD -- .github/workflows/deploy.yml .github/workflows/lino-ios.yml scripts/ci/; then
             echo "::error::The deploy workflow or its scripts changed on main after this run was dispatched at $DISPATCH_SHA. Start a new deployment."
             exit 1
           fi
@@ -1391,6 +1392,15 @@ jobs:
           RELEASES_R2_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_R2_SECRET_ACCESS_KEY }}
           RELEASES_R2_BUCKET: ${{ secrets.RELEASES_R2_BUCKET }}
         run: node scripts/ci/delidev-release.mjs publish "$RUNNER_TEMP/release"
+
+  upload-lino-testflight:
+    name: Upload Lino to TestFlight
+    needs: [plan, release]
+    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.plan.outputs.lino_version != '' }}
+    uses: ./.github/workflows/lino-ios.yml # zizmor: ignore[self-repository]
+    with:
+      revision: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.lino_version }}
 
   upload-delidev-testflight:
     name: Upload DeliDev to TestFlight

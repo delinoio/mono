@@ -38,11 +38,11 @@ const ios = {
 // deploy-release.sh can replay the version commit onto a newer main. The
 // annotated tag still points at the original commit. Build its sole parent,
 // which must be on main, and apply the release version as DeliDev does.
-export function plan(root = process.cwd()) {
+export function plan(root = process.cwd(), branch = "HEAD") {
   const git = (...args) => run("git", args, { cwd: root });
   const manifest = (ref) =>
     JSON.parse(git("show", `${ref}:apps/lino/package.json`));
-  const version = requireVersion({ VERSION: manifest("HEAD").version });
+  const version = requireVersion({ VERSION: manifest(branch).version });
   const tag = tagName(version);
   const ref = "refs/tags/" + tag;
   const tag_id = git("rev-parse", "--verify", ref + "^{tag}");
@@ -56,7 +56,7 @@ export function plan(root = process.cwd()) {
     "--format=%B",
     "--fixed-strings",
     "--grep=Deployed revision: " + revision,
-    "HEAD",
+    branch,
   );
   if (
     tagged.name !== packageName ||
@@ -71,7 +71,7 @@ export function plan(root = process.cwd()) {
     message !== record
   )
     throw new Error("Lino tag does not match a deployment record on main");
-  git("merge-base", "--is-ancestor", revision, "HEAD");
+  git("merge-base", "--is-ancestor", revision, branch);
   return { version, revision, tag_id };
 }
 
@@ -280,7 +280,9 @@ export function draft(env, runner = run) {
 if (isWorkspaceCli(import.meta)) {
   switch (process.argv[2]) {
     case "plan":
-      for (const [key, value] of Object.entries(plan()))
+      for (const [key, value] of Object.entries(
+        plan(process.cwd(), process.argv[3]),
+      ))
         appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
       break;
     case "sign":

@@ -1,5 +1,13 @@
 name: Upload Lino to TestFlight
 on:
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       export_reviewed:
@@ -22,11 +30,12 @@ jobs:
       revision: ${{ steps.release.outputs.revision }}
       tag_id: ${{ steps.release.outputs.tag_id }}
     steps:
-      - name: Require export review
-        if: ${{ !inputs.export_reviewed }}
+      - name: Require export review for manual uploads
+        if: ${{ inputs.revision == '' && !inputs.export_reviewed }}
         run: exit 1
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -34,7 +43,10 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - id: release
-        run: node scripts/ci/lino-release.mjs plan
+        run: node scripts/ci/lino-release.mjs plan refs/remotes/origin/main
+      - name: Require the tag of this deployment
+        if: inputs.revision != '' && (steps.release.outputs.revision != inputs.revision || steps.release.outputs.version != inputs.version)
+        run: exit 1
 
   build:
     needs: plan
