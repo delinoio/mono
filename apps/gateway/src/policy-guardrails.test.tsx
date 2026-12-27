@@ -147,5 +147,5 @@ test("policies report no guard rules when no layer sets one", async () => {
     Inherited: [policyLayer({ DenyNames: [], Rules: [] })],
     Direct: policyLayer(),
   }));
-  await within(card).findByText(/No custom content or tool guard rules/);
+  await within(card).findByText(/No custom content or tool guardrails/);
 });
