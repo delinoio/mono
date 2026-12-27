@@ -81,7 +81,7 @@ Você pode restaurar um arquivo de backup em outro espaço de trabalho, inclusiv
 1. Interrompa o tráfego para o espaço de trabalho antigo e [liquide](/pt-BR/guide/gateway/usage#settle) todas as solicitações de resultado incerto. Não é possível mover um arquivo de backup com reservas em aberto ou solicitações sem preço.
 2. Crie o arquivo de backup.
 3. Crie um novo espaço de trabalho. Ele não pode ter provedores, aliases, chaves de provedor nem registros de uso.
-4. Restaure o arquivo de backup no novo espaço de trabalho. Adicione `SourceWorkspace` com o ID do espaço de trabalho antigo nas duas etapas. O console tem o campo **ID do workspace de origem para um destino vazio**.
+4. Restaure o arquivo de backup no novo espaço de trabalho. Adicione `SourceWorkspace` com o ID do espaço de trabalho antigo nas duas etapas. O console tem o campo **ID do espaço de trabalho de origem para um destino vazio**.
 5. Adicione as chaves de provedor, vincule as rotas e emita novas chaves virtuais. O arquivo de backup não as contém.
 
 A restauração também transfere os custos liquidados dos orçamentos. Por padrão, nenhuma função é transferida. Para copiar funções, use uma nova equipe que tenha apenas o espaço de trabalho padrão e adicione `GrantMappings` nas duas etapas:

@@ -82,7 +82,7 @@ Speichern Sie den Wert in einem Secret-Manager und stellen Sie ihn jedem Gateway
 
 **Warnung:** Wenn Sie den Installationsschlüssel verlieren, kann niemand mehr den gespeicherten Zustand lesen. Das Gateway kann den Schlüssel einer bestehenden Installation nicht ersetzen.
 
-## Eigentümerkonto erstellen {#bootstrap}
+## Inhaberkonto erstellen {#bootstrap}
 
 1. Stellen Sie die Datenbank-URL und den Installationsschlüssel aus Ihrem Secret-Manager als Umgebungsvariablen bereit. So geben Sie die Werte in Bash von Hand ein:
 
@@ -94,7 +94,7 @@ Speichern Sie den Wert in einem Secret-Manager und stellen Sie ihn jedem Gateway
 
    Die Datenbank-URL hat das Format `postgres://<user>:<password>@<host>:5432/<database>?sslmode=verify-full`. Für eine Datenbank auf demselben Host ohne TLS verwenden Sie `sslmode=disable`.
 
-2. Erstellen Sie das Eigentümerkonto. Das Passwort muss 12 bis 1024 Byte lang sein.
+2. Erstellen Sie das Inhaberkonto. Das Passwort muss 12 bis 1024 Byte lang sein.
 
    ```bash
    read -rs -p 'Owner password: ' password
@@ -112,7 +112,7 @@ Speichern Sie den Wert in einem Secret-Manager und stellen Sie ihn jedem Gateway
    unset password
    ```
 
-Der Befehl erstellt die Tabellen, das Eigentümerkonto sowie eine Organisation, ein Team und einen Arbeitsbereich mit dem Namen `Default`. Er gibt außerdem eine persönliche Sitzung aus, die als Zugangsnachweis dient. In den Beispielen wird diese Ausgabe verworfen.
+Der Befehl erstellt die Tabellen, das Inhaberkonto sowie eine Organisation, ein Team und einen Arbeitsbereich mit dem Namen `Default`. Er gibt außerdem eine persönliche Sitzung aus, die als Zugangsdaten dient. In den Beispielen wird diese Ausgabe verworfen.
 
 Sie können `bootstrap` nur einmal pro Datenbank ausführen. Beim zweiten Mal schlägt der Befehl mit der Meldung `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login` fehl.
 

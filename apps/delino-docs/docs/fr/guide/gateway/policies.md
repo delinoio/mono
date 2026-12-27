@@ -18,7 +18,7 @@ Les listes d’accès se combinent par intersection, un fournisseur doit donc fi
 
 ## Consulter la politique effective
 
-Dans la console, ouvrez **Politiques**. Sélectionnez **Valeur par défaut de l’espace** ou **Effective (clé virtuelle)**. La page affiche les limites, les règles d’accès, les règles de contenu et d’utilisation des outils, ainsi que les niveaux hérités.
+Dans la console, ouvrez **Politiques**. Sélectionnez **Valeur par défaut de l’espace de travail** ou **Effective (clé virtuelle)**. La page affiche les limites, les règles d’accès, les règles de contenu et d’utilisation des outils, ainsi que les niveaux hérités.
 
 Avec la CLI :
 

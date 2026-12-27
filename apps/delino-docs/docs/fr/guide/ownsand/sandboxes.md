@@ -8,7 +8,7 @@ Vous avez besoin d’un appareil en ligne sur lequel des limites sont définies 
 
 ### Dans la console
 
-1. Ouvrez **Sandboxes**, puis sélectionnez **Créer un sandbox**.
+1. Ouvrez **Bacs à sable**, puis sélectionnez **Créer un bac à sable**.
 2. Choisissez la **Source** : une image de base, un modèle ou un instantané.
 3. Modifiez les ressources, les limites de durée, le réseau et l’appareil selon vos besoins. Par défaut, le formulaire propose 2 vCPU, 4096 Mio de mémoire, 20 Gio d’espace disque, un TTL d’inactivité de 60 minutes, un TTL maximal de 24 heures et un accès réseau sortant.
 4. Sélectionnez **Créer**. Le nouveau bac à sable affiche l’état **En cours de création**, puis **En cours d’exécution**.
@@ -51,7 +51,7 @@ La CLI accepte des durées telles que `90s`, `30m`, `8h` et `7d`.
 
 **Avertissement :** Ne placez pas de secrets dans les étiquettes. Tous les membres et toutes les clés API peuvent les lire.
 
-Vous ne pouvez pas modifier les ressources, les limites de durée, le réseau ou les étiquettes d’un bac à sable après sa création. La CLI ne permet pas de filtrer par étiquette. Dans la console, la recherche sur la page **Sandboxes** porte également sur les étiquettes.
+Vous ne pouvez pas modifier les ressources, les limites de durée, le réseau ou les étiquettes d’un bac à sable après sa création. La CLI ne permet pas de filtrer par étiquette. Dans la console, la recherche sur la page **Bacs à sable** porte également sur les étiquettes.
 
 ## Comment OwnSand sélectionne un appareil {#placement}
 
@@ -78,7 +78,7 @@ Si aucun appareil ne convient pour le moment, mais qu’un appareil pourrait con
 | **Échec**                   | `SANDBOX_STATE_FAILED`      | Le bac à sable n’a pas démarré ou l’appareil l’a perdu. Son disque a été supprimé                                              |
 | **Inaccessible**            | `SANDBOX_STATE_UNREACHABLE` | L’appareil est hors ligne. OwnSand affiche aussi le dernier état connu. Le bac à sable peut toujours être en cours d’exécution |
 
-La console et `delino ownsand sandbox list` masquent les bacs à sable supprimés et ceux en échec. Pour les voir, sélectionnez **Afficher les sandboxes arrêtés** ou utilisez `--include-ended`. OwnSand conserve la trace d’un bac à sable terminé pendant 30 jours.
+La console et `delino ownsand sandbox list` masquent les bacs à sable supprimés et ceux en échec. Pour les voir, sélectionnez **Afficher les bacs à sable arrêtés** ou utilisez `--include-ended`. OwnSand conserve la trace d’un bac à sable terminé pendant 30 jours.
 
 La suppression ou l’échec d’un bac à sable a l’une des causes suivantes :
 
@@ -139,7 +139,7 @@ Dans la console, ouvrez le bac à sable et sélectionnez **Mettre en pause** ou 
 delino ownsand sandbox delete <sandbox-id>
 ```
 
-Dans la console, ouvrez le bac à sable, sélectionnez **Supprimer**, puis **Supprimer le sandbox**. Le disque est supprimé de l’appareil. Les instantanés du bac à sable sont conservés.
+Dans la console, ouvrez le bac à sable, sélectionnez **Supprimer**, puis **Supprimer le bac à sable**. Le disque est supprimé de l’appareil. Les instantanés du bac à sable sont conservés.
 
 Si l’appareil est hors ligne, OwnSand conserve la demande et supprime le bac à sable lorsque l’appareil se reconnecte. Supprimez les bacs à sable dont vous n’avez pas besoin, car un bac à sable inactif mobilise des ressources jusqu’à l’expiration de son TTL d’inactivité.
 

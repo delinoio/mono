@@ -62,15 +62,15 @@ Die Konsole zeigt API-Schlüssel, Token und Links jeweils nur einmal an. Wenn Si
 
 1. Widerrufen Sie in der Konsole den API-Schlüssel oder entfernen Sie das Gerät. OwnSand beendet die zugehörigen offenen Verbindungen.
 2. Aktivieren Sie in der Liste der Sandboxes **Beendete Sandboxes anzeigen**, suchen Sie nach unbekannten Sandboxes und löschen Sie diese.
-3. Ersetzen Sie alle Geheimnisse, die in den Sandboxes und Snapshots enthalten waren. Jede Person mit dem Schlüssel konnte sie lesen.
+3. Ersetzen Sie alle Secrets, die in den Sandboxes und Snapshots enthalten waren. Jede Person mit dem Schlüssel konnte sie lesen.
 4. Wenn ein Mitglied die Organisation verlassen hat, widerrufen Sie die API-Schlüssel, die dieser Person bekannt waren.
 
-## Geheimnisse in Sandboxes {#secrets}
+## Secrets in Sandboxes {#secrets}
 
-- Speichern Sie keine Geheimnisse in Labels oder in den Namen von Vorlagen und API-Schlüsseln.
-- Geben Sie Geheimnisse weder als Befehlsargumente noch über `--env` an. Andere Benutzer desselben Computers können die Argumente Ihrer Prozesse sehen.
-- Übertragen Sie Geheimnisse als Datei: `delino ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
-- Löschen Sie Geheimnisse von der Festplatte, bevor Sie einen Snapshot erstellen. Ein Snapshot enthält auch Dateien, die vor seiner Erstellung geschrieben wurden.
+- Speichern Sie keine Secrets in Labels oder in den Namen von Vorlagen und API-Schlüsseln.
+- Geben Sie Secrets weder als Befehlsargumente noch über `--env` an. Andere Benutzer desselben Computers können die Argumente Ihrer Prozesse sehen.
+- Übertragen Sie Secrets als Datei: `delino ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
+- Löschen Sie Secrets von der Festplatte, bevor Sie einen Snapshot erstellen. Ein Snapshot enthält auch Dateien, die vor seiner Erstellung geschrieben wurden.
 
 ## Agent-Updates und Lizenzen {#updates}
 

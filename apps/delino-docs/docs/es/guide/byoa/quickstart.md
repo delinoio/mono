@@ -228,7 +228,7 @@ function Prompt({ agent }: { agent: AgentId }) {
 6. Cuando el agente quiere modificar el archivo, aparece una solicitud de permiso que muestra la ruta y el cambio. Seleccione **Allow once**. Las opciones exactas dependen del agente.
 7. El estado cambia a **Finished**. El archivo está en `~/byoa-demo`.
 
-**Advertencia:** La ejecución usa el plan o la clave de API del agente que usted haya seleccionado. El directorio no es un entorno aislado: el agente trabaja con los permisos que usted tiene.
+**Advertencia:** La ejecución usa el plan o la clave de API del agente que usted haya seleccionado. El directorio no es un sandbox: el agente trabaja con los permisos que usted tiene.
 
 Si la ventana muestra **BYOA is not installed** o **BYOA stopped**, consulte [Solución de problemas](/es/guide/byoa/troubleshooting).
 

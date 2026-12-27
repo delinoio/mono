@@ -10,7 +10,7 @@ OwnSand는 컴퓨터를 제공하지 않습니다. 샌드박스를 생성하려�
 
 ## OwnSand 작동 방식
 
-- **조직**에는 기기, 샌드박스, 구성원, API 키가 속합니다. 조직 간에는 아무것도 공유되지 않습니다.
+- **조직**에는 기기, 샌드박스, 멤버, API 키가 속합니다. 조직 간에는 아무것도 공유되지 않습니다.
 - **기기**는 OwnSand 기기 에이전트를 실행하는 머신입니다. 하나의 조직에 속합니다.
 - **컨트롤 플레인**은 Delino가 호스팅하는 서비스입니다. 각 샌드박스를 실행할 기기를 선택하고 접근 권한을 확인합니다. 샌드박스를 직접 실행하지는 않습니다.
 - **기본 이미지**는 새 샌드박스를 시작할 때 사용하는 디스크입니다. 설치하거나 직접 빌드하며 기기에 보관됩니다.
@@ -61,7 +61,7 @@ OwnSand는 [콘솔](https://ownsand.delino.io), `delino` 명령줄 도구, Go SD
 
 ## 관리 및 참조
 
-- [조직 및 접근 권한](/ko/guide/ownsand/organizations): 구성원, 역할, API 키입니다.
+- [조직 및 접근 권한](/ko/guide/ownsand/organizations): 멤버, 역할, API 키입니다.
 - [명령줄 도구](/ko/guide/ownsand/cli), [기기 에이전트](/ko/guide/ownsand/agent), [Go SDK](/ko/guide/ownsand/go-sdk).
 - [보안 및 데이터](/ko/guide/ownsand/security): 데이터별 저장 위치와 자격 증명 교체 방법입니다.
 - [문제 해결](/ko/guide/ownsand/troubleshooting): 메시지, 원인, 해결 방법입니다.

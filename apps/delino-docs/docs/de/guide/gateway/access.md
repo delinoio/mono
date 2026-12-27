@@ -4,7 +4,7 @@ Personen und Programme verwalten das Gateway mit Konten der Installation. Diese 
 
 ## Geltungsbereiche
 
-- Der **Eigentümer der Installation** ist das Konto, das `bootstrap` erstellt hat. Nur dieses Konto kann Organisationen und Wiederherstellungstokens erstellen, das Audit-Protokoll der gesamten Installation einsehen und den Hybrid-Status abrufen. Diese Rolle ist nicht übertragbar.
+- Der **Inhaber der Installation** ist das Konto, das `bootstrap` erstellt hat. Nur dieses Konto kann Organisationen und Wiederherstellungstokens erstellen, das Audit-Protokoll der gesamten Installation einsehen und den Hybrid-Status abrufen. Diese Rolle ist nicht übertragbar.
 - Eine **Organisation** enthält Teams und ein **Team** enthält Arbeitsbereiche.
 - Sie weisen eine Rolle auf Organisations- oder Teamebene zu. Eine Rolle auf Organisationsebene gilt für alle Teams der Organisation. Hat eine Person zusätzlich eine Rolle auf Teamebene, gilt dort die Rolle auf Teamebene.
 
@@ -20,7 +20,7 @@ Ein Arbeitsbereich hat keine eigenen Rollen. Um den Zugriff zu trennen, verwende
 | `manage_keys`  | Nein     | Nein     | Ja      | Ja      | Anbieter und Anbieterschlüssel ändern, eigene Konten verbinden und eigene Pools ändern, Sicherungen erstellen und wiederherstellen. |
 | `manage_roles` | Nein     | Nein     | Ja      | Ja      | Personen einladen und Rollen zuweisen.                                                                                              |
 
-Ein Administrator kann nur die Rollen `viewer` und `member` zuweisen. Ein Eigentümer kann alle Rollen zuweisen. Sie können Ihre eigene Rolle nicht ändern. Eine Organisation muss immer mindestens einen Eigentümer haben.
+Ein Administrator kann nur die Rollen `viewer` und `member` zuweisen. Ein Inhaber kann alle Rollen zuweisen. Sie können Ihre eigene Rolle nicht ändern. Eine Organisation muss immer mindestens einen Inhaber haben.
 
 In Versionen nach 0.6.4 kann nur eine Person mit der Rolle `owner` in einem Team die Teammitgliedschaften eines Organisationsinhabers ändern.
 
@@ -28,7 +28,7 @@ In Versionen nach 0.6.4 kann nur eine Person mit der Rolle `owner` in einem Team
 
 ## Ein Team oder einen Arbeitsbereich erstellen
 
-Öffnen Sie unter **Zugriff** die Registerkarte **Org. & Workspaces** und wählen Sie **+ Organisation erstellen**, **+ Team erstellen** oder **+ Workspace erstellen**. Mit der CLI:
+Öffnen Sie unter **Zugriff** die Registerkarte **Org. & Arbeitsbereiche** und wählen Sie **+ Organisation erstellen**, **+ Team erstellen** oder **+ Arbeitsbereich erstellen**. Mit der CLI:
 
 ```bash
 printf '%s\n' '{"Name":"Research","Organization":"<organization-id>"}' |
@@ -39,7 +39,7 @@ printf '%s\n' '{"Name":"Staging","Team":"<team-id>"}' |
 
 Ein neues Team enthält einen Arbeitsbereich mit dem Namen `Default`. In dieser Version können Sie Organisationen, Teams und Arbeitsbereiche weder umbenennen noch löschen.
 
-Um in einem anderen Arbeitsbereich zu arbeiten, wählen Sie ihn in der Konsole aus der Liste **Workspace** aus oder setzen Sie `DELINO_GATEWAY_WORKSPACE` oder `--workspace`.
+Um in einem anderen Arbeitsbereich zu arbeiten, wählen Sie ihn in der Konsole aus der Liste **Arbeitsbereich** aus oder setzen Sie `DELINO_GATEWAY_WORKSPACE` oder `--workspace`.
 
 ## Eine Person einladen
 
@@ -68,7 +68,7 @@ printf '%s\n' '{"User":"<user-id>","Scope":"<team-id>"}' |
 
 `team.transfer` verschiebt eine Person in einem Schritt in ein anderes Team. Dafür sind `User`, das aktuelle Team in `Scope`, das neue Team in `Team` und `Role` erforderlich. Der Vorgang schlägt fehl, wenn die Person auch eine Rolle auf Organisationsebene hat oder bereits Zugriff auf das neue Team hat.
 
-Wenn eine Person die Berechtigung `use` verliert, funktionieren die virtuellen Schlüssel dieser Person nicht mehr. Stellen Sie neue Schlüssel mit einem anderen Eigentümer aus, bevor Sie die Rolle entfernen.
+Wenn eine Person die Berechtigung `use` verliert, funktionieren die virtuellen Schlüssel dieser Person nicht mehr. Stellen Sie neue Schlüssel mit einem anderen Inhaber aus, bevor Sie die Rolle entfernen.
 
 ## Dienstkonten {#service-accounts}
 
@@ -98,8 +98,8 @@ Verwenden Sie ein Dienstkonto für CI, Automatisierung, [KI-Agenten](/de/guide/g
 
 - Eine persönliche Sitzung dauert 12 Stunden. Das Neuladen der Konsolenseite verlängert sie nicht. Nach einer Anmeldung mit Passwort behält die Konsole die Sitzung beim Neuladen bei. Nach einer Einladung, einem Zurücksetzen des Passworts oder einer OIDC-Anmeldung öffnet sich beim Neuladen wieder die Anmeldeseite.
 - Die Registerkarte **Meine Sitzungen** listet Ihre Sitzungen auf. Wählen Sie **Widerrufen**, um eine Sitzung zu beenden. Die CLI-Aktionen sind `session.list` und `session.revoke`.
-- Sie können ein Passwort nicht direkt ändern. Der Eigentümer der Installation erstellt mit **Wiederherstellen** oder `recover` ein Wiederherstellungstoken, das mit `dgr_` beginnt. Innerhalb von 15 Minuten wählt die Person auf der Anmeldeseite **Passwort mit Wiederherstellungstoken zurücksetzen**. Das Zurücksetzen beendet alle Sitzungen der Person und entfernt die OIDC-Verknüpfung. Danach muss die Person ihre [eigenen Konten](/de/guide/gateway/account-pools#manage) erneut bestätigen.
-- Der Eigentümer der Installation kann auch für das eigene Konto ein Wiederherstellungstoken erstellen, solange er angemeldet ist. Ohne Sitzung und ohne Passwort ist keine Wiederherstellung möglich. Bewahren Sie dieses Passwort in einem Passwortmanager auf.
+- Sie können ein Passwort nicht direkt ändern. Der Inhaber der Installation erstellt mit **Wiederherstellen** oder `recover` ein Wiederherstellungstoken, das mit `dgr_` beginnt. Innerhalb von 15 Minuten wählt die Person auf der Anmeldeseite **Passwort mit Wiederherstellungstoken zurücksetzen**. Das Zurücksetzen beendet alle Sitzungen der Person und entfernt die OIDC-Verknüpfung. Danach muss die Person ihre [eigenen Konten](/de/guide/gateway/account-pools#manage) erneut bestätigen.
+- Der Inhaber der Installation kann auch für das eigene Konto ein Wiederherstellungstoken erstellen, solange er angemeldet ist. Ohne Sitzung und ohne Passwort ist keine Wiederherstellung möglich. Bewahren Sie dieses Passwort in einem Passwortmanager auf.
 
 ## Mit OpenID Connect anmelden {#oidc}
 
@@ -116,7 +116,7 @@ Das Token darf nur für diese Client-ID ausgestellt sein und muss eine verifizie
 Das Gateway protokolliert jeden Verwaltungsvorgang, einschließlich Lesezugriffen und abgelehnten Vorgängen, mit Zeitpunkt, Akteur, Aktion, Ziel, Ergebnis und Anfrage-ID. Die Eingabe protokolliert es nicht.
 
 - Öffnen Sie in der Konsole **Zustand** und dann **Audit-Log**. Verwenden Sie in der CLI `audit.list`. Sie benötigen die Berechtigung `manage`.
-- Für die gesamte Installation verwendet der Eigentümer der Installation `audit.list` ohne Angabe eines Arbeitsbereichs:
+- Für die gesamte Installation verwendet der Inhaber der Installation `audit.list` ohne Angabe eines Arbeitsbereichs:
 
   ```bash
   env -u DELINO_GATEWAY_WORKSPACE delino-gateway rpc audit.list --json

@@ -130,7 +130,7 @@ delino ownsand device list
 | `--no-color`          | `NO_COLOR`          | 색상 켜짐                       | 색상 끄기                                                                                                       |
 | `--api-url <url>`     | `OWNSAND_API_URL`   | `https://ownsand.api.delino.io` | OwnSand API 주소                                                                                                |
 
-플래그가 해당 변수보다 우선합니다. `--verbose`의 진단 메시지에는 인증 정보, 명령, 출력, 파일 내용이 포함되지 않습니다.
+플래그가 해당 변수보다 우선합니다. `--verbose`의 진단 메시지에는 자격 증명, 명령, 출력, 파일 내용이 포함되지 않습니다.
 
 ## 스크립트에서의 출력 {#scripts}
 

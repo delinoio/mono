@@ -2,7 +2,7 @@
 
 找到对应的消息或症状，然后按照说明解决问题。先运行以下命令：
 
-- 在设备上：以 root 或管理员身份运行 `ownsand-agent status`。然后查看[代理日志](/zh-Hans/guide/ownsand/agent#files)。
+- 在设备上：以 root 或管理员身份运行 `ownsand-agent status`。然后查看[代理程序日志](/zh-Hans/guide/ownsand/agent#files)。
 - 在您的计算机上：加上 `--verbose` 选项，重新运行 CLI 命令。
 
 ## 注册 {#enrollment}
@@ -24,7 +24,7 @@
 | 日志消息或症状                            | 原因和解决方法                                                                                                                  |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `the device is not enrolled`              | 设备缺少注册信息，或已被移除。服务会停止，退出码为 3。请注册设备，然后启动服务                                                  |
-| `open state directory failed`             | 代理无法使用其数据目录。请检查该目录所在的磁盘是否可用，并确保只有 root 或管理员拥有该目录                                      |
+| `open state directory failed`             | 代理程序无法使用其数据目录。请检查该目录所在的磁盘是否可用，并确保只有 root 或管理员拥有该目录                                  |
 | `sandbox runtime unavailable`             | 查看消息中的 `error` 字段。如果设置了 `OWNSAND_AGENT_RUNTIME`，请移除该设置，然后重新安装服务                                   |
 | `config: invalid OWNSAND_AGENT_LOG_LEVEL` | 使用 `debug`、`info`、`warn` 或 `error`，然后重新安装服务                                                                       |
 | 反复出现连接错误                          | 防火墙阻止了 TCP 端口 443，或代理服务器不支持端到端 HTTP/2                                                                      |
@@ -42,12 +42,12 @@
 | `outbound-network`           | Linux    | 安装详细信息中列出的程序（`ip` 或 `nft`），并以 root 身份运行服务。网络模式为 `none` 的沙箱仍可正常运行 |
 | `linux-base-image`           | 所有设备 | 将 `vmlinux` 和 `rootfs.ext4` 复制到[镜像目录](/zh-Hans/guide/ownsand/base-images#linux-image)          |
 | `virtualization-framework`   | macOS    | Mac 无法启动虚拟机，例如因为它本身就是虚拟机                                                            |
-| `virtualization-entitlement` | macOS    | 代理的签名缺失或已更改。请重新安装发布版本中的原始文件                                                  |
+| `virtualization-entitlement` | macOS    | 代理程序的签名缺失或已更改。请重新安装发布版本中的原始文件                                              |
 | `macos-base-image`           | macOS    | 仅 macOS 沙箱需要。[构建镜像](/zh-Hans/guide/ownsand/macos-devices#macos-base-image)                    |
-| `hyper-v`                    | Windows  | 启用 Hyper-V 并重启计算机。以服务形式运行代理，或在具有管理员权限的命令提示符中运行代理                 |
+| `hyper-v`                    | Windows  | 启用 Hyper-V 并重启计算机。以服务形式运行代理程序，或在具有管理员权限的命令提示符中运行代理程序         |
 | `windows-base-image`         | Windows  | 仅 Windows 沙箱需要。[构建镜像](/zh-Hans/guide/ownsand/windows-devices#windows-base-image)              |
 
-如果状态中显示 `Capabilities: unknown`，则正在运行的代理尚未建立连接。
+如果状态中显示 `Capabilities: unknown`，则正在运行的代理程序尚未建立连接。
 
 ## 没有设备可以运行沙箱 {#placement-errors}
 
@@ -68,7 +68,7 @@
 | `the snapshot is not on this device and is not exported`                                                                                                            | 导出快照，或移除 `--device`                                                                          |
 | `the snapshot needs a device with the same OS and architecture`                                                                                                     | 使用与原设备操作系统和架构相同的设备                                                                 |
 | `the device does not support the snapshot's macOS hardware model`                                                                                                   | 使用原来的 Mac，或在另一台 Mac 上创建快照                                                            |
-| `the device lacks the virtualization entitlement`                                                                                                                   | 重新安装原版 macOS 代理                                                                              |
+| `the device lacks the virtualization entitlement`                                                                                                                   | 重新安装原版 macOS 代理程序                                                                          |
 
 以下原因对应的错误码为 `unavailable`。请稍后重试：
 
@@ -79,14 +79,14 @@
 | `the device does not have enough free disk space`                                                                                   | 删除快照，或释放设备上的磁盘空间                                                |
 | `the device already runs two macOS guests`                                                                                          | 等待或删除一个 macOS 沙箱                                                       |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 源自同一原始沙箱的 macOS 沙箱一次只能运行一个。请等待或删除另一个沙箱           |
-| `the device has not reported its capabilities`                                                                                      | 代理刚刚建立连接。请在一分钟后重试                                              |
+| `the device has not reported its capabilities`                                                                                      | 代理程序刚刚建立连接。请在一分钟后重试                                          |
 | `the device is draining for an agent update`、`the device is installing an agent update`、`the device runs a revoked agent version` | 等待当前沙箱结束且[更新](/zh-Hans/guide/ownsand/manage-devices#updates)安装完成 |
 
 错误 `device not found` 表示 `--device` 指定的设备在此组织中不存在。
 
 ## 沙箱以“创建失败”结束 {#create-failed}
 
-OwnSand 不会将原因发送到控制台或 CLI。请在代理日志中搜索 `sandbox create failed` 和沙箱 ID。在 Linux 设备上运行：
+OwnSand 不会将原因发送到控制台或 CLI。请在代理程序日志中搜索 `sandbox create failed` 和沙箱 ID。在 Linux 设备上运行：
 
 ```sh
 sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
@@ -106,7 +106,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | ------------------- | -------------------------------------------------------------------------------------- |
 | **空闲 TTL 已到期** | 没有运行命令，也没有复制文件。后台进程不计入活动。请延长空闲 TTL，或让某个命令保持运行 |
 | **最大 TTL 已到期** | 沙箱已达到存续时间上限。暂停时间也计算在内                                             |
-| **在设备上丢失**    | 代理或设备重启、操作系统更新导致计算机重启，或沙箱内的系统崩溃或关机                   |
+| **在设备上丢失**    | 代理程序或设备重启、操作系统更新导致计算机重启，或沙箱内的系统崩溃或关机               |
 | **设备已移除**      | 管理员移除了设备                                                                       |
 
 ## 命令和文件 {#operations}
@@ -155,14 +155,14 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 | 消息                       | 原因                           | 影响                                                         |
 | -------------------------- | ------------------------------ | ------------------------------------------------------------ |
-| `billing account required` | 未关联计费账户                 | 无法创建或恢复沙箱、创建快照、模板或令牌、导出快照或添加设备 |
+| `billing account required` | 未关联结算账户                 | 无法创建或恢复沙箱、创建快照、模板或令牌、导出快照或添加设备 |
 | `billing blocked`          | 订阅未生效，或余额小于或等于 0 | 影响同上                                                     |
 | `billing suspended`        | 上述任一情况持续了 3 天        | OwnSand 还会暂停正在运行的沙箱，并拒绝命令和文件操作         |
 
-要解决此问题，请在**设置**的**计费与用量**中关联计费账户，或在 [Delino Accounts](https://accounts.delino.io) 中续订并充值。OwnSand 会在大约一分钟后检测到变更。随后，它会恢复由它暂停且尚未达到最大 TTL 的沙箱。读取和删除操作始终可用。在计费问题解决之前，请勿重试被拒绝的请求。
+要解决此问题，请在**设置**的**计费与用量**中关联结算账户，或在 [Delino Accounts](https://accounts.delino.io) 中续订并充值。OwnSand 会在大约一分钟后检测到变更。随后，它会恢复由它暂停且尚未达到最大 TTL 的沙箱。读取和删除操作始终可用。在计费问题解决之前，请勿重试被拒绝的请求。
 
 `delino ownsand billing status` 会显示当前状态。
 
 ## 获取帮助
 
-如果无法解决问题，请在 [GitHub 仓库](https://github.com/delinoio/mono/issues)中提交 Issue。请提供代理和操作系统的版本、消息以及沙箱或设备的 ID。请勿提供 API 密钥或注册令牌。
+如果无法解决问题，请在 [GitHub 仓库](https://github.com/delinoio/mono/issues)中提交 Issue。请提供代理程序和操作系统的版本、消息以及沙箱或设备的 ID。请勿提供 API 密钥或注册令牌。

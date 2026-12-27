@@ -39,7 +39,7 @@ export function AgentSummary() {
 | `error`      | `ByoaError \| undefined`            | O erro da última verificação.                                                         |
 | `refresh`    | `() => void`                        | Consulta os agentes novamente. Também reabre a conexão caso ela tenha sido encerrada. |
 
-O BYOA não informa alterações automaticamente. Chame `refresh` depois que o usuário instalar um agente ou fizer login nele pelo terminal.
+O BYOA não informa alterações automaticamente. Chame `refresh` depois que o usuário instalar um agente ou entrar nele pelo terminal.
 
 `ConnectionStatus` tem os seguintes valores:
 
@@ -62,7 +62,7 @@ Um `AgentView` tem os seguintes campos:
 | `version`        | `string`                 | A versão instalada. O campo fica vazio quando a versão é desconhecida.                                    |
 | `minimumVersion` | `string`                 | A versão mais antiga compatível com o BYOA.                                                               |
 | `account`        | `Account \| undefined`   | `kind`, `displayName` e `planName`. Disponível apenas para agentes prontos. Os textos podem estar vazios. |
-| `loginMethods`   | `readonly LoginMethod[]` | `BROWSER` ou `DEVICE_CODE`. A lista fica vazia quando o usuário faz login pelo próprio agente.            |
+| `loginMethods`   | `readonly LoginMethod[]` | `BROWSER` ou `DEVICE_CODE`. A lista fica vazia quando o usuário entra pelo próprio agente.                |
 | `canLogOut`      | `boolean`                | O BYOA pode fazer logout do agente.                                                                       |
 
 ## useLogin

@@ -6,7 +6,7 @@ Das Dokument enthält keine Secrets. Anbieterschlüssel und virtuelle Schlüssel
 
 ## Konfiguration in der Konsole ändern
 
-1. Öffnen Sie **Konfiguration**. Die Karte **Deklarative Workspace-YAML** zeigt das aktuelle Dokument. Wählen Sie **YAML kopieren** und bearbeiten Sie den Text in Ihrem Editor.
+1. Öffnen Sie **Konfiguration**. Die Karte **Deklarative Arbeitsbereichs-YAML** zeigt das aktuelle Dokument. Wählen Sie **YAML kopieren** und bearbeiten Sie den Text in Ihrem Editor.
 2. Wählen Sie **YAML-Vorschau**, fügen Sie den Text ein und wählen Sie erneut **YAML-Vorschau**. Das Gateway prüft das Dokument und listet die geänderten Pfade auf.
 3. Prüfen Sie jeden Pfad. Wählen Sie dann **Revision anwenden**.
 

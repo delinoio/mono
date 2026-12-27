@@ -38,15 +38,15 @@ Após a data de término, as organizações vinculadas são bloqueadas, mesmo qu
 
 As recargas exigem uma assinatura ativa e são cobradas na forma de pagamento da assinatura.
 
-1. Em **Visão geral**, selecione **Adicionar crédito**.
+1. Em **Visão geral**, selecione **Recarregar**.
 2. Insira um valor de US$ 25 a US$ 10.000, em centavos inteiros.
-3. Selecione **Adicionar crédito** para pagar.
+3. Selecione **Recarregar** para pagar.
 
 A página confirma que a Polar aceitou a recarga. O crédito aparece em **Saldo** quando a Polar confirma o pagamento.
 
 Se a página informar que seu banco pede a confirmação do pagamento, nada foi cobrado ainda. Selecione **Confirmar pagamento** e confirme na página da Polar que é aberta. Depois disso, o crédito aparece em **Saldo**. O link funciona por uma hora. Se ele parar de funcionar, selecione **Tentar recarga novamente** para obter um novo.
 
-Se o resultado do pagamento for desconhecido, abra **Adicionar crédito** novamente e selecione **Tentar recarga novamente**. A nova tentativa verifica a mesma recarga e não gera outra cobrança. Essa opção fica disponível por 24 horas, e somente enquanto você permanecer na página. Depois disso, consulte **Faturas** antes de selecionar **Fazer outra recarga**, pois uma nova recarga gera uma nova cobrança.
+Se o resultado do pagamento for desconhecido, abra **Recarregar** novamente e selecione **Tentar recarga novamente**. A nova tentativa verifica a mesma recarga e não gera outra cobrança. Essa opção fica disponível por 24 horas, e somente enquanto você permanecer na página. Depois disso, consulte **Faturas** antes de selecionar **Fazer outra recarga**, pois uma nova recarga gera uma nova cobrança.
 
 ## Configurar a recarga automática {#automatic-top-up}
 

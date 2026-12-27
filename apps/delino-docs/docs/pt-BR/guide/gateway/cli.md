@@ -9,7 +9,7 @@ O `delino-gateway` reúne o servidor e a ferramenta de gerenciamento em um únic
 | `delino-gateway serve`                                                 | Inicia o servidor. Lê as [configurações](/pt-BR/guide/gateway/settings).                                         |
 | `delino-gateway bootstrap <email>`                                     | Cria o proprietário de uma nova instalação uma única vez. Conecta-se diretamente ao banco de dados.              |
 | `delino-gateway init [<directory>]`                                    | Grava os arquivos de uma [instalação com Docker Compose](/pt-BR/guide/gateway/docker-compose).                   |
-| `delino-gateway login <email>`                                         | Faz login e exibe uma sessão pessoal.                                                                            |
+| `delino-gateway login <email>`                                         | Entra e exibe uma sessão pessoal.                                                                                |
 | `delino-gateway whoami`                                                | Verifica o [login salvo](#saved-login) e mostra a conta e o espaço de trabalho associados.                       |
 | `delino-gateway logout`                                                | Encerra a sessão e exclui o login salvo.                                                                         |
 | `delino-gateway rpc <action> [--input <file>]`                         | Executa uma [ação de gerenciamento](#actions).                                                                   |
@@ -25,7 +25,7 @@ O `delino-gateway` reúne o servidor e a ferramenta de gerenciamento em um únic
 | `delino-gateway mcp install <client>`                                  | Registra o servidor MCP no Claude Code, no Codex ou no OpenCode.                                                 |
 | `delino-gateway skill`                                                 | Mostra a [habilidade para agentes](/pt-BR/guide/gateway/ai-agents#skill).                                        |
 | `delino-gateway skill install <client>`                                | Instala a habilidade para agentes em um cliente.                                                                 |
-| `delino-gateway cloud login`                                           | Faz login no [Gateway Cloud](/pt-BR/guide/gateway/cloud) e exibe um token de acesso.                             |
+| `delino-gateway cloud login`                                           | Entra no [Gateway Cloud](/pt-BR/guide/gateway/cloud) e exibe um token de acesso.                                 |
 | `delino-gateway cloud whoami`                                          | Verifica o login salvo do Gateway Cloud.                                                                         |
 | `delino-gateway cloud logout`                                          | Revoga e exclui o login salvo do Gateway Cloud.                                                                  |
 | `delino-gateway cloud rpc <action> [--input <file>]`                   | Executa uma ação de gerenciamento no Gateway Cloud.                                                              |
@@ -96,7 +96,7 @@ delino-gateway login --token --save --url https://gateway.example.org < <token-f
 ```
 
 - A CLI armazena o login no chaveiro do sistema operacional. Se não houver um chaveiro disponível para uso, ela grava o token sem criptografia em `delino-gateway/logins.json` no seu diretório de configuração, por exemplo, `~/.config`, e avisa você. Somente o seu usuário pode ler o arquivo.
-- Em um computador em que o chaveiro esteja bloqueado, por exemplo, durante uma tarefa agendada, defina `DELINO_GATEWAY_LOGIN_STORE=file` ao fazer login.
+- Em um computador em que o chaveiro esteja bloqueado, por exemplo, durante uma tarefa agendada, defina `DELINO_GATEWAY_LOGIN_STORE=file` ao entrar.
 - A CLI envia o token apenas para a URL para a qual você o salvou. `DELINO_GATEWAY_TOKEN` tem prioridade sobre um login salvo.
 - `whoami` verifica o login e mostra o servidor, a conta, o espaço de trabalho e a data de expiração. Nunca mostra um token.
 - `logout` encerra a sessão no servidor e exclui o login salvo. Não revoga o token de uma conta de serviço.

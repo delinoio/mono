@@ -30,7 +30,7 @@ Lorsque la liaison est **Active**, SandRun démarre des exécuteurs pour les dem
 | **Active**     | SandRun peut créer des bacs à sable.                                                                               |
 | **Non valide** | OwnSand a refusé la clé enregistrée, par exemple parce qu’elle a été révoquée. SandRun ne démarre aucun exécuteur. |
 
-Lorsque la liaison est **Non valide**, toutes les pages affichent le message **La distribution des demandes est interrompue**. Les nouvelles demandes et celles qui sont déjà en attente restent dans la file jusqu’à l’expiration de leur délai d’attente maximal. Remplacez la clé pour reprendre la distribution.
+Lorsque la liaison est **Non valide**, toutes les pages affichent le message **Les exécuteurs ne démarrent pas**. Les nouvelles demandes et celles qui sont déjà en attente restent dans la file d’attente jusqu’à l’expiration de leur délai d’attente maximal. Remplacez la clé pour continuer.
 
 ## Remplacer la clé API
 

@@ -24,17 +24,17 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 2. 选择**创建组织**，输入名称，然后选择**创建**。您将成为该组织的所有者。
 3. 打开**设置**，复制**组织 ID**。稍后会用到它。
 
-## 2. 关联计费账户 {#link-billing}
+## 2. 关联结算账户 {#link-billing}
 
-新组织在关联计费账户之前处于受限状态。在受限状态下，您无法创建注册令牌或沙箱。
+新组织在关联结算账户之前处于受限状态。在受限状态下，您无法创建注册令牌或沙箱。
 
-1. 准备一个订阅有效且有可用额度的[计费账户](/zh-Hans/guide/accounts-billing)。
+1. 准备一个订阅有效且有可用额度的[结算账户](/zh-Hans/guide/accounts-billing)。
 2. 在 OwnSand 控制台中，打开**设置**，然后打开**计费与用量**。
-3. 选择**关联计费账户**，选择账户，然后选择**关联**。
+3. 选择**关联结算账户**，选择账户，然后选择**关联**。
 
 控制台顶部的受限提示将消失。
 
-## 3. 安装设备代理 {#install-the-agent}
+## 3. 安装设备代理程序 {#install-the-agent}
 
 在 Linux 机器上执行以下步骤。
 
@@ -47,7 +47,7 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
    sudo install -m 0755 release-v1.17.0-x86_64/firecracker-v1.17.0-x86_64 /usr/local/bin/firecracker
    ```
 
-3. 从最新的[设备代理发布版本](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-linux-amd64` 或 `ownsand-agent-linux-arm64`，以及 `SHA256SUMS`。
+3. 从最新的[设备代理程序发布版本](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-linux-amd64` 或 `ownsand-agent-linux-arm64`，以及 `SHA256SUMS`。
 4. 校验文件并安装：
 
    ```sh

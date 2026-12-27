@@ -112,12 +112,12 @@ L’utilisation des 10 dernières minutes environ n’est pas encore prise en co
 
 Les mêmes types d’utilisation portent des noms différents selon les outils :
 
-| Delino Accounts              | Console OwnSand                    | `delino ownsand billing status` |
-| ---------------------------- | ---------------------------------- | ------------------------------- |
-| **Trafic sortant du relais** | **Trafic sortant du relais**       | `relay egress`                  |
-| **Stockage des instantanés** | **Stockage des snapshots dans R2** | `R2 storage`                    |
-| **Appels d’API de classe A** | **Appels RPC de classe A**         | `Class A RPCs`                  |
-| **Appels d’API de classe B** | **Appels RPC de classe B**         | `Class B RPCs`                  |
+| Delino Accounts              | Console OwnSand                      | `delino ownsand billing status` |
+| ---------------------------- | ------------------------------------ | ------------------------------- |
+| **Trafic sortant du relais** | **Trafic sortant du relais**         | `relay egress`                  |
+| **Stockage des instantanés** | **Stockage des instantanés dans R2** | `R2 storage`                    |
+| **Appels d’API de classe A** | **Appels RPC de classe A**           | `Class A RPCs`                  |
+| **Appels d’API de classe B** | **Appels RPC de classe B**           | `Class B RPCs`                  |
 
 ## Réduire les coûts
 

@@ -210,7 +210,7 @@ Le plugin utilise la crate `tracing` pour écrire dans son journal. Pour le cons
 tracing_subscriber::fmt().init();
 ```
 
-Ajoutez `tracing-subscriber = "0.3"` aux dépendances. Les événements sont `byoa_command_not_found`, `byoa_start_failed`, `byoa_started`, `byoa_ended` et `byoa_killed`. Le plugin consigne également chaque ligne du journal de `byoa`. Le journal ne contient jamais d’invite, de réponse, de commande, de chemin ni d’information d’authentification.
+Ajoutez `tracing-subscriber = "0.3"` aux dépendances. Les événements sont `byoa_command_not_found`, `byoa_start_failed`, `byoa_started`, `byoa_ended` et `byoa_killed`. Le plugin consigne également chaque ligne du journal de `byoa`. Le journal ne contient jamais d’invite, de réponse, de commande, de chemin ni d’identifiant.
 
 ## Utiliser le plugin sans React
 

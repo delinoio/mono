@@ -45,7 +45,7 @@ Uma equipe tem um servidor Linux e dois Macs. Ela quer usá-los para CI, agentes
 
 1. Um administrador cria uma organização no OwnSand, vincula uma conta de faturamento e adiciona os três computadores como dispositivos. O administrador define quanto da capacidade de cada computador os sandboxes podem usar.
 2. O administrador cria uma organização no SandRun, vincula-a à organização do OwnSand e conecta o GitHub.
-3. O administrador cria perfis de runners, por exemplo, `linux-build` com prioridade alta e `mac-test` com prioridade mais baixa.
+3. O administrador cria perfis de executor, por exemplo, `linux-build` com prioridade alta e `mac-test` com prioridade mais baixa.
 4. Um desenvolvedor envia um commit. O fluxo de trabalho usa o rótulo `sandrun-linux-build`, então o SandRun cria um sandbox no servidor Linux e executa o job nele.
 5. Um agente de programação em um notebook precisa testar uma alteração no macOS. Ele cria uma sessão de desenvolvimento, copia o projeto para o sandbox e executa os testes em um dos Macs.
 6. Os Macs estão ocupados, então as próximas solicitações aguardam na mesma fila. O SandRun inicia primeiro a de prioridade mais alta.

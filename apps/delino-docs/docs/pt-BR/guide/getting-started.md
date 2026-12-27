@@ -34,7 +34,7 @@ Depois que você entra, o console mostra suas organizações. Consulte [Conta De
 
 ## Crie ou entre em uma organização {#organization}
 
-Uma organização reúne dispositivos ou runners e os respectivos membros. O OwnSand e o SandRun têm organizações e listas de membros separadas.
+Uma organização reúne dispositivos ou executores e os respectivos membros. O OwnSand e o SandRun têm organizações e listas de membros separadas.
 
 - **Para criar uma organização:** selecione **Criar organização** e insira um nome. Você se torna o proprietário da organização.
 - **Para entrar em uma organização:** abra o link de convite enviado por um administrador e aceite o convite. Você também pode colar o link na lista de organizações do console.
@@ -59,7 +59,7 @@ Você pode fazer a maioria das tarefas nos consoles, sem uma ferramenta de linha
 ## Prossiga com um produto
 
 1. **OwnSand:** [Adicione um dispositivo e crie um sandbox](/pt-BR/guide/ownsand).
-2. **SandRun:** [Vincule o OwnSand e crie um perfil de runner](/pt-BR/guide/sandrun).
+2. **SandRun:** [Vincule o OwnSand e crie um perfil de executor](/pt-BR/guide/sandrun).
 3. **Delino Gateway:** [Inicie o gateway e envie uma solicitação de teste](/pt-BR/guide/gateway).
 4. **BYOA:** [Crie um pequeno aplicativo que executa um agente](/pt-BR/guide/byoa/quickstart).
 

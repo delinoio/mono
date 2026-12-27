@@ -10,7 +10,7 @@ As sessões de desenvolvimento são usadas com a [CLI](/pt-BR/guide/sandrun/cli)
 - Você precisa da CLI do Delino e de uma chave de API pessoal. O [Guia de início rápido](/pt-BR/guide/sandrun/quickstart) explica como obter ambas.
 - O `sync` requer o `git` no seu computador e um diretório em um repositório Git.
 
-Os exemplos usam o perfil `macos-dev` com o caminho da área de trabalho `/Users/Shared/work`.
+Os exemplos usam o perfil `macos-dev` com o caminho do espaço de trabalho `/Users/Shared/work`.
 
 ## Criar uma sessão
 
@@ -19,7 +19,7 @@ delino sandrun session profiles
 delino sandrun session create --label "fix login" --wait 10m macos-dev
 ```
 
-O `session profiles` lista os perfis com os respectivos sistemas, recursos, caminhos da área de trabalho e limites de tempo. O `session create` exibe a sessão com o `dev_session_id` e o estado dela.
+O `session profiles` lista os perfis com os respectivos sistemas, recursos, caminhos do espaço de trabalho e limites de tempo. O `session create` exibe a sessão com o `dev_session_id` e o estado dela.
 
 - Sem `--wait`, o comando retorna imediatamente e, em geral, a sessão ainda está na fila.
 - Com `--wait`, o comando retorna quando a sessão entra em execução ou termina, ou quando o tempo especificado se esgota. Ele é encerrado com o código `1` se a sessão não estiver em execução nesse momento. Uma sessão ainda em espera permanece na fila. Para aguardar novamente, execute `delino sandrun session wait --timeout 10m <session-id>`.
@@ -51,21 +51,21 @@ Abra o repositório e execute:
 delino sandrun session sync <session-id>
 ```
 
-Para copiar outro diretório, adicione o caminho dele após o ID da sessão. O conteúdo do diretório é copiado para o caminho da área de trabalho do perfil. Use um único diretório local por sessão: se você copiar um segundo diretório, o `sync` excluirá os arquivos do primeiro.
+Para copiar outro diretório, adicione o caminho dele após o ID da sessão. O conteúdo do diretório é copiado para o caminho do espaço de trabalho do perfil. Use um único diretório local por sessão: se você copiar um segundo diretório, o `sync` excluirá os arquivos do primeiro.
 
 O SandRun copia os arquivos rastreados pelo Git e os arquivos não rastreados que o Git não ignora. A próxima execução do `sync` envia apenas as alterações.
 
-| Item                                              | O que o sync faz                                                                            |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Arquivos alterados e novos                        | Copia os arquivos. Não é preciso fazer commit antes.                                        |
-| Arquivos que você excluiu localmente              | Exclui os arquivos da área de trabalho.                                                     |
-| Arquivos ignorados, como `.env` ou `node_modules` | Não os copia.                                                                               |
-| O diretório `.git`                                | Não o copia, por isso os comandos do Git na área de trabalho não encontram seu repositório. |
-| Submódulos e repositórios aninhados               | Ignora esses itens e emite um aviso. Um script na sessão deve baixá-los.                    |
-| Arquivos que um comando criou na área de trabalho | Mantém os arquivos, por exemplo, os resultados da compilação.                               |
-| Arquivos copiados que um comando alterou          | Não os restaura até que você altere o arquivo local.                                        |
-| Links simbólicos                                  | Cria links.                                                                                 |
-| Permissão de execução                             | Mantém a permissão.                                                                         |
+| Item                                                | O que o sync faz                                                                              |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Arquivos alterados e novos                          | Copia os arquivos. Não é preciso fazer commit antes.                                          |
+| Arquivos que você excluiu localmente                | Exclui os arquivos do espaço de trabalho.                                                     |
+| Arquivos ignorados, como `.env` ou `node_modules`   | Não os copia.                                                                                 |
+| O diretório `.git`                                  | Não o copia, por isso os comandos do Git no espaço de trabalho não encontram seu repositório. |
+| Submódulos e repositórios aninhados                 | Ignora esses itens e emite um aviso. Um script na sessão deve baixá-los.                      |
+| Arquivos que um comando criou no espaço de trabalho | Mantém os arquivos, por exemplo, os resultados da compilação.                                 |
+| Arquivos copiados que um comando alterou            | Não os restaura até que você altere o arquivo local.                                          |
+| Links simbólicos                                    | Cria links.                                                                                   |
+| Permissão de execução                               | Mantém a permissão.                                                                           |
 
 Uma execução do `sync` pode copiar no máximo 100 MiB por arquivo alterado e 2 GiB no total de arquivos alterados. Se um arquivo for grande demais, o `sync` não copia nada e lista o arquivo.
 
@@ -81,11 +81,11 @@ Escreva o comando após `--`:
 delino sandrun session exec <session-id> -- make test
 ```
 
-O comando é iniciado na área de trabalho. A saída é enviada ao seu terminal e a CLI é encerrada com o código de saída do comando.
+O comando é iniciado no espaço de trabalho. A saída é enviada ao seu terminal e a CLI é encerrada com o código de saída do comando.
 
 | Opção               | Efeito                                                                                                       |
 | ------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `--cwd <directory>` | Inicia o comando em outro diretório: um caminho absoluto ou um caminho na área de trabalho.                  |
+| `--cwd <directory>` | Inicia o comando em outro diretório: um caminho absoluto ou um caminho no espaço de trabalho.                |
 | `--env KEY=VALUE`   | Define uma variável de ambiente. Você pode usar a opção mais de uma vez.                                     |
 | `--timeout 10m`     | Interrompe o comando após esse tempo. A CLI é então encerrada com o código `124`. Por padrão, não há limite. |
 
@@ -120,7 +120,7 @@ Para interromper um comando, use `--timeout`, interrompa o processo com outro `e
 delino sandrun session download <session-id> dist ./dist-macos
 ```
 
-O primeiro caminho fica no sistema convidado: um caminho absoluto ou um caminho na área de trabalho. O segundo caminho fica no seu computador. Você pode baixar um arquivo ou um diretório. O conteúdo de um diretório do sistema convidado passa a ser o conteúdo do diretório local.
+O primeiro caminho fica no sistema convidado: um caminho absoluto ou um caminho no espaço de trabalho. O segundo caminho fica no seu computador. Você pode baixar um arquivo ou um diretório. O conteúdo de um diretório do sistema convidado passa a ser o conteúdo do diretório local.
 
 **Aviso:** se o caminho local já existir, o download o substituirá. Um diretório local é substituído por completo, sem mesclar o conteúdo.
 

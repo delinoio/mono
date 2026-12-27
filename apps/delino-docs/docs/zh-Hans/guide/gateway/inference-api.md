@@ -89,7 +89,7 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 | ------------ | ----------------------------- | ---------- | ----------------------------------------------------------------------------------------- |
 | 400          | `invalid_request`             | 否         | 路径、字段或查询参数未知，JSON 无效，或者未指定模型且没有默认别名。                       |
 | 401          | `authentication`              | 否         | 虚拟密钥缺失、未知、已过期或已吊销，或者指定的运行不正确或已停止。                        |
-| 402          | `budget_exhausted`            | 否         | 预算已用尽，或已达到请求数或令牌数上限。                                                  |
+| 402          | `budget_exhausted`            | 否         | 预算已用尽，或已达到请求数或 Token 数上限。                                               |
 | 403          | `permission_denied`           | 否         | 内容规则或工具规则拦截了请求，密钥所有者失去了访问权限，或者不允许使用该请求头。          |
 | 403          | `policy_denied`               | 否         | 内容规则或工具规则拦截了响应。                                                            |
 | 404          | `resource_unavailable`        | 否         | 文件、批处理任务、视频或响应未知、已过期或属于其他密钥。                                  |
@@ -97,7 +97,7 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 | 409          | `unavailable`、`uncertain`    | 否         | 使用此 `Idempotency-Key` 的请求已结束，但其结果不可用。                                   |
 | 413          | `payload_too_large`           | 否         | 请求体超过 64 MiB。                                                                       |
 | 422          | `no_eligible_route`           | 否         | 没有可处理该请求的路由。请[模拟请求](/zh-Hans/guide/gateway/routing#simulate)以查看原因。 |
-| 429          | `rate_limit`                  | 是         | 已达到网关或提供商的每分钟请求数或令牌数限制。                                            |
+| 429          | `rate_limit`                  | 是         | 已达到网关或提供商的每分钟请求数或 Token 数限制。                                         |
 | 429          | `capacity`                    | 是         | 所有并发槽位均已占用。                                                                    |
 | 429          | `queue_full`、`queue_expired` | 是         | 队列已满，或请求等待时间过长。                                                            |
 | 499          | `cancelled`                   | 否         | 有人停止了运行，或客户端断开了连接。                                                      |
@@ -135,7 +135,7 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 - 网关无法恢复提供商已删除的对象。工作区配置中的 `ResourceSeconds` 可以缩短可访问时间。
 - 列表仅显示属于该虚拟密钥的对象。即使页面为空，仍可能出现 `"has_more": true`。此时请使用该页的 `last_id` 继续查询。
 - 指定提供商向量存储或容器的请求会被拒绝，并返回状态码 404。容器为 `{"type": "auto"}` 的 `code_interpreter` 工具可以使用。不支持 `conversation` 字段，包含该字段的请求会返回状态码 400。
-- 在高于 0.6.4 的版本中，批处理输入文件的用途必须为 `batch`，并且每一行的 `body.model` 都必须指定同一个提供商模型 ID。其他文件会被拒绝，并返回状态码 400。虚拟密钥必须有权使用该模型，且该模型需要有令牌价格。如果文件是使用早期版本上传的，请重新上传。
+- 在高于 0.6.4 的版本中，批处理输入文件的用途必须为 `batch`，并且每一行的 `body.model` 都必须指定同一个提供商模型 ID。其他文件会被拒绝，并返回状态码 400。虚拟密钥必须有权使用该模型，且该模型需要有 Token 价格。如果文件是使用早期版本上传的，请重新上传。
 - 在高于 0.6.4 的版本中，批处理任务结束后，当您首次通过网关读取或列出它时，网关会记录其用量。网关不会在后台检查。在此之前，请求处于[未结算](/zh-Hans/guide/gateway/usage#settle)状态，并保留整个文件的预留额度。
 - 网关无法取消 OpenRouter 上的视频任务。`video.cancel` 只会记录您的请求，提供商仍可能收费。
 

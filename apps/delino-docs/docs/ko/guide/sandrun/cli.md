@@ -74,34 +74,34 @@ API 키를 사용할 때는 키를 만든 조직을 지정하세요. 다른 조�
 
 ## 세션 명령어
 
-| 명령어                                                                      | 기능                                                                  |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `delino sandrun session profiles`                                           | 개발 세션용 러너 프로필 목록을 표시합니다.                            |
-| `delino sandrun session create [flags] <profile-name>`                      | 세션을 만들고 정보를 출력합니다.                                      |
-| `delino sandrun session wait [flags] <session-id>`                          | 세션이 실행되거나 종료될 때까지 기다립니다.                           |
-| `delino sandrun session list [flags]`                                       | 아직 종료되지 않은 내 세션 목록을 표시합니다.                         |
-| `delino sandrun session get <session-id>`                                   | 세션 하나의 정보를 출력합니다.                                        |
-| `delino sandrun session sync [flags] <session-id> [<local-dir>]`            | Git 작업 트리를 작업 공간에 복사합니다. 기본값은 현재 디렉터리입니다. |
-| `delino sandrun session exec [flags] <session-id> -- <command> [arguments]` | 명령어를 실행합니다.                                                  |
-| `delino sandrun session attach [flags] <session-id> <exec-id>`              | `exec`로 시작한 명령어의 출력과 결과를 표시합니다.                    |
-| `delino sandrun session download <session-id> <guest-path> <local-path>`    | 파일이나 디렉터리를 내 컴퓨터로 복사합니다.                           |
-| `delino sandrun session pause <session-id>`                                 | 세션을 일시 중지합니다.                                               |
-| `delino sandrun session resume <session-id>`                                | 일시 중지된 세션을 대기열에 넣어 다시 실행합니다.                     |
-| `delino sandrun session delete <session-id>`                                | 세션을 삭제하거나 대기 중인 세션을 취소합니다.                        |
+| 명령어                                                                      | 기능                                                                     |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `delino sandrun session profiles`                                           | 개발 세션용 러너 프로필 목록을 표시합니다.                               |
+| `delino sandrun session create [flags] <profile-name>`                      | 세션을 만들고 정보를 출력합니다.                                         |
+| `delino sandrun session wait [flags] <session-id>`                          | 세션이 실행되거나 종료될 때까지 기다립니다.                              |
+| `delino sandrun session list [flags]`                                       | 아직 종료되지 않은 내 세션 목록을 표시합니다.                            |
+| `delino sandrun session get <session-id>`                                   | 세션 하나의 정보를 출력합니다.                                           |
+| `delino sandrun session sync [flags] <session-id> [<local-dir>]`            | Git 작업 트리를 워크스페이스에 복사합니다. 기본값은 현재 디렉터리입니다. |
+| `delino sandrun session exec [flags] <session-id> -- <command> [arguments]` | 명령어를 실행합니다.                                                     |
+| `delino sandrun session attach [flags] <session-id> <exec-id>`              | `exec`로 시작한 명령어의 출력과 결과를 표시합니다.                       |
+| `delino sandrun session download <session-id> <guest-path> <local-path>`    | 파일이나 디렉터리를 내 컴퓨터로 복사합니다.                              |
+| `delino sandrun session pause <session-id>`                                 | 세션을 일시 중지합니다.                                                  |
+| `delino sandrun session resume <session-id>`                                | 일시 중지된 세션을 대기열에 넣어 다시 실행합니다.                        |
+| `delino sandrun session delete <session-id>`                                | 세션을 삭제하거나 대기 중인 세션을 취소합니다.                           |
 
-| 명령어   | 플래그                    | 기본값     | 효과                                                  |
-| -------- | ------------------------- | ---------- | ----------------------------------------------------- |
-| `create` | `--label <text>`          | —          | 표시 이름(최대 100자)                                 |
-| `create` | `--wait <duration>`       | 대기 안 함 | 세션이 실행되거나 종료될 때까지 기다립니다.           |
-| `wait`   | `--timeout <duration>`    | 제한 없음  | 지정한 시간이 지나면 대기를 중지합니다.               |
-| `list`   | `--all`                   | 꺼짐       | 다른 멤버의 세션도 포함합니다.                        |
-| `list`   | `--include-ended`         | 꺼짐       | 종료된 세션도 포함합니다.                             |
-| `sync`   | `--force`                 | 꺼짐       | 중단된 `sync`의 잠금을 해제합니다.                    |
-| `exec`   | `--cwd <directory>`       | 작업 공간  | 명령어를 실행할 디렉터리                              |
-| `exec`   | `--env KEY=VALUE`         | —          | 환경 변수입니다. 플래그를 여러 번 지정할 수 있습니다. |
-| `exec`   | `--timeout <duration>`    | 제한 없음  | 지정한 시간이 지나면 명령어를 중지합니다.             |
-| `attach` | `--stdout-offset <bytes>` | `0`        | 표준 출력에서 표시할 첫 번째 바이트 위치              |
-| `attach` | `--stderr-offset <bytes>` | `0`        | 표준 오류에서 표시할 첫 번째 바이트 위치              |
+| 명령어   | 플래그                    | 기본값       | 효과                                                  |
+| -------- | ------------------------- | ------------ | ----------------------------------------------------- |
+| `create` | `--label <text>`          | —            | 표시 이름(최대 100자)                                 |
+| `create` | `--wait <duration>`       | 대기 안 함   | 세션이 실행되거나 종료될 때까지 기다립니다.           |
+| `wait`   | `--timeout <duration>`    | 제한 없음    | 지정한 시간이 지나면 대기를 중지합니다.               |
+| `list`   | `--all`                   | 꺼짐         | 다른 멤버의 세션도 포함합니다.                        |
+| `list`   | `--include-ended`         | 꺼짐         | 종료된 세션도 포함합니다.                             |
+| `sync`   | `--force`                 | 꺼짐         | 중단된 `sync`의 잠금을 해제합니다.                    |
+| `exec`   | `--cwd <directory>`       | 워크스페이스 | 명령어를 실행할 디렉터리                              |
+| `exec`   | `--env KEY=VALUE`         | —            | 환경 변수입니다. 플래그를 여러 번 지정할 수 있습니다. |
+| `exec`   | `--timeout <duration>`    | 제한 없음    | 지정한 시간이 지나면 명령어를 중지합니다.             |
+| `attach` | `--stdout-offset <bytes>` | `0`          | 표준 출력에서 표시할 첫 번째 바이트 위치              |
+| `attach` | `--stderr-offset <bytes>` | `0`          | 표준 오류에서 표시할 첫 번째 바이트 위치              |
 
 시간은 `30s`, `10m`, `2h`, `1h30m`처럼 숫자에 단위를 붙여 지정합니다. 일 단위는 `2d`처럼 정수로 지정하세요.
 

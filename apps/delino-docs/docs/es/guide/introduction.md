@@ -43,7 +43,7 @@ Use BYOA de Delino ("Bring Your Own Agent") cuando desarrolle una aplicación de
 
 Un equipo tiene un servidor Linux y dos Mac. Quiere usarlos para CI, agentes de programación y pruebas de una aplicación de escritorio.
 
-1. Un administrador crea una organización de OwnSand, vincula una cuenta de facturación y añade los tres ordenadores como dispositivos. El administrador define qué proporción de los recursos de cada ordenador pueden usar los sandboxes.
+1. Un administrador crea una organización de OwnSand, vincula una cuenta de facturación y añade los tres equipos como dispositivos. El administrador define qué proporción de los recursos de cada equipo pueden usar los sandboxes.
 2. El administrador crea una organización de SandRun, la vincula a la organización de OwnSand y conecta GitHub.
 3. El administrador crea perfiles de ejecutor, por ejemplo, `linux-build` con prioridad alta y `mac-test` con prioridad más baja.
 4. Un desarrollador envía un commit. El flujo de trabajo usa la etiqueta `sandrun-linux-build`, por lo que SandRun crea un sandbox en el servidor Linux y ejecuta el trabajo en él.

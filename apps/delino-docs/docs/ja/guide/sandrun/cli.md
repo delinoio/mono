@@ -32,7 +32,7 @@ CLI は自動更新されません。更新するには、新しいリリース�
 
 CLI を使用するには、環境変数 `SANDRUN_API_KEY` に[個人用 API キー](/ja/guide/sandrun/organization)を設定する必要があります。同じコンピューターのほかのユーザーがコマンドラインを読み取れるため、キーを指定するフラグはありません。
 
-個人用 API キーを使用できるのは `delino sandrun session` と `delino sandrun mcp` のみです。データの読み取りや変更を行うほかのコマンドはすべて、`delino login` でサインインする必要があります。サインインにはアプリケーション ID が必要ですが、このバージョンでは Delino がその ID を公開していないため、`delino login` は次のエラーで停止します。
+個人用 API キーを使用できるのは `delino sandrun session` と `delino sandrun mcp` のみです。データの読み取りや変更を行うほかのコマンドはすべて、`delino login` でログインする必要があります。ログインにはアプリケーション ID が必要ですが、このバージョンでは Delino がその ID を公開していないため、`delino login` は次のエラーで停止します。
 
 ```text
 error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)

@@ -39,7 +39,7 @@ En la página **Miembros**, seleccione un rol en la fila del miembro o seleccion
 Cuando una persona abandona la organización o se la elimina, SandRun realiza de inmediato las siguientes acciones:
 
 - Revoca las claves de API personales y las invitaciones pendientes de esa persona en esta organización.
-- Finaliza las sesiones de desarrollo de esa persona y elimina sus entornos aislados.
+- Finaliza las sesiones de desarrollo de esa persona y elimina sus sandboxes.
 
 Los perfiles de ejecutor, las integraciones y el resto del trabajo no se ven afectados. Si la persona conocía la clave de API de OwnSand, sustitúyala.
 
@@ -93,7 +93,7 @@ Usted pasa a ser administrador. Solo el nuevo propietario puede devolverle la pr
 2. En cada organización de GitHub, desinstale la aplicación de GitHub de SandRun. SandRun no puede desinstalarla.
 3. Revoque la clave de API de OwnSand en la consola de OwnSand.
 
-Si un dispositivo está sin conexión, la eliminación del entorno aislado puede fallar. Vuelva a intentarlo más tarde.
+Si un dispositivo está sin conexión, la eliminación del sandbox puede fallar. Vuelva a intentarlo más tarde.
 
 La organización de OwnSand, sus dispositivos y sus plantillas no se ven afectados.
 

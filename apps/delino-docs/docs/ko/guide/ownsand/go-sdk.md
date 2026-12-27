@@ -30,7 +30,7 @@ client, err := ownsand.New(ownsand.Options{})
 | `APIKey`         | `OWNSAND_API_KEY`               | 조직의 API 키                                                |
 | `OrganizationID` | `OWNSAND_ORG`                   | 모든 호출에 사용할 조직                                      |
 | `Transport`      | `ownsand.TransportAuto`         | `TransportAuto`, `TransportPeerToPeer` 또는 `TransportRelay` |
-| `Logger`         | 로깅 안 함                      | `*slog.Logger`. 인증 정보, 명령, 파일 내용은 전달되지 않음   |
+| `Logger`         | 로깅 안 함                      | `*slog.Logger`. 자격 증명, 명령, 파일 내용은 전달되지 않음   |
 | `HTTPClient`     | SDK의 클라이언트                | 직접 지정하는 `*http.Client`                                 |
 | `BaseURL`        | `https://ownsand.api.delino.io` | OwnSand API 주소                                             |
 

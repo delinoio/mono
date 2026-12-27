@@ -1,22 +1,22 @@
-# 设备代理
+# 设备代理程序
 
 本页列出了 `ownsand-agent` 的命令、设置、文件和退出码。在 Linux 和 macOS 上以 root 身份运行命令，在 Windows 上以管理员身份打开命令提示符并运行命令。
 
 ## 命令
 
-| 命令                            | 用途                                                   |
-| ------------------------------- | ------------------------------------------------------ |
-| `ownsand-agent enroll`          | 使用一次性注册令牌将设备添加到组织中                   |
-| `ownsand-agent run`             | 运行代理。服务使用此命令                               |
-| `ownsand-agent status`          | 显示注册、连接、检查、沙箱、快照和更新状态             |
-| `ownsand-agent impact`          | 以 JSON 格式列出移除操作会影响的沙箱和本地数据         |
-| `ownsand-agent image install`   | 下载经过签名的 Linux 镜像；如果已有完整的镜像则保留    |
-| `ownsand-agent image build`     | 构建 macOS 或 Windows 基础镜像                         |
-| `ownsand-agent reset --yes`     | 删除所有本地数据和设备密钥                             |
-| `ownsand-agent service print`   | 打印服务定义，不做任何更改                             |
-| `ownsand-agent service install` | 安装服务定义                                           |
-| `ownsand-agent service migrate` | 仅限 Windows：将旧版代理的服务迁移到当前版本所用的形式 |
-| `ownsand-agent version`         | 打印版本号                                             |
+| 命令                            | 用途                                                       |
+| ------------------------------- | ---------------------------------------------------------- |
+| `ownsand-agent enroll`          | 使用一次性注册令牌将设备添加到组织中                       |
+| `ownsand-agent run`             | 运行代理程序。服务使用此命令                               |
+| `ownsand-agent status`          | 显示注册、连接、检查、沙箱、快照和更新状态                 |
+| `ownsand-agent impact`          | 以 JSON 格式列出移除操作会影响的沙箱和本地数据             |
+| `ownsand-agent image install`   | 下载经过签名的 Linux 镜像；如果已有完整的镜像则保留        |
+| `ownsand-agent image build`     | 构建 macOS 或 Windows 基础镜像                             |
+| `ownsand-agent reset --yes`     | 删除所有本地数据和设备密钥                                 |
+| `ownsand-agent service print`   | 打印服务定义，不做任何更改                                 |
+| `ownsand-agent service install` | 安装服务定义                                               |
+| `ownsand-agent service migrate` | 仅限 Windows：将旧版代理程序的服务迁移到当前版本所用的形式 |
+| `ownsand-agent version`         | 打印版本号                                                 |
 
 所有命令都接受 `--state-dir <directory>` 和 `--no-color`。环境变量 `NO_COLOR` 也可以关闭彩色输出。
 
@@ -63,7 +63,7 @@ Snapshots: 1
 
 | 变量                                 | 默认值                                                                       | 含义                               |
 | ------------------------------------ | ---------------------------------------------------------------------------- | ---------------------------------- |
-| `OWNSAND_AGENT_STATE_DIR`            | 参见[文件](#files)                                                           | 存放所有代理数据的目录             |
+| `OWNSAND_AGENT_STATE_DIR`            | 参见[文件](#files)                                                           | 存放所有代理程序数据的目录         |
 | `OWNSAND_AGENT_LOG_LEVEL`            | `info`                                                                       | `debug`、`info`、`warn` 或 `error` |
 | `OWNSAND_AGENT_FIRECRACKER_BINARY`   | `PATH` 中的 `firecracker`                                                    | Firecracker 可执行文件（Linux）    |
 | `OWNSAND_AGENT_LINUX_KERNEL`         | 状态目录中的 `images/linux/vmlinux`                                          | Linux 镜像的内核                   |
@@ -79,13 +79,13 @@ Snapshots: 1
 
 ## 文件 {#files}
 
-| 内容     | Linux                                       | macOS                                                  | Windows                        |
-| -------- | ------------------------------------------- | ------------------------------------------------------ | ------------------------------ |
-| 代理数据 | `/var/lib/ownsand-agent`                    | `/Library/Application Support/ownsand-agent`           | `C:\ProgramData\ownsand-agent` |
-| 代理日志 | systemd 日志                                | `/Library/Logs/ownsand-agent.log`                      | 代理数据目录中的 `agent.log`   |
-| 服务     | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | 服务 `ownsand-agent`           |
+| 内容         | Linux                                       | macOS                                                  | Windows                          |
+| ------------ | ------------------------------------------- | ------------------------------------------------------ | -------------------------------- |
+| 代理程序数据 | `/var/lib/ownsand-agent`                    | `/Library/Application Support/ownsand-agent`           | `C:\ProgramData\ownsand-agent`   |
+| 代理程序日志 | systemd 日志                                | `/Library/Logs/ownsand-agent.log`                      | 代理程序数据目录中的 `agent.log` |
+| 服务         | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | 服务 `ownsand-agent`             |
 
-代理数据包含设备密钥、沙箱磁盘、快照和基础镜像。只有 root（在 Windows 上为 `SYSTEM` 和管理员）可以读取这些数据。两台机器不能共用一个设备身份，因此请勿备份 `identity.json` 并将其恢复到另一台机器上。
+代理程序数据包含设备密钥、沙箱磁盘、快照和基础镜像。只有 root（在 Windows 上为 `SYSTEM` 和管理员）可以读取这些数据。两台机器不能共用一个设备身份，因此请勿备份 `identity.json` 并将其恢复到另一台机器上。
 
 日志采用 JSON 格式，不包含命令、命令输出、文件内容或凭据。
 

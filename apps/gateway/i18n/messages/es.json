@@ -371,7 +371,7 @@
   "accounts.estimated": "Estimado",
   "accounts.thisKeyExpired": "Esta clave ha caducado.",
   "accounts.confirmAgainThatThisIs": "Confirme de nuevo que esta es su cuenta o solicite acceso a este espacio de trabajo.",
-  "accounts.theGatewayCouldNotRead": "El gateway no pudo leer esta clave.",
+  "accounts.theGatewayCouldNotRead": "La puerta de enlace no pudo leer esta clave.",
   "accounts.theProviderRejectedThisKey": "El proveedor ha rechazado esta clave.",
   "accounts.onlyTheOwnerSeesThe": "Solo el propietario ve el plan y el consumo.",
   "accounts.noUsageWindowIsKnown": "Aún no se conoce ninguna ventana de consumo.",

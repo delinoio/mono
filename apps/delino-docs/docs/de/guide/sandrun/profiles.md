@@ -55,11 +55,11 @@ Wenn ein vorgewärmter Runner nicht starten kann, wartet SandRun und versucht es
 
 ## Beispiele
 
-| Verwendung                               | Workload-Typ        | Quelle              | Ressourcen                 | Leerlauf-TTL | Maximale TTL | Wartezeit in der Warteschlange | Priorität | Anzahl vorgehaltener Sandboxes |
-| ---------------------------------------- | ------------------- | ------------------- | -------------------------- | ------------ | ------------ | ------------------------------ | --------- | ------------------------------ |
-| Prüfungen für Pull Requests              | GitHub-Job          | Vorlage `linux-ci`  | 4 vCPUs, 8192 MiB, 40 GiB  | 30 Min.      | 12 Std.      | 60 Min.                        | Hoch      | 1                              |
-| Nächtliche Builds, die warten können     | GitHub-Job          | Vorlage `linux-ci`  | 8 vCPUs, 16384 MiB, 80 GiB | 30 Min.      | 12 Std.      | 1440 Min.                      | Niedrig   | 0                              |
-| macOS-Builds von einem Linux-Rechner aus | Entwicklungssitzung | Vorlage `macos-dev` | 4 vCPUs, 8192 MiB, 80 GiB  | 60 Min.      | 8 Std.       | 30 Min.                        | Normal    | 0                              |
+| Verwendung                                | Workload-Typ        | Quelle              | Ressourcen                 | Leerlauf-TTL | Maximale TTL | Wartezeit in der Warteschlange | Priorität | Anzahl vorgehaltener Sandboxes |
+| ----------------------------------------- | ------------------- | ------------------- | -------------------------- | ------------ | ------------ | ------------------------------ | --------- | ------------------------------ |
+| Prüfungen für Pull Requests               | GitHub-Job          | Vorlage `linux-ci`  | 4 vCPUs, 8192 MiB, 40 GiB  | 30 Min.      | 12 Std.      | 60 Min.                        | Hoch      | 1                              |
+| Nächtliche Builds, die warten können      | GitHub-Job          | Vorlage `linux-ci`  | 8 vCPUs, 16384 MiB, 80 GiB | 30 Min.      | 12 Std.      | 1440 Min.                      | Niedrig   | 0                              |
+| macOS-Builds von einem Linux-Computer aus | Entwicklungssitzung | Vorlage `macos-dev` | 4 vCPUs, 8192 MiB, 80 GiB  | 60 Min.      | 8 Std.       | 30 Min.                        | Normal    | 0                              |
 
 ## Profil ändern
 

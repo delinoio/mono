@@ -28,7 +28,7 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 
 ## Concepts
 
-- Un **agent** est un programme d’aide à la programmation fourni par un tiers, par exemple `codex` ou `claude`. L’agent conserve ses propres informations de connexion, paramètres et sessions.
+- Un **agent** est un programme d’aide à la programmation fourni par un autre fournisseur, par exemple `codex` ou `claude`. L’agent conserve ses propres informations de connexion, paramètres et sessions.
 - Une **exécution** correspond à un tour de conversation : une invite, les événements de l’agent et un résultat.
 - Une **session** est une conversation. Chaque exécution renvoie un identifiant de session. Une exécution ultérieure peut reprendre la session à l’aide de cet identifiant.
 - Une **demande d’autorisation** est une question que l’agent pose avant d’agir, par exemple avant d’exécuter une commande. L’utilisateur y répond.

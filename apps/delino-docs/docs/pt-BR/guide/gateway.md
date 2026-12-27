@@ -8,7 +8,7 @@ O Delino Gateway é um gateway de IA auto-hospedado. Suas aplicações enviam so
 
 - **Desenvolvedores de aplicações** usam um único endpoint com o SDK da OpenAI, da Anthropic ou do Gemini. Não precisam lidar com as credenciais dos provedores.
 - **Equipes de plataforma** alteram o modelo, o provedor ou a credencial associados a um nome sem precisar modificar as aplicações.
-- **Responsáveis pelo orçamento** definem limites para um espaço de trabalho, um cliente, uma chave ou uma execução de agente e consultam o custo de cada solicitação.
+- **Proprietários de orçamentos** definem limites para um espaço de trabalho, um cliente, uma chave ou uma execução de agente e consultam o custo de cada solicitação.
 - **Assinantes** usam várias das suas próprias assinaturas de IA com um único nome de modelo e veem quanto resta em cada uma.
 
 ## Como funciona
@@ -25,20 +25,20 @@ O gateway encaminha a solicitação no formato nativo do provedor. Ele não conv
 
 ## Conceitos
 
-| Conceito              | Significado                                                                                                                           |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| **Instalação**        | Um banco de dados com sua chave de instalação. Um ou mais processos do gateway o utilizam.                                            |
-| **Organização**       | O nível mais alto de controle de acesso. Contém equipes.                                                                              |
-| **Equipe**            | Um grupo de pessoas com funções atribuídas. Contém espaços de trabalho.                                                               |
-| **Workspace**         | A unidade de configuração. Provedores, aliases, chaves, políticas e dados de uso pertencem, cada um, a um único espaço de trabalho.   |
-| **Provedor**          | Um endpoint de API de um serviço externo e os caminhos de API que você permite. Um provedor simulado não exige conta e não tem custo. |
-| **Chave do provedor** | A credencial de uma conta no provedor externo. Ela permanece no gateway.                                                              |
-| **Alias**             | O nome do modelo que as aplicações enviam. Tem uma ou mais rotas.                                                                     |
-| **Rota**              | Um provedor, uma chave do provedor e um modelo do provedor, com seu preço e seus recursos.                                            |
-| **Pool**              | Várias contas de provedor de uma mesma pessoa. Uma rota pode usar um pool em vez de uma única chave do provedor.                      |
-| **Chave virtual**     | O token que uma aplicação usa para inferência. Funciona em um único espaço de trabalho.                                               |
-| **Política**          | Regras de acesso, limites e regras de conteúdo para um espaço de trabalho, uma chave virtual ou um cliente.                           |
-| **Execução**          | Uma execução específica de um agente. As solicitações com o ID dela compartilham seus limites, e você pode interrompê-la.             |
+| Conceito               | Significado                                                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| **Instalação**         | Um banco de dados com sua chave de instalação. Um ou mais processos do gateway o utilizam.                                            |
+| **Organização**        | O nível mais alto de controle de acesso. Contém equipes.                                                                              |
+| **Equipe**             | Um grupo de pessoas com funções atribuídas. Contém espaços de trabalho.                                                               |
+| **Espaço de trabalho** | A unidade de configuração. Provedores, aliases, chaves, políticas e dados de uso pertencem, cada um, a um único espaço de trabalho.   |
+| **Provedor**           | Um endpoint de API de um serviço externo e os caminhos de API que você permite. Um provedor simulado não exige conta e não tem custo. |
+| **Chave do provedor**  | A credencial de uma conta no provedor externo. Ela permanece no gateway.                                                              |
+| **Alias**              | O nome do modelo que as aplicações enviam. Tem uma ou mais rotas.                                                                     |
+| **Rota**               | Um provedor, uma chave do provedor e um modelo do provedor, com seu preço e seus recursos.                                            |
+| **Pool**               | Várias contas de provedor de uma mesma pessoa. Uma rota pode usar um pool em vez de uma única chave do provedor.                      |
+| **Chave virtual**      | O token que uma aplicação usa para inferência. Funciona em um único espaço de trabalho.                                               |
+| **Política**           | Regras de acesso, limites e regras de conteúdo para um espaço de trabalho, uma chave virtual ou um cliente.                           |
+| **Execução**           | Uma execução específica de um agente. As solicitações com o ID dela compartilham seus limites, e você pode interrompê-la.             |
 
 Um token de inferência é diferente de um token de gerenciamento. Uma chave virtual não pode alterar a configuração. Uma sessão pessoal ou uma conta de serviço não pode enviar solicitações de inferência.
 

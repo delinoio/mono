@@ -4,19 +4,19 @@ Eine Organisation in SandRun hat eigene Mitglieder, Schlüssel, Einstellungen un
 
 ## Rollen
 
-| Aktion                                                                                     | Inhaber | Admin  | Mitglied   |
-| ------------------------------------------------------------------------------------------ | ------- | ------ | ---------- |
-| Mitglieder, Profile, Integrationen, Anfragen, Runner, Geräte und Audit-Ereignisse anzeigen | Ja      | Ja     | Ja         |
-| Entwicklungssitzungen und persönliche API-Schlüssel erstellen                              | Ja      | Ja     | Ja         |
-| Befehle in einer Entwicklungssitzung ausführen und Dateien kopieren                        | Eigene  | Eigene | Eigene     |
-| Eine Entwicklungssitzung pausieren und fortsetzen                                          | Eigene  | Eigene | Eigene     |
-| Eine Entwicklungssitzung löschen                                                           | Alle    | Alle   | Nur eigene |
-| Anfragen abbrechen und Runner löschen                                                      | Ja      | Ja     | Nein       |
-| Runner-Profile ändern                                                                      | Ja      | Ja     | Nein       |
-| Die OwnSand-Verknüpfung und GitHub-Installationen ändern                                   | Ja      | Ja     | Nein       |
-| Mitglieder einladen und entfernen sowie Rollen ändern                                      | Ja      | Ja     | Nein       |
-| Das Limit für Entwicklungssitzungen ändern                                                 | Ja      | Ja     | Nein       |
-| Die Inhaberschaft übertragen und die Organisation löschen                                  | Ja      | Nein   | Nein       |
+| Aktion                                                                                     | Inhaber | Administrator | Mitglied   |
+| ------------------------------------------------------------------------------------------ | ------- | ------------- | ---------- |
+| Mitglieder, Profile, Integrationen, Anfragen, Runner, Geräte und Audit-Ereignisse anzeigen | Ja      | Ja            | Ja         |
+| Entwicklungssitzungen und persönliche API-Schlüssel erstellen                              | Ja      | Ja            | Ja         |
+| Befehle in einer Entwicklungssitzung ausführen und Dateien kopieren                        | Eigene  | Eigene        | Eigene     |
+| Eine Entwicklungssitzung pausieren und fortsetzen                                          | Eigene  | Eigene        | Eigene     |
+| Eine Entwicklungssitzung löschen                                                           | Alle    | Alle          | Nur eigene |
+| Anfragen abbrechen und Runner löschen                                                      | Ja      | Ja            | Nein       |
+| Runner-Profile ändern                                                                      | Ja      | Ja            | Nein       |
+| Die OwnSand-Verknüpfung und GitHub-Installationen ändern                                   | Ja      | Ja            | Nein       |
+| Mitglieder einladen und entfernen sowie Rollen ändern                                      | Ja      | Ja            | Nein       |
+| Das Limit für Entwicklungssitzungen ändern                                                 | Ja      | Ja            | Nein       |
+| Die Inhaberschaft übertragen und die Organisation löschen                                  | Ja      | Nein          | Nein       |
 
 Jede Organisation hat genau einen Inhaber. Die Rolle in OwnSand hat keinen Einfluss auf die Rolle in SandRun.
 
@@ -25,12 +25,12 @@ Niemand kann gespeicherte Zugangsdaten einsehen. Die Konsole zeigt nur an, wann 
 ## Ein Mitglied einladen
 
 1. Öffnen Sie **Mitglieder** und wählen Sie **Person einladen**.
-2. Wählen Sie unter **Rolle** die Option **Admin** oder **Mitglied**. Wählen Sie **Link erstellen**.
+2. Wählen Sie unter **Rolle** die Option **Administrator** oder **Mitglied**. Wählen Sie **Link erstellen**.
 3. Kopieren Sie den Link und senden Sie ihn an die Person. Die Konsole zeigt den Link nur einmal an.
 
 Der Link gilt für eine Person und läuft nach 7 Tagen ab. Die Person öffnet ihn, meldet sich mit einem Delino-Konto an und wählt **Organisation beitreten**. SandRun versendet keine E-Mail.
 
-Um eine Einladung zurückzuziehen, wählen Sie in der Liste der ausstehenden Einladungen **Widerrufen**. SandRun widerruft auch die ausstehenden Einladungen, die eine Person erstellt hat, wenn sie die Organisation verlässt oder nicht mehr Admin oder Inhaber ist.
+Um eine Einladung zurückzuziehen, wählen Sie in der Liste der ausstehenden Einladungen **Widerrufen**. SandRun widerruft auch die ausstehenden Einladungen, die eine Person erstellt hat, wenn sie die Organisation verlässt oder nicht mehr Administrator oder Inhaber ist.
 
 ## Eine Rolle ändern oder ein Mitglied entfernen
 
@@ -54,7 +54,7 @@ Mit einem persönlichen API-Schlüssel kann ein Programm, beispielsweise die [CL
 3. Wählen Sie unter **Läuft ab nach** die Option 30 Tage, 90 Tage, 365 Tage oder **Nie**. Die Standardeinstellung ist 90 Tage.
 4. Wählen Sie **Schlüssel erstellen** und kopieren Sie den Schlüssel. Die Konsole zeigt ihn nur einmal an.
 
-Sie sehen nur Ihre eigenen Schlüssel. Ein Admin kann die Schlüssel anderer Mitglieder weder einsehen noch widerrufen. Wird ein Mitglied jedoch entfernt, werden alle seine Schlüssel widerrufen. Die Liste zeigt an, wann jeder Schlüssel zuletzt verwendet wurde.
+Sie sehen nur Ihre eigenen Schlüssel. Ein Administrator kann die Schlüssel anderer Mitglieder weder einsehen noch widerrufen. Wird ein Mitglied jedoch entfernt, werden alle seine Schlüssel widerrufen. Die Liste zeigt an, wann jeder Schlüssel zuletzt verwendet wurde.
 
 Um einen Schlüssel zu ersetzen, erstellen Sie einen neuen Schlüssel, stellen Sie Ihre Programme darauf um und wählen Sie dann für den alten Schlüssel **Widerrufen**. Programme können einen widerrufenen Schlüssel nicht mehr verwenden.
 
@@ -83,7 +83,7 @@ SandRun protokolliert weder Befehle noch Dateiübertragungen in Entwicklungssitz
 1. Der neue Inhaber muss Mitglied der Organisation sein.
 2. Öffnen Sie **Einstellungen**, wählen Sie unter **Neuer Inhaber** die Person aus und wählen Sie **Übertragen**.
 
-Sie werden Admin. Nur der neue Inhaber kann Ihnen die Inhaberschaft zurückübertragen.
+Sie werden Administrator. Nur der neue Inhaber kann Ihnen die Inhaberschaft zurückübertragen.
 
 ## Die Organisation löschen
 

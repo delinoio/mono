@@ -15,7 +15,7 @@ Für dieses Beispiel benötigen Sie ein [Linux-Image mit einem Paketmanager](/de
    delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
    ```
 
-2. Entfernen Sie Anmeldedaten und Daten, die spätere Benutzer nicht erhalten dürfen. Ein Snapshot enthält alle Dateien auf der Festplatte.
+2. Entfernen Sie Zugangsdaten und Daten, die spätere Benutzer nicht erhalten dürfen. Ein Snapshot enthält alle Dateien auf der Festplatte.
 3. Erstellen Sie den Snapshot:
 
    ```sh
@@ -63,7 +63,7 @@ Bei einer Sandbox mit dem Netzwerkmodus `none` auf einem Linux-Gerät oder einem
 
 Wenn eine dieser Bedingungen nicht erfüllt ist, startet OwnSand die Sandbox wie gewohnt von der Festplatte. Das Feld `restore_path` der Sandbox zeigt, welcher Startvorgang stattgefunden hat: `SANDBOX_RESTORE_PATH_MEMORY_STATE` oder `SANDBOX_RESTORE_PATH_DISK_COLD_BOOT`.
 
-**Warnung:** Der Arbeitsspeicher kann Passwörter und Schlüssel der zuvor laufenden Programme enthalten. Behandeln Sie einen solchen Snapshot wie ein Geheimnis.
+**Warnung:** Der Arbeitsspeicher kann Passwörter und Schlüssel der zuvor laufenden Programme enthalten. Behandeln Sie einen solchen Snapshot wie ein Secret.
 
 ## Lokale und exportierte Snapshots {#export}
 

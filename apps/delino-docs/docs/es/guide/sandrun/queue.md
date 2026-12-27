@@ -17,7 +17,7 @@ SandRun conserva las solicitudes y los ejecutores finalizados durante al menos 3
 
 1. SandRun inicia primero la solicitud con mayor prioridad. Si varias solicitudes tienen la misma prioridad, la más antigua va primero. La prioridad viene determinada por el perfil de ejecutor.
 2. Si el perfil tiene un ejecutor precalentado listo, la solicitud lo recibe.
-3. Si no, SandRun solicita un nuevo entorno aislado a OwnSand. OwnSand selecciona un dispositivo compatible con el sistema invitado y con suficientes vCPU, memoria y espacio en disco disponibles.
+3. Si no, SandRun solicita un nuevo sandbox a OwnSand. OwnSand selecciona un dispositivo compatible con el sistema invitado y con suficientes vCPU, memoria y espacio en disco disponibles.
 4. Si ningún dispositivo tiene suficientes recursos disponibles, la solicitud queda en espera. SandRun elimina un ejecutor precalentado de otro perfil, si lo hay, para liberar capacidad.
 5. Después, SandRun continúa con la siguiente solicitud, así que una solicitud pequeña puede iniciarse antes que una grande para la que no haya capacidad suficiente.
 
@@ -30,11 +30,11 @@ Una solicitud grande puede esperar mucho tiempo mientras las solicitudes pequeñ
 | Estado                       | Significado                                                                                                                                                                      |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **En cola**                  | La solicitud está esperando un ejecutor. Un trabajo de GitHub permanece en este estado hasta que GitHub lo asigna a un ejecutor.                                                 |
-| **Iniciando**                | Una sesión de desarrollo tiene un entorno aislado y SandRun lo está preparando.                                                                                                  |
+| **Iniciando**                | Una sesión de desarrollo tiene un sandbox y SandRun lo está preparando.                                                                                                          |
 | **En ejecución**             | El trabajo o la sesión está en ejecución.                                                                                                                                        |
 | **Pausando**                 | SandRun está pausando una sesión de desarrollo.                                                                                                                                  |
 | **En pausa**                 | El propietario pausó la sesión de desarrollo. No está en la cola.                                                                                                                |
-| **En espera de reanudación** | El propietario reanudó la sesión de desarrollo, que espera en la cola el dispositivo que contiene su entorno aislado.                                                            |
+| **En espera de reanudación** | El propietario reanudó la sesión de desarrollo, que espera en la cola el dispositivo que contiene su sandbox.                                                                    |
 | **Reanudando**               | La sesión de desarrollo se está reanudando.                                                                                                                                      |
 | **Finalizada**               | El trabajo finalizó. SandRun no indica si un trabajo de GitHub se completó correctamente.                                                                                        |
 | **Cancelada**                | La solicitud finalizó antes de iniciarse por acción de un usuario o del origen del trabajo, o porque se eliminó una opción de configuración.                                     |
@@ -51,7 +51,7 @@ Una solicitud grande puede esperar mucho tiempo mientras las solicitudes pequeñ
 | **Se alcanzó el tiempo máximo de espera en cola** | Ningún dispositivo tuvo capacidad disponible a tiempo.                                               | Aumente el tiempo máximo de espera en cola o la prioridad, o añada capacidad.                                 |
 | **Ningún dispositivo cumple los requisitos**      | Ningún dispositivo puede ejecutar el perfil, ni siquiera cuando está inactivo.                       | Compare el sistema invitado, la imagen y los recursos del perfil con sus dispositivos y los límites de estos. |
 | **Error al iniciar el ejecutor**                  | Fallaron tres intentos de iniciar un ejecutor.                                                       | Pruebe la imagen. Consulte [Imágenes de ejecutor](/es/guide/sandrun/images).                                  |
-| **Se perdió el ejecutor**                         | El entorno aislado terminó de forma inesperada.                                                      | Revise el **Motivo de finalización** del ejecutor. Aumente el TTL máximo si el motivo es un límite de tiempo. |
+| **Se perdió el ejecutor**                         | El sandbox terminó de forma inesperada.                                                              | Revise el **Motivo de finalización** del ejecutor. Aumente el TTL máximo si el motivo es un límite de tiempo. |
 | **Perfil eliminado**                              | Alguien eliminó el perfil de ejecutor.                                                               | Vuelva a crear el perfil y a iniciar el trabajo.                                                              |
 | **Integración eliminada**                         | Alguien eliminó el vínculo con OwnSand o la instalación de GitHub, o GitHub suspendió la aplicación. | Vuelva a conectarla y a iniciar el trabajo.                                                                   |
 | **Sesión eliminada**                              | Alguien eliminó la sesión de desarrollo o su ejecutor.                                               | —                                                                                                             |
@@ -59,32 +59,32 @@ Una solicitud grande puede esperar mucho tiempo mientras las solicitudes pequeñ
 | **Error al restaurar**                            | OwnSand no pudo restaurar la sesión de desarrollo en pausa.                                          | Cree una sesión nueva.                                                                                        |
 | **Miembro eliminado**                             | El propietario de la sesión de desarrollo dejó la organización.                                      | —                                                                                                             |
 
-Cuando un ejecutor no consigue iniciarse, SandRun elimina el entorno aislado y vuelve a colocar la solicitud en su posición original en la cola. Tras el tercer intento fallido, la solicitud finaliza.
+Cuando un ejecutor no consigue iniciarse, SandRun elimina el sandbox y vuelve a colocar la solicitud en su posición original en la cola. Tras el tercer intento fallido, la solicitud finaliza.
 
 ## Estados de un ejecutor
 
-| Estado                    | Significado                                                                                                                         |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **Creando**               | OwnSand está creando el entorno aislado. SandRun espera un máximo de 30 minutos.                                                    |
-| **Preparando**            | SandRun está instalando el programa del ejecutor o creando el espacio de trabajo de una sesión de desarrollo.                       |
-| **Precalentado**          | El ejecutor está listo y no tiene trabajo asignado.                                                                                 |
-| **A la espera de tareas** | El programa del ejecutor está conectado y espera su trabajo o sesión.                                                               |
-| **Ocupado**               | El ejecutor está atendiendo una solicitud.                                                                                          |
-| **Eliminando**            | SandRun está eliminando el entorno aislado. Si el dispositivo está desconectado, SandRun continúa cuando vuelve a estar disponible. |
-| **Eliminado**             | El entorno aislado se ha eliminado.                                                                                                 |
-| **Fallido**               | El inicio falló o el entorno aislado finalizó sin que SandRun lo solicitara.                                                        |
+| Estado                    | Significado                                                                                                                 |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **Creando**               | OwnSand está creando el sandbox. SandRun espera un máximo de 30 minutos.                                                    |
+| **Preparando**            | SandRun está instalando el programa del ejecutor o creando el espacio de trabajo de una sesión de desarrollo.               |
+| **Precalentado**          | El ejecutor está listo y no tiene trabajo asignado.                                                                         |
+| **A la espera de tareas** | El programa del ejecutor está conectado y espera su trabajo o sesión.                                                       |
+| **Ocupado**               | El ejecutor está atendiendo una solicitud.                                                                                  |
+| **Eliminando**            | SandRun está eliminando el sandbox. Si el dispositivo está desconectado, SandRun continúa cuando vuelve a estar disponible. |
+| **Eliminado**             | El sandbox se ha eliminado.                                                                                                 |
+| **Fallido**               | El inicio falló o el sandbox finalizó sin que SandRun lo solicitara.                                                        |
 
 Motivos de finalización de un ejecutor:
 
-| Motivo de finalización               | Causa                                                                                                                                                                                                                                                      |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Trabajo completado**               | El trabajo o la sesión finalizó.                                                                                                                                                                                                                           |
-| **Ejecutor excedente**               | El grupo tenía más ejecutores en espera que trabajos pendientes, por ejemplo, después de que usted cancelara un flujo de trabajo.                                                                                                                          |
-| **Ejecutor precalentado recuperado** | SandRun necesitaba la capacidad de un ejecutor precalentado.                                                                                                                                                                                               |
-| **Eliminado por el usuario**         | Un propietario o administrador eliminó el ejecutor, o un usuario eliminó la sesión de desarrollo.                                                                                                                                                          |
-| **Error de inicio**                  | No se pudo iniciar el entorno aislado o el programa del ejecutor.                                                                                                                                                                                          |
-| **Entorno aislado finalizado**       | OwnSand puso fin al entorno aislado. El texto entre paréntesis indica el motivo en OwnSand: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (el dispositivo ya no tiene el entorno aislado), `CREATE_FAILED` o `RESTORE_FAILED`. |
-| **Limpieza**                         | SandRun eliminó el ejecutor porque su perfil, su integración, el vínculo o la solicitud ya no existe.                                                                                                                                                      |
+| Motivo de finalización               | Causa                                                                                                                                                                                                                                      |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Trabajo completado**               | El trabajo o la sesión finalizó.                                                                                                                                                                                                           |
+| **Ejecutor excedente**               | El grupo tenía más ejecutores en espera que trabajos pendientes, por ejemplo, después de que usted cancelara un flujo de trabajo.                                                                                                          |
+| **Ejecutor precalentado recuperado** | SandRun necesitaba la capacidad de un ejecutor precalentado.                                                                                                                                                                               |
+| **Eliminado por el usuario**         | Un propietario o administrador eliminó el ejecutor, o un usuario eliminó la sesión de desarrollo.                                                                                                                                          |
+| **Error de inicio**                  | No se pudo iniciar el sandbox o el programa del ejecutor.                                                                                                                                                                                  |
+| **Sandbox finalizado**               | OwnSand puso fin al sandbox. El texto entre paréntesis indica el motivo en OwnSand: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (el dispositivo ya no tiene el sandbox), `CREATE_FAILED` o `RESTORE_FAILED`. |
+| **Limpieza**                         | SandRun eliminó el ejecutor porque su perfil, su integración, el vínculo o la solicitud ya no existe.                                                                                                                                      |
 
 ## Cancelar una solicitud
 
@@ -101,7 +101,7 @@ Los propietarios y administradores pueden eliminar un ejecutor en la página **E
 
 ## Grupo de dispositivos
 
-La sección **Grupo de dispositivos** de la página **Vista general** muestra las vCPU, la memoria y el espacio en disco utilizados y permitidos en cada dispositivo, así como el número de ejecutores de SandRun por estado. Los recursos utilizados incluyen los de todos los entornos aislados de la organización de OwnSand. Si el límite de vCPU es superior al número de vCPU, el dispositivo usa la sobreasignación de recursos. Usted puede cambiar los límites en la [consola de OwnSand](https://ownsand.delino.io).
+La sección **Grupo de dispositivos** de la página **Vista general** muestra las vCPU, la memoria y el espacio en disco utilizados y permitidos en cada dispositivo, así como el número de ejecutores de SandRun por estado. Los recursos utilizados incluyen los de todos los sandboxes de la organización de OwnSand. Si el límite de vCPU es superior al número de vCPU, el dispositivo usa la sobreasignación de recursos. Usted puede cambiar los límites en la [consola de OwnSand](https://ownsand.delino.io).
 
 ## Próximos pasos
 

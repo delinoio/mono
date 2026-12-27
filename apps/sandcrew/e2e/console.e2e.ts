@@ -3201,9 +3201,9 @@ describe("settings", () => {
     },
     {
       language: "Deutsch",
-      heading: "Sitzungsgeheimnisse",
-      action: "Geheimnis hinzufügen",
-      dialog: "Sitzungsgeheimnis hinzufügen",
+      heading: "Sitzungs-Secrets",
+      action: "Secret hinzufügen",
+      dialog: "Sitzungs-Secret hinzufügen",
     },
   ]) {
     test(`fits the session secrets header at 320 px in ${language}`, async ({

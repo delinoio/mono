@@ -1,6 +1,6 @@
 # 下载
 
-命令行工具和 OwnSand 设备代理均以单个可执行文件的形式在 GitHub Releases 上发布。本页介绍如何选择、验证、安装、更新和卸载这些工具。
+命令行工具和 OwnSand 设备代理程序均以单个可执行文件的形式在 GitHub Releases 上发布。本页介绍如何选择、验证、安装、更新和卸载这些工具。
 
 ## 选择文件
 
@@ -8,17 +8,17 @@
 
 每个工具都单独发布版本。发布名称由工具名称、`@` 字符和版本号组成，例如 `delino-cli@<version>`。GitHub 上的 **Latest** 标签只标记所有工具中最新的一个发布版本，因此请选择您所需工具的发布版本。
 
-| 工具             | 发布版本                                                                                   | 许可证                             |
-| ---------------- | ------------------------------------------------------------------------------------------ | ---------------------------------- |
-| Delino CLI       | [delino-cli](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)         | Apache 许可证 2.0                  |
-| OwnSand 设备代理 | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | 功能源代码许可证（`FSL-1.1-ALv2`） |
-| Delino Gateway   | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache 许可证 2.0                  |
+| 工具                 | 发布版本                                                                                   | 许可证                             |
+| -------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------- |
+| Delino CLI           | [delino-cli](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)         | Apache 许可证 2.0                  |
+| OwnSand 设备代理程序 | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | 功能源代码许可证（`FSL-1.1-ALv2`） |
+| Delino Gateway       | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache 许可证 2.0                  |
 
 Delino CLI 的命令是 `delino`。它包含 OwnSand（`delino ownsand`）和 SandRun（`delino sandrun`）的命令，取代了不再发布新版本的独立工具 `ownsand` 和 `sandrun`。
 
 Intel 和 AMD 处理器请选择 `amd64`。Apple 芯片和其他 64 位 ARM 处理器请选择 `arm64`。
 
-| 系统             | Delino CLI                 | OwnSand 设备代理                  |
+| 系统             | Delino CLI                 | OwnSand 设备代理程序              |
 | ---------------- | -------------------------- | --------------------------------- |
 | Linux，`amd64`   | `delino-linux-amd64`       | `ownsand-agent-linux-amd64`       |
 | Linux，`arm64`   | `delino-linux-arm64`       | `ownsand-agent-linux-arm64`       |
@@ -136,7 +136,7 @@ $path = [Environment]::GetEnvironmentVariable("Path", "User")
 
 Windows 文件没有代码签名，因此打开通过浏览器下载的文件时，Windows 可能会显示警告。请先核对校验和。要移除下载标记，请对该文件运行 `Unblock-File`。
 
-设备代理作为 Windows 服务运行，其安装方法请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
+设备代理程序作为 Windows 服务运行，其安装方法请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
 
 ## 授予工具访问权限 {#access}
 
@@ -158,14 +158,14 @@ CLI 还提供 `delino login` 命令，可一次登录所有服务，但在已发
 
 命令行工具不会自动更新，也不会提示有新版本可用。要更新工具，请下载新文件，校验后覆盖旧文件。
 
-要在 Linux 上更新设备代理，请安装新文件并重启服务：
+要在 Linux 上更新设备代理程序，请安装新文件并重启服务：
 
 ```sh
 sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
 sudo systemctl restart ownsand-agent
 ```
 
-**警告：** 重启代理会终止设备上所有正在运行的沙箱。请等到设备上没有正在运行的沙箱后再操作。OwnSand 组织设置中的**代理版本策略**决定了该组织的设备安装哪个版本。有关代理的介绍，请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
+**警告：** 重启代理程序会终止设备上所有正在运行的沙箱。请等到设备上没有正在运行的沙箱后再操作。OwnSand 组织设置中的**代理程序版本策略**决定了该组织的设备安装哪个版本。有关代理程序的介绍，请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
 
 更新 Delino Gateway 前，请先阅读 [Delino Gateway 指南](/zh-Hans/guide/gateway)。
 
@@ -189,7 +189,7 @@ sudo systemctl restart ownsand-agent
 
 3. 在控制台中打开 **API 密钥**页面，撤销该工具使用的密钥。
 
-卸载设备代理前，请先在 OwnSand 控制台中移除设备。有关设备的介绍，请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
+卸载设备代理程序前，请先在 OwnSand 控制台中移除设备。有关设备的介绍，请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
 
 ## 后续步骤
 

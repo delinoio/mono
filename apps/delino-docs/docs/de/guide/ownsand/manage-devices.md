@@ -1,6 +1,6 @@
 # Geräte verwalten
 
-Inhaber und Admins der Organisation können die Limits eines Geräts festlegen, seine Updates steuern und es entfernen. Alle Mitglieder können die Geräte sehen.
+Inhaber und Administratoren der Organisation können die Limits eines Geräts festlegen, seine Updates steuern und es entfernen. Alle Mitglieder können die Geräte sehen.
 
 ## Gerätestatus
 
@@ -53,7 +53,7 @@ OwnSand hat keinen Schalter zum Deaktivieren eines Geräts. Um die Zuweisung neu
 
 Der Agent kann sich selbst aktualisieren. Er lädt eine signierte Version herunter, prüft die Signatur und den Hashwert und installiert die Version, wenn sich auf dem Gerät keine Sandboxes befinden und keine Snapshot-Übertragung läuft. Anschließend startet der Dienst die neue Version.
 
-Die Richtlinie der Organisation legt fest, welche Version die Geräte erhalten. Ein Inhaber oder Admin kann sie unter **Einstellungen**, **Allgemein & Richtlinie**, **Richtlinie für die Agent-Version** ändern:
+Die Richtlinie der Organisation legt fest, welche Version die Geräte erhalten. Ein Inhaber oder Administrator kann sie unter **Einstellungen**, **Allgemein & Richtlinie**, **Richtlinie für die Agent-Version** ändern:
 
 | Aktualisierungsmodus           | Auswirkung                                                                                                                                      |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |

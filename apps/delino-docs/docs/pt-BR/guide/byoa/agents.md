@@ -1,6 +1,6 @@
 # Agentes compatíveis
 
-O BYOA executa cinco agentes de programação. Esta página lista os requisitos de cada agente, como o usuário faz login, quando o agente pede permissão e quais termos dos fornecedores você precisa conhecer.
+O BYOA executa cinco agentes de programação. Esta página lista os requisitos de cada agente, como o usuário entra, quando o agente pede permissão e quais termos dos fornecedores você precisa conhecer.
 
 ## Visão geral
 
@@ -97,7 +97,7 @@ O usuário é quem tem um contrato com o fornecedor do agente, e um aplicativo q
 A Anthropic publica suas regras em [Aspectos jurídicos e conformidade](https://code.claude.com/docs/en/legal-and-compliance). Na data de lançamento do BYOA 0.1.0, elas incluíam os seguintes pontos:
 
 - A Anthropic não permite que desenvolvedores externos ofereçam o login do Claude.ai em seus aplicativos, encaminhem solicitações usando as credenciais dos planos de seus usuários ou manipulem essas credenciais. Por esse motivo, o BYOA não inicia, exibe nem conclui um login no Claude. Ele mostra o comando `claude auth login`, e o usuário o executa em um terminal.
-- Os usuários podem fazer login no programa Claude Code sem modificações usando a própria assinatura.
+- Os usuários podem entrar no programa Claude Code sem modificações usando a própria assinatura.
 - Um produto que pré-instala ou executa o Claude Code deve aceitar os Termos Comerciais da Anthropic, não pode alterar o programa nem seus métodos de login e não pode pagar pelo uso que seus usuários fazem do programa nem revender esse uso. Qualquer exceção exige um acordo com a Anthropic.
 - Você pode informar em texto simples que seu produto executa o Claude Code. Não use o nome nem o logotipo como parte do nome do seu produto, recurso ou empresa.
 
@@ -113,5 +113,5 @@ Leia os termos da OpenAI, da xAI, do projeto OpenCode e do provedor de modelos q
 
 ## Próximos passos
 
-- [Linha de comando](/pt-BR/guide/byoa/command-line) mostra como fazer login em um agente e executá-lo.
+- [Linha de comando](/pt-BR/guide/byoa/command-line) mostra como entrar em um agente e executá-lo.
 - [Segurança e dados](/pt-BR/guide/byoa/security) descreve o que um agente pode acessar.

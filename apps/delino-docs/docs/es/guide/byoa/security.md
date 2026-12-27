@@ -4,12 +4,12 @@ Esta página describe qué puede hacer un agente, quién puede cambiar la polít
 
 ## Un agente funciona con los permisos del usuario
 
-- El directorio de trabajo no es un entorno aislado. Un agente puede leer y modificar todos los archivos a los que el usuario tiene acceso, incluso fuera del directorio.
+- El directorio de trabajo no es un sandbox. Un agente puede leer y modificar todos los archivos a los que el usuario tiene acceso, incluso fuera del directorio.
 - Las solicitudes de permiso dependen del agente. [Cada agente realiza algunas acciones sin pedir permiso](/es/guide/byoa/agents#permissions), y las reglas de la configuración del usuario pueden permitir otras más.
 - Un agente carga la configuración del proyecto en el directorio de trabajo, por ejemplo, los hooks, las instrucciones y los servidores de herramientas. Por lo tanto, un proyecto de otra persona puede cambiar lo que hace el agente. Abra solo proyectos en los que confíe.
-- La aprobación automática elimina las solicitudes de confirmación. En el caso de Codex, también elimina su entorno aislado.
+- La aprobación automática elimina las solicitudes de confirmación. En el caso de Codex, también elimina su sandbox.
 
-Si necesita ejecutar un agente con contenido en el que no confía, use una máquina virtual, por ejemplo, un entorno aislado de [OwnSand](/es/guide/ownsand).
+Si necesita ejecutar un agente con contenido en el que no confía, use una máquina virtual, por ejemplo, un sandbox de [OwnSand](/es/guide/ownsand).
 
 ## Los límites dentro de una aplicación
 

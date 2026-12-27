@@ -40,7 +40,7 @@ O comando `delino-gateway init` cria uma instalação completa para um único ho
    unset password
    ```
 
-4. Abra `http://127.0.0.1:8080` e faça login.
+4. Abra `http://127.0.0.1:8080` e entre.
 
 Um agente de IA pode executar as duas primeiras etapas. Ele não deve ler o arquivo `.env`, e uma pessoa deve digitar a senha.
 

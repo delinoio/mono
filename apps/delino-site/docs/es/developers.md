@@ -1,11 +1,11 @@
 ---
 title: Desarrolladores
-description: Ejecute puertas de enlace de IA, entornos aislados de máquinas virtuales privadas, colas de CI y agentes de programación de escritorio en su propio hardware.
+description: Ejecute puertas de enlace de IA, sandboxes de máquinas virtuales privadas, colas de CI y agentes de programación de escritorio en su propio hardware.
 sidebar: false
 outline: false
 ---
 
-# Ejecute cargas de trabajo de IA, entornos aislados y CI en su propio hardware
+# Ejecute cargas de trabajo de IA, sandboxes y CI en su propio hardware
 
 Utilice cada herramienta de Delino por separado o combínelas para crear una infraestructura de ejecución privada bajo el control de su equipo.
 
@@ -15,19 +15,19 @@ Utilice cada herramienta de Delino por separado o combínelas para crear una inf
 
 ### Delino Gateway
 
-Ofrezca a sus aplicaciones un único punto de conexión para sus proveedores de modelos. Gestione los alias de modelos, las claves de los espacios de trabajo, la rotación de credenciales, los presupuestos y la visibilidad de las solicitudes sin modificar sus aplicaciones. Disponible como versión preliminar de desarrollo autoalojada bajo la licencia Apache 2.0 y como versión preliminar alojada (Gateway Cloud).
+Ofrezca a sus aplicaciones un único endpoint para sus proveedores de modelos. Gestione los alias de modelos, las claves de los espacios de trabajo, la rotación de credenciales, los presupuestos y la visibilidad de las solicitudes sin modificar sus aplicaciones. Disponible como versión preliminar de desarrollo autoalojada bajo la licencia Apache 2.0 y como versión preliminar alojada (Gateway Cloud).
 
 [Leer la guía de Delino Gateway](https://docs.delino.io/guide/gateway)
 
 ### OwnSand
 
-Convierta sus equipos Linux, macOS y Windows en una nube privada de entornos aislados. Cada entorno se ejecuta como una máquina virtual aislada cuyo disco permanece en su dispositivo. Gestione los dispositivos y los entornos aislados desde la consola web, la CLI de Delino o los SDK de TypeScript y Go.
+Convierta sus equipos Linux, macOS y Windows en una nube privada de sandboxes. Cada sandbox se ejecuta como una máquina virtual aislada cuyo disco permanece en su dispositivo. Gestione los dispositivos y los sandboxes desde la consola web, la CLI de Delino o los SDK de TypeScript y Go.
 
 [Leer la guía de OwnSand](https://docs.delino.io/guide/ownsand)
 
 ### SandRun
 
-Ejecute trabajos de GitHub Actions y sesiones de desarrollo interactivas desde una única cola con prioridades en sus dispositivos OwnSand. Cada trabajo o sesión recibe un nuevo entorno aislado de máquina virtual que se elimina automáticamente al finalizar la tarea.
+Ejecute trabajos de GitHub Actions y sesiones de desarrollo interactivas desde una única cola con prioridades en sus dispositivos OwnSand. Cada trabajo o sesión recibe un nuevo sandbox de máquina virtual que se elimina automáticamente al finalizar la tarea.
 
 [Leer la guía de SandRun](https://docs.delino.io/guide/sandrun)
 

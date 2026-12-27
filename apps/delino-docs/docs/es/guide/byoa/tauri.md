@@ -53,7 +53,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 | `command_path(path)`      | Usa este ejecutable de `byoa`. La ruta debe ser absoluta. No se realiza ninguna otra búsqueda.                                                                  | El plugin [busca `byoa`](#search).                                                                  |
 | `agent_path(agent, path)` | Usa este ejecutable para un agente concreto. `agent` puede ser `Agent::Codex`, `ClaudeCode`, `Grok`, `Antigravity` u `OpenCode`.                                | `byoa` [busca el agente](/es/guide/byoa/agents#search).                                             |
 
-**Advertencia:** Un directorio permitido no es un entorno aislado. Solo limita dónde puede iniciarse una ejecución. El agente puede acceder a todos los archivos a los que tenga acceso el usuario.
+**Advertencia:** Un directorio permitido no es un sandbox. Solo limita dónde puede iniciarse una ejecución. El agente puede acceder a todos los archivos a los que tenga acceso el usuario.
 
 ### Permitir que el usuario seleccione el directorio
 

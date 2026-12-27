@@ -98,7 +98,7 @@ export function AgentSettings() {
 | Desconhecido       | The login state is unknown                              | Nenhum. **Check again**, no topo da lista, consulta o estado outra vez.                   |
 
 - **Log out** primeiro explica que a sessão também será encerrada no terminal e em outros aplicativos. O usuário deve confirmar a ação ou selecionar **Keep me logged in**.
-- O componente não é atualizado automaticamente quando o usuário instala um agente ou faz login nele pelo terminal. O usuário deve selecionar **Check again**.
+- O componente não é atualizado automaticamente quando o usuário instala um agente ou entra nele pelo terminal. O usuário deve selecionar **Check again**.
 - Quando há um problema com o próprio `byoa`, o componente exibe o problema no lugar da lista: **BYOA is not installed**, **BYOA needs an update** ou **BYOA stopped**.
 
 ## RunView

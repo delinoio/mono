@@ -23,7 +23,7 @@
   "cloud.registerInstallation": "Enregistrer une installation",
   "cloud.loadingInstallations": "Chargement des installations…",
   "cloud.noInstallations": "Aucune installation",
-  "cloud.noInstallationsHelp": "Enregistrez une Gateway auto-hébergée pour gérer sa politique ici. Ses clés de fournisseur et ses données d’inférence restent locales.",
+  "cloud.noInstallationsHelp": "Enregistrez une passerelle auto-hébergée pour gérer sa politique ici. Ses clés de fournisseur et ses données d’inférence restent locales.",
   "cloud.installationsTable": "Tableau des installations",
   "cloud.policy": "Politique",
   "cloud.lastReport": "Dernier rapport",

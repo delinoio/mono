@@ -22,7 +22,7 @@ delino sandrun session create --label "fix login" --wait 10m macos-dev
 `session profiles` liste les profils avec leur système, leurs ressources, le chemin de leur espace de travail et leurs limites de durée. `session create` affiche la session avec son identifiant `dev_session_id` et son état.
 
 - Sans `--wait`, la commande se termine immédiatement et la session est généralement encore dans la file d’attente.
-- Avec `--wait`, la commande se termine lorsque la session démarre ou prend fin, ou à l’expiration du délai indiqué. Elle renvoie le code `1` si la session n’est pas en cours d’exécution à ce moment-là. Une session encore en attente reste dans la file. Pour attendre à nouveau, exécutez `delino sandrun session wait --timeout 10m <session-id>`.
+- Avec `--wait`, la commande se termine lorsque la session démarre ou prend fin, ou à l’expiration du délai indiqué. Elle renvoie le code `1` si la session n’est pas en cours d’exécution à ce moment-là. Une session encore en attente reste dans la file d’attente. Pour attendre à nouveau, exécutez `delino sandrun session wait --timeout 10m <session-id>`.
 - Le libellé sert uniquement à l’affichage et ne peut pas dépasser 100 caractères.
 
 Une session peut se trouver dans les états suivants :
@@ -38,7 +38,7 @@ Une session peut se trouver dans les états suivants :
 | `resuming`      | La session reprend.                                                                                                                                          |
 | `ended`         | Vous avez supprimé la session ou elle a atteint une limite de durée.                                                                                         |
 | `canceled`      | La session a été supprimée avant son démarrage, ou son profil ou la liaison OwnSand a été supprimé.                                                          |
-| `expired`       | La session a dépassé le délai d’attente maximal dans la file.                                                                                                |
+| `expired`       | La session a dépassé le délai d’attente maximal dans la file d’attente.                                                                                      |
 | `failed`        | Le bac à sable n’a pas pu démarrer, aucun appareil ne peut exécuter le profil, une session en pause n’a pas pu être restaurée ou le bac à sable a été perdu. |
 
 `delino sandrun session get <session-id>` affiche l’état sous la forme `REQUEST_STATE_RUNNING`. Pour une session terminée, `end_reason` en indique la cause. La page [File d’attente et exécuteurs](/fr/guide/sandrun/queue) explique toutes les causes possibles.
@@ -142,8 +142,8 @@ delino sandrun session wait --timeout 10m <session-id>
 Dans la console, sélectionnez **Mettre en pause** ou **Reprendre** sur la page **Sessions de développement**. Seul le propriétaire d’une session peut la mettre en pause et la reprendre.
 
 - Les deux commandes se terminent immédiatement. Vous pouvez reprendre la session lorsque son état est `paused`.
-- Une session reprise attend dans la file avec la priorité et le temps d’attente maximal en file de son profil. Elle ne peut se poursuivre que sur l’appareil qui contient son bac à sable.
-- Si le temps d’attente maximal en file s’écoule avant, la session repasse à l’état `paused` et vous pouvez exécuter de nouveau `resume`. Comme `wait` ne se termine pas tant que la session est à l’état `paused`, définissez `--timeout`.
+- Une session reprise attend dans la file d’attente avec la priorité et la durée maximale en file d’attente de son profil. Elle ne peut se poursuivre que sur l’appareil qui contient son bac à sable.
+- Si la durée maximale en file d’attente s’écoule avant, la session repasse à l’état `paused` et vous pouvez exécuter de nouveau `resume`. Comme `wait` ne se termine pas tant que la session est à l’état `paused`, définissez `--timeout`.
 - Le **TTL d’inactivité** ne s’écoule pas pendant la pause, contrairement au **TTL maximal**.
 - Une session en pause compte toujours dans la limite de sessions par utilisateur. Avec les paramètres par défaut de l’agent de l’appareil, elle conserve aussi ses vCPU et sa mémoire sur l’appareil et est perdue si l’appareil ou l’agent redémarre. Consultez [Mettre en pause et reprendre dans OwnSand](/fr/guide/ownsand/sandboxes#pause).
 

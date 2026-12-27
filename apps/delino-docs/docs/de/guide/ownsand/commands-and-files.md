@@ -36,7 +36,7 @@ delino ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 
 Geben Sie die Flags vor der Sandbox-ID oder direkt danach an, aber vor `--`.
 
-Andere Benutzer Ihres Computers, die Prozesse auflisten können, sehen die Werte von `--env`. Schreiben Sie vertrauliche Daten in eine Datei mit dem Modus `0600` in der Sandbox und lesen Sie die Datei im Befehl ein.
+Andere Benutzer Ihres Computers, die Prozesse auflisten können, sehen die Werte von `--env`. Schreiben Sie ein Secret in eine Datei mit dem Modus `0600` in der Sandbox und lesen Sie die Datei im Befehl ein.
 
 ### Was einem Befehl zur Verfügung steht
 
@@ -116,7 +116,7 @@ Regeln:
 - Der Pfad in der Sandbox muss absolut sein, etwa `/root/file` oder `C:\work\file`.
 - Das übergeordnete Verzeichnis muss vorhanden sein. Erstellen Sie es zuerst mit einem Befehl.
 - `file write` ersetzt eine vorhandene Datei. Der neue Inhalt wird am Ende in einem Schritt sichtbar, sodass ein Programm nie eine unvollständige Datei liest. Wenn die Übertragung abbricht, bleibt die alte Datei erhalten.
-- `--mode` legt die Berechtigungen als Oktalzahl fest. Der Standardwert ist `0644`. Verwenden Sie für vertrauliche Daten `--mode 0600`. Windows-Sandboxes ignorieren den Modus.
+- `--mode` legt die Berechtigungen als Oktalzahl fest. Der Standardwert ist `0644`. Verwenden Sie für ein Secret `--mode 0600`. Windows-Sandboxes ignorieren den Modus.
 - `file read` liest nur reguläre Dateien. Die Sandbox erstellt zuerst eine private Kopie der Datei. So erhalten Sie immer eine konsistente Version, aber die Sandbox benötigt genauso viel freien Speicherplatz, wie die Datei belegt.
 - `file read --to` ersetzt die lokale Datei erst nach vollständiger Übertragung.
 

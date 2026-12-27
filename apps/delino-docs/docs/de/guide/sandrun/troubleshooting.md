@@ -10,7 +10,7 @@ Suchen Sie nach dem Status oder der Meldung, die Sie sehen. Auf den Seiten **Anf
 | `invalid ownsand_api_key: OwnSand rejected the key`                                             | Der Schlüssel ist falsch oder wurde widerrufen. Erstellen Sie einen neuen Schlüssel.                                                                                                        |
 | `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | Die Organisations-ID und der Schlüssel stammen aus verschiedenen Organisationen.                                                                                                            |
 | `this OwnSand organization is already linked to another SandRun organization`                   | Eine OwnSand-Organisation kann nur mit einer SandRun-Organisation verknüpft sein. Entfernen Sie zuerst die andere Verknüpfung.                                                              |
-| **Auftragsverteilung gestoppt**                                                                 | OwnSand hat den gespeicherten API-Schlüssel abgelehnt. [Ersetzen Sie den Schlüssel](/de/guide/sandrun/ownsand-link).                                                                        |
+| **Runner werden nicht gestartet**                                                               | OwnSand hat den gespeicherten API-Schlüssel abgelehnt. [Ersetzen Sie den Schlüssel](/de/guide/sandrun/ownsand-link).                                                                        |
 | **Keine Geräte** im **Gerätepool**                                                              | Die OwnSand-Organisation hat keine Geräte. [Fügen Sie ein Gerät hinzu](/de/guide/ownsand/quickstart).                                                                                       |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | Der GitHub-Installationslink ist älter als 10 Minuten oder wurde bereits verwendet. Wählen Sie erneut **GitHub verbinden**.                                                                 |
 | **Sie haben dafür keine Berechtigung.** nach der Rückkehr von GitHub zur Konsole                | Ihr GitHub-Konto hat keinen Administratorzugriff auf die GitHub-Organisation. Eine Person mit diesem Zugriff muss die App in GitHub deinstallieren und dann **GitHub verbinden** auswählen. |
@@ -20,7 +20,7 @@ Suchen Sie nach dem Status oder der Meldung, die Sie sehen. Auf den Seiten **Anf
 
 ## Eine Anfrage bleibt in der Warteschlange
 
-1. Wenn die Konsole **Auftragsverteilung gestoppt** anzeigt, ersetzen Sie den OwnSand-API-Schlüssel.
+1. Wenn die Konsole **Runner werden nicht gestartet** anzeigt, ersetzen Sie den OwnSand-API-Schlüssel.
 2. Prüfen Sie auf der Seite **Übersicht** den **Gerätepool**. Ein Gerät muss **Online** sein und über genügend freie vCPUs, Arbeitsspeicher und Speicherplatz für das Profil verfügen. Auch Sandboxes, die nicht von SandRun erstellt wurden, beanspruchen Kapazität.
 3. Zählen Sie bei macOS die macOS-Sandboxes auf dem Mac. Das Limit liegt bei zwei. Bei einer macOS-Vorlage kann nur eine Sandbox mit diesem Ursprung ausgeführt werden. Die Sandbox, aus der Sie die Vorlage erstellt haben, zählt dabei ebenfalls. Siehe [Runner-Images](/de/guide/sandrun/images).
 4. Wenn ein Runner im Status **Wird erstellt** bleibt, prüfen Sie den Abrechnungsstatus in OwnSand. Ohne Guthaben oder aktives Abonnement lehnt OwnSand neue Sandboxes ab. Die Anfrage wird fortgesetzt, sobald Sie das [Abrechnungsproblem](/de/guide/accounts-billing/non-payment) behoben haben.
@@ -97,4 +97,4 @@ SandRun hat drei Versuche unternommen. Die Konsole zeigt die genaue Ursache nich
 
 ## Hilfe erhalten
 
-Wenn das Problem weiterhin besteht, erstellen Sie ein Issue im [Delino-Repository auf GitHub](https://github.com/delinoio/mono/issues). Geben Sie die CLI-Version, die ID der Anfrage oder des Runners und den Zeitpunkt an. Die IDs finden Sie auf der Seite **Runner** und in der Ausgabe von `delino sandrun session get`. Geben Sie keine Schlüssel oder vertraulichen Ausgaben an.
+Wenn das Problem weiterhin besteht, erstellen Sie ein Issue im [Delino-Repository auf GitHub](https://github.com/delinoio/mono/issues). Geben Sie die CLI-Version, die ID der Anfrage oder des Runners und den Zeitpunkt an. Die IDs finden Sie auf der Seite **Runner** und in der Ausgabe von `delino sandrun session get`. Geben Sie keine Schlüssel oder Ausgaben mit Secrets an.

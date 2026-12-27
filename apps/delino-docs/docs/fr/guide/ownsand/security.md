@@ -61,7 +61,7 @@ La console n’affiche une clé API, un jeton ou un lien qu’une seule fois. En
 ### En cas de vol d’un identifiant
 
 1. Révoquez la clé API ou retirez l’appareil dans la console. OwnSand met fin aux connexions ouvertes associées.
-2. Dans la liste des bacs à sable, activez **Afficher les sandboxes arrêtés**, repérez les bacs à sable que vous ne reconnaissez pas et supprimez-les.
+2. Dans la liste des bacs à sable, activez **Afficher les bacs à sable arrêtés**, repérez les bacs à sable que vous ne reconnaissez pas et supprimez-les.
 3. Remplacez tous les secrets qui se trouvaient dans les bacs à sable et les instantanés. Toute personne disposant de la clé pouvait les lire.
 4. Si un membre a quitté l’organisation, révoquez les clés API dont il avait connaissance.
 

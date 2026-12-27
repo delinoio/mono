@@ -21,7 +21,7 @@ SandRun steuert die Arbeit, Ihre Geräte führen sie aus. Auf dieser Seite erfah
 | Audit-Ereignisse                                                        | 90 Tage                                             |
 | Befehle, Umgebungsvariablen, Ausgaben und Dateien                       | Werden nicht gespeichert                            |
 
-Die Befehle, Ausgaben und Dateien von Entwicklungssitzungen werden über den SandRun-Dienst zum Gerät und zurück übertragen. Die Verbindungen sind verschlüsselt, aber SandRun verarbeitet die Daten zur Weiterleitung im Arbeitsspeicher. SandRun speichert und protokolliert diese Daten nicht. Schreiben Sie keine Geheimnisse in Namen oder Bezeichnungen.
+Die Befehle, Ausgaben und Dateien von Entwicklungssitzungen werden über den SandRun-Dienst zum Gerät und zurück übertragen. Die Verbindungen sind verschlüsselt, aber SandRun verarbeitet die Daten zur Weiterleitung im Arbeitsspeicher. SandRun speichert und protokolliert diese Daten nicht. Schreiben Sie keine Secrets in Namen oder Bezeichnungen.
 
 ## Daten bei anderen Diensten
 

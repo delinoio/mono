@@ -44,7 +44,7 @@ Cet exemple nécessite une [image Linux avec un gestionnaire de paquets](/fr/gui
 
 Vous pouvez ensuite supprimer le premier bac à sable. L’instantané est conservé.
 
-Dans la console, ouvrez le bac à sable et sélectionnez **Créer un snapshot**. Ouvrez ensuite **Instantanés**. Pour chaque instantané prêt, les actions **Exporter**, **Créer un modèle** et **Supprimer** sont disponibles. Le modèle apparaît dans la liste **Modèles** et figure parmi les sources du formulaire **Créer un sandbox**.
+Dans la console, ouvrez le bac à sable et sélectionnez **Créer un instantané**. Ouvrez ensuite **Instantanés**. Pour chaque instantané prêt, les actions **Exporter**, **Créer un modèle** et **Supprimer** sont disponibles. Le modèle apparaît dans la liste **Modèles** et figure parmi les sources du formulaire **Créer un bac à sable**.
 
 ## Contenu d’un instantané {#contents}
 

@@ -14,17 +14,25 @@ Keep every user-visible text in the source catalog, not in components: headings,
 
 Translations always address the reader in the polite or formal form of the target language, in every app and guide. This also applies to translations that a person or an agent writes by hand.
 
-| Language  | Form                                                                                   |
-| --------- | -------------------------------------------------------------------------------------- |
-| `ko`      | `합니다` endings for statements and `-세요` for requests, never plain or casual speech |
-| `ja`      | `です`/`ます` endings                                                                  |
-| `zh-Hans` | `您`, never `你`                                                                       |
-| `es`      | `usted`, never `tú`, also in imperatives (`Seleccione`, not `Selecciona`)              |
-| `fr`      | `vous`, never `tu`                                                                     |
-| `de`      | `Sie`, never `du`                                                                      |
-| `pt-BR`   | `você` with the matching imperatives (`Selecione`), never `tu`                         |
+| Language  | Form                                                                                                                                     |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `ko`      | `합니다` endings for statements, `-습니까` or `-시겠습니까` for questions and `-세요` for requests, never `해요`, plain or casual speech |
+| `ja`      | `です`/`ます` endings                                                                                                                    |
+| `zh-Hans` | `您`, never `你`                                                                                                                         |
+| `es`      | `usted`, never `tú`, also in imperatives (`Seleccione`, not `Selecciona`)                                                                |
+| `fr`      | `vous`, never `tu`                                                                                                                       |
+| `de`      | `Sie`, never `du`                                                                                                                        |
+| `pt-BR`   | `você` with the matching imperatives (`Selecione`), never `tu`                                                                           |
 
-Labels, buttons, headings and table fragments can stay noun phrases or infinitives. A sample message that the reader writes to someone else, such as a prompt for an AI agent, keeps its natural form. A new language gets a row in this table and an entry in `packages/delino-i18n/cli/instructions.mjs`, which passes the form to the translation model.
+Labels, buttons, headings and table fragments can stay noun phrases or infinitives. A sample message that the reader writes to someone else, such as a prompt for an AI agent, keeps its natural form. A new language gets a row in this table, an entry in `packages/delino-i18n/cli/instructions.mjs`, which passes the form to the translation model, and a word in every [glossary](#glossary) entry.
+
+## Glossary
+
+Every app and guide uses one word for one concept in each language. [`glossary.json`](../packages/delino-i18n/cli/glossary.json) owns those words. This also applies to translations that a person or an agent writes by hand, and to UI labels that a guide quotes.
+
+Each entry names the English term (`en`), the English text that it applies to (`match`, a case-insensitive regular expression), the word in every registered language (`terms`) and, where the meaning needs it, a `note`. The translation tool passes the words to the translation model. `delino-i18n check` rejects a variant that the entry lists in `avoid` when the English source matches the term. The [package contract](packages-delino-i18n-foundation.md#command) describes what the check ignores.
+
+To add or change a word, edit the glossary and every translation that uses the old word in the same change. Add an `avoid` variant only when it has no correct use next to the term; list a correct compound that contains it in `allow`. One English word with two meanings has two entries, for example the model usage token and the access token.
 
 ## Language selection
 

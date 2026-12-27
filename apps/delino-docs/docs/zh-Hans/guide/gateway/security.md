@@ -4,7 +4,7 @@
 
 ## 网关存储的数据
 
-状态存储在 PostgreSQL 表 `delino_gateway_state` 中。表 `delino_gateway_documents` 包含 models.dev 公开目录的副本。网关在将内容写入数据库之前，使用 AES-256-GCM 和安装密钥将其加密。没有 `MASTER_KEY` 的数据库管理员无法读取这些内容。
+状态存储在 PostgreSQL 表 `delino_gateway_state` 中。表 `delino_gateway_documents` 包含 models.dev 公开目录的副本。网关在将内容写入数据库之前，使用 AES-256-GCM 和安装实例密钥将其加密。没有 `MASTER_KEY` 的数据库管理员无法读取这些内容。
 
 | 数据                                           | 存储方式                                   | 保留期限                  |
 | ---------------------------------------------- | ------------------------------------------ | ------------------------- |
@@ -13,7 +13,7 @@
 | 提供商密钥                                     | 按工作区再次加密                           | 直至吊销                  |
 | 自有账号：套餐、用量以及您声明账号属于您的记录 | 随状态一起加密                             | 直至移除账号              |
 | 虚拟密钥、会话、服务令牌和一次性令牌           | 仅存储 SHA-256 摘要                        | 密钥：永久。会话：12 小时 |
-| 请求详情：路由、状态、时间、令牌数和费用       | 随状态一起加密                             | 30 天                     |
+| 请求详情：路由、状态、时间、Token 数和费用     | 随状态一起加密                             | 30 天                     |
 | 包含标签和客户 ID 的用量记录                   | 随状态一起加密                             | 365 天                    |
 | 审计日志                                       | 随状态一起加密                             | 365 天                    |
 | 文件、批处理任务、视频和已存储响应的 ID        | 随状态一起加密                             | 直至过期或被删除          |
@@ -43,7 +43,7 @@
 
 提供商按照自己的条款和保留政策处理输入数据。发送客户数据之前，请先查看这些条款和政策。[区域和保留期限](/zh-Hans/guide/gateway/policies#access)访问规则仅比较您输入的值。
 
-在[托管推理](/zh-Hans/guide/gateway/cloud#hosted)模式下，请求会经过 Delino 的服务器。这些服务器遵循相同的存储规则，安装密钥由 Delino 保管。
+在[托管推理](/zh-Hans/guide/gateway/cloud#hosted)模式下，请求会经过 Delino 的服务器。这些服务器遵循相同的存储规则，安装实例密钥由 Delino 保管。
 
 ## 网关的安全防护
 
@@ -69,9 +69,9 @@
 | 个人会话                   | `dgs_`       | 在**我的会话**中吊销该会话，然后重新登录。                                                                 |
 | 密码                       | 无           | 由安装实例的所有者[创建恢复令牌](/zh-Hans/guide/gateway/access)。                                          |
 | Hybrid 令牌和签名密钥      | `dgh_`       | 运行 `delino-gateway cloud rotate`。请参阅 [Gateway Cloud](/zh-Hans/guide/gateway/cloud#hybrid)。          |
-| Webhook 机密、密钥存储令牌 | 无           | 更改每个进程的设置，然后重启网关。                                                                         |
+| Webhook 密钥、密钥存储令牌 | 无           | 更改每个进程的设置，然后重启网关。                                                                         |
 | 数据库密码                 | 无           | 在 PostgreSQL 和 `DATABASE_URL` 中更改密码，然后重启网关。                                                 |
-| 安装密钥 `MASTER_KEY`      | 无           | 无法更换。请创建新的安装实例并[迁移工作区](/zh-Hans/guide/gateway/backup-upgrade#move)。                   |
+| 安装实例密钥 `MASTER_KEY`  | 无           | 无法更换。请创建新的安装实例并[迁移工作区](/zh-Hans/guide/gateway/backup-upgrade#move)。                   |
 
 ## 凭据泄露时的处理方法
 

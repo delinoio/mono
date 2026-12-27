@@ -130,7 +130,7 @@ Jeder Job startet mit einer neuen Sandbox. Dateien, Container und Tool-Caches de
 
 - Jede Runner-Gruppe in GitHub hat eine Einstellung, die öffentliche Repositorys zulässt. Lassen Sie diese Einstellung deaktiviert, sofern Sie das Risiko nicht akzeptieren.
 - Verlangen Sie in den Actions-Einstellungen der GitHub-Organisation eine Genehmigung für Workflows von externen Mitwirkenden.
-- Speichern Sie keine Geheimnisse im Image. Der gesamte Code des Jobs kann sie lesen.
+- Speichern Sie keine Secrets im Image. Der gesamte Code des Jobs kann sie lesen.
 
 ## App aussetzen, deinstallieren oder Verbindung trennen
 
