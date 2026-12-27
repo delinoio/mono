@@ -221,15 +221,34 @@ type Fake struct {
 	messages []Message
 	err      error
 	// errFor holds the per-recipient errors, keyed by the To address.
-	errFor map[string]error
-	onSend func(Message)
+	errFor   map[string]error
+	onSend   func(Message)
+	sendHook func(context.Context, Message) error
 }
 
 // NewFake returns an empty fake sender.
 func NewFake() *Fake { return &Fake{} }
 
+// SetSendHook registers fn to run before Send records a message, outside the
+// fake's lock. Returning a non-nil error fails Send without recording the
+// message. Tests use it to pause or fail individual concurrent sends. nil
+// removes it.
+func (f *Fake) SetSendHook(fn func(context.Context, Message) error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sendHook = fn
+}
+
 // Send implements Sender.
-func (f *Fake) Send(_ context.Context, msg Message) error {
+func (f *Fake) Send(ctx context.Context, msg Message) error {
+	f.mu.Lock()
+	hook := f.sendHook
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, msg); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {

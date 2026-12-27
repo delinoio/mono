@@ -35,6 +35,9 @@ CREATE TABLE account_data_exports (
     status text NOT NULL CHECK (status IN ('pending', 'completed', 'failed')),
     recipient_email text NOT NULL DEFAULT '',
     payload text NOT NULL DEFAULT '',
+    lease_until timestamptz,
+    attempt_token uuid,
+    attempt_count integer NOT NULL DEFAULT 0,
     create_time timestamptz NOT NULL
 );
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -842,4 +843,121 @@ func TestAccountWritesRejectedOnceDeletionRecorded(t *testing.T) {
 	})); err != nil {
 		t.Fatalf("expected released username to be claimable by another user: %v", err)
 	}
+}
+
+func TestAccountDataExportSerializesConcurrentDeliveryAndFencesStaleRejection(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t, testenv.WithMinPoolConns(3))
+	ctx := context.Background()
+
+	_ = env.User("usr_alex", "alex@delino.io", "Alex Kim")
+	accountClient := env.AccountClient(env.Issuer.UserToken(t, "usr_alex"))
+
+	// Phase 1: While a first delivery holds the active lease, a concurrent
+	// RequestDataExport is rejected without sending a second concurrent email.
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan error, 1)
+	var sendCalls atomic.Int32
+	env.Email.SetSendHook(func(_ context.Context, _ email.Message) error {
+		if sendCalls.Add(1) == 1 {
+			close(firstEntered)
+			return <-releaseFirst
+		}
+		return nil
+	})
+	defer env.Email.SetSendHook(nil)
+
+	firstErrCh := make(chan error, 1)
+	go func() {
+		_, err := accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+		firstErrCh <- err
+	}()
+	<-firstEntered
+
+	// Concurrent request while lease is active returns unavailable and does not
+	// call the email sender.
+	_, err := accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+	assertCode(t, err, connect.CodeUnavailable)
+	if got := sendCalls.Load(); got != 1 {
+		t.Fatalf("expected concurrent request not to invoke email.Send while lease is active, got %d calls", got)
+	}
+
+	// Phase 2: Simulate the first attempt stalling past its 30s delivery lease.
+	// A retry after lease expiry reclaims the pending export with a new fencing
+	// token. Even if the stalled first attempt then receives an explicit
+	// rejection, its fenced update must NOT mark the export failed, and the
+	// second attempt's successful delivery must complete the export, record the
+	// audit event, expose it in deletion status, and count it toward the daily
+	// rate limit.
+	env.Clock.Advance(31 * time.Second)
+
+	secondEntered := make(chan struct{})
+	releaseSecond := make(chan error, 1)
+	env.Email.SetSendHook(func(_ context.Context, _ email.Message) error {
+		sendCalls.Add(1)
+		close(secondEntered)
+		return <-releaseSecond
+	})
+
+	secondRespCh := make(chan *connect.Response[accountsv1.RequestDataExportResponse], 1)
+	secondErrCh := make(chan error, 1)
+	go func() {
+		resp, err := accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+		secondRespCh <- resp
+		secondErrCh <- err
+	}()
+	<-secondEntered
+
+	// First attempt now fails with an explicit rejection after the second
+	// attempt already reclaimed the export.
+	releaseFirst <- errors.New("stale provider rejection")
+	assertCode(t, <-firstErrCh, connect.CodeUnavailable)
+
+	// The pending export must NOT have been flipped to failed by the stale
+	// rejection.
+	var statusBeforeSecondFinishes string
+	if err := env.DB.Pool.QueryRow(ctx, `SELECT status FROM account_data_exports WHERE user_id = 'usr_alex'`).Scan(&statusBeforeSecondFinishes); err != nil {
+		t.Fatalf("read status after stale rejection: %v", err)
+	}
+	if statusBeforeSecondFinishes != "pending" {
+		t.Fatalf("expected status to remain pending after stale rejection, got %q", statusBeforeSecondFinishes)
+	}
+
+	// Second attempt succeeds and completes the export.
+	releaseSecond <- nil
+	if err := <-secondErrCh; err != nil {
+		t.Fatalf("second RequestDataExport failed: %v", err)
+	}
+	secondResp := <-secondRespCh
+	exportID := secondResp.Msg.Export.ExportId
+
+	var finalStatus string
+	var auditCount int
+	if err := env.DB.Pool.QueryRow(ctx, `SELECT
+		(SELECT status FROM account_data_exports WHERE export_id = $1),
+		(SELECT count(*) FROM account_audit_events WHERE user_id = 'usr_alex' AND kind = 'account_data_export_requested')`,
+		exportID).Scan(&finalStatus, &auditCount); err != nil {
+		t.Fatalf("read final export state: %v", err)
+	}
+	if finalStatus != "completed" || auditCount != 1 {
+		t.Fatalf("expected finalStatus=completed and auditCount=1, got status=%q auditCount=%d", finalStatus, auditCount)
+	}
+
+	delStatus, err := accountClient.GetAccountDeletionStatus(ctx, connect.NewRequest(&accountsv1.GetAccountDeletionStatusRequest{}))
+	if err != nil {
+		t.Fatalf("GetAccountDeletionStatus: %v", err)
+	}
+	if delStatus.Msg.LatestExport == nil || delStatus.Msg.LatestExport.ExportId != exportID {
+		t.Fatalf("expected LatestExport=%q in deletion status, got %+v", exportID, delStatus.Msg.LatestExport)
+	}
+
+	// That completed export plus 2 more reach the 3/day limit.
+	env.Email.SetSendHook(nil)
+	for i := range 2 {
+		if _, err := accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{})); err != nil {
+			t.Fatalf("RequestDataExport #%d: %v", i+2, err)
+		}
+	}
+	_, err = accountClient.RequestDataExport(ctx, connect.NewRequest(&accountsv1.RequestDataExportRequest{}))
+	assertCode(t, err, connect.CodeResourceExhausted)
 }

@@ -37,6 +37,7 @@ const (
 	maxTimeZoneBytes        = 100
 	dataExportRateLimit     = 3
 	dataExportRateWindow    = 24 * time.Hour
+	dataExportDeliveryLease = 30 * time.Second
 	pgErrUniqueViolation    = "23505"
 	usernameUniqueIndexName = "account_profiles_username_unique"
 )
@@ -636,12 +637,18 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 	}
 
 	// Persist the export request and its delivery identity before contacting
-	// the email provider, or reuse an existing unconfirmed pending export so
-	// retries share the exact same idempotency key and payload and count toward
-	// the daily rate limit.
+	// the email provider, or claim an existing idle pending export so retries
+	// share the exact same idempotency key and payload and count toward the
+	// daily rate limit. A per-attempt lease and fencing token serialize
+	// delivery attempts so a rejected attempt cannot terminally fail an export
+	// that another attempt can still deliver.
 	var exportID, recipientEmail, payload string
 	var exportTime time.Time
 	reused := false
+	attemptToken, err := newID()
+	if err != nil {
+		return nil, h.internal(ctx, "request_data_export.attempt_token", err)
+	}
 
 	tx, err := h.db.Pool.Begin(ctx)
 	if err != nil {
@@ -662,13 +669,25 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 	}
 
 	now := h.timestamp()
-	err = tx.QueryRow(ctx, `SELECT export_id::text, recipient_email, payload, create_time
+	leaseUntil := now.Add(dataExportDeliveryLease)
+	var existingLease *time.Time
+	err = tx.QueryRow(ctx, `SELECT export_id::text, recipient_email, payload, create_time, lease_until
 		FROM account_data_exports
 		WHERE user_id = $1 AND status = 'pending' AND create_time > $2
 		ORDER BY create_time DESC, export_id DESC
-		LIMIT 1`, userID, now.Add(-dataExportRateWindow)).
-		Scan(&exportID, &recipientEmail, &payload, &exportTime)
+		LIMIT 1
+		FOR UPDATE`, userID, now.Add(-dataExportRateWindow)).
+		Scan(&exportID, &recipientEmail, &payload, &exportTime, &existingLease)
 	if err == nil {
+		if existingLease != nil && existingLease.After(now) {
+			return nil, unavailable("a data export is already in progress; try again in a moment")
+		}
+		if _, err := tx.Exec(ctx, `UPDATE account_data_exports
+			SET lease_until = $2, attempt_token = $3, attempt_count = attempt_count + 1
+			WHERE export_id = $1 AND status = 'pending'`,
+			exportID, leaseUntil, attemptToken); err != nil {
+			return nil, h.internal(ctx, "request_data_export.claim_pending", err)
+		}
 		reused = true
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, h.internal(ctx, "request_data_export.load_pending", err)
@@ -698,9 +717,9 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 		exportTime = now
 
 		if _, err := tx.Exec(ctx, `INSERT INTO account_data_exports
-			(export_id, user_id, status, recipient_email, payload, create_time)
-			VALUES ($1, $2, 'pending', $3, $4, $5)`,
-			exportID, userID, recipientEmail, payload, exportTime); err != nil {
+			(export_id, user_id, status, recipient_email, payload, lease_until, attempt_token, attempt_count, create_time)
+			VALUES ($1, $2, 'pending', $3, $4, $5, $6, 1, $7)`,
+			exportID, userID, recipientEmail, payload, leaseUntil, attemptToken, exportTime); err != nil {
 			return nil, h.internal(ctx, "request_data_export.insert", err)
 		}
 	}
@@ -716,6 +735,7 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 		Payload:    payload,
 	})
 	if err != nil {
+		h.releaseOrFailDataExport(ctx, exportID, attemptToken, !reused)
 		return nil, h.internal(ctx, "request_data_export.email_render", err)
 	}
 
@@ -742,15 +762,10 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 			slog.Bool("acceptance_unknown", errors.Is(sendErr, email.ErrAcceptanceUnknown)),
 			slog.Any("error", sendErr))
 		// Mark failed only when the provider explicitly rejected a brand-new
-		// export attempt. Keep the row pending whenever acceptance is unknown
-		// or this was a replay of a previously unconfirmed export.
-		if !reused && !errors.Is(sendErr, email.ErrAcceptanceUnknown) {
-			settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			_, _ = h.db.Pool.Exec(settleCtx, `UPDATE account_data_exports
-				SET status = 'failed', recipient_email = '', payload = ''
-				WHERE export_id = $1 AND status = 'pending'`, exportID)
-			cancel()
-		}
+		// export attempt that still owns its fencing token. Otherwise release
+		// the lease and keep the row pending for retry.
+		markFailed := !reused && !errors.Is(sendErr, email.ErrAcceptanceUnknown)
+		h.releaseOrFailDataExport(ctx, exportID, attemptToken, markFailed)
 		return nil, unavailable("could not send the data export email; try again in a moment")
 	}
 
@@ -772,6 +787,22 @@ func (h *AccountHandler) RequestDataExport(ctx context.Context, _ *connect.Reque
 	}), nil
 }
 
+func (h *AccountHandler) releaseOrFailDataExport(ctx context.Context, exportID, attemptToken string, markFailed bool) {
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if markFailed {
+		_, _ = h.db.Pool.Exec(settleCtx, `UPDATE account_data_exports
+			SET status = 'failed', recipient_email = '', payload = '', lease_until = NULL, attempt_token = NULL
+			WHERE export_id = $1 AND status = 'pending' AND attempt_token = $2`,
+			exportID, attemptToken)
+		return
+	}
+	_, _ = h.db.Pool.Exec(settleCtx, `UPDATE account_data_exports
+		SET lease_until = NULL, attempt_token = NULL
+		WHERE export_id = $1 AND status = 'pending' AND attempt_token = $2`,
+		exportID, attemptToken)
+}
+
 func (h *AccountHandler) completeDataExport(ctx context.Context, userID, exportID string, exportTime time.Time) error {
 	tx, err := h.db.Pool.Begin(ctx)
 	if err != nil {
@@ -788,7 +819,7 @@ func (h *AccountHandler) completeDataExport(ctx context.Context, userID, exportI
 	}
 
 	tag, err := tx.Exec(ctx, `UPDATE account_data_exports
-		SET status = 'completed', recipient_email = '', payload = ''
+		SET status = 'completed', recipient_email = '', payload = '', lease_until = NULL, attempt_token = NULL
 		WHERE export_id = $1 AND status = 'pending'`, exportID)
 	if err != nil {
 		return err
