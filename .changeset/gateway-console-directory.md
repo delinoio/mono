@@ -1,7 +1,6 @@
 ---
 "@apps/console": patch
 "@apps/gateway": patch
-"@apps/gateway-cloud": patch
 "delino-gateway": patch
 "@servers/gateway-api": patch
 ---

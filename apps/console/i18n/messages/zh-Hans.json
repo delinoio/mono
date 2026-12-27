@@ -38,6 +38,9 @@
   "missing": "您没有权限访问此页面。",
   "slug": "组织网址",
   "confirm": "确认",
+  "browser.open": "在浏览器中打开",
+  "browser.continue": "在此处继续",
+  "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。",
   "confirmTransfer": "要将所有权转让给 {user} 吗？",
   "confirmRemove": "要移除 {user} 吗？",
   "confirmDelete": "要删除 {name}（{slug}）吗？"

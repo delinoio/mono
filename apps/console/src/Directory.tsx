@@ -10,7 +10,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "delino-ui/button";
 import { type ReactNode, useEffect, useMemo } from "react";
-import { access, products } from "./catalog.ts";
+import { access, products, productTarget } from "./catalog.ts";
 import { useChange } from "./changes.ts";
 import { useI18n } from "./i18n.ts";
 import { Settings } from "./Settings.tsx";
@@ -20,7 +20,7 @@ function openOrganization(org?: Organization) {
   window.location.replace(`/${org.slug}/`);
 }
 
-function NotificationTarget({ target }: { target: string }) {
+function ProductTarget({ target }: { target: string }) {
   useEffect(() => {
     window.location.replace(target);
   }, [target]);
@@ -29,7 +29,9 @@ function NotificationTarget({ target }: { target: string }) {
 
 export function Directory({
   modules,
+  installationOrganization,
 }: {
+  installationOrganization?: string;
   modules?: Partial<
     Record<(typeof products)[number]["path"], (org: Organization) => ReactNode>
   >;
@@ -100,21 +102,33 @@ export function Directory({
   const invitation = slug === "invite" && section && !rest.length;
   const selected = products.find((item) => item.path === section);
   const missing = <p role="alert">{t("missing")}</p>;
-  if (slug === "orgs" && rest.length === 2 && rest[0] === "sessions") {
+  if (
+    slug === "products" ||
+    (slug === "orgs" && rest.length && !selected && section !== "settings")
+  ) {
+    const target = directory.data.find((item) =>
+      slug === "products"
+        ? item.kind === OrganizationKind.PERSONAL
+        : item.organizationId === section,
+    );
+    const path =
+      slug === "products"
+        ? [section, ...rest]
+        : rest[0] === "sessions" &&
+            rest.length === 2 &&
+            /^[0-9a-f-]+$/i.test(rest[1])
+          ? ["sandcrew", ...rest]
+          : rest;
+    const resolved = productTarget(target, path);
+    return resolved ? <ProductTarget target={resolved} /> : missing;
+  }
+  if (window.location.pathname === "/github/setup") {
     const target = directory.data.find(
-      (item) => item.organizationId === section,
+      (item) => item.organizationId === installationOrganization,
     );
-    if (
-      !target?.membership ||
-      !access(target.membership, Product.SANDCREW) ||
-      !/^[0-9a-f-]+$/i.test(rest[1])
-    )
+    if (!target?.membership || !access(target.membership, Product.SANDRUN))
       return missing;
-    return (
-      <NotificationTarget
-        target={`/${encodeURIComponent(target.slug)}/sandcrew/sessions/${encodeURIComponent(rest[1])}`}
-      />
-    );
+    return modules?.sandrun?.(target) ?? missing;
   }
   const membership = org?.membership;
   const renderProduct = selected && modules?.[selected.path];
@@ -122,7 +136,8 @@ export function Directory({
     org &&
     membership &&
     selected &&
-    (!rest.length || selected.path === "sandcrew") &&
+    (!rest.length ||
+      ["sandcrew", "sandrun", "ownsand"].includes(selected.path)) &&
     access(membership, selected.product) &&
     renderProduct
   ) {

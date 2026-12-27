@@ -130,9 +130,15 @@ test("repository rules always run, other steps follow the planner", () => {
 
 test("the database-free checks cover the same apps as the default browser tasks", () => {
   for (const app of [...consoles, "delino-docs", "delino-site"]) {
-    const manifest = new URL(`../../apps/${app}/package.json`, import.meta.url);
+    const site = app === "delino-docs" || app === "delino-site";
+    const directory =
+      site || app === "accounts" ? `apps/${app}` : `packages/console-${app}`;
+    const manifest = new URL(
+      `../../${directory}/package.json`,
+      import.meta.url,
+    );
     const { scripts } = JSON.parse(readFileSync(manifest, "utf8"));
-    if (app === "delino-docs" || app === "delino-site") {
+    if (site) {
       assert.equal(scripts["test:e2e"], "e2e run");
       assert.equal(scripts["test:e2e:site"], scripts["test:e2e"]);
     } else {

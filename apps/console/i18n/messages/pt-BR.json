@@ -38,6 +38,9 @@
   "missing": "Você não tem acesso a esta página.",
   "slug": "URL da organização",
   "confirm": "Confirmar",
+  "browser.open": "Abrir no navegador",
+  "browser.continue": "Continuar aqui",
+  "browser.help": "Se a página não abrir, selecione “Abrir no navegador” no menu do aplicativo.",
   "confirmTransfer": "Transferir a propriedade para {user}?",
   "confirmRemove": "Remover {user}?",
   "confirmDelete": "Excluir {name} ({slug})?"

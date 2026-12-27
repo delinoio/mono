@@ -192,7 +192,10 @@ async function run(processes: Processes, app: ConsoleName, args: string[]) {
     ],
     {
       mode: "command",
-      cwd: join(root, "apps", app),
+      cwd:
+        app === "accounts"
+          ? join(root, "apps", app)
+          : join(root, "packages", "console-" + app),
       env: {
         ...base,
         TMPDIR: process.env.TMPDIR,
