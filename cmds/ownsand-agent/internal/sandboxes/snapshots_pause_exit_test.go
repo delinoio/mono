@@ -5,6 +5,7 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,12 +52,15 @@ func TestSnapshotPauseLostToVMExitKeepsEndReasonAcrossRestart(t *testing.T) {
 					vm.stop()
 				}
 			}
-			var restoreRecord func()
+			// The exit watcher goroutine sets this outside e.m.mu, so the value
+			// itself must order the write before the reads of the test.
+			var restoreRecord atomic.Pointer[func()]
 			if tc.exits {
 				// The exit watcher fails to save its DELETING record, like an
 				// agent that cannot persist the termination before it restarts.
 				e.m.beforeEndCommit = func() {
-					restoreRecord = breakFile(t, e.st.Path(store.SandboxesDir, id+".json"))
+					restore := breakFile(t, e.st.Path(store.SandboxesDir, id+".json"))
+					restoreRecord.Store(&restore)
 				}
 			}
 
@@ -68,9 +72,9 @@ func TestSnapshotPauseLostToVMExitKeepsEndReasonAcrossRestart(t *testing.T) {
 				waitFor(t, func() bool {
 					e.m.mu.Lock()
 					defer e.m.mu.Unlock()
-					return restoreRecord != nil && !e.m.sandboxes[id].ending
+					return restoreRecord.Load() != nil && !e.m.sandboxes[id].ending
 				})
-				restoreRecord()
+				(*restoreRecord.Load())()
 				if stored := loadStoredSandbox(t, e, id); stored.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 					t.Fatalf("stored record state %v after the failed end, want RUNNING", stored.State)
 				}
