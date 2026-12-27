@@ -885,6 +885,8 @@ export function RequestsPage({
     event.preventDefault();
     setShadowBusy(true);
     setShadowError("");
+    // A report of an earlier date range must not stay under a failed one.
+    setShadowResult(null);
     try {
       const input: Values = {};
       if (shadowFrom) input.From = new Date(shadowFrom).toISOString();
