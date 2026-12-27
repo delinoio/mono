@@ -76,7 +76,7 @@ func allowedOrigins(raw string) ([]string, error) {
 }
 
 func run(ctx context.Context, worker string, apiOnly bool) error {
-	origins, err := allowedOrigins(setting("CORS_ORIGINS", "https://sandflow.delino.io,https://console.delino.io"))
+	origins, err := allowedOrigins(setting("CORS_ORIGINS", "https://console.delino.io"))
 	if err != nil {
 		return err
 	}

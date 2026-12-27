@@ -216,7 +216,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	cors := get("CORS_ORIGINS")
 	if cors == "" {
-		cors = "https://sandcrew.delino.io,https://console.delino.io"
+		cors = "https://console.delino.io"
 	}
 	for _, v := range strings.Split(cors, ",") {
 		v = strings.Trim(v, white)

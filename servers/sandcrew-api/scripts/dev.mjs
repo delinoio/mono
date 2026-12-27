@@ -22,8 +22,8 @@
 // 127.0.0.1:18700. When METRICS_ADDR is unset, the launcher sets the
 // development metrics port 127.0.0.1:19700. When CORS_ORIGINS is unset, it
 // allows the console's development origins in addition to the production
-// origin: http://127.0.0.1:13700 (the fixed console port) and
-// https://sandcrew.delino.localhost and http://sandcrew.delino.localhost (the
+// origin: http://127.0.0.1:14100 (the fixed console port) and
+// https://console.delino.localhost and http://console.delino.localhost (the
 // portless URLs).
 //
 // A relative TMPDIR, TMP or TEMP is resolved against the invoking directory:
@@ -68,15 +68,11 @@ const BuildMessage = Object.freeze({
 });
 const StartPhase = "start-phase";
 const DevelopmentConsoleOrigins = Object.freeze([
-  "http://127.0.0.1:13700",
-  "https://sandcrew.delino.localhost",
-  "http://sandcrew.delino.localhost",
-  "https://console.delino.io",
   "http://127.0.0.1:14100",
   "https://console.delino.localhost",
   "http://console.delino.localhost",
 ]);
-const ProductionConsoleOrigin = "https://sandcrew.delino.io";
+const ProductionConsoleOrigin = "https://console.delino.io";
 const DevelopmentMetricsAddr = "127.0.0.1:19700";
 
 export function resolveChildEnv(baseEnv, platform = process.platform) {
