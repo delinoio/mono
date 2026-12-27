@@ -9,10 +9,10 @@ import { resolveChildEnv } from "./dev.mjs";
 // launcher process tests in dev.test.mjs are skipped on Windows. The native
 // Windows check is in dev-env-windows.test.mjs.
 const DefaultCorsOrigins = [
-  "https://ownsand.delino.io",
-  "http://127.0.0.1:13300",
-  "https://ownsand.delino.localhost",
-  "http://ownsand.delino.localhost",
+  "https://console.delino.io",
+  "http://127.0.0.1:14100",
+  "https://console.delino.localhost",
+  "http://console.delino.localhost",
 ].join(",");
 const defaults = {
   CORS_ORIGINS: DefaultCorsOrigins,

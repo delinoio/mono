@@ -64,7 +64,7 @@ const (
 	// DefaultAudience is the Logto API resource indicator of OwnSand.
 	DefaultAudience = "https://ownsand.api.delino.io"
 	// DefaultCORSOrigin is the production console origin.
-	DefaultCORSOrigin = "https://ownsand.delino.io"
+	DefaultCORSOrigin = "https://console.delino.io"
 	// DefaultSTUNURL is the production STUN URL that callers and agents get.
 	// It names the relay host, because STUN needs the VPS address and the
 	// API host can be behind an HTTP proxy.
@@ -264,9 +264,6 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	cfg.SandRunClientID = get("SANDRUN_CLIENT_ID")
-	if cfg.SandRunClientID != "" {
-		cfg.CORSOrigins = append(cfg.CORSOrigins, "https://console.delino.io")
-	}
 	if v := get(EnvCORSOrigins); v != "" {
 		cfg.CORSOrigins = nil
 		for _, origin := range splitOriginList(v) {
@@ -276,13 +273,13 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 				u.ForceQuery || u.User != nil ||
 				// A bare "#" leaves u.Fragment empty, so check the raw value too. Browsers never send a fragment in Origin.
 				u.Fragment != "" || strings.Contains(origin, "#") {
-				return Config{}, fmt.Errorf("%s must list origins such as https://ownsand.delino.io", EnvCORSOrigins)
+				return Config{}, fmt.Errorf("%s must list origins such as https://console.delino.io", EnvCORSOrigins)
 			}
 			// Store the form that a browser sends in the Origin header (lower-case host, no
 			// default port), because the CORS middleware matches the header exactly.
 			canonical, ok := weborigin.Canonical(u)
 			if !ok {
-				return Config{}, fmt.Errorf("%s must list origins such as https://ownsand.delino.io", EnvCORSOrigins)
+				return Config{}, fmt.Errorf("%s must list origins such as https://console.delino.io", EnvCORSOrigins)
 			}
 			// A browser sends an internationalized host in Punycode, so an origin in its
 			// Unicode spelling would never match the Origin header.

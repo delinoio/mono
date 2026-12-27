@@ -22,9 +22,9 @@
 // 127.0.0.1:18400. When METRICS_ADDR is unset, the launcher sets the
 // development metrics port 127.0.0.1:19400. When CORS_ORIGINS is unset, it
 // allows the console's development origins in addition to the production
-// origin: http://127.0.0.1:13400 (the fixed console port) and
-// https://sandrun.delino.localhost and http://sandrun.delino.localhost (the
-// portless URLs that the console will use, like ownsand-console). When
+// origin: http://127.0.0.1:14100 (the fixed console port) and
+// https://console.delino.localhost and http://console.delino.localhost (the
+// portless URLs for Console). When
 // ALLOW_DIRECT_CLIENT_ADDRESS is unset, it sets it to true: the development
 // server is reached directly, so the TCP peer is the client address for rate
 // limits. TRUST_PROXY_CLIENT_ADDRESS=true still takes precedence.
@@ -75,11 +75,11 @@ const BuildMessage = Object.freeze({
 });
 const StartPhase = "start-phase";
 const DevelopmentConsoleOrigins = Object.freeze([
-  "http://127.0.0.1:13400",
-  "https://sandrun.delino.localhost",
-  "http://sandrun.delino.localhost",
+  "http://127.0.0.1:14100",
+  "https://console.delino.localhost",
+  "http://console.delino.localhost",
 ]);
-const ProductionConsoleOrigin = "https://sandrun.delino.io";
+const ProductionConsoleOrigin = "https://console.delino.io";
 const DevelopmentMetricsAddr = "127.0.0.1:19400";
 
 export function resolveChildEnv(baseEnv, platform = process.platform) {
@@ -89,18 +89,7 @@ export function resolveChildEnv(baseEnv, platform = process.platform) {
   applyEnvDefault(
     env,
     "CORS_ORIGINS",
-    [
-      ProductionConsoleOrigin,
-      ...DevelopmentConsoleOrigins,
-      ...(env.ACCOUNTS_API_URL
-        ? [
-            "https://console.delino.io",
-            "http://127.0.0.1:14100",
-            "https://console.delino.localhost",
-            "http://console.delino.localhost",
-          ]
-        : []),
-    ].join(","),
+    [ProductionConsoleOrigin, ...DevelopmentConsoleOrigins].join(","),
     platform,
   );
   applyAbsoluteTemporaryDirs(env, platform);

@@ -22,18 +22,18 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestCORS(t *testing.T) {
-	h := NewHandler(Options{CORSOrigins: []string{"https://sandrun.delino.io"}, Mounts: []Mount{{Path: "/x/", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})}}})
+	h := NewHandler(Options{CORSOrigins: []string{"https://console.delino.io"}, Mounts: []Mount{{Path: "/x/", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})}}})
 	pre := httptest.NewRequest(http.MethodOptions, "/x/y", nil)
-	pre.Header.Set("Origin", "https://sandrun.delino.io")
+	pre.Header.Set("Origin", "https://console.delino.io")
 	pre.Header.Set("Access-Control-Request-Method", "POST")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, pre)
-	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "https://sandrun.delino.io" ||
+	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "https://console.delino.io" ||
 		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Connect-Protocol-Version") {
 		t.Fatalf("preflight = %d %v", rec.Code, rec.Header())
 	}
 	evil := httptest.NewRequest(http.MethodOptions, "/x/y", nil)
-	evil.Header.Set("Origin", "https://evil.example")
+	evil.Header.Set("Origin", "https://sandrun.delino.io")
 	evil.Header.Set("Access-Control-Request-Method", "POST")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, evil)
@@ -47,7 +47,7 @@ func TestCORSMatchesBrowserSerializedOrigin(t *testing.T) {
 		config.EnvDatabaseURL: "postgres://sandrun@127.0.0.1/sandrun",
 		config.EnvLogtoIssuer: "https://tenant.logto.app/oidc",
 		config.EnvSecretKeys:  "k1:" + base64.StdEncoding.EncodeToString(make([]byte, 32)),
-		config.EnvCORSOrigins: "HTTPS://SandRun.Delino.io:443",
+		config.EnvCORSOrigins: "HTTPS://Console.Delino.io:443",
 	}
 	cfg, err := config.Load(func(name string) (string, bool) {
 		value, ok := env[name]
@@ -63,9 +63,9 @@ func TestCORSMatchesBrowserSerializedOrigin(t *testing.T) {
 		allow  string
 		vary   string
 	}{
-		{"https://sandrun.delino.io", http.StatusNoContent, "https://sandrun.delino.io", "Origin"},
-		{"https://sandrun.delino.io:8443", http.StatusForbidden, "", "Origin"},
-		{"http://sandrun.delino.io", http.StatusForbidden, "", "Origin"},
+		{"https://console.delino.io", http.StatusNoContent, "https://console.delino.io", "Origin"},
+		{"https://console.delino.io:8443", http.StatusForbidden, "", "Origin"},
+		{"http://console.delino.io", http.StatusForbidden, "", "Origin"},
 	} {
 		req := httptest.NewRequest(http.MethodOptions, "/healthz", nil)
 		req.Header.Set("Origin", tc.origin)
@@ -188,7 +188,7 @@ func TestHandleRejectsHostlessHeadHealthz(t *testing.T) {
 // response without CORS headers to a request from an allowed origin, and that
 // it keeps a Vary token that a handler sets.
 func TestCORSVaryOriginOnEveryResponse(t *testing.T) {
-	const allowed = "https://sandrun.delino.io"
+	const allowed = "https://console.delino.io"
 	h := NewHandler(Options{CORSOrigins: []string{allowed}, Mounts: []Mount{{Path: "/x/", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept-Encoding")
 		w.WriteHeader(http.StatusTeapot)
