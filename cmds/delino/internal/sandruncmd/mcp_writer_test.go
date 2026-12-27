@@ -7,7 +7,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"runtime"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -150,6 +154,187 @@ func TestAbandonableWriterKeepsProgressingWriteAfterInputEnds(t *testing.T) {
 	}
 	if sink.buf.Len() != len(frame) {
 		t.Fatalf("sink received %d bytes, want %d", sink.buf.Len(), len(frame))
+	}
+}
+
+// trickleWriter accepts its input 1 KiB per step and returns from Write only
+// after it accepted all of it, like a blocking pipe that a slow reader drains.
+type trickleWriter struct {
+	step time.Duration
+	buf  bytes.Buffer
+}
+
+func (s *trickleWriter) Write(p []byte) (int, error) {
+	for off := 0; off < len(p); off += 1 << 10 {
+		time.Sleep(s.step)
+		s.buf.Write(p[off:min(off+1<<10, len(p))])
+	}
+	return len(p), nil
+}
+
+// A client that accepts 16 KiB of a frame more slowly than the grace period
+// still keeps reading, so the frame must arrive whole. It must also arrive
+// whole while the input is open, where the grace period does not apply.
+func TestAbandonableWriterKeepsSlowlyDrainedFrameWhole(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		inputEnded bool
+		step       time.Duration
+	}{
+		// 16 KiB takes 800 ms, longer than the grace period of 500 ms.
+		{"input ended", true, 50 * time.Millisecond},
+		// Every single KiB takes longer than the grace period.
+		{"input open", false, time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				sink := &trickleWriter{step: tc.step}
+				w := newAbandonableWriter(t.Context(), sink)
+				// A failed Write leaves the sink writing: let it finish, so
+				// that the test reports the failure instead of a deadlock.
+				defer time.Sleep(time.Minute)
+				defer func() { _ = w.Close() }()
+				w.grace = 500 * time.Millisecond
+				if tc.inputEnded {
+					w.InputEnded()
+				}
+				frame := bytes.Repeat([]byte("0123456789abcdef"), 2<<10)
+				n, err := w.Write(frame)
+				if err != nil || n != len(frame) {
+					t.Fatalf("Write = %d, %v, want the whole frame", n, err)
+				}
+				if !bytes.Equal(sink.buf.Bytes(), frame) {
+					t.Fatalf("sink received %d bytes that differ from the %d byte frame", sink.buf.Len(), len(frame))
+				}
+			})
+		})
+	}
+}
+
+// stoppingWriter accepts its first write and then blocks until release is
+// closed, like a client that stops reading.
+type stoppingWriter struct {
+	release         chan struct{}
+	calls, accepted atomic.Int64
+}
+
+func (s *stoppingWriter) Write(p []byte) (int, error) {
+	if s.calls.Add(1) > 1 {
+		<-s.release
+	}
+	s.accepted.Add(int64(len(p)))
+	return len(p), nil
+}
+
+func TestAbandonableWriterReportsAcceptedBytesOfAbandonedFrame(t *testing.T) {
+	t.Parallel()
+	const grace = 500 * time.Millisecond
+	for _, tc := range []struct {
+		name    string
+		abandon func(cancel context.CancelFunc, w *abandonableWriter)
+		// after is how long the abandonment takes.
+		after time.Duration
+	}{
+		{"stall", func(context.CancelFunc, *abandonableWriter) {}, grace},
+		{"context", func(cancel context.CancelFunc, _ *abandonableWriter) { cancel() }, 0},
+		{"close", func(_ context.CancelFunc, w *abandonableWriter) { _ = w.Close() }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				sink := &stoppingWriter{release: make(chan struct{})}
+				w := newAbandonableWriter(ctx, sink)
+				defer func() { _ = w.Close() }()
+				w.grace = grace
+				w.InputEnded()
+				start := time.Now()
+				type result struct {
+					n   int
+					err error
+				}
+				done := make(chan result, 1)
+				go func() {
+					n, err := w.Write(make([]byte, 8*writeChunkSize))
+					done <- result{n, err}
+				}()
+				synctest.Wait()
+				tc.abandon(cancel, w)
+				res := <-done
+				if !errors.Is(res.err, io.ErrClosedPipe) {
+					t.Errorf("Write error = %v, want %v", res.err, io.ErrClosedPipe)
+				}
+				if got := sink.accepted.Load(); int64(res.n) != got || got != writeChunkSize {
+					t.Errorf("Write = %d with %d bytes accepted, want %d for both", res.n, got, writeChunkSize)
+				}
+				if got := time.Since(start); got != tc.after {
+					t.Errorf("Write was released after %v, want %v", got, tc.after)
+				}
+				if n, err := w.Write([]byte("later")); n != 0 || !errors.Is(err, io.ErrClosedPipe) {
+					t.Errorf("Write after abandonment = %d, %v, want 0, %v", n, err, io.ErrClosedPipe)
+				}
+				close(sink.release)
+				synctest.Wait()
+				if got := sink.calls.Load(); got != 2 {
+					t.Errorf("underlying writes = %d, want only the one in flight after the accepted one", got)
+				}
+			})
+		})
+	}
+}
+
+// A real pipe makes room for a blocked write in its own units, so this checks
+// the chunk size against the kernel with the default grace period.
+func TestAbandonableWriterKeepsFrameWholeOnSlowlyDrainedPipe(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("depends on the buffer behavior of a Linux pipe")
+	}
+	r, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer pw.Close()
+
+	// The reader takes 4 KiB per second until the write returns, then the
+	// rest at once.
+	written := make(chan struct{})
+	received := make(chan int, 1)
+	go func() {
+		total, buf := 0, make([]byte, 1<<10)
+		for {
+			select {
+			case <-written:
+			case <-time.After(250 * time.Millisecond):
+			}
+			n, err := r.Read(buf)
+			total += n
+			if err != nil {
+				received <- total
+				return
+			}
+		}
+	}()
+
+	w := newAbandonableWriter(t.Context(), pw)
+	defer func() { _ = w.Close() }()
+	w.InputEnded()
+	// More than the 64 KiB that the pipe buffers, by one byte past 80 KiB.
+	frame := make([]byte, 80<<10+1)
+	n, err := w.Write(frame)
+	close(written)
+	if err != nil || n != len(frame) {
+		t.Fatalf("Write = %d, %v, want the whole frame", n, err)
+	}
+	if err := pw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-received; got != len(frame) {
+		t.Fatalf("reader received %d bytes, want %d", got, len(frame))
 	}
 }
 
