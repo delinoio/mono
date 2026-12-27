@@ -5,7 +5,7 @@
 // not report that driver. The real script runs against stubbed `docker`,
 // `dockerd`, `systemctl`, `timeout` and route guard commands. The `timeout`
 // stub only runs the query, so these fixtures also run without GNU coreutils;
-// `deploy-scripts.test.mjs` covers the query deadline.
+// `vps-host-scripts.test.mjs` covers the query deadline.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
