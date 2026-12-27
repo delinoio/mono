@@ -55,6 +55,7 @@ export function plan(root = process.cwd(), branch = "HEAD") {
   const tagged = manifest(ref);
   const revision = git("log", "-1", "--format=%P", ref);
   const message = git("log", "-1", "--format=%B", ref);
+  const lines = message.split("\n");
   const record = git(
     "log",
     "--first-parent",
@@ -71,8 +72,8 @@ export function plan(root = process.cwd(), branch = "HEAD") {
     git("for-each-ref", "--format=%(contents:subject)", ref) !==
       `${tag} deployed from ${revision}` ||
     !message.startsWith("chore(release): version deployed packages\n") ||
-    !message.split("\n").includes("- " + tag) ||
-    !message.split("\n").includes("Deployed revision: " + revision) ||
+    (!lines.includes("- `" + tag + "`") && !lines.includes("- " + tag)) ||
+    !lines.includes("Deployed revision: " + revision) ||
     !/^Deployment run: [0-9]+$/m.test(message) ||
     message !== record
   )
