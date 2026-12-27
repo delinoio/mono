@@ -92,7 +92,7 @@ Coding agents use [`e2e mcp`](https://e2e.com/docs/reference/mcp) to open a live
 
 ## Local Console exploration
 
-The [local Console Bug Bash](repository-qa-contract.md) runs the integrated shell, Accounts and all five product APIs. It is an opt-in exception to the per-app dev server and suite layout. The Compose launcher owns startup and teardown. Only `apps/console/e2e/browser.ts` imports the web engine's exact `playwright-core` version to launch and close Chromium with the stack's DNS, proxy and certificate settings. The `@e2e-dev/web` engine connects over CDP and owns browser contexts, navigation, interactions and checks. Both `run` and `explore` from `e2e/runner` use the same `test.setup` to sign in and save a session for that run. Only exploration uses the Codex ACP executor. No Turbo test task or CI job invokes the Bug Bash.
+The [local Console Bug Bash](repository-qa-contract.md) runs the integrated shell, Accounts and all five product APIs. It is an opt-in exception to the per-app dev server and suite layout. The Compose launcher owns startup and teardown. Its local runner selects `apps/console/e2e/bug-bash.ts` explicitly so CI does not collect it with the standard `*.e2e.ts` suites. Only `apps/console/e2e/browser.ts` imports the web engine's exact `playwright-core` version to launch and close Chromium with the stack's DNS, proxy and certificate settings. The `@e2e-dev/web` engine connects over CDP and owns browser contexts, navigation, interactions and checks. Both `run` and `explore` from `e2e/runner` use the same `test.setup` to sign in and save a session for that run. Only exploration uses the Codex ACP executor. No Turbo test task or CI job invokes the Bug Bash.
 
 ## Replay cache
 

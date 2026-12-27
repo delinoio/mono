@@ -34,7 +34,7 @@ export function config(
 ): E2EConfig {
   return {
     projectId: "@apps/console",
-    tests: "apps/console/e2e/bug-bash.e2e.ts",
+    tests: "apps/console/e2e/bug-bash.ts",
     output: relative(root, output),
     reporters: ["list", "markdown"],
     cache: "off",
