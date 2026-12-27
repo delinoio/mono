@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { describe, test } from "@e2e-dev/web";
+import { afterAll, beforeAll, describe, test } from "@e2e-dev/web";
 import registry from "../i18n/locales.json" with { type: "json" };
+import { checkClosestFile, expectedNotFoundLanguage } from "./closest-file-404";
 import { notFoundReferenceProblems } from "./not-found-references";
 import { PRODUCTION_BUILD_TEST_TIMEOUT } from "./production-build-timeout";
 import { rspressBin } from "./rspress-bin";
@@ -943,37 +944,58 @@ async function checkConsoleLinks(outDir: string) {
   }
 }
 
-describe("production Markdown discovery", () => {
-  test("advertises Markdown on content pages and omits discovery from the 404 page", async () => {
+describe("closest-file 404 fallback emulation", () => {
+  test("picks the language of the leading route segment only", () => {
+    assert.equal(expectedNotFoundLanguage("/ko/guide/x"), "ko");
+    assert.equal(expectedNotFoundLanguage("/zh-Hans/x"), "zh-Hans");
+    assert.equal(expectedNotFoundLanguage("/pt-BR/"), "pt-BR");
+    assert.equal(expectedNotFoundLanguage("/guide/ko"), "en");
+    assert.equal(expectedNotFoundLanguage("/guide/ko/x"), "en");
+    assert.equal(expectedNotFoundLanguage("/ko/ja/x"), "ko");
+    assert.equal(expectedNotFoundLanguage("/"), "en");
+  });
+});
+
+describe("production site", { parallel: false }, () => {
+  let outDir: string;
+  beforeAll(async () => {
     test.setTimeout(PRODUCTION_BUILD_TEST_TIMEOUT);
-    const outDir = await mkdtemp(join(tmpdir(), "delino-docs-artifacts-"));
-    try {
-      await run(
-        process.execPath,
-        [rspressBin(), "build", "--config", configPath],
-        {
-          cwd: appDirectory,
-          env: { ...process.env, DELINO_DOCS_ARTIFACT_TEST_OUT_DIR: outDir },
-          timeout: 240_000,
-        },
-      );
-      await checkLogos(outDir);
-      await checkMarkdownDiscovery(outDir);
-      await checkMarkdownPreambles(outDir, [
-        "index.md",
-        "guide/introduction.md",
-        "guide/getting-started.md",
-      ]);
-      await checkSitemap(outDir);
-      await checkLlmsTxtLocalization(outDir);
-      await checkBundleContent(outDir);
-      await checkHomeSiblingLinks(outDir);
-      await checkFeaturesHeading(outDir);
-      await checkConsoleLinks(outDir);
-      await checkDescriptionMeta(outDir);
-    } finally {
-      await rm(outDir, { recursive: true, force: true });
-    }
+    outDir = await mkdtemp(join(tmpdir(), "delino-docs-artifacts-"));
+    await run(
+      process.execPath,
+      [rspressBin(), "build", "--config", configPath],
+      {
+        cwd: appDirectory,
+        env: { ...process.env, DELINO_DOCS_ARTIFACT_TEST_OUT_DIR: outDir },
+        timeout: 240_000,
+      },
+    );
+  });
+  afterAll(async () => {
+    if (outDir) await rm(outDir, { recursive: true, force: true });
+  });
+
+  test("serve the page of the missing URL's language through the closest-file fallback", async ({
+    browser,
+  }) => {
+    await checkClosestFile(outDir, browser);
+  });
+
+  test("advertises Markdown on content pages and omits discovery from the 404 page", async () => {
+    await checkLogos(outDir);
+    await checkMarkdownDiscovery(outDir);
+    await checkMarkdownPreambles(outDir, [
+      "index.md",
+      "guide/introduction.md",
+      "guide/getting-started.md",
+    ]);
+    await checkSitemap(outDir);
+    await checkLlmsTxtLocalization(outDir);
+    await checkBundleContent(outDir);
+    await checkHomeSiblingLinks(outDir);
+    await checkFeaturesHeading(outDir);
+    await checkConsoleLinks(outDir);
+    await checkDescriptionMeta(outDir);
   });
 });
 
