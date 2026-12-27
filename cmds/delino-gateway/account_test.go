@@ -170,7 +170,9 @@ func TestReadKeyOptions(t *testing.T) {
 		t.Errorf("sign-in: %v %q", err, notice.String())
 	}
 
-	t.Setenv("DISPLAY", "")
+	// An SSH session has no browser on every system. macOS and Windows do not
+	// read DISPLAY.
+	t.Setenv("SSH_TTY", "/dev/pts/0")
 	refused("no browser", "", openRouter)
 }
 
