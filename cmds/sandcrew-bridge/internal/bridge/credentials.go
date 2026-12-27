@@ -20,13 +20,17 @@ func (b *Bridge) holdCredential(watcher *credwatch.Watcher) {
 	b.credWatch = watcher
 }
 
+// reportCredentialWatchFailed writes the bridge_error for a failed credential
+// read. The message holds no error text, because it can name a path.
+func (b *Bridge) reportCredentialWatchFailed(err error) {
+	b.logger.Warn("credential watch failed", "error_kind", "CREDENTIAL_WATCH_FAILED", "error", err)
+	b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_CREDENTIAL_WATCH_FAILED, "the credential file cannot be watched")
+}
+
 // watchCredential runs watcher, which was created with err before the
 // agent started.
 func (b *Bridge) watchCredential(ctx context.Context, watcher *credwatch.Watcher, err error) {
-	watchFailed := func(err error) {
-		b.logger.Warn("credential watch failed", "error_kind", "CREDENTIAL_WATCH_FAILED", "error", err)
-		b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_CREDENTIAL_WATCH_FAILED, "the credential file cannot be watched")
-	}
+	watchFailed := b.reportCredentialWatchFailed
 	if err != nil {
 		watchFailed(err)
 		return
@@ -106,9 +110,15 @@ func (b *Bridge) flushCredential() {
 			return
 		}
 		if r.err != nil {
-			// A running watcher reported its first failure with
-			// CREDENTIAL_WATCH_FAILED.
 			b.logger.Warn("the final credential check failed", "error", r.err)
+			// The watcher reports the first failure of a failing period
+			// while it runs. The final check is the first failure of its
+			// period when every earlier check succeeded or the watcher never
+			// ran (a held watcher), so it reports that failure itself.
+			var failure *credwatch.ReadFailure
+			if errors.As(r.err, &failure) && !failure.Reported {
+				b.reportCredentialWatchFailed(r.err)
+			}
 			return
 		}
 		if r.changed {

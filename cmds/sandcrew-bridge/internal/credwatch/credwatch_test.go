@@ -610,3 +610,72 @@ func TestCheckFinalSkipsIncompleteContent(t *testing.T) {
 		t.Fatalf("CheckFinal() of a missing file = %v, %v, want no change", changed, err)
 	}
 }
+
+// CheckFinal reports through ReadFailure.Reported whether its failing period
+// was reported already, so the caller writes one report per period.
+func TestCheckFinalTellsWhetherAFailingPeriodWasReported(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(path, []byte(`{"tokens":"one"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := New(path, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := false
+	w.open = failOpen(&fail, os.ErrPermission)
+	reported := func(t *testing.T) bool {
+		t.Helper()
+		_, _, err := w.CheckFinal()
+		var failure *ReadFailure
+		if !errors.As(err, &failure) || !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("CheckFinal() error = %v, want a read failure with a permission error", err)
+		}
+		return failure.Reported
+	}
+
+	// Every earlier check succeeded: the final check starts the period.
+	fail = true
+	if reported(t) {
+		t.Fatal("the first failure of a period is marked as reported")
+	}
+	// A second final check of the same uninterrupted period is reported.
+	if !reported(t) {
+		t.Fatal("a failure inside a reported period is not marked as reported")
+	}
+	// A successful check, also of a missing file, ends the period.
+	fail = false
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.CheckFinal(); err != nil {
+		t.Fatalf("CheckFinal() of a missing file = %v", err)
+	}
+	if err := os.WriteFile(path, []byte(`{"tokens":"one"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fail = true
+	if reported(t) {
+		t.Fatal("a failure after a successful check is marked as reported")
+	}
+
+	// A failure that Run reported belongs to the same period.
+	w2, err := New(path, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail2 := true
+	w2.open = failOpen(&fail2, os.ErrPermission)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	seen := 0
+	w2.Run(ctx, Handlers{Error: func(error) { seen++ }})
+	if seen != 1 {
+		t.Fatalf("Run reported %d failures, want 1", seen)
+	}
+	_, _, err = w2.CheckFinal()
+	var failure *ReadFailure
+	if !errors.As(err, &failure) || !failure.Reported {
+		t.Fatalf("CheckFinal() after a reported failure = %v, want a reported failure", err)
+	}
+}
