@@ -90,7 +90,15 @@ Logto rotates the refresh token on each use. When a spent refresh token returns,
 - A command that is canceled during the token request returns at once. The request still finishes, for at most 30 seconds, and the process waits up to 10 seconds for it before it exits.
 - When another command signed out or signed in again, a running command does not use its old tokens, even when they are still valid. It therefore reads the stored sign-in again each time it needs an access token. It reports the change and tells the user what to do.
 
-`delino logout` takes the same lock, deletes the stored sign-in and then revokes it. When Logto does not confirm the revocation, the command prints a warning and succeeds. An interrupt before the deletion keeps the stored sign-in. An interrupt during the revocation prints the same warning and exits with `130`. When the keychain does not delete the entry of the refresh token, the command still sends the revocation. It then fails and tells the user to delete the entry. An access token stays valid until it expires.
+`delino logout` takes the same lock, reads the refresh token, deletes the stored sign-in and then revokes it. Without a stored sign-in, it succeeds and sends no revocation.
+
+- When Logto does not confirm a revocation that the command sent, the command prints a warning and succeeds. The warning never reports a revocation that the command did not send.
+- When the keychain cannot be read (for example, it is locked or does not answer in 20 seconds), the command keeps the stored sign-in and sends no revocation. It fails and says that the logout is not complete. A later `delino logout` can then revoke the token. To remove the sign-in without a revocation, delete `credentials.json`. A credential file that cannot be read also stays, with the same kind of failure.
+- When there is no token to revoke, the command deletes the credential file, sends no revocation, fails and says that the logout is not complete. This applies when the keychain answers that it holds no token for the sign-in and when the credential file is not valid. In the second case the message also tells the user to delete a keychain entry that can remain.
+- An interrupt before the deletion keeps the stored sign-in. An interrupt during the revocation prints the warning and exits with `130`. An interrupt after the deletion and before the request, for example while the keychain waits to delete the entry, says that no revocation was sent and exits with `130`.
+- When the keychain does not delete the entry of the refresh token, the command still sends the revocation. It then fails and tells the user to delete the entry.
+
+An access token stays valid until it expires.
 
 ## Storage
 

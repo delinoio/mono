@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zalando/go-keyring"
+
 	"github.com/delinoio/mono/cmds/delino/internal/signin"
 	"github.com/delinoio/mono/cmds/delino/internal/signin/signintest"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
@@ -165,6 +167,28 @@ func TestLogoutWithoutConfirmedRevocation(t *testing.T) {
 	l.FailRevocation(true)
 	if r := run(t.Context(), env, "logout"); r.code != ExitOK || r.stderr != "warning: "+signin.NotRevoked+"\nSigned out.\n" {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// A keychain that cannot be read keeps the sign-in, so the command must neither
+// report a revocation nor claim that the user signed out.
+func TestLogoutWithoutAReadableKeychain(t *testing.T) {
+	keyring.MockInit()
+	l := signintest.NewLogto(t)
+	env := l.Env(t.TempDir())
+	env[term.EnvNoColor] = "1"
+	delete(env, signin.EnvLoginStore)
+	if r := run(t.Context(), env, "login"); r.code != ExitOK {
+		t.Fatalf("login: %+v", r)
+	}
+	keyring.MockInitWithError(errors.New("locked"))
+	t.Cleanup(keyring.MockInit)
+	r := run(t.Context(), env, "logout")
+	if r.code != ExitError || !strings.HasPrefix(r.stderr, "error: the logout is not complete: cannot read the OS keychain") || strings.Contains(r.stderr, "Signed out.") || strings.Contains(r.stderr, signin.NotRevoked) {
+		t.Fatalf("logout: %+v", r)
+	}
+	if r := run(t.Context(), env, "whoami"); r.code != ExitOK {
+		t.Fatalf("whoami: %+v", r)
 	}
 }
 
