@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -1277,6 +1278,62 @@ func setWindowsHidden(t *testing.T, path string) {
 	}
 }
 
+// runWindowsProbe runs the production probe command against path. It returns
+// the output, the exit code, and the path that the command uses for the
+// archive of a directory. env adds variables to the guest environment.
+func runWindowsProbe(t *testing.T, path string, env ...string) (string, int, string) {
+	t.Helper()
+	args, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, opProbe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), "probe.tar")
+	res := runFixture(t, "guest probe "+path, func(ctx context.Context) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd.Env = append(append(os.Environ(), env...), guestEnvPath+"="+path, guestEnvDLArchive+"="+archive)
+		return cmd
+	})
+	var exit *exec.ExitError
+	switch {
+	case res.Err == nil:
+		return strings.TrimSpace(string(res.Stdout)), 0, archive
+	case errors.As(res.Err, &exit):
+		return strings.TrimSpace(string(res.Stdout)), exit.ExitCode(), archive
+	default:
+		t.Fatal(res.Err)
+		return "", 0, ""
+	}
+}
+
+// readTarFiles returns the contents of the regular files of a tar archive by
+// their cleaned names.
+func readTarFiles(t *testing.T, archive string) map[string]string {
+	t.Helper()
+	file, err := os.Open(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	contents := map[string]string{}
+	for tr := tar.NewReader(file); ; {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return contents
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Typeflag != tar.TypeReg {
+			continue
+		}
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		contents[path.Clean(header.Name)] = string(body)
+	}
+}
+
 // TestWindowsGuestProbeHiddenFile runs the production probe command against
 // files and directories with and without the Hidden attribute. The hidden
 // entries must report the same result as the visible ones.
@@ -1309,32 +1366,6 @@ func TestWindowsGuestProbeHiddenFile(t *testing.T) {
 	hiddenDir := mkdir("hidden-dir")
 	setWindowsHidden(t, hiddenDir)
 
-	// probe returns the output, the exit code, and the path that the command
-	// uses for the archive of a directory.
-	probe := func(t *testing.T, path string) (string, int, string) {
-		t.Helper()
-		args, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, opProbe)
-		if err != nil {
-			t.Fatal(err)
-		}
-		archive := filepath.Join(t.TempDir(), "probe.tar")
-		res := runFixture(t, "guest probe "+path, func(ctx context.Context) *exec.Cmd {
-			cmd := exec.CommandContext(ctx, args[0], args[1:]...)
-			cmd.Env = append(os.Environ(), guestEnvPath+"="+path, guestEnvDLArchive+"="+archive)
-			return cmd
-		})
-		var exit *exec.ExitError
-		switch {
-		case res.Err == nil:
-			return strings.TrimSpace(string(res.Stdout)), 0, archive
-		case errors.As(res.Err, &exit):
-			return strings.TrimSpace(string(res.Stdout)), exit.ExitCode(), archive
-		default:
-			t.Fatal(res.Err)
-			return "", 0, ""
-		}
-	}
-
 	for _, tc := range []struct {
 		name string
 		path string
@@ -1346,7 +1377,7 @@ func TestWindowsGuestProbeHiddenFile(t *testing.T) {
 		{name: "missing file", path: filepath.Join(root, "missing.txt"), code: exitNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, code, _ := probe(t, tc.path)
+			out, code, _ := runWindowsProbe(t, tc.path)
 			if code != tc.code || out != tc.want {
 				t.Fatalf("probe = %q exit %d, want %q exit %d", out, code, tc.want, tc.code)
 			}
@@ -1359,7 +1390,7 @@ func TestWindowsGuestProbeHiddenFile(t *testing.T) {
 		{name: "hidden directory", path: hiddenDir},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, code, archive := probe(t, tc.path)
+			out, code, archive := runWindowsProbe(t, tc.path)
 			info, err := os.Stat(archive)
 			if err != nil {
 				t.Fatalf("probe = %q exit %d, no archive: %v", out, code, err)
@@ -1367,29 +1398,7 @@ func TestWindowsGuestProbeHiddenFile(t *testing.T) {
 			if want := "dir " + strconv.FormatInt(info.Size(), 10); code != 0 || out != want {
 				t.Fatalf("probe = %q exit %d, want %q exit 0", out, code, want)
 			}
-			file, err := os.Open(archive)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer file.Close()
-			contents := map[string]string{}
-			for tr := tar.NewReader(file); ; {
-				header, err := tr.Next()
-				if errors.Is(err, io.EOF) {
-					break
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				if header.Typeflag != tar.TypeReg {
-					continue
-				}
-				body, err := io.ReadAll(tr)
-				if err != nil {
-					t.Fatal(err)
-				}
-				contents[path.Clean(header.Name)] = string(body)
-			}
+			contents := readTarFiles(t, archive)
 			if got, ok := contents["inner.txt"]; !ok || got != "inner" {
 				t.Fatalf("archive files = %q, want inner.txt with content %q", contents, "inner")
 			}
@@ -1425,4 +1434,172 @@ func TestWindowsGuestDownloadHiddenFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+// windowsLongParent is a slash-separated directory that is longer than
+// MAX_PATH (260) characters below any workspace.
+var windowsLongParent = strings.Repeat(strings.Repeat("d", 100)+"/", 2) + strings.Repeat("d", 100)
+
+// windowsPathOfLength returns a path below root that has exactly length
+// characters.
+func windowsPathOfLength(t *testing.T, root string, length int) string {
+	t.Helper()
+	p := root
+	for length-len(p) > 102 {
+		p = filepath.Join(p, strings.Repeat("d", 100))
+	}
+	name := length - len(p) - 1
+	if name < 1 {
+		t.Fatalf("root %s leaves no room for a path of %d characters", root, length)
+	}
+	p = filepath.Join(p, strings.Repeat("f", name))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestWindowsGuestProbeLongPath runs the production probe against paths of
+// MAX_PATH (260) or more characters, which Windows PowerShell 5.1 reports as
+// not found, and against 259-character paths.
+func TestWindowsGuestProbeLongPath(t *testing.T) {
+	t.Parallel()
+	ws := t.TempDir()
+	long := func(rel string) string { return ws + `\` + filepath.FromSlash(windowsLongParent+"/"+rel) }
+	// The probe passes the path of a long directory to cmd.exe, which must not
+	// expand or split the characters of this name.
+	const special = "a & %TEMP% ^! (x)"
+	deep := "sub/" + strings.Repeat("e", 100) + "/deep.txt"
+	for rel, contents := range map[string]string{
+		"file.txt": "long", "hidden.txt": "long", "dir/inner.txt": "inner",
+		"dir/" + deep: "deep", special + "/inner.txt": "inner", "hidden-dir/inner.txt": "inner",
+	} {
+		writeWindowsWorkspaceFile(t, ws, windowsLongParent+"/"+rel, contents)
+	}
+	setWindowsHidden(t, long("hidden.txt"))
+	setWindowsHidden(t, long("hidden-dir"))
+	limitFile := windowsPathOfLength(t, filepath.Join(ws, "limit-file"), 259)
+	if err := os.WriteFile(limitFile, []byte("long"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	limitDir := windowsPathOfLength(t, filepath.Join(ws, "limit-dir"), 259)
+	if err := os.Mkdir(limitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(limitDir, "inner.txt"), []byte("inner"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Windows does not resolve these segments in the \\?\ form.
+	dotted := ws + "/" + windowsLongParent + "/./missing/.."
+
+	for _, tc := range []struct {
+		name string
+		path string
+		want string
+		code int
+	}{
+		{name: "file", path: long("file.txt"), want: "file 4"},
+		{name: "hidden file", path: long("hidden.txt"), want: "file 4"},
+		{name: "file with forward slashes and dot segments", path: dotted + "/file.txt", want: "file 4"},
+		{name: "extended-length file", path: `\\?\` + long("file.txt"), want: "file 4"},
+		{name: "259-character file", path: limitFile, want: "file 4"},
+		{name: "missing file", path: long("missing.txt"), code: exitNotFound},
+		{name: "missing parent", path: long("missing/file.txt"), code: exitNotFound},
+		{name: "below a file", path: long("file.txt/child"), code: exitNotFound},
+		{name: "file with a trailing separator", path: long("file.txt") + `\`, code: exitNotFound},
+		{name: "wildcard", path: long("*"), code: exitNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if len(tc.path) < 259 {
+				t.Fatalf("path has %d characters", len(tc.path))
+			}
+			out, code, _ := runWindowsProbe(t, tc.path)
+			if code != tc.code || out != tc.want {
+				t.Fatalf("probe = %q exit %d, want %q exit %d", out, code, tc.want, tc.code)
+			}
+		})
+	}
+	inner := map[string]string{"inner.txt": "inner"}
+	all := map[string]string{"inner.txt": "inner", deep: "deep"}
+	for _, tc := range []struct {
+		name string
+		path string
+		want map[string]string
+	}{
+		{name: "directory", path: long("dir"), want: all},
+		{name: "directory with dot segments", path: dotted + "/dir/", want: all},
+		{name: "directory with cmd.exe characters", path: long(special), want: inner},
+		{name: "hidden directory", path: long("hidden-dir"), want: inner},
+		{name: "extended-length directory", path: `\\?\` + long("dir"), want: all},
+		{name: "259-character directory", path: limitDir, want: inner},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			out, code, archive := runWindowsProbe(t, tc.path, "TEMP="+tmp, "TMP="+tmp)
+			info, err := os.Stat(archive)
+			if err != nil {
+				t.Fatalf("probe = %q exit %d, no archive: %v", out, code, err)
+			}
+			if want := "dir " + strconv.FormatInt(info.Size(), 10); code != 0 || out != want {
+				t.Fatalf("probe = %q exit %d, want %q exit 0", out, code, want)
+			}
+			if got := readTarFiles(t, archive); !maps.Equal(got, tc.want) {
+				t.Fatalf("archive files = %q, want %q", got, tc.want)
+			}
+			// The temporary junction is gone, and its target is not.
+			if left, err := filepath.Glob(filepath.Join(tmp, "sandrun-download-*")); err != nil || len(left) != 0 {
+				t.Fatalf("temporary junctions = %q, %v", left, err)
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Clean(tc.path), "inner.txt")); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestWindowsGuestDownloadLongPath downloads a file and a directory whose
+// guest paths have MAX_PATH (260) or more characters, and checks that an
+// absent path of that length is still reported as not found.
+func TestWindowsGuestDownloadLongPath(t *testing.T) {
+	t.Parallel()
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+	ws := ds.GetWorkspacePath()
+	writeWindowsWorkspaceFile(t, ws, windowsLongParent+"/file.txt", "long")
+	writeWindowsWorkspaceFile(t, ws, windowsLongParent+"/dir/inner.txt", "inner")
+	download := func(t *testing.T, rel, dest string) (*DownloadResult, error) {
+		t.Helper()
+		return c.Download(t.Context(), DownloadParams{
+			OrganizationID: org, DevSessionID: ds.GetDevSessionId(), GuestPath: windowsLongParent + "/" + rel, LocalPath: dest,
+		})
+	}
+	requireContents := func(t *testing.T, path, want string) {
+		t.Helper()
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("downloaded %q, %v, want %q", got, err, want)
+		}
+	}
+
+	t.Run("file", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "file.txt")
+		res, err := download(t, "file.txt", dest)
+		if err != nil || res.Directory || res.Files != 1 {
+			t.Fatalf("download = %+v, %v", res, err)
+		}
+		requireContents(t, dest, "long")
+	})
+	t.Run("directory", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "dir")
+		res, err := download(t, "dir", dest)
+		if err != nil || !res.Directory || res.Files != 1 {
+			t.Fatalf("download = %+v, %v", res, err)
+		}
+		requireContents(t, filepath.Join(dest, "inner.txt"), "inner")
+	})
+	t.Run("missing", func(t *testing.T) {
+		_, err := download(t, "missing.txt", filepath.Join(t.TempDir(), "missing.txt"))
+		if connect.CodeOf(err) != connect.CodeNotFound || !strings.Contains(err.Error(), "does not exist") {
+			t.Fatalf("download error = %v, want not_found", err)
+		}
+	})
 }
