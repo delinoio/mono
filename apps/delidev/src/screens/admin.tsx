@@ -594,7 +594,7 @@ export function AdminWorkspace({
               )}
             </SectionCard>
 
-            {isTeam && isOwnerOrAdmin ? (
+            {isTeam && isOrgOwner ? (
               <SectionCard title={t("admin.teamSettings")}>
                 <div className="inline-form">
                   <TextField
@@ -613,16 +613,14 @@ export function AdminWorkspace({
                     {t("common.save")}
                   </Button>
                 </div>
-                {isOrgOwner ? (
-                  <div className="form-actions">
-                    <Button
-                      variant={ButtonVariant.Danger}
-                      onClick={() => setDeleteOrgOpen(true)}
-                    >
-                      {t("admin.deleteOrg")}
-                    </Button>
-                  </div>
-                ) : null}
+                <div className="form-actions">
+                  <Button
+                    variant={ButtonVariant.Danger}
+                    onClick={() => setDeleteOrgOpen(true)}
+                  >
+                    {t("admin.deleteOrg")}
+                  </Button>
+                </div>
               </SectionCard>
             ) : null}
           </div>

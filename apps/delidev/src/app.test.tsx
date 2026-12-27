@@ -2824,6 +2824,78 @@ test("hides organization-role selector for organization admins while keeping mem
   });
 });
 
+test("restricts team organization renaming to organization owners", async () => {
+  const renameRequests: Record<string, unknown>[] = [];
+  const makeBackend = (callerRole: string) =>
+    new FakeBackend()
+      .on("sand_status", () => ({ configured: true, session: "one" }))
+      .on("sand_rpc", ({ path, body }) => {
+        const name = String(path).split("/").at(-1)!;
+        const org = {
+          organizationId: "org",
+          name: "Engineering",
+          slug: "engineering",
+          kind: "ORGANIZATION_KIND_TEAM",
+          membership: {
+            role: callerRole,
+            grants: [],
+          },
+        };
+        if (name === "EnsurePersonalOrganization") {
+          return { status: 200, body: JSON.stringify({ organization: org }) };
+        }
+        if (name === "ListOrganizations") {
+          return {
+            status: 200,
+            body: JSON.stringify({ organizations: [org] }),
+          };
+        }
+        if (name === "ListBillingAccounts") {
+          return {
+            status: 200,
+            body: JSON.stringify({ billingAccounts: [] }),
+          };
+        }
+        if (name === "ListSessions") {
+          return { status: 200, body: JSON.stringify({ sessions: [] }) };
+        }
+        if (name === "ListOrganizationMembers") {
+          return {
+            status: 200,
+            body: JSON.stringify({ members: [] }),
+          };
+        }
+        if (name === "RenameOrganization") {
+          renameRequests.push(body as Record<string, unknown>);
+          return { status: 200, body: JSON.stringify({}) };
+        }
+        throw { code: "internal" };
+      });
+
+  const adminView = renderApp(
+    makeBackend("ORGANIZATION_ROLE_ADMIN"),
+    "#/admin",
+  );
+  expect(await screen.findByText("No members found.")).toBeTruthy();
+  expect(screen.queryByText("Team settings")).toBeNull();
+  expect(screen.queryByLabelText("Organization name")).toBeNull();
+  adminView.unmount();
+
+  renderApp(makeBackend("ORGANIZATION_ROLE_OWNER"), "#/admin");
+  const teamSection = (await screen.findByText("Team settings")).closest(
+    "section",
+  )!;
+  const nameInput = within(teamSection).getByLabelText("Organization name");
+  const saveButton = within(teamSection).getByRole("button", { name: "Save" });
+  fireEvent.input(nameInput, { target: { value: "Platform" } });
+  fireEvent.click(saveButton);
+  await waitFor(() => expect(renameRequests).toHaveLength(1));
+  expect(renameRequests[0]).toMatchObject({
+    organizationId: "org",
+    name: "Platform",
+  });
+});
+
 test("disables SandCrew settings Save until settings load for the current organization", async () => {
   const resolvers = new Map<
     string,
