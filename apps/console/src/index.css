@@ -659,6 +659,7 @@ a:where(:not(.dui-button)):focus-visible {
 }
 
 .console-inline-select {
+  flex-shrink: 0;
   min-width: 112px;
 }
 
@@ -666,8 +667,14 @@ a:where(:not(.dui-button)):focus-visible {
   gap: 0;
 }
 
+/* Role names are a short fixed set, and translations such as "Administrator" are
+   wider than the minimum above. The trigger grows to its name instead of cutting
+   it, with tighter spacing to keep the permissions matrix narrow. */
 .console-inline-select .dui-select {
+  min-width: max-content;
   min-height: 34px;
+  padding-inline: 10px 8px;
+  gap: 6px;
   font-size: 13px;
   border-color: var(--dui-color-border-subtle);
 }
@@ -746,6 +753,13 @@ a:where(:not(.dui-button)):focus-visible {
   text-align: start;
   vertical-align: middle;
   border-bottom: 1px solid var(--dui-color-border-subtle);
+}
+
+/* Product columns are tighter so that five full role names fit on desktop. The
+   member column keeps its edge alignment with the footer. */
+.console-permissions-table thead th:not(:first-child),
+.console-permissions-table tbody td {
+  padding-inline: 12px;
 }
 
 .console-member-cell {
