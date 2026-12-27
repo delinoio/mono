@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
-import { createRouterTransport, type ServiceImpl } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  createRouterTransport,
+  type ServiceImpl,
+} from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import {
   OrganizationKind,
@@ -26,6 +31,7 @@ import { App } from "./App.tsx";
 import { callbackTarget, productTarget } from "./catalog.ts";
 import { Directory } from "./Directory.tsx";
 import { I18nProvider } from "./i18n.ts";
+import { CreateOrganizationDialog } from "./Shell.tsx";
 
 const owner = {
   membershipId: "owner",
@@ -253,6 +259,146 @@ test("organization switcher switches organizations and opens the create dialog",
   await waitFor(() => expect(created).toHaveLength(1));
   expect(created[0]).toMatchObject({ name: "Acme Labs", slug: "acme-labs" });
   expect(replace).toHaveBeenCalledWith("/acme-labs/");
+});
+
+async function submitCreateOrganization(name: string) {
+  fireEvent.click(screen.getAllByRole("button", { name: messages.create })[0]);
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(messages.name), {
+    target: { value: name },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+  return dialog;
+}
+
+const dismissals: [string, (dialog: HTMLElement) => void][] = [
+  ["Escape", (dialog) => fireEvent.keyDown(dialog, { key: "Escape" })],
+  [
+    "an outside press",
+    () => {
+      fireEvent.pointerDown(document.body);
+      fireEvent.pointerUp(document.body);
+      // The dialog swallows the click that ends the press.
+      fireEvent.click(document.body);
+    },
+  ],
+];
+
+test.each(dismissals)(
+  "a creation that finishes after %s keeps the current page",
+  async (_, dismiss) => {
+    using replace = rs
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => {});
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const organizations = [personal, team];
+    let requested = false;
+    mount("/studio/", {
+      listOrganizations: () => ({ organizations: [...organizations] }),
+      createOrganization: async (request) => {
+        requested = true;
+        await gate;
+        const organization = {
+          ...team,
+          organizationId: "new-org",
+          name: request.name,
+          slug: request.slug,
+        };
+        organizations.push(organization);
+        return { organization };
+      },
+    });
+    await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+    const dialog = await submitCreateOrganization("Acme Labs");
+    await waitFor(() => expect(requested).toBe(true));
+    dismiss(dialog);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    release();
+
+    // The switcher lists the new team once the directory is read again.
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Organization: Studio" }),
+    );
+    await screen.findByRole("menuitem", { name: /Acme Labs/ });
+    expect(replace).not.toHaveBeenCalled();
+  },
+);
+
+test.each(dismissals)(
+  "reopening after %s discards the earlier creation error",
+  async (_, dismiss) => {
+    let requests = 0;
+    mount("/studio/", {
+      createOrganization: () => {
+        requests += 1;
+        throw new ConnectError("Slug is taken", Code.AlreadyExists);
+      },
+    });
+    await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+    const failed = await submitCreateOrganization("Acme");
+    await within(failed).findByRole("alert");
+    dismiss(failed);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: messages.create })[0],
+    );
+    const reopened = await screen.findByRole("dialog");
+    expect(within(reopened).queryByRole("alert")).toBeNull();
+    for (const label of [messages.name, messages.slug])
+      expect(
+        (within(reopened).getByLabelText(label) as HTMLInputElement).value,
+      ).toBe("");
+
+    fireEvent.change(within(reopened).getByLabelText(messages.name), {
+      target: { value: "Acme" },
+    });
+    fireEvent.click(
+      within(reopened).getByRole("button", { name: messages.create }),
+    );
+    await within(reopened).findByRole("alert");
+    expect(requests).toBe(2);
+  },
+);
+
+test("a dismissed pending creation leaves no state in the next dialog", async () => {
+  let fail = () => {};
+  const gate = new Promise<never>((_, reject) => {
+    fail = () => reject(new ConnectError("Slug is taken", Code.AlreadyExists));
+  });
+  let requested = false;
+  mount("/studio/", {
+    createOrganization: () => {
+      requested = true;
+      return gate;
+    },
+  });
+  await screen.findByRole("heading", { name: "Studio", level: 1 });
+
+  const pending = await submitCreateOrganization("Acme");
+  await waitFor(() => expect(requested).toBe(true));
+  fireEvent.keyDown(pending, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(screen.getAllByRole("button", { name: messages.create })[0]);
+  const reopened = await screen.findByRole("dialog");
+  const name = within(reopened).getByLabelText(
+    messages.name,
+  ) as HTMLInputElement;
+  expect(name.disabled).toBe(false);
+  fireEvent.change(name, { target: { value: "Next Team" } });
+  fail();
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(within(reopened).queryByRole("alert")).toBeNull();
+  expect(name.value).toBe("Next Team");
 });
 
 test("does not fall back to a personal product on an inaccessible route", async () => {
@@ -573,3 +719,138 @@ test("renders stacked member permission cards instead of a matrix table at <= 76
     grant: { product: Product.OWNSAND, role: ProductRole.ADMIN },
   });
 });
+
+test.each([
+  ["Acme Labs", "acme-labs"],
+  ["  --Acme Labs--  ", "acme-labs"],
+  // The separator sits at the 63rd character, so truncation must not keep it.
+  ["a".repeat(62) + " b", "a".repeat(62)],
+  ["a".repeat(61) + " bc", "a".repeat(61) + "-b"],
+])("fills a submittable team slug from the name %j", (name, expected) => {
+  const onSubmit = rs.fn();
+  render(
+    <I18nProvider initial={{ lang: "en", messages }}>
+      <CreateOrganizationDialog
+        open
+        onOpenChange={() => {}}
+        pending={false}
+        error={false}
+        onSubmit={onSubmit}
+      />
+    </I18nProvider>,
+  );
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(messages.name), {
+    target: { value: name },
+  });
+  const slug = within(dialog).getByLabelText(messages.slug) as HTMLInputElement;
+  expect(slug.value).toBe(expected);
+  expect(slug.value).toMatch(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/);
+  expect(slug.form?.checkValidity()).toBe(true);
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.create }),
+  );
+  expect(onSubmit).toHaveBeenCalledWith({ name: name.trim(), slug: expected });
+});
+
+test("keeps a manually edited team slug and rejects a trailing hyphen", () => {
+  render(
+    <I18nProvider initial={{ lang: "en", messages }}>
+      <CreateOrganizationDialog
+        open
+        onOpenChange={() => {}}
+        pending={false}
+        error={false}
+        onSubmit={() => {}}
+      />
+    </I18nProvider>,
+  );
+  const dialog = screen.getByRole("dialog");
+  const name = within(dialog).getByLabelText(messages.name);
+  const slug = within(dialog).getByLabelText(messages.slug) as HTMLInputElement;
+  fireEvent.change(name, { target: { value: "Acme Labs" } });
+  fireEvent.change(slug, { target: { value: "my-team" } });
+  fireEvent.change(name, { target: { value: "Other Team" } });
+  expect(slug.value).toBe("my-team");
+  fireEvent.change(slug, { target: { value: "aaa-" } });
+  expect(slug.form?.checkValidity()).toBe(false);
+});
+
+test.each([
+  // The name fills the URL by script, which `minlength` does not check.
+  ["filled from the name", "name", "AI", "Ops"],
+  ["typed by hand", "slug", "ai", "ops"],
+] as const)(
+  "requires three characters in a team slug %s",
+  (_case, field, short, long) => {
+    const onSubmit = rs.fn();
+    render(
+      <I18nProvider initial={{ lang: "en", messages }}>
+        <CreateOrganizationDialog
+          open
+          onOpenChange={() => {}}
+          pending={false}
+          error={false}
+          onSubmit={onSubmit}
+        />
+      </I18nProvider>,
+    );
+    const dialog = screen.getByRole("dialog");
+    const name = within(dialog).getByLabelText(messages.name);
+    const slug = within(dialog).getByLabelText(
+      messages.slug,
+    ) as HTMLInputElement;
+    const create = within(dialog).getByRole("button", {
+      name: messages.create,
+    });
+    const input = field === "name" ? name : slug;
+    if (field === "slug")
+      fireEvent.change(name, { target: { value: "Operations" } });
+
+    fireEvent.change(input, { target: { value: short } });
+    expect(slug.value).toBe("ai");
+    // happy-dom also applies `minlength` to scripted values, unlike browsers,
+    // so check the constraint that browsers enforce for both.
+    expect(slug.validity.patternMismatch).toBe(true);
+    fireEvent.click(create);
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: long } });
+    expect(slug.value).toBe("ops");
+    fireEvent.click(create);
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ slug: "ops" }),
+    );
+  },
+);
+
+test.each([
+  ["sandcrew", "SandCrew"],
+  ["sandrun", "SandRun"],
+  ["ownsand", "OwnSand"],
+] as const)(
+  "reselecting %s returns to its root from a missing page only",
+  async (path, label) => {
+    using assign = rs
+      .spyOn(window.location, "assign")
+      .mockImplementation(() => {});
+    mount(`/studio/${path}/invalid`, {}, { [path]: () => <p>Missing page</p> });
+    await screen.findByText("Missing page");
+    const reselect = async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: `Switch product: ${label}` }),
+      );
+      fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    };
+
+    await reselect();
+    expect(assign).toHaveBeenCalledWith(`/studio/${path}`);
+
+    assign.mockClear();
+    for (const root of [`/studio/${path}`, `/studio/${path}/`]) {
+      window.history.replaceState(null, "", root);
+      await reselect();
+    }
+    expect(assign).not.toHaveBeenCalled();
+  },
+);

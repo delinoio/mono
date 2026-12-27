@@ -6,7 +6,6 @@ import {
   fireEvent,
   render,
   screen,
-  within,
 } from "@testing-library/react";
 import { Console } from "./console";
 import { rememberSession, type Values } from "./operations";
@@ -240,13 +239,29 @@ test("each visit reads the list for the current provider filter", async () => {
     ),
   ).toBeTruthy();
 
-  reopenWithProvider("all");
+  reopenWithProvider("");
   const all = await request(requests, 2);
   expect(all.input).toEqual({ Days: 30 });
   await all.release(["all-model", "other-model"]);
   expect(scope("alpha")).toBeNull();
   expect(row("all-model")).toBeTruthy();
   expect(row("other-model")).toBeTruthy();
+});
+
+test("a provider named all limits the list", async () => {
+  const requests = openRetirements({
+    "model.list": [
+      { Provider: "all", ID: "all-model" },
+      { Provider: "beta", ID: "beta-model" },
+    ],
+  });
+  await (await request(requests, 0)).release([]);
+
+  reopenWithProvider("all");
+  const scoped = await request(requests, 1);
+  expect(scoped.input).toEqual({ Days: 30, Provider: "all" });
+  await scoped.release([]);
+  expect(scope("all")).toBeTruthy();
 });
 
 test("each window of a filtered list keeps the provider", async () => {
@@ -337,9 +352,10 @@ test("a page refresh reads the open list again", async () => {
 
 /** Opens **Edit** for a catalog model and returns the retirement input. */
 async function editModel(id: string) {
-  const inspect = await screen.findByRole("button", { name: `Inspect ${id}` });
-  const tableRow = within(inspect.closest("tr")!);
-  fireEvent.click(tableRow.getByRole("button", { name: "Edit" }));
+  const edit = await screen.findByRole("button", {
+    name: new RegExp(`^Edit ${id} from `),
+  });
+  fireEvent.click(edit);
   return screen.getByLabelText<HTMLInputElement>(/^Retirement/);
 }
 

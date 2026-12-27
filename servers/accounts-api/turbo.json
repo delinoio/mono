@@ -28,7 +28,8 @@
         "POLAR_WEBHOOK_SECRET",
         "POLAR_SUBSCRIPTION_PRODUCT_ID",
         "POLAR_TOP_UP_PRODUCT_ID",
-        "USAGE_SERVICE_CLIENTS"
+        "USAGE_SERVICE_CLIENTS",
+        "PRODUCT_ACCESS_CLIENTS"
       ]
     },
     "build": {

@@ -792,7 +792,9 @@ func (i keyInput) batch(ctx context.Context) ([]connect.Account, error) {
 			}
 			decoder := json.NewDecoder(bytes.NewReader(line))
 			decoder.DisallowUnknownFields()
-			if decoder.Decode(&row) != nil || decoder.More() {
+			// The trimmed line must end with the object. Decoder.More is false
+			// before a stray '}' or ']', so it would ignore the rest of the line.
+			if decoder.Decode(&row) != nil || decoder.InputOffset() != int64(len(line)) {
 				return nil, wrong
 			}
 			a.Name, key = row.Name, row.Secret

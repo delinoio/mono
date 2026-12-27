@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   act,
   cleanup,
@@ -14,7 +21,7 @@ import {
   createFakeApi,
 } from "./testing/fake-api.ts";
 import { HEAVY_LIST_WAIT_MS } from "./testing/list-rows.ts";
-import { renderApp } from "./testing/render.tsx";
+import { renderApp, settle } from "./testing/render.tsx";
 
 const ACCOUNT_PATH = `/billing/${ACCOUNT_ID}`;
 
@@ -25,6 +32,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  rs.useRealTimers();
 });
 
 async function click(element: Element) {
@@ -162,6 +170,54 @@ describe("billing account switcher", () => {
         { selector: '[role="menuitem"]' },
         { timeout: HEAVY_LIST_WAIT_MS },
       ),
+    ).toBeTruthy();
+  });
+
+  test("reads the list again when reopened after 30 seconds", async () => {
+    rs.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    const api = createFakeApi();
+    const reads = () =>
+      api.calls.filter((call) => call.method === "ListBillingAccounts");
+
+    renderApp(ACCOUNT_PATH, { api });
+    await screen.findByRole("heading", { name: "Acme Robotics", level: 1 });
+
+    const trigger = screen.getByRole("button", {
+      name: "Switch billing account",
+    });
+    await click(trigger);
+    const item = () =>
+      screen.queryByText("Acme Robotics", { selector: '[role="menuitem"]' });
+    await waitFor(() => expect(item()).toBeTruthy());
+    expect(reads()).toHaveLength(1);
+    api.accounts.get(ACCOUNT_ID)!.name = "Renamed QA Café";
+
+    // A reopen within the freshness interval sends no request.
+    await click(trigger);
+    rs.setSystemTime(Date.now() + 29_000);
+    await click(trigger);
+    await settle();
+    expect(reads()).toHaveLength(1);
+    expect(item()).toBeTruthy();
+
+    // A later reopen keeps the rows while it reads the current names.
+    await click(trigger);
+    rs.setSystemTime(Date.now() + 2_000);
+    let release!: () => void;
+    api.gates.set(
+      "ListBillingAccounts",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await click(trigger);
+    await waitFor(() => expect(reads()).toHaveLength(2));
+    expect(item()).toBeTruthy();
+    await act(async () => release());
+    expect(
+      await screen.findByText("Renamed QA Café", {
+        selector: '[role="menuitem"]',
+      }),
     ).toBeTruthy();
   });
 
