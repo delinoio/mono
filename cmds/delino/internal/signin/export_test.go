@@ -17,6 +17,14 @@ func OnKeychainGet(t *testing.T, f func()) {
 	t.Cleanup(func() { keyringGet = previous })
 }
 
+// FailKeychainGet makes every read of the keychain return err until the end of
+// the test. A nil err makes every read return an empty value.
+func FailKeychainGet(t *testing.T, err error) {
+	previous := keyringGet
+	keyringGet = func(string, string) (string, error) { return "", err }
+	t.Cleanup(func() { keyringGet = previous })
+}
+
 // OnKeychainSet runs f in every write to the keychain, before the keychain
 // stores the entry, until the end of the test.
 func OnKeychainSet(t *testing.T, f func(entry string)) {

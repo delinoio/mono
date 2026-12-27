@@ -30,6 +30,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zalando/go-keyring"
+
 	"github.com/delinoio/mono/cmds/internal/credstore"
 	"github.com/delinoio/mono/internal/logto"
 )
@@ -95,6 +97,10 @@ var (
 
 	errInvalidFile = errors.New("the credential file is not valid; run 'delino logout' and 'delino login'")
 	errNoKeychain  = errors.New("cannot read the OS keychain; unlock it, or sign in again with " + EnvLoginStore + "=file")
+	// errNoEntry reports that the keychain answered and holds no token for the
+	// sign-in, so that a later read cannot succeed either. It reads as
+	// errNoKeychain.
+	errNoEntry = fmt.Errorf("%w", errNoKeychain)
 )
 
 // NotRevoked describes a logout without a confirmed revocation.
@@ -215,7 +221,10 @@ func (r *record) refreshToken() (string, error) {
 		return r.RefreshToken, nil
 	}
 	token, err := getKeychain(r.KeychainEntry)
-	if err != nil || token == "" {
+	if errors.Is(err, keyring.ErrNotFound) || (err == nil && token == "") {
+		return "", errNoEntry
+	}
+	if err != nil {
 		return "", errNoKeychain
 	}
 	return token, nil
@@ -411,10 +420,10 @@ func (c *Client) Status(ctx context.Context) (Session, error) {
 	return r.session(st), nil
 }
 
-// IncompleteLogoutError reports that Logout deleted the credential file, but
-// that a part of the sign-in stays.
+// IncompleteLogoutError reports that Logout did not remove or revoke the whole
+// sign-in.
 type IncompleteLogoutError struct {
-	// Left describes that part.
+	// Left describes what stays.
 	Left string
 	// Cause is the context error when the caller ended Logout.
 	Cause error
@@ -424,10 +433,16 @@ func (e *IncompleteLogoutError) Error() string { return e.Left }
 func (e *IncompleteLogoutError) Unwrap() error { return e.Cause }
 
 // Logout deletes the stored sign-in and then revokes it. It succeeds when
-// there is none. revoked is false when Logto did not confirm the revocation.
-// The sign-in stays when ctx ends before the deletion. After the deletion,
-// Logout returns an IncompleteLogoutError when ctx ends before Logto confirms
-// the revocation or when the keychain does not delete the entry.
+// there is none. revoked is false with a nil error only when Logout sent the
+// revocation and Logto did not confirm it.
+//
+// The sign-in stays when ctx ends before the deletion. It also stays when the
+// credential file or the keychain cannot be read, so that a later Logout can
+// still revoke it.
+//
+// After the deletion, Logout returns an IncompleteLogoutError when there is no
+// token to revoke, when ctx ends before Logto confirms the revocation or when
+// the keychain does not delete the entry.
 func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 	st, err := c.store()
 	if err != nil {
@@ -443,25 +458,48 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 	defer unlock()
 	r, loadErr := load(ctx, st)
 	var token string
+	tokenErr := loadErr
 	if loadErr == nil {
-		token, _ = r.refreshToken()
+		token, tokenErr = r.refreshToken()
 	}
 	// The keychain can wait for a person, who can cancel meanwhile.
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return false, ctxErr
+	}
+	switch {
+	case errors.Is(loadErr, credstore.ErrNotFound):
+		return true, nil
+	case loadErr != nil && !errors.Is(loadErr, errInvalidFile):
+		c.opts.Logger.Debug("delino logout cannot read the credential file and keeps the sign-in", "path", st.Path())
+		return false, fmt.Errorf("the logout is not complete, the sign-in stays on this computer and no revocation was sent: %w", loadErr)
+	case errors.Is(tokenErr, errNoKeychain) && !errors.Is(tokenErr, errNoEntry):
+		// A keychain that is locked or busy can answer later. The file is the
+		// only reference to the entry, so it must stay.
+		c.opts.Logger.Debug("delino logout cannot read the OS keychain and keeps the sign-in", "path", st.Path())
+		return false, &IncompleteLogoutError{Left: "the logout is not complete: cannot read the OS keychain, so the sign-in stays on this computer and no revocation was sent; unlock the keychain and run 'delino logout' again, or delete " + st.Path() + " to remove the sign-in without a revocation"}
 	}
 	// Delete the file first: a failure of the keychain must not keep a usable
 	// sign-in on this computer.
 	if err := st.Delete(); err != nil {
 		return false, err
 	}
-	if errors.Is(loadErr, credstore.ErrNotFound) {
-		return true, nil
+	// Without a token, no revocation can be sent.
+	if tokenErr != nil {
+		c.opts.Logger.Debug("delino logout has no refresh token to revoke", "path", st.Path(), "valid_file", loadErr == nil, "missing_keychain_entry", errors.Is(tokenErr, errNoEntry))
+		left := "the logout is not complete: the credential file was not valid and is deleted, but no revocation was sent; the OS keychain can still hold an entry of the service " + keychainService + "; unlock the keychain and delete it"
+		if errors.Is(tokenErr, errNoEntry) {
+			// An entry with an empty value holds nothing to keep.
+			_ = deleteKeychain(r.KeychainEntry)
+			left = "the logout is not complete: the credential file is deleted, but the OS keychain holds no refresh token for this sign-in, so no revocation was sent"
+		}
+		return false, &IncompleteLogoutError{Left: left, Cause: ctx.Err()}
 	}
-	entryLeft := loadErr == nil && r.KeychainEntry != "" && deleteKeychain(r.KeychainEntry) != nil
+	entryLeft := r.KeychainEntry != "" && deleteKeychain(r.KeychainEntry) != nil
 	// Revoke also when the entry stays: without the file, a later logout does
-	// not find the token again.
-	if token != "" {
+	// not find the token again. The keychain deletion can wait for a person,
+	// so an interrupt can arrive before the request.
+	sent := ctx.Err() == nil
+	if sent {
 		call, cancel := context.WithTimeout(ctx, exchangeTimeout)
 		defer cancel()
 		revoked = r.config(c.opts.HTTPClient).Revoke(call, token) == nil
@@ -470,15 +508,21 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 	if !revoked {
 		ended = ctx.Err()
 	}
+	unconfirmed := "the sign-in service did not confirm the revocation"
+	if !sent {
+		unconfirmed = "no revocation was sent"
+	}
 	switch {
 	case !entryLeft && ended == nil:
 		return revoked, nil
+	case !entryLeft && !sent:
+		return false, &IncompleteLogoutError{Left: "the sign-in is deleted from this computer, but " + unconfirmed, Cause: ended}
 	case !entryLeft:
 		return false, &IncompleteLogoutError{Left: NotRevoked, Cause: ended}
 	case revoked:
 		return true, &IncompleteLogoutError{Left: "signed out, but the OS keychain still holds an unused entry of the service " + keychainService + "; unlock the keychain and delete it"}
 	default:
-		return false, &IncompleteLogoutError{Left: "the credential file is deleted, but the sign-in service did not confirm the revocation and the OS keychain still holds the refresh token in an entry of the service " + keychainService + "; unlock the keychain and delete it", Cause: ended}
+		return false, &IncompleteLogoutError{Left: "the credential file is deleted, but " + unconfirmed + " and the OS keychain still holds the refresh token in an entry of the service " + keychainService + "; unlock the keychain and delete it", Cause: ended}
 	}
 }
 
