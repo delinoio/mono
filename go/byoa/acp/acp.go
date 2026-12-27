@@ -117,17 +117,18 @@ type initializeResponse struct {
 
 func (d *Driver) start(askEnvironment func(string) ([]string, error)) func(context.Context, agent.Executable) (*client, error) {
 	return func(ctx context.Context, executable agent.Executable) (*client, error) {
+		version := d.program.Version(ctx, executable)
 		var environment []string
 		if askEnvironment != nil {
 			var err error
-			if environment, err = askEnvironment(d.program.Version(ctx, executable)); err != nil {
+			if environment, err = askEnvironment(version); err != nil {
 				return nil, err
 			}
 		}
 		ctx, cancel := context.WithTimeout(ctx, agent.StartTimeout)
 		defer cancel()
 		process, err := agent.StartProcess(agent.ProcessOptions{
-			Agent: d.profile.agent, Executable: executable, Arguments: d.profile.arguments,
+			Agent: d.profile.agent, Executable: executable, Version: version, Arguments: d.profile.arguments,
 			Environment: environment, Log: d.log,
 		})
 		if err != nil {
