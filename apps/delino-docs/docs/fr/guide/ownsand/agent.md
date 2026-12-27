@@ -87,7 +87,7 @@ Vous n’avez pas besoin de modifier les quatre dernières variables. La valeur 
 
 Les données de l’agent comprennent la clé de l’appareil, les disques des bacs à sable, les instantanés et les images de base. Seul root, ou `SYSTEM` et les administrateurs sous Windows, peuvent les lire. Ne sauvegardez pas `identity.json` pour le restaurer sur une autre machine : deux machines ne peuvent pas partager une même identité d’appareil.
 
-Le journal est au format JSON. Il ne contient ni commandes, ni sorties de commandes, ni contenus de fichiers, ni informations d’authentification.
+Le journal est au format JSON. Il ne contient ni commandes, ni sorties de commandes, ni contenus de fichiers, ni identifiants.
 
 ## Codes de sortie
 

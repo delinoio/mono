@@ -130,7 +130,7 @@ L’option `--state` de `sandbox list` accepte les valeurs `creating`, `running`
 | `--no-color`          | `NO_COLOR`          | couleurs activées               | Désactiver les couleurs                                                                                               |
 | `--api-url <url>`     | `OWNSAND_API_URL`   | `https://ownsand.api.delino.io` | Adresse de l’API OwnSand                                                                                              |
 
-Une option est prioritaire sur la variable correspondante. Les lignes de diagnostic produites par `--verbose` ne contiennent ni informations d’authentification, ni commandes, ni résultats, ni contenu de fichiers.
+Une option est prioritaire sur la variable correspondante. Les lignes de diagnostic produites par `--verbose` ne contiennent ni identifiants, ni commandes, ni résultats, ni contenu de fichiers.
 
 ## Sortie dans les scripts {#scripts}
 

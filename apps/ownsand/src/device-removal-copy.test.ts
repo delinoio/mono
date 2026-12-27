@@ -40,7 +40,7 @@ const CASES: {
   {
     locale: "fr",
     catalog: fr,
-    fragments: ["identifiants", "sandboxes", "l’année"],
+    fragments: ["identifiants", "bacs à sable", "l’année"],
   },
   {
     locale: "de",

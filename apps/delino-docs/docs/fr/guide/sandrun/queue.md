@@ -1,15 +1,15 @@
 # File d’attente et exécuteurs
 
-SandRun dispose d’une file d’attente par organisation. Les tâches GitHub et les sessions de développement partagent cette file. Cette page explique l’ordre de traitement dans la file d’attente, les états des demandes et des exécuteurs, et les raisons pour lesquelles ils prennent fin.
+SandRun dispose d’une file d’attente par organisation. Les tâches GitHub et les sessions de développement partagent cette file d’attente. Cette page explique l’ordre de traitement dans la file d’attente, les états des demandes et des exécuteurs, et les raisons pour lesquelles ils prennent fin.
 
 ## Où consulter les travaux
 
-| Page de la console            | Contenu                                                                                                                                                   |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Vue d’ensemble**            | Les demandes en attente dans l’ordre de la file, les exécuteurs par état et les ressources de chaque appareil. La page se met à jour automatiquement.     |
-| **Demandes**                  | Toutes les demandes, avec des filtres par type, profil d’exécuteur et état. Sélectionnez **Afficher les demandes terminées** pour consulter l’historique. |
-| **Exécuteurs**                | Tous les exécuteurs et leurs appareils respectifs. Sélectionnez **Afficher les exécuteurs terminés** pour consulter l’historique.                         |
-| **Sessions de développement** | Les sessions de développement de tous les membres                                                                                                         |
+| Page de la console            | Contenu                                                                                                                                                         |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Vue d’ensemble**            | Les demandes en attente dans l’ordre de la file d’attente, les exécuteurs par état et les ressources de chaque appareil. La page se met à jour automatiquement. |
+| **Demandes**                  | Toutes les demandes, avec des filtres par type, profil d’exécuteur et état. Sélectionnez **Afficher les demandes terminées** pour consulter l’historique.       |
+| **Exécuteurs**                | Tous les exécuteurs et leurs appareils respectifs. Sélectionnez **Afficher les exécuteurs terminés** pour consulter l’historique.                               |
+| **Sessions de développement** | Les sessions de développement de tous les membres                                                                                                               |
 
 SandRun conserve les demandes et les exécuteurs terminés pendant au moins 30 jours.
 
@@ -27,19 +27,19 @@ Une demande exigeante en ressources peut attendre longtemps si des demandes moin
 
 ## États d’une demande
 
-| État                      | Signification                                                                                                                                                                                            |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **En file d’attente**     | La demande attend un exécuteur. Une tâche GitHub reste dans cet état jusqu’à ce que GitHub l’attribue à un exécuteur.                                                                                    |
-| **Démarrage en cours**    | Une session de développement dispose d’un bac à sable que SandRun prépare.                                                                                                                               |
-| **En cours d’exécution**  | La tâche ou la session est en cours d’exécution.                                                                                                                                                         |
-| **Mise en pause**         | SandRun met une session de développement en pause.                                                                                                                                                       |
-| **En pause**              | Le propriétaire a mis la session de développement en pause. Elle n’est pas dans la file d’attente.                                                                                                       |
-| **En attente de reprise** | Le propriétaire a repris la session de développement, qui attend dans la file l’appareil contenant son bac à sable.                                                                                      |
-| **Reprise en cours**      | La session de développement reprend.                                                                                                                                                                     |
-| **Terminée**              | Le travail est terminé. SandRun n’indique pas si une tâche GitHub a réussi.                                                                                                                              |
-| **Annulée**               | La demande a pris fin avant son démarrage à la suite d’une action d’un utilisateur ou de la source du travail, ou de la suppression d’un paramètre.                                                      |
-| **Expirée**               | La demande a dépassé son temps d’attente maximal en file. Une session de développement reprise n’expire pas. Lorsque son temps d’attente maximal en file est écoulé, elle repasse à l’état **En pause**. |
-| **Échec**                 | L’exécuteur n’a pas pu démarrer ou a été perdu.                                                                                                                                                          |
+| État                      | Signification                                                                                                                                                                                             |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **En file d’attente**     | La demande attend un exécuteur. Une tâche GitHub reste dans cet état jusqu’à ce que GitHub l’attribue à un exécuteur.                                                                                     |
+| **Démarrage en cours**    | Une session de développement dispose d’un bac à sable que SandRun prépare.                                                                                                                                |
+| **En cours d’exécution**  | La tâche ou la session est en cours d’exécution.                                                                                                                                                          |
+| **Mise en pause**         | SandRun met une session de développement en pause.                                                                                                                                                        |
+| **En pause**              | Le propriétaire a mis la session de développement en pause. Elle n’est pas dans la file d’attente.                                                                                                        |
+| **En attente de reprise** | Le propriétaire a repris la session de développement, qui attend dans la file d’attente l’appareil contenant son bac à sable.                                                                             |
+| **Reprise en cours**      | La session de développement reprend.                                                                                                                                                                      |
+| **Terminée**              | Le travail est terminé. SandRun n’indique pas si une tâche GitHub a réussi.                                                                                                                               |
+| **Annulée**               | La demande a pris fin avant son démarrage à la suite d’une action d’un utilisateur ou de la source du travail, ou de la suppression d’un paramètre.                                                       |
+| **Expirée**               | La demande a dépassé sa durée maximale en file d’attente. Une session de développement reprise n’expire pas. Lorsque sa durée maximale en file d’attente est écoulée, elle repasse à l’état **En pause**. |
+| **Échec**                 | L’exécuteur n’a pas pu démarrer ou a été perdu.                                                                                                                                                           |
 
 ## Motifs de fin d’une demande
 
@@ -48,7 +48,7 @@ Une demande exigeante en ressources peut attendre longtemps si des demandes moin
 | **Terminée**                           | La tâche ou la session s’est terminée normalement.                                                         | —                                                                                                                         |
 | **Annulée par la source**              | GitHub a annulé le travail avant son démarrage.                                                            | —                                                                                                                         |
 | **Annulée par l’utilisateur**          | Un propriétaire, un administrateur ou le propriétaire de la session de développement l’a annulée.          | —                                                                                                                         |
-| **Délai maximal d’attente atteint**    | Aucun appareil n’a disposé de suffisamment de ressources libres à temps.                                   | Augmentez le temps d’attente maximal en file ou la priorité, ou ajoutez des ressources.                                   |
+| **Délai maximal d’attente atteint**    | Aucun appareil n’a disposé de suffisamment de ressources libres à temps.                                   | Augmentez la durée maximale en file d’attente ou la priorité, ou ajoutez des ressources.                                  |
 | **Aucun appareil éligible**            | Aucun appareil ne peut exécuter le profil, même lorsqu’il est inactif.                                     | Comparez le système invité, l’image et les ressources du profil aux caractéristiques de vos appareils et à leurs limites. |
 | **Échec du démarrage de l’exécuteur**  | Trois tentatives de démarrage d’un exécuteur ont échoué.                                                   | Testez l’image. Consultez [Images d’exécuteur](/fr/guide/sandrun/images).                                                 |
 | **Exécuteur perdu**                    | Le bac à sable s’est arrêté de manière inattendue.                                                         | Consultez le **Motif de fin** de l’exécuteur. S’il s’agit d’une limite de durée, augmentez la durée de vie maximale.      |

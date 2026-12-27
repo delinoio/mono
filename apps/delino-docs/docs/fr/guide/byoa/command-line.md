@@ -88,7 +88,7 @@ Dans un script, utilisez `byoa status --json`. Cette commande affiche un seul ob
 
 ## Se connecter
 
-`byoa` lance la procédure de connexion de l’agent. L’agent stocke les informations d’identification et `byoa` ne les lit jamais.
+`byoa` lance la procédure de connexion de l’agent. L’agent stocke l’identifiant et `byoa` ne le lit jamais.
 
 ```sh
 byoa login codex
