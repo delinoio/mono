@@ -16,7 +16,12 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { expect, rs, test } from "@rstest/core";
 import { uuidV7 } from "../api.ts";
-import { createMockTransport, MOCK_IDS } from "./mock-api.ts";
+import {
+  createMockTransport,
+  MOCK_IDS,
+  MOCK_OTHER_USER,
+  MOCK_USER,
+} from "./mock-api.ts";
 
 test("seeds every transcript event kind in the designated active session", async () => {
   const client = createClient(SessionService, createMockTransport());
@@ -280,5 +285,52 @@ test("cancels the running first turn ahead of a message accepted before ready", 
     expect(await state()).toBe(SessionState.WAITING_FOR_INPUT);
   } finally {
     rs.useRealTimers();
+  }
+});
+
+/** Reads every page of the sessions of the owner organization. */
+async function listAcmeSessions(owner?: {
+  case: "ownedByCaller";
+  value: true;
+}) {
+  const client = createClient(SessionService, createMockTransport());
+  const sessions = [];
+  let pageToken = "";
+  do {
+    const page = await client.listSessions({
+      organizationId: MOCK_IDS.acme,
+      owner,
+      pageToken,
+    });
+    sessions.push(...page.sessions);
+    pageToken = page.nextPageToken;
+  } while (pageToken !== "");
+  return sessions;
+}
+
+test("seeds a running session of the caller and a session of the caller in each state", async () => {
+  const mine = await listAcmeSessions({ case: "ownedByCaller", value: true });
+  expect(mine.every((session) => session.ownerUserId === MOCK_USER)).toBe(true);
+  expect(mine.some((session) => session.state === SessionState.RUNNING)).toBe(
+    true,
+  );
+  const seeded = new Set(mine.map((session) => session.state));
+  const allStates = Object.values(SessionState).filter(
+    (state): state is SessionState =>
+      typeof state === "number" && state !== SessionState.UNSPECIFIED,
+  );
+  expect(allStates).toHaveLength(10);
+  for (const state of allStates) expect(seeded.has(state)).toBe(true);
+});
+
+test("keeps the running sessions of another member in the owner organization", async () => {
+  const all = await listAcmeSessions();
+  for (const sessionId of [
+    MOCK_IDS.otherSession,
+    MOCK_IDS.otherLongLabelSession,
+  ]) {
+    const session = all.find((row) => row.sessionId === sessionId);
+    expect(session?.ownerUserId).toBe(MOCK_OTHER_USER);
+    expect(session?.state).toBe(SessionState.RUNNING);
   }
 });
