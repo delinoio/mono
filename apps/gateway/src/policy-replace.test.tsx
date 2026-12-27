@@ -9,14 +9,19 @@ import {
   within,
 } from "@testing-library/react";
 import { Console } from "./console";
+import { LanguageProvider, loadInitialLanguage } from "./language";
 import { rememberSession, type Values } from "./operations";
 
 afterEach(() => {
   cleanup();
   window.history.replaceState(null, "", window.location.href.split("#")[0]);
   window.sessionStorage.clear();
+  window.localStorage.clear();
   rs.restoreAllMocks();
 });
+
+const korean: Record<string, string> =
+  await import("../i18n/messages/ko.json").then((module) => module.default);
 
 const guard = {
   Rules: [{ ID: "r1", Pattern: "secret-[0-9]+", Action: "mask" }],
@@ -91,7 +96,11 @@ async function openForm(stored: { workspace: Values; keys?: Values }) {
   });
   rememberSession(window, { ID: "local" });
   window.history.replaceState(null, "", "#!/policies");
-  render(<Console />);
+  render(
+    <LanguageProvider initial={await loadInitialLanguage(["en"])}>
+      <Console />
+    </LanguageProvider>,
+  );
   await screen.findByText("Effective limits");
   fireEvent.click(screen.getByRole("button", { name: "Replace policy" }));
   const dialog = within(screen.getByRole("dialog"));
@@ -107,6 +116,10 @@ async function openForm(stored: { workspace: Values; keys?: Values }) {
     type(label: string, value: string) {
       fireEvent.change(field(label), { target: { value } });
     },
+    mode(name: "Guided" | "Advanced JSON") {
+      fireEvent.click(dialog.getByRole("button", { name }));
+    },
+    alert: () => dialog.queryByRole("alert")?.textContent,
     async enterKey(key: string) {
       const input = field(
         "Virtual key ID (optional — blank for workspace policy)",
@@ -219,5 +232,146 @@ test("a policy that cannot be read cannot be replaced", async () => {
   const button = form.dialog.getByRole("button", { name: "Replace policy" });
   expect((button as HTMLButtonElement).disabled).toBe(true);
   fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+  expect(form.sent).toEqual([]);
+});
+
+test("guided edits show in the advanced mode and reach a submission there", async () => {
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  form.type("Requests / min (RPM)", "90");
+  form.type("Budget (micro-USD)", "");
+  form.type("Allowed models, comma-separated (optional)", "model-b, model-c");
+  form.mode("Advanced JSON");
+  const limits = JSON.parse(form.field("Limits (JSON)").value) as Values;
+  expect(limits.RPM).toBe(90);
+  expect("Budget" in limits).toBe(false);
+  expect(JSON.parse(form.field("Access rules (JSON)").value).Models).toEqual([
+    "model-b",
+    "model-c",
+  ]);
+  // A guided edit does not become a replacement of the whole object.
+  stored.Limits = { ...(stored.Limits as Values), TPM: 1 };
+  const params = await form.submit();
+  const { Budget, ...kept } = stored.Limits as Values;
+  expect(params.Limits).toEqual({ ...kept, RPM: 90 });
+  expect(params.Access).toEqual({
+    ...(stored.Access as Values),
+    Models: ["model-b", "model-c"],
+  });
+});
+
+test("JSON edits show in the guided mode and reach a submission there", async () => {
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  form.mode("Advanced JSON");
+  form.type("Limits (JSON)", '{"RPM":5,"TPM":7}');
+  form.type("Access rules (JSON)", '{"Models":[],"Regions":["us"]}');
+  form.mode("Guided");
+  expect(form.field("Requests / min (RPM)").value).toBe("5");
+  expect(form.field("Budget (micro-USD)").value).toBe("");
+  const models = form.field("Allowed models, comma-separated (optional)");
+  expect(models.value).toBe("");
+  expect(models.placeholder).toBe("Grants nothing");
+  const params = await form.submit();
+  expect(params.Limits).toEqual({ RPM: 5, TPM: 7 });
+  expect(params.Access).toEqual({ Models: [], Regions: ["us"] });
+});
+
+test("the later edit of a value wins across the editor modes", async () => {
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  form.type("Requests / min (RPM)", "90");
+  form.mode("Advanced JSON");
+  form.type("Limits (JSON)", '{"RPM":60,"TPM":7}');
+  form.mode("Guided");
+  expect(form.field("Requests / min (RPM)").value).toBe("60");
+  form.type("Concurrency", "2");
+  form.mode("Advanced JSON");
+  expect(JSON.parse(form.field("Limits (JSON)").value)).toEqual({
+    RPM: 60,
+    TPM: 7,
+    Concurrency: 2,
+  });
+  const params = await form.submit();
+  expect(params.Limits).toEqual({ RPM: 60, TPM: 7, Concurrency: 2 });
+  expect(params.Access).toEqual(stored.Access);
+});
+
+test("an edit that was taken back keeps the values that others stored", async () => {
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  form.type("Concurrency", "3");
+  form.mode("Advanced JSON");
+  const shown = form.field("Limits (JSON)").value;
+  form.type("Limits (JSON)", "{}");
+  form.type("Limits (JSON)", shown);
+  form.mode("Guided");
+  form.type("Requests / min (RPM)", "90");
+  form.type("Requests / min (RPM)", "120");
+  stored.Limits = { ...(stored.Limits as Values), RPM: 30 };
+  const params = await form.submit();
+  expect(params.Limits).toEqual({
+    ...(stored.Limits as Values),
+    Concurrency: 3,
+  });
+});
+
+test("an edit that the other mode cannot show keeps the mode open", async () => {
+  const form = await openForm({ workspace: record() });
+  form.type("Requests / min (RPM)", "1.5");
+  form.mode("Advanced JSON");
+  expect(form.alert()).toBe("Enter a whole number for RPM.");
+  expect(form.field("Requests / min (RPM)").value).toBe("1.5");
+
+  form.type("Requests / min (RPM)", "9");
+  form.mode("Advanced JSON");
+  expect(form.alert()).toBeUndefined();
+  for (const json of ['{"RPM": 5,}', "[1]", "null"]) {
+    form.type("Limits (JSON)", json);
+    form.mode("Guided");
+    expect(form.alert()).toBe("Check the JSON values.");
+    expect(form.field("Limits (JSON)").value).toBe(json);
+  }
+  expect(form.sent).toEqual([]);
+});
+
+test("invalid JSON shows the catalog text of the selected language", async () => {
+  const form = await openForm({ workspace: record() });
+  const confirm = () => {
+    fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+  };
+  fireEvent.click(form.field("Replace the selected policy"));
+  const reads = form.reads.length;
+  form.type("Content and tool rules (JSON)", "{bad");
+  confirm();
+  expect(form.alert()).toBe("Check the JSON values.");
+
+  form.type("Content and tool rules (JSON)", "");
+  form.mode("Advanced JSON");
+  for (const label of ["Limits (JSON)", "Access rules (JSON)"]) {
+    const shown = form.field(label).value;
+    form.type(label, '{"RPM": 5,}');
+    confirm();
+    expect(form.alert()).toBe("Check the JSON values.");
+    form.type(label, shown);
+  }
+
+  form.type("Limits (JSON)", "{bad");
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "ko" },
+  });
+  await screen.findByLabelText(korean["policyForm.limitsJson"]!);
+  confirm();
+  expect(form.alert()).toBe(korean["policyForm.checkTheJsonValues"]);
+  expect(form.reads.length).toBe(reads);
+  expect(form.sent).toEqual([]);
+});
+
+test("a guided value that is not a whole number is named", async () => {
+  const form = await openForm({ workspace: record() });
+  form.type("Concurrency", "-1");
+  fireEvent.click(form.field("Replace the selected policy"));
+  fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+  expect(form.alert()).toBe("Enter a whole number for Concurrency.");
   expect(form.sent).toEqual([]);
 });
