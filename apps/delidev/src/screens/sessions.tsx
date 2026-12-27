@@ -255,6 +255,7 @@ export function Sessions({
           )}
         </aside>
         <Chat
+          key={`${organizationId}:${selectedSessionId}`}
           organizationId={organizationId}
           organizationName={organizationName}
           product="SandCrew"

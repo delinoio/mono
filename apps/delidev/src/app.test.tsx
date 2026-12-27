@@ -620,3 +620,45 @@ test("opens the native BYOA folder picker without requiring a typed path", async
   expect(await screen.findByText("/Users/test/project")).toBeTruthy();
   expect(backend.argsOf("byoa_dirs_add")).toEqual([{}]);
 });
+
+test("resets chat draft state when switching sessions from the cockpit rail", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [
+        {
+          sessionId: "s-1",
+          label: "First task",
+          state: "SESSION_STATE_RUNNING",
+        },
+        {
+          sessionId: "s-2",
+          label: "Second task",
+          state: "SESSION_STATE_RUNNING",
+        },
+      ],
+    }),
+    GetSession: (body) => ({
+      session: {
+        sessionId: body.sessionId,
+        label: body.sessionId === "s-2" ? "Second task" : "First task",
+        state: "SESSION_STATE_RUNNING",
+      },
+    }),
+    ListSessionEvents: () => ({ events: [] }),
+  });
+  renderApp(backend, "#/sessions/org/s-1");
+  const field = (await screen.findByLabelText(
+    "Message",
+  )) as HTMLTextAreaElement;
+  fireEvent.input(field, { target: { value: "Draft for first session" } });
+  expect(field.value).toBe("Draft for first session");
+
+  fireEvent.click(screen.getByRole("link", { name: /Second task/ }));
+  expect(
+    await screen.findByRole("heading", { name: "Second task" }),
+  ).toBeTruthy();
+  const nextField = (await screen.findByLabelText(
+    "Message",
+  )) as HTMLTextAreaElement;
+  expect(nextField.value).toBe("");
+});
