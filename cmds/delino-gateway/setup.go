@@ -203,11 +203,16 @@ func (f setupFiles) load() (*setupState, error) {
 	return &state, nil
 }
 
-func (f setupFiles) store(name string, data []byte) error {
+// ignoreSelf creates the directory and makes Git ignore it.
+func (f setupFiles) ignoreSelf() error {
 	if err := os.MkdirAll(f.directory, 0o700); err != nil {
 		return err
 	}
-	if err := replaceFile(filepath.Join(f.directory, ".gitignore"), []byte("*\n"), 0o600); err != nil {
+	return replaceFile(filepath.Join(f.directory, ".gitignore"), []byte("*\n"), 0o600)
+}
+
+func (f setupFiles) store(name string, data []byte) error {
+	if err := f.ignoreSelf(); err != nil {
 		return err
 	}
 	return replaceFile(name, data, 0o600)

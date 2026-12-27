@@ -19,6 +19,7 @@ import (
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/mcpserver"
+	"github.com/delinoio/mono/cmds/internal/credstore"
 	"github.com/delinoio/mono/oss-servers/gateway/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -341,6 +342,41 @@ func (o options) skill(out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var result setupResult
+	change := func() (err error) {
+		result, err = changeSkill(client, root, files, dryRun, undo)
+		return err
+	}
+	if dryRun {
+		err = change()
+	} else {
+		// Commands must not overlap from the read of the record to its last
+		// write. A failed installation restores the record that it read, which
+		// would replace the record of an installation that finished meanwhile.
+		locked := false
+		err = credstore.Store{Dir: files.directory}.WithLock(func() error {
+			locked = true
+			// Git must also ignore the lock file when the command stores nothing.
+			// A failure also stops the later write of the record, which reports it.
+			_ = files.ignoreSelf()
+			return change()
+		})
+		if err != nil && !locked {
+			return errors.New("could not lock the records in " + files.directory)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if o.json {
+		return json.NewEncoder(out).Encode(result)
+	}
+	return writeInstall(out, result, "Skill "+skills.Name, "skill install "+string(client))
+}
+
+// changeSkill installs or removes the skill of one client. A dry run only
+// computes the changes.
+func changeSkill(client setupClient, root string, files setupFiles, dryRun, undo bool) (setupResult, error) {
 	path := filepath.Join(root, skills.Name, "SKILL.md")
 	// The person can keep the skills in a dotfiles checkout. Keep its link.
 	if target, err := filepath.EvalSymlinks(path); err == nil {
@@ -350,26 +386,26 @@ func (o options) skill(out io.Writer) error {
 	}
 	state, err := files.load()
 	if err != nil {
-		return err
+		return setupResult{}, err
 	}
 	// The directory of the client can change after the installation. The record
 	// describes only the file that it names.
 	if state != nil && state.Config != path {
 		if !undo {
-			return errors.New("the skill is installed at " + state.Config + ". Run skill install " + string(client) + " --undo first")
+			return setupResult{}, errors.New("the skill is installed at " + state.Config + ". Run skill install " + string(client) + " --undo first")
 		}
 		path = state.Config
 	}
 	current, mode, err := readConfig(path)
 	if err != nil {
-		return err
+		return setupResult{}, err
 	}
 	ours := state != nil && current != nil && digest(current) == state.Written
 	result := setupResult{Client: client, Config: path, DryRun: dryRun}
 	next := []byte(skills.Gateway)
 	switch {
 	case undo && state == nil:
-		return errors.New("the skill was not installed for this client by this command")
+		return result, errors.New("the skill was not installed for this client by this command")
 	case undo:
 		next, result.Undone = nil, !dryRun
 		if current != nil && (!ours || !state.Created) {
@@ -379,7 +415,7 @@ func (o options) skill(out io.Writer) error {
 			result.Changes = []setupChange{{Setting: path, Action: setupRemove}}
 		}
 	case current != nil && !ours && digest(current) != digest(next):
-		return errors.New(path + " is a different skill, or somebody changed it. Move or delete it first")
+		return result, errors.New(path + " is a different skill, or somebody changed it. Move or delete it first")
 	case current == nil || digest(current) != digest(next):
 		result.Changes = []setupChange{{Setting: path, Action: setupSet}}
 	}
@@ -387,36 +423,33 @@ func (o options) skill(out io.Writer) error {
 		if undo {
 			if current != nil {
 				if err := replaceConfig(path, current, next, mode); err != nil {
-					return err
+					return result, err
 				}
 				// Remove only the empty directory of the skill.
 				_ = os.Remove(filepath.Dir(path))
 			}
 			if err := os.Remove(files.state); err != nil {
-				return errors.New("could not remove " + files.state)
+				return result, errors.New("could not remove " + files.state)
 			}
 		} else {
 			rollback, err := files.snapshot()
 			if err != nil {
-				return err
+				return result, err
 			}
 			// Write the record before the file that it describes, so that --undo
 			// knows every file that the command wrote.
 			record, err := json.Marshal(setupState{Config: path, Created: current == nil || state != nil && state.Created, Written: digest(next)})
 			if err != nil || files.store(files.state, record) != nil {
-				return errors.New("could not write the record of the skill")
+				return result, errors.New("could not write the record of the skill")
 			}
 			if err := replaceConfig(path, current, next, mode); err != nil {
 				// The file did not change, so only the previous record describes it.
 				if rollback() != nil {
-					return errors.New(err.Error() + ". Could not restore the previous files in " + files.directory)
+					return result, errors.New(err.Error() + ". Could not restore the previous files in " + files.directory)
 				}
-				return err
+				return result, err
 			}
 		}
 	}
-	if o.json {
-		return json.NewEncoder(out).Encode(result)
-	}
-	return writeInstall(out, result, "Skill "+skills.Name, "skill install "+string(client))
+	return result, nil
 }

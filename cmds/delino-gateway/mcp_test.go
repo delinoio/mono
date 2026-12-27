@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/mcpserver"
+	"github.com/delinoio/mono/cmds/internal/credstore"
 	"github.com/delinoio/mono/oss-servers/gateway/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -575,5 +577,48 @@ func TestSkillRestoresRecordAfterFailedWrite(t *testing.T) {
 	}
 	if install("--undo"); setupRead(t, path) != "mine" {
 		t.Fatal("removed a skill of the person")
+	}
+}
+
+// A command that reads the record while another one changes it must not restore
+// that stale record over the other installation.
+func TestSkillWaitsForAnotherCommand(t *testing.T) {
+	home := setupHome(t)
+	path := filepath.Join(home, ".claude/skills/delino-gateway/SKILL.md")
+	files, err := newSetupFiles(clientClaudeCode + "-skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := "older skill\n"
+	record, err := json.Marshal(setupState{Config: path, Created: true, Written: digest([]byte(older))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	// The test holds the lock in the place of the other command.
+	err = credstore.Store{Dir: files.directory}.WithLock(func() error {
+		go func() {
+			_, err := command(t, "", nil, "skill", "install", "claude-code")
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			return fmt.Errorf("the installation did not wait: %v", err)
+		case <-time.After(200 * time.Millisecond):
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte(older), 0o600); err != nil {
+			return err
+		}
+		return files.store(files.state, record)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// It reads the file and the record that the other command left.
+	if err := <-done; err != nil || setupRead(t, path) != skills.Gateway {
+		t.Fatal("did not update the other installation", err)
 	}
 }
