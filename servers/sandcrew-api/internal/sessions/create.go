@@ -86,6 +86,9 @@ const (
 )
 
 type intent struct {
+	// Retired is true when the membership of the intent ended. The intent only
+	// waits for the cleanup of its dev session and is never adopted.
+	Retired                                            bool
 	SessionID, OrganizationID, UserID, ClientRequestID string
 	Fingerprint                                        []byte
 	Request                                            creationRequest
@@ -98,13 +101,13 @@ type intent struct {
 }
 
 const intentColumns = `session_id::text,organization_id::text,owner_user_id,client_request_id::text,request_fingerprint,validated_request,first_input,phase,
- attempted_at IS NOT NULL,coalesce(attempted_at<=clock_timestamp()-make_interval(secs=>60),false),dev_session_id::text,created_at`
+ attempted_at IS NOT NULL,coalesce(attempted_at<=clock_timestamp()-make_interval(secs=>60),false),dev_session_id::text,created_at,retired`
 
 func (s *Service) loadIntent(ctx context.Context, where string, args ...any) (*intent, error) {
 	i := &intent{}
 	var request []byte
 	err := s.DB.Pool.QueryRow(ctx, "SELECT "+intentColumns+" FROM session_creation_intents WHERE "+where, args...).
-		Scan(&i.SessionID, &i.OrganizationID, &i.UserID, &i.ClientRequestID, &i.Fingerprint, &request, &i.Input, &i.Phase, &i.Attempted, &i.Settled, &i.DevSessionID, &i.CreatedAt)
+		Scan(&i.SessionID, &i.OrganizationID, &i.UserID, &i.ClientRequestID, &i.Fingerprint, &request, &i.Input, &i.Phase, &i.Attempted, &i.Settled, &i.DevSessionID, &i.CreatedAt, &i.Retired)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -465,7 +468,7 @@ func (s *Service) attempt(ctx context.Context, id string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	tag, err := s.DB.Pool.Exec(ctx, "UPDATE session_creation_intents SET attempted_at=clock_timestamp() WHERE session_id=$1 AND phase='PENDING' AND attempted_at IS NULL", id)
+	tag, err := s.DB.Pool.Exec(ctx, "UPDATE session_creation_intents SET attempted_at=clock_timestamp() WHERE session_id=$1 AND phase='PENDING' AND attempted_at IS NULL AND NOT retired", id)
 	if err != nil || tag.RowsAffected() != 1 || i == nil {
 		return nil, errCreating
 	}
@@ -523,7 +526,9 @@ func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSessi
 				return err
 			}
 		}
-		tag, err := tx.Exec(ctx, "DELETE FROM session_creation_intents WHERE session_id=$1 AND phase='PENDING'", i.SessionID)
+		// A retired intent stays for its cleanup, so its dev session is deleted
+		// below instead of becoming a session of the ended membership.
+		tag, err := tx.Exec(ctx, "DELETE FROM session_creation_intents WHERE session_id=$1 AND phase='PENDING' AND NOT retired", i.SessionID)
 		if err != nil {
 			return err
 		}
@@ -567,8 +572,8 @@ func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSessi
 		return t.Session, nil
 	}
 	if gone {
-		// The membership reconciliation removed the intent. SandRun ends the dev
-		// sessions of a user who left, so this deletion only confirms it.
+		// The membership reconciliation retired the intent. This deletion removes
+		// the dev session that the call created, and the recovery settles the row.
 		_ = s.deleteDev(ctx, i.UserID, i.OrganizationID, dev.GetDevSessionId())
 		return nil, ErrGone
 	}

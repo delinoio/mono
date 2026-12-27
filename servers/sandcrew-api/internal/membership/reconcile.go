@@ -144,10 +144,24 @@ func (r *Reconciler) deleteUser(ctx context.Context, p pair) error {
 	}
 	var intents, credentials, secrets int64
 	err = r.DB.InTx(ctx, func(tx pgx.Tx) error {
+		// An ended membership does not show that SandRun deleted the dev session
+		// of an attempted creation whose reply was lost. Retire the intents so no
+		// call or recovery can adopt them, and drop the first message. The first
+		// statement also stops an attempt that has not called SandRun yet. The
+		// recovery job deletes the dev session by its label and then the row.
+		// A cleanup intent already names its dev session and stays as it is.
+		tag, err := tx.Exec(ctx, `UPDATE session_creation_intents SET retired=true,first_input='\x00'
+ WHERE organization_id=$1 AND owner_user_id=$2 AND phase='PENDING' AND NOT retired`, p.Org, p.User)
+		if err != nil {
+			return err
+		}
+		intents = tag.RowsAffected()
+		if _, err := tx.Exec(ctx, "DELETE FROM session_creation_intents WHERE organization_id=$1 AND owner_user_id=$2 AND retired AND phase='PENDING' AND attempted_at IS NULL", p.Org, p.User); err != nil {
+			return err
+		}
 		for sql, count := range map[string]*int64{
-			"DELETE FROM session_creation_intents WHERE organization_id=$1 AND owner_user_id=$2": &intents,
-			"DELETE FROM vendor_credentials WHERE organization_id=$1 AND owner_user_id=$2":       &credentials,
-			"DELETE FROM session_secrets WHERE organization_id=$1 AND owner_user_id=$2":          &secrets,
+			"DELETE FROM vendor_credentials WHERE organization_id=$1 AND owner_user_id=$2": &credentials,
+			"DELETE FROM session_secrets WHERE organization_id=$1 AND owner_user_id=$2":    &secrets,
 		} {
 			tag, err := tx.Exec(ctx, sql, p.Org, p.User)
 			if err != nil {
