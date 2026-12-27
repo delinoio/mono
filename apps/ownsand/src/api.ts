@@ -21,7 +21,7 @@ import {
 import { GetDeviceResponseSchema } from "@delino/ownsand-protos/v1/device_pb";
 import { GetOrganizationResponseSchema } from "@delino/ownsand-protos/v1/organization_pb";
 import { GetSandboxResponseSchema } from "@delino/ownsand-protos/v1/sandbox_pb";
-import { TokenRefreshError } from "delino-auth";
+import { createAccessTokenInterceptor } from "delino-auth/connect";
 
 /**
  * The ListOrganizations request of the console. The control plane returns 50
@@ -94,33 +94,7 @@ export function createApiTransport(
   origin: string,
   getAccessToken: () => Promise<string | undefined>,
 ): Transport {
-  const auth: Interceptor = (next) => async (req) => {
-    if (new URL(req.url).origin !== origin) {
-      throw new ConnectError(
-        "refusing to send a token to another origin",
-        Code.PermissionDenied,
-      );
-    }
-    let token: string | undefined;
-    try {
-      token = await getAccessToken();
-    } catch (error) {
-      if (error instanceof TokenRefreshError) {
-        // The session may still be valid, so report a transient failure that
-        // the query retry policy retries and that keeps cached data.
-        throw new ConnectError(
-          "could not refresh the access token",
-          Code.Unavailable,
-          undefined,
-          undefined,
-          error,
-        );
-      }
-      throw error;
-    }
-    if (token === undefined) {
-      throw new ConnectError("not signed in", Code.Unauthenticated);
-    }
+  const auth = createAccessTokenInterceptor(origin, getAccessToken, (req) => {
     const deadline = req.contextValues.get(dispatchDeadlineKey);
     if (deadline !== undefined && dispatchDeadlineRemainingMs(deadline) <= 0) {
       // Nothing was sent: the caller learns that its window closed while the
@@ -130,9 +104,7 @@ export function createApiTransport(
         Code.DeadlineExceeded,
       );
     }
-    req.header.set("Authorization", `Bearer ${token}`);
-    return next(req);
-  };
+  });
   return createConnectTransport({
     baseUrl: origin,
     useBinaryFormat: true,

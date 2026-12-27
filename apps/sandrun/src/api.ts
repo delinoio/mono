@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { DescMethodUnary, DescService } from "@bufbuild/protobuf";
-import {
-  Code,
-  ConnectError,
-  type Interceptor,
-  type Transport,
-} from "@connectrpc/connect";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { QueryClient } from "@tanstack/react-query";
-import { TokenRefreshError } from "delino-auth";
+import { createAccessTokenInterceptor } from "delino-auth/connect";
 
 /** Page size of the console's lists. */
 export const PAGE_SIZE = 50;
@@ -29,36 +24,7 @@ export function createApiTransport(
   origin: string,
   getAccessToken: () => Promise<string | undefined>,
 ): Transport {
-  const auth: Interceptor = (next) => async (req) => {
-    if (new URL(req.url).origin !== origin) {
-      throw new ConnectError(
-        "refusing to send a token to another origin",
-        Code.PermissionDenied,
-      );
-    }
-    let token: string | undefined;
-    try {
-      token = await getAccessToken();
-    } catch (error) {
-      if (error instanceof TokenRefreshError) {
-        // The session may still be valid, so report a transient failure that
-        // the query retry policy retries and that keeps cached data.
-        throw new ConnectError(
-          "could not refresh the access token",
-          Code.Unavailable,
-          undefined,
-          undefined,
-          error,
-        );
-      }
-      throw error;
-    }
-    if (token === undefined) {
-      throw new ConnectError("not signed in", Code.Unauthenticated);
-    }
-    req.header.set("Authorization", `Bearer ${token}`);
-    return next(req);
-  };
+  const auth = createAccessTokenInterceptor(origin, getAccessToken);
   return createConnectTransport({
     baseUrl: origin,
     useBinaryFormat: true,
