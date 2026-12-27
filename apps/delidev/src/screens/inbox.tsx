@@ -138,17 +138,28 @@ export function Inbox({
     refetchInterval: 15000,
     queryFn: async ({ signal }) => {
       try {
-        const { workflows } = await workflowService.listWorkflows(
-          { pageToken: "" },
-          { signal },
-        );
+        const workflows = await pages(signal, async (pageToken) => {
+          const { workflows: items, nextPageToken } =
+            await workflowService.listWorkflows({ pageToken }, { signal });
+          return { items, nextPageToken };
+        });
         const found: Extract<InboxItem, { category: InboxFilter.Approvals }>[] =
           [];
-        for (const wf of workflows.slice(0, 10)) {
-          const { runs } = await workflowService.listRuns(
-            { workflowId: wf.workflowId, pageToken: "" },
-            { signal },
-          );
+        for (const wf of workflows) {
+          let runs;
+          try {
+            runs = await pages(signal, async (pageToken) => {
+              const { runs: items, nextPageToken } =
+                await workflowService.listRuns(
+                  { workflowId: wf.workflowId, pageToken },
+                  { signal },
+                );
+              return { items, nextPageToken };
+            });
+          } catch (error) {
+            if (signal.aborted) throw error;
+            continue;
+          }
           for (const run of runs) {
             if (
               run.status !== WorkflowStatus.WAITING &&
@@ -186,7 +197,8 @@ export function Inbox({
           }
         }
         return found;
-      } catch {
+      } catch (error) {
+        if (signal.aborted) throw error;
         return [];
       }
     },

@@ -985,3 +985,86 @@ test("switches organizations from the mobile More drawer", async () => {
     expect(screen.queryByRole("dialog", { name: "More" })).toBeNull(),
   );
 });
+
+test("paginates SandFlow workflows and runs when loading Inbox approvals", async () => {
+  const firstPageWorkflows = Array.from({ length: 11 }, (_, idx) => ({
+    workflowId: `wf-${idx + 1}`,
+    name: `Workflow ${idx + 1}`,
+  }));
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+    ListWorkflows: (body) =>
+      body.pageToken === "wf-page-2"
+        ? {
+            workflows: [{ workflowId: "wf-12", name: "Paged Release" }],
+          }
+        : {
+            workflows: firstPageWorkflows,
+            nextPageToken: "wf-page-2",
+          },
+    ListRuns: (body) => {
+      if (body.workflowId !== "wf-12") return { runs: [] };
+      return body.pageToken === "run-page-2"
+        ? {
+            runs: [
+              {
+                runId: "run-older",
+                workflowId: "wf-12",
+                status: "STATUS_WAITING",
+              },
+            ],
+          }
+        : {
+            runs: [
+              {
+                runId: "run-newer",
+                workflowId: "wf-12",
+                status: "STATUS_SUCCEEDED",
+              },
+            ],
+            nextPageToken: "run-page-2",
+          };
+    },
+    GetRun: (body) => ({
+      run: {
+        runId: body.runId,
+        workflowId: "wf-12",
+        status: "STATUS_WAITING",
+        steps: [
+          {
+            stepId: "step-older",
+            name: "Approve paged rollout",
+            kind: "KIND_APPROVAL",
+            status: "STATUS_WAITING",
+            payloadJson: "Ship paged release?",
+          },
+        ],
+      },
+    }),
+  });
+
+  renderApp(backend, "#/inbox");
+  expect(
+    await screen.findByRole("button", { name: /Approve paged rollout/ }),
+  ).toBeTruthy();
+  expect(
+    backend
+      .argsOf("sand_rpc")
+      .some(
+        (call) =>
+          call.path === "/delino.sandflow.v1.WorkflowService/ListWorkflows" &&
+          (call.body as Record<string, unknown>).pageToken === "wf-page-2",
+      ),
+  ).toBe(true);
+  expect(
+    backend
+      .argsOf("sand_rpc")
+      .some(
+        (call) =>
+          call.path === "/delino.sandflow.v1.WorkflowService/ListRuns" &&
+          (call.body as Record<string, unknown>).workflowId === "wf-12" &&
+          (call.body as Record<string, unknown>).pageToken === "run-page-2",
+      ),
+  ).toBe(true);
+});
