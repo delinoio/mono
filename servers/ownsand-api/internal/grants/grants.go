@@ -327,14 +327,18 @@ func (r *Registry) Ack(grantID string, result ownsandv1.RelayGrantResult, replac
 	if g == nil || g.State != Pending {
 		return 0, false
 	}
-	elapsed := r.Now().Sub(g.ReservedAt)
+	// One reading decides the deadline, the sweep and the acknowledgement
+	// time. The mutex serializes the mutations but does not freeze the clock,
+	// so a second reading could pass the deadline inside this call.
+	now := r.Now()
+	elapsed := now.Sub(g.ReservedAt)
 	// A pending grant is admittable only inside its admission window
 	// (ExpireAt + AdmissionTolerance), the same deadline sweepLocked applies.
 	// An acknowledgement at or after it must not install a grant that
 	// Admittable would reject at once: remove it through the ordinary removal
 	// path, so waiters see OutcomeRemoved, and the authorization ID and any
 	// predecessor link are released.
-	if !r.Now().Before(g.ExpireAt.Add(AdmissionTolerance)) {
+	if !now.Before(g.ExpireAt.Add(AdmissionTolerance)) {
 		r.removeLocked(grantID, OutcomeRemoved)
 		return elapsed, true
 	}
@@ -355,7 +359,12 @@ func (r *Registry) Ack(grantID string, result ownsandv1.RelayGrantResult, replac
 	// successor goes when the principal has no free slot. Sweep first: a
 	// predecessor that stopped being revocable frees the slot.
 	if g.Replaces != "" && replacedID != g.Replaces {
-		r.sweepLocked(r.Now())
+		r.sweepLocked(now)
+		// The sweep completes a grant that it removes, so stop here instead of
+		// installing and completing it again.
+		if r.byID[grantID] != g {
+			return elapsed, true
+		}
 		if r.byID[g.Replaces] != nil {
 			// The count leaves out g, which still shares the slot.
 			if _, principal := r.countsLocked(g.DeviceID, g.Principal, nil); principal >= MaxPerPrincipal {
@@ -365,7 +374,7 @@ func (r *Registry) Ack(grantID string, result ownsandv1.RelayGrantResult, replac
 		}
 	}
 	g.State = Installed
-	g.AckAt = r.Now()
+	g.AckAt = now
 	if replacedID != "" && replacedID == g.Replaces {
 		r.removeLocked(replacedID, OutcomeRemoved)
 	} else if g.Replaces != "" {

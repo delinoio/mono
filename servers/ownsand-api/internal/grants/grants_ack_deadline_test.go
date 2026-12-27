@@ -105,3 +105,67 @@ func TestAckAfterDeadlineReleasesReplacementLink(t *testing.T) {
 		t.Fatalf("predecessor still links the removed replacement: %q", pred.Successor)
 	}
 }
+
+// scriptedClock returns the scripted times in order, then the last one, so a
+// test can move the clock between the reads of one call. Without a script it
+// returns base.
+type scriptedClock struct {
+	base   time.Time
+	script []time.Time
+	reads  int
+}
+
+func (c *scriptedClock) now() time.Time {
+	if len(c.script) == 0 {
+		return c.base
+	}
+	c.reads++
+	if len(c.script) == 1 {
+		return c.script[0]
+	}
+	t := c.script[0]
+	c.script = c.script[1:]
+	return t
+}
+
+// TestAckAcrossAdmissionDeadlineCompletesOnce covers an acknowledgement of a
+// pending replacement whose clock reads straddle the admission deadline. The
+// acknowledgement accepts without naming the predecessor, so it sweeps before
+// the capacity check. The expiry that a later read sees must not complete the
+// grant twice: the registry decides expiry and sweeping with one reading, and
+// stops processing a grant that the sweep removed.
+func TestAckAcrossAdmissionDeadlineCompletesOnce(t *testing.T) {
+	for _, name := range []string{"clock reaches the deadline inside the call", "call starts at the deadline"} {
+		t.Run(name, func(t *testing.T) {
+			c := &scriptedClock{base: time.Unix(1000, 0)}
+			r := New(c.now)
+			pred, succ := installedWithReplacement(t, r)
+			deadline := succ.ExpireAt.Add(AdmissionTolerance)
+			before := deadline.Add(-time.Nanosecond)
+			atCall := before
+			if name == "call starts at the deadline" {
+				atCall = deadline
+			}
+			c.script = []time.Time{atCall, before, deadline}
+
+			// A panic here is a second completion of the grant.
+			r.Ack(succ.ID, accepted, "")
+
+			c.script = nil
+			c.base = deadline
+			select {
+			case <-succ.Done():
+			default:
+				t.Fatal("the acknowledgement did not complete the successor")
+			}
+			if r.Get(pred.ID) == nil {
+				t.Fatal("the predecessor was removed")
+			}
+			if name == "call starts at the deadline" {
+				if succ.Outcome() != OutcomeRemoved || r.Get(succ.ID) != nil {
+					t.Fatalf("expired successor: outcome=%v registered=%t", succ.Outcome(), r.Get(succ.ID) != nil)
+				}
+			}
+		})
+	}
+}
