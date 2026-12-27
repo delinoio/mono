@@ -111,9 +111,21 @@ func (handler *OrganizationHandler) InviteOrganizationMember(ctx context.Context
 	if err != nil {
 		return nil, err
 	}
+	user, err := callerUserID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The caller could not accept an invitation to their own primary email,
+	// because they are already a member. The profile is read before the
+	// transaction, and an unreadable profile does not block the invitation.
+	profile, hasProfile := handler.lookupDirectoryUser(ctx, user)
+	selfInvitation := hasProfile && emailKey(profile.PrimaryEmail) == emailKey(addr)
 	return changeOrganization(ctx, handler, req.Msg, "organization_invitation_created", func(change orgChange, out *v1.InviteOrganizationMemberResponse) error {
 		if change.actor.Role == orgMember {
 			return permissionDenied("admin required")
+		}
+		if selfInvitation {
+			return alreadyExists("already a member")
 		}
 		invitation, err := newID()
 		if err != nil {

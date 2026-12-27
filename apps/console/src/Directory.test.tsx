@@ -18,6 +18,7 @@ import {
 import { afterEach, expect, rs, test } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -1113,9 +1114,11 @@ test("keeps the previous invitation when the next invitation fails", async () =>
     },
   });
 
-  const email = await screen.findByLabelText(messages.email);
+  await screen.findByLabelText(messages.email);
   const invite = async (address: string) => {
-    fireEvent.change(email, { target: { value: address } });
+    fireEvent.change(screen.getByLabelText(messages.email), {
+      target: { value: address },
+    });
     fireEvent.click(
       screen.getByRole("button", { name: messages.inviteMember }),
     );
@@ -1141,4 +1144,104 @@ test("keeps the previous invitation when the next invitation fails", async () =>
       screen.queryByRole("textbox", { name: messages.inviteLink }),
     ).toBeNull(),
   );
+});
+
+test("shows no stale email error after a successful invitation", async () => {
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    inviteOrganizationMember: () => ({ invitationId: "first-invitation" }),
+  });
+  const email = () => screen.getByLabelText(messages.email) as HTMLInputElement;
+  const send = () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.inviteMember }),
+    );
+  await screen.findByLabelText(messages.email);
+
+  send();
+  await waitFor(() =>
+    expect(email().getAttribute("aria-invalid")).toBe("true"),
+  );
+
+  fireEvent.change(email(), { target: { value: "qa@example.test" } });
+  send();
+  await screen.findByRole("textbox", { name: messages.inviteLink });
+  await waitFor(() => expect(email().disabled).toBe(false));
+  // Chromium reads the emptied required field again by itself. happy-dom does
+  // not, so this event asks the field to do it.
+  await act(async () => {
+    fireEvent.input(email());
+  });
+  expect(email().value).toBe("");
+  expect(email().getAttribute("aria-invalid")).not.toBe("true");
+
+  // The new field still explains the next rejected submit.
+  send();
+  await waitFor(() =>
+    expect(email().getAttribute("aria-invalid")).toBe("true"),
+  );
+});
+
+test("says how to copy the invitation link when the clipboard refuses", async () => {
+  using write = rs
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValueOnce(new DOMException("denied", "NotAllowedError"))
+    .mockResolvedValue();
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    inviteOrganizationMember: () => ({ invitationId: "first-invitation" }),
+  });
+  fireEvent.change(await screen.findByLabelText(messages.email), {
+    target: { value: "qa@example.test" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: messages.inviteMember }));
+  const copy = await screen.findByRole("button", { name: messages.copyLink });
+
+  fireEvent.click(copy);
+  expect(await screen.findByText(messages.copyLinkFailed)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: messages.copied })).toBeNull();
+
+  fireEvent.click(copy);
+  await screen.findByRole("button", { name: messages.copied });
+  expect(screen.queryByText(messages.copyLinkFailed)).toBeNull();
+  expect(write).toHaveBeenLastCalledWith(
+    `${window.location.origin}/invite/first-invitation`,
+  );
+});
+
+test("explains at the email field that the inviter is already a member", async () => {
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: [owner] }),
+    inviteOrganizationMember: ({ email }) => {
+      if (email === "me@example.test")
+        throw new ConnectError("already a member", Code.AlreadyExists);
+      return { invitationId: "first-invitation" };
+    },
+  });
+  const email = async () =>
+    (await screen.findByLabelText(messages.email)) as HTMLInputElement;
+  const invite = async (address: string) => {
+    fireEvent.change(await email(), { target: { value: address } });
+    fireEvent.click(
+      screen.getByRole("button", { name: messages.inviteMember }),
+    );
+  };
+  const link = () =>
+    screen.queryByRole("textbox", { name: messages.inviteLink });
+
+  await invite("me@example.test");
+  expect(await screen.findByText(messages.inviteAlreadyMember)).toBeTruthy();
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText(messages.email) as HTMLInputElement).disabled,
+    ).toBe(false),
+  );
+  expect((await email()).getAttribute("aria-invalid")).toBe("true");
+  expect(screen.queryByText(messages.failed)).toBeNull();
+  expect(link()).toBeNull();
+
+  fireEvent.change(await email(), { target: { value: "qa@example.test" } });
+  expect(screen.queryByText(messages.inviteAlreadyMember)).toBeNull();
+  await invite("qa@example.test");
+  await waitFor(() => expect(link()).toBeTruthy());
 });
