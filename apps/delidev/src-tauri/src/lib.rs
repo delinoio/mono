@@ -63,7 +63,7 @@ pub fn run() {
             let data = app.path().app_data_dir()?;
             let http = HttpClient::new(Limits::default());
             let telemetry = Telemetry::new(
-                data,
+                data.clone(),
                 http.as_ref().ok().cloned(),
                 Destinations::from_build(),
             );
@@ -71,21 +71,13 @@ pub fn run() {
             app.manage(telemetry);
             app.manage(sand::Sand::new(http));
             #[cfg(desktop)]
-            updater::start(app.handle())?;
+            {
+                app.manage(byoa::AllowedDirs::new(data));
+                updater::start(app.handle())?;
+            }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            app_info,
-            sand::sand_status,
-            sand::sand_sign_in,
-            sand::sand_sign_out,
-            sand::sand_console,
-            sand::sand_rpc,
-            commands::telemetry::telemetry_read,
-            commands::telemetry::telemetry_update,
-            commands::telemetry::telemetry_record,
-            commands::telemetry::telemetry_report,
-        ])
+        .invoke_handler(invoke_handler())
         .build(tauri::generate_context!())
         .expect("error while building the delidev app");
     app.run(|_app, _event| {
@@ -109,4 +101,43 @@ fn runtime_builder() -> tauri::Builder<tauri::DynRuntime> {
 #[cfg(mobile)]
 fn runtime_builder() -> tauri::Builder<tauri::DynRuntime> {
     tauri::Builder::default().runtime(tauri_runtime_wry::Wry::default())
+}
+
+#[cfg(desktop)]
+fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::DynRuntime>) -> bool + Send + Sync + 'static
+{
+    tauri::generate_handler![
+        app_info,
+        sand::sand_status,
+        sand::sand_sign_in,
+        sand::sand_sign_out,
+        sand::sand_console,
+        sand::sand_open_external,
+        sand::sand_rpc,
+        byoa::byoa_dirs_read,
+        byoa::byoa_dirs_add,
+        byoa::byoa_dirs_remove,
+        commands::telemetry::telemetry_read,
+        commands::telemetry::telemetry_update,
+        commands::telemetry::telemetry_record,
+        commands::telemetry::telemetry_report,
+    ]
+}
+
+#[cfg(mobile)]
+fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::DynRuntime>) -> bool + Send + Sync + 'static
+{
+    tauri::generate_handler![
+        app_info,
+        sand::sand_status,
+        sand::sand_sign_in,
+        sand::sand_sign_out,
+        sand::sand_console,
+        sand::sand_open_external,
+        sand::sand_rpc,
+        commands::telemetry::telemetry_read,
+        commands::telemetry::telemetry_update,
+        commands::telemetry::telemetry_record,
+        commands::telemetry::telemetry_report,
+    ]
 }

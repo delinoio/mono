@@ -24,28 +24,56 @@ use crate::{
 
 type Result<T> = std::result::Result<T, CommandError>;
 
+const DEVICE_SCOPES: &str = "openid offline_access accounts:organizations accounts:billing \
+                             sandcrew:use sandrun:use ownsand:use sandflow:use gateway:manage";
+
+/// Hosts allowed for external system-browser handoffs (checkout, invoices,
+/// GitHub App installation, and Account Center fallback).
+const ALLOWED_EXTERNAL_HOSTS: &[&str] = &[
+    "accounts.delino.io",
+    "billing.stripe.com",
+    "buy.stripe.com",
+    "checkout.polar.sh",
+    "github.com",
+    "invoice.stripe.com",
+    "polar.sh",
+    "sandbox-api.polar.sh",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Product {
+    Accounts,
     SandCrew,
     SandRun,
     OwnSand,
+    SandFlow,
+    Gateway,
 }
 
 impl Product {
     fn api(self) -> &'static str {
         match self {
+            Self::Accounts => "https://accounts.api.delino.io",
             Self::SandCrew => "https://sandcrew.api.delino.io",
             Self::SandRun => "https://sandrun.api.delino.io",
             Self::OwnSand => "https://ownsand.api.delino.io",
+            Self::SandFlow => "https://sandflow.api.delino.io",
+            Self::Gateway => "https://gateway.api.delino.io",
         }
     }
 
     fn console(self, organization_id: Option<Uuid>) -> String {
+        if self == Self::Accounts {
+            return "https://accounts.delino.io".into();
+        }
         let product = match self {
+            Self::Accounts => unreachable!(),
             Self::SandCrew => "sandcrew",
             Self::SandRun => "sandrun",
             Self::OwnSand => "ownsand",
+            Self::SandFlow => "sandflow",
+            Self::Gateway => "gateway",
         };
         match organization_id {
             Some(id) => format!("https://console.delino.io/orgs/{id}/{product}"),
@@ -55,26 +83,207 @@ impl Product {
 
     fn procedure(path: &str) -> Result<Self> {
         match path {
+            // Delino Accounts (organizations, directory, profile, billing,
+            // credits)
+            "/delino.accounts.v1.AccountService/GetProfile"
+            | "/delino.accounts.v1.AccountService/UpdateProfile"
+            | "/delino.accounts.v1.AccountService/GetPreferences"
+            | "/delino.accounts.v1.AccountService/UpdatePreferences"
+            | "/delino.accounts.v1.AccountService/GetAccountDeletionStatus"
+            | "/delino.accounts.v1.AccountService/RequestDataExport"
+            | "/delino.accounts.v1.AccountService/DeleteAccount"
+            | "/delino.accounts.v1.OrganizationService/EnsurePersonalOrganization"
+            | "/delino.accounts.v1.OrganizationService/CreateOrganization"
+            | "/delino.accounts.v1.OrganizationService/ListOrganizations"
+            | "/delino.accounts.v1.OrganizationService/GetOrganization"
+            | "/delino.accounts.v1.OrganizationService/RenameOrganization"
+            | "/delino.accounts.v1.OrganizationService/DeleteOrganization"
+            | "/delino.accounts.v1.OrganizationService/ListOrganizationMembers"
+            | "/delino.accounts.v1.OrganizationService/InviteOrganizationMember"
+            | "/delino.accounts.v1.OrganizationService/RevokeOrganizationInvitation"
+            | "/delino.accounts.v1.OrganizationService/AcceptOrganizationInvitation"
+            | "/delino.accounts.v1.OrganizationService/SetOrganizationRole"
+            | "/delino.accounts.v1.OrganizationService/RemoveOrganizationMember"
+            | "/delino.accounts.v1.OrganizationService/TransferOrganizationOwnership"
+            | "/delino.accounts.v1.OrganizationService/SetProductAccess"
+            | "/delino.accounts.v1.OrganizationService/RevokeProductAccess"
+            | "/delino.accounts.v1.BillingAccountService/CreateBillingAccount"
+            | "/delino.accounts.v1.BillingAccountService/GetBillingAccount"
+            | "/delino.accounts.v1.BillingAccountService/ListBillingAccounts"
+            | "/delino.accounts.v1.BillingAccountService/UpdateBillingAccount"
+            | "/delino.accounts.v1.BillingAccountService/DeleteBillingAccount"
+            | "/delino.accounts.v1.BillingAccountService/CreateInvitation"
+            | "/delino.accounts.v1.BillingAccountService/ListInvitations"
+            | "/delino.accounts.v1.BillingAccountService/RevokeInvitation"
+            | "/delino.accounts.v1.BillingAccountService/AcceptInvitation"
+            | "/delino.accounts.v1.BillingAccountService/ListMembers"
+            | "/delino.accounts.v1.BillingAccountService/UpdateMemberRole"
+            | "/delino.accounts.v1.BillingAccountService/RemoveMember"
+            | "/delino.accounts.v1.BillingAccountService/TransferOwnership"
+            | "/delino.accounts.v1.CreditService/GetBalance"
+            | "/delino.accounts.v1.CreditService/ListLedgerEntries"
+            | "/delino.accounts.v1.CreditService/GetSubscription"
+            | "/delino.accounts.v1.CreditService/StartSubscription"
+            | "/delino.accounts.v1.CreditService/CancelSubscription"
+            | "/delino.accounts.v1.CreditService/ResumeSubscription"
+            | "/delino.accounts.v1.CreditService/CreateTopUp"
+            | "/delino.accounts.v1.CreditService/GetAutoTopUpSettings"
+            | "/delino.accounts.v1.CreditService/UpdateAutoTopUpSettings"
+            | "/delino.accounts.v1.CreditService/GetAlertSettings"
+            | "/delino.accounts.v1.CreditService/UpdateAlertSettings"
+            | "/delino.accounts.v1.CreditService/ListInvoices"
+            | "/delino.accounts.v1.CreditService/GetInvoiceUrl"
+            | "/delino.accounts.v1.BillingUsageService/ListLinkedOrganizations"
+            | "/delino.accounts.v1.BillingUsageService/ListUsageSummary" => Ok(Self::Accounts),
+
+            // SandCrew (coding agent sessions, credentials, session secrets,
+            // org settings)
             "/delino.sandcrew.v1.OrganizationService/ListOrganizations"
+            | "/delino.sandcrew.v1.OrganizationService/GetOrganizationSettings"
+            | "/delino.sandcrew.v1.OrganizationService/UpdateOrganizationSettings"
             | "/delino.sandcrew.v1.OrganizationService/ListRunnerProfiles"
             | "/delino.sandcrew.v1.SessionService/ListSessions"
             | "/delino.sandcrew.v1.SessionService/GetSession"
             | "/delino.sandcrew.v1.SessionService/CreateSession"
+            | "/delino.sandcrew.v1.SessionService/RestartSessionFromTranscript"
+            | "/delino.sandcrew.v1.SessionService/DeleteSession"
+            | "/delino.sandcrew.v1.SessionService/ResumeSession"
             | "/delino.sandcrew.v1.SessionService/ListSessionEvents"
             | "/delino.sandcrew.v1.SessionService/SendMessage"
             | "/delino.sandcrew.v1.SessionService/AnswerPermission"
-            | "/delino.sandcrew.v1.SessionService/CancelTurn" => Ok(Self::SandCrew),
+            | "/delino.sandcrew.v1.SessionService/CancelTurn"
+            | "/delino.sandcrew.v1.SessionService/SetSessionMode"
+            | "/delino.sandcrew.v1.SessionService/SetSessionConfigOption"
+            | "/delino.sandcrew.v1.SessionService/GetAgentOptions"
+            | "/delino.sandcrew.v1.CredentialService/SetVendorCredential"
+            | "/delino.sandcrew.v1.CredentialService/ListVendorCredentials"
+            | "/delino.sandcrew.v1.CredentialService/DeleteVendorCredential"
+            | "/delino.sandcrew.v1.CredentialService/SetSessionSecret"
+            | "/delino.sandcrew.v1.CredentialService/ListSessionSecrets"
+            | "/delino.sandcrew.v1.CredentialService/DeleteSessionSecret" => Ok(Self::SandCrew),
+
+            // SandRun (work queue, runners, dev sessions, profiles,
+            // integrations, keys, audit)
             "/delino.sandrun.v1.OrganizationService/ListOrganizations"
+            | "/delino.sandrun.v1.OrganizationService/GetOrganization"
+            | "/delino.sandrun.v1.OrganizationService/UpdateOrganizationSettings"
             | "/delino.sandrun.v1.WorkService/ListRequests"
-            | "/delino.sandrun.v1.WorkService/CancelRequest" => Ok(Self::SandRun),
+            | "/delino.sandrun.v1.WorkService/GetRequest"
+            | "/delino.sandrun.v1.WorkService/CancelRequest"
+            | "/delino.sandrun.v1.WorkService/ListRunners"
+            | "/delino.sandrun.v1.WorkService/GetRunner"
+            | "/delino.sandrun.v1.WorkService/DeleteRunner"
+            | "/delino.sandrun.v1.WorkService/GetCapacity"
+            | "/delino.sandrun.v1.DevSessionService/ListDevSessionProfiles"
+            | "/delino.sandrun.v1.DevSessionService/CreateDevSession"
+            | "/delino.sandrun.v1.DevSessionService/GetDevSession"
+            | "/delino.sandrun.v1.DevSessionService/ListDevSessions"
+            | "/delino.sandrun.v1.DevSessionService/DeleteDevSession"
+            | "/delino.sandrun.v1.DevSessionService/PauseDevSession"
+            | "/delino.sandrun.v1.DevSessionService/ResumeDevSession"
+            | "/delino.sandrun.v1.RunnerProfileService/CreateRunnerProfile"
+            | "/delino.sandrun.v1.RunnerProfileService/GetRunnerProfile"
+            | "/delino.sandrun.v1.RunnerProfileService/ListRunnerProfiles"
+            | "/delino.sandrun.v1.RunnerProfileService/UpdateRunnerProfile"
+            | "/delino.sandrun.v1.RunnerProfileService/DeleteRunnerProfile"
+            | "/delino.sandrun.v1.GitHubService/CreateGitHubInstallUrl"
+            | "/delino.sandrun.v1.GitHubService/LinkGitHubInstallation"
+            | "/delino.sandrun.v1.GitHubService/ListGitHubInstallations"
+            | "/delino.sandrun.v1.GitHubService/ListGitHubRunnerGroups"
+            | "/delino.sandrun.v1.GitHubService/UpdateGitHubInstallation"
+            | "/delino.sandrun.v1.GitHubService/UnlinkGitHubInstallation"
+            | "/delino.sandrun.v1.OwnSandLinkService/SetOwnSandLink"
+            | "/delino.sandrun.v1.OwnSandLinkService/GetOwnSandLink"
+            | "/delino.sandrun.v1.OwnSandLinkService/RemoveOwnSandLink"
+            | "/delino.sandrun.v1.AgentIntegrationService/CreateAgentIntegration"
+            | "/delino.sandrun.v1.AgentIntegrationService/GetAgentIntegration"
+            | "/delino.sandrun.v1.AgentIntegrationService/ListAgentIntegrations"
+            | "/delino.sandrun.v1.AgentIntegrationService/UpdateAgentIntegration"
+            | "/delino.sandrun.v1.AgentIntegrationService/DeleteAgentIntegration"
+            | "/delino.sandrun.v1.ApiKeyService/CreateApiKey"
+            | "/delino.sandrun.v1.ApiKeyService/ListApiKeys"
+            | "/delino.sandrun.v1.ApiKeyService/RevokeApiKey"
+            | "/delino.sandrun.v1.AuditService/ListAuditEvents" => Ok(Self::SandRun),
+
+            // OwnSand (devices, sandboxes, snapshots/templates, enrollment
+            // tokens, keys, billing)
             "/delino.ownsand.v1.OrganizationService/ListOrganizations"
+            | "/delino.ownsand.v1.OrganizationService/GetOrganization"
+            | "/delino.ownsand.v1.DeviceService/CreateEnrollmentToken"
+            | "/delino.ownsand.v1.DeviceService/ListEnrollmentTokens"
+            | "/delino.ownsand.v1.DeviceService/RevokeEnrollmentToken"
             | "/delino.ownsand.v1.DeviceService/ListDevices"
+            | "/delino.ownsand.v1.DeviceService/GetDevice"
+            | "/delino.ownsand.v1.DeviceService/UpdateDeviceLimits"
+            | "/delino.ownsand.v1.DeviceService/ReplaceDeviceLimits"
+            | "/delino.ownsand.v1.DeviceService/RemoveDevice"
+            | "/delino.ownsand.v1.DeviceService/GetAgentVersionPolicy"
+            | "/delino.ownsand.v1.DeviceService/UpdateAgentVersionPolicy"
+            | "/delino.ownsand.v1.SandboxService/CreateSandbox"
+            | "/delino.ownsand.v1.SandboxService/GetSandbox"
             | "/delino.ownsand.v1.SandboxService/ListSandboxes"
+            | "/delino.ownsand.v1.SandboxService/DeleteSandbox"
             | "/delino.ownsand.v1.SandboxService/PauseSandbox"
-            | "/delino.ownsand.v1.SandboxService/ResumeSandbox" => Ok(Self::OwnSand),
+            | "/delino.ownsand.v1.SandboxService/ResumeSandbox"
+            | "/delino.ownsand.v1.SandboxService/GetSandboxByCreateRequest"
+            | "/delino.ownsand.v1.SnapshotService/CreateSnapshot"
+            | "/delino.ownsand.v1.SnapshotService/GetSnapshot"
+            | "/delino.ownsand.v1.SnapshotService/ListSnapshots"
+            | "/delino.ownsand.v1.SnapshotService/DeleteSnapshot"
+            | "/delino.ownsand.v1.SnapshotService/ExportSnapshot"
+            | "/delino.ownsand.v1.SnapshotService/CreateTemplate"
+            | "/delino.ownsand.v1.SnapshotService/ListTemplates"
+            | "/delino.ownsand.v1.SnapshotService/DeleteTemplate"
+            | "/delino.ownsand.v1.ApiKeyService/CreateApiKey"
+            | "/delino.ownsand.v1.ApiKeyService/ListApiKeys"
+            | "/delino.ownsand.v1.ApiKeyService/RevokeApiKey"
+            | "/delino.ownsand.v1.BillingService/GetBillingStatus"
+            | "/delino.ownsand.v1.BillingService/GetBillingUsage"
+            | "/delino.ownsand.v1.BillingService/ListLinkableBillingAccounts"
+            | "/delino.ownsand.v1.BillingService/LinkBillingAccount"
+            | "/delino.ownsand.v1.BillingService/UnlinkBillingAccount" => Ok(Self::OwnSand),
+
+            // SandFlow (workflows, runs, approval interventions, memory)
+            "/delino.sandflow.v1.WorkflowService/ListRunnerProfiles"
+            | "/delino.sandflow.v1.WorkflowService/SaveWorkflow"
+            | "/delino.sandflow.v1.WorkflowService/ListWorkflows"
+            | "/delino.sandflow.v1.WorkflowService/StartRun"
+            | "/delino.sandflow.v1.WorkflowService/ListRuns"
+            | "/delino.sandflow.v1.WorkflowService/GetRun"
+            | "/delino.sandflow.v1.WorkflowService/Intervene"
+            | "/delino.sandflow.v1.WorkflowService/SaveMemory"
+            | "/delino.sandflow.v1.WorkflowService/ListMemory" => Ok(Self::SandFlow),
+
+            // Delino Gateway (hosted management operations & hybrid
+            // installations)
+            "/delino.gateway.v1.ManagementService/Execute"
+            | "/delino.gateway.v1.CloudService/RegisterInstallation"
+            | "/delino.gateway.v1.CloudService/ListInstallations"
+            | "/delino.gateway.v1.CloudService/GetInstallation"
+            | "/delino.gateway.v1.CloudService/PublishPolicy"
+            | "/delino.gateway.v1.CloudService/RotateInstallation"
+            | "/delino.gateway.v1.CloudService/RevokeInstallation" => Ok(Self::Gateway),
+
             _ => Err(CommandError::invalid(Field::Resource)),
         }
     }
+}
+
+/// Validates an external URL before opening it in the system browser.
+/// Only HTTPS URLs without embedded credentials on an allowlisted host pass.
+fn verify_external_url(raw: &str) -> Result<Url> {
+    let url = Url::parse(raw).map_err(|_| CommandError::invalid(Field::Resource))?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return Err(CommandError::invalid(Field::Resource));
+    }
+    let Some(host) = url.host_str() else {
+        return Err(CommandError::invalid(Field::Resource));
+    };
+    let host = host.to_ascii_lowercase();
+    if !ALLOWED_EXTERNAL_HOSTS.contains(&host.as_str()) {
+        return Err(CommandError::invalid(Field::Resource));
+    }
+    Ok(url)
 }
 
 struct Config {
@@ -196,13 +405,13 @@ impl Sand {
                 "oidc/device/auth",
                 &[
                     ("client_id", &config.app_id),
-                    (
-                        "scope",
-                        "openid offline_access sandcrew:use sandrun:use ownsand:use",
-                    ),
+                    ("scope", DEVICE_SCOPES),
+                    ("resource", Product::Accounts.api()),
                     ("resource", Product::SandCrew.api()),
                     ("resource", Product::SandRun.api()),
                     ("resource", Product::OwnSand.api()),
+                    ("resource", Product::SandFlow.api()),
+                    ("resource", Product::Gateway.api()),
                 ],
             )
             .await?;
@@ -393,6 +602,16 @@ pub fn sand_console(app: AppHandle, product: Product, organization_id: Option<Uu
         .map_err(|_| ErrorCode::BrowserUnavailable.into())
 }
 
+/// Opens an allowlisted external HTTPS URL (for example Polar checkout,
+/// invoice PDF, or GitHub App installation) in the system browser.
+#[tauri::command]
+pub fn sand_open_external(app: AppHandle, url: String) -> Result<()> {
+    let verified = verify_external_url(&url)?;
+    app.opener()
+        .open_url(verified, None::<&str>)
+        .map_err(|_| ErrorCode::BrowserUnavailable.into())
+}
+
 #[derive(Serialize)]
 pub struct Reply {
     status: u16,
@@ -405,6 +624,7 @@ pub async fn sand_rpc(
     session: Uuid,
     path: String,
     body: Value,
+    organization_id: Option<Uuid>,
 ) -> Result<Reply> {
     let product = Product::procedure(&path)?;
     let credential = sand.access(session, product).await?;
@@ -415,6 +635,7 @@ pub async fn sand_rpc(
             url: Url::parse(&format!("{}{path}", product.api()))
                 .map_err(|_| ErrorCode::Internal)?,
             credential: Some(&credential),
+            organization_id,
             allow_http: false,
             body: Some(Body::Rpc(body)),
         })
@@ -451,10 +672,20 @@ mod tests {
     #[test]
     fn console_preserves_the_selected_organization() {
         let id = Uuid::nil();
+        assert_eq!(
+            Product::Accounts.console(None),
+            "https://accounts.delino.io"
+        );
+        assert_eq!(
+            Product::Accounts.console(Some(id)),
+            "https://accounts.delino.io"
+        );
         for (product, path) in [
             (Product::SandCrew, "sandcrew"),
             (Product::SandRun, "sandrun"),
             (Product::OwnSand, "ownsand"),
+            (Product::SandFlow, "sandflow"),
+            (Product::Gateway, "gateway"),
         ] {
             assert_eq!(
                 product.console(None),
@@ -479,15 +710,41 @@ mod tests {
     #[test]
     fn accepts_only_known_procedures_and_the_configured_login_origin() {
         for path in [
-            "/delino.sandcrew.v1.SessionService/DeleteSession",
+            "/delino.sandcrew.v1.SessionService/UnknownMethod",
+            "/delino.accounts.v1.UsageService/ReportUsage",
+            "/delino.ownsand.v1.AgentService/Enroll",
             "https://other.test/",
             "/delino.ownsand.v1.DeviceService/ListDevices?redirect",
         ] {
-            assert!(Product::procedure(path).is_err());
+            assert!(
+                Product::procedure(path).is_err(),
+                "expected rejection for {path}"
+            );
         }
+        assert_eq!(
+            Product::procedure("/delino.accounts.v1.OrganizationService/ListOrganizations")
+                .unwrap(),
+            Product::Accounts
+        );
+        assert_eq!(
+            Product::procedure("/delino.sandcrew.v1.SessionService/DeleteSession").unwrap(),
+            Product::SandCrew
+        );
         assert_eq!(
             Product::procedure("/delino.sandrun.v1.WorkService/ListRequests").unwrap(),
             Product::SandRun
+        );
+        assert_eq!(
+            Product::procedure("/delino.ownsand.v1.SandboxService/CreateSandbox").unwrap(),
+            Product::OwnSand
+        );
+        assert_eq!(
+            Product::procedure("/delino.sandflow.v1.WorkflowService/ListWorkflows").unwrap(),
+            Product::SandFlow
+        );
+        assert_eq!(
+            Product::procedure("/delino.gateway.v1.ManagementService/Execute").unwrap(),
+            Product::Gateway
         );
         assert!(Config::new("http://tenant.test", "native").is_none());
         assert!(Config::new("https://tenant.test", "").is_none());
@@ -499,6 +756,33 @@ mod tests {
             "https://tenant.test:3000/",
         ] {
             assert!(!config.verify(&Url::parse(url).unwrap()));
+        }
+    }
+
+    #[test]
+    fn external_url_validation_allows_only_verified_https_hosts() {
+        for allowed in [
+            "https://checkout.polar.sh/c/test-session",
+            "https://github.com/apps/delino-sandrun/installations/new",
+            "https://invoice.stripe.com/i/acct_123",
+            "https://accounts.delino.io/billing",
+        ] {
+            assert!(
+                verify_external_url(allowed).is_ok(),
+                "expected allowed: {allowed}"
+            );
+        }
+        for rejected in [
+            "http://checkout.polar.sh/c/test",
+            "https://evil.example/phish",
+            "https://user@github.com/apps/test",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+        ] {
+            assert!(
+                verify_external_url(rejected).is_err(),
+                "expected rejected: {rejected}"
+            );
         }
     }
 
@@ -541,6 +825,7 @@ mod tests {
                 ok(json!({"refresh_token":"first"})),
                 ok(json!({"access_token":"crew","refresh_token":"second","expires_in":300})),
                 ok(json!({"access_token":"run","expires_in":300})),
+                ok(json!({"access_token":"flow","expires_in":300})),
                 respond(400, &[], r#"{"error":"invalid_grant"}"#),
             ]
         });
@@ -568,17 +853,22 @@ mod tests {
                 "run"
             );
             assert_eq!(
+                sand.access(id, Product::SandFlow).await.unwrap().expose(),
+                "flow"
+            );
+            assert_eq!(
                 sand.access(id, Product::OwnSand).await.unwrap_err().code,
                 ErrorCode::CredentialExpired
             );
             assert!(sand.session.lock().await.is_none());
         });
         let requests = fixture.received();
-        assert_eq!(requests.len(), 5);
-        assert_eq!(requests[0].body.matches("resource=").count(), 3);
+        assert_eq!(requests.len(), 6);
+        assert_eq!(requests[0].body.matches("resource=").count(), 6);
         assert!(requests[1].body.contains("device_code=device"));
         assert!(requests[2].body.contains("refresh_token=first"));
         assert!(requests[3].body.contains("refresh_token=second"));
         assert!(requests[3].body.contains("sandrun.api.delino.io"));
+        assert!(requests[4].body.contains("sandflow.api.delino.io"));
     }
 }
