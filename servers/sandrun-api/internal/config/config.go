@@ -489,7 +489,8 @@ func validateURL(name, value string) error {
 
 func validateURLPort(name string, u *url.URL) error {
 	port := u.Port()
-	if port == "" {
+	// URL.Port also returns an empty string for an explicit empty port.
+	if port == "" && !strings.HasSuffix(u.Host, ":") {
 		return nil
 	}
 	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
