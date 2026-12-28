@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 )
@@ -107,10 +108,6 @@ func scanInvitation(row pgx.Row) (invitation, error) {
 	i.Role = Role(role)
 	return i, err
 }
-
-// Why an undelivered invitation is revoked. The value is stored in the
-// details of the invitation_revoked audit event.
-const revokeReasonDeliveryFailed = "delivery_failed"
 
 // invitationFollowUpTimeout bounds a state check or compensation after a send,
 // even if the client has disconnected.
@@ -213,7 +210,7 @@ func (h *BillingAccountHandler) CreateInvitation(ctx context.Context, req *conne
 		if !errors.Is(err, email.ErrAcceptanceUnknown) {
 			h.logger.WarnContext(ctx, "invitation_email_failed",
 				slog.String("billing_account_id", accountID), slog.String("invitation_id", id))
-			h.revokeUndelivered(ctx, inv, userID, revokeReasonDeliveryFailed)
+			h.revokeUndelivered(ctx, inv, userID, billing.RevokeReasonDeliveryFailed)
 			return nil, unavailable("the invitation email could not be sent; try again later")
 		}
 		inv, now, err = h.reconcileInvitationSend(ctx, inv, msg)

@@ -39,11 +39,13 @@ var ErrAccountDeletionBlocked = errors.New("account deletion blocked by owned bi
 
 // CompleteAccountDeletion finishes the local cleanup for a persisted pending
 // account_deletions record: removes non-owner billing memberships (writing
-// member_removed billing audit events), deletes profile, preferences and export
-// rows, records the account_deleted audit event and stamps complete_time.
+// member_removed billing audit events), revokes the user's pending invitations
+// in those accounts, deletes profile, preferences and export rows, records the
+// account_deleted audit event and stamps complete_time.
 // It is idempotent when the deletion is already complete or absent.
 func (s *Service) CompleteAccountDeletion(ctx context.Context, userID string) error {
 	var removedAccounts []string
+	var invitationAudit AuditLog
 	var completedNow bool
 	err := s.db.InTx(ctx, func(tx pgx.Tx) error {
 		removedAccounts = nil
@@ -150,6 +152,9 @@ func (s *Service) CompleteAccountDeletion(ctx context.Context, userID string) er
 				auditID, accountID, userID, auditDetails, now); err != nil {
 				return fmt.Errorf("insert member_removed audit: %w", err)
 			}
+			if err := RevokeInviterInvitations(ctx, tx, &invitationAudit, accountID, userID, userID, now); err != nil {
+				return err
+			}
 			removedAccounts = append(removedAccounts, accountID)
 		}
 
@@ -191,6 +196,7 @@ func (s *Service) CompleteAccountDeletion(ctx context.Context, userID string) er
 				slog.String("actor_user_id", userID),
 				slog.String("target_user_id", userID))
 		}
+		invitationAudit.Flush(ctx, s.logger)
 		s.logger.InfoContext(ctx, "account_deleted", slog.String("user_id", userID))
 	}
 	return nil
