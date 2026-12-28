@@ -33,7 +33,7 @@ Al ejecutar un sandbox en su equipo, el disco del sandbox se mantiene en el alma
 ## Límites explícitos en Lino
 
 - **Guardar nunca activa tareas ocultas:** Al guardar una nota, un archivo o un enlace, se almacena el original sin acceder a la URL ni iniciar una tarea de IA.
-- **Solo lectura por diseño:** Lino ejecuta los turnos del modelo dentro de un sandbox de solo lectura. No puede controlar su escritorio, modificar sus aplicaciones locales, realizar compras ni enviar mensajes externos en su nombre.
+- **Solo lectura por diseño:** Lino realiza su trabajo de IA dentro de un sandbox de solo lectura. No puede controlar su escritorio, modificar sus aplicaciones locales, realizar compras ni enviar mensajes externos en su nombre.
 - **La procedencia siempre está visible:** Los archivos originales, sus notas personales y las interpretaciones de Lino se almacenan por separado, y los informes incluyen enlaces a las fuentes en las que se basan.
 - **No se eliminan datos locales sin previo aviso:** Al desinstalar Lino Desktop, el servicio de OwnSand existente se conserva intacto de forma predeterminada. Al eliminar OwnSand, siempre se muestran primero los datos locales afectados.
 

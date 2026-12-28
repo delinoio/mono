@@ -100,7 +100,7 @@ Exibe apenas a versão, por exemplo, `0.2.5`. `byoa --version` faz o mesmo.
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0      | O comando foi executado com sucesso.                                                                                                                       |
 | 1      | O comando falhou. Para `run`, isso inclui uma solicitação recusada, um limite do próprio agente atingido e um turno encerrado após a rejeição de uma ação. |
-| 2      | Os argumentos estão incorretos.                                                                                                                            |
+| 2      | Os argumentos estão incorretos, por exemplo, um nome de agente desconhecido.                                                                               |
 | 130    | Você interrompeu o comando, por exemplo, com Ctrl+C.                                                                                                       |
 
 O primeiro Ctrl+C interrompe o agente e depois o `byoa`. Um segundo Ctrl+C encerra o `byoa` imediatamente.

@@ -27,7 +27,7 @@
 | SandCrew       | 필요        | OwnSand를 통해 사용 | 사용이 허용된 SandRun 개발 세션 프로필 및 공급업체 자격 증명                                             |
 | SandFlow       | 필요        | OwnSand를 통해 사용 | Linux 러너 프로필이 필요하며, 스크립트 실행에는 SJE가, 에이전트 작업에는 SandCrew 설정이 필요합니다.     |
 | DeliDev        | 필요        | 제품에 따라 다름    | 데스크톱 설치 프로그램 및 사용하는 제품에 대한 액세스 권한                                               |
-| Lino           | 필요        | 작업에 따라 다름    | Lino 빌드가 필요합니다. 모델 턴을 실행할 컴퓨터를 설정하려면 OwnSand 결제 설정이 필요합니다.             |
+| Lino           | 필요        | 작업에 따라 다름    | Lino 빌드가 필요합니다. AI 작업을 실행할 컴퓨터를 설정하려면 OwnSand 결제 설정이 필요합니다.             |
 | BYOA           | 불필요      | 불필요              | 코딩 에이전트가 설치되어 있어야 합니다. 애플리케이션을 빌드하려면 Rust, Node.js 및 Tauri 3도 필요합니다. |
 
 결제 계정에는 월 $10의 구독이 필요합니다. [계정 및 결제](/ko/guide/accounts-billing)에서 결제 계정에 대한 설명을, [요금 및 사용량](/ko/guide/accounts-billing/prices)에서 요금 목록을 확인할 수 있습니다.
@@ -38,7 +38,7 @@
 
 [Delino Console](https://console.delino.io)에 로그인하세요. Delino에서 개인 조직을 자동으로 생성합니다.
 
-로그인하면 콘솔에 소속 조직이 표시됩니다. 로그인 방법은 [Delino 계정](/ko/guide/accounts-billing/account)을 참조하세요.
+로그인하면 콘솔에서 개인 조직이 열립니다. 로그인 방법은 [Delino 계정](/ko/guide/accounts-billing/account)을 참조하세요.
 
 ## 조직 생성 또는 가입 {#organization}
 

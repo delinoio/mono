@@ -38,7 +38,7 @@ Pour Gateway en auto-hébergement ou BYOA, consultez directement le guide du pro
 
 Connectez-vous à [Delino Console](https://console.delino.io). Delino crée automatiquement votre organisation personnelle.
 
-Une fois la connexion établie, la console affiche vos organisations. Consultez la page [Compte Delino](/fr/guide/accounts-billing/account) pour connaître les méthodes de connexion.
+Une fois la connexion établie, la console ouvre votre organisation personnelle. Consultez la page [Compte Delino](/fr/guide/accounts-billing/account) pour connaître les méthodes de connexion.
 
 ## Créer ou rejoindre une organisation {#organization}
 

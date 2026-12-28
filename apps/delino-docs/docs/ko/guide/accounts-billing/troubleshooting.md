@@ -36,6 +36,7 @@
 | `a payment on the billing account is disputed; you can top up after the dispute is decided` | 이전 결제의 차지백이 아직 진행 중입니다.                                                              | 은행의 결정을 기다리세요. 결정이 나면 충전할 수 있습니다.                                                |
 | `The payment result is unknown. Retry this top-up to check its result.`                     | Polar가 제때 응답하지 않았습니다.                                                                     | **충전 다시 시도**를 선택하세요. 두 번 청구되지 않습니다.                                                |
 | `The safe retry period has ended.`                                                          | 처음 시도한 지 24시간이 넘었습니다.                                                                   | 먼저 **청구서**를 확인하세요. 해당 결제 내역이 없으면 **추가로 충전하기**를 선택하세요.                  |
+| `This top-up can no longer be retried, and the retry started no charge.`                    | 첫 요청이 Delino에 도달하지 않았거나, 재시도가 24시간이 지난 후 도착했습니다.                         | **청구서**를 확인하세요. 해당 결제 내역이 없으면 **추가로 충전하기**를 선택하세요.                       |
 | 자동 충전을 켰지만 꺼져 있음                                                                | 자동 충전이 두 번 연속 실패했습니다.                                                                  | 결제 수단의 문제를 해결한 후 자동 충전을 다시 켜세요.                                                    |
 | 잔액이 부족한데도 자동으로 충전되지 않음                                                    | 월 한도에 도달했거나, 구독이 활성 상태가 아니거나, 자동 충전을 켠 후 사용 요금이 발생하지 않았습니다. | **월 한도 사용량**을 한도와 비교하세요. 지금 수동으로 크레딧을 충전하세요.                               |
 | `the transaction has no invoice yet`                                                        | Polar가 아직 PDF를 만들지 않았습니다.                                                                 | 나중에 다시 시도하세요.                                                                                  |
@@ -47,7 +48,7 @@
 | --------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `the caller's role in the billing account does not allow this action` | 역할이 바뀌었거나, 현재 역할로는 이 작업을 할 수 없습니다. | 소유자 또는 관리자에게 문의하세요. [역할](/ko/guide/accounts-billing/members#roles)을 참조하세요. |
 | `This item was not found, or you no longer have access to it.`        | 결제 계정이 삭제되었거나, 더 이상 멤버가 아닙니다.         | 소유자 또는 관리자에게 초대를 요청하세요.                                                         |
-| `a billing account with a negative balance cannot be deleted`         | 결제 계정에 미납액이 있습니다.                             | 잔액이 0크레딧 이상이 될 때까지 크레딧을 충전하세요.                                              |
+| `a billing account that owes $0.01 or more cannot be deleted`         | 결제 계정에 미납액이 있습니다.                             | 미납액이 $0.01(10크레딧) 미만이 될 때까지 크레딧을 충전하세요.                                    |
 | `a billing account with linked organizations cannot be deleted`       | 아직 연결된 조직이 있습니다.                               | OwnSand 콘솔에서 각 조직의 연결을 해제하세요.                                                     |
 | `a top-up payment is still awaiting confirmation`                     | Polar가 아직 충전 결제를 확인하지 않았습니다.              | 결제가 확인될 때까지 기다린 후 다시 시도하세요.                                                   |
 

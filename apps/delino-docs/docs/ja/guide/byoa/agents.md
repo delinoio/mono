@@ -85,7 +85,7 @@ BYOA がエージェントをインストールまたは更新することはあ
 - OpenCode にはログイン不要のモデルがあるため、常に使用可能と表示されます。ほかのプロバイダーを追加するには、`opencode auth login` を実行します。
 - 権限を確認する実行では、BYOA が OpenCode の全般的な権限ルールを設定します。全般ルールで拒否していた操作は、権限のリクエストの対象になります。個々の OpenCode エージェントに設定したルールは引き続き有効です。
 - BYOA は OpenCode 1 と OpenCode 2 で権限の確認を有効にできます。それ以外のメジャーバージョンでは、権限を確認する実行は互換性がないため失敗します。
-- OpenCode 2 では、BYOA は環境変数 `OPENCODE_CONFIG_CONTENT` にルールを追加します。既存の値が有効な JSON でない場合、実行は失敗します。OpenCode 1 では、BYOA は環境変数 `OPENCODE_PERMISSION` の値を置き換えます。
+- OpenCode 2 では、BYOA は環境変数 `OPENCODE_CONFIG_CONTENT` にルールを追加します。既存の値が有効な JSON でない場合、実行は失敗します。OpenCode 1 では、`byoa` 0.2.5 以前は環境変数 `OPENCODE_PERMISSION` の値を置き換えます。それより後のバージョンは、既存の値に BYOA のルールを追加して、その値の `allow` を `ask` に変更し、値が有効でない場合は実行を失敗させます。
 - BYOA は利用上限への到達とその他のエラーを区別できません。
 
 ## ベンダーの利用規約 {#vendor-terms}

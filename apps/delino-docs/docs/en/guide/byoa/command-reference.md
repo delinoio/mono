@@ -100,7 +100,7 @@ Prints only the version, for example `0.2.5`. `byoa --version` does the same.
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | The command was successful.                                                                                                           |
 | 1    | The command failed. For `run`, this includes a refused request, the agent's own limit, and a turn that ended after a rejected action. |
-| 2    | The arguments are wrong.                                                                                                              |
+| 2    | The arguments are wrong, for example an unknown agent name.                                                                           |
 | 130  | You stopped the command, for example with Ctrl+C.                                                                                     |
 
 The first Ctrl+C stops the agent and then `byoa`. A second one ends `byoa` immediately.

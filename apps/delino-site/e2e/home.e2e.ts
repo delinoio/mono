@@ -61,7 +61,7 @@ describe("home", () => {
     await expect(
       screen.getByRole(
         "cell",
-        /^Assistant state is kept in Delino's hosted storage\. The model vendor you select processes Lino turns\./,
+        /^Assistant state is kept in Delino's hosted storage\. The model vendor you select processes Lino’s requests to the model\./,
       ),
     ).toBeVisible();
   });

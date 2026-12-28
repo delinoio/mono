@@ -58,7 +58,7 @@ Para excluir uma sessão, use o agente.
 
 O `byoa` grava o log apenas em stderr. Em um aplicativo Tauri, o plugin encaminha as linhas ao assinante do `tracing`.
 
-O log contém os IDs das solicitações, os nomes das solicitações e dos agentes, códigos de erro, durações, IDs de processos, códigos de saída e o nome e a versão do seu aplicativo. Não contém prompts, respostas, comandos, caminhos, nomes de contas, páginas de login nem credenciais.
+O log contém os IDs das solicitações, os nomes das solicitações e dos agentes, códigos de erro, durações, IDs de processos, códigos de saída, versões dos agentes e o nome e a versão do seu aplicativo. Não contém prompts, respostas, comandos, caminhos, nomes de contas, páginas de login nem credenciais.
 
 O `byoa` descarta a saída stderr do agente porque ela pode conter prompts e caminhos.
 

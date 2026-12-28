@@ -100,7 +100,7 @@ Affiche uniquement la version, par exemple `0.2.5`. `byoa --version` fait de mê
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | La commande a réussi.                                                                                                                                           |
 | 1    | La commande a échoué. Pour `run`, cela inclut le refus d’une demande, l’atteinte d’une limite propre à l’agent et la fin d’un tour après le rejet d’une action. |
-| 2    | Les arguments sont incorrects.                                                                                                                                  |
+| 2    | Les arguments sont incorrects, par exemple un nom d’agent inconnu.                                                                                              |
 | 130  | Vous avez interrompu la commande, par exemple avec Ctrl+C.                                                                                                      |
 
 Le premier appui sur Ctrl+C arrête l’agent, puis `byoa`. Un deuxième appui arrête immédiatement `byoa`.

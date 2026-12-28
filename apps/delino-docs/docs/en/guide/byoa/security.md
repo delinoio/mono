@@ -58,7 +58,7 @@ To delete a session, use the agent.
 
 `byoa` writes its log only to stderr. In a Tauri application, the plugin passes the lines to your `tracing` subscriber.
 
-The log contains request IDs, the names of requests and agents, error codes, durations, process IDs, exit codes, and the name and version of your application. It does not contain prompts, answers, commands, paths, account names, login pages or credentials.
+The log contains request IDs, the names of requests and agents, error codes, durations, process IDs, exit codes, agent versions, and the name and version of your application. It does not contain prompts, answers, commands, paths, account names, login pages or credentials.
 
 `byoa` discards the stderr of an agent, because it can contain prompts and paths.
 

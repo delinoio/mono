@@ -100,7 +100,7 @@ Gibt nur die Version aus, zum Beispiel `0.2.5`. `byoa --version` bewirkt dasselb
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | Der Befehl war erfolgreich.                                                                                                                                                                       |
 | 1    | Der Befehl ist fehlgeschlagen. Bei `run` umfasst dies auch eine verweigerte Anfrage, das Erreichen eines agenteneigenen Limits und eine Gesprächsrunde, die nach einer abgelehnten Aktion endete. |
-| 2    | Die Argumente sind ungültig.                                                                                                                                                                      |
+| 2    | Die Argumente sind ungültig, zum Beispiel ein unbekannter Agentenname.                                                                                                                            |
 | 130  | Sie haben den Befehl abgebrochen, zum Beispiel mit Strg+C.                                                                                                                                        |
 
 Beim ersten Drücken von Strg+C wird zuerst der Agent und dann `byoa` beendet. Beim zweiten Drücken wird `byoa` sofort beendet.

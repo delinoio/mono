@@ -38,7 +38,7 @@ Si utiliza Gateway autoalojado o BYOA, vaya directamente a la guía del producto
 
 Inicie sesión en [Delino Console](https://console.delino.io). Delino crea automáticamente su organización personal.
 
-Una vez que inicie sesión, la consola mostrará sus organizaciones. Consulte [Cuenta de Delino](/es/guide/accounts-billing/account) para conocer los métodos de inicio de sesión.
+Una vez que inicie sesión, la consola abrirá su organización personal. Consulte [Cuenta de Delino](/es/guide/accounts-billing/account) para conocer los métodos de inicio de sesión.
 
 ## Crear una organización o unirse a una {#organization}
 

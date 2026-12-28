@@ -17,6 +17,10 @@ Sign in to [Delino Console](https://console.delino.io) to choose an organization
 
 For example, give a developer SandCrew access to use an allowed runner. The team can [prepare the devices and profiles](/guide/sandcrew/setup) in the same organization without sharing an OwnSand API key or granting device administration.
 
+## Add the console to your home screen {#home-screen}
+
+You can install Delino Console from your browser's **Install** or **Add to Home Screen** menu. The icon opens the console in its own window, at its start page, even if you installed it from a product page or an invitation link. You still need a network connection, and you sign in as usual.
+
 ## Manage membership and billing
 
 An organization admin can invite and remove ordinary members. The owner can also change roles, transfer ownership, rename the team or delete it. If you own a team, transfer ownership before leaving. Check the [effect on OwnSand billing](/guide/ownsand/organizations) first.
