@@ -321,9 +321,10 @@ func (a *app) printSecret(meta proto.Message, secretField, secret string) error 
 	// The server issued the secret and shows it only once, so the secret goes
 	// to standard output first: a stalled or failing writer of standard error
 	// must neither delay it nor stop it. The fields and the warning follow on
-	// standard error. A failure to write standard output is returned first;
+	// standard error. A failure to write standard output is returned first,
+	// including a writer that takes fewer bytes than given without an error;
 	// otherwise the first error of the standard error writes is returned.
-	_, outErr := fmt.Fprintln(a.env.Stdout, secret)
+	outErr := writeAll(a.env.Stdout, []byte(secret+"\n"))
 	metaErr := a.printFields(a.env.Stderr, meta)
 	if metaErr == nil {
 		_, metaErr = fmt.Fprintln(a.env.Stderr, a.paint(term.Yellow, "The secret is shown once; store it now."))

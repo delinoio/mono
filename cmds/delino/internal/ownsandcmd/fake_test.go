@@ -291,6 +291,13 @@ type fakeDevices struct {
 	f *fakeServer
 }
 
+func (h *fakeDevices) CreateEnrollmentToken(_ context.Context, r *connect.Request[ownsandv1.CreateEnrollmentTokenRequest]) (*connect.Response[ownsandv1.CreateEnrollmentTokenResponse], error) {
+	return connect.NewResponse(&ownsandv1.CreateEnrollmentTokenResponse{
+		Token:           &ownsandv1.EnrollmentToken{EnrollmentTokenId: "et-1", OrganizationId: r.Msg.GetOrganizationId(), TokenPrefix: "ose_new"},
+		EnrollmentToken: "ose_newsecretvalue",
+	}), nil
+}
+
 func (h *fakeDevices) GetDevice(context.Context, *connect.Request[ownsandv1.GetDeviceRequest]) (*connect.Response[ownsandv1.GetDeviceResponse], error) {
 	h.f.mu.Lock()
 	limits := h.f.deviceLimits

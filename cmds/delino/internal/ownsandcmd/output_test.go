@@ -933,6 +933,64 @@ func TestSecretCommandWriteErrors(t *testing.T) {
 	}
 }
 
+// shortWriter accepts all but the last byte of every write and reports no
+// error, which io.Writer forbids but a misbehaving writer can do.
+type shortWriter struct{ buf bytes.Buffer }
+
+func (w *shortWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	return w.buf.Write(p[:len(p)-1])
+}
+
+// TestSecretShortWriteFailsCommand checks that a short write of the secret to
+// standard output fails the command in text mode, still prints the fields and
+// the warning on standard error, and leaves JSON mode and a good writer alone.
+func TestSecretShortWriteFailsCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		secret string
+	}{
+		{"api-key create", []string{"api-key", "create", "--name", "ci"}, "osk_newsecretvalue"},
+		{"member invite", []string{"member", "invite", "--role", "admin"}, "osi_abcdefsecret"},
+		{"enrollment-token create", []string{"enrollment-token", "create"}, "ose_newsecretvalue"},
+	} {
+		t.Run(tc.name+" text", func(t *testing.T) {
+			r := newRunner(t)
+			var out shortWriter
+			var errb bytes.Buffer
+			code := r.runWriters(&out, &errb, append([]string{"--no-color"}, tc.args...)...)
+			if code != ExitError || !strings.Contains(errb.String(), io.ErrShortWrite.Error()) {
+				t.Fatalf("exit %d, stderr %q; want exit %d with %q", code, errb.String(), ExitError, io.ErrShortWrite)
+			}
+			if !strings.Contains(errb.String(), "The secret is shown once; store it now.") || strings.Contains(errb.String(), tc.secret) {
+				t.Fatalf("stderr %q must keep the warning and not the secret", errb.String())
+			}
+			if out.buf.String() != tc.secret {
+				t.Fatalf("stdout %q, want the secret without its newline", out.buf.String())
+			}
+		})
+		t.Run(tc.name+" json", func(t *testing.T) {
+			r := newRunner(t)
+			var out shortWriter
+			var errb bytes.Buffer
+			code := r.runWriters(&out, &errb, append([]string{"--output", "json"}, tc.args...)...)
+			if code != ExitError || !strings.Contains(errb.String(), io.ErrShortWrite.Error()) {
+				t.Fatalf("exit %d, stderr %q; want exit %d with %q", code, errb.String(), ExitError, io.ErrShortWrite)
+			}
+		})
+		t.Run(tc.name+" success", func(t *testing.T) {
+			r := newRunner(t)
+			res := r.run(append([]string{"--no-color"}, tc.args...)...)
+			if res.code != ExitOK || res.stdout != tc.secret+"\n" {
+				t.Fatalf("%+v", res)
+			}
+		})
+	}
+}
+
 type outputWriterFunc func([]byte) (int, error)
 
 func (f outputWriterFunc) Write(p []byte) (int, error) {
