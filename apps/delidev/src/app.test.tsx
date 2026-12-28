@@ -14,7 +14,7 @@ import { App } from "./App.tsx";
 import { formatCredits, formatUsd } from "./api.ts";
 import { I18nProvider } from "./i18n.ts";
 import { isLocalRunBusy, resumableSessionId } from "./screens/local-agents.tsx";
-import { countDiffLines } from "./screens/sessions.tsx";
+import { countDiffLines } from "./screens/session-diffs.ts";
 import { FakeBackend } from "./testing/fake-backend.ts";
 import { renderApp } from "./testing/render.tsx";
 
