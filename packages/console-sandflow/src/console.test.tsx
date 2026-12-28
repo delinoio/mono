@@ -1724,6 +1724,32 @@ test("drops the cached results of earlier searches when the memory is deleted", 
   expect(screen.queryByText(messages.empty)).toBeNull();
 });
 
+test("keeps the memory deletion prompt closed after its document disappears and returns", async () => {
+  let head = { revision: 1, markdown: "Notes" };
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [head] }),
+  });
+  await screen.findByDisplayValue("Notes");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: messages.delete }));
+  });
+  screen.getByRole("alertdialog", { name: messages.delete });
+  // Another client deletes the document, then writes a new one.
+  const refresh = async () => {
+    await act(async () => {
+      // React Query reads again when the page becomes visible.
+      fireEvent(window, new Event("visibilitychange"));
+    });
+  };
+  head = { revision: 2, markdown: "" };
+  await refresh();
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  head = { revision: 3, markdown: "Recreated" };
+  await refresh();
+  await screen.findByDisplayValue("Recreated");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
 test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and MemoryPanel", async () => {
   stubMatchMedia((query) => query.includes("pointer: coarse"));
   mount(<Workflows />, {

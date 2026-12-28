@@ -101,6 +101,10 @@ export function MemoryPanel({
     revisions.data?.pages
       .flatMap((p) => p.memories)
       .filter((m) => m.markdown) ?? [];
+  // The prompt belongs to the document that it asked about. Cancel it for good
+  // when that document disappears, so a recreated document cannot reopen it.
+  if (confirmDelete && current.data && !latest?.markdown)
+    setConfirmDelete(false);
   const text = draft?.markdown ?? latest?.markdown ?? "";
   const revision = draft?.revision ?? latest?.revision ?? 0;
   const refresh = useRefresh();
@@ -209,7 +213,7 @@ export function MemoryPanel({
             )}
           </div>
           <AlertDialog
-            open={confirmDelete && !!latest?.markdown}
+            open={confirmDelete}
             onOpenChange={(next) => {
               if (!next) setConfirmDelete(false);
             }}
