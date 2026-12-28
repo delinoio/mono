@@ -39,7 +39,7 @@ La puerta de enlace utiliza el precio vigente cuando se ejecutó la solicitud. L
 | `free`      | La ruta es gratuita.                                                                                                                                               |
 | `unknown`   | Falta el precio o una cantidad. `Unpriced` cuenta estas solicitudes y su coste no se incluye en el total.                                                          |
 
-La estimación utiliza 4 bytes por token de entrada y un máximo de 256 tokens de salida, por lo que puede ser muy inferior al coste real de una respuesta larga. Las transmisiones compatibles con OpenAI solo comunican el recuento de tokens si se pide en la solicitud. Envíe este campo en cada solicitud de chat con transmisión en continuo:
+Para la entrada, la estimación utiliza el valor `BytesPerToken` de la ruta (4 bytes por token de forma predeterminada). Para la salida, utiliza el menor valor entre `ExpectedOutput` de la ruta (256 tokens de forma predeterminada) y el límite de salida de la operación, que puede fijarse en la solicitud si la operación lo admite. La estimación puede ser muy inferior al coste real de una respuesta larga. Las transmisiones compatibles con OpenAI solo comunican el recuento de tokens si se pide en la solicitud. Envíe este campo en cada solicitud de chat con transmisión en continuo:
 
 ```json
 { "stream": true, "stream_options": { "include_usage": true } }

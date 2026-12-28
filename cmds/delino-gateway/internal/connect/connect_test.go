@@ -313,12 +313,22 @@ func TestConnectFailures(t *testing.T) {
 
 func TestReconnect(t *testing.T) {
 	g, k := newFake(t)
+	k.Commands = Commands{Cloud: true, URL: "https://gateway.example.test", Workspace: "plans"}
 	g.answers["account.usage"] = always(object{"Accounts": []object{
 		{"Key": "go-1", "Providers": []string{"mine", "mine-2"}, "Pools": []string{"plans"}, "Status": "reconnect_needed", "Details": object{}},
 		{"Key": "strange", "Providers": []string{"mine"}, "Status": "active"},
 	}})
 	g.answers["provider.list"] = always([]object{{"Name": "mine", "BaseURL": "https://a.example/go/"}})
 	g.answers["credential.set"] = always(object{"Provider": "mine", "Endpoints": []string{"mine-2"}})
+	reports, err := k.Accounts(t.Context(), "go-1")
+	const command = "delino-gateway account reconnect 'go-1' --cloud --url 'https://gateway.example.test' --workspace 'plans'"
+	if err != nil || len(reports) != 1 || len(reports[0].NextSteps) == 0 {
+		t.Fatalf("account report = %+v, %v", reports, err)
+	}
+	if step := reports[0].NextSteps[0]; step.Code != StepReconnect || step.Command != command ||
+		!strings.Contains(step.Text, "If the gateway asks you to confirm the account again, read the provider's policy and add --own-account yourself") {
+		t.Fatalf("reconnect step = %+v", step)
+	}
 	target, err := k.Find(t.Context(), "go-1")
 	if err != nil || target.Service.ID != "opencode-go" {
 		t.Fatalf("%+v %v", target, err)
@@ -342,6 +352,7 @@ func TestReconnect(t *testing.T) {
 
 func TestProbeOfARejectedKey(t *testing.T) {
 	g, k := newFake(t)
+	k.Commands = Commands{URL: "http://127.0.0.1:8080", Workspace: "test"}
 	status, answer := "active", 401
 	g.answers["account.usage"] = func(object) (any, error) {
 		return object{"Accounts": []object{{"Key": "a", "Providers": []string{"plain"}, "Pools": []string{}, "Status": status, "Details": object{}}}}, nil
@@ -363,8 +374,9 @@ func TestProbeOfARejectedKey(t *testing.T) {
 	k.Check(t.Context(), results, true)
 	k.Test(t.Context(), &results[0], "")
 	r := results[0]
-	if r.Status != Rejected || r.CheckedBy != ByTestRequest || r.Overview.Status != "reconnect_needed" || r.NextSteps[0].Code != StepReconnect ||
-		!strings.Contains(r.NextSteps[0].Command, "account reconnect 'a'") || slices.Contains(codes(r.NextSteps), StepVerify) {
+	const command = "delino-gateway account reconnect 'a' --url 'http://127.0.0.1:8080' --workspace 'test'"
+	if r.Status != Rejected || r.CheckedBy != ByTestRequest || r.Overview.Status != "reconnect_needed" || len(r.NextSteps) == 0 ||
+		r.NextSteps[0].Code != StepReconnect || r.NextSteps[0].Command != command || slices.Contains(codes(r.NextSteps), StepVerify) {
 		t.Fatalf("%+v %+v", r, r.Overview)
 	}
 	// The next test of the account agrees with the recorded rejection.

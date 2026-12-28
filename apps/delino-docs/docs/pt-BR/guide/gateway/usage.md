@@ -39,7 +39,7 @@ O gateway usa o preço vigente no momento da execução da solicitação. Uma al
 | `free`      | A rota é gratuita.                                                                                                                                     |
 | `unknown`   | Falta o preço ou uma quantidade. `Unpriced` contabiliza essas solicitações, e o custo delas não entra no total.                                        |
 
-Uma estimativa considera 4 bytes por token de entrada e no máximo 256 tokens de saída. Por isso, pode ficar muito abaixo do custo real de uma resposta longa. Os fluxos de streaming compatíveis com a OpenAI só informam as contagens de tokens se a solicitação pedir esses dados. Envie este campo em cada solicitação de chat com streaming:
+Para a entrada, a estimativa usa o valor de `BytesPerToken` da rota (4 bytes por token por padrão). Para a saída, usa o menor valor entre `ExpectedOutput` da rota (256 tokens por padrão) e o limite de saída da operação, que pode ser definido na solicitação se a operação permitir. A estimativa pode ficar muito abaixo do custo real de uma resposta longa. Os fluxos de streaming compatíveis com a OpenAI só informam as contagens de tokens se a solicitação pedir esses dados. Envie este campo em cada solicitação de chat com streaming:
 
 ```json
 { "stream": true, "stream_options": { "include_usage": true } }
