@@ -627,8 +627,12 @@ test("grouped navigation covers every page and overview setup and copy work", as
   fireEvent.click(button("Copy"));
   await screen.findByRole("button", { name: "Copied" });
   expect(writeText).toHaveBeenCalledWith(location.origin + "/v1");
+  // The tile shows its hint only after its own provider.list request settles,
+  // which can follow the usage total.
   fireEvent.click(
-    screen.getByRole("button", { name: /Providers.*Register model endpoints/ }),
+    await screen.findByRole("button", {
+      name: /Providers.*Register model endpoints/,
+    }),
   );
   await screen.findByText("No records yet");
 });
