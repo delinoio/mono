@@ -3,9 +3,16 @@
 package management
 
 import (
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
 	"testing"
+	"time"
 	"unsafe"
 
+	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 )
 
@@ -52,5 +59,73 @@ func TestPipeSecurityAllowsOnlySystemAndDesktopOwner(t *testing.T) {
 	}
 	if _, err := pipeSecurity(principal + ")(A;;GA;;;WD"); err == nil {
 		t.Fatal("noncanonical principal accepted")
+	}
+}
+
+// The test owns the name through its own pipe, as another user's process
+// would. The descriptor leaves out the SYSTEM owner that only the service can
+// assign.
+func TestDesktopPipeHeldByAnotherProcessRecovers(t *testing.T) {
+	const sd = "D:P(A;;GA;;;WD)"
+	path := fmt.Sprintf(`\\.\pipe\ownsand-agent-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	squatter, err := winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: sd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	defer func() {
+		if !released {
+			squatter.Close()
+		}
+	}()
+	listener := listenDesktop(path, sd, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	defer listener.Close()
+	accepted := make(chan error, 1)
+	var server net.Conn
+	go func() {
+		var err error
+		server, err = listener.Accept()
+		accepted <- err
+	}()
+	if err := squatter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	released = true
+	deadline := time.Now().Add(time.Minute)
+	for {
+		timeout := time.Second
+		client, err := winio.DialPipe(path, &timeout)
+		if err == nil {
+			defer client.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("desktop pipe did not recover: %v", err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	select {
+	case err := <-accepted:
+		if err != nil {
+			t.Fatal(err)
+		}
+		server.Close()
+	case <-time.After(time.Minute):
+		t.Fatal("no accepted connection")
+	}
+}
+
+func TestClaimExcludesASecondInstance(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("the protected pipe prefix requires an elevated process")
+	}
+	first, err := Claim()
+	if err != nil {
+		t.Skipf("an agent already holds the claim: %v", err)
+	}
+	defer first.Close()
+	if second, err := Claim(); err == nil {
+		second.Close()
+		t.Fatal("a second instance claimed the machine")
 	}
 }
