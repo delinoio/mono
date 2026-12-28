@@ -703,6 +703,11 @@ export function operationFor(action: Action): Operation {
   return hosted;
 }
 
+export function helpOf(action: Action) {
+  const { help } = operationFor(action);
+  return help && t(help);
+}
+
 export function canOperate(action: Action, permissions: string[]) {
   if (!supports(action)) return false;
   const required = operations[action].permission || "manage";
