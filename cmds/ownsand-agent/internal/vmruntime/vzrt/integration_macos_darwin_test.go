@@ -128,24 +128,19 @@ func newMacOSEnv(t *testing.T, image string) (*env, vmruntime.Runtime) {
 	return e, r
 }
 
-// cloneMacOSImageForIntegration keeps the supplied image intact while the
-// test replaces and removes its local copy of the metadata.
-func cloneMacOSImageForIntegration(t *testing.T, source string) (string, images.Metadata) {
-	t.Helper()
-	meta, err := images.ReadMetadata(source)
-	if err != nil {
+func cloneMacOSImageFile(src, dst string) error {
+	return unix.Clonefile(src, dst, 0)
+}
+
+func TestCloneMacOSImageWithAPFS(t *testing.T) {
+	var fs unix.Statfs_t
+	if err := unix.Statfs(os.TempDir(), &fs); err != nil {
 		t.Fatal(err)
 	}
-	image := t.TempDir()
-	for _, name := range []string{images.MacOSDisk, images.MacOSAuxStorage, images.MacOSHardwareModel} {
-		if err := unix.Clonefile(filepath.Join(source, name), filepath.Join(image, name), 0); err != nil {
-			t.Fatalf("clone base image file %s (set TMPDIR to the image's APFS volume): %v", name, err)
-		}
+	if fsType := unix.ByteSliceToString(fs.Fstypename[:]); fsType != "apfs" {
+		t.Skipf("set TMPDIR to an APFS volume (current filesystem: %s)", fsType)
 	}
-	if err := images.WriteMetadata(image, meta); err != nil {
-		t.Fatal(err)
-	}
-	return image, meta
+	testCloneMacOSImageKeepsOneGeneration(t, cloneMacOSImageFile)
 }
 
 func TestVirtualizationMacOSIntegration(t *testing.T) {
@@ -153,7 +148,7 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 	if image == "" {
 		t.Skipf("set %s to a built macOS image directory and sign the test binary", envMacOSImage)
 	}
-	image, original := cloneMacOSImageForIntegration(t, image)
+	image, original := cloneMacOSImageWith(t, image, cloneMacOSImageFile)
 	e, r := newMacOSEnv(t, image)
 	m := e.m
 	deleteSandbox := func(id string) {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
@@ -18,28 +19,13 @@ import (
 // into a private directory. The metadata read and every clone run inside one
 // images.WithBaseImage callback, so a concurrent image publication cannot
 // exchange the installed directory between two of them and split the copy
-// across generations. clone copies one file (the darwin fixture passes
-// unix.Clonefile; tests pass a copy). The captured metadata is written to the
-// private copy afterwards, so the test edits only the private copy.
+// across generations. The captured metadata is written to the private copy
+// afterwards, so the test edits only the private copy.
 func cloneMacOSImageWith(t *testing.T, source string, clone func(src, dst string) error) (string, images.Metadata) {
 	t.Helper()
 	image := t.TempDir()
-	meta, err := cloneMacOSImageGeneration(t.Context(), source, image, clone)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := images.WriteMetadata(image, meta); err != nil {
-		t.Fatal(err)
-	}
-	return image, meta
-}
-
-// cloneMacOSImageGeneration reads the metadata of source and clones its three
-// files into image under shared publication access. It returns an error
-// instead of failing a test, so a test can run it on another goroutine.
-func cloneMacOSImageGeneration(ctx context.Context, source, image string, clone func(src, dst string) error) (images.Metadata, error) {
 	var meta images.Metadata
-	err := images.WithBaseImage(ctx, source, ownsandv1.GuestOs_GUEST_OS_MACOS, func() error {
+	err := images.WithBaseImage(t.Context(), source, ownsandv1.GuestOs_GUEST_OS_MACOS, func() error {
 		var err error
 		if meta, err = images.ReadMetadata(source); err != nil {
 			return err
@@ -51,7 +37,13 @@ func cloneMacOSImageGeneration(ctx context.Context, source, image string, clone 
 		}
 		return nil
 	})
-	return meta, err
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := images.WriteMetadata(image, meta); err != nil {
+		t.Fatal(err)
+	}
+	return image, meta
 }
 
 // writeMacOSImage writes a complete small macOS image into dir. Every file
@@ -98,75 +90,63 @@ func copyFileForTest(src, dst string) error {
 // must wait for the clone, so the first copy holds only the old generation
 // and a later copy holds only the new one.
 func TestCloneMacOSImageKeepsOneGenerationDuringPublication(t *testing.T) {
-	source := filepath.Join(t.TempDir(), images.MacOSDir)
-	writeMacOSImage(t, source, "old")
-	writeMacOSImage(t, images.BuildDir(source), "new")
+	testCloneMacOSImageKeepsOneGeneration(t, copyFileForTest)
+}
 
-	cloned := make(chan struct{})
-	release := make(chan struct{})
-	published := make(chan error, 1)
-	firstCopy := t.TempDir()
-	type cloneResult struct {
-		meta images.Metadata
-		err  error
-	}
-	cloneErr := make(chan cloneResult, 1)
-	go func() {
-		first := true
-		meta, err := cloneMacOSImageGeneration(t.Context(), source, firstCopy, func(src, dst string) error {
-			if err := copyFileForTest(src, dst); err != nil {
+func testCloneMacOSImageKeepsOneGeneration(t *testing.T, clone func(src, dst string) error) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		source := filepath.Join(t.TempDir(), images.MacOSDir)
+		writeMacOSImage(t, source, "old")
+		writeMacOSImage(t, images.BuildDir(source), "new")
+
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		published := make(chan error, 1)
+		firstCopy, original := cloneMacOSImageWith(t, source, func(src, dst string) error {
+			if err := clone(src, dst); err != nil {
 				return err
 			}
-			if first {
-				first = false
-				close(cloned)
-				<-release
+			if filepath.Base(src) == images.MacOSDisk {
+				go func() {
+					published <- images.Install(ctx, source, ownsandv1.GuestOs_GUEST_OS_MACOS)
+				}()
+				// Wait until Install is blocked retrying the publication lock or
+				// has finished. This keeps the clone paused after its first file.
+				synctest.Wait()
+				select {
+				case err := <-published:
+					t.Fatalf("publication finished while the clone held the image: %v", err)
+				default:
+				}
 			}
 			return nil
 		})
-		cloneErr <- cloneResult{meta, err}
-	}()
-	select {
-	case <-cloned:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the clone did not reach its first file")
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		published <- images.Install(ctx, source, ownsandv1.GuestOs_GUEST_OS_MACOS)
-	}()
-	// The publication needs exclusive access, so it must not finish while
-	// the clone holds its shared access.
-	select {
-	case err := <-published:
-		t.Fatalf("the publication finished while the clone was paused: %v", err)
-	case <-time.After(300 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case res := <-cloneErr:
-		if res.err != nil {
-			t.Fatalf("clone: %v", res.err)
+		select {
+		case err := <-published:
+			if err != nil {
+				t.Fatalf("publication: %v", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("publication did not finish after the clone")
 		}
-		if err := images.WriteMetadata(firstCopy, res.meta); err != nil {
+		if original.Source != "old" {
+			t.Fatalf("metadata returned by the first clone = %+v, want generation old", original)
+		}
+		requireMacOSImageGeneration(t, firstCopy, "old")
+
+		secondCopy, meta := cloneMacOSImageWith(t, source, clone)
+		if meta.Source != "new" {
+			t.Fatalf("metadata returned by the later clone = %+v, want generation new", meta)
+		}
+		requireMacOSImageGeneration(t, secondCopy, "new")
+		meta.Source = "private"
+		if err := images.WriteMetadata(secondCopy, meta); err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the clone did not finish")
-	}
-	select {
-	case err := <-published:
-		if err != nil {
-			t.Fatalf("publication: %v", err)
+		if err := os.WriteFile(filepath.Join(secondCopy, images.MacOSDisk), []byte("private"), 0o600); err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the publication did not finish after the clone")
-	}
-	requireMacOSImageGeneration(t, firstCopy, "old")
-	second, meta := cloneMacOSImageWith(t, source, copyFileForTest)
-	if meta.Source != "new" {
-		t.Fatalf("metadata of the later clone = %+v, want generation new", meta)
-	}
-	requireMacOSImageGeneration(t, second, "new")
+		requireMacOSImageGeneration(t, source, "new")
+	})
 }
