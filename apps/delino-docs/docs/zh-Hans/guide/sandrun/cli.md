@@ -125,10 +125,10 @@ CLI 按以下顺序使用第一个可用的值：
 | `SANDRUN_API_KEY`   | 个人 API 密钥                 |
 | `SANDRUN_ORG`       | 组织 ID                       |
 | `SANDRUN_API_URL`   | API 地址，与 `--api-url` 相同 |
-| `DELINO_CONFIG_DIR` | 保存设置的目录                |
+| `DELINO_CONFIG_DIR` | 覆盖 Delino 共用的配置目录    |
 | `NO_COLOR`          | 关闭彩色输出                  |
 
-保存设置的默认目录在 Linux 上为 `~/.config/delino`，在 macOS 上为 `~/Library/Application Support/delino`，在 Windows 上为 `%AppData%\delino`。该目录包含已保存的组织信息。CLI 不会保存 API 密钥。
+默认情况下，CLI 在 Linux 上将所选组织保存到 `~/.config/delino/sandrun/config.json`，在 macOS 上保存到 `~/Library/Application Support/delino/sandrun/config.json`，在 Windows 上保存到 `%AppData%\delino\sandrun\config.json`。如果设置了 `DELINO_CONFIG_DIR`，CLI 会将所选组织保存到 `$DELINO_CONFIG_DIR/sandrun/config.json`。CLI 不会保存 API 密钥。
 
 ## 退出码
 

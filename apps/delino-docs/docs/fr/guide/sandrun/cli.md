@@ -120,15 +120,15 @@ La page [Sessions de développement](/fr/guide/sandrun/dev-sessions) explique co
 
 ## Variables d’environnement
 
-| Variable            | Utilisation                              |
-| ------------------- | ---------------------------------------- |
-| `SANDRUN_API_KEY`   | Clé API personnelle                      |
-| `SANDRUN_ORG`       | Identifiant de l’organisation            |
-| `SANDRUN_API_URL`   | Adresse de l’API, comme avec `--api-url` |
-| `DELINO_CONFIG_DIR` | Répertoire des paramètres enregistrés    |
-| `NO_COLOR`          | Désactive les couleurs                   |
+| Variable            | Utilisation                                               |
+| ------------------- | --------------------------------------------------------- |
+| `SANDRUN_API_KEY`   | Clé API personnelle                                       |
+| `SANDRUN_ORG`       | Identifiant de l’organisation                             |
+| `SANDRUN_API_URL`   | Adresse de l’API, comme avec `--api-url`                  |
+| `DELINO_CONFIG_DIR` | Remplace le répertoire de configuration partagé de Delino |
+| `NO_COLOR`          | Désactive les couleurs                                    |
 
-Le répertoire par défaut des paramètres enregistrés est `~/.config/delino` sous Linux, `~/Library/Application Support/delino` sous macOS et `%AppData%\delino` sous Windows. Il contient l’organisation enregistrée. La CLI n’enregistre pas la clé API.
+Par défaut, la CLI enregistre l’organisation sélectionnée dans `~/.config/delino/sandrun/config.json` sous Linux, `~/Library/Application Support/delino/sandrun/config.json` sous macOS et `%AppData%\delino\sandrun\config.json` sous Windows. Si vous définissez `DELINO_CONFIG_DIR`, la CLI enregistre l’organisation dans `$DELINO_CONFIG_DIR/sandrun/config.json`. La CLI n’enregistre pas la clé API.
 
 ## Codes de sortie
 

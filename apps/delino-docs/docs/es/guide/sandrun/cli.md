@@ -120,15 +120,15 @@ En [Sesiones de desarrollo](/es/guide/sandrun/dev-sessions) se explica cómo usa
 
 ## Variables de entorno
 
-| Variable            | Uso                                            |
-| ------------------- | ---------------------------------------------- |
-| `SANDRUN_API_KEY`   | La clave de API personal                       |
-| `SANDRUN_ORG`       | El ID de la organización                       |
-| `SANDRUN_API_URL`   | La dirección de la API, igual que `--api-url`  |
-| `DELINO_CONFIG_DIR` | El directorio donde se guarda la configuración |
-| `NO_COLOR`          | Desactiva los colores                          |
+| Variable            | Uso                                                        |
+| ------------------- | ---------------------------------------------------------- |
+| `SANDRUN_API_KEY`   | La clave de API personal                                   |
+| `SANDRUN_ORG`       | El ID de la organización                                   |
+| `SANDRUN_API_URL`   | La dirección de la API, igual que `--api-url`              |
+| `DELINO_CONFIG_DIR` | Cambia el directorio de configuración compartido de Delino |
+| `NO_COLOR`          | Desactiva los colores                                      |
 
-El directorio predeterminado donde se guarda la configuración es `~/.config/delino` en Linux, `~/Library/Application Support/delino` en macOS y `%AppData%\delino` en Windows. Contiene la organización guardada. La CLI no guarda la clave de API.
+De forma predeterminada, la CLI guarda la organización seleccionada en `~/.config/delino/sandrun/config.json` en Linux, `~/Library/Application Support/delino/sandrun/config.json` en macOS y `%AppData%\delino\sandrun\config.json` en Windows. Si configura `DELINO_CONFIG_DIR`, la CLI guarda la organización en `$DELINO_CONFIG_DIR/sandrun/config.json`. La CLI no guarda la clave de API.
 
 ## Códigos de salida
 

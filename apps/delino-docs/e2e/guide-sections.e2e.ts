@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import locales from "../i18n/locales.json" with { type: "json" };
 
 const sidebar = ".rp-doc-layout__sidebar";
 
@@ -48,6 +49,25 @@ describe("guide sections", () => {
       await expect(
         screen.getByText(directPaths, { exact: false }),
       ).toBeVisible();
+    });
+  }
+
+  for (const { lang } of locales.locales) {
+    test(`shows SandRun CLI settings paths on ${lang}`, async ({
+      app,
+      screen,
+    }) => {
+      const prefix = lang === locales.sourceLang ? "" : `/${lang}`;
+      await app.open(`${prefix}/guide/sandrun/cli`);
+
+      for (const path of [
+        "~/.config/delino/sandrun/config.json",
+        "~/Library/Application Support/delino/sandrun/config.json",
+        "%AppData%\\delino\\sandrun\\config.json",
+        "$DELINO_CONFIG_DIR/sandrun/config.json",
+      ]) {
+        await expect(screen.getByText(path, { exact: true })).toBeVisible();
+      }
     });
   }
 
