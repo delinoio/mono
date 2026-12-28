@@ -99,6 +99,8 @@ The Request log inspector and Usage records offer settlement for a specific requ
 
 Submit Usage filters with **Apply** or Enter from a filter input. An incomplete **From** or **Until** date and time keeps the current report and shows a localized error for that field. When both bounds are present, **Until** must be later than **From**. Clearing a date field removes that bound when the filters are applied. Submitting corrected filters clears the validation error.
 
+The Usage filter fields do not overlap on a desktop viewport. A **From** or **Until** date and time field keeps room for its date, time and picker button, and wraps to the next row when the row is too narrow, so that each field stays independently clickable.
+
 **Advanced** prefills **From**, **Until (exclusive)** and **Provider name** from the displayed Usage report. Each field is empty when the report has no corresponding filter. Submitting a refinement keeps the same time boundaries unless the operator changes them.
 
 Send `CreateOnly: true` on both provider creation forms. The gateway checks the name in the configuration transaction so a partial form cannot replace an existing provider.
