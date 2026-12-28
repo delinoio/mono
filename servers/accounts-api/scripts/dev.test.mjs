@@ -91,7 +91,7 @@ function recordChildren(run) {
 
 // Kills everything a launcher test may have left behind. The launcher runs each
 // child (the build and the server) under a supervisor in a process group of its
-// own (see dev.mjs), so signalling the launcher's group never reaches them; the
+// own (see the shared `launcher.mjs`), so signalling the launcher's group never reaches them; the
 // recorded pids and their groups are killed instead. The supervisor leads its
 // group, so killing the group of a recorded pid ends the supervisor and the
 // server together (for the server's pid the group kill finds no group and the

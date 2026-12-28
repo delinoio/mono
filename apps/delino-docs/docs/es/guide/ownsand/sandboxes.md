@@ -85,9 +85,9 @@ Un sandbox eliminado o fallido tiene uno de los siguientes motivos de finalizaci
 | Consola                          | CLI                    | Causa                                                                   |
 | -------------------------------- | ---------------------- | ----------------------------------------------------------------------- |
 | **Eliminado por el solicitante** | `deleted-by-caller`    | Una persona o un programa lo eliminó                                    |
-| **TTL de inactividad vencido**   | `idle-ttl-expired`     | No hubo actividad durante el período definido por el TTL de inactividad |
-| **TTL máximo vencido**           | `max-ttl-expired`      | Alcanzó su duración máxima                                              |
-| **Dispositivo eliminado**        | `device-removed`       | Se eliminó el dispositivo de la organización                            |
+| **TTL de inactividad agotado**   | `idle-ttl-expired`     | No hubo actividad durante el período definido por el TTL de inactividad |
+| **TTL máximo agotado**           | `max-ttl-expired`      | Alcanzó su duración máxima                                              |
+| **Dispositivo retirado**         | `device-removed`       | Se eliminó el dispositivo de la organización                            |
 | **Organización eliminada**       | `organization-deleted` | Se eliminó la organización                                              |
 | **Error de creación**            | `create-failed`        | El dispositivo no pudo iniciarlo                                        |
 | **Perdido en el dispositivo**    | `lost-on-device`       | El agente o el equipo se reinició, o la máquina virtual se detuvo       |
@@ -130,7 +130,7 @@ delino ownsand sandbox resume <sandbox-id>
 En la consola, abra el sandbox y seleccione **Pausar** o **Reanudar**.
 
 - De forma predeterminada, un sandbox en pausa conserva sus vCPU, memoria y disco. No se conserva si se reinicia el agente o el dispositivo.
-- Los comandos y las operaciones con archivos fallan mientras el sandbox está en pausa.
+- Las operaciones con archivos fallan mientras el sandbox está en pausa. Un comando que inicie con [`sandbox exec`](/es/guide/ownsand/commands-and-files#run-a-command) espera hasta que el sandbox se reanude.
 - Al pausar o reanudar el sandbox, se espera hasta 60 segundos a que responda el dispositivo. Si se produce un error `unavailable`, compruebe el estado del sandbox antes de volver a intentarlo, ya que el dispositivo aún podría completar la operación.
 
 ### Guardar la memoria en disco (experimental)

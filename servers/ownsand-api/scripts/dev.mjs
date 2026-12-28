@@ -2,15 +2,10 @@
 
 // Development launcher for ownsand-api (`pnpm --filter @servers/ownsand-api dev`).
 //
-// It follows the accounts-api launcher: it builds the server into a
-// temporary directory, runs the binary, handles SIGINT, SIGTERM and SIGQUIT,
-// waits for the active phase to exit and removes the build output. A signal before the
-// server starts stops the launcher without starting the server. On POSIX the
-// build and the server run under a supervisor that stops them when the
-// launcher dies (see "Forced-stop protection" below), so SIGKILL of the
-// launcher, or a forced stop of the task's process group such as Turborepo's,
-// leaves no server behind and its port becomes free again; the temporary build
-// directory is not removed on that path.
+// It builds the server and runs the binary in place of
+// `go run ./cmd/ownsand-api`. The process lifecycle (signals, the POSIX
+// supervisor and the removal of the build output) is described in
+// `servers/internal/devlauncher/launcher.mjs`.
 //
 // The server needs Postgres. An empty value (empty or only ASCII white space)
 // counts as unset for DATABASE_URL, CORS_ORIGINS and ALLOW_DIRECT_CLIENT_ADDRESS,
@@ -36,37 +31,15 @@
 // A relative TMPDIR, TMP or TEMP is resolved against the invoking directory:
 // the build and the server receive the absolute path (see
 // `applyAbsoluteTemporaryDirs`).
-//
-// Child processes use explicit argument arrays and `shell: false` according
-// to the repository environment contract.
-import { spawn } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import net from "node:net";
-import { constants, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isWorkspaceCli } from "../../../scripts/ci/workspace-node.mjs";
 import {
   applyAbsoluteTemporaryDirs,
   applyEnvDefault,
-  isUnset,
 } from "../../internal/devlauncher/env.mjs";
-import {
-  StopGraceMs,
-  waitForGroupGone,
-} from "../../internal/devlauncher/group.mjs";
+import { runDevLauncher } from "../../internal/devlauncher/launcher.mjs";
 
-const ForwardedSignal = Object.freeze({
-  Interrupt: "SIGINT",
-  Terminate: "SIGTERM",
-  Quit: "SIGQUIT",
-});
-const signalExitCode = (signal) => 128 + constants.signals[signal];
-// See the accounts-api launcher: the child runs in its own process group on
-// POSIX (under the supervisor) so a terminal signal reaches it once, through
-// the forward.
-const ownProcessGroup = process.platform !== "win32";
 const DevelopmentConsoleOrigins = Object.freeze([
   "http://127.0.0.1:14100",
   "https://console.delino.localhost",
@@ -90,282 +63,15 @@ export function resolveChildEnv(baseEnv, platform = process.platform) {
   return env;
 }
 
-const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const binaryName =
-  process.platform === "win32" ? "ownsand-api.exe" : "ownsand-api";
-
-let received = null;
-let forwardSignal = null;
-function installSignalHandlers() {
-  return Object.values(ForwardedSignal).map((signal) => {
-    const handler = () => {
-      received ??= signal;
-      console.error(
-        JSON.stringify({ event: "ownsand_api_dev_signal", signal }),
-      );
-      // Between phases there is no child; the phase boundary checks received.
-      forwardSignal?.(signal);
-    };
-    process.on(signal, handler);
-    return [signal, handler];
-  });
-}
-
-// Forced-stop protection (POSIX). A child that runs in its own process group
-// is outside the group that a task runner kills, and SIGKILL of the launcher
-// cannot be forwarded, so a build or server would survive it and keep its
-// port. The launcher therefore starts each phase through a supervisor: this
-// file started again with `--supervise` in a process group of its own, with a
-// private channel (file descriptor 3) to the launcher. The supervisor runs the
-// build or server as its child in the same group. The build supervisor reads
-// stop requests from the channel and signals its whole group. The server
-// supervisor relays OS signals to the server once per delivery. When the
-// launcher dies, the kernel closes the channel. The supervisor then sends
-// SIGTERM to its group so a server can drain. A group stop ends with SIGKILL
-// when the child exits or the grace period expires. This ends surviving
-// descendants. The launcher's end of the channel stays in the launcher. The
-// supervisor's child gets /dev/null as descriptor 3, so the pipe does not
-// reach the build, the server or their descendants.
-// Windows starts the child directly (`ownProcessGroup` is false there).
-const SuperviseFlag = "--supervise";
-const Phase = Object.freeze({ Build: "build", Server: "server" });
-const BuildMessage = Object.freeze({ Exited: "exited", Finish: "finish" });
-
-function supervise(phase, command, args) {
-  const isBuild = phase === Phase.Build;
-  let stoppingGroup = false;
-  let child = null;
-  let childStatus = null;
-  // The supervisor leads its group (the launcher starts it detached), so the
-  // group id is its own pid and the child and its descendants are members.
-  const stopGroup = (signal) => {
-    try {
-      process.kill(-process.pid, signal);
-    } catch {
-      child?.kill(signal);
-    }
-  };
-  for (const signal of Object.values(ForwardedSignal)) {
-    process.on(signal, () => {
-      // A group signal reaches the supervisor too. Only the server supervisor
-      // relays OS signals, and only before a group stop.
-      if (!isBuild && !stoppingGroup) child?.kill(signal);
-    });
-  }
-  // The build supervisor always ends its group: descendants that outlive the
-  // direct build child must not survive the build phase. SIGKILL also ends the
-  // supervisor, so the launcher gets the build status in the `Exited` message.
-  const finish = () => {
-    if (stoppingGroup || isBuild) stopGroup("SIGKILL");
-    process.exit(childStatus);
-  };
-  const requestGroupStop = (signal) => {
-    if (!stoppingGroup) {
-      stoppingGroup = true;
-      setTimeout(() => stopGroup("SIGKILL"), StopGraceMs);
-    }
-    stopGroup(signal);
-    if (childStatus !== null) finish();
-  };
-  const onLauncherGone = () => {
-    if (stoppingGroup) return;
-    console.error(JSON.stringify({ event: "ownsand_api_dev_launcher_gone" }));
-    requestGroupStop("SIGTERM");
-  };
-  if (isBuild) {
-    process.on("disconnect", onLauncherGone);
-    process.on("message", (message) => {
-      if (message === BuildMessage.Finish) {
-        finish();
-      } else {
-        requestGroupStop(message);
-      }
-    });
-  } else {
-    const pipe = new net.Socket({ fd: 3, readable: true, writable: false });
-    pipe.on("error", onLauncherGone);
-    pipe.on("close", onLauncherGone);
-    pipe.resume();
-  }
-
-  // Descriptor 3 is the channel here. Spawning with an "ignore" entry would leave
-  // it open in the child (libuv skips ignored descriptors above 2), so the
-  // child gets /dev/null there instead, which replaces it.
-  const devNull = openSync("/dev/null", "r");
-  try {
-    child = spawn(command, args, {
-      cwd: packageDir,
-      stdio: ["inherit", "inherit", "inherit", devNull],
-      shell: false,
-    });
-  } finally {
-    closeSync(devNull);
-  }
-  child.once("error", (error) => {
-    console.error(
-      JSON.stringify({
-        event: "ownsand_api_dev_failed",
-        error: String(error),
-      }),
-    );
-    process.exit(1);
-  });
-  child.once("close", (code, signal) => {
-    childStatus = code ?? (signal ? signalExitCode(signal) : 1);
-    if (isBuild && !stoppingGroup) {
-      // Wait for the launcher to acknowledge the exit. A stop it has already
-      // forwarded arrives before that acknowledgment on the same channel.
-      process.send(
-        { type: BuildMessage.Exited, status: childStatus },
-        (error) => {
-          if (error) onLauncherGone();
-        },
-      );
-    } else {
-      finish();
-    }
-  });
-}
-
-function run(phase, command, args, env) {
-  return new Promise((resolvePromise, reject) => {
-    // On POSIX the child runs under a supervisor in its own process group (see
-    // the forced-stop protection above); the supervisor exits with the child's
-    // status, or the shell convention for a fatal signal.
-    const superviseBuild = ownProcessGroup && phase === Phase.Build;
-    const child = ownProcessGroup
-      ? spawn(
-          process.execPath,
-          [
-            fileURLToPath(import.meta.url),
-            SuperviseFlag,
-            phase,
-            command,
-            ...args,
-          ],
-          {
-            cwd: packageDir,
-            stdio: [
-              "inherit",
-              "inherit",
-              "inherit",
-              superviseBuild ? "ipc" : "pipe",
-            ],
-            shell: false,
-            detached: true,
-            env,
-          },
-        )
-      : spawn(command, args, {
-          cwd: packageDir,
-          stdio: "inherit",
-          shell: false,
-          env,
-        });
-    // The server supervisor uses this pipe only to detect launcher death.
-    const lifetimePipe = child.stdio[3];
-    lifetimePipe?.on("error", () => {});
-    // Status of the direct build child, once the build supervisor reported it
-    // and was told to finish (which kills the supervisor and its group).
-    let finishedBuildStatus;
-    if (superviseBuild) {
-      // A signal can arrive as the build supervisor closes. In that case the
-      // launcher has already recorded the signal and will skip the server.
-      const send = (message) => child.send(message, () => {});
-      child.once("message", (message) => {
-        if (message?.type === BuildMessage.Exited) {
-          finishedBuildStatus = message.status;
-          send(BuildMessage.Finish);
-        }
-      });
-      forwardSignal = send;
-    } else {
-      forwardSignal = (signal) => {
-        // The Windows console sends Ctrl-C directly to the attached server.
-        // Node's kill(SIGINT) would terminate it before its drain completes.
-        if (
-          !ownProcessGroup &&
-          phase === Phase.Server &&
-          signal === ForwardedSignal.Interrupt
-        ) {
-          return;
-        }
-        child.kill(signal);
-      };
-    }
-    child.once("error", (error) => {
-      forwardSignal = null;
-      reject(error);
-    });
-    child.once("close", async (code, signal) => {
-      forwardSignal = null;
-      lifetimePipe?.destroy();
-      if (superviseBuild && signal === "SIGKILL") {
-        // The build supervisor killed its own group, which ended it too. It
-        // does so after it reported the build status and was told to finish,
-        // and also when a stop request ended the build (the deadline or the
-        // exit of the direct child), when no status was reported. Either way,
-        // wait (bounded) until every other member is gone before the build
-        // directory is removed.
-        await waitForGroupGone(child.pid);
-        resolvePromise(finishedBuildStatus ?? signalExitCode(signal));
-      } else {
-        resolvePromise(code ?? (signal ? signalExitCode(signal) : 1));
-      }
-    });
-  });
-}
-
-const stoppedStatus = () => signalExitCode(received);
-
-async function main() {
-  // An empty value counts as unset, as it does for the server.
-  if (isUnset(process.env.DATABASE_URL)) {
-    console.error(
-      JSON.stringify({
-        event: "ownsand_api_dev_skipped",
-        reason: "DATABASE_URL is not set",
-      }),
-    );
-    return 0;
-  }
-  const env = resolveChildEnv(process.env);
-  const buildDir = await mkdtemp(join(resolve(tmpdir()), "ownsand-api-dev-"));
-  try {
-    if (received) return stoppedStatus();
-    const binary = join(buildDir, binaryName);
-    // -buildvcs=false matches the `build` script (VCS discovery can fail in
-    // a linked Git worktree).
-    const buildStatus = await run(
-      Phase.Build,
-      "go",
-      ["build", "-buildvcs=false", "-o", binary, "./cmd/ownsand-api"],
-      env,
-    );
-    if (received) return stoppedStatus();
-    if (buildStatus !== 0) return buildStatus;
-    const serverStatus = await run(Phase.Server, binary, [], env);
-    return received ? stoppedStatus() : serverStatus;
-  } finally {
-    await rm(buildDir, { recursive: true, force: true });
-  }
-}
-
 // Run only when started as the entry point, so the launcher tests can import
 // the helpers above without starting a build.
-const isMain = isWorkspaceCli(import.meta);
-if (isMain && process.argv[2] === SuperviseFlag) {
-  supervise(process.argv[3], process.argv[4], process.argv.slice(5));
-} else if (isMain) {
-  const handlers = installSignalHandlers();
-  try {
-    process.exitCode = await main();
-  } catch (error) {
-    console.error(
-      JSON.stringify({ event: "ownsand_api_dev_failed", error: String(error) }),
-    );
-    process.exitCode = 1;
-  } finally {
-    for (const [signal, handler] of handlers) process.off(signal, handler);
-  }
+if (isWorkspaceCli(import.meta)) {
+  const scriptPath = fileURLToPath(import.meta.url);
+  await runDevLauncher({
+    scriptPath,
+    packageDir: resolve(dirname(scriptPath), ".."),
+    service: "ownsand-api",
+    eventPrefix: "ownsand_api",
+    resolveChildEnv,
+  });
 }

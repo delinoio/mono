@@ -7,7 +7,7 @@ OwnSand berechnet Gebühren für vier Nutzungsarten. Auf dieser Seite finden Sie
 | Nutzungsart                    | Preis                             | Was zählt                                                                                                    |
 | ------------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Ausgehender Relay-Datenverkehr | 90 Credits pro GiB                | Daten, die das Delino-Relay an Ihren Computer oder ein Gerät sendet                                          |
-| Snapshot-Speicher              | 30 Credits pro GiB und Monat      | Exportierte Snapshots für die Dauer ihrer Speicherung                                                        |
+| Snapshot-Speicher              | 30 Credits pro GiB und Monat      | Exportierte Snapshots mit einer Mindestabrechnungsdauer von 24 Stunden pro Export                            |
 | API-Aufrufe der Klasse A       | 4.500 Credits pro Million Aufrufe | Aufrufe, die einen Befehl starten, eine Datei lesen oder schreiben oder eine Ressource erstellen oder ändern |
 | API-Aufrufe der Klasse B       | 360 Credits pro Million Aufrufe   | Aufrufe, die Ressourcen wie Geräte und Sandboxes nur abrufen oder auflisten                                  |
 
@@ -20,7 +20,14 @@ Für Folgendes fallen keine Gebühren an:
 - Sandbox-Festplatten und Snapshots, die auf einem Gerät verbleiben
 - Die Verbindung zwischen einem Geräteagenten und OwnSand
 
-Es gibt weder einen kostenlosen Tarif noch einen Testzeitraum. SandRun erhebt in dieser Version keine Gebühren, seine OwnSand-API-Aufrufe zählen jedoch zur Nutzung der verknüpften OwnSand-Organisation. Für ein Delino Gateway, das Sie selbst hosten, erhebt Delino keine Gebühren.
+### Gemeinsam genutzte Dienste der Organisation
+
+- SandRun berechnet 5 Credits, sobald ein CI-Job auf einem SandRun-Runner startet, auch wenn der Job fehlschlägt. Für Jobs in der Warteschlange und inaktive Runner fallen keine Jobgebühren an. Die OwnSand-Nutzung wird weiterhin separat berechnet.
+- SandFlow berechnet 1 Credit für jeden erfolgreich ausgeführten Befehl oder Agentenschritt. Wartezeiten, Genehmigungen, fehlgeschlagene Versuche und die erneute Wiedergabe sind kostenlos.
+- Gateway Cloud berechnet 0,1 Credit pro erfolgreicher Modellanfrage bzw. 1.000 Credits für 10.000 Anfragen. Bei einem Fallback zählt die Anfrage nur einmal. Simulierte Anfragen und Statusabfragen für Batches sind kostenlos. Die Modellanbieter bezahlen Sie separat. Für ein Gateway, das Sie selbst hosten, erhebt Delino keine Gebühren.
+- SandFlow berechnet für in R2 gespeicherte Ausführungsverläufe 30 Credits pro GiB und 730 Stunden. Der Speicherverbrauch wird alle 5 Minuten erfasst, nachdem SandFlow das Archiv einer erfolgreichen oder abgebrochenen Ausführung überprüft hat. Für Verläufe, die sich noch in der Datenbank befinden, und für SandCrew-Chatprotokolle fallen keine Speichergebühren an.
+
+Es gibt weder einen kostenlosen Tarif noch eine kostenlose Testphase.
 
 Für das Abrechnungskonto ist außerdem das [Abonnement für 10 $ pro Monat](/de/guide/accounts-billing/credit) erforderlich, mit dem Sie bei jeder Zahlung bis zu 10.000 Credits erhalten.
 
@@ -37,7 +44,7 @@ Befehlseingaben werden nicht gezählt. Ein kleiner Teil der gezählten Daten sin
 
 ### Snapshot-Speicher
 
-OwnSand misst die Größe der exportierten Snapshots einmal pro 5-Minuten-Intervall. Wenn Sie einen exportierten Snapshot löschen, wird er im nächsten Intervall nicht mehr gezählt. Der Speicher einer gesperrten oder ausgesetzten Organisation zählt weiterhin.
+Sobald ein Export abgeschlossen ist, berechnet OwnSand die ersten 24 Stunden der Speicherung. Dieser Zeitraum beginnt mit dem 5-Minuten-Intervall, in dem der Export erfolgt. Wenn Sie den Snapshot früher löschen, verringert sich diese Gebühr nicht. Ein Export von 100 GiB kostet beispielsweise etwa 99 Credits, selbst wenn Sie ihn nach einer Stunde löschen. Nach den ersten 24 Stunden misst OwnSand bis zur Löschung alle 5 Minuten die gespeicherte Datenmenge. Die Speicherung wird auch dann weiter abgerechnet, wenn eine Organisation gesperrt oder suspendiert ist.
 
 ### API-Aufrufe
 

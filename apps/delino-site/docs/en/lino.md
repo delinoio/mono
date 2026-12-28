@@ -31,23 +31,25 @@ Turn on optional research and choose a topic, such as an upcoming trip. Lino can
 
 ### Use Lino on your phone
 
-The iOS and Android apps let you chat, search memories, manage tasks, and read briefings. Set up the computer that runs tasks from Lino Desktop, not from your phone.
+The iOS and Android apps let you chat, search memories, manage tasks, and read briefings. Set up the computer that runs tasks from Lino Desktop on macOS or Windows, not from your phone.
 
 To save something directly from another app, install the [Lino share page](https://lino.api.delino.io/share/) in a browser that supports sharing to installed web apps. Share a link, text, or files, then check the account and confirm what to save. Sharing never starts a task or opens a link automatically.
 
-## Runs on your computer without controlling it
+## Works in a sandbox, not on your desktop
 
-Lino Desktop works on macOS and Windows. When you sign in with your Delino account, you choose how each computer helps: chat only, run background tasks only, or do both.
+Lino Desktop runs on macOS, Windows and Linux. On macOS and Windows, you choose how each computer helps: chat only, run background tasks only, or do both. The Linux app covers chat, memories, tasks and briefings, without computer setup.
 
-- **Read-only sandbox:** Background tasks run inside an isolated sandbox on your computer using only the files and context you share. Lino cannot control your desktop, click through your apps, or send messages, payments, or external changes on your behalf.
+- **Read-only sandbox:** Background tasks run inside an isolated sandbox on one of your organization’s devices, such as your own computer, using only the files and context you share. Lino cannot control your desktop, click through your apps, or send messages, payments, or external changes on your behalf.
 - **Quiet hours and daily limits:** Set quiet hours in your local time zone, control how many tasks run at once, and set daily turn budgets. Set any daily limit to zero to pause that kind of work immediately.
 - **You own the originals:** Edit your notes, link or unlink related memories, download original files up to 16 MiB, or permanently delete a memory and its original file at any time.
 
 ## Getting started with Lino
 
+The Lino apps have no public download yet, so you need access to a Lino build to use them. The [share page](https://lino.api.delino.io/share/) already works in a browser.
+
 1. Create or manage your account and balance in [Delino Accounts](https://accounts.delino.io).
-2. Install Lino Desktop on macOS or Windows and sign in through your browser.
-3. Choose **Chat only** to save and search memories without installing OwnSand. To run tasks, choose **My computer** and follow the setup steps. You need an active subscription and a positive balance in Delino Accounts.
-4. For background work, choose an organization in [Delino Console](https://console.delino.io) with access to OwnSand, SandRun, and SandCrew. Check that SandRun is linked to OwnSand and connect your AI provider in SandCrew. Your computer can keep running checks after you close Lino Desktop if the OwnSand service stays online.
+2. Install Lino Desktop on macOS, Windows or Linux and sign in through your browser.
+3. On macOS or Windows, choose **Chat only** to save and search memories without installing OwnSand. To run tasks, choose **My computer** and follow the setup steps. You need an active subscription and a positive balance in Delino Accounts.
+4. For background work, choose an organization in [Delino Console](https://console.delino.io) with access to OwnSand, SandRun, and SandCrew. Check that SandRun is linked to OwnSand and connect your AI provider in SandCrew. Checks can keep running after you close Lino Desktop while a device in that organization stays online with the OwnSand service.
 
 Want to see how Delino handles your files, devices, and permissions? Read [Privacy and hardware](/privacy), or explore [Developer tools](/developers) if you are looking for gateways, sandboxes, and CI runners.

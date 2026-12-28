@@ -85,7 +85,7 @@ BYOA 不会安装或更新智能体。以下是 React 组件向用户显示的�
 - OpenCode 始终显示为就绪，因为它提供无需登录即可使用的模型。可通过 `opencode auth login` 添加其他提供商。
 - 在请求权限的运行模式下，BYOA 会设置 OpenCode 的通用权限规则。您在通用规则中拒绝的操作会改为请求权限。针对单个 OpenCode 智能体的规则仍然生效。
 - BYOA 可以让 OpenCode 1 和 OpenCode 2 请求权限。对于其他主版本，采用请求权限模式的运行会因不兼容而失败。
-- 对于 OpenCode 2，BYOA 会将其规则添加到环境变量 `OPENCODE_CONFIG_CONTENT` 中。如果现有值不是有效的 JSON，运行就会失败。对于 OpenCode 1，BYOA 会替换环境变量 `OPENCODE_PERMISSION` 的值。
+- 对于 OpenCode 2，BYOA 会将其规则添加到环境变量 `OPENCODE_CONFIG_CONTENT` 中。如果现有值不是有效的 JSON，运行就会失败。对于 OpenCode 1，`byoa` 0.2.5 及更早版本会替换环境变量 `OPENCODE_PERMISSION` 的值。更高版本会将 BYOA 的规则添加到您的现有值中，把其中的 `allow` 改为 `ask`，并在该值无效时使运行失败。
 - BYOA 无法区分达到用量上限和其他故障。
 
 ## 供应商条款 {#vendor-terms}

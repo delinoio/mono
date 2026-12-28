@@ -1,6 +1,6 @@
-# Delino 콘솔
+# Delino Console
 
-[Delino 콘솔](https://console.delino.io)에 로그인하여 조직을 선택하고 제품을 여세요. Delino는 개인 조직을 자동으로 생성합니다. 마지막으로 팀에서 작업했더라도 다음 링크를 열면 항상 개인 조직으로 이동합니다.
+[Delino Console](https://console.delino.io)에 로그인하여 조직을 선택하고 제품을 여세요. Delino는 개인 조직을 자동으로 생성합니다. 마지막으로 팀에서 작업했더라도 다음 링크를 열면 항상 개인 조직으로 이동합니다.
 
 - [OwnSand](https://console.delino.io/products/ownsand): 기기 및 샌드박스 관리
 - [SandRun](https://console.delino.io/products/sandrun): 러너 프로필, GitHub Actions 및 개발 세션 관리
@@ -16,6 +16,10 @@
 4. 초대를 받은 사람에게 팀을 선택하고 해당 팀의 카탈로그에서 제품을 열도록 안내하세요. 리소스가 보이지 않으면 새 리소스를 추가로 만들기 전에 계정, 조직 및 부여된 권한을 확인하세요.
 
 예를 들어 개발자가 허용된 러너를 사용할 수 있도록 SandCrew 액세스 권한을 부여하세요. 팀은 OwnSand API 키를 공유하거나 기기 관리 권한을 부여하지 않고도 같은 조직에서 [기기와 프로필을 준비](/ko/guide/sandcrew/setup)할 수 있습니다.
+
+## 홈 화면에 콘솔 추가하기 {#home-screen}
+
+브라우저의 **설치** 또는 **홈 화면에 추가** 메뉴에서 Delino Console을 설치할 수 있습니다. 제품 페이지나 초대 링크에서 설치했더라도 아이콘을 누르면 별도의 창에서 콘솔의 시작 페이지가 열립니다. 설치한 후에도 네트워크 연결이 필요하며, 평소처럼 로그인합니다.
 
 ## 멤버 및 결제 관리하기
 

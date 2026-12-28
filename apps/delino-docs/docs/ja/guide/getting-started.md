@@ -38,7 +38,7 @@
 
 [Delino Console](https://console.delino.io) にログインしてください。Delino が個人用の組織を自動的に作成します。
 
-ログインすると、コンソールに所属する組織が表示されます。ログイン方法については、[Delino アカウント](/ja/guide/accounts-billing/account)をご覧ください。
+ログインすると、コンソールで個人用の組織が開きます。ログイン方法については、[Delino アカウント](/ja/guide/accounts-billing/account)をご覧ください。
 
 ## 組織を作成する、または組織に参加する {#organization}
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -275,7 +276,7 @@ func TestSettlementPostgres(t *testing.T) {
 	errs := make(chan error, 2)
 	for range 2 {
 		wg.Go(func() {
-			_, err := f.g.settle(cancelled, "request", f.a, f.req, f.c, f.p, f.quote, native.Result{Status: 200}, f.retention, resources.Request{}, nil, f.now)
+			_, err := f.g.settle(cancelled, &call{id: "request", retention: f.retention}, f.a, f.req, f.c, f.p, f.quote, native.Result{Status: 200}, resources.Request{}, f.now)
 			errs <- err
 		})
 	}
@@ -455,6 +456,117 @@ func TestSettlementStreamWithoutUsage(t *testing.T) {
 			}
 			if a.Reserved != 0 || a.Used != 9 || a.Tokens != 6 || f.s.Usage.Records["ws"]["request"].Basis != metering.Reported {
 				t.Fatal(a)
+			}
+		})
+	}
+}
+
+// A restart after dispatch leaves no usage record. The record that
+// usage.reconcile rebuilds must keep what a normal settlement records.
+func TestReconcileRebuildsAttributionPostgres(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, charge string
+		free         bool
+	}{
+		{name: "priced", charge: "0.000009"},
+		{name: "free", charge: "0", free: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			g, person, token := operationTestDB(t)
+			g.idempotencyTTL = 24 * time.Hour
+			g.requestTTL, g.usageTTL = 24*time.Hour, 24*time.Hour
+			ctx := t.Context()
+			route := `{"Provider":"loop","Model":"model-actual","Key":"cred","Context":2048,"InputUSD":"0.000001","OutputUSD":"0.000001"}`
+			if test.free {
+				route = `{"Provider":"loop","Model":"model-actual","Key":"cred","Context":2048,"Free":true}`
+			}
+			if err := g.db.Update(ctx, func(s *state) error {
+				now := time.Now()
+				for _, input := range []struct{ action, raw string }{
+					{"provider.set", `{"Name":"loop","RequiresKey":true,"BaseURL":"https://provider.example.test"}`},
+					{"credential.set", `{"Name":"cred","Provider":"loop","Secret":"provider-test"}`},
+					{"alias.set", `{"Name":"coding","Routes":[` + route + `]}`},
+				} {
+					if _, err := g.configure(s, person.Actor, person.Workspace, input.action, []byte(input.raw), now); err != nil {
+						return err
+					}
+				}
+				a, err := s.Keys.Authenticate(token, "", now)
+				if err != nil {
+					return err
+				}
+				cfg := &s.space(person.Workspace).Config
+				if cfg.Keys == nil {
+					cfg.Keys = map[string]policy{}
+				}
+				cfg.Keys[a.KeyID] = policy{TrustedCustomer: true}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			body := `{"model":"coding","messages":[{"role":"user","content":"hello"}]}`
+			r := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Authorization", "Bearer "+token)
+			r.Header.Set("X-Delino-Gateway-Customer", "acme")
+			op := &call{id: newID(), start: time.Now().UTC(), tags: map[string]string{"project": "atlas", "\x00customer": "acme"}}
+			var err error
+			if op.original, err = native.Parse(r, []byte(body)); err != nil {
+				t.Fatal(err)
+			}
+			d, err := g.admit(ctx, r, op)
+			if err != nil || d.queued {
+				t.Fatal("admission", err, d.queued)
+			}
+			if err := g.prepare(ctx, r, op, &d); err != nil {
+				t.Fatal(err)
+			}
+			// The process stops here. The sweep of another replica marks the
+			// request as uncertain after its deadline.
+			if err := g.db.Update(ctx, func(s *state) error { return g.sweep(s, op.deadline.Add(time.Minute)) }); err != nil {
+				t.Fatal(err)
+			}
+			reconcile := func(charge string) error {
+				return g.db.Update(ctx, func(s *state) error {
+					_, err := g.reconcile(s, person.Workspace, json.RawMessage(`{"ID":"`+op.id+`","ChargeUSD":"`+charge+`"}`), time.Now().UTC())
+					return err
+				})
+			}
+			if test.free {
+				if err := reconcile("0.000009"); !errors.Is(err, errInvalid) {
+					t.Fatal("charged a free request", err)
+				}
+			}
+			if err := reconcile(test.charge); err != nil {
+				t.Fatal(err)
+			}
+			if err := g.db.View(ctx, func(s *state) error {
+				for _, query := range []string{`{"Customer":"acme"}`, `{"Tags":{"project":"atlas"}}`} {
+					rows, err := s.Usage.Execute(person.Workspace, "usage.list", json.RawMessage(query), time.Time{})
+					if err != nil {
+						return err
+					}
+					if got := rows.([]metering.Record); len(got) != 1 || got[0].ID != op.id || got[0].Price.Free != test.free || len(got[0].Tags) != 1 {
+						t.Errorf("query %s: %+v", query, got)
+					}
+				}
+				for group, name := range map[string]string{"customer": "acme", "tag:project": "atlas"} {
+					report, err := s.Usage.Execute(person.Workspace, "usage.get", json.RawMessage(`{"GroupBy":"`+group+`"}`), time.Time{})
+					if err != nil {
+						return err
+					}
+					if got := report.(metering.Report).Groups; got[name].Requests != 1 {
+						t.Errorf("group %s: %+v", group, got)
+					}
+				}
+				if len(s.Attribution) != 0 || len(s.Ledger.Active) != 0 {
+					t.Error("settled request still holds state", s.Attribution, s.Ledger.Active)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

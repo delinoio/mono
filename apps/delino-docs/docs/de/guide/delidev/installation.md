@@ -4,7 +4,7 @@
 
 ## Installationsdatei für den Desktop auswählen
 
-- **macOS:** Wählen Sie das Disk-Image `arm64` für Apple-Chips oder `x64` für Intel-Prozessoren. Öffnen Sie die `.dmg`-Datei, kopieren Sie DeliDev in den Ordner „Programme“ und öffnen Sie die Kopie. Das Archiv `.app.tar.gz` ist für Updates vorgesehen.
+- **macOS:** Wählen Sie das Disk-Image `arm64` für Apple-Chips oder `x64` für Intel-Prozessoren. Öffnen Sie die `.dmg`-Datei, kopieren Sie DeliDev in den Ordner „Programme“ und öffnen Sie die Kopie. Das Archiv `.app.tar.gz` ist für Updates vorgesehen. DeliDev benötigt macOS 13 oder neuer.
 - **Windows x64:** Führen Sie die Installationsdatei aus, deren Name auf `setup.exe` endet. Sie installiert die App für Ihr Benutzerkonto ohne Administratorrechte.
 - **Linux x64:** Öffnen Sie die `.deb`- oder `.rpm`-Datei mit Ihrem Paketmanager. Für eine eigenständige Kopie laden Sie das AppImage herunter, markieren Sie es in den Dateieigenschaften als ausführbar und öffnen Sie es.
 

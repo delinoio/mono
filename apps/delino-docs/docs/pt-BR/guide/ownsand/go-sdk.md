@@ -157,6 +157,7 @@ Um único identificador de acesso permite executar vários comandos e operaçõe
 - Um código de saída diferente de 0 é um resultado, não um erro.
 - Se `Incomplete` for verdadeiro, parte da saída foi perdida.
 - Se você cancelar o contexto ou se `OnEvent` retornar um erro, `Exec` termina, mas o comando continua em execução no sandbox. Use `Timeout` para interromper um comando.
+- Se o sandbox estiver pausado, `Exec` espera até que ele seja retomado, o seu contexto termine ou o sandbox seja encerrado. O mesmo vale para `AttachExec` em um comando que ainda não terminou. Defina `OnPaused` para saber quando a espera começa.
 
 Para continuar acompanhando um comando a partir de outro processo, defina `ExecID` como um UUID versão 7 e armazene esse UUID. Em seguida, chame `AttachExec` com esse ID e o número de bytes que você já recebeu. O dispositivo mantém o resultado e os últimos 8 MiB de cada fluxo de saída por 10 minutos após o término do comando.
 

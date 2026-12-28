@@ -38,7 +38,15 @@ type tailRow struct {
 func (r *Reader) Read(ctx context.Context, session string, after uint64, limit int) (events []*pb.TranscriptEvent, more bool, err error) {
 	var chunks []chunkRef
 	var tail []tailRow
+	var lastStored uint64
 	err = pgx.BeginTxFunc(ctx, r.DB.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		// The byte and event limits alone do not tell whether an event is left
+		// after the page, so read where the transcript ends.
+		if err := tx.QueryRow(ctx, `SELECT coalesce(greatest(
+ (SELECT last_sequence FROM transcript_chunks WHERE session_id=$1 ORDER BY first_sequence DESC LIMIT 1),
+ (SELECT max(sequence) FROM transcript_tail WHERE session_id=$1)),0)`, session).Scan(&lastStored); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT first_sequence,last_sequence,object_key,size FROM transcript_chunks
  WHERE session_id=$1 AND last_sequence>$2 ORDER BY first_sequence LIMIT $3`, session, after, limit+1)
 		if err != nil {
@@ -95,5 +103,5 @@ func (r *Reader) Read(ctx context.Context, session string, after uint64, limit i
 		events = append(events, e)
 		next++
 	}
-	return events, size >= PageBytes, nil
+	return events, next <= lastStored, nil
 }

@@ -31,23 +31,25 @@ outline: false
 
 ### 在手机上使用 Lino
 
-iOS 和 Android 应用支持聊天、搜索记忆、管理任务和阅读简报。请通过 Lino Desktop 设置运行任务的计算机，而不是在手机上设置。
+iOS 和 Android 应用支持聊天、搜索记忆、管理任务和阅读简报。请通过 macOS 或 Windows 上的 Lino Desktop 设置运行任务的计算机，而不是在手机上设置。
 
 如需直接从其他应用保存内容，请使用支持向已安装的 Web 应用分享内容的浏览器安装 [Lino 分享页面](https://lino.api.delino.io/share/)。分享链接、文本或文件后，核对账户并确认要保存的内容。分享操作绝不会自动启动任务或打开链接。
 
-## 在您的计算机上运行，但不控制计算机
+## 在沙箱中工作，而非在您的桌面上
 
-Lino Desktop 支持 macOS 和 Windows。使用 Delino 账户登录时，您可以为每台计算机选择用途：仅聊天、仅运行后台任务，或两者兼用。
+Lino Desktop 支持 macOS、Windows 和 Linux。在 macOS 和 Windows 上，您可以为每台计算机选择用途：仅聊天、仅运行后台任务，或两者兼用。Linux 版应用提供聊天、记忆、任务和简报，但不支持设置计算机。
 
-- **只读沙箱：** 后台任务在您计算机上的隔离沙箱中运行，仅使用您分享的文件和上下文。Lino 无法控制您的桌面、在应用中点击操作，也无法代表您发送消息、付款或对外部系统进行更改。
+- **只读沙箱：** 后台任务在您组织的某台设备（例如您自己的计算机）上的隔离沙箱中运行，仅使用您分享的文件和上下文。Lino 无法控制您的桌面、在应用中点击操作，也无法代表您发送消息、付款或对外部系统进行更改。
 - **免打扰时段和每日限额：** 按本地时区设置免打扰时段，控制同时运行的任务数量，并设置每日交互轮次预算。将任一每日限额设为零，即可立即暂停相应类型的工作。
 - **原始资料归您所有：** 您可以随时编辑笔记、关联相关记忆或解除关联、下载大小不超过 16 MiB 的原始文件，或永久删除某条记忆及其原始文件。
 
 ## 开始使用 Lino
 
+Lino 应用目前尚未提供公开下载，因此您需要有可用的 Lino 版本才能使用应用。[分享页面](https://lino.api.delino.io/share/)现在即可在浏览器中使用。
+
 1. 在 [Delino Accounts](https://accounts.delino.io) 中创建或管理您的账户，并管理账户余额。
-2. 在 macOS 或 Windows 上安装 Lino Desktop，然后通过浏览器登录。
-3. 选择**仅聊天**，即可在不安装 OwnSand 的情况下保存和搜索记忆。如需运行任务，请选择**我的计算机**并按照提示完成设置。您需要在 Delino Accounts 中拥有有效的订阅，且账户余额必须大于零。
-4. 如需运行后台任务，请在 [Delino Console](https://console.delino.io) 中选择一个有权访问 OwnSand、SandRun 和 SandCrew 的组织。确认 SandRun 已关联到 OwnSand，并在 SandCrew 中连接您的 AI 提供商。只要 OwnSand 服务保持在线，即使您关闭了 Lino Desktop，计算机也能继续执行检查。
+2. 在 macOS、Windows 或 Linux 上安装 Lino Desktop，然后通过浏览器登录。
+3. 在 macOS 或 Windows 上，选择**仅聊天**，即可在不安装 OwnSand 的情况下保存和搜索记忆。如需运行任务，请选择**我的计算机**并按照提示完成设置。您需要在 Delino Accounts 中拥有有效的订阅，且账户余额必须大于零。
+4. 如需运行后台任务，请在 [Delino Console](https://console.delino.io) 中选择一个有权访问 OwnSand、SandRun 和 SandCrew 的组织。确认 SandRun 已关联到 OwnSand，并在 SandCrew 中连接您的 AI 提供商。只要该组织中有设备运行 OwnSand 服务并保持在线，即使您关闭了 Lino Desktop，检查也会继续执行。
 
 想了解 Delino 如何处理您的文件、设备和权限？请阅读[隐私与硬件](/zh-Hans/privacy)。如果您在寻找网关、沙箱和 CI 运行器，请浏览[开发者工具](/zh-Hans/developers)。

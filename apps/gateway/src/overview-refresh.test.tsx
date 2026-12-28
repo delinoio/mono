@@ -19,9 +19,21 @@ afterEach(() => {
 
 /**
  * Opens Overview for workspaces with two mock providers and a healthy model.
- * The actions in `failing` fail until the test removes them.
+ * The actions in `failing` fail until the test removes them. The actions in
+ * `held` do not settle until the test calls the returned release function.
  */
-function openOverview(failing: Set<string>) {
+function openOverview(
+  failing: Set<string>,
+  overrides: Values = {},
+  held: string[] = [],
+) {
+  const releases = new Map<string, () => void>();
+  const gates = new Map(
+    held.map((action) => [
+      action,
+      new Promise<void>((resolve) => releases.set(action, resolve)),
+    ]),
+  );
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -39,9 +51,11 @@ function openOverview(failing: Set<string>) {
     "alias.list": [],
     "key.list": [],
     "status.get": [{ Provider: "a", Model: "m", Health: "healthy" }],
+    ...overrides,
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action } = JSON.parse(String(options?.body));
+    await gates.get(action);
     if (failing.has(action)) {
       return Response.json({ code: "internal" }, { status: 500 });
     }
@@ -51,6 +65,7 @@ function openOverview(failing: Set<string>) {
   });
   rememberSession(window, { ID: "local" });
   render(<Console />);
+  return (action: string) => releases.get(action)!();
 }
 
 const setupAlert = "Could not load some setup checks. Refresh to try again.";
@@ -122,4 +137,64 @@ test("a failed check never shows the result of another workspace", async () => {
   expect(screen.queryByText("2 configured · 2 mock", { exact: false })).toBe(
     null,
   );
+});
+
+const configured: Values = {
+  "credential.list": [{ ID: "c" }],
+  "alias.list": [{ Name: "m" }],
+  "key.list": [{ ID: "k" }],
+};
+
+test("a pending check is not shown as incomplete or empty", async () => {
+  const release = openOverview(new Set(), configured, [
+    "provider.list",
+    "status.get",
+  ]);
+  // The other checks do not wait for the pending ones.
+  expect(await screen.findByText("1 active credential")).toBeTruthy();
+  expect(await screen.findByText("1 model route")).toBeTruthy();
+  expect(await screen.findByText("1 active key")).toBeTruthy();
+  // The provider step, the readiness badge and the health card.
+  expect(screen.getAllByText("Loading status…")).toHaveLength(3);
+  expect(screen.queryByText("Register model endpoints")).toBeNull();
+  expect(screen.queryByText("/ 6 ready", { exact: false })).toBeNull();
+  expect(screen.queryByText("No probe data yet")).toBeNull();
+  expect(
+    screen.queryByText("Send traffic or configure monitoring probes"),
+  ).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  release("provider.list");
+  expect(await screen.findByText("2 configured · 2 mock")).toBeTruthy();
+  expect(screen.getByText("4 / 6 ready")).toBeTruthy();
+  expect(screen.getByText("Loading status…")).toBeTruthy();
+  release("status.get");
+  expect(await screen.findByText("1 model healthy")).toBeTruthy();
+  expect(screen.queryByText("Loading status…")).toBeNull();
+});
+
+test("a failed check is shown while another one is pending", async () => {
+  openOverview(new Set(["status.get"]), configured, ["provider.list"]);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Could not load health status. Refresh to try again.",
+  );
+  expect(screen.getByText("Health status unknown")).toBeTruthy();
+  // The provider step and the readiness badge.
+  expect(screen.getAllByText("Loading status…")).toHaveLength(2);
+});
+
+test("a failed provider check keeps the other configured steps", async () => {
+  openOverview(new Set(["provider.list"]), configured);
+  expect(await screen.findByText("3 / 6 ready · 1 unknown")).toBeTruthy();
+  expect(screen.getByText("Status unknown")).toBeTruthy();
+  expect(screen.queryByText("Register model endpoints")).toBeNull();
+  expect(screen.getByText("1 active credential")).toBeTruthy();
+  expect(screen.getByText("1 model route")).toBeTruthy();
+  expect(screen.getByText("1 active key")).toBeTruthy();
+});
+
+test("a confirmed empty provider list asks to register one", async () => {
+  openOverview(new Set(), { ...configured, "provider.list": [] });
+  expect(await screen.findByText("Register model endpoints")).toBeTruthy();
+  expect(await screen.findByText("3 / 6 ready")).toBeTruthy();
 });

@@ -100,7 +100,17 @@ Runners that have already started keep the old image, and new runners use the ne
 SandRun deletes a runner that fails to start, so you cannot inspect it. Test the image in OwnSand instead. Create a sandbox from the template with the same resources as the profile, and run the commands that your work needs:
 
 ```sh
-delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c '
+  if command -v sha256sum >/dev/null; then
+    checksum=sha256sum
+  elif command -v shasum >/dev/null; then
+    checksum=shasum
+  else
+    printf "Install either sha256sum or shasum.\n" >&2
+    exit 1
+  fi
+  command -v curl bash git tar "$checksum" && uname -m && curl -fsSI https://github.com | head -n 1
+'
 ```
 
-The command prints the path of each tool, the architecture and the HTTP status of GitHub. If a path is missing, install that tool.
+The command prints tool paths, the architecture and the HTTP status of GitHub. It requires either `sha256sum` or `shasum`. If neither is available, install one in the image.

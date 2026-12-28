@@ -1,16 +1,16 @@
 # DeliDev
 
-DeliDev est une application de bureau pour [SandCrew](/fr/guide/sandcrew), [SandRun](/fr/guide/sandrun) et [OwnSand](/fr/guide/ownsand). Utilisez-la pour répondre à un agent de programmation, vérifier une exécution en file d’attente ou reprendre un bac à sable sans changer d’onglet dans votre navigateur. Les tâches s’exécutent sur les appareils de votre organisation. L’installation de DeliDev n’ajoute pas votre ordinateur au parc d’appareils.
+DeliDev est une application de bureau qui réunit [SandCrew](/fr/guide/sandcrew), [SandRun](/fr/guide/sandrun), [OwnSand](/fr/guide/ownsand), [SandFlow](/fr/guide/sandflow) et vos paramètres [Delino Accounts](https://accounts.delino.io). Utilisez-la pour répondre à un agent de programmation, approuver une étape d’un flux de travail, vérifier une exécution en file d’attente ou reprendre un bac à sable sans changer d’onglet dans votre navigateur. Les sessions et les tâches dans le cloud s’exécutent sur les appareils de votre organisation. Les [agents locaux](/fr/guide/delidev/workspace#local-agents) s’exécutent sur votre propre ordinateur. L’installation de DeliDev n’ajoute pas votre ordinateur au parc d’appareils.
 
 ## Connecter votre compte
 
-1. [Installez DeliDev](/fr/guide/delidev/installation) et sélectionnez **Se connecter**. L’application affiche un code et ouvre votre navigateur.
-2. Vérifiez le code et le compte avant d’approuver la demande. Revenez dans DeliDev. Si vous annulez la demande, la refusez ou la laissez expirer, recommencez la procédure de connexion.
-3. Ouvrez **Sessions**, **Exécutions** ou **Environnements**. Sélectionnez l’organisation dans laquelle vous souhaitez travailler. Chaque vue affiche uniquement les organisations dans lesquelles vous pouvez utiliser le produit concerné.
-4. Ouvrez [votre espace de travail](/fr/guide/delidev/workspace). Pour gérer les accès ou configurer un produit, ouvrez Delino Console depuis l’application.
+1. [Installez DeliDev](/fr/guide/delidev/installation) et sélectionnez **Se connecter avec Delino**. Votre navigateur s’ouvre.
+2. Terminez la connexion, puis revenez dans DeliDev. Pour arrêter l’attente, sélectionnez **Annuler** dans l’application. La version 0.3.8 et les versions antérieures affichent aussi un code. Vérifiez que le code et le compte sont corrects avant d’approuver la demande.
+3. Choisissez une organisation dans la barre latérale. Elle s’applique à toutes les vues. La barre latérale masque les vues des produits que vous ne pouvez pas utiliser dans cette organisation.
+4. Ouvrez [votre espace de travail](/fr/guide/delidev/workspace).
 
-La déconnexion met fin à la session de l’application, mais pas à celle du navigateur. DeliDev conserve vos informations de connexion en mémoire. Si vous quittez l’application, vous devrez vous reconnecter à sa prochaine ouverture. Si la connexion n’est pas disponible dans votre version, utilisez [Delino Console](https://console.delino.io) dans votre navigateur.
+La déconnexion met fin à la session de l’application, mais pas à celle du navigateur. L’application de bureau ne conserve vos informations de connexion qu’en mémoire : reconnectez-vous après l’avoir quittée. Si la connexion n’est pas disponible dans votre version, utilisez [Delino Console](https://console.delino.io) dans votre navigateur.
 
 ## Définir vos préférences
 
-Ouvrez les **Paramètres** pour choisir une langue, consulter la version de l’application et modifier vos préférences de confidentialité. Vous pouvez activer séparément l’analyse des données d’utilisation et l’envoi de rapports d’erreur.
+Au premier démarrage, DeliDev vous demande s’il peut envoyer des données d’analyse d’utilisation et des rapports d’erreur. Vous pouvez continuer sans accepter ni l’un ni l’autre. Ouvrez **Réglages** pour choisir la langue et l’apparence, modifier ces choix de confidentialité et consulter la version de l’application. **Réglages** fonctionne aussi sans connexion.

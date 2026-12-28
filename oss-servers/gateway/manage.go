@@ -94,6 +94,10 @@ func failureCode(err error) (code connect.Code, name string, retry bool) {
 		code, name = connect.CodePermissionDenied, "permission_denied"
 	case errors.Is(err, errProviderExists), errors.Is(err, identity.ErrConflict), errors.Is(err, keys.ErrConflict), errors.Is(err, metering.ErrConflict), errors.Is(err, catalog.ErrReviewChanged):
 		code, name = connect.CodeAlreadyExists, "conflict"
+	case errors.Is(err, errRequestTooLarge):
+		code, name = connect.CodeResourceExhausted, "request_too_large"
+	case errors.Is(err, errArchiveTooLarge):
+		code, name = connect.CodeResourceExhausted, "archive_too_large"
 	case errors.Is(err, config.ErrConfirmation):
 		code, name = connect.CodeFailedPrecondition, "preview_required"
 	case errors.Is(err, resources.ErrUnavailable):
@@ -252,6 +256,12 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 	if scope == unknownAction {
 		entry.Action = "unknown"
 	}
+	// Refuse an oversized message like Connect does, before any state change or
+	// audit entry.
+	if err := checkMessageSize(ctx, action); err != nil {
+		slog.WarnContext(ctx, "management request refused", "request_id", entry.ID, "action", entry.Action, "outcome", managementError(entry.ID, err).Message())
+		return nil, managementError(entry.ID, err)
+	}
 	raw := json.RawMessage(m.InputJson)
 	if len(raw) == 0 {
 		raw = json.RawMessage("{}")
@@ -283,6 +293,8 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 	var cookie *http.Cookie
 	var result []byte
 	var rejected error
+	// recorded marks a refusal whose audit entry the action transaction stores.
+	recorded := false
 	external := action == "playground" || action == "model.sync"
 	err := g.db.Update(ctx, func(s *state) error {
 		now := time.Now().UTC()
@@ -325,6 +337,16 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			value, e := g.dispatchManagement(s, entry.Actor, ws, action, raw, prepared, now)
 			if e != nil {
 				rejected = explain(action, raw, e)
+				// Only a large state has an archive above the limit. A second
+				// transaction for this entry can then exceed its time limit and
+				// hide the reason. backup.create changes nothing, so commit the
+				// entry with this transaction.
+				if errors.Is(rejected, errArchiveTooLarge) {
+					entry.Outcome, entry.Rejected = managementError(entry.ID, rejected).Message(), true
+					s.recordAudit(entry, g.auditBound())
+					recorded = true
+					return nil
+				}
 				return rejected
 			}
 			if caller != nil && caller.member != nil && (action == "team.create" || action == "workspace.create") {
@@ -363,7 +385,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			result, rejected = json.Marshal(value)
 		}
 	}
-	if rejected != nil || external {
+	if rejected != nil && (!recorded || err != nil) || external {
 		// Failed domain mutations roll back before we write their audit outcome.
 		// A caller disconnect must not prevent recording a completed operation.
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

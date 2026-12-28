@@ -1,0 +1,638 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useEffect, useState, type SubmitEvent } from "react";
+import {
+  asArray,
+  asRecord,
+  BadgeTone,
+  formatDuration,
+  formatMicroUSD,
+  formatNumber,
+  redactValue,
+  statusTone,
+} from "../format";
+import { t } from "../i18n";
+import { canOperate, execute, friendly, type Values } from "../operations";
+import { ResultContent } from "../result";
+import {
+  Badge,
+  EmptyState,
+  FilterPills,
+  RawJsonDetails,
+  SearchInput,
+  pageTabs,
+  SubTabs,
+} from "../ui";
+import type { PageContext } from "./types";
+import { useSelectedDetail } from "./use-selected-detail";
+
+/* ==========================================================================
+   Requests Page (Completely Redesigned + Playground + Shadow)
+   ========================================================================== */
+
+export function RequestsPage({
+  requestedTab,
+  setTab,
+  session,
+  permissions,
+  data,
+  initialOptions,
+  open,
+}: PageContext) {
+  const [filter, setFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "failed" | "unsettled" | "cached"
+  >("all");
+  const {
+    selectedId,
+    setSelectedId,
+    detail: trace,
+    busy: traceBusy,
+    error: traceError,
+    load: loadTrace,
+  } = useSelectedDetail<Values>(
+    data,
+    initialOptions?.requestId ?? "",
+    async (id) =>
+      asRecord((await execute(session, "request.get", { ID: id })).data),
+  );
+
+  // Playground state
+  const [pgToken, setPgToken] = useState("");
+  const [pgModels, setPgModels] = useState("");
+  const [pgText, setPgText] = useState("");
+  const [pgConfirm, setPgConfirm] = useState(false);
+  const [pgBusy, setPgBusy] = useState(false);
+  const [pgError, setPgError] = useState("");
+  const [pgResult, setPgResult] = useState<{
+    data: unknown;
+    id?: string;
+  } | null>(null);
+
+  // Shadow comparison state
+  const [shadowFrom, setShadowFrom] = useState("");
+  const [shadowTo, setShadowTo] = useState("");
+  const [shadowBusy, setShadowBusy] = useState(false);
+  const [shadowError, setShadowError] = useState("");
+  const [shadowResult, setShadowResult] = useState<unknown>(null);
+
+  const rows = asArray<Values>(data);
+  const canUse = canOperate("playground", permissions);
+
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    { id: "log", label: t("requests.requestLog") },
+    ...(canUse
+      ? [{ id: "playground" as const, label: t("requests.playground") }]
+      : []),
+    { id: "shadow", label: t("requests.shadowComparison") },
+  ]);
+
+  useEffect(() => {
+    if (initialOptions?.requestId) {
+      loadTrace(initialOptions.requestId);
+    } else if (!selectedId && rows.length > 0 && tab === "log") {
+      const firstId = String(rows[0].ID ?? "");
+      if (firstId) setSelectedId(firstId);
+    }
+  }, [initialOptions?.requestId]);
+
+  const query = filter.trim().toLowerCase();
+  const matches = rows.filter((row) => {
+    const statusStr = String(row.Status ?? "").toLowerCase();
+    const isFailed =
+      statusStr.startsWith("4") ||
+      statusStr.startsWith("5") ||
+      statusStr.includes("fail") ||
+      statusStr.includes("error");
+    if (statusFilter === "failed" && !isFailed) return false;
+    if (statusFilter === "unsettled" && !row.Unsettled) return false;
+    if (statusFilter === "cached" && !row.Hit) return false;
+    if (!query) return true;
+    return `${row.ID ?? ""} ${row.Alias ?? ""} ${row.Model ?? ""} ${row.Provider ?? ""} ${row.Status ?? ""}`
+      .toLowerCase()
+      .includes(query);
+  });
+
+  const activeRow =
+    trace ??
+    rows.find((r) => String(r.ID ?? "") === selectedId) ??
+    matches[0] ??
+    null;
+  const attempts = asArray<Values>(activeRow?.Attempts);
+
+  async function runPlayground(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const list = pgModels
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!pgToken || list.length === 0 || !pgText.trim()) {
+      setPgError(t("requests.provideAVirtualApiKey"));
+      return;
+    }
+    if (!pgConfirm) {
+      setPgError(t("requests.authorizeTheseCallsAndCharges"));
+      return;
+    }
+    setPgBusy(true);
+    setPgError("");
+    try {
+      const res = await execute(session, "playground", {
+        Token: pgToken,
+        Models: list,
+        Text: pgText,
+        Confirm: true,
+      });
+      setPgResult({ data: res.data, id: res.id });
+    } catch (err) {
+      setPgError(friendly(err));
+    } finally {
+      setPgBusy(false);
+    }
+  }
+
+  async function runShadowCompare(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setShadowBusy(true);
+    setShadowError("");
+    // A report of an earlier date range must not stay under a failed one.
+    setShadowResult(null);
+    try {
+      const input: Values = {};
+      if (shadowFrom) input.From = new Date(shadowFrom).toISOString();
+      if (shadowTo) input.To = new Date(shadowTo).toISOString();
+      const res = await execute(session, "shadow.compare", input);
+      setShadowResult(res.data);
+    } catch (err) {
+      setShadowError(friendly(err));
+    } finally {
+      setShadowBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="page-header">
+        <div className="page-title-group">
+          <h1 id="title" tabIndex={-1}>
+            {t("common.requests")}
+          </h1>
+          <p id="description">
+            {t("requests.inspectRoutingDecisionsAttemptWaterfalls")}
+          </p>
+        </div>
+        <div className="page-primary-action">
+          <button type="button" onClick={() => open({ action: "request.get" })}>
+            {t("requests.findById")}
+          </button>
+          {canUse && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => setTab("playground")}
+            >
+              {t("common.openPlayground")}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <SubTabs
+        label={t("requests.requestsViews")}
+        active={tab}
+        onChange={setTab}
+        tabs={tabs}
+      >
+        {tab === "log" &&
+          (rows.length === 0 ? (
+            <EmptyState
+              title={t("common.noRecordsYet")}
+              description={t("requests.sendAnInferenceRequestTo")}
+            />
+          ) : (
+            <div className="master-detail">
+              <article className="table-card">
+                <div className="table-toolbar">
+                  <SearchInput
+                    id="filter-requests"
+                    label={t("requests.filterRequests")}
+                    placeholder={t("requests.filterRequestsPlaceholder")}
+                    value={filter}
+                    onChange={setFilter}
+                  />
+                  <FilterPills
+                    label={t("requests.requestFilter")}
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    options={[
+                      { value: "all", label: t("common.all") },
+                      { value: "failed", label: t("common.failed") },
+                      { value: "unsettled", label: t("requests.unsettled") },
+                      { value: "cached", label: t("requests.cached") },
+                    ]}
+                  />
+                </div>
+                <div
+                  className="scroll"
+                  tabIndex={0}
+                  role="region"
+                  aria-label={t("requests.requestsTable")}
+                >
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t("requests.request")}</th>
+                        <th>{t("requests.route")}</th>
+                        <th>{t("common.status")}</th>
+                        <th className="cell-numeric">
+                          {t("requests.latency")}
+                        </th>
+                        <th className="cell-numeric">{t("requests.cost")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {matches.map((row) => {
+                        const id = String(row.ID ?? "");
+                        const isSelected = id === String(activeRow?.ID ?? "");
+                        const status = String(row.Status ?? "—");
+                        const rowAttempts = asArray(row.Attempts);
+                        const hadFallback = rowAttempts.length > 1;
+                        return (
+                          <tr
+                            key={id}
+                            className={
+                              isSelected
+                                ? "row-clickable row-selected"
+                                : "row-clickable"
+                            }
+                            onClick={() => loadTrace(id)}
+                          >
+                            <td className="cell-mono">
+                              <button
+                                type="button"
+                                className="row-select-btn mono"
+                                aria-label={t("requests.inspect", { id })}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  loadTrace(id);
+                                }}
+                              >
+                                {id}
+                              </button>
+                            </td>
+                            <td className="cell-mono">
+                              {row.Alias
+                                ? `${String(row.Alias)} → ${String(row.Model || row.Provider || "—")}`
+                                : String(row.Model || row.Provider || "—")}
+                            </td>
+                            <td>
+                              <div className="pill-list">
+                                <Badge tone={statusTone(status)}>
+                                  {status}
+                                </Badge>
+                                {hadFallback && (
+                                  <Badge tone={BadgeTone.Warning}>
+                                    {t("requests.fallback")}
+                                  </Badge>
+                                )}
+                                {Boolean(row.Hit) && (
+                                  <Badge tone={BadgeTone.Accent}>
+                                    {t("requests.cacheHit")}
+                                  </Badge>
+                                )}
+                                {Boolean(row.Unsettled) && (
+                                  <Badge tone={BadgeTone.Warning}>
+                                    {t("requests.unsettled")}
+                                  </Badge>
+                                )}
+                              </div>
+                            </td>
+                            <td className="cell-numeric">
+                              {formatDuration(row.DurationMS)}
+                            </td>
+                            <td className="cell-numeric">
+                              {formatMicroUSD(row.MicroUSD)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </article>
+
+              <article className="surface-card inspector-panel">
+                {traceBusy ? (
+                  <p className="caption" role="status">
+                    {t("requests.loadingRequestTrace")}
+                  </p>
+                ) : traceError ? (
+                  <p className="notice" role="alert">
+                    {traceError}
+                  </p>
+                ) : activeRow ? (
+                  <div className="section-stack">
+                    <div className="card-header-compact">
+                      <h2 className="mono">
+                        {t("requests.requestTrace", {
+                          id: String(activeRow.ID ?? ""),
+                        })}
+                      </h2>
+                      <strong className="tabular">
+                        {formatMicroUSD(activeRow.MicroUSD)}
+                      </strong>
+                    </div>
+                    <div className="row">
+                      <Badge tone={statusTone(String(activeRow.Status ?? ""))}>
+                        {String(activeRow.Status ?? "—")}
+                      </Badge>
+                      {typeof activeRow.FirstMS === "number" &&
+                        activeRow.FirstMS > 0 && (
+                          <Badge mono>
+                            {t("requests.ttft", {
+                              firstMS: formatDuration(activeRow.FirstMS),
+                            })}
+                          </Badge>
+                        )}
+                      {typeof activeRow.DurationMS === "number" && (
+                        <Badge mono>
+                          {t("requests.total", {
+                            durationMS: formatDuration(activeRow.DurationMS),
+                          })}
+                        </Badge>
+                      )}
+                      {Boolean(activeRow.Hit) && (
+                        <Badge tone={BadgeTone.Accent}>
+                          {t("requests.cacheHit")}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="caption">
+                      {[
+                        activeRow.Key
+                          ? t("requests.key", { key: String(activeRow.Key) })
+                          : null,
+                        activeRow.Tokens != null
+                          ? t("requests.tokens", {
+                              tokens: formatNumber(activeRow.Tokens),
+                            })
+                          : null,
+                        activeRow.Alias
+                          ? t("requests.alias", {
+                              alias: String(activeRow.Alias),
+                            })
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+
+                    {attempts.length > 0 && (
+                      <div className="section-stack">
+                        <h3>
+                          {t("requests.attempts", { count: attempts.length })}
+                        </h3>
+                        {attempts.map((att, idx) => {
+                          const code = Number(att.Status ?? 0);
+                          const ok = code >= 200 && code < 300;
+                          return (
+                            <div
+                              key={idx}
+                              className={
+                                ok
+                                  ? "attempt-box attempt-ok"
+                                  : "attempt-box attempt-warn"
+                              }
+                            >
+                              <div className="timeline-head">
+                                <span className="cell-strong cell-mono">
+                                  {idx + 1}. {String(att.Provider ?? "")} /{" "}
+                                  {String(att.Model ?? "")}
+                                </span>
+                                <div className="row">
+                                  {code > 0 && (
+                                    <Badge
+                                      tone={
+                                        ok
+                                          ? BadgeTone.Success
+                                          : BadgeTone.Danger
+                                      }
+                                    >
+                                      {code}
+                                    </Badge>
+                                  )}
+                                  <span className="caption tabular">
+                                    {formatDuration(att.DurationMS)}
+                                  </span>
+                                </div>
+                              </div>
+                              <span className="caption">
+                                {[
+                                  att.Reason ? String(att.Reason) : null,
+                                  att.Key
+                                    ? t("requests.keyValue", {
+                                        key: String(att.Key),
+                                      })
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ") || t("requests.completed")}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="card-footer-row">
+                      <div className="row">
+                        {canOperate("usage.reconcile", permissions) && (
+                          <button
+                            type="button"
+                            className="small"
+                            onClick={() =>
+                              open({
+                                action: "usage.reconcile",
+                                initial: { ID: String(activeRow.ID ?? "") },
+                              })
+                            }
+                          >
+                            {t("requests.settleCharge")}
+                          </button>
+                        )}
+                        {canOperate("video.cancel", permissions) && (
+                          <button
+                            type="button"
+                            className="ghost small"
+                            onClick={() =>
+                              open({
+                                action: "video.cancel",
+                                initial: {
+                                  Key: String(activeRow.Key ?? ""),
+                                },
+                              })
+                            }
+                          >
+                            {t("requests.cancelVideo")}
+                          </button>
+                        )}
+                      </div>
+                      <RawJsonDetails value={activeRow} />
+                    </div>
+                  </div>
+                ) : (
+                  <p className="caption">
+                    {t("requests.selectARequestToInspect")}
+                  </p>
+                )}
+              </article>
+            </div>
+          ))}
+
+        {tab === "playground" && (
+          <div className="section-stack">
+            <article className="surface-card">
+              <div className="card-header">
+                <div>
+                  <h2>{t("requests.sideBySidePlayground")}</h2>
+                  <p className="card-subtitle">
+                    {t("requests.eachSelectedAliasReceivesThe")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => open({ action: "estimate" })}
+                >
+                  {t("common.estimateCost")}
+                </button>
+              </div>
+              <form onSubmit={runPlayground}>
+                <div className="form-grid-2">
+                  <label>
+                    <span>{t("requests.virtualApiKey")}</span>
+                    <input
+                      type="password"
+                      required
+                      autoComplete="off"
+                      placeholder={t("requests.pasteAVirtualKeyToken")}
+                      value={pgToken}
+                      onChange={(e) => setPgToken(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>{t("requests.modelAliasesCommaSeparated")}</span>
+                    <input
+                      required
+                      spellCheck={false}
+                      placeholder="coding-primary, fast-triage"
+                      value={pgModels}
+                      onChange={(e) => setPgModels(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <label>
+                  <span>{t("common.input")}</span>
+                  <textarea
+                    required
+                    placeholder={t("requests.enterAPromptToCompare")}
+                    value={pgText}
+                    onChange={(e) => setPgText(e.target.value)}
+                  />
+                </label>
+                <label className="field-check">
+                  <span>{t("requests.iAuthorizeTheseCallsAnd")}</span>
+                  <input
+                    type="checkbox"
+                    checked={pgConfirm}
+                    onChange={(e) => setPgConfirm(e.target.checked)}
+                  />
+                </label>
+                {pgError && (
+                  <p className="notice" role="alert">
+                    {pgError}
+                  </p>
+                )}
+                <div className="row">
+                  <button type="submit" className="primary" disabled={pgBusy}>
+                    {pgBusy
+                      ? t("requests.runningModels")
+                      : t("requests.compareModels")}
+                  </button>
+                </div>
+              </form>
+            </article>
+
+            {pgResult && (
+              <article className="surface-card">
+                <div className="card-header">
+                  <h2>{t("requests.comparisonResults")}</h2>
+                  {pgResult.id && (
+                    <Badge mono>
+                      {t("requests.requestId", { id: pgResult.id })}
+                    </Badge>
+                  )}
+                </div>
+                <ResultContent
+                  method="playground"
+                  data={pgResult.data}
+                  oneTime={false}
+                />
+              </article>
+            )}
+          </div>
+        )}
+
+        {tab === "shadow" && (
+          <article className="surface-card">
+            <h2>{t("requests.compareShadowTraffic")}</h2>
+            <p className="card-subtitle">
+              {t("requests.comparePrimaryAliasLatencyError")}
+            </p>
+            <form
+              className="filter-bar-plain mt-md"
+              onSubmit={runShadowCompare}
+            >
+              <label className="compact-field">
+                <span>{t("requests.fromOptional")}</span>
+                <input
+                  type="datetime-local"
+                  value={shadowFrom}
+                  onChange={(e) => setShadowFrom(e.target.value)}
+                />
+              </label>
+              <label className="compact-field">
+                <span>{t("requests.untilOptional")}</span>
+                <input
+                  type="datetime-local"
+                  value={shadowTo}
+                  onChange={(e) => setShadowTo(e.target.value)}
+                />
+              </label>
+              <button
+                type="submit"
+                className="primary small"
+                disabled={shadowBusy}
+              >
+                {shadowBusy
+                  ? t("common.comparing")
+                  : t("requests.compareShadowTraffic")}
+              </button>
+            </form>
+            {shadowError && (
+              <p className="notice mt-md" role="alert">
+                {shadowError}
+              </p>
+            )}
+            {shadowResult !== null && (
+              <div className="mt-md">
+                <pre className="code-block">
+                  {JSON.stringify(redactValue(shadowResult), null, 2)}
+                </pre>
+              </div>
+            )}
+          </article>
+        )}
+      </SubTabs>
+    </>
+  );
+}

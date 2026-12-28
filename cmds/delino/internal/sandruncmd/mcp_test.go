@@ -472,3 +472,44 @@ func TestMCPShutdownClosesDeclaredInput(t *testing.T) {
 		})
 	}
 }
+
+// TestMCPExitsZeroAfterAbandoningUnreadResponse ends the input while the only
+// response is blocked on an output that the client does not read. Abandoning
+// that response ends the session like any other disconnect.
+func TestMCPExitsZeroAfterAbandoningUnreadResponse(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	stdin, input := io.Pipe()
+	stdout := blockingWriter{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	// Let the abandoned goroutine finish after the test.
+	t.Cleanup(func() { close(stdout.release) })
+	var stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Run(t.Context(), Env{
+			Args: []string{"mcp", "--org", f.org}, Stdin: stdin, Stdout: stdout, Stderr: &stderr,
+			LookupEnv:  func(k string) (string, bool) { v, ok := f.env[k]; return v, ok },
+			HTTPClient: f.httpClient,
+			Getwd:      func() (string, error) { return f.wd, nil },
+		})
+	}()
+	if _, err := io.WriteString(input, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stdout.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server did not write a response")
+	}
+	if err := input.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != ExitOK {
+			t.Fatalf("delino sandrun mcp exited %d, want %d: %s", code, ExitOK, stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("delino sandrun mcp did not stop")
+	}
+}

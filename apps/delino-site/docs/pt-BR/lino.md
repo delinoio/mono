@@ -31,23 +31,25 @@ Ative o recurso opcional de pesquisa e escolha um tema, como uma viagem que voc�
 
 ### Use o Lino no celular
 
-Os aplicativos para iOS e Android permitem conversar, pesquisar memórias, gerenciar tarefas e ler resumos. Configure o computador que executa as tarefas pelo Lino Desktop, não pelo celular.
+Os aplicativos para iOS e Android permitem conversar, pesquisar memórias, gerenciar tarefas e ler resumos. Configure o computador que executa as tarefas pelo Lino Desktop no macOS ou no Windows, não pelo celular.
 
 Para salvar algo diretamente de outro aplicativo, instale a [página de compartilhamento do Lino](https://lino.api.delino.io/share/) em um navegador compatível com o compartilhamento com aplicativos web instalados. Compartilhe um link, um texto ou arquivos, confira a conta e confirme o que deseja salvar. O compartilhamento nunca inicia uma tarefa nem abre um link automaticamente.
 
-## Funciona no seu computador sem controlá-lo
+## Trabalha em um sandbox, não na sua área de trabalho
 
-O Lino Desktop funciona no macOS e no Windows. Ao entrar com sua conta Delino, você escolhe como cada computador vai ajudar: apenas para conversar, apenas para executar tarefas em segundo plano ou para as duas funções.
+O Lino Desktop funciona no macOS, no Windows e no Linux. No macOS e no Windows, você escolhe como cada computador vai ajudar: apenas para conversar, apenas para executar tarefas em segundo plano ou para as duas funções. O aplicativo para Linux oferece chat, memórias, tarefas e resumos, sem configuração do computador.
 
-- **Sandbox somente leitura:** as tarefas em segundo plano são executadas em um sandbox isolado no seu computador, usando apenas os arquivos e o contexto que você compartilha. O Lino não pode controlar sua área de trabalho, interagir com seus aplicativos por meio de cliques, enviar mensagens, fazer pagamentos nem realizar alterações externas em seu nome.
+- **Sandbox somente leitura:** as tarefas em segundo plano são executadas em um sandbox isolado em um dos dispositivos da sua organização, como o seu próprio computador, usando apenas os arquivos e o contexto que você compartilha. O Lino não pode controlar sua área de trabalho, interagir com seus aplicativos por meio de cliques, enviar mensagens, fazer pagamentos nem realizar alterações externas em seu nome.
 - **Horários de silêncio e limites diários:** defina horários de silêncio no seu fuso horário local, controle quantas tarefas são executadas ao mesmo tempo e estabeleça orçamentos diários de turnos. Defina qualquer limite diário como zero para pausar imediatamente o tipo de trabalho correspondente.
 - **Os originais são seus:** edite suas notas, vincule ou desvincule memórias relacionadas, baixe arquivos originais de até 16 MiB ou exclua permanentemente uma memória e seu arquivo original a qualquer momento.
 
 ## Primeiros passos com o Lino
 
+Os aplicativos do Lino ainda não têm download público. Por isso, você precisa ter acesso a uma versão do Lino para usá-los. A [página de compartilhamento](https://lino.api.delino.io/share/) já funciona no navegador.
+
 1. Crie ou gerencie sua conta e seu saldo no [Delino Accounts](https://accounts.delino.io).
-2. Instale o Lino Desktop no macOS ou no Windows e entre pelo navegador.
-3. Escolha **Apenas chat** para salvar e pesquisar memórias sem instalar o OwnSand. Para executar tarefas, escolha **Meu computador** e siga as etapas de configuração. Você precisa de uma assinatura ativa e de saldo positivo no Delino Accounts.
-4. Para executar tarefas em segundo plano, escolha no [Delino Console](https://console.delino.io) uma organização com acesso ao OwnSand, ao SandRun e ao SandCrew. Verifique se o SandRun está vinculado ao OwnSand e conecte seu provedor de IA no SandCrew. Seu computador pode continuar executando verificações depois que você fechar o Lino Desktop, desde que o serviço do OwnSand permaneça online.
+2. Instale o Lino Desktop no macOS, no Windows ou no Linux e entre pelo navegador.
+3. No macOS ou no Windows, escolha **Apenas conversar** para salvar e pesquisar memórias sem instalar o OwnSand. Para executar tarefas, escolha **Meu computador** e siga as etapas de configuração. Você precisa de uma assinatura ativa e de saldo positivo no Delino Accounts.
+4. Para executar tarefas em segundo plano, escolha no [Delino Console](https://console.delino.io) uma organização com acesso ao OwnSand, ao SandRun e ao SandCrew. Verifique se o SandRun está vinculado ao OwnSand e conecte seu provedor de IA no SandCrew. As verificações podem continuar depois que você fechar o Lino Desktop, desde que um dispositivo dessa organização permaneça online com o serviço do OwnSand.
 
 Quer saber como a Delino lida com seus arquivos, dispositivos e permissões? Leia [Privacidade e hardware](/pt-BR/privacy) ou explore as [Ferramentas para desenvolvedores](/pt-BR/developers) se estiver procurando gateways, sandboxes e executores de CI.

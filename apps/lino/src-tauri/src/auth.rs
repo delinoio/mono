@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Device authorization and the permission boundary for the bundled UI.
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+//! Browser sign-in and the permission boundary for the bundled UI.
+use std::{collections::HashMap, time::Duration};
 
-use native_session::{Sessions, TokenLifetime};
+use native_session::{Sessions, TokenLifetime, login};
 use reqwest::{Client, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, State, ipc::Channel};
+use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
 use url::Url;
@@ -91,8 +88,20 @@ impl Config {
         .then_some(Self { tenant, client_id })
     }
 
-    fn verify(&self, url: &Url) -> bool {
-        web_url(url) && self.tenant.origin() == url.origin()
+    fn client(&self) -> login::Client<'_> {
+        login::Client {
+            tenant: &self.tenant,
+            client_id: self.client_id,
+            mobile_redirect: "io.delino.lino://login/callback",
+            #[cfg(any(mobile, target_os = "linux"))]
+            scope: "openid offline_access lino:use",
+            #[cfg(any(mobile, target_os = "linux"))]
+            resources: &[LINO],
+            #[cfg(any(target_os = "macos", windows))]
+            scope: "openid offline_access lino:use ownsand:use sandrun:use sandcrew:use",
+            #[cfg(any(target_os = "macos", windows))]
+            resources: &[LINO, OWNSAND, SANDRUN, SANDCREW],
+        }
     }
 }
 
@@ -103,15 +112,14 @@ fn web_url(url: &Url) -> bool {
         && url.password().is_none()
 }
 
-#[derive(Deserialize)]
-struct Device {
-    device_code: Secret,
-    user_code: String,
-    verification_uri: Url,
-    verification_uri_complete: Option<Url>,
-    expires_in: u64,
-    interval: Option<u64>,
+fn login_error(error: login::Error) -> &'static str {
+    match error {
+        login::Error::Canceled | login::Error::Denied => CANCELED,
+        login::Error::Expired => "sign_in_expired",
+        _ => FAILED,
+    }
 }
+
 #[derive(Deserialize)]
 struct Token {
     access_token: Secret,
@@ -129,7 +137,7 @@ struct SessionData {
 pub struct Auth {
     client: Client,
     config: Option<Config>,
-    attempt: Mutex<Option<Uuid>>,
+    pub(crate) login: login::Login,
     session: Mutex<Sessions<SessionData>>,
 }
 
@@ -169,7 +177,7 @@ impl Auth {
                 .timeout(Duration::from_secs(90))
                 .build()?,
             config,
-            attempt: Mutex::default(),
+            login: login::Login::default(),
             session: Mutex::new(session),
         })
     }
@@ -200,107 +208,33 @@ impl Auth {
         Ok(body)
     }
 
-    async fn authorize(&self, app: AppHandle, code: Channel<String>, id: Uuid) -> Result<Uuid> {
-        let config = self.config()?;
-        let value = self
-            .form(
-                "oidc/device/auth",
-                &[
-                    ("client_id", config.client_id),
-                    #[cfg(any(mobile, target_os = "linux"))]
-                    ("scope", "openid offline_access lino:use"),
-                    #[cfg(any(target_os = "macos", windows))]
-                    (
-                        "scope",
-                        "openid offline_access lino:use ownsand:use sandrun:use sandcrew:use",
-                    ),
-                    ("resource", LINO),
-                    #[cfg(any(target_os = "macos", windows))]
-                    ("resource", OWNSAND),
-                    #[cfg(any(target_os = "macos", windows))]
-                    ("resource", SANDRUN),
-                    #[cfg(any(target_os = "macos", windows))]
-                    ("resource", SANDCREW),
-                ],
-            )
+    async fn authorize(
+        &self,
+        open: impl FnOnce(Url) -> std::result::Result<(), login::Error>,
+    ) -> Result<Uuid> {
+        let client = self.config()?.client();
+        let authorization = self
+            .login
+            .authorize(&client, open)
+            .await
+            .map_err(login_error)?;
+        let response = self
+            .form("oidc/token", &authorization.fields(&client))
             .await?;
-        let device: Device = serde_json::from_value(value).map_err(|_| FAILED)?;
-        let page = device
-            .verification_uri_complete
-            .as_ref()
-            .unwrap_or(&device.verification_uri);
-        if !config.verify(page)
-            || !config.verify(&device.verification_uri)
-            || device.device_code.is_empty()
-            || device.user_code.is_empty()
-        {
+        if response.get("error").is_some() {
             return Err(FAILED);
         }
-        {
-            let attempt = self.attempt.lock().await;
-            if *attempt != Some(id) {
-                return Err(CANCELED);
-            }
-            code.send(device.user_code).map_err(|_| CANCELED)?;
-            app.opener()
-                .open_url(page.clone(), None::<&str>)
-                .map_err(|_| FAILED)?;
-        }
-        let deadline = Instant::now() + Duration::from_secs(device.expires_in.min(3600));
-        let mut delay = device.interval.filter(|i| *i > 0).unwrap_or(5);
-        while Duration::from_secs(delay) < deadline.saturating_duration_since(Instant::now()) {
-            tokio::time::sleep(Duration::from_secs(delay)).await;
-            if *self.attempt.lock().await != Some(id) {
-                return Err(CANCELED);
-            }
-            let value = match self
-                .form(
-                    "oidc/token",
-                    &[
-                        ("client_id", config.client_id),
-                        ("device_code", &device.device_code),
-                        ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                    ],
-                )
-                .await
-            {
-                Err(UNAVAILABLE) => {
-                    delay = delay.saturating_mul(2).min(60);
-                    continue;
-                }
-                other => other?,
-            };
-            match value["error"].as_str() {
-                Some("authorization_pending") => continue,
-                Some("slow_down") => {
-                    delay = delay.saturating_add(5);
-                    continue;
-                }
-                Some("expired_token") => return Err("sign_in_expired"),
-                Some("access_denied") => return Err(CANCELED),
-                Some(_) => return Err(FAILED),
-                None => {}
-            }
-            let refresh = Zeroizing::new(
-                value["refresh_token"]
-                    .as_str()
-                    .filter(|v| !v.is_empty())
-                    .ok_or(FAILED)?
-                    .to_owned(),
-            );
-            let mut attempt = self.attempt.lock().await;
-            if *attempt != Some(id) {
-                return Err(CANCELED);
-            }
-            *attempt = None;
-            self.session
-                .lock()
-                .await
-                .start(id, refresh)
-                .map_err(|_| UNAVAILABLE)?;
-            return Ok(id);
-        }
-        Err("sign_in_expired")
+        let refresh = Zeroizing::new(
+            response["refresh_token"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .ok_or(FAILED)?
+                .to_owned(),
+        );
+        let mut session = self.session.lock().await;
+        let id = self.login.finish(authorization).map_err(login_error)?;
+        session.start(id, refresh).map_err(|_| UNAVAILABLE)?;
+        Ok(id)
     }
 
     async fn access(&self, id: Uuid, audience: &'static str) -> Result<Secret> {
@@ -365,23 +299,31 @@ pub async fn lino_status(auth: State<'_, Auth>) -> Result<Value> {
     }))
 }
 #[tauri::command]
-pub async fn lino_sign_in(
-    app: AppHandle,
-    auth: State<'_, Auth>,
-    code: Channel<String>,
-) -> Result<Uuid> {
-    let id = Uuid::now_v7();
-    *auth.attempt.lock().await = Some(id);
-    let result = auth.authorize(app, code, id).await;
+pub async fn lino_sign_in(app: AppHandle, auth: State<'_, Auth>) -> Result<Uuid> {
+    let result = auth
+        .authorize(|url| {
+            app.opener()
+                .open_url(url, None::<&str>)
+                .map_err(|_| login::Error::Browser)
+        })
+        .await;
     if let Err(reason) = result {
         tracing::warn!(reason, "login_failed")
+    }
+    #[cfg(desktop)]
+    if result.is_ok() {
+        use tauri::Manager;
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
     }
     result
 }
 #[tauri::command]
 pub async fn lino_sign_out(auth: State<'_, Auth>) -> Result<()> {
-    let mut attempt = auth.attempt.lock().await;
-    *attempt = None;
+    auth.login.cancel();
     auth.session.lock().await.clear().map_err(|_| UNAVAILABLE)
 }
 
@@ -503,14 +445,11 @@ mod tests {
             tenant: Url::parse("https://auth.delino.io").unwrap(),
             client_id: "native",
         };
-        for url in [
-            "https://auth.delino.io.evil/",
-            "https://user@auth.delino.io",
-            "http://auth.delino.io",
-            "file:///other",
-        ] {
-            assert!(!cfg.verify(&Url::parse(url).unwrap()));
-        }
-        assert!(cfg.verify(&Url::parse("https://auth.delino.io/authorize").unwrap()));
+        let client = cfg.client();
+        #[cfg(any(target_os = "macos", windows))]
+        assert_eq!(client.resources, &[LINO, OWNSAND, SANDRUN, SANDCREW]);
+        #[cfg(any(mobile, target_os = "linux"))]
+        assert_eq!(client.resources, &[LINO]);
+        assert!(client.scope.contains("offline_access"));
     }
 }

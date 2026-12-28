@@ -402,6 +402,11 @@ body:has(
   outline-offset: -1px;
 }
 
+:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen) input[readonly] {
+  background: var(--gw-surface-subtle);
+  color: var(--gw-text-secondary);
+}
+
 :where(#shell.gw-app-shell, .entry-shell, .signing-out-screen) textarea {
   min-height: 6.5rem;
   padding: 0.7rem 0.875rem;

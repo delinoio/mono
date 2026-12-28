@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   afterEach,
   beforeEach,
@@ -26,7 +27,8 @@ function holdUntilAborted(signal: AbortSignal): Promise<void> {
 
 describe("useStream idle detection", () => {
   beforeEach(() => {
-    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // Date is faked too: the clean-end pacing measures how long a stream ran.
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   });
   afterEach(() => {
     cleanup();
@@ -138,5 +140,83 @@ describe("useStream idle detection", () => {
     await advance(0);
     expect(signals[1].aborted).toBe(true);
     expect(rs.getTimerCount()).toBe(0);
+  });
+
+  /** A stream that the server ends cleanly after 100 ms. */
+  const endCleanly = () =>
+    new Promise<void>((resolve) => setTimeout(resolve, 100));
+  const failWithRetryableError = async () => {
+    throw new ConnectError("unavailable", Code.Unavailable);
+  };
+  const waits = [
+    {
+      name: "the pacing after a clean end",
+      run: endCleanly,
+      untilWaiting: 300,
+    },
+    {
+      name: "the reconnect backoff",
+      run: failWithRetryableError,
+      untilWaiting: 0,
+    },
+  ];
+
+  for (const { name, run, untilWaiting } of waits) {
+    /** Renders the hook and lets it reach the wait after its first stream. */
+    const renderWaiting = async () => {
+      const open = rs.fn<Open>(run);
+      const hook = renderHook(
+        ({ enabled }) => useStream(open, { enabled, key: "a" }),
+        { initialProps: { enabled: true } },
+      );
+      await advance(untilWaiting);
+      expect(open).toHaveBeenCalledTimes(1);
+      return { open, ...hook };
+    };
+
+    test(`leaves no timer when the owner leaves during ${name}`, async () => {
+      const { open, unmount } = await renderWaiting();
+      unmount();
+      expect(rs.getTimerCount()).toBe(0);
+      await advance(STREAM_IDLE_TIMEOUT_MS * 2);
+      expect(open).toHaveBeenCalledTimes(1);
+    });
+
+    test(`leaves no timer when the page is hidden during ${name}`, async () => {
+      const { open, result, rerender } = await renderWaiting();
+      rerender({ enabled: false });
+      expect(rs.getTimerCount()).toBe(0);
+      await advance(STREAM_IDLE_TIMEOUT_MS * 2);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(result.current.status).toBe(StreamStatus.Paused);
+    });
+  }
+
+  test("opens a cleanly ended stream again after the pacing", async () => {
+    const signals: AbortSignal[] = [];
+    const open: Open = async (signal) => {
+      signals.push(signal);
+      await endCleanly();
+    };
+    renderHook(() => useStream(open, { enabled: true, key: "a" }));
+    await advance(1_099);
+    expect(signals).toHaveLength(1);
+    await advance(1);
+    expect(signals).toHaveLength(2);
+    expect(signals[1].aborted).toBe(false);
+  });
+
+  test("stops after a terminal error", async () => {
+    const open = rs.fn<Open>(async () => {
+      throw new ConnectError("gone", Code.NotFound);
+    });
+    const { result } = renderHook(() =>
+      useStream(open, { enabled: true, key: "a" }),
+    );
+    await advance(0);
+    expect(result.current.status).toBe(StreamStatus.Failed);
+    expect(rs.getTimerCount()).toBe(0);
+    await advance(STREAM_IDLE_TIMEOUT_MS * 2);
+    expect(open).toHaveBeenCalledTimes(1);
   });
 });

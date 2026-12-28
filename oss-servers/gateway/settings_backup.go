@@ -6,6 +6,7 @@ import (
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/ledger"
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
+	"github.com/delinoio/mono/oss-servers/gateway/schema"
 )
 
 // The archive describes the grants at capture time. A restore never overrides
@@ -216,7 +218,11 @@ func restoreSettings(s *state, actor, ws, action string, raw json.RawMessage, de
 		if err != nil {
 			return nil, err
 		}
-		return map[string][]byte{"Archive": append(slices.Clone(derived.salt), payload...)}, nil
+		archive := append(slices.Clone(derived.salt), payload...)
+		if base64.StdEncoding.EncodedLen(len(archive)) > archiveTextLimit {
+			return nil, schema.New(errArchiveTooLarge, "", "The archive is larger than "+mebibytes(archiveTextLimit)+" of Base64 text, the most that fits the "+mebibytes(restoreReadLimit)+" response limit of backup.create and request limit of backup.restore.", "Back up the PostgreSQL database of the installation instead.")
+		}
+		return map[string][]byte{"Archive": archive}, nil
 	}
 	source := ws
 	if in.SourceWorkspace != "" {

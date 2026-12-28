@@ -44,17 +44,17 @@
 
 ## Options
 
-| Option             | Default                                                                    | Meaning                                                                                                               |
-| ------------------ | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `--input <file>`   | `{}`                                                                       | File with one JSON object of up to 32 MiB. `-` reads standard input. Only for `rpc`, `cloud rpc` and `cloud publish`. |
-| `--save`           | Off                                                                        | Saves the login. Only for `login` and `cloud login`.                                                                  |
-| `--token`          | Off                                                                        | Reads a service account token from standard input. Only for `login` and `cloud login`, with `--save`.                 |
-| `--cloud`          | Off                                                                        | Uses Gateway Cloud and its login. Only for `setup`, `account`, `mcp` and `mcp install`.                               |
-| `--dry-run`        | Off                                                                        | Shows the changes without writing anything. Only for `init`, `setup`, `mcp install` and `skill install`.              |
-| `--undo`           | Off                                                                        | Restores the previous state. Only for `setup`, `mcp install` and `skill install`.                                     |
-| `--json`           | Off                                                                        | Prints the result, and errors, as JSON.                                                                               |
-| `--url <url>`      | `DELINO_GATEWAY_URL`, the saved login's server, or `http://127.0.0.1:8080` | Address of the gateway. For `cloud` commands and with `--cloud`, the default is `https://gateway.api.delino.io`.      |
-| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`, or the saved login's workspace                 | Workspace for the action. The `cloud` commands do not use the variable.                                               |
+| Option             | Default                                                                    | Meaning                                                                                                                                                                            |
+| ------------------ | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--input <file>`   | `{}`                                                                       | File with one JSON object of up to 64 MiB. `-` reads standard input. Only for `rpc`, `cloud rpc` and `cloud publish`. The gateway also limits the [request](#api) that carries it. |
+| `--save`           | Off                                                                        | Saves the login. Only for `login` and `cloud login`.                                                                                                                               |
+| `--token`          | Off                                                                        | Reads a service account token from standard input. Only for `login` and `cloud login`, with `--save`.                                                                              |
+| `--cloud`          | Off                                                                        | Uses Gateway Cloud and its login. Only for `setup`, `account`, `mcp` and `mcp install`.                                                                                            |
+| `--dry-run`        | Off                                                                        | Shows the changes without writing anything. Only for `init`, `setup`, `mcp install` and `skill install`.                                                                           |
+| `--undo`           | Off                                                                        | Restores the previous state. Only for `setup`, `mcp install` and `skill install`.                                                                                                  |
+| `--json`           | Off                                                                        | Prints the result, and errors, as JSON.                                                                                                                                            |
+| `--url <url>`      | `DELINO_GATEWAY_URL`, the saved login's server, or `http://127.0.0.1:8080` | Address of the gateway. For `cloud` commands and with `--cloud`, the default is `https://gateway.api.delino.io`.                                                                   |
+| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`, or the saved login's workspace                 | Workspace for the action. The `cloud` commands do not use the variable.                                                                                                            |
 
 The address must use HTTPS. HTTP works only with a loopback IP address, such as `127.0.0.1`. The name `localhost` is not accepted.
 
@@ -262,7 +262,7 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
   -d '{"action":"request.get","workspace":"<workspace-id>","inputJson":"{\"ID\":\"<request-id>\"}"}'
 ```
 
-- `inputJson` is the input object as a JSON string. A message can have up to 16 MiB.
+- `inputJson` is the input object as a JSON string. A message can have up to 16 MiB. A `backup.restore` message can have up to 64 MiB if it is uncompressed and comes from a signed-in caller.
 - A successful response contains `requestId` and `resultJson`. Decode `resultJson` as JSON.
 - An error has a [Connect](https://connectrpc.com/docs/protocol/#error-codes) code in `code`, and the gateway code in `message`. The `X-Request-ID` header contains the request ID.
 - For incorrect input, the error details contain a text, the `field` and often a `hint`.
@@ -274,6 +274,8 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 | `permission_denied`   | `permission_denied`       | The role does not allow the action, or the object belongs to another scope. |
 | `already_exists`      | `conflict`                | The object exists, or its state does not allow the change.                  |
 | `failed_precondition` | `preview_required`        | The confirmation does not match the current state.                          |
+| `resource_exhausted`  | `request_too_large`       | The request is larger than its size limit. Nothing changed.                 |
+| `resource_exhausted`  | `archive_too_large`       | `backup.create` cannot return an archive that fits the size limits.         |
 | `not_found`           | `resource_unavailable`    | The object does not exist.                                                  |
 | `unavailable`         | `provider_unavailable`    | The provider's model list could not be read.                                |
 | `unavailable`         | `state_unavailable`       | The database is not available. The change may have been saved.              |

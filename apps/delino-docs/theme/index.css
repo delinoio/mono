@@ -172,3 +172,23 @@ button.rp-switch-appearance:focus-visible {
     display: block;
   }
 }
+
+/*
+ * Workaround: the Rspress 2.1.6 stock `HomeFeature` tilts the wrapper of a
+ * card toward the pointer with `rotateX` and `rotateY` inside an item with
+ * `transform-style: preserve-3d`. The rotated wrapper crosses the plane of the
+ * item, so a part of the card lies behind it, including a spot at the center of
+ * a hovered card. A click there reaches the item, which has no click handler,
+ * and the card does not navigate. Leave the item out of hit testing and keep
+ * the wrapper in it. The tilt does not change, and the pointer handlers of the
+ * item still get the events that bubble from the wrapper. Scope: home feature
+ * cards only. Remove it once a card is a real link or once Rspress keeps the
+ * tilted card in front of its item.
+ */
+.rp-home-feature__item {
+  pointer-events: none;
+}
+
+.rp-home-feature__item-wrapper {
+  pointer-events: auto;
+}

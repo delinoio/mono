@@ -840,7 +840,13 @@ test("CI workflow runs each Rust check in its own job", () => {
     assert.match(job, /libgtk-4-dev/);
     assert.match(job, /Swatinem\/rust-cache@[0-9a-f]{40}/);
     assert.match(job, /CEF_PATH=\$HOME\/\.cache\/cef/);
+    assert.match(job, /^ {10}cache-directories: ~\/\.cache\/cef$/m);
   }
+  // The repeated Rust tests restore the cache of the test job and never save.
+  const flakyJob = jobs.get("flaky-test");
+  assert.match(flakyJob, /^ {10}shared-key: rust-test$/m);
+  assert.match(flakyJob, /^ {10}cache-directories: ~\/\.cache\/cef$/m);
+  assert.match(flakyJob, /^ {10}save-if: false$/m);
 });
 
 // Read-only text check: each Go check runs in its own job. Only the test job

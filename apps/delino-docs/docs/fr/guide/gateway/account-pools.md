@@ -97,6 +97,8 @@ delino-gateway account connect openrouter --name router --pool plans --oauth \
   --key-limit 20 --key-expiration 30-days
 ```
 
+`--key-limit` et `--key-expiration` définissent des valeurs uniquement pour la connexion à OpenRouter. Dans les versions ultérieures à la 0.7.3, la commande les refuse si la clé provient d’une autre méthode, et n’enregistre rien.
+
 Sur un ordinateur distant, ajoutez `--no-callback` et saisissez le code qu’OpenRouter affiche.
 
 ### Connecter plusieurs comptes {#batch}
@@ -115,6 +117,8 @@ go-1=<provider-key>
 ```
 
 Créez le fichier dans un emplacement protégé et supprimez-le ensuite.
+
+Dans les versions ultérieures à la 0.7.3, si vous interrompez la commande, elle n’effectue plus aucun appel et indique chaque compte restant comme `failed` avec le code `not_attempted`.
 
 ## Modifier un pool {#pool}
 

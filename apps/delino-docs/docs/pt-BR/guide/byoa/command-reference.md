@@ -1,6 +1,6 @@
 # Referência de comandos
 
-Esta página lista os comandos, as opções, os códigos de saída e as variáveis de ambiente do `byoa` 0.2.3. Para as tarefas mais comuns, consulte [Linha de comando](/pt-BR/guide/byoa/command-line).
+Esta página lista os comandos, as opções, os códigos de saída e as variáveis de ambiente do `byoa` 0.2.5. Para as tarefas mais comuns, consulte [Linha de comando](/pt-BR/guide/byoa/command-line).
 
 `byoa <command> --help` exibe as opções de um comando. As opções podem vir antes ou depois dos argumentos. `--flag value` e `--flag=value` são equivalentes. Depois de `--`, tudo é tratado como argumento.
 
@@ -86,15 +86,13 @@ Disponibiliza o [protocolo](/pt-BR/guide/byoa/protocol) para um aplicativo por m
 | `--allow-dir <directory>` | Nenhum. Nenhuma execução pode começar. | Permite execuções neste diretório e em seus subdiretórios. O caminho deve ser absoluto. Repita a opção para outros diretórios. |
 | `--allow-auto-approve`    | Desativada                             | Permite execuções em que o agente age sem pedir permissão.                                                                     |
 
-No `byoa` 0.2.3, `byoa serve --help` mostra `WARN` como valor padrão de `--log-level`, mas o padrão real para `serve` é `info`.
-
 ## byoa version
 
 ```sh
 byoa version
 ```
 
-Exibe apenas a versão, por exemplo, `0.2.3`. `byoa --version` faz o mesmo.
+Exibe apenas a versão, por exemplo, `0.2.5`. `byoa --version` faz o mesmo.
 
 ## Códigos de saída {#exit-codes}
 
@@ -102,7 +100,7 @@ Exibe apenas a versão, por exemplo, `0.2.3`. `byoa --version` faz o mesmo.
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0      | O comando foi executado com sucesso.                                                                                                                       |
 | 1      | O comando falhou. Para `run`, isso inclui uma solicitação recusada, um limite do próprio agente atingido e um turno encerrado após a rejeição de uma ação. |
-| 2      | Os argumentos estão incorretos.                                                                                                                            |
+| 2      | Os argumentos estão incorretos, por exemplo, um nome de agente desconhecido.                                                                               |
 | 130    | Você interrompeu o comando, por exemplo, com Ctrl+C.                                                                                                       |
 
 O primeiro Ctrl+C interrompe o agente e depois o `byoa`. Um segundo Ctrl+C encerra o `byoa` imediatamente.

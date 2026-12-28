@@ -21,7 +21,7 @@
   "profile": "Linux ランナープロファイル",
   "profileRequired": "保存するには、Linux ランナープロファイルを選択してください。",
   "vendor": "エージェント",
-  "profileHint": "エージェントを使うには、SandCrew でプロファイルを有効にしてください。TypeScript にはサンドボックス内の SJE が必要です。",
+  "profileHint": "エージェントを使うには、SandCrew でプロファイルの使用を許可してください。TypeScript にはサンドボックス内の SJE が必要です。",
   "triggers": "トリガー",
   "interval": "繰り返し間隔（秒、最小 60）",
   "eventName": "開始イベント",

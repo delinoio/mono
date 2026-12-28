@@ -28,6 +28,16 @@ const (
 	BridgeUnsupported   Reason = "BRIDGE_UNSUPPORTED"
 )
 
+// step names the read that stopped a notification before its first delivery
+// attempt.
+type step string
+
+const (
+	sessionLookup     step = "SESSION_LOOKUP"
+	subscriptionQuery step = "SUBSCRIPTION_QUERY"
+	subscriptionRows  step = "SUBSCRIPTION_ROWS"
+)
+
 type Payload struct {
 	OrganizationID string `json:"organization_id"`
 	SessionID      string `json:"session_id"`
@@ -57,7 +67,8 @@ type subscription struct {
 }
 
 // Send reads the owner and label from the session. A deleted session or
-// an active viewer suppresses delivery, including a retry after backoff.
+// an active viewer suppresses delivery, including a retry after backoff. Send
+// logs the database errors that drop a notification, so callers do not have to.
 func (s *Sender) Send(ctx context.Context, session string, reason Reason) error {
 	if s.vapid == nil {
 		return nil
@@ -74,7 +85,7 @@ func (s *Sender) Send(ctx context.Context, session string, reason Reason) error 
 		return nil
 	}
 	if err != nil {
-		return err
+		return dropped(ctx, session, reason, sessionLookup, err)
 	}
 	payload, err := json.Marshal(p)
 	if err != nil {
@@ -82,11 +93,18 @@ func (s *Sender) Send(ctx context.Context, session string, reason Reason) error 
 	}
 	rows, err := s.db.Pool.Query(ctx, "SELECT push_subscription_id::text,endpoint,key_id,ciphertext FROM push_subscriptions WHERE user_id=$1", owner)
 	if err != nil {
-		return err
+		return dropped(ctx, session, reason, subscriptionQuery, err)
 	}
 	subs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[subscription])
 	if err != nil {
-		return err
+		// pgx can report a failed query only while it reads the rows, so only a
+		// scan error means that a returned row is the failure.
+		at := subscriptionQuery
+		var scan pgx.ScanArgError
+		if errors.As(err, &scan) {
+			at = subscriptionRows
+		}
+		return dropped(ctx, session, reason, at, err)
 	}
 	var failures []error
 	for _, sub := range subs {
@@ -99,6 +117,13 @@ func (s *Sender) Send(ctx context.Context, session string, reason Reason) error 
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// dropped records a notification that no subscription receives and returns err.
+// The record omits the error text, which can quote stored subscription values.
+func dropped(ctx context.Context, session string, reason Reason, at step, err error) error {
+	slog.WarnContext(ctx, "push_notification_failed", "session_id", session, "reason", string(reason), "step", string(at))
+	return err
 }
 func (s *Sender) deliver(ctx context.Context, sub subscription, owner, session string, payload []byte) error {
 	raw, err := s.keys.Open(secrets.Sealed{KeyID: sub.KeyID, Ciphertext: sub.Ciphertext}, secrets.Binding{OwnerUserID: owner, Kind: secrets.PushSubscription, EntityID: sub.ID})

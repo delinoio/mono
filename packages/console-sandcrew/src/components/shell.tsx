@@ -23,6 +23,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
 } from "react";
@@ -33,6 +34,8 @@ import { labels } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import {
   Link,
+  type Mount,
+  mountedRoute,
   type OrgRouteId,
   orgPath,
   RouteId,
@@ -311,6 +314,32 @@ export function TopBar({
   );
 }
 
+/**
+ * Keeps the keyboard on the page that browser Back or Forward restored. The
+ * sidebar stays mounted, so the link that left that page still has the focus,
+ * and Enter would leave the page again. The focus moves to the sidebar link of
+ * the restored page, or to the page heading when no link opens exactly that
+ * page (a chat is listed under Sessions). Without either, nothing keeps it.
+ * Any other focused element, such as an auto-focused field, keeps the focus.
+ */
+function focusRestoredPage(route: RouteId, mount: Mount | undefined) {
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLAnchorElement)) return;
+  const sidebar = focused.closest(".sidenav");
+  // The sidebar footer holds an external link, which is not a section.
+  if (sidebar === null || focused.closest("li") === null) return;
+  const opensRestoredPage = (link: HTMLAnchorElement) =>
+    mountedRoute(link.pathname, mount).id === route;
+  if (opensRestoredPage(focused)) return;
+  const target =
+    [...sidebar.querySelectorAll<HTMLAnchorElement>("li a")].find(
+      opensRestoredPage,
+    ) ?? document.querySelector<HTMLElement>("main h1");
+  // The browser restores the scroll position of a history entry itself.
+  if (target) target.focus({ preventScroll: true });
+  else focused.blur();
+}
+
 /** The layout of every organization page. */
 export function OrgShell({
   organizationId,
@@ -319,7 +348,7 @@ export function OrgShell({
   organizationId: string;
   children: ReactNode;
 }) {
-  const { route, navigate, mount } = useRouter();
+  const { route, navigate, mount, restoredVisit } = useRouter();
   const auth = useAuth();
   const { t, rich } = useI18n();
   const queryClient = useQueryClient();
@@ -409,6 +438,12 @@ export function OrgShell({
       writeSelectedOrganization(organization.organizationId);
     }
   }, [organization]);
+
+  // A layout effect runs after the restored page mounted and focused its own
+  // field, and before a key press can reach the link that left the page.
+  useLayoutEffect(() => {
+    if (restoredVisit) focusRestoredPage(route.id, mount);
+  }, [restoredVisit, route.id, mount]);
 
   const value = useMemo(
     () =>

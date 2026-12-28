@@ -297,6 +297,28 @@ func TestSetupContext(t *testing.T) {
 	}
 }
 
+func TestSetupRerunsOnOneLineFile(t *testing.T) {
+	path := filepath.Join(setupHome(t), ".config/opencode/opencode.json")
+	setupWrite(t, path, `{"providers": {"other": {"name": "Other"}}}`)
+	for _, model := range []string{"first", "second"} {
+		setupRun(t, setupTestKey, "opencode", "--model", model)
+		format := jsonConfig{}
+		tree, err := format.decode([]byte(setupRead(t, path)))
+		if err != nil {
+			t.Fatalf("model %s: %v", model, err)
+		}
+		if got, _ := lookup(tree, []string{"model"}); got != "delino-gateway/"+model {
+			t.Errorf("model %v, want %s", got, model)
+		}
+		if got, _ := lookup(tree, []string{"providers", "delino-gateway", "models", model, "name"}); got != model {
+			t.Errorf("provider model %v, want %s", got, model)
+		}
+		if got, _ := lookup(tree, []string{"providers", "other"}); !reflect.DeepEqual(got, map[string]any{"name": "Other"}) {
+			t.Errorf("other provider changed: %v", got)
+		}
+	}
+}
+
 func TestSetupUndoKeepsLaterChanges(t *testing.T) {
 	for _, tt := range setupFixtures {
 		t.Run(string(tt.client), func(t *testing.T) {
@@ -1087,6 +1109,25 @@ func TestJSONConfigEdits(t *testing.T) {
 			}
 		})
 	}
+	// A replaced object gets the leading white space of its line as its prefix,
+	// also when other members precede it on that line.
+	for _, tt := range []struct {
+		name, before, after string
+		comments            bool
+	}{
+		{"one line replacement", `{"x":{},"a":{"b":0},"y":1}`, "{\"x\":{},\"a\":{\n  \"b\": 1\n},\"y\":1}", false},
+		{"one line replacement with comments", `{/* mine */"x":{},"a":{"b":0},} // end`, "{/* mine */\"x\":{},\"a\":{\n  \"b\": 1\n},} // end", true},
+		{"replacement on an indented line", "{\n  \"x\": {}, \"a\": {}\n}", "{\n  \"x\": {}, \"a\": {\n    \"b\": 1\n  }\n}", false},
+		{"pretty replacement", "{\n  \"a\": {}\n}", "{\n  \"a\": {\n    \"b\": 1\n  }\n}", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			format := jsonConfig{comments: tt.comments}
+			got, err := format.set([]byte(tt.before), []string{"a"}, `{"b":1}`)
+			if err != nil || string(got) != tt.after {
+				t.Fatalf("got %q, error %v", got, err)
+			}
+		})
+	}
 	for _, text := range []string{"[]", "1", "{", `{"a"}`, `{"a":}`, `{"a":1 "b":2}`, `{,}`, `{"a":1,,}`, `{"a":01}`, `{"a":"\x"}`, `{"a":1}}`, `{"a":/* 1}`, `{"a":tru}`, "{\"a\":\"\n\"}", `{"a":"`, strings.Repeat(`{"a":`, 300)} {
 		if _, err := c.decode([]byte(text)); err == nil {
 			t.Errorf("accepted %q", text)
@@ -1129,6 +1170,58 @@ func FuzzJSONConfig(f *testing.F) {
 			if err := edit.apply([]string{"env", "new"}, nil); err != nil || edit.finish() != nil {
 				t.Fatalf("remove from %q: %q", text, edit.data)
 			}
+		}
+	})
+}
+
+func TestTOMLTableSpans(t *testing.T) {
+	const (
+		primary = "[a.b]\nx = \"\"\"\n# heading\"\"\"\n\n[c]\ny = 1\n"
+		kept    = "\n[c]\ny = 1\n"
+	)
+	config := tomlConfig{}
+	path := []string{"a", "b"}
+
+	for _, tt := range []struct{ name, data, table, removed string }{
+		{"basic string closing line", primary, "[a.b]\nx = \"\"\"\n# heading\"\"\"", kept},
+		{"closing delimiter on its own line", "[a.b]\nx = \"\"\"\n# heading\n\"\"\"\n\n[c]\ny = 1\n",
+			"[a.b]\nx = \"\"\"\n# heading\n\"\"\"", kept},
+		{"literal string", "[a.b]\nx = '''\n# heading'''\n\n[c]\ny = 1\n", "[a.b]\nx = '''\n# heading'''", kept},
+		{"indented line", "[a.b]\nx = \"\"\"\n  # heading\"\"\"\n\n[c]\ny = 1\n",
+			"[a.b]\nx = \"\"\"\n  # heading\"\"\"", kept},
+		{"CRLF", "[a.b]\r\nx = \"\"\"\r\n# heading\"\"\"\r\n\r\n[c]\r\ny = 1\r\n",
+			"[a.b]\r\nx = \"\"\"\r\n# heading\"\"\"", "\r\n[c]\r\ny = 1\r\n"},
+		{"end of file", "[c]\ny = 1\n\n[a.b]\nx = \"\"\"\n# heading\"\"\"\n",
+			"[a.b]\nx = \"\"\"\n# heading\"\"\"", "[c]\ny = 1\n"},
+		{"comment before the next header", "[a.b]\nx = 1\n# note about c\n\n[c]\ny = 1\n",
+			"[a.b]\nx = 1", "# note about c\n\n[c]\ny = 1\n"},
+		{"comment after a multi-line string", "[a.b]\nx = \"\"\"\n# heading\"\"\"\n# note about c\n\n[c]\ny = 1\n",
+			"[a.b]\nx = \"\"\"\n# heading\"\"\"", "# note about c\n\n[c]\ny = 1\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			table, exists, err := config.get([]byte(tt.data), path)
+			if err != nil || !exists || table != tt.table {
+				t.Errorf("get = %q, %v, %v, want %q", table, exists, err, tt.table)
+			}
+			removed, err := config.remove([]byte(tt.data), path)
+			if err != nil || string(removed) != tt.removed {
+				t.Errorf("remove = %q, %v, want %q", removed, err, tt.removed)
+			}
+		})
+	}
+
+	t.Run("set", func(t *testing.T) {
+		data, err := config.set([]byte(primary), path, "[a.b]\nx = 2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree, err := config.decode(data)
+		want := map[string]any{
+			"a": map[string]any{"b": map[string]any{"x": int64(2)}},
+			"c": map[string]any{"y": int64(1)},
+		}
+		if err != nil || !reflect.DeepEqual(tree, want) || strings.Contains(string(data), "heading") {
+			t.Fatalf("set = %q, %v", data, err)
 		}
 	})
 }

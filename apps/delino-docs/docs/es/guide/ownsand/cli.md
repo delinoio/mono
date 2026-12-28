@@ -98,7 +98,7 @@ La opción `--state` de `sandbox list` admite los valores `creating`, `running`,
 
 Gestione los miembros del equipo en [Delino Console](https://console.delino.io), en **Configuración** → **Miembros**. Solo el propietario puede nombrar administradores o transferir la propiedad. Un administrador puede eliminar miembros ordinarios. El propietario administra todos los productos. En **Configuración** → **Permisos**, el propietario concede acceso a cada producto a los demás miembros, incluidos los administradores de la organización.
 
-En el servicio alojado de Delino, gestione los equipos y sus miembros en Delino Console. Los comandos `member` y `org create`, `org transfer` y `org delete` solo funcionan en instalaciones independientes.
+Los comandos `member` y `org create`, `org transfer` y `org delete` solo funcionan en instalaciones independientes, no en el servicio alojado de Delino.
 
 | Comando                                                   | Acceso       | Opciones                                                      |
 | --------------------------------------------------------- | ------------ | ------------------------------------------------------------- |

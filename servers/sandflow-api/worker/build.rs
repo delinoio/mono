@@ -8,6 +8,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let descriptors = protox::compile(
         [
             "delino/accounts/v1/organization.proto",
+            "delino/accounts/v1/usage.proto",
             "delino/sandflow/v1/sandflow.proto",
             "delino/sandrun/v1/dev_session.proto",
             "delino/sandcrew/v1/session.proto",

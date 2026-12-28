@@ -23,10 +23,8 @@ export function responseStatus(cause: unknown): number | undefined {
 }
 
 /** Throttling (429) and server errors (5xx) can succeed on a later request. */
-function isTransientHttpStatus(status: number | undefined): boolean {
-  return (
-    status !== undefined && (status === 429 || (status >= 500 && status <= 599))
-  );
+function isTransientHttpStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status <= 599);
 }
 
 /**
@@ -37,9 +35,10 @@ function isTransientHttpStatus(status: number | undefined): boolean {
  * when the body is JSON without a string `code` and `message`, such as an
  * OAuth `{error}` body. Both keep the response in `cause` (the pinned SDK patch
  * adds it to `LogtoError`), so the HTTP status decides: a rate limit (429) and
- * a server error (5xx) are transient, whatever the body says. A plain-text
- * answer also has the code `rate_limited` or `http_error_<status>`. A missing
- * refresh token (`LogtoClientError`) and an OAuth rejection such as
+ * a server error (5xx) are transient, and every other status is not, whatever
+ * the body says. A plain-text answer also has the code `rate_limited` or
+ * `http_error_<status>`, which decides only when `cause` has no status. A
+ * missing refresh token (`LogtoClientError`) and an OAuth rejection such as
  * `invalid_grant` (HTTP 400 or 401) mean that the session ended.
  */
 export function isTransientTokenError(error: unknown): boolean {
@@ -47,11 +46,13 @@ export function isTransientTokenError(error: unknown): boolean {
   // `@logto/react` does not export the SDK's error guard, so match the
   // documented error names. Replace this with the guard when it is exported.
   if (error.name === "LogtoRequestError" || error.name === "LogtoError") {
+    const status = responseStatus(error.cause);
+    // A JSON error body chooses its own code, so read it only without a status.
+    if (status !== undefined) return isTransientHttpStatus(status);
     const { code } = error as Error & { code?: unknown };
     return (
       code === "rate_limited" ||
-      (typeof code === "string" && /^http_error_5\d\d$/.test(code)) ||
-      isTransientHttpStatus(responseStatus(error.cause))
+      (typeof code === "string" && /^http_error_5\d\d$/.test(code))
     );
   }
   return (

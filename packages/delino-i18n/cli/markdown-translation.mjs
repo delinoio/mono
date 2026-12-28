@@ -537,9 +537,14 @@ function isYamlFlowIndicator(yamlText, index, inFlow) {
 // collection stops before `,`, `]` or `}`. A value can continue on the
 // next line after the key and an optional comment, in a block or flow mapping. The offsets are relative to
 // the slice.
+//
+// `yamlText` has its code spans masked, so that text inside a span is never read
+// as a key, a quote or a delimiter. `written` is the same slice before masking;
+// the value is read from it, because a code span in a `link` value is part of
+// the route.
 const FRONTMATTER_LINK_KEY = /(?:"link"|'link'|link)[ \t]*:/uy;
 
-function* frontmatterLinkValues(yamlText) {
+function* frontmatterLinkValues(yamlText, written) {
   let flowDepth = 0;
   let index = 0;
   const comments = new Map();
@@ -629,7 +634,7 @@ function* frontmatterLinkValues(yamlText) {
         const stop = flowDepth > 0 ? /[\s,\]}]/u : /\s/u;
         while (end < yamlText.length && !stop.test(yamlText[end])) end++;
       }
-      const destination = yamlText.slice(start, end);
+      const destination = written.slice(start, end);
       if (
         continued !== -1 &&
         // A scalar on the next line that is itself a mapping key, such as
@@ -696,8 +701,9 @@ function* frontmatterLinkValues(yamlText) {
 // validates, in document order. Frontmatter fields apply to the frontmatter
 // slice only, so a body line that starts with `link:` is prose. Inline links
 // and definitions apply to the body only: YAML strings are not Markdown, so a
-// link-shaped description stays text.
-function documentRoutes(text, scan) {
+// link-shaped description stays text. `text` has its code masked, and `written`
+// is the same document before masking.
+function documentRoutes(text, scan, written) {
   const match = text.match(FRONTMATTER);
   // Blank the frontmatter instead of slicing it off, so that the scanner
   // ignores it while every offset stays valid for the full document.
@@ -707,7 +713,11 @@ function documentRoutes(text, scan) {
   const routes = [...inlineDocumentLinks(body, scan)];
   if (match) {
     const offset = text.match(/^---\r?\n/u)[0].length;
-    for (const route of frontmatterLinkValues(match[1] ?? ""))
+    const yamlText = match[1] ?? "";
+    for (const route of frontmatterLinkValues(
+      yamlText,
+      written.slice(offset, offset + yamlText.length),
+    ))
       routes.push({
         ...route,
         start: route.start + offset,
@@ -1279,7 +1289,7 @@ export function localizeLinks(
       ? route.destination
       : prefix + route.destination;
   return editOutsideCode(text, (masked, scan) => {
-    const routes = documentRoutes(masked, scan);
+    const routes = documentRoutes(masked, scan, text);
     return replaceRanges(text, routes, (index) =>
       localizeDestination(routes[index]),
     );
@@ -1288,7 +1298,7 @@ export function localizeLinks(
 
 export function validateDocumentLinks(text, routes, path) {
   editOutsideCode(text, (masked, scan) => {
-    for (const route of documentRoutes(masked, scan)) {
+    for (const route of documentRoutes(masked, scan, text)) {
       if (!routes.has(routeFromDestination(route)))
         throw new Error(
           `Unknown document route in ${path}: ${route.destination}`,

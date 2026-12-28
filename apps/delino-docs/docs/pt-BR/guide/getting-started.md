@@ -38,7 +38,7 @@ Para o Gateway auto-hospedado ou o BYOA, vá diretamente ao guia do produto. Par
 
 Entre no [Delino Console](https://console.delino.io). O Delino cria sua organização pessoal automaticamente.
 
-Depois que você entra, o console mostra suas organizações. Consulte [Conta Delino](/pt-BR/guide/accounts-billing/account) para conhecer os métodos de login.
+Depois que você entra, o console abre sua organização pessoal. Consulte [Conta Delino](/pt-BR/guide/accounts-billing/account) para conhecer os métodos de login.
 
 ## Crie uma organização ou entre em uma existente {#organization}
 

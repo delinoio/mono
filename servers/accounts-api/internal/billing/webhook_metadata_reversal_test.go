@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 // recorded records the checkout of the order, so that the purchase matches the
@@ -168,5 +169,172 @@ func TestRecordedGrantReversalUsesOtherCredit(t *testing.T) {
 	if f.balance(acct) != -5*usd || f.grantRemaining("txn_second") != 0 {
 		t.Fatalf("balance %d, other remaining %d", f.balance(acct), f.grantRemaining("txn_second"))
 	}
+	f.checkInvariant(acct)
+}
+
+// wantLowBalanceNotice checks the balance and threshold that the only queued
+// low-balance notification reports.
+func (f *fixture) wantLowBalanceNotice(accountID string, balance, threshold int64) {
+	f.t.Helper()
+	f.wantLowBalance(accountID, 1, true)
+	var gotBalance, gotThreshold string
+	if err := f.db.Pool.QueryRow(ctx(), `SELECT details->>$3, details->>$4 FROM billing_notifications
+		WHERE billing_account_id = $1 AND kind = $2`, accountID, string(NotifyLowBalance),
+		notifyDetailBalance, notifyDetailThreshold).Scan(&gotBalance, &gotThreshold); err != nil {
+		f.t.Fatal(err)
+	}
+	if gotBalance != fmt.Sprint(balance) || gotThreshold != fmt.Sprint(threshold) {
+		f.t.Fatalf("notice balance %s, threshold %s, want %d and %d", gotBalance, gotThreshold, balance, threshold)
+	}
+}
+
+// expiringPurchase returns a billing account with a 5 USD purchase txn_meta,
+// matched through metadata unless recorded is set, and a newer recorded
+// purchase of ownCents.
+func (f *fixture) expiringPurchase(recorded bool, ownCents int64) string {
+	f.t.Helper()
+	acct := f.account()
+	if recorded {
+		f.buyRecorded(acct, "txn_meta", 500)
+	} else {
+		f.buy(acct, "txn_meta", 500)
+	}
+	f.clock.Advance(30 * 24 * time.Hour)
+	f.buyRecorded(acct, "txn_own", ownCents)
+	return acct
+}
+
+// expirePurchase sets the clock just after the expiry of txn_meta. No job
+// runs, so its credit stays until the next change of the billing account.
+func (f *fixture) expirePurchase() {
+	f.t.Helper()
+	f.clock.Set(f.grantExpireTime("txn_meta").Add(time.Second))
+}
+
+// TestMetadataGrantReversalAfterExpiryQueuesLowBalance checks that the expiry
+// that a refund or chargeback forfeits inline counts as a decrease, although
+// the adjustment itself removes nothing.
+func TestMetadataGrantReversalAfterExpiryQueuesLowBalance(t *testing.T) {
+	t.Parallel()
+	for _, action := range []polar.AdjustmentAction{polar.AdjustmentRefund, polar.AdjustmentChargeback} {
+		t.Run(string(action), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			acct := f.expiringPurchase(false, 800)
+			f.expirePurchase()
+			f.wantLowBalance(acct, 0, false)
+
+			deliver := func() string {
+				return f.webhookResult(polartest.EventAdjustmentCreated, polartest.Adjustment("adj", action, true, "txn_meta", 500))
+			}
+			f.wantResult(deliver(), webhookApplied)
+			f.wantLowBalanceNotice(acct, 8*usd, 10*usd)
+			var requested, removed int64
+			var entryID *string
+			if err := f.db.Pool.QueryRow(ctx(), `SELECT requested_usd_micros, amount_usd_micros, ledger_entry_id::text
+				FROM credit_refunds WHERE paddle_adjustment_id = 'adj'`).Scan(&requested, &removed, &entryID); err != nil {
+				t.Fatal(err)
+			}
+			if requested != 5*usd || removed != 0 || entryID != nil {
+				t.Fatalf("credit refund requested %d, removed %d, entry %v", requested, removed, entryID)
+			}
+
+			// A repeated delivery applies nothing.
+			f.wantResult(deliver(), webhookIgnored)
+			f.wantLedger(acct,
+				wantEntry{LedgerManualTopUp, 5 * usd, 5 * usd},
+				wantEntry{LedgerManualTopUp, 8 * usd, 13 * usd},
+				wantEntry{LedgerExpiry, -5 * usd, 8 * usd},
+			)
+			f.checkInvariant(acct)
+
+			// The alert stays armed until the balance reaches the threshold.
+			f.deduct(acct, usd)
+			f.wantLowBalance(acct, 1, true)
+			f.grant(acct, LedgerManualTopUp, 3*usd)
+			f.wantLowBalance(acct, 1, false)
+			f.deduct(acct, usd)
+			f.wantLowBalance(acct, 2, true)
+		})
+	}
+}
+
+func TestMetadataGrantReversalAfterExpiryAboveThresholdQueuesNoLowBalance(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.expiringPurchase(false, 1500)
+	f.expirePurchase()
+	f.wantResult(f.adjust("adj", polar.AdjustmentRefund, "approved", "txn_meta", 500), webhookApplied)
+	if f.balance(acct) != 15*usd {
+		t.Fatalf("balance = %d", f.balance(acct))
+	}
+	f.wantLowBalance(acct, 0, false)
+}
+
+// A recorded grant and a metadata grant that did not expire lose credit
+// through the refund itself, which queues the notice for the final balance.
+func TestGrantReversalRemovingCreditQueuesLowBalance(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		recorded bool
+		expired  bool
+		balance  int64
+	}{
+		{"recorded grant after expiry", true, true, 3 * usd},
+		{"metadata grant before expiry", false, false, 8 * usd},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			acct := f.expiringPurchase(tc.recorded, 800)
+			if tc.expired {
+				f.expirePurchase()
+			}
+			f.wantResult(f.adjust("adj", polar.AdjustmentRefund, "approved", "txn_meta", 500), webhookApplied)
+			want := []wantEntry{
+				{LedgerManualTopUp, 5 * usd, 5 * usd},
+				{LedgerManualTopUp, 8 * usd, 13 * usd},
+			}
+			if tc.expired {
+				want = append(want, wantEntry{LedgerExpiry, -5 * usd, 8 * usd})
+			}
+			want = append(want, wantEntry{LedgerRefund, -5 * usd, tc.balance})
+			f.wantLedger(acct, want...)
+			f.wantLowBalanceNotice(acct, tc.balance, 10*usd)
+			f.checkInvariant(acct)
+		})
+	}
+}
+
+// A won dispute that restores nothing still reapplies the shortfall of another
+// chargeback, whose removal can be the first step that forfeits due credit.
+func TestMetadataGrantShortfallAfterExpiryQueuesLowBalance(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.buy(acct, "txn_meta", 1000)
+	f.deduct(acct, 10*usd)
+	f.wantLowBalance(acct, 1, true)
+	f.clock.Advance(time.Hour)
+	f.buyRecorded(acct, "txn_due", 500)
+	f.clock.Advance(30 * 24 * time.Hour)
+	f.buyRecorded(acct, "txn_own", 800)
+	f.wantLowBalance(acct, 1, false)
+	// Both chargebacks find no credit of the grant to remove.
+	f.wantResult(f.adjust("adj_first", polar.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantResult(f.adjust("adj_second", polar.AdjustmentChargeback, "approved", "txn_meta", 1000), webhookApplied)
+
+	f.clock.Set(f.grantExpireTime("txn_due").Add(time.Second))
+	f.wantResult(f.adjust("adj_first", polar.AdjustmentChargebackReverse, "approved", "txn_meta", 1000), webhookApplied)
+	f.wantLedger(acct,
+		wantEntry{LedgerManualTopUp, 10 * usd, 10 * usd},
+		wantEntry{LedgerUsage, -10 * usd, 0},
+		wantEntry{LedgerManualTopUp, 5 * usd, 5 * usd},
+		wantEntry{LedgerManualTopUp, 8 * usd, 13 * usd},
+		wantEntry{LedgerExpiry, -5 * usd, 8 * usd},
+	)
+	f.wantLowBalance(acct, 2, true)
 	f.checkInvariant(acct)
 }

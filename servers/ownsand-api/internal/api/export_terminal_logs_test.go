@@ -134,6 +134,13 @@ func testExportResultCommitLogs(t *testing.T, terminal ownsandv1.SnapshotExportS
 	})
 	checkTerminalExportLogs(t, env, snapshotID, event)
 	checkExportManifest(t, env, snapshotID, wantHash[:])
+	var charged int64
+	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT COALESCE(sum(quantity),0) FROM usage_counters WHERE organization_id=$1 AND meter=$2", org.ID, int16(ownsandv1.BillingMeter_BILLING_METER_R2_STORAGE)).Scan(&charged); err != nil {
+		t.Fatal(err)
+	}
+	if complete && charged != 1024*86400 || !complete && charged != 0 {
+		t.Fatalf("storage after retry = %d byte-seconds", charged)
+	}
 	if _, ok := cleanupJobs(t, env)[attemptPrefixOf(org.ID, snapshotID, commandID)]; ok != !complete {
 		t.Fatalf("cleanup job exists = %t after %s", ok, terminal)
 	}

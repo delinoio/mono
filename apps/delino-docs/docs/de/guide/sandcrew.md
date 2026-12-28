@@ -7,7 +7,7 @@ SandCrew führt Claude Code oder OpenAI Codex in einer Sandbox auf einem Gerät 
 1. Öffnen Sie [SandCrew](https://console.delino.io/products/sandcrew) für persönliche Aufgaben. Wenn Sie im Team arbeiten, wählen Sie zuerst die Organisation in der [Delino Console](https://console.delino.io) aus. Wenn dies die erste Sitzung ist, [bereiten Sie einen Runner und die Zugangsdaten für den Anbieter vor](/de/guide/sandcrew/setup).
 2. Wählen Sie **Neue Sitzung**, wählen Sie den Agenten aus und überprüfen Sie das Runner-Profil. Geben Sie der Sitzung eine für das Team sichtbare Bezeichnung. Wählen Sie ein Modell oder einen Modus aus, sofern der Agent eine Auswahl anbietet.
 3. Lassen Sie **Sitzungs-Secrets** leer. Probieren Sie als erste Nachricht Folgendes aus: „Erstelle eine Datei namens greeting.txt mit dem Inhalt Hello und zeige mir dann die Änderung.“ Starten Sie die Sitzung.
-4. Warten Sie, bis der Runner gestartet ist. Überprüfen Sie die Werkzeugaufrufe und die Dateiänderung im Chat. Bitten Sie um eine Überarbeitung oder wählen Sie **Stopp**, um die laufende Bearbeitung zu unterbrechen.
+4. Warten Sie, bis der Runner gestartet ist. Überprüfen Sie die Werkzeugaufrufe und die Dateiänderung im Chat. Bitten Sie um eine Überarbeitung oder wählen Sie **Stoppen**, um die laufende Bearbeitung zu unterbrechen.
 
 **In neuen Sitzungen werden Werkzeuganfragen automatisch genehmigt.** Verwenden Sie einen Arbeitsbereich, den Sie anschließend verwerfen können. Darin ausgeführter Code kann die Zugangsdaten für den Anbieter und alle ausgewählten Secrets lesen. Lesen Sie den Abschnitt [Zugangsdaten und Secrets](/de/guide/sandcrew/secrets), bevor Sie einem Agenten Zugriff auf einen anderen Dienst gewähren.
 

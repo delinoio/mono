@@ -214,7 +214,7 @@ test("Overview links only to the pages that the host offers", async () => {
   open();
   await screen.findByRole("button", { name: "Open Playground" });
   expect(screen.getByRole("button", { name: /3 recorded/ })).toBeTruthy();
-  expect(screen.getByText("1 / 6 ready")).toBeTruthy();
+  expect(await screen.findByText("1 / 6 ready")).toBeTruthy();
   cleanup();
 
   // The host permits the playground, but not the page that contains it.

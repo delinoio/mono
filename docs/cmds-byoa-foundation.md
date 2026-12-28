@@ -115,7 +115,7 @@ The ACP driver and [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) use the
 
 ## Logging
 
-`log/slog` writes JSON lines to stderr. The [logging rules of the protocol](protos-byoa-contract.md#logging) apply. The stable events are `request_started`, `request_completed`, `request_failed`, `client_connected`, `agent_process_started`, `agent_process_ended` (with `reason` and `exit_code`), `agent_version_unknown`, `agent_line_ignored`, `agent_line_too_long`, `agent_input_failed`, `server_stopping`, `server_stop_overdue`, `input_blocked`, `message_encode_failed` and `output_failed`. An internal error is logged with its Go type and without its text. The name and the version of a client have at most 1 KiB.
+`log/slog` writes JSON lines to stderr. The [logging rules of the protocol](protos-byoa-contract.md#logging) apply. The stable events are `request_started`, `request_completed`, `request_failed`, `client_connected`, `agent_process_started`, `agent_process_ended` (with `reason` and `exit_code`), `agent_version_unknown`, `agent_line_ignored`, `agent_line_too_long`, `agent_input_failed`, `server_stopping`, `server_stop_overdue`, `input_blocked`, `message_encode_failed` and `output_failed`. Both process events have `agent`, `pid` and `version`. `version` is an empty string when the version is [unknown](#search-for-a-program). An internal error is logged with its Go type and without its text. The name and the version of a client have at most 1 KiB.
 
 ## Build and Test
 

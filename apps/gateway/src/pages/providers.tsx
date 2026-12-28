@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useEffect, useState, type SubmitEvent } from "react";
+import {
+  asArray,
+  asRecord,
+  BadgeTone,
+  formatDecimal,
+  formatDuration,
+  formatNumber,
+  formatRelativeTime,
+  healthLabel,
+  isZeroTime,
+  statusTone,
+} from "../format";
+import { canOperate, execute, friendly, type Values } from "../operations";
+import { plural, t } from "../i18n";
+import {
+  Badge,
+  EmptyState,
+  FilterPills,
+  KpiCard,
+  SearchInput,
+  pageTabs,
+  SubTabs,
+} from "../ui";
+import type { PageContext } from "./types";
+
+/* ==========================================================================
+   Providers Page
+   ========================================================================== */
+
+interface ProviderPreset {
+  ID: string;
+  Name: string;
+  BaseURL?: string;
+  RequiresKey?: boolean;
+  Operations?: string[];
+  Auth?: string;
+  SessionHeader?: string;
+  ForwardUserAgent?: boolean;
+}
+
+export function ProvidersPage({
+  requestedTab,
+  setTab,
+  session,
+  permissions,
+  data,
+  open,
+}: PageContext) {
+  const [filter, setFilter] = useState("");
+  const [kind, setKind] = useState<"all" | "real" | "local" | "mock">("all");
+  const [presetQuery, setPresetQuery] = useState("");
+  const [presets, setPresets] = useState<ProviderPreset[] | null>(null);
+  const [presetBusy, setPresetBusy] = useState(false);
+  const [presetError, setPresetError] = useState("");
+
+  const rows = asArray<Values>(data);
+  const canManageKeys = canOperate("provider.set", permissions);
+
+  async function searchPresets(query = presetQuery) {
+    setPresetBusy(true);
+    setPresetError("");
+    try {
+      const res = await execute(
+        session,
+        "catalog.search",
+        query.trim() ? { Query: query.trim() } : {},
+      );
+      setPresets(asArray<ProviderPreset>(res.data));
+    } catch (error) {
+      setPresetError(friendly(error));
+    } finally {
+      setPresetBusy(false);
+    }
+  }
+
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    {
+      id: "configured",
+      label: t("providers.configured", { count: rows.length }),
+    },
+    { id: "presets", label: t("providers.presetCatalog") },
+  ]);
+
+  useEffect(() => {
+    if (tab === "presets" && presets === null && !presetBusy) {
+      void searchPresets("");
+    }
+  }, [tab]);
+
+  const realCount = rows.filter((p) => !p.Mock && !p.Local).length;
+  const localCount = rows.filter((p) => Boolean(p.Local) && !p.Mock).length;
+  const mockCount = rows.filter((p) => Boolean(p.Mock)).length;
+  const keyProtected = rows.filter((p) => Boolean(p.RequiresKey)).length;
+
+  let observedModels = 0;
+  let healthyModels = 0;
+  let staleOrBad = 0;
+  for (const row of rows) {
+    const models = asRecord(row.Models);
+    for (const health of Object.values(models)) {
+      observedModels++;
+      const status = String(asRecord(health).Status ?? "").toLowerCase();
+      if (status === "healthy") healthyModels++;
+      else if (status === "stale" || status === "unhealthy") staleOrBad++;
+    }
+  }
+
+  const query = filter.trim().toLowerCase();
+  const matches = rows.filter((row) => {
+    const isMock = Boolean(row.Mock);
+    const isLocal = Boolean(row.Local) && !isMock;
+    const isReal = !isMock && !isLocal;
+    if (kind === "mock" && !isMock) return false;
+    if (kind === "local" && !isLocal) return false;
+    if (kind === "real" && !isReal) return false;
+    if (!query) return true;
+    const modelKeys = Object.keys(asRecord(row.Models)).join(" ");
+    return `${row.Name ?? ""} ${row.BaseURL ?? ""} ${modelKeys}`
+      .toLowerCase()
+      .includes(query);
+  });
+
+  return (
+    <>
+      <div className="page-header">
+        <div className="page-title-group">
+          <h1 id="title" tabIndex={-1}>
+            {t("providers.providers")}
+          </h1>
+          <p id="description">
+            {t("providers.registerUpstreamEndpointsBrowsePresets")}
+          </p>
+        </div>
+        {canManageKeys && (
+          <div className="page-primary-action">
+            <button type="button" onClick={() => open({ action: "mock" })}>
+              {t("providers.addMockProvider")}
+            </button>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => open({ action: "provider.set" })}
+            >
+              {t("providers.addProvider")}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <SubTabs
+        label={t("providers.providersViews")}
+        active={tab}
+        onChange={setTab}
+        tabs={tabs}
+      >
+        {tab === "configured" ? (
+          <>
+            <div className="kpi-grid">
+              <KpiCard
+                label={t("providers.configuredProviders")}
+                value={formatNumber(rows.length)}
+                caption={t("providers.realLocalMock", {
+                  realCount,
+                  localCount,
+                  mockCount,
+                })}
+              />
+              <KpiCard
+                label={t("providers.observedModels")}
+                value={formatNumber(observedModels)}
+                caption={t("providers.healthyStaleDegraded", {
+                  healthyModels,
+                  staleOrBad,
+                })}
+              />
+              <KpiCard
+                label={t("providers.keyProtected")}
+                value={formatNumber(keyProtected)}
+                caption={t("providers.requireUpstreamCredentials")}
+              />
+            </div>
+
+            {rows.length === 0 ? (
+              <EmptyState
+                title={t("common.noRecordsYet")}
+                description={
+                  canManageKeys
+                    ? t("providers.selectAddMockProviderFor")
+                    : t("providers.refreshAfterAWorkspaceAdministrator")
+                }
+              />
+            ) : (
+              <>
+                <div className="toolbar-strip">
+                  <SearchInput
+                    id="filter-providers"
+                    label={t("providers.filterProviders")}
+                    placeholder={t("providers.filterProvidersPlaceholder")}
+                    value={filter}
+                    onChange={setFilter}
+                  />
+                  <FilterPills
+                    label={t("providers.providerType")}
+                    value={kind}
+                    onChange={setKind}
+                    options={[
+                      { value: "all", label: t("common.all") },
+                      { value: "real", label: t("providers.real") },
+                      { value: "local", label: t("providers.local") },
+                      { value: "mock", label: t("providers.mock") },
+                    ]}
+                  />
+                </div>
+
+                <div className="section-stack">
+                  {matches.map((row) => {
+                    const name = String(row.Name ?? "");
+                    const isMock = Boolean(row.Mock);
+                    const isLocal = Boolean(row.Local);
+                    const requiresKey = Boolean(row.RequiresKey);
+                    const steps = asArray(row.Steps);
+                    const models = Object.entries(asRecord(row.Models));
+
+                    return (
+                      <article className="entity-card" key={name}>
+                        <div className="entity-card-head">
+                          <div className="entity-card-title-block">
+                            <div className="row">
+                              <h2 className="entity-name">{name}</h2>
+                              {isMock ? (
+                                <Badge tone={BadgeTone.Accent}>
+                                  {t("providers.mock")}
+                                </Badge>
+                              ) : isLocal ? (
+                                <Badge tone={BadgeTone.Success} dot>
+                                  {t("providers.local")}
+                                </Badge>
+                              ) : (
+                                <Badge>{t("providers.real")}</Badge>
+                              )}
+                              {requiresKey && (
+                                <Badge tone={BadgeTone.Accent}>
+                                  {t("providers.keyRequired")}
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="cell-mono entity-sub">
+                              {isMock
+                                ? plural(
+                                    "providers.scriptedMockStepsCount",
+                                    steps.length,
+                                  )
+                                : String(row.BaseURL || "—")}
+                            </p>
+                          </div>
+                          <div className="row">
+                            <button
+                              type="button"
+                              className="small"
+                              aria-label={t("providers.inspect", { name })}
+                              onClick={() => open({ row, page: "Providers" })}
+                            >
+                              {t("common.inspect")}
+                            </button>
+                            {canOperate("provider.delete", permissions) && (
+                              <button
+                                type="button"
+                                className="danger-subtle small"
+                                onClick={() =>
+                                  open({
+                                    action: "provider.delete",
+                                    initial: { Name: name },
+                                  })
+                                }
+                              >
+                                {t("providers.delete")}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {models.length > 0 && (
+                          <div className="inset-list">
+                            {models.map(([modelId, rawHealth]) => {
+                              const h = asRecord(rawHealth);
+                              const st = String(h.Status ?? "unknown");
+                              const rate =
+                                typeof h.SuccessRate === "number"
+                                  ? t("providers.success", {
+                                      value: formatDecimal(
+                                        h.SuccessRate * 100,
+                                        1,
+                                      ),
+                                    })
+                                  : t("providers.noSamples");
+                              const latency =
+                                typeof h.MeanLatencyMS === "number"
+                                  ? formatDuration(h.MeanLatencyMS)
+                                  : null;
+                              const attempts =
+                                typeof h.Attempts === "number" && h.Attempts > 0
+                                  ? plural("providers.calls", h.Attempts)
+                                  : null;
+                              const observed = !isZeroTime(h.LastObserved)
+                                ? t("providers.lastObserved", {
+                                    lastObserved: formatRelativeTime(
+                                      h.LastObserved,
+                                    ),
+                                  })
+                                : null;
+
+                              return (
+                                <div className="inset-row" key={modelId}>
+                                  <div className="row">
+                                    <span className="cell-mono cell-strong">
+                                      {modelId}
+                                    </span>
+                                    <Badge tone={statusTone(st)} dot>
+                                      {healthLabel(st)}
+                                    </Badge>
+                                  </div>
+                                  <span className="caption tabular">
+                                    {[rate, latency, attempts, observed]
+                                      .filter(Boolean)
+                                      .join(" · ")}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                  {matches.length === 0 && (
+                    <EmptyState
+                      title={t("providers.noMatchingProviders")}
+                      description={t("providers.tryClearingYourSearchOr")}
+                    />
+                  )}
+                </div>
+              </>
+            )}
+          </>
+        ) : (
+          <article className="surface-card">
+            <div className="card-header">
+              <div>
+                <h2>{t("providers.providerPresets")}</h2>
+                <p className="card-subtitle">
+                  {t("providers.reviewTheEndpointKeyRequirement")}
+                </p>
+              </div>
+            </div>
+            <form
+              className="inline-form"
+              onSubmit={(event: SubmitEvent<HTMLFormElement>) => {
+                event.preventDefault();
+                void searchPresets(presetQuery);
+              }}
+            >
+              <SearchInput
+                id="preset-search"
+                label={t("providers.searchProviderPresets")}
+                placeholder={t("providers.searchOpenaiAnthropicBedrock")}
+                value={presetQuery}
+                onChange={setPresetQuery}
+              />
+              <button type="submit" className="small" disabled={presetBusy}>
+                {presetBusy
+                  ? t("providers.searching")
+                  : t("providers.findPresets")}
+              </button>
+            </form>
+            {presetError && (
+              <p className="notice" role="alert">
+                {presetError}
+              </p>
+            )}
+            {presets && presets.length > 0 ? (
+              <div className="inset-list">
+                {presets.map((preset) => {
+                  const { ID, Name, BaseURL, RequiresKey, Operations } = preset;
+                  const { Auth, SessionHeader, ForwardUserAgent } = preset;
+                  const ready =
+                    BaseURL &&
+                    Operations?.length &&
+                    typeof RequiresKey === "boolean";
+                  const initial: Record<string, string> = { Name: ID };
+                  if (ready) {
+                    initial.BaseURL = BaseURL;
+                    initial["Operations?"] = Operations.join(", ");
+                    if (RequiresKey) initial["RequiresKey?"] = "on";
+                    if (Auth || SessionHeader || ForwardUserAgent)
+                      initial.Connection = JSON.stringify({
+                        Auth,
+                        SessionHeader,
+                        ForwardUserAgent,
+                      });
+                  }
+                  return (
+                    <div className="inset-row" key={ID}>
+                      <div className="entity-card-title-block">
+                        <span className="cell-strong">{Name}</span>
+                        <span className="cell-mono caption">
+                          {ready
+                            ? BaseURL
+                            : t("providers.manualConfigurationRequired")}
+                        </span>
+                      </div>
+                      {canManageKeys && (
+                        <button
+                          type="button"
+                          className="small"
+                          onClick={() =>
+                            open({ action: "provider.set", initial })
+                          }
+                        >
+                          {ready
+                            ? t("providers.usePreset")
+                            : t("providers.setUpManually")}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              // Only a successful search can report that no presets match.
+              presets &&
+              !presetBusy &&
+              !presetError && (
+                <p className="caption">
+                  {t("providers.noMatchingProviderPresetsFound")}
+                </p>
+              )
+            )}
+          </article>
+        )}
+      </SubTabs>
+    </>
+  );
+}

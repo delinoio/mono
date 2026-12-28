@@ -86,26 +86,26 @@ Queue:
 
 ## 워크스페이스 설정 {#settings}
 
-| 설정                           | 기본값  | 의미                                                                                                                       |
-| ------------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `Providers`                    | 없음    | 이름별 [제공업체](/ko/guide/gateway/providers#fields)입니다.                                                               |
-| `Aliases`                      | 없음    | 이름별 [별칭](/ko/guide/gateway/routing#route-fields)입니다.                                                               |
-| `Pools`                        | 없음    | 이름별 [본인 계정 풀](/ko/guide/gateway/account-pools#pool)입니다. 다른 사람의 풀은 추가하거나 변경할 수 없습니다.         |
-| `DefaultAlias`                 | 없음    | [모델을 지정하지 않은 요청](/ko/guide/gateway/inference-api#model)에 사용할 별칭입니다.                                    |
-| `Policy`                       | 없음    | 워크스페이스 [정책](/ko/guide/gateway/policies)입니다.                                                                     |
-| `Keys`, `Customers`            | 없음    | 가상 키 ID별 정책과 고객 ID별 정책입니다.                                                                                  |
-| `Queue`                        | 꺼짐    | 동시성 제한을 초과한 요청을 위한 [대기열](/ko/guide/gateway/policies#queue)입니다.                                         |
-| `Health.Failures`              | 3       | 모델을 [비정상 상태](/ko/guide/gateway/routing#health)로 전환하는 연속 실패 횟수입니다.                                    |
-| `Health.Recoveries`            | 1       | 모델을 다시 정상 상태로 전환하는 연속 성공 횟수입니다.                                                                     |
-| `Health.ProbeInterval`         | 0(꺼짐) | 프로브 간격입니다. 단위는 나노초입니다.                                                                                    |
-| `Health.KeyCooldown`           | 1분     | [제공업체 키 차단](/ko/guide/gateway/routing#blocked-keys)의 기본 지속 시간입니다. 단위는 나노초입니다.                    |
-| `TimeoutSeconds`               | 120     | 모든 시도를 포함한 요청의 제한 시간입니다. 각 라우트에도 [별도의 제한](/ko/guide/gateway/inference-api#limits)이 있습니다. |
-| `FirstSeconds`                 | 0(꺼짐) | 각 시도에서 첫 출력이 나올 때까지 허용되는 최대 시간입니다.                                                                |
-| `IdleSeconds`                  | 0(꺼짐) | 스트림에서 연속된 두 출력 사이에 허용되는 최대 시간입니다.                                                                 |
-| `StoreResults`, `CacheSeconds` | 꺼짐    | [결과 캐시](#cache)입니다.                                                                                                 |
-| `ResourceSeconds`              | 0(꺼짐) | [파일, 배치, 동영상 및 저장된 응답](/ko/guide/gateway/inference-api#resources)에 접근할 수 있는 최대 시간입니다.           |
-| `ShadowAlias`, `ShadowPercent` | 꺼짐    | [섀도 트래픽](#shadow)입니다.                                                                                              |
-| `AllowUnknownPrice`            | `false` | 가격이 없는 라우트를 허용합니다. 이러한 요청은 [정산](/ko/guide/gateway/usage#settle)하기 전까지 예산에 반영되지 않습니다. |
+| 설정                           | 기본값  | 의미                                                                                                                                                                |
+| ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Providers`                    | 없음    | 이름별 [제공업체](/ko/guide/gateway/providers#fields)입니다.                                                                                                        |
+| `Aliases`                      | 없음    | 이름별 [별칭](/ko/guide/gateway/routing#route-fields)입니다.                                                                                                        |
+| `Pools`                        | 없음    | 이름별 [본인 계정 풀](/ko/guide/gateway/account-pools#pool)입니다. 다른 사람의 풀은 추가하거나 변경할 수 없습니다.                                                  |
+| `DefaultAlias`                 | 없음    | [모델을 지정하지 않은 요청](/ko/guide/gateway/inference-api#model)에 사용할 별칭입니다.                                                                             |
+| `Policy`                       | 없음    | 워크스페이스 [정책](/ko/guide/gateway/policies)입니다.                                                                                                              |
+| `Keys`, `Customers`            | 없음    | 가상 키 ID별 정책과 고객 ID별 정책입니다.                                                                                                                           |
+| `Queue`                        | 꺼짐    | 동시성 제한을 초과한 요청을 위한 [대기열](/ko/guide/gateway/policies#queue)입니다.                                                                                  |
+| `Health.Failures`              | 3       | 모델을 [비정상 상태](/ko/guide/gateway/routing#health)로 전환하는 연속 실패 횟수입니다.                                                                             |
+| `Health.Recoveries`            | 1       | 모델을 다시 정상 상태로 전환하는 연속 성공 횟수입니다.                                                                                                              |
+| `Health.ProbeInterval`         | 0(꺼짐) | 프로브 간격입니다. 단위는 나노초입니다.                                                                                                                             |
+| `Health.KeyCooldown`           | 1분     | [제공업체 키 차단](/ko/guide/gateway/routing#blocked-keys)과 [비정상 모델 대기 시간](/ko/guide/gateway/routing#health)의 기본 지속 시간입니다. 단위는 나노초입니다. |
+| `TimeoutSeconds`               | 120     | 모든 시도를 포함한 요청의 제한 시간입니다. 각 라우트에도 [별도의 제한](/ko/guide/gateway/inference-api#limits)이 있습니다.                                          |
+| `FirstSeconds`                 | 0(꺼짐) | 각 시도에서 첫 출력이 나올 때까지 허용되는 최대 시간입니다.                                                                                                         |
+| `IdleSeconds`                  | 0(꺼짐) | 스트림에서 연속된 두 출력 사이에 허용되는 최대 시간입니다.                                                                                                          |
+| `StoreResults`, `CacheSeconds` | 꺼짐    | [결과 캐시](#cache)입니다.                                                                                                                                          |
+| `ResourceSeconds`              | 0(꺼짐) | [파일, 배치, 동영상 및 저장된 응답](/ko/guide/gateway/inference-api#resources)에 접근할 수 있는 최대 시간입니다.                                                    |
+| `ShadowAlias`, `ShadowPercent` | 꺼짐    | [섀도 트래픽](#shadow)입니다.                                                                                                                                       |
+| `AllowUnknownPrice`            | `false` | 가격이 없는 라우트를 허용합니다. 이러한 요청은 [정산](/ko/guide/gateway/usage#settle)하기 전까지 예산에 반영되지 않습니다.                                          |
 
 콘솔과 CLI에는 `DefaultAlias`, `Queue`, `Health`, 시간 제한, 캐시, 섀도 트래픽을 설정하는 다른 방법이 없습니다. 이 문서에서 설정하세요.
 

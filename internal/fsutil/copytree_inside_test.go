@@ -102,6 +102,104 @@ func TestCopyTreeRejectsDestinationBehindSymlinkIntoSource(t *testing.T) {
 	requireNotExist(t, filepath.Join(src, "a", "copy"))
 }
 
+// buildLinkedInsideTree creates a source tree that holds a link to a directory
+// outside it and a link to one of its own directories. The outside directory
+// links back into the source.
+func buildLinkedInsideTree(t *testing.T) (root, src, other string) {
+	t.Helper()
+	requireSymlinks(t)
+	root = t.TempDir()
+	src = buildInsideTree(t, root)
+	other = filepath.Join(root, "other")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatalf("create outside directory: %v", err)
+	}
+	links := map[string]string{
+		filepath.Join(src, "link"):   other,
+		filepath.Join(src, "alias"):  filepath.Join(src, "a"),
+		filepath.Join(other, "back"): filepath.Join(src, "a"),
+	}
+	for link, target := range links {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatalf("create symlink: %v", err)
+		}
+	}
+	return root, src, other
+}
+
+func TestCopyTreeAllowsDestinationBehindSymlinkInSourceToOutside(t *testing.T) {
+	t.Parallel()
+	copiers := map[string]func(src, dst string) error{
+		"CopyTree": CopyTree,
+		"CopyTreeContext": func(src, dst string) error {
+			return CopyTreeContext(context.Background(), src, dst)
+		},
+	}
+	for name, copyTree := range copiers {
+		for caseName, rel := range map[string]string{
+			"new child":        "copy",
+			"new nested child": filepath.Join("new", "deeper", "copy"),
+		} {
+			t.Run(name+"/"+caseName, func(t *testing.T) {
+				t.Parallel()
+				_, src, other := buildLinkedInsideTree(t)
+				// Modes that differ from the fixture defaults show that the
+				// copy takes the bits of its source.
+				for path, perm := range map[string]os.FileMode{
+					filepath.Join(src, "a", "b"):      0o750,
+					filepath.Join(src, "a", "b", "f"): 0o640,
+				} {
+					if err := os.Chmod(path, perm); err != nil {
+						t.Fatalf("set fixture mode: %v", err)
+					}
+				}
+				if err := copyTree(src, filepath.Join(src, "link", rel)); err != nil {
+					t.Fatalf("copy: %v", err)
+				}
+				copied := filepath.Join(other, rel)
+				got, err := os.ReadFile(filepath.Join(copied, "a", "b", "f"))
+				if err != nil || string(got) != "x" {
+					t.Fatalf("copied file = %q, %v; want %q", got, err, "x")
+				}
+				for _, entry := range []string{filepath.Join("a", "b"), filepath.Join("a", "b", "f")} {
+					want, err := os.Stat(filepath.Join(src, entry))
+					if err != nil {
+						t.Fatal(err)
+					}
+					have, err := os.Stat(filepath.Join(copied, entry))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if have.Mode() != want.Mode() {
+						t.Fatalf("mode of %s = %v, want %v", entry, have.Mode(), want.Mode())
+					}
+				}
+				requireNotExist(t, filepath.Join(src, "copy"))
+				requireNotExist(t, filepath.Join(src, "new"))
+			})
+		}
+	}
+}
+
+func TestCopyTreeRejectsDestinationBehindSymlinkInSourceIntoSource(t *testing.T) {
+	t.Parallel()
+	cases := map[string][]string{
+		"link into the source":      {"alias", "copy"},
+		"outside link back into it": {"link", "back", "copy"},
+	}
+	for name, rel := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, src, _ := buildLinkedInsideTree(t)
+			err := CopyTree(src, filepath.Join(append([]string{src}, rel...)...))
+			if !errors.Is(err, ErrDestinationInsideSource) {
+				t.Fatalf("error = %v, want ErrDestinationInsideSource", err)
+			}
+			requireNotExist(t, filepath.Join(src, "a", "copy"))
+		})
+	}
+}
+
 func TestCopyTreeRejectsDestinationDifferingOnlyInCase(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

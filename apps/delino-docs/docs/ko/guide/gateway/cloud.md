@@ -5,7 +5,7 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 - **호스팅 추론:** Delino가 게이트웨이를 운영합니다. 애플리케이션은 `https://gateway.api.delino.io`로 요청을 보내며, 제공업체 키는 직접 등록합니다.
 - **Hybrid:** 자체 설치 환경이 요청을 처리합니다. Gateway Cloud에 정책을 게시하면 Gateway Cloud가 상태와 총사용량을 받습니다.
 
-모델 제공업체 요금은 직접 지불합니다. 프리뷰 기간에는 Gateway Cloud가 추가 요금을 부과하지 않으며 결제 계정도 필요하지 않습니다.
+모델 제공업체에 요금을 직접 지불합니다. Gateway Cloud는 성공한 모델 요청당 0.1크레딧을 부과합니다. 요청을 보내기 전에 [결제 계정을 연결하세요](/ko/guide/accounts-billing#set-up-billing).
 
 [Delino 계정](/ko/guide/accounts-billing/account)이 필요합니다.
 
@@ -100,7 +100,7 @@ CLI는 `cloud` 명령어에 `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN`, 
 - 팀, 워크스페이스, [서비스 토큰](#service-tokens)을 만들 수 있습니다. 소유자는 모든 제품의 관리자입니다. 조직 관리자를 포함한 다른 멤버에게는 소유자가 **설정** → **권한**에서 제품별로 접근 권한을 부여합니다.
 - 백업과 복원, 에이전트 실행, 예약된 키 교체, 웹훅, 공개 상태, 제공업체 명세서, OIDC 로그인 기능은 사용할 수 없습니다.
 - `config.preview`, `config.apply`, `config.history`, `config.rollback`으로 전체 [워크스페이스 구성](/ko/guide/gateway/configuration)을 변경할 수 있습니다. 구성의 각 제공업체는 모의 제공업체이거나, 승인된 출처를 사용하고 키를 요구해야 합니다. `config.import`는 그 외의 엔드포인트를 제거하고 경고를 표시합니다.
-- `Health.ProbeInterval`은 0이거나 1분 이상이어야 합니다. 프로브가 없으면 [비정상 상태의 모델](/ko/guide/gateway/routing#health)이 복구되지 않습니다.
+- `Health.ProbeInterval`은 0이거나 1분 이상이어야 합니다. 프로브가 없으면 [비정상 상태의 모델](/ko/guide/gateway/routing#health)은 이후의 요청을 통해서만 복구됩니다.
 - 모니터링 규칙에 `Destination`을 지정할 수 없습니다. `monitor.get`으로 [기록된 알림](/ko/guide/gateway/monitoring#recorded-alerts)을 확인하고 `status.get`으로 제공업체의 상태를 확인합니다.
 
 요청 세부 정보는 30일 동안 보관됩니다. 사용량 기록과 감사 항목은 365일 동안 보관됩니다.
@@ -133,7 +133,7 @@ Hybrid에서도 자체 설치 환경이 모든 요청을 처리하고 제공업�
 ### 설치 환경 연결
 
 1. 설치 환경에서 제공업체, 제공업체 키, 라우트를 구성합니다. [로컬 관리 세션](/ko/guide/gateway/cli#session)은 `DELINO_GATEWAY_TOKEN`과 `DELINO_GATEWAY_WORKSPACE`에, 클라우드 토큰은 `DELINO_GATEWAY_CLOUD_TOKEN`에 보관합니다.
-2. 설치 환경을 등록합니다. 이름은 사람이 설치 환경을 식별하는 데 사용합니다. 각 설치 환경은 폐기할 때까지 서로 다른 이름이 필요합니다. 또한 Gateway Cloud는 폐기한 설치 환경을 포함해 계정별 설치 환경 수를 제한합니다.
+2. 설치 환경을 등록합니다. 이름은 사람이 설치 환경을 식별하는 데 사용하며, 최대 128바이트까지 가능합니다. 각 설치 환경은 폐기할 때까지 서로 다른 이름이 필요합니다. 또한 Gateway Cloud는 폐기한 설치 환경을 포함해 계정별 설치 환경 수를 제한합니다.
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"

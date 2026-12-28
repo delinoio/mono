@@ -36,6 +36,8 @@ import {
   RunView,
   useRun,
 } from "./index.ts";
+import type { RunResult } from "./hooks.ts";
+import { idleRun, RunItemType } from "./run-state.ts";
 import { FakeByoa, loggedOutAgent, readyAgent } from "./testing/fake-byoa.ts";
 
 afterEach(cleanup);
@@ -649,5 +651,52 @@ describe("application-managed runs", () => {
     expect(cancel).toHaveBeenCalledTimes(1);
     view.rerender(control(RunStatus.Completed));
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  test("replaces the element of the run output", () => {
+    const run: RunResult = {
+      ...idleRun,
+      status: RunStatus.Completed,
+      items: [{ type: RunItemType.Message, id: "1", text: "Hello" }],
+      request: undefined,
+      start: () => {},
+      cancel: () => {},
+      answer: () => {},
+    };
+    const renderItem = (item: RunResult["items"][number]) => <p>{item.type}</p>;
+    const show = (output: ReactNode) => {
+      const { container } = render(<Run.Root run={run}>{output}</Run.Root>);
+      const element = container.firstElementChild?.firstElementChild;
+      const result = [
+        element?.tagName,
+        element?.getAttribute("class"),
+        element?.getAttribute("data-state"),
+        element?.textContent,
+      ];
+      cleanup();
+      return result;
+    };
+    const state = RunStatus.Completed;
+
+    expect(
+      show(<Run.Output className="mine">{renderItem}</Run.Output>),
+    ).toEqual(["DIV", "mine", state, RunItemType.Message]);
+    expect(
+      show(
+        <Run.Output className="mine" render={<section className="theirs" />}>
+          {renderItem}
+        </Run.Output>,
+      ),
+    ).toEqual(["SECTION", "mine theirs", state, RunItemType.Message]);
+    const renderOutput = rs.fn((props: Record<string, unknown>) => (
+      <article {...props} />
+    ));
+    expect(
+      show(<Run.Output render={renderOutput}>{renderItem}</Run.Output>),
+    ).toEqual(["ARTICLE", null, state, RunItemType.Message]);
+    expect(renderOutput.mock.calls[0]?.[0]).toMatchObject({
+      "data-state": state,
+      children: expect.any(Array),
+    });
   });
 });

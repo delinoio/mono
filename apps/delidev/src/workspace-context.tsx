@@ -20,7 +20,6 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Channel } from "@tauri-apps/api/core";
 import { toast } from "delino-ui/toast";
 import {
   createContext,
@@ -59,7 +58,6 @@ export interface WorkspaceContextValue {
   retryStatus: () => void;
   session: string | null;
   signingIn: boolean;
-  deviceCode: string;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
   isDesktop: boolean;
@@ -132,7 +130,6 @@ export function WorkspaceProvider({
   const session = status.data?.session ?? null;
 
   const [signingIn, setSigningIn] = useState(false);
-  const [deviceCode, setDeviceCode] = useState("");
   const attempt = useRef(0);
 
   const expireSession = useCallback(() => {
@@ -151,11 +148,8 @@ export function WorkspaceProvider({
   const signIn = useCallback(async () => {
     const id = ++attempt.current;
     setSigningIn(true);
-    const channel = new Channel<string>((value) => {
-      if (attempt.current === id) setDeviceCode(value);
-    });
     try {
-      const nextSession = await call<string>("sand_sign_in", { code: channel });
+      const nextSession = await call<string>("sand_sign_in");
       if (id === attempt.current) {
         rootClient.setQueryData(STATUS_KEY, {
           configured: true,
@@ -171,7 +165,6 @@ export function WorkspaceProvider({
       }
     } finally {
       if (attempt.current === id) {
-        setDeviceCode("");
         setSigningIn(false);
       }
     }
@@ -193,7 +186,6 @@ export function WorkspaceProvider({
       await status.refetch();
     } finally {
       setSigningIn(false);
-      setDeviceCode("");
     }
   }, [rootClient, status, workspaceCache]);
 
@@ -205,7 +197,6 @@ export function WorkspaceProvider({
       retryStatus={() => void status.refetch()}
       session={session}
       signingIn={signingIn}
-      deviceCode={deviceCode}
       signIn={signIn}
       signOut={signOut}
       isDesktop={isDesktop}
@@ -235,7 +226,6 @@ function WorkspaceInner({
   retryStatus,
   session,
   signingIn,
-  deviceCode,
   signIn,
   signOut,
   isDesktop,
@@ -250,7 +240,6 @@ function WorkspaceInner({
   retryStatus: () => void;
   session: string | null;
   signingIn: boolean;
-  deviceCode: string;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
   isDesktop: boolean;
@@ -503,7 +492,6 @@ function WorkspaceInner({
       retryStatus,
       session,
       signingIn,
-      deviceCode,
       signIn,
       signOut,
       isDesktop,
@@ -534,7 +522,6 @@ function WorkspaceInner({
       retryStatus,
       session,
       signingIn,
-      deviceCode,
       signIn,
       signOut,
       isDesktop,

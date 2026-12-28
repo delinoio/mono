@@ -181,17 +181,18 @@ function isValidUtf8(name) {
   return Buffer.from(name.toString("utf8"), "utf8").equals(name);
 }
 
-// Relative POSIX paths of every regular file and of every symbolic link below
-// `directory`, each sorted, and the escaped relative paths of every entry whose
-// name is not valid UTF-8 (`invalidNames`). A `Dirent` of a symbolic link is
+// Relative POSIX paths of the regular files and symbolic links below
+// `directory`, each sorted, and the escaped relative paths of every entry
+// whose name is not valid UTF-8 (`invalidNames`). A `Dirent` of a symbolic link is
 // neither a file nor a directory, so the walk records it separately and
 // neither recurses into nor stats its target (a dangling or looping link must
 // not fail the walk). The walk reads names as bytes, because decoding a name
 // with invalid bytes to a string is lossy: the decoded string can equal the
 // name of a valid sibling or not name the file at all. It reports such an
-// entry in `invalidNames` and never lists its files or links by decoded name;
-// it still descends into a directory with such a name to report nested
-// entries. A name that is valid UTF-8 and contains U+FFFD is a valid name.
+// entry in `invalidNames` and still descends into invalid-named directories.
+// Symbolic links are listed with invalid bytes escaped, including in their
+// ancestor paths. Regular files are listed only if the entire path is valid
+// UTF-8. A name that is valid UTF-8 and contains U+FFFD is a valid name.
 // `skipNotice` is for a top-level `NOTICE` that is not a regular file, which the
 // caller reports itself: the walk does not list that entry, and it descends into
 // a `NOTICE` directory only for the links and invalid names below it.
@@ -227,9 +228,7 @@ function listEntries(directory, { skipNotice = false } = {}) {
         invalidNames.push(relativePath);
       }
       if (entry.isSymbolicLink()) {
-        if (!invalidParent) {
-          symlinks.push(relativePath);
-        }
+        symlinks.push(relativePath);
       } else if (entry.isDirectory()) {
         walk(path, parts, invalidParent || !valid, listFiles);
       } else if (entry.isFile() && valid && !invalidParent && listFiles) {

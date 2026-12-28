@@ -76,7 +76,7 @@ import {
   within,
 } from "@testing-library/react";
 import { allPagesKey, invalidateServices, uuidV7 } from "./api.ts";
-import { Console } from "./App.tsx";
+import { Console, OrgPage } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
 import { OrgContextProvider } from "./components/shell.tsx";
@@ -90,7 +90,12 @@ import {
 } from "./mock/mock-api.ts";
 import { TranscriptView } from "./pages/session-chat.tsx";
 import { UserSettingsPage } from "./pages/settings-user.tsx";
-import { RouterProvider, sessionPath, useRouter } from "./router.tsx";
+import {
+  type Mount,
+  RouterProvider,
+  sessionPath,
+  useRouter,
+} from "./router.tsx";
 import {
   readSelectedOrganization,
   writeSelectedOrganization,
@@ -228,6 +233,44 @@ function renderConsole(
     </AuthContextProvider>,
   );
   return transport;
+}
+
+/**
+ * Renders the organization pages under a Console mount, as the embed does,
+ * without the shell.
+ */
+function renderMountedPages(path: string, mount: Mount, transport: Transport) {
+  window.history.replaceState(null, "", path);
+  const organization = create(OrganizationSchema, {
+    organizationId: mount.organizationId,
+    name: "Acme Robotics",
+    callerRole: Role.OWNER,
+  });
+  function Page() {
+    const { route } = useRouter();
+    return "organizationId" in route ? <OrgPage route={route} /> : null;
+  }
+  render(
+    <AuthContextProvider value={auth()}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={testQueryClient()}>
+          <RouterProvider mount={mount}>
+            <OrgContextProvider
+              value={{
+                organizationId: mount.organizationId,
+                organization,
+                role: Role.OWNER,
+                userId: MOCK_USER,
+                leaveOnNotFound: () => false,
+              }}
+            >
+              <Page />
+            </OrgContextProvider>
+          </RouterProvider>
+        </QueryClientProvider>
+      </TransportProvider>
+    </AuthContextProvider>,
+  );
 }
 
 async function settle(ms = 40) {
@@ -919,6 +962,77 @@ describe("organization shell", () => {
     expect(window.localStorage.getItem("sandcrew.selected-organization")).toBe(
       ACME,
     );
+  });
+});
+
+describe("focus after browser Back and Forward", () => {
+  const settingsPath = `/orgs/${ACME}/settings`;
+  const organizationPath = `${settingsPath}/organization`;
+
+  const sidebar = () =>
+    screen.findByRole("navigation", { name: "Organization" });
+  const sidebarLink = async (name: string) =>
+    within(await sidebar()).getByRole("link", { name });
+
+  /** Opens a sidebar link the way the keyboard does, which focuses it first. */
+  async function follow(name: string) {
+    const link = await sidebarLink(name);
+    act(() => link.focus());
+    await click(link);
+  }
+
+  async function traverse(direction: "back" | "forward") {
+    await act(async () => {
+      window.history[direction]();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+
+  test("moves from the link that left the page to the restored page's link", async () => {
+    renderConsole(organizationPath);
+    await screen.findByRole("heading", { name: "Organization settings" });
+    await follow("Settings");
+    // An in-console navigation keeps the focus on the clicked link.
+    expect(document.activeElement).toBe(await sidebarLink("Settings"));
+
+    await traverse("back");
+
+    expect(window.location.pathname).toBe(organizationPath);
+    expect(document.activeElement).toBe(
+      await sidebarLink("Organization settings"),
+    );
+
+    await traverse("forward");
+
+    expect(window.location.pathname).toBe(settingsPath);
+    expect(document.activeElement).toBe(await sidebarLink("Settings"));
+  });
+
+  test("moves to the heading of a page that no sidebar link opens", async () => {
+    renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.otherSession}`);
+    const title = await screen.findByRole("heading", { level: 1 });
+    const name = title.textContent ?? "";
+    await follow("Sessions");
+    await screen.findByRole("heading", { level: 1, name: "Sessions" });
+
+    await traverse("back");
+
+    // "Sessions" stays marked for a chat, but it would leave the chat.
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 1, name }),
+    );
+  });
+
+  test("keeps the focus that is not on a sidebar section link", async () => {
+    renderConsole(organizationPath);
+    await screen.findByRole("heading", { name: "Organization settings" });
+    await follow("Settings");
+    const account = screen.getByRole("link", { name: "Account settings" });
+    act(() => account.focus());
+
+    await traverse("back");
+
+    expect(document.activeElement).toBe(account);
   });
 });
 
@@ -2765,6 +2879,60 @@ describe("new-session form", () => {
       expect.objectContaining({ sessionSecretIds: [kept!.sessionSecretId] }),
     );
   });
+
+  test.each([
+    {
+      name: "standalone",
+      mount: undefined,
+      prefix: `/orgs/${ACME}`,
+    },
+    {
+      name: "mounted",
+      mount: { slug: "acme", organizationId: ACME },
+      prefix: "/acme/sandcrew",
+    },
+  ])(
+    "opens the session secrets settings from the $name form without secrets",
+    async ({ mount, prefix }) => {
+      const transport = createMockTransport({ agentStepMs: 5 });
+      const credentials = createClient(CredentialService, transport);
+      const { secrets } = await credentials.listSessionSecrets({
+        organizationId: ACME,
+      });
+      for (const { sessionSecretId } of secrets) {
+        await credentials.deleteSessionSecret({
+          organizationId: ACME,
+          sessionSecretId,
+        });
+      }
+      if (mount === undefined) {
+        renderConsole(`${prefix}/sessions/new`, { transport });
+      } else {
+        renderMountedPages(`${prefix}/sessions/new`, mount, transport);
+      }
+
+      const link = await screen.findByRole("link", {
+        name: "Add one in your settings",
+      });
+      expect(link.getAttribute("href")).toBe(`${prefix}/settings?tab=secrets`);
+      await click(link);
+
+      expect(window.location.pathname + window.location.search).toBe(
+        `${prefix}/settings?tab=secrets`,
+      );
+      expect(
+        screen
+          .getByRole("radio", { name: "Session secrets" })
+          .getAttribute("aria-checked"),
+      ).toBe("true");
+      expect(
+        screen.getByRole("heading", { name: "Session secrets" }),
+      ).toBeTruthy();
+      expect(
+        screen.queryByRole("heading", { name: "Your vendor credentials" }),
+      ).toBeNull();
+    },
+  );
 
   test("explains a missing vendor credential", async () => {
     renderConsole(`/orgs/${ACME}/sessions/new`);
@@ -7778,5 +7946,102 @@ describe("notification click routing in the router", () => {
     expect(window.location.pathname).toBe(CHAT);
     expect(window.history.length).toBe(before + 1);
     expect(events).toEqual([{ ready: true, protocol: 2 }, { committed: true }]);
+  });
+
+  // The console embed mounts the router, so the tab shows `/{slug}/sandcrew/…`
+  // while the worker still sends `/orgs/{org}/…`.
+  describe("in a mounted console", () => {
+    const mount = { slug: "acme", organizationId: ACME };
+    const MOUNTED_CHAT = "/acme/sandcrew/sessions/s1";
+
+    afterEach(() => {
+      rs.restoreAllMocks();
+    });
+
+    function renderAt(path: string) {
+      window.history.replaceState(null, "", path);
+      render(
+        <RouterProvider mount={mount}>
+          <Probe />
+        </RouterProvider>,
+      );
+      return {
+        before: window.history.length,
+        push: rs.spyOn(window.history, "pushState"),
+      };
+    }
+
+    test.each([
+      {
+        name: "claim and go",
+        messages: [{ commit: true, protocol: 2 }, { go: true }],
+        answers: [{ claimed: true }, { committed: true }],
+      },
+      {
+        name: "a commit without a protocol",
+        messages: [{ commit: true }],
+        answers: [{ committed: true }],
+      },
+    ])(
+      "a tab that already shows the chat adds no history entry after $name",
+      async ({ messages, answers }) => {
+        const { before, push } = renderAt(MOUNTED_CHAT);
+        const { port, events } = deliver(CHAT);
+        await tick();
+        for (const message of messages) {
+          port.postMessage(message);
+          await tick();
+        }
+        expect(push).not.toHaveBeenCalled();
+        expect(window.location.pathname).toBe(MOUNTED_CHAT);
+        expect(window.history.length).toBe(before);
+        expect(events).toEqual([{ ready: true, protocol: 2 }, ...answers]);
+      },
+    );
+
+    test("a tab that shows another chat adds one history entry after go", async () => {
+      const { before, push } = renderAt(MOUNTED_CHAT);
+      const { port, events } = deliver(`/orgs/${ACME}/sessions/s2`);
+      await tick();
+      port.postMessage({ commit: true, protocol: 2 });
+      await tick();
+      // A claim does not navigate: only `go` does.
+      expect(push).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe(MOUNTED_CHAT);
+      port.postMessage({ go: true });
+      await tick();
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(window.location.pathname).toBe("/acme/sandcrew/sessions/s2");
+      expect(window.history.length).toBe(before + 1);
+      expect(events).toEqual([
+        { ready: true, protocol: 2 },
+        { claimed: true },
+        { committed: true },
+      ]);
+    });
+
+    test.each([
+      {
+        name: "a target outside the organization's sessions",
+        path: MOUNTED_CHAT,
+        target: `/orgs/${ACME}/`,
+      },
+      {
+        name: "a click on the sign-in callback",
+        path: "/callback?code=abc&state=xyz",
+        target: CHAT,
+      },
+    ])("declines $name", async ({ path, target }) => {
+      const { before, push } = renderAt(path);
+      const { port, events } = deliver(target);
+      await tick();
+      port.postMessage({ commit: true, protocol: 2 });
+      port.postMessage({ go: true });
+      await tick();
+      expect(events).toEqual([{ ready: false }]);
+      expect(push).not.toHaveBeenCalled();
+      expect(window.location.pathname + window.location.search).toBe(path);
+      expect(window.history.length).toBe(before);
+    });
   });
 });

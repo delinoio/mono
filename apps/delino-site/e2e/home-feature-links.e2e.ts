@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { describe, test, type WebFixtures } from "@e2e-dev/web";
+import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { resolvePagesRequest } from "./pages-fallback";
 import { rspressBin } from "./rspress-bin";
@@ -177,59 +177,15 @@ function isCardHydrated(cardIndex: number) {
   return true;
 }
 
-// How often a click on a linked card is repeated, and how long each attempt
-// waits for proof that the card handler ran.
-const clickAttempts = 3;
-const handledTimeoutMs = 3000;
-
-/** Resolves to whether `predicate` became true within `timeoutMs`. */
-async function becomesTrue(
-  predicate: () => boolean | Promise<boolean>,
-  timeoutMs: number,
-) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await predicate()) {
-      return true;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return false;
-}
-
 /**
- * Clicks a feature card whose link navigates, and repeats the click when the
- * card handler visibly did not run.
- *
- * Workaround: a stock Rspress card navigates from a React `onClick` on an
- * `article`, not from an anchor, so a click that arrives while React is still
- * settling the page (hydration commit, replayed events) is dropped and leaves
- * the page on its URL. A run lost one click this way even after
- * `isCardHydrated` reported a committed handler, and no run reproduced it
- * locally. The handler ran when the page left `startUrl` or when a request for
- * an external destination reached the route handlers that fill `navigations`.
- * A user whose click is dropped clicks again, so a repeated click is a
- * faithful retry. The final `toHaveURL` of the caller still decides the
- * result, so a card that never navigates still fails. Remove this helper when
- * the card is a real link or when the click loss is traced to a settled-state
- * signal that `isCardHydrated` can wait for.
+ * Runs in the page. Returns true when the feature card at `cardIndex` has
+ * tilted toward the pointer: the stock card writes the rotation to the style of
+ * the card wrapper in the render after a pointer move.
  */
-async function clickLinkedCard(
-  browser: WebFixtures["browser"],
-  item: ReturnType<WebFixtures["browser"]["locator"]>,
-  startUrl: string,
-  navigations: readonly string[],
-) {
-  for (let attempt = 1; attempt <= clickAttempts; attempt += 1) {
-    await item.click();
-    const handled = await becomesTrue(
-      async () => navigations.length > 0 || (await browser.url()) !== startUrl,
-      handledTimeoutMs,
-    );
-    if (handled) {
-      return;
-    }
-  }
+function isCardTilted(cardIndex: number) {
+  return !!document
+    .querySelectorAll(".rp-home-feature__card")
+    [cardIndex]?.parentElement?.style.transform.startsWith("rotate");
 }
 
 describe("home feature card links", () => {
@@ -304,18 +260,16 @@ describe("home feature card links", () => {
           await expect
             .poll(() => browser.evaluate(isCardHydrated, index))
             .toBe(true);
+          // A hovered card tilts, and a click at its center must still reach
+          // it. Click after the tilt, so the result does not depend on whether
+          // the tilt is rendered before the pointer goes down.
+          await item.hover();
+          await expect
+            .poll(() => browser.evaluate(isCardTilted, index))
+            .toBe(true);
           navigations.length = 0;
           const destination = card.destination[lang];
-          if (destination === undefined) {
-            await item.click();
-          } else {
-            await clickLinkedCard(
-              browser,
-              item,
-              await browser.url(),
-              navigations,
-            );
-          }
+          await item.click();
           if (destination === undefined || destination.startsWith("/")) {
             // An unlinked card does not navigate; a relative link stays on the
             // site and keeps its path.

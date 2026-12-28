@@ -88,6 +88,9 @@ async function interceptBillingReads(browser: Browser, appOrigin: string) {
             },
             {
               organizationId: "known-status",
+              organizationName: "Sample team",
+              organizationSlug: "sample-team",
+              service: ServiceId.SANDRUN,
               status: { status: BillingStatus.ALLOWED },
             },
           ],
@@ -191,6 +194,9 @@ describe("billing enum labels", () => {
       await expect(
         screen.getByText(text.active, { exact: true }),
       ).toHaveAttribute("data-variant", "success");
+      await expect(
+        screen.getByText("sample-team", { exact: true }),
+      ).toBeVisible();
       await app.screenshot(`billing-enum-statuses-${language}`);
     });
   }

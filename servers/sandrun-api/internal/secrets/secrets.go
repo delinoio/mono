@@ -164,9 +164,10 @@ func (r *Keyring) Derive(purpose, value string) []byte {
 // URL alphabet, with or without padding). The first entry is the primary
 // key. ASCII white space around entries, key IDs and keys is ignored; other
 // white space, such as U+00A0, makes the entry invalid, as the configuration
-// contract requires. Error messages name an entry only by
-// its position. They contain no part of the entry, not even the key ID: until
-// an entry is valid, any of its fields can hold key material.
+// contract requires, and so does a line break inside a key. Error messages
+// name an entry only by its position. They contain no part of the entry, not
+// even the key ID: until an entry is valid, any of its fields can hold key
+// material.
 func ParseKeys(value string) (*Keyring, error) {
 	var keys []Key
 	positions := make(map[string]int)
@@ -180,8 +181,11 @@ func ParseKeys(value string) (*Keyring, error) {
 			return nil, fmt.Errorf("secrets: entry %d must have the form <key ID>:<base64 key>", i+1)
 		}
 		id = trimASCIIWhitespace(id)
-		material, err := decodeKey(trimASCIIWhitespace(encoded))
-		if err != nil {
+		encoded = trimASCIIWhitespace(encoded)
+		material, err := decodeKey(encoded)
+		// The base64 decoder skips CR and LF, so a key with a line break
+		// inside it decodes to the full size.
+		if err != nil || strings.ContainsAny(encoded, "\r\n") {
 			return nil, fmt.Errorf("secrets: entry %d: the key must be %d bytes in base64", i+1, KeySize)
 		}
 		if !validKeyID(id) {

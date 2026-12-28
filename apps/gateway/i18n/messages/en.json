@@ -1061,6 +1061,7 @@
   "action.modelReview": "Price changes to review",
   "action.modelResolve": "Decide on a price change",
   "action.modelSet": "Update model",
+  "action.modelEditHelp": "You are editing an existing model, not renaming or adding one. Its provider and upstream model ID identify it, so they cannot change. To add a model with another ID, close this form and use “+ Update model”.",
   "action.usageGet": "Group usage",
   "action.usageList": "Filter usage",
   "action.billingGet": "Compare statement",
