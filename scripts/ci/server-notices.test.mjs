@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -401,3 +402,99 @@ test("rejects a wrong argument count", { skip }, (t) => {
   assert.equal(result.status, 2);
   assert.match(result.stderr, /usage:/);
 });
+
+// The stubbed `go list` prints the rows of $STUB_ROWS, so a row can have an
+// empty version field. A real `go list` keeps the version of a `replace`
+// directory, so the Go fixture above cannot produce such a row.
+function stubbedGo(rows) {
+  const dir = mkdtempSync(join(tmpdir(), "server-notices-stub-"));
+  write(
+    join(dir, "bin/go"),
+    [
+      "#!/usr/bin/env bash",
+      '[[ "$1" == list ]] || exit 1',
+      'cat "$STUB_ROWS"',
+      "",
+    ].join("\n"),
+  );
+  chmodSync(join(dir, "bin/go"), 0o755);
+  write(join(dir, "rows"), rows(dir));
+  const env = {
+    PATH: [join(dir, "bin"), process.env.PATH].join(delimiter),
+    STUB_ROWS: join(dir, "rows"),
+  };
+  return { dir, env };
+}
+
+const stubSkip =
+  process.platform === "win32"
+    ? "the server image scripts run on Linux"
+    : false;
+
+test(
+  "reads the license files of a module with an empty version",
+  { skip: stubSkip },
+  (t) => {
+    const { dir, env } = stubbedGo(
+      (dir) =>
+        `example.com/local\t\t${dir}/local\t${dir}/local\n` +
+        `example.com/lib\tv1.2.3\t${dir}/lib\t${dir}/lib\n`,
+    );
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    write(join(dir, "local/LICENSE"), "Local license text\n");
+    write(join(dir, "lib/LICENSE"), "Lib license text\n");
+    const out = join(dir, "out/THIRD-PARTY-LICENSES.txt");
+    const result = run(dir, ["app", "./cmd/app", out], env);
+    assert.equal(result.status, 0, result.stderr);
+    const bundle = readFileSync(out, "utf8");
+    assert.deepEqual(
+      Array.from(
+        bundle.matchAll(/^(example\.com\/[^\n]+)\n=+\n\n([^\n]+)$/gm),
+        ([, header, text]) => [header, text],
+      ),
+      [
+        ["example.com/lib v1.2.3: LICENSE", "Lib license text"],
+        ["example.com/local : LICENSE", "Local license text"],
+      ],
+    );
+    assert.match(result.stderr, /licenses of 2 third-party modules of app/);
+  },
+);
+
+test(
+  "names a module with an empty version that has no source directory",
+  { skip: stubSkip },
+  (t) => {
+    const { dir, env } = stubbedGo(
+      (dir) => `example.com/local\t\t${dir}/missing\t${dir}/missing\n`,
+    );
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const out = join(dir, "out/THIRD-PARTY-LICENSES.txt");
+    const result = run(dir, ["app", "./cmd/app", out], env);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(
+      result.stderr,
+      /::error::Module example\.com\/local {2}that app links has no source directory/,
+    );
+    assert.equal(existsSync(out), false);
+  },
+);
+
+test(
+  "fails with the missing directory of a versioned module",
+  { skip: stubSkip },
+  (t) => {
+    const { dir, env } = stubbedGo(
+      (dir) => `example.com/lib\tv1.2.3\t${dir}/missing\t${dir}/missing\n`,
+    );
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const out = join(dir, "out/THIRD-PARTY-LICENSES.txt");
+    const result = run(dir, ["app", "./cmd/app", out], env);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(
+      result.stderr,
+      /::error::Module example\.com\/lib v1\.2\.3 that app links has no source directory/,
+    );
+    assert.equal(existsSync(out), false);
+  },
+);

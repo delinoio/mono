@@ -82,7 +82,9 @@ function write(path, content) {
 // module names that its `go list` prints. Append -0 or -1 to a platform key
 // to supply modules for a specific cgo setting. Every module has a license file,
 // and a module that `nested` names has one more in the directory of its package.
-function buildCross(t, binaries, modules, nested = []) {
+// A module that `unversioned` names has an empty version field, like a module
+// that a `replace` directive points at a local directory.
+function buildCross(t, binaries, modules, nested = [], unversioned = []) {
   const dir = mkdtempSync(join(tmpdir(), "release-binaries-notices-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   write(join(dir, "bin/go"), goStub);
@@ -102,7 +104,8 @@ function buildCross(t, binaries, modules, nested = []) {
         packageDir = join(moduleDir, "json");
         write(join(packageDir, "LICENSE"), `${module} json license\n`);
       }
-      rows += `example.com/${module}\tv1.0.0\t${moduleDir}\t${packageDir}\n`;
+      const version = unversioned.includes(module) ? "" : "v1.0.0";
+      rows += `example.com/${module}\t${version}\t${moduleDir}\t${packageDir}\n`;
     }
     write(join(dir, `go-list-${platform}.tsv`), rows);
   }
@@ -134,7 +137,7 @@ function buildCross(t, binaries, modules, nested = []) {
 // license file in two 64-character `=` lines and puts a blank line before the
 // next wrapped heading, which is not part of the license text. Text before the
 // first section is the notice introduction.
-const noticeSection = /\n={64}\n(\S+ \S+: [^\n]+)\n={64}\n\n/;
+const noticeSection = /\n={64}\n(\S+ \S*: [^\n]+)\n={64}\n\n/;
 function parseNotices(text) {
   const parts = text.split(new RegExp(noticeSection, "g"));
   const sections = [];
@@ -245,6 +248,25 @@ test(
         heading: "example.com/vendored v1.0.0: json/LICENSE",
         body: "vendored json license\n",
       },
+    ]);
+  },
+);
+
+test(
+  "build cross reads the license of a module with an empty version",
+  { skip },
+  (t) => {
+    const cli = binary("cli", "cmds/cli", ["linux-amd64"], []);
+    const { notices } = buildCross(
+      t,
+      [cli],
+      { "linux-amd64": ["common", "local"] },
+      [],
+      ["local"],
+    );
+    assert.deepEqual(parseNotices(notices("cli")), [
+      ...expectedSections(["common"]),
+      { heading: "example.com/local : LICENSE", body: "local license\n" },
     ]);
   },
 );
