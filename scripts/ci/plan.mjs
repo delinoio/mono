@@ -122,6 +122,19 @@ const fixtureTestInputs = new Map([
     "apps/delidev/src-tauri/entitlements/helper.plist",
     ["scripts/ci/delidev-release.test.mjs"],
   ],
+  // The mobile QA tests import the native command mocks.
+  ["apps/console/e2e/mobile/delidev.mjs", ["scripts/dev/qa-mobile.test.mjs"]],
+  ["apps/console/e2e/mobile/lino.mjs", ["scripts/dev/qa-mobile.test.mjs"]],
+  // Both QA tests import `scripts/dev/qa/run.mjs`, which imports the scenarios.
+  [
+    "apps/console/e2e/scenarios.json",
+    ["scripts/dev/qa-mobile.test.mjs", "scripts/dev/qa.test.mjs"],
+  ],
+  // The mobile QA test rewrites the bundle identifiers of this Xcode project.
+  [
+    "apps/lino/src-tauri/gen/apple/lino.xcodeproj/project.pbxproj",
+    ["scripts/dev/qa-mobile.test.mjs"],
+  ],
 ]);
 
 // The files of a Tauri app, besides `package.json` and `tauri.conf.json`, that
@@ -160,6 +173,10 @@ function planFixtures(paths) {
       tests.add("scripts/ci/imported-skills.test.mjs");
       if (path.startsWith(".agents/skills/setup-infisical-dev/")) {
         tests.add("scripts/dev/setup-infisical-skill.test.mjs");
+      }
+      // The bug bash skill holds the test of its run ledger.
+      if (path.startsWith(".agents/skills/bug-bash/")) {
+        tests.add(".agents/skills/bug-bash/scripts/bash-run.test.mjs");
       }
     } else if (
       path === "scripts/ci/repository-rules.mjs" ||

@@ -23,7 +23,7 @@
     "qa:reset": "node scripts/dev/qa/run.mjs reset",
     "qa:down": "node scripts/dev/qa/run.mjs down",
     "qa:bash": "node scripts/dev/qa/run.mjs bash",
-    "test:tooling": "node --test scripts/ci/*.test.mjs scripts/dev/*.test.mjs",
+    "test:tooling": "node --test scripts/ci/*.test.mjs scripts/dev/*.test.mjs .agents/skills/bug-bash/scripts/*.test.mjs",
     "format": "node scripts/ci/format-changed.mjs --write",
     "format:check": "node scripts/ci/format-changed.mjs",
     "check:changed": "node scripts/dev/check-changed.mjs",
