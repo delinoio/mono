@@ -6163,6 +6163,44 @@ describe("chat view", () => {
     expect(document.activeElement).toBe(restart);
   });
 
+  test("keeps the unsent composer text as the restart message when an open chat ends", async () => {
+    const deliverEnded = await endOpenChat();
+    await type(
+      screen.getByRole("textbox", { name: "Message" }),
+      "Draft that nobody sent",
+    );
+    await deliverEnded();
+    const ended = await screen.findByRole("region", { name: "Session ended" });
+    const restartMessage = within(ended).getByRole("textbox", {
+      name: "First message of the new session",
+    }) as HTMLTextAreaElement;
+    expect(restartMessage.value).toBe("Draft that nobody sent");
+  });
+
+  test("starts the restart message empty when the composer text was sent", async () => {
+    const deliverEnded = await endOpenChat();
+    await type(screen.getByRole("textbox", { name: "Message" }), "Sent text");
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: "Message",
+          }) as HTMLTextAreaElement
+        ).value,
+      ).toBe(""),
+    );
+    await deliverEnded();
+    const ended = await screen.findByRole("region", { name: "Session ended" });
+    expect(
+      (
+        within(ended).getByRole("textbox", {
+          name: "First message of the new session",
+        }) as HTMLTextAreaElement
+      ).value,
+    ).toBe("");
+  });
+
   test("keeps the transcript focus and scroll position when an open chat ends", async () => {
     const deliverEnded = await endOpenChat();
     const control = document.querySelector<HTMLElement>(
