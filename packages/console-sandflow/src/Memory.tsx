@@ -117,6 +117,9 @@ export function MemoryPanel({
   const text = draft?.markdown ?? latest?.markdown ?? "";
   const revision = draft?.revision ?? latest?.revision ?? 0;
   const tooLarge = new TextEncoder().encode(text).length > documentByteLimit;
+  // The textarea shows a draft of an older revision than the head. The owner has
+  // not reviewed the head, so the draft must go before a deletion can start.
+  const stale = !!draft && revision !== (latest?.revision ?? 0);
   const refresh = useRefresh();
   const client = useQueryClient();
   const transport = useTransport();
@@ -195,9 +198,7 @@ export function MemoryPanel({
               onChange={(e) => edit({ revision, markdown: e.target.value })}
             />
           </label>
-          {draft && revision !== (latest?.revision ?? 0) && (
-            <p role="alert">{t("changed")}</p>
-          )}
+          {stale && <p role="alert">{t("changed")}</p>}
           {tooLarge && <p role="alert">{t("memoryTooLarge")}</p>}
           <div className="row">
             <Button
@@ -218,7 +219,7 @@ export function MemoryPanel({
             {latest?.markdown && (
               <Button
                 variant={ButtonVariant.Danger}
-                disabled={save.isPending}
+                disabled={save.isPending || stale}
                 onClick={() => setConfirmDelete(latest.revision)}
               >
                 {t("delete")}

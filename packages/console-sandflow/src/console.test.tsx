@@ -1791,6 +1791,35 @@ test("closes the memory deletion prompt when another client saves a newer revisi
   );
 });
 
+test("disables the memory deletion while the draft shows an older revision", async () => {
+  let head = { revision: 1, markdown: "Reviewed notes" };
+  const saved: SaveMemoryRequest[] = [];
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [head] }),
+    saveMemory: (request) => {
+      saved.push(request);
+      return {};
+    },
+  });
+  await screen.findByDisplayValue("Reviewed notes");
+  enter("Markdown", "unsaved draft");
+  // Another tab saves revision 2 while the textarea still shows the draft.
+  head = { revision: 2, markdown: "Unreviewed notes" };
+  await act(async () => {
+    fireEvent(window, new Event("visibilitychange"));
+  });
+  await screen.findByText(messages.changed);
+  const remove = screen.getByRole("button", {
+    name: messages.delete,
+  }) as HTMLButtonElement;
+  expect(remove.disabled).toBe(true);
+  // Discarding the draft shows the newer revision and enables a deletion of it.
+  fireEvent.click(screen.getByRole("button", { name: messages.discard }));
+  await screen.findByDisplayValue("Unreviewed notes");
+  await waitFor(() => expect(remove.disabled).toBe(false));
+  expect(saved).toHaveLength(0);
+});
+
 test("does not save a memory document over 64 KiB of UTF-8", async () => {
   const saved: SaveMemoryRequest[] = [];
   mount(<MemoryPanel workflowId="workflow" />, {
