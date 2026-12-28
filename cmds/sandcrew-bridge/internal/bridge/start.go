@@ -160,17 +160,19 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	}
 	b.mu.Lock()
 	if modes != nil {
-		if b.sessionModeUpdate < info.Sequence {
+		if b.modeUpdateSequence < info.Sequence {
 			b.currentModeID = *modes.CurrentModeID
 		}
 		b.availableModes = availableModes
 	}
 	if err == nil && info.ConfigOptions != nil {
-		b.replaceConfigOptionsLocked(options, info.Sequence, false)
+		b.replaceConfigOptionsLocked(options, info.Sequence, "", false)
 	}
 	b.permissionMode = permissionMode
 	b.configReady = true
-	b.projectConfigModeLocked()
+	if len(b.availableModes) == 0 {
+		b.projectConfigOnlyModeLocked()
+	}
 	if b.configSequence != 0 {
 		b.emitConfigOptionsLocked()
 	}

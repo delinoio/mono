@@ -128,15 +128,15 @@ type Bridge struct {
 	// askPending is true while a switch to ASK waits for the agent.
 	// Permission requests then follow ASK, although permissionMode, which the
 	// bridge publishes, is still the previous mode.
-	askPending        bool
-	currentModeID     string
-	availableModes    []acp.Mode
-	sessionModeUpdate acp.Sequence
-	modeFromConfig    bool
-	configOptions     []normalize.ConfigOption
-	configSequence    acp.Sequence
-	configReady       bool
-	readOnlyReady     bool
+	askPending         bool
+	currentModeID      string
+	availableModes     []acp.Mode
+	modeUpdateSequence acp.Sequence
+	modeFromConfig     bool
+	configOptions      []normalize.ConfigOption
+	configSequence     acp.Sequence
+	configReady        bool
+	readOnlyReady      bool
 }
 
 // Run runs the bridge until the agent ends, the start fails or the event
