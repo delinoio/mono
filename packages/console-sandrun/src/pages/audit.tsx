@@ -30,9 +30,43 @@ function TargetId({ kind, id }: { kind: string; id: string }) {
   return <CopyValue label={`${kind} ${id}`} value={id} />;
 }
 
+/**
+ * How an audit event reached the API besides the user: the personal API key
+ * and the calling service of a delegated call. Both appear as visible text, so
+ * reading them needs no hover. The console has no mapping from a Logto client
+ * ID to a product name, so the full client ID identifies the service.
+ */
+function ActorVia({
+  apiKeyId,
+  clientId,
+}: {
+  apiKeyId: string;
+  clientId: string;
+}) {
+  const { rich } = useI18n();
+  return (
+    <>
+      {apiKeyId !== "" ? (
+        <span className="muted">
+          {" "}
+          {rich("audit.withApiKey", { key: <ShortId id={apiKeyId} /> })}
+        </span>
+      ) : null}
+      {clientId !== "" ? (
+        <span className="muted">
+          {" "}
+          {rich("audit.viaService", {
+            client: <code className="client-id">{clientId}</code>,
+          })}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 /** Route `audit`: audit events of the organization, newest first. */
 export function AuditPage() {
-  const { lang, t, rich } = useI18n();
+  const { lang, t } = useI18n();
   const { organizationId } = useOrg();
   const mobileCards = useMobileTableLayout();
   const { members } = useMembers(organizationId);
@@ -89,7 +123,7 @@ export function AuditPage() {
                   <dl className="data-card-fields">
                     <div
                       className={
-                        e.actorApiKeyId !== ""
+                        e.actorApiKeyId !== "" || e.actorClientId !== ""
                           ? "data-card-field data-card-field-wide"
                           : "data-card-field"
                       }
@@ -97,14 +131,10 @@ export function AuditPage() {
                       <dt>{t("audit.column.actor")}</dt>
                       <dd>
                         {memberName(names, e.actorUserId)}
-                        {e.actorApiKeyId !== "" ? (
-                          <span className="muted">
-                            {" "}
-                            {rich("audit.withApiKey", {
-                              key: <ShortId id={e.actorApiKeyId} />,
-                            })}
-                          </span>
-                        ) : null}
+                        <ActorVia
+                          apiKeyId={e.actorApiKeyId}
+                          clientId={e.actorClientId}
+                        />
                       </dd>
                     </div>
                     <div
@@ -165,14 +195,10 @@ export function AuditPage() {
                       </td>
                       <td className="wrap">
                         {memberName(names, e.actorUserId)}
-                        {e.actorApiKeyId !== "" ? (
-                          <span className="muted">
-                            {" "}
-                            {rich("audit.withApiKey", {
-                              key: <ShortId id={e.actorApiKeyId} />,
-                            })}
-                          </span>
-                        ) : null}
+                        <ActorVia
+                          apiKeyId={e.actorApiKeyId}
+                          clientId={e.actorClientId}
+                        />
                       </td>
                       <td className="wrap">
                         {t(enumLabel(labels.auditTargetKind, e.targetKind))}{" "}

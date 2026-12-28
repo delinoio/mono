@@ -225,6 +225,7 @@
   "audit.column.target": "Alvo",
   "audit.column.subject": "Usuário afetado",
   "audit.withApiKey": "com a chave de API {key}",
+  "audit.viaService": "via serviço {client}",
   "apiKeys.title": "Chaves de API pessoais",
   "apiKeys.description": "Uma chave de API pessoal permite que um agente de programação ou outro programa use sessões de desenvolvimento em seu nome, por exemplo, com {command}. A chave só funciona em sessões de desenvolvimento, e apenas você pode ver suas chaves.",
   "apiKeys.create": "Criar chave de API",
