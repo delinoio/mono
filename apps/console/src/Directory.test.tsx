@@ -716,6 +716,74 @@ test("asks to confirm member and organization changes in accessible AlertDialogs
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 });
 
+for (const action of [
+  {
+    name: "delete organization",
+    button: "deleteOrganization",
+    method: "deleteOrganization",
+  },
+  {
+    name: "transfer ownership",
+    button: "transfer",
+    method: "transferOrganizationOwnership",
+  },
+  {
+    name: "remove member",
+    button: "remove",
+    method: "removeOrganizationMember",
+  },
+] as const) {
+  test(
+    "explains a failed " +
+      action.name +
+      " inside the open confirmation and allows a retry",
+    async () => {
+      const attempts: unknown[] = [];
+      mount("/studio/settings/members", {
+        listOrganizationMembers: () => ({
+          members: [
+            {
+              userId: "user",
+              membershipId: "new-member",
+              role: OrganizationRole.MEMBER,
+            },
+          ],
+        }),
+        [action.method]: (request: unknown) => {
+          attempts.push(request);
+          if (attempts.length === 1) {
+            throw new ConnectError("unavailable", Code.Unavailable);
+          }
+          return {};
+        },
+      });
+      await screen.findByRole("button", { name: messages.inviteMember });
+
+      fireEvent.click(
+        screen.getByRole("button", { name: messages[action.button] }),
+      );
+      const alertDialog = within(await screen.findByRole("alertdialog"));
+      expect(alertDialog.queryByText(messages.failed)).toBeNull();
+      const confirm = alertDialog.getAllByRole("button").at(-1)!;
+      fireEvent.click(confirm);
+
+      // The explanation is part of the dialog, not only of the page behind it.
+      await waitFor(() =>
+        expect(alertDialog.getByRole("alert").textContent).toBe(
+          messages.failed,
+        ),
+      );
+      expect(attempts).toHaveLength(1);
+      expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+      // Retrying clears the error and, once it succeeds, closes the dialog.
+      fireEvent.click(alertDialog.getAllByRole("button").at(-1)!);
+      await waitFor(() => expect(attempts).toHaveLength(2));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    },
+  );
+}
+
 test("renders standalone invitation acceptance without leaking organization names", async () => {
   using replace = rs
     .spyOn(window.location, "replace")

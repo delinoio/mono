@@ -121,6 +121,9 @@ export function Settings({
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(
     null,
   );
+  // Set when the confirmed request failed. The dialog stays open over the page
+  // banner, so it shows its own error and the person can retry or cancel.
+  const [confirmationFailed, setConfirmationFailed] = useState(false);
   const change = useChange();
 
   const members = useQuery({
@@ -247,6 +250,18 @@ export function Settings({
 
   async function executeConfirmation() {
     if (!confirmation) return;
+    setConfirmationFailed(false);
+    try {
+      await runConfirmation(confirmation);
+    } catch (error) {
+      setConfirmationFailed(true);
+      // Rejecting keeps the dialog open for a retry or a cancellation.
+      throw error;
+    }
+    setConfirmation(null);
+  }
+
+  async function runConfirmation(confirmation: PendingConfirmation) {
     switch (confirmation.kind) {
       case ConfirmKind.Transfer: {
         const target = {
@@ -282,7 +297,6 @@ export function Settings({
         break;
       }
     }
-    setConfirmation(null);
   }
 
   if (isPermissions) {
@@ -1002,7 +1016,10 @@ export function Settings({
       <AlertDialog
         open={confirmation !== null}
         onOpenChange={(next) => {
-          if (!next) setConfirmation(null);
+          if (!next) {
+            setConfirmation(null);
+            setConfirmationFailed(false);
+          }
         }}
       >
         <AlertDialogContent>
@@ -1010,6 +1027,11 @@ export function Settings({
           <AlertDialogDescription className="console-confirm-description">
             {confirmDescription}
           </AlertDialogDescription>
+          {confirmationFailed ? (
+            <Banner variant={BannerVariant.Danger} role="alert">
+              {t("failed")}
+            </Banner>
+          ) : null}
           <AlertDialogActions>
             <AlertDialogClose variant={ButtonVariant.Secondary}>
               {t("cancel")}
