@@ -5382,6 +5382,122 @@ describe("chat view", () => {
     },
   );
 
+  test("keeps a newer session when a retried send returns the stored reply", async () => {
+    const base = createMockTransport();
+    const watchUpdate = holdResponse();
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.pausedSession,
+    };
+    const { session: paused } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const queued: Session = {
+      ...paused!,
+      state: SessionState.RESUME_QUEUED,
+      resumeWaitExpired: false,
+      scheduledDeletionTime: undefined,
+    };
+    const running: Session = { ...queued, state: SessionState.RUNNING };
+    // The server stores the result of the first attempt: the session that the
+    // send queued for resuming.
+    let current = paused!;
+    let sends = 0;
+    let reads = 0;
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        async getSession() {
+          reads++;
+          return { session: current };
+        },
+        async sendMessage() {
+          sends++;
+          if (sends === 1) {
+            // The first attempt succeeds on the server, but its reply is lost.
+            current = queued;
+            throw new ConnectError("connection reset", Code.Unavailable);
+          }
+          return { session: queued };
+        },
+        async *watchSession(_request, { signal }) {
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "caughtUp", value: {} },
+          });
+          await watchUpdate.promise;
+          if (signal.aborted) return;
+          current = running;
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "session", value: running },
+          });
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), { once: true }),
+            );
+          }
+        },
+      }),
+    );
+    const queryClient = testQueryClient();
+    const transport: Transport = {
+      unary(method, ...args) {
+        return ["GetSession", "SendMessage"].includes(method.name)
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream(method, ...args) {
+        return method.name === "WatchSession"
+          ? fixture.stream(method, ...args)
+          : base.stream(method, ...args);
+      },
+    };
+    const key = createConnectQueryKey({
+      schema: SessionService.method.getSession,
+      input: target,
+      transport,
+      cardinality: "finite",
+    });
+    const state = () =>
+      queryClient.getQueryData<GetSessionResponse>(key)?.session?.state;
+    const settled = () =>
+      waitFor(() =>
+        expect(queryClient.getQueryState(key)?.fetchStatus).toBe("idle"),
+      );
+
+    try {
+      renderConsole(`/orgs/${ACME}/sessions/${target.sessionId}`, {
+        transport,
+        queryClient,
+      });
+      const message = await screen.findByRole("textbox", { name: "Message" });
+      await type(message, "Pick this up");
+      await click(screen.getByRole("button", { name: "Send and resume" }));
+      await waitFor(() => expect(sends).toBe(1));
+      await settled();
+      expect((message as HTMLTextAreaElement).value).toBe("Pick this up");
+      // A streamed update marks the session running after the lost reply.
+      await act(async () => watchUpdate.resolve());
+      await waitFor(() => expect(state()).toBe(SessionState.RUNNING));
+      await settled();
+      const readsBeforeRetry = reads;
+      await click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(sends).toBe(2));
+      await waitFor(() =>
+        expect((message as HTMLTextAreaElement).value).toBe(""),
+      );
+      // The retry returned the stored queued session. The console asks for
+      // fresh metadata instead of writing it over the running session.
+      await waitFor(() => expect(reads).toBeGreaterThan(readsBeforeRetry));
+      await settled();
+      expect(state()).toBe(SessionState.RUNNING);
+      expect(
+        screen.queryByText(/waiting in the SandRun queue to resume/),
+      ).toBeNull();
+    } finally {
+      watchUpdate.resolve();
+    }
+  });
+
   test.each([{ streamUpdate: false }, { streamUpdate: true }])(
     "keeps the resume reply over a stale session lookup in flight (stream update: $streamUpdate)",
     async ({ streamUpdate }) => {

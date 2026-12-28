@@ -23,6 +23,16 @@ export const EVENT_PAGE_SIZE = 500;
 
 export type SessionAction = () => Promise<{ session?: Session }>;
 
+export type SessionActionOptions = {
+  /**
+   * The action repeats an earlier request under the same request ID, so the
+   * API can answer with the stored result of the first attempt. That reply can
+   * be older than a session update that arrived since, and the console cannot
+   * tell: it never applies the reply and only requests fresh metadata.
+   */
+  replay?: boolean;
+};
+
 /**
  * The transcript of one session for its owner: it loads the stored events
  * with ListSessionEvents, then streams new events and session changes with
@@ -121,7 +131,10 @@ export function useSessionTranscript(
     [queryClient, sessionKey],
   );
 
-  async function runSessionAction(action: SessionAction) {
+  async function runSessionAction(
+    action: SessionAction,
+    { replay = false }: SessionActionOptions = {},
+  ) {
     const filters = { queryKey: sessionKey, exact: true } as const;
     const cache = queryClient.getQueryCache();
     const query = cache.find(filters);
@@ -132,6 +145,10 @@ export function useSessionTranscript(
     const updateCount = query?.state.dataUpdateCount;
     const { session } = await action();
     if (!session) return;
+    if (replay) {
+      void queryClient.invalidateQueries(filters);
+      return;
+    }
 
     const unchanged = () =>
       cache.find(filters) === query &&

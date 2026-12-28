@@ -72,6 +72,7 @@ import { type MessageKey, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId, sessionPath, useRouter } from "../router.tsx";
 import {
   type SessionAction,
+  type SessionActionOptions,
   useSessionTranscript,
 } from "../session-transcript.ts";
 import { StreamStatus } from "../streams.ts";
@@ -694,7 +695,10 @@ function Composer({
   ref: RefObject<HTMLFormElement | null>;
   session: Session;
   transcript: Transcript;
-  runSessionAction: (action: SessionAction) => Promise<void>;
+  runSessionAction: (
+    action: SessionAction,
+    options?: SessionActionOptions,
+  ) => Promise<void>;
   runDirectAction: (action: SessionAction) => Promise<void>;
 }) {
   const { organizationId } = useOrg();
@@ -726,17 +730,22 @@ function Composer({
       setError("chat.composer.error");
       return;
     }
-    const clientMessageId = unconfirmed.current.get(message) ?? uuidV7();
+    const earlierId = unconfirmed.current.get(message);
+    const clientMessageId = earlierId ?? uuidV7();
     unconfirmed.current.set(message, clientMessageId);
     const submittedRevision = draftRevision.current;
     try {
-      await runSessionAction(() =>
-        send.mutateAsync({
-          organizationId,
-          sessionId: session.sessionId,
-          clientMessageId,
-          text: message,
-        }),
+      await runSessionAction(
+        () =>
+          send.mutateAsync({
+            organizationId,
+            sessionId: session.sessionId,
+            clientMessageId,
+            text: message,
+          }),
+        // A retry under an earlier ID gets the stored reply of the first
+        // attempt, which can be older than the current session.
+        { replay: earlierId !== undefined },
       );
       unconfirmed.current.delete(message);
       // The textarea stays editable while the message sends; clear only the
