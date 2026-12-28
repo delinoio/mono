@@ -349,6 +349,7 @@
   "device.capacityValue": "{cpus} CPU · {memory} de memoria · {disk} de espacio libre en disco",
   "device.details.guests": "Sistemas operativos invitados compatibles",
   "device.details.allocated": "Asignado",
+  "device.details.id": "ID del dispositivo",
   "device.limits.title": "Límites",
   "device.limits.description": "Los sandboxes de este dispositivo comparten estos límites. La sobreasignación de vCPU permite al planificador asignar más vCPU de las que marca el límite. La memoria y el disco nunca se sobreasignan.",
   "device.limits.vcpu": "Límite de vCPU",

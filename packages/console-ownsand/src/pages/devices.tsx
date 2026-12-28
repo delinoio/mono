@@ -45,6 +45,7 @@ import { deviceListOptions, useDevices } from "../devices.ts";
 import { cancelUncachedList } from "../pagination.ts";
 import {
   deviceAllocatedVcpu,
+  deviceSelectLabels,
   effectiveVcpuLimit,
   formatBytes,
   formatMib,
@@ -149,6 +150,11 @@ export function DevicesPage() {
   const totalMemoryLimit = devices.reduce(
     (sum, d) => sum + (d.limits?.memoryMib ?? 0n),
     0n,
+  );
+  // A device name is not unique. Devices that show the same name also show
+  // their ID, so a link in this list never stands for two devices.
+  const deviceLabels = deviceSelectLabels(
+    devices.map((d) => ({ deviceId: d.deviceId, label: d.name || d.deviceId })),
   );
   return (
     <>
@@ -257,7 +263,7 @@ export function DevicesPage() {
                                   deviceId: d.deviceId,
                                 })}
                               >
-                                {d.name || d.deviceId}
+                                {deviceLabels.get(d.deviceId)}
                               </Link>
                               {d.state !== DeviceState.REMOVED &&
                               deviceNeedsLimits(d) ? (
@@ -750,6 +756,10 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
             disk: formatPlainNumber(diskAlloc, lang),
           })}
         </Detail>
+        {/* A name is not unique, so the ID tells apart devices that share it. */}
+        <Detail term={t("device.details.id")}>
+          <code className="id">{d.deviceId}</code>
+        </Detail>
       </dl>
       <section className="section" aria-labelledby="limits-title">
         <h2 id="limits-title">{t("device.limits.title")}</h2>
@@ -858,7 +868,11 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         onOpenChange={setConfirmRemove}
         title={
           d.name
-            ? t("device.remove.dialogTitle", { name: d.name })
+            ? // The ID follows the name, because another device can have the same
+              // name and the removal cannot be undone.
+              t("device.remove.dialogTitle", {
+                name: `${d.name} (${d.deviceId})`,
+              })
             : t("device.remove.dialogTitleUnnamed")
         }
         description={t("device.remove.dialogDescription")}
