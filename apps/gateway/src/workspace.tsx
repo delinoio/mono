@@ -22,6 +22,7 @@ import {
   type Directory,
   type Page,
   type Session,
+  type Values,
   workspaceLabels,
 } from "./operations";
 import { PageContent } from "./page-content";
@@ -810,6 +811,13 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
           session={snapshot.session}
           virtualKeys={
             page === "Virtual keys" ? asArray(snapshot.data) : undefined
+          }
+          aliasNames={
+            page === "Aliases"
+              ? asArray<Values>(snapshot.data).map((alias) =>
+                  String(alias.Name ?? ""),
+                )
+              : undefined
           }
           permissions={permissions}
           onOpen={setDialog}

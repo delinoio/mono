@@ -491,6 +491,8 @@ interface Props {
   view: DialogView;
   session: Session;
   virtualKeys?: readonly Values[];
+  // The names of the aliases that exist, when the page lists them.
+  aliasNames?: readonly string[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
   onClose: () => void;
@@ -507,6 +509,7 @@ export function OperationDialog({
   view,
   session,
   virtualKeys,
+  aliasNames,
   permissions,
   onOpen,
   onClose,
@@ -663,6 +666,7 @@ export function OperationDialog({
           (view.action === "alias.set" ? (
             <AliasRouteBuilder
               initial={view.initial}
+              existingNames={aliasNames}
               pending={pending}
               statusFeedback={statusFeedback}
               validationField={

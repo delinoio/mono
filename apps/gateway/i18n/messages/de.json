@@ -509,6 +509,8 @@
   "aliasForm.removeEmptyEntriesInRoute": "Entfernen Sie leere Einträge in den Features von Route {number}.",
   "aliasForm.routingRulePrefersModelKeep": "Die Routing-Regel {name} bevorzugt das Modell {model}. Behalten Sie eine Route mit diesem Modell.",
   "aliasForm.aliasName": "Alias-Name",
+  "aliasForm.replacesExistingAlias": "Ein Alias mit dem Namen {name} ist bereits vorhanden. Das Binden ersetzt alle seine Routen und Einstellungen durch dieses Formular. Wählen Sie „Alias ersetzen“ zur Bestätigung oder ändern Sie den Namen.",
+  "aliasForm.replaceAlias": "Alias ersetzen",
   "aliasForm.fallback": "{number} · Fallback",
   "aliasForm.moveUp": "Nach oben",
   "aliasForm.moveDown": "Nach unten",
