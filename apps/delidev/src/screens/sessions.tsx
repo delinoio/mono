@@ -859,7 +859,7 @@ export function Chat({
     mutationFn: async (
       input:
         | { text: string }
-        | { stop: true }
+        | { stopAfterSequence: string }
         | { resume: true }
         | { delete: true }
         | { permissionRequestId: string; optionId: string },
@@ -876,7 +876,7 @@ export function Chat({
       const args = { ...target, clientMessageId: ids.forInput(requestKey) };
       if ("text" in input)
         await service.sendMessage({ ...args, text: input.text });
-      else if ("stop" in input) await service.cancelTurn(args);
+      else if ("stopAfterSequence" in input) await service.cancelTurn(args);
       else await service.answerPermission({ ...args, ...input });
       ids.done(requestKey);
     },
@@ -892,6 +892,15 @@ export function Chat({
       void metadata.refetch();
     },
   });
+
+  const stopTurn = () => {
+    const lastTurnEnded = events.data?.findLast(
+      ({ event }) => event.case === "turnEnded",
+    );
+    action.mutate({
+      stopAfterSequence: (lastTurnEnded?.sequence ?? 0n).toString(),
+    });
+  };
 
   const active = session ? session.state !== SessionState.ENDED : false;
   const isPaused = session?.state === SessionState.PAUSED;
@@ -955,7 +964,7 @@ export function Chat({
                 size={ButtonSize.Small}
                 variant={ButtonVariant.Danger}
                 disabled={action.isPending}
-                onClick={() => action.mutate({ stop: true })}
+                onClick={stopTurn}
               >
                 {t("chat.composer.stop")}
               </Button>
@@ -1027,7 +1036,7 @@ export function Chat({
                       type="button"
                       variant={ButtonVariant.Danger}
                       disabled={action.isPending}
-                      onClick={() => action.mutate({ stop: true })}
+                      onClick={stopTurn}
                     >
                       {t("chat.composer.stop")}
                     </Button>

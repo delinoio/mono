@@ -221,6 +221,65 @@ test("keeps the draft and request ID when a message reply is lost", async () => 
   expect(sent[0]).toBe(sent[1]);
 });
 
+test("keeps a Stop retry ID only until the targeted turn ends", async () => {
+  const stopped: unknown[] = [];
+  const working = { state: "AGENT_ACTIVITY_WORKING" };
+  const transcript = [
+    { sequence: "1", sessionState: working },
+    { sequence: "2", turnEnded: { stopReason: "STOP_REASON_CANCELLED" } },
+    { sequence: "3", sessionState: working },
+    {
+      sequence: "4",
+      agentMessageChunk: { content: { text: "Second turn is working" } },
+    },
+  ];
+  let secondTurnStarted = false;
+  const session = {
+    sessionId: "s",
+    label: "Refactor",
+    state: "SESSION_STATE_RUNNING",
+  };
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [session] }),
+    GetSession: () => ({ session }),
+    ListSessionEvents: ({ afterSequence }) => ({
+      events: (secondTurnStarted ? transcript : transcript.slice(0, 1)).filter(
+        (event) => BigInt(event.sequence) > BigInt(String(afterSequence ?? 0)),
+      ),
+    }),
+    SendMessage: () => {
+      secondTurnStarted = true;
+      return {};
+    },
+    CancelTurn: ({ clientMessageId }) => {
+      stopped.push(clientMessageId);
+      if (stopped.length <= 2) throw { code: "timed-out" };
+      return {};
+    },
+  });
+  renderApp(backend, "#/sessions/org/s");
+
+  const [headerStop, composerStop] = await screen.findAllByRole("button", {
+    name: "Stop",
+  });
+  fireEvent.click(headerStop);
+  await screen.findByText(source["error.internal"]);
+  fireEvent.click(composerStop);
+  await waitFor(() => expect(stopped).toHaveLength(2));
+  await screen.findByText(source["error.internal"]);
+  expect(stopped).toEqual([expect.any(String), stopped[0]]);
+
+  fireEvent.input(screen.getByLabelText("Message"), {
+    target: { value: "Start another turn" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByText("Second turn is working");
+  fireEvent.click(headerStop);
+  await waitFor(() => expect(stopped).toHaveLength(3));
+  expect(stopped[2]).toEqual(expect.any(String));
+  expect(stopped[2]).not.toBe(stopped[0]);
+});
+
 test("cancels the confirmed attempt of a queued run through an Esc-dismissible alert dialog", async () => {
   const backend = signedIn({
     ListSessions: () => ({ sessions: [] }),
