@@ -4078,6 +4078,63 @@ describe("chat view", () => {
     ).toMatchObject({ optionId: "option-98" });
   });
 
+  test("offers no second choice for a permission answer that the API accepted", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    // The agent has not continued yet: the request stays pending in the
+    // transcript although the API accepted its answer.
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "ListSessionEvents") {
+          const { events } = response.message as ListSessionEventsResponse;
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              events: events.filter(
+                (e) => e.event.case !== "permissionResponse",
+              ),
+            },
+          } as never;
+        }
+        return response;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              const { event } = message as WatchSessionResponse;
+              if (
+                event.case === "transcriptEvent" &&
+                event.value.event.case === "permissionResponse"
+              ) {
+                continue;
+              }
+              yield message;
+            }
+          })(),
+        };
+      },
+    });
+    renderConsole(chatPath, { transport });
+    const request = await screen.findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    await click(within(request).getByRole("button", { name: "Allow once" }));
+    await waitFor(() =>
+      expect(within(request).queryByRole("button")).toBeNull(),
+    );
+    expect(within(request).getByText("Answer: Allow once")).toBeTruthy();
+    await settle();
+    expect(calls.filter((c) => c.method === "AnswerPermission")).toHaveLength(
+      1,
+    );
+  });
+
   test("retries a permission answer under the same client message ID", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let dropReply = true;
@@ -4379,7 +4436,13 @@ describe("chat view", () => {
         if (newerFails) older.resolve();
         else older.reject(expired);
       });
-      await waitFor(() => expect(allow.getAttribute("aria-busy")).toBeNull());
+      if (newerFails) {
+        // The accepted answer replaces the choices of its request.
+        await waitFor(() => expect(allow.isConnected).toBe(false));
+        expect(within(transcript).getByText("Answer: Allow once")).toBeTruthy();
+      } else {
+        await waitFor(() => expect(allow.getAttribute("aria-busy")).toBeNull());
+      }
       expect(signIn() !== null).toBe(newerFails);
       expect(screen.getByRole("region", { name: "Transcript" })).toBe(
         transcript,

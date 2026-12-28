@@ -30,10 +30,31 @@ describe("AnswerRetryStore", () => {
     expect(store.idFor("org", "s2", "perm-1", "allow")).toBe(other);
   });
 
+  test("records the accepted answer until the request is no longer pending", () => {
+    const store = new AnswerRetryStore();
+    let notified = 0;
+    store.subscribe(() => {
+      notified += 1;
+    });
+    store.idFor("org", "s1", "perm-1", "allow");
+    expect(store.acceptedOption("org", "s1", "perm-1")).toBeUndefined();
+    store.confirm("org", "s1", "perm-1", "allow");
+    expect(store.acceptedOption("org", "s1", "perm-1")).toBe("allow");
+    expect(store.acceptedOption("org", "s2", "perm-1")).toBeUndefined();
+    expect(notified).toBe(1);
+    store.retainPending("org", "s1", ["perm-1"]);
+    expect(store.acceptedOption("org", "s1", "perm-1")).toBe("allow");
+    store.retainPending("org", "s1", []);
+    expect(store.acceptedOption("org", "s1", "perm-1")).toBeUndefined();
+    expect(notified).toBe(2);
+  });
+
   test("forgets everything on clear", () => {
     const store = new AnswerRetryStore();
     const id = store.idFor("org", "s1", "perm", "allow");
+    store.confirm("org", "s1", "other", "allow");
     store.clear();
     expect(store.idFor("org", "s1", "perm", "allow")).not.toBe(id);
+    expect(store.acceptedOption("org", "s1", "other")).toBeUndefined();
   });
 });
