@@ -122,8 +122,8 @@ func TestCopyTreePreservesModesUnderUmask(t *testing.T) {
 					dst := filepath.Join(test.dir, "dst")
 					t.Cleanup(func() { makeDirsWritable(dst) })
 					setUmask(t, mask)
-					if err := CopyTree(src, dst); err != nil {
-						t.Fatalf("CopyTree: %v", err)
+					if err := CopyTreeContext(context.Background(), src, dst); err != nil {
+						t.Fatalf("CopyTreeContext: %v", err)
 					}
 					requireModeTree(t, dst, 0o775)
 					requireMode(t, base, 0o711)
@@ -181,7 +181,7 @@ func TestReadTarPreservesModesUnderUmask(t *testing.T) {
 	}
 	src := buildModeTree(t)
 	var archive bytes.Buffer
-	if err := WriteTar(&archive, src); err != nil {
+	if err := WriteTarContext(context.Background(), &archive, src); err != nil {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
@@ -190,7 +190,7 @@ func TestReadTarPreservesModesUnderUmask(t *testing.T) {
 	}
 	t.Cleanup(func() { makeDirsWritable(dst) })
 	setUmask(t, int(mask))
-	if err := ReadTar(&archive, dst); err != nil {
+	if err := ReadTarContext(context.Background(), &archive, dst); err != nil {
 		t.Fatal(err)
 	}
 	requireModeTree(t, dst, 0o711)
@@ -230,7 +230,7 @@ func TestReadTarAppliesExplicitDirectoryModesAfterExtraction(t *testing.T) {
 		{hdr: tar.Header{Name: "implicit-parent/nested/", Typeflag: tar.TypeDir, Mode: 0o755}},
 	})
 	setUmask(t, 0o222)
-	if err := ReadTar(archive, dst); err != nil {
+	if err := ReadTarContext(context.Background(), archive, dst); err != nil {
 		t.Fatal(err)
 	}
 	parent := filepath.Join(dst, "parent")
@@ -257,7 +257,7 @@ func TestReadTarAppliesModesDeepestFirstThroughRootAlias(t *testing.T) {
 		{hdr: tar.Header{Name: "alias", Typeflag: tar.TypeSymlink, Linkname: "one/two/parent"}},
 		{hdr: tar.Header{Name: "alias/child/", Typeflag: tar.TypeDir, Mode: 0o550}},
 	})
-	if err := ReadTar(archive, dst); err != nil {
+	if err := ReadTarContext(context.Background(), archive, dst); err != nil {
 		t.Fatal(err)
 	}
 	parent := filepath.Join(dst, "one", "two", "parent")
@@ -278,7 +278,7 @@ func TestReadTarAppliesModesDeepestFirstThroughNestedAlias(t *testing.T) {
 		{hdr: tar.Header{Name: "restricted/alias", Typeflag: tar.TypeSymlink, Linkname: "../real/deep"}},
 		{hdr: tar.Header{Name: "restricted/alias/child/", Typeflag: tar.TypeDir, Mode: 0o550}},
 	})
-	if err := ReadTar(archive, dst); err != nil {
+	if err := ReadTarContext(context.Background(), archive, dst); err != nil {
 		t.Fatal(err)
 	}
 	requireMode(t, filepath.Join(dst, "restricted"), 0o400)
@@ -309,7 +309,7 @@ func TestReadTarUsesLastModeForEquivalentDirectoryNames(t *testing.T) {
 					{hdr: tar.Header{Name: tc.first, Typeflag: tar.TypeDir, Mode: tc.from}},
 					{hdr: tar.Header{Name: tc.last, Typeflag: tar.TypeDir, Mode: tc.want}},
 				})
-				if err := ReadTar(archive, dst); err != nil {
+				if err := ReadTarContext(context.Background(), archive, dst); err != nil {
 					t.Fatal(err)
 				}
 				requireMode(t, filepath.Join(dst, tc.path), fs.FileMode(tc.want))
@@ -343,7 +343,7 @@ func TestReadTarUsesLastModeForResolvedDirectoryPaths(t *testing.T) {
 				entries = append(entries, tarEntry{hdr: tar.Header{Name: tc.first, Typeflag: tar.TypeDir, Mode: 0}})
 			}
 			entries = append(entries, tarEntry{hdr: tar.Header{Name: tc.last, Typeflag: tar.TypeDir, Mode: 0o711}})
-			if err := ReadTar(buildTar(t, entries), dst); err != nil {
+			if err := ReadTarContext(context.Background(), buildTar(t, entries), dst); err != nil {
 				t.Fatal(err)
 			}
 			parent := filepath.Join(dst, "real", "deep")
@@ -378,7 +378,7 @@ func TestReadTarKeepsParentComponentsInDirectoryModePaths(t *testing.T) {
 		{hdr: tar.Header{Name: "alias//./../child/", Typeflag: tar.TypeDir, Mode: 0o711}},
 		{hdr: tar.Header{Name: "child/", Typeflag: tar.TypeDir, Mode: 0o700}},
 	})
-	if err := ReadTar(archive, dst); err != nil {
+	if err := ReadTarContext(context.Background(), archive, dst); err != nil {
 		t.Fatal(err)
 	}
 	requireMode(t, filepath.Join(dst, "real", "child"), 0o711)
@@ -393,7 +393,7 @@ func TestReadTarCreatesRegularFileParentThroughConfinedDirectoryLink(t *testing.
 		{hdr: tar.Header{Name: "alias", Typeflag: tar.TypeSymlink, Linkname: "real/deep"}},
 		{hdr: tar.Header{Name: "alias/../child/file", Typeflag: tar.TypeReg, Mode: 0o640}, data: "contents"},
 	})
-	if err := ReadTar(archive, dst); err != nil {
+	if err := ReadTarContext(context.Background(), archive, dst); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(dst, "real", "child", "file")); err != nil || string(got) != "contents" {
@@ -413,7 +413,7 @@ func TestReadTarPopulatesThroughConfinedDirectoryLinkUnderUmask(t *testing.T) {
 		{hdr: tar.Header{Name: "link/child/file", Typeflag: tar.TypeReg, Mode: 0o640}, data: "contents"},
 	})
 	setUmask(t, 0o277)
-	if err := ReadTar(archive, dst); err != nil {
+	if err := ReadTarContext(context.Background(), archive, dst); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"missing", "missing/target", "missing/target/child"} {
@@ -443,7 +443,7 @@ func TestReadTarPopulatesDirectLinkParentForFileAndSymlink(t *testing.T) {
 				tc.entry,
 			})
 			setUmask(t, 0o277)
-			if err := ReadTar(archive, dst); err != nil {
+			if err := ReadTarContext(context.Background(), archive, dst); err != nil {
 				t.Fatal(err)
 			}
 			for _, name := range []string{"missing", "missing/target"} {
@@ -469,7 +469,7 @@ func TestReadTarAppliesLaterTargetDirectoryModeAfterDirectLinkParent(t *testing.
 		{hdr: tar.Header{Name: "alias/file", Typeflag: tar.TypeReg, Mode: 0o640}, data: "contents"},
 		{hdr: tar.Header{Name: "missing/target/", Typeflag: tar.TypeDir, Mode: 0o750}},
 	})
-	if err := ReadTar(archive, dst); err != nil {
+	if err := ReadTarContext(context.Background(), archive, dst); err != nil {
 		t.Fatal(err)
 	}
 	requireMode(t, filepath.Join(dst, "missing", "target"), 0o750)
@@ -487,8 +487,8 @@ func TestReadTarRejectsDirectoryHeaderAtDanglingDirectoryLink(t *testing.T) {
 		{hdr: tar.Header{Name: "alias", Typeflag: tar.TypeSymlink, Linkname: "missing/target"}},
 		{hdr: tar.Header{Name: "alias/", Typeflag: tar.TypeDir, Mode: 0o755}},
 	})
-	if err := ReadTar(archive, dst); err == nil {
-		t.Fatal("ReadTar accepted a directory header at a dangling link")
+	if err := ReadTarContext(context.Background(), archive, dst); err == nil {
+		t.Fatal("ReadTarContext accepted a directory header at a dangling link")
 	}
 }
 
@@ -507,8 +507,8 @@ func TestCopyTreeCopiesReadOnlySourceRoot(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(src, 0o755) })
 	dst := filepath.Join(t.TempDir(), "dst")
 	t.Cleanup(func() { os.Chmod(dst, 0o755) })
-	if err := CopyTree(src, dst); err != nil {
-		t.Fatalf("CopyTree: %v", err)
+	if err := CopyTreeContext(context.Background(), src, dst); err != nil {
+		t.Fatalf("CopyTreeContext: %v", err)
 	}
 	requireMode(t, dst, 0o500)
 	requireMode(t, filepath.Join(dst, "f"), 0o640)
@@ -521,7 +521,7 @@ func TestCopyFilePreservesModeUnderUmask(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(t.TempDir(), "dst")
-	if err := CopyFile(src, dst, 0o664); err != nil {
+	if err := copyFile(context.Background(), src, dst, 0o664); err != nil {
 		t.Fatal(err)
 	}
 	requireMode(t, dst, 0o664)
@@ -542,9 +542,9 @@ func TestCopyTreeErrorIsReportedAndLeavesPartialCopyRemovable(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dst, "ro", "f"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := CopyTree(src, dst)
+	err := CopyTreeContext(context.Background(), src, dst)
 	if !errors.Is(err, fs.ErrExist) {
-		t.Fatalf("CopyTree error = %v, want an already-exists error", err)
+		t.Fatalf("CopyTreeContext error = %v, want an already-exists error", err)
 	}
 	if err := os.RemoveAll(dst); err != nil {
 		t.Fatalf("os.RemoveAll of the partial copy: %v", err)
@@ -630,7 +630,7 @@ func TestReadTarCreatesImplicitParentsForSymlinks(t *testing.T) {
 		{hdr: tar.Header{Name: "other/sub/link", Typeflag: tar.TypeSymlink, Linkname: "../target"}},
 		{hdr: tar.Header{Name: "dir/", Typeflag: tar.TypeDir, Mode: 0o755}},
 	})
-	if err := ReadTar(archive, dst); err != nil {
+	if err := ReadTarContext(context.Background(), archive, dst); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.Readlink(filepath.Join(dst, "dir", "link")); err != nil || got != "target" {
@@ -649,7 +649,7 @@ func TestReadTarSymlinkImplicitParentMode(t *testing.T) {
 	archive := buildTar(t, []tarEntry{
 		{hdr: tar.Header{Name: "dir/link", Typeflag: tar.TypeSymlink, Linkname: "target"}},
 	})
-	if err := ReadTar(archive, dst); err != nil {
+	if err := ReadTarContext(context.Background(), archive, dst); err != nil {
 		t.Fatal(err)
 	}
 	requireMode(t, filepath.Join(dst, "dir"), 0o700)
@@ -662,7 +662,7 @@ func TestReadTarSymlinkWithExplicitParentControl(t *testing.T) {
 		{hdr: tar.Header{Name: "dir/", Typeflag: tar.TypeDir, Mode: 0o750}},
 		{hdr: tar.Header{Name: "dir/link", Typeflag: tar.TypeSymlink, Linkname: "target"}},
 	})
-	if err := ReadTar(archive, dst); err != nil {
+	if err := ReadTarContext(context.Background(), archive, dst); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.Readlink(filepath.Join(dst, "dir", "link")); err != nil || got != "target" {

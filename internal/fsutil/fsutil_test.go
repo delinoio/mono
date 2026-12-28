@@ -30,7 +30,7 @@ func TestCopyTreeAndTarRoundTrip(t *testing.T) {
 		t.Fatalf("create symlink: %v", err)
 	}
 	dst := filepath.Join(t.TempDir(), "copy")
-	if err := CopyTree(src, dst); err != nil {
+	if err := CopyTreeContext(context.Background(), src, dst); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(dst, "a", "link"))
@@ -40,15 +40,15 @@ func TestCopyTreeAndTarRoundTrip(t *testing.T) {
 	if string(b) != "hello" {
 		t.Fatalf("copy: %q", b)
 	}
-	if n, _ := TreeSize(dst); n != 5 {
+	if n, _ := TreeSizeContext(context.Background(), dst); n != 5 {
 		t.Fatalf("size %d", n)
 	}
 	var buf bytes.Buffer
-	if err := WriteTar(&buf, src); err != nil {
+	if err := WriteTarContext(context.Background(), &buf, src); err != nil {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	if err := ReadTar(&buf, out); err != nil {
+	if err := ReadTarContext(context.Background(), &buf, out); err != nil {
 		t.Fatal(err)
 	}
 	b, err = os.ReadFile(filepath.Join(out, "a", "b", "f"))
@@ -102,7 +102,7 @@ func TestCopyTreePreservesSymlinkTypes(t *testing.T) {
 				parent = filepath.Join(parent, strings.Repeat("a", 130), strings.Repeat("b", 130))
 			}
 			dst := filepath.Join(parent, "copy")
-			if err := CopyTree(src, dst); err != nil {
+			if err := CopyTreeContext(context.Background(), src, dst); err != nil {
 				t.Fatal(err)
 			}
 			for _, link := range links {
@@ -351,9 +351,9 @@ func TestCopyTreeContextStopsWhenCanceled(t *testing.T) {
 	if err := CopyTreeContext(context.Background(), src, full); err != nil {
 		t.Fatal(err)
 	}
-	n, err := TreeSize(full)
+	n, err := TreeSizeContext(context.Background(), full)
 	if err != nil {
-		t.Fatalf("TreeSize(%s): %v", full, err)
+		t.Fatalf("TreeSizeContext(%s): %v", full, err)
 	}
 	if n != 4*int64(len(content)) {
 		t.Fatalf("size %d; want %d", n, 4*len(content))
@@ -373,7 +373,7 @@ func TestReadTarRejectsEscapes(t *testing.T) {
 		tw := tar.NewWriter(&buf)
 		tw.WriteHeader(hdr)
 		tw.Close()
-		if err := ReadTar(&buf, t.TempDir()); err == nil {
+		if err := ReadTarContext(context.Background(), &buf, t.TempDir()); err == nil {
 			t.Errorf("accepted %+v", hdr)
 		}
 	}
@@ -431,11 +431,11 @@ func TestReadTarRejectsChainedSymlinkEscape(t *testing.T) {
 		{hdr: tar.Header{Name: "l2", Typeflag: tar.TypeSymlink, Linkname: "a/b/.."}},
 		{hdr: tar.Header{Name: "l2/evil", Typeflag: tar.TypeReg, Mode: 0o644}, data: "pwned"},
 	})
-	err := ReadTar(buf, dir)
+	err := ReadTarContext(context.Background(), buf, dir)
 	if runtime.GOOS == "windows" {
 		// Windows removes ".." elements lexically before it follows a link,
 		// and os.Root does the same there, so "a/b/.." is "a" and the file
-		// is "a/evil" inside the root. ReadTar may accept the archive, but
+		// is "a/evil" inside the root. ReadTarContext may accept the archive, but
 		// then the file must be inside the root.
 		if err == nil {
 			if b, err := os.ReadFile(filepath.Join(dir, "a", "evil")); err != nil || string(b) != "pwned" {
@@ -465,11 +465,11 @@ func TestReadTarRejectsDirectoryBelowEscapingLink(t *testing.T) {
 		{hdr: tar.Header{Name: "l2", Typeflag: tar.TypeSymlink, Linkname: "a/b/.."}},
 		{hdr: tar.Header{Name: "l2/created", Typeflag: tar.TypeDir, Mode: 0o755}},
 	})
-	err := ReadTar(buf, dir)
+	err := ReadTarContext(context.Background(), buf, dir)
 	if runtime.GOOS == "windows" {
 		// Windows removes ".." elements lexically before it follows a link,
 		// and os.Root does the same there, so "a/b/.." is "a" and the
-		// directory is "a/created" inside the root. ReadTar may accept the
+		// directory is "a/created" inside the root. ReadTarContext may accept the
 		// archive, but then the directory must be inside the root.
 		if err == nil {
 			if info, err := os.Lstat(filepath.Join(dir, "a", "created")); err != nil || !info.IsDir() {
@@ -580,10 +580,10 @@ func TestReadTarRejectsChainedLinkWithNothingWrittenThroughIt(t *testing.T) {
 		{hdr: tar.Header{Name: "a", Typeflag: tar.TypeSymlink, Linkname: "."}},
 		{hdr: tar.Header{Name: "b", Typeflag: tar.TypeSymlink, Linkname: "a/.."}},
 	})
-	err := ReadTar(buf, dir)
+	err := ReadTarContext(context.Background(), buf, dir)
 	if runtime.GOOS == "windows" {
 		// Windows removes ".." elements lexically before it follows a
-		// link, so "a/.." is the root. ReadTar may accept the archive, but
+		// link, so "a/.." is the root. ReadTarContext may accept the archive, but
 		// then "b" must resolve inside the root.
 		if err == nil {
 			requireLinkInside(t, dir, "b")
@@ -640,10 +640,10 @@ func TestReadTarRejectsChainedLinkVariants(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			requireSymlinks(t)
 			parent, dir := restoreBelowSecret(t)
-			err := ReadTar(buildTar(t, tt.entries), dir)
+			err := ReadTarContext(context.Background(), buildTar(t, tt.entries), dir)
 			if runtime.GOOS == "windows" {
 				// Windows cleans ".." lexically, so these links stay in
-				// the root. ReadTar may accept the archive, but then no
+				// the root. ReadTarContext may accept the archive, but then no
 				// link may resolve outside the root.
 				if err == nil {
 					for _, name := range tt.links {
@@ -668,7 +668,7 @@ func TestReadTarRejectsLinkThatLaterBecomesChained(t *testing.T) {
 		{hdr: tar.Header{Name: "b", Typeflag: tar.TypeSymlink, Linkname: "missing/.."}},
 		{hdr: tar.Header{Name: "missing", Typeflag: tar.TypeSymlink, Linkname: "."}},
 	})
-	err := ReadTar(buf, dir)
+	err := ReadTarContext(context.Background(), buf, dir)
 	if runtime.GOOS == "windows" {
 		// Windows cleans ".." lexically, so "missing/.." is the root.
 		if err == nil {
@@ -690,7 +690,7 @@ func TestReadTarAcceptsChainedLinkInsideTheRoot(t *testing.T) {
 		{hdr: tar.Header{Name: "a", Typeflag: tar.TypeSymlink, Linkname: "sub"}},
 		{hdr: tar.Header{Name: "b", Typeflag: tar.TypeSymlink, Linkname: "a/.."}},
 	})
-	if err := ReadTar(buf, dir); err != nil {
+	if err := ReadTarContext(context.Background(), buf, dir); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"a": "sub", "b": "a/.."} {
@@ -712,7 +712,7 @@ func TestReadTarAcceptsLinkThroughARegularFile(t *testing.T) {
 		{hdr: tar.Header{Name: "f", Typeflag: tar.TypeReg, Mode: 0o644}, data: "x"},
 		{hdr: tar.Header{Name: "l", Typeflag: tar.TypeSymlink, Linkname: "f/x"}},
 	})
-	if err := ReadTar(buf, dir); err != nil {
+	if err := ReadTarContext(context.Background(), buf, dir); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -730,7 +730,7 @@ func TestReadTarAcceptsConfinedLinks(t *testing.T) {
 		// A dangling in-root link is allowed.
 		{hdr: tar.Header{Name: "dangling", Typeflag: tar.TypeSymlink, Linkname: "missing"}},
 	})
-	if err := ReadTar(buf, dir); err != nil {
+	if err := ReadTarContext(context.Background(), buf, dir); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "dirlink", "f")); err != nil || string(b) != "hello" {
@@ -754,7 +754,7 @@ func TestTarRoundTripDirectoryLinkOrder(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, targetDir, "data"), []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// WriteTar sorts entries by name. Exercise links on both sides of
+	// WriteTarContext sorts entries by name. Exercise links on both sides of
 	// m-target and a chain in which both links precede the directory.
 	for _, link := range []struct{ name, target string }{
 		{"a-dir", targetDir},
@@ -769,11 +769,11 @@ func TestTarRoundTripDirectoryLinkOrder(t *testing.T) {
 	}
 
 	var archive bytes.Buffer
-	if err := WriteTar(&archive, src); err != nil {
+	if err := WriteTarContext(context.Background(), &archive, src); err != nil {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	if err := ReadTar(&archive, dst); err != nil {
+	if err := ReadTarContext(context.Background(), &archive, dst); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"a-dir/data", "b-chain/data", "c-file", "z-dir/data"} {
@@ -791,7 +791,7 @@ func TestReadTarRejectsAbsoluteLookingLink(t *testing.T) {
 		buf := buildTar(t, []tarEntry{
 			{hdr: tar.Header{Name: "l", Typeflag: tar.TypeSymlink, Linkname: link}},
 		})
-		if err := ReadTar(buf, t.TempDir()); err == nil {
+		if err := ReadTarContext(context.Background(), buf, t.TempDir()); err == nil {
 			t.Errorf("accepted link %q", link)
 		}
 	}
@@ -819,7 +819,7 @@ func TestReadTarWindowsPathFormLinks(t *testing.T) {
 				{hdr: tar.Header{Name: "l", Typeflag: tar.TypeSymlink, Linkname: link}},
 			})
 			dir := t.TempDir()
-			err := ReadTar(buf, dir)
+			err := ReadTarContext(context.Background(), buf, dir)
 			if runtime.GOOS == "windows" {
 				// The check runs before the link is created, so this part
 				// does not need the symbolic link privilege.
@@ -850,7 +850,7 @@ func TestReadTarWindowsPathFormNames(t *testing.T) {
 			if err := os.Mkdir(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			err := ReadTar(buf, dir)
+			err := ReadTarContext(context.Background(), buf, dir)
 			if runtime.GOOS == "windows" {
 				if err == nil {
 					t.Fatalf("accepted entry name %q", name)
@@ -993,7 +993,7 @@ func TestWriteTarContextKeepsConfinedLinks(t *testing.T) {
 	if err := os.Mkdir(dst, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := ReadTar(&buf, dst); err != nil {
+	if err := ReadTarContext(context.Background(), &buf, dst); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"link", filepath.Join("dir", "up")} {
@@ -1149,7 +1149,7 @@ func TestReadTarContextStopsInsideALargeFile(t *testing.T) {
 	}
 	f.Close()
 	var archive bytes.Buffer
-	if err := WriteTar(&archive, src); err != nil {
+	if err := WriteTarContext(context.Background(), &archive, src); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1175,7 +1175,7 @@ func TestReadTarContextStopsBeforeTheFirstEntry(t *testing.T) {
 		t.Fatalf("write fixture file: %v", err)
 	}
 	var archive bytes.Buffer
-	if err := WriteTar(&archive, src); err != nil {
+	if err := WriteTarContext(context.Background(), &archive, src); err != nil {
 		t.Fatal(err)
 	}
 	reader := tar.NewReader(bytes.NewReader(archive.Bytes()))
@@ -1208,7 +1208,7 @@ func TestReadTarContextStopsBeforeTheFirstEntry(t *testing.T) {
 	}
 }
 
-func TestContextVariantsKeepTheTarFormat(t *testing.T) {
+func TestTarRoundTripKeepsLinks(t *testing.T) {
 	requireSymlinks(t)
 	src := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(src, "d"), 0o755); err != nil {
@@ -1220,18 +1220,18 @@ func TestContextVariantsKeepTheTarFormat(t *testing.T) {
 	if err := os.Symlink("f", filepath.Join(src, "d", "l")); err != nil {
 		t.Fatalf("create symlink: %v", err)
 	}
-	var plain, withCtx bytes.Buffer
-	if err := WriteTar(&plain, src); err != nil {
+	var archive, again bytes.Buffer
+	if err := WriteTarContext(context.Background(), &archive, src); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteTarContext(context.Background(), &withCtx, src); err != nil {
+	if err := WriteTarContext(context.Background(), &again, src); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(plain.Bytes(), withCtx.Bytes()) {
-		t.Fatal("WriteTarContext wrote a different stream than WriteTar")
+	if !bytes.Equal(archive.Bytes(), again.Bytes()) {
+		t.Fatal("two packs of one tree wrote different streams")
 	}
 	out := t.TempDir()
-	if err := ReadTarContext(context.Background(), &withCtx, out); err != nil {
+	if err := ReadTarContext(context.Background(), &archive, out); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(out, "d", "l"))

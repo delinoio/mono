@@ -39,7 +39,7 @@ func TestExportSpacePreflight(t *testing.T) {
 	}
 
 	var want bytes.Buffer
-	if err := fsutil.WriteTar(&want, src); err != nil {
+	if err := fsutil.WriteTarContext(context.Background(), &want, src); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

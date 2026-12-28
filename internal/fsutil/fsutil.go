@@ -20,25 +20,22 @@ import (
 	"syscall"
 )
 
-// CopyTree copies the regular files, directories and symbolic links of src
-// into dst, which must not exist yet. Every copied file and directory ends
-// with the permission bits of its source, whatever the umask of the process
-// is. On Windows, each symbolic link keeps its source file or directory type.
-func CopyTree(src, dst string) error {
-	return CopyTreeContext(context.Background(), src, dst)
-}
-
 // dirMode holds the final permission bits to apply to a directory.
 type dirMode struct {
 	path string
 	perm fs.FileMode
 }
 
-// CopyTreeContext is CopyTree that stops with the context error before each
-// entry and between the chunks of a file once ctx is done. The entries that it
-// copied before the stop stay in dst; the caller removes them.
+// CopyTreeContext copies the regular files, directories and symbolic links of
+// src into dst, which must not exist yet. Every copied file and directory ends
+// with the permission bits of its source, whatever the umask of the process
+// is. On Windows, each symbolic link keeps its source file or directory type.
 //
-// The permission bits of a copied file are those of its source: CopyFile sets
+// It stops with the context error before each entry and between the chunks of
+// a file once ctx is done. The entries that it copied before the stop stay in
+// dst; the caller removes them.
+//
+// The permission bits of a copied file are those of its source: copyFile sets
 // them explicitly, so the umask does not clear any. Each newly created
 // directory, including missing parents of dst, gets owner read, write, and
 // search access before the copy uses it. Copied directories receive their
@@ -121,8 +118,8 @@ func CopyTreeContext(ctx context.Context, src, dst string) error {
 	return nil
 }
 
-// ErrDestinationInsideSource is returned by CopyTree and CopyTreeContext when
-// the destination is the source directory or is below it.
+// ErrDestinationInsideSource is returned by CopyTreeContext when the
+// destination is the source directory or is below it.
 var ErrDestinationInsideSource = errors.New("fsutil: copy destination is inside the source directory")
 
 // rejectDestinationInsideSource returns an error that wraps
@@ -256,14 +253,9 @@ func MkdirAllWithOwnerAccess(path string, perm fs.FileMode) error {
 	return os.Chmod(path, mode|ownerAccess)
 }
 
-// CopyFile copies one regular file. The copy has the permission bits perm
-// whatever the umask of the process is.
-func CopyFile(src, dst string, perm fs.FileMode) error {
-	return copyFile(context.Background(), src, dst, perm)
-}
-
-// copyFile is CopyFile that stops with the context error at the next chunk
-// once ctx is done.
+// copyFile copies one regular file. The copy has the permission bits perm
+// whatever the umask of the process is. It stops with the context error at the
+// next chunk once ctx is done.
 func copyFile(ctx context.Context, src, dst string, perm fs.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -289,13 +281,13 @@ func copyFile(ctx context.Context, src, dst string, perm fs.FileMode) error {
 }
 
 // RemoveAll removes path and the tree below it like os.RemoveAll. A tree that
-// CopyTree or ReadTar restored with read-only directory modes can contain
-// entries that an unprivileged process cannot delete. When the first attempt
-// fails with a permission error, RemoveAll grants the owner read, write and
-// search access on every directory of the tree (symbolic links are not followed) and removes
-// the tree again. It returns the error of that second attempt, so a tree that
-// stays undeletable (for example because its parent directory is read-only)
-// is still reported. A missing path is not an error.
+// CopyTreeContext or ReadTarContext restored with read-only directory modes
+// can contain entries that an unprivileged process cannot delete. When the
+// first attempt fails with a permission error, RemoveAll grants the owner read,
+// write and search access on every directory of the tree (symbolic links are
+// not followed) and removes the tree again. It returns the error of that second
+// attempt, so a tree that stays undeletable (for example because its parent
+// directory is read-only) is still reported. A missing path is not an error.
 //
 // Workaround: Go 1.26 os.RemoveAll can return an error that wraps the
 // unexported os.errSymlink when it cannot unlink a symbolic link inside a
@@ -349,11 +341,6 @@ func makeDirsWritable(path string) {
 			makeDirsWritable(filepath.Join(path, e.Name()))
 		}
 	}
-}
-
-// TreeSize returns the total size of the regular files under dir.
-func TreeSize(dir string) (int64, error) {
-	return TreeSizeContext(context.Background(), dir)
 }
 
 // TreeSizeContext returns the size of the regular files under dir and checks
@@ -414,24 +401,21 @@ func CopyContext(ctx context.Context, dst io.Writer, src io.Reader) (int64, erro
 	return io.Copy(dst, ctxReader{ctx: ctx, r: src})
 }
 
-// WriteTar writes the tree under dir to w as a tar stream with relative
+// WriteTarContext writes the tree under dir to w as a tar stream with relative
 // names. The source must be a directory. The archive keeps regular files,
-// directories and symbolic links within it. A symbolic link that ReadTar
-// would reject fails the pack, so a pack that succeeds has no link that the
-// importer refuses: a target that is absolute, has a volume name or leaves
-// dir, and a link that the file system resolves outside dir or cannot finish
+// directories and symbolic links within it. A symbolic link that
+// ReadTarContext would reject fails the pack, so a pack that succeeds has no
+// link that the importer refuses: a target that is absolute, has a volume
+// name or leaves dir, and a link that the file system resolves outside dir or cannot finish
 // to resolve (for example through another link, or a link to itself). A link
 // that resolves to nothing stays allowed, and so does a link whose resolution
 // the permissions of the source deny.
-func WriteTar(w io.Writer, dir string) error {
-	return WriteTarContext(context.Background(), w, dir)
-}
-
-// WriteTarContext is WriteTar that stops with the context error between
-// entries, between the chunks of a file and before each write of the final
-// padding and end-of-archive blocks once ctx is done. It also reports the
-// context error when ctx ended during the last write. The stream that it
-// wrote before the stop is incomplete and must be discarded.
+//
+// It stops with the context error between entries, between the chunks of a
+// file and before each write of the final padding and end-of-archive blocks
+// once ctx is done. It also reports the context error when ctx ended during the
+// last write. The stream that it wrote before the stop is incomplete and must
+// be discarded.
 func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 	tw := tar.NewWriter(ctxWriter{ctx: ctx, w: w})
 	// root resolves the links of dir. It opens at the first link, so that a
@@ -468,9 +452,9 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 			if link, err = os.Readlink(path); err != nil {
 				return err
 			}
-			// Fail here with the same rule as ReadTar, so that the caller does
-			// not upload an archive that no importer can extract. The error
-			// names the entry only: the target may be a host path or secret.
+			// Fail here with the same rule as ReadTarContext, so that the
+			// caller does not upload an archive that no importer can extract.
+			// The error names the entry only: the target may be a host path or secret.
 			if !confinedLinkTarget(rel, link) {
 				return fmt.Errorf("fsutil: tar symbolic link %q leaves the target directory", filepath.ToSlash(rel))
 			}
@@ -479,7 +463,7 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 					return err
 				}
 			}
-			// ReadTar resolves links while it holds owner access on every
+			// ReadTarContext resolves links while it holds owner access on every
 			// directory, so a permission error here does not predict an
 			// import error. A directory that the walk can list but not
 			// search is empty, or the walk fails on its entries, so the
@@ -525,7 +509,7 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 	return ctx.Err()
 }
 
-// ReadTar extracts a tar stream into dir. It rejects names that are not
+// ReadTarContext extracts a tar stream into dir. It rejects names that are not
 // local paths under the host rules and link targets that are absolute,
 // start at a root (such as "/etc" on Windows), have a volume name or leave
 // dir. Every file system
@@ -536,8 +520,8 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 // The lexical link target check cannot see a link that resolves outside dir
 // only because an earlier or later link of the same archive stands for a
 // directory component, such as "a" -> "." followed by "b" -> "a/..". After
-// the last entry, ReadTar therefore resolves every symbolic link that it
-// created through the os.Root again and fails when one leaves dir. A link
+// the last entry, ReadTarContext therefore resolves every symbolic link that
+// it created through the os.Root again and fails when one leaves dir. A link
 // that resolves to nothing stays allowed. On Windows, a link to a
 // directory in the completed tree gets the directory link type even if its
 // target appeared later in the stream.
@@ -548,13 +532,10 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 // multiple headers resolve to the same directory, the last header sets its
 // mode, including when the file system accepts different spellings for that
 // directory. An implicit directory without its own header keeps mode 0700.
-func ReadTar(r io.Reader, dir string) error {
-	return ReadTarContext(context.Background(), r, dir)
-}
-
-// ReadTarContext is ReadTar that stops with the context error between
-// entries and between the chunks of a file once ctx is done. The files that
-// it extracted before the stop stay in dir; the caller removes them.
+//
+// It stops with the context error between entries and between the chunks of a
+// file once ctx is done. The files that it extracted before the stop stay in
+// dir; the caller removes them.
 func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -862,9 +843,9 @@ func finishTarLinks(ctx context.Context, root *os.Root, links []string) error {
 
 // resolveTarLink resolves the symbolic link name through root and fails when
 // the resolution leaves root or does not finish. It returns a nil FileInfo
-// and a nil error for a link that resolves to nothing. WriteTar and ReadTar
-// both use it, so that a pack rejects the links that an import rejects. The
-// error names the link and not its target.
+// and a nil error for a link that resolves to nothing. WriteTarContext and
+// ReadTarContext both use it, so that a pack rejects the links that an import
+// rejects. The error names the link and not its target.
 //
 // confinedLinkTarget cleans ".." elements lexically, as if every component
 // of the target were a real directory. A component can be another link of
@@ -900,10 +881,10 @@ var errRootStatPanic = errors.New("os.Root.Stat panicked")
 // the path lexically. When that result is the path that the walk already
 // opened up to the link, such as "d/x" -> "up/.." or "d/self" -> ".", the new
 // path has no more elements than the walk index, and doInRoot (os/root_openat.go)
-// panics with "index out of range" instead of returning an error. ReadTar
-// and WriteTar must not crash on link content, so the panic becomes an error,
-// and resolveTarLink then fails the link: it fails closed, which also
-// rejects such a link that stays inside the root. The panic happens only on
+// panics with "index out of range" instead of returning an error.
+// ReadTarContext and WriteTarContext must not crash on link content, so the
+// panic becomes an error, and resolveTarLink then fails the link: it fails
+// closed, which also rejects such a link that stays inside the root. The panic happens only on
 // Windows; on other systems recoverStat returns the result of stat
 // unchanged. Remove recoverStat when go.mod requires a Go version in which
 // os.Root.Stat returns a result or an error for such a link on Windows. The
