@@ -49,7 +49,9 @@ import {
   maxTtlText,
 } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
+import { cancelUncachedList } from "../pagination.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
+import { LIST_SURFACES, snapshotListOptions } from "../snapshot-lists.ts";
 import { enumText } from "../text.ts";
 import { LabelList, resourcesText } from "./sandboxes.tsx";
 
@@ -143,7 +145,23 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     },
   });
   const snapshot = useMutation(SnapshotService.method.createSnapshot, {
-    onSuccess: refresh,
+    // A snapshot list read that started before the snapshot existed, and has no
+    // cached data yet, is still pending when the create succeeds. Invalidation
+    // reuses that pending read, so the list would cache the older result and
+    // hide the new snapshot until a reload. Cancel those uncached reads first.
+    // Cached lists keep their pages.
+    onSuccess: (_, { organizationId: submittedOrganizationId }) => {
+      if (submittedOrganizationId === undefined) return refresh();
+      return Promise.all(
+        LIST_SURFACES.map((surface) =>
+          cancelUncachedList(
+            queryClient,
+            snapshotListOptions(transport, submittedOrganizationId, surface)
+              .queryKey,
+          ),
+        ),
+      ).then(refresh);
+    },
   });
   const [confirmDelete, setConfirmDelete] = useState(false);
 
