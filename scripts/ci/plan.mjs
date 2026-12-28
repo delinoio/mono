@@ -115,6 +115,7 @@ const fixtureTestInputs = new Map([
   // The modules that the Go server entry points import.
   ["servers/internal/devlauncher/env.mjs", [workspaceNodeTest]],
   ["servers/internal/devlauncher/group.mjs", [workspaceNodeTest]],
+  ["servers/internal/devlauncher/launcher.mjs", [workspaceNodeTest]],
   // The launcher that the lino-api and sandflow-api entry points import.
   ["oss-servers/gateway/dev/dev.mjs", [workspaceNodeTest]],
   // The DeliDev release tests require this file.
