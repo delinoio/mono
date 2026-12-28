@@ -30,11 +30,12 @@ func ValidAuthJSON(data []byte) bool {
 type skipReason string
 
 const (
-	userReplaced skipReason = "USER_REPLACED"
-	deleted      skipReason = "DELETED"
+	userReplaced           skipReason = "USER_REPLACED"
+	deleted                skipReason = "DELETED"
+	organizationCredential skipReason = "ORGANIZATION_CREDENTIAL"
 )
 
-// RefreshCredential replaces the stored Codex sign-in with the file that the
+// RefreshCredential replaces the user's stored Codex sign-in with the file that the
 // agent refreshed in the guest, unless a user replaced or deleted the
 // credential after the session recorded it. A failure is counted and logged
 // here, because the session continues.
@@ -64,9 +65,21 @@ func (s *Service) RefreshCredential(ctx context.Context, cur *Session) {
 }
 
 func (s *Service) refreshOnce(ctx context.Context, cur *Session) (skipReason, error) {
+	const readOwner = "SELECT owner_user_id FROM vendor_credentials WHERE vendor_credential_id=$1"
+	var owner *string
+	err := s.DB.Pool.QueryRow(ctx, readOwner, cur.CredentialID).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return deleted, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if owner == nil {
+		return organizationCredential, nil
+	}
 	var data []byte
 	defer func() { clear(data) }()
-	err := sandrun.ReadFile(ctx, s.SandRun, cur.Dev(), cur.statePath("codex-home", "auth.json"), 0, func(chunk []byte) error {
+	err = sandrun.ReadFile(ctx, s.SandRun, cur.Dev(), cur.statePath("codex-home", "auth.json"), 0, func(chunk []byte) error {
 		if len(data)+len(chunk) > MaxAuthJSON {
 			return errAuthJSON
 		}
@@ -79,30 +92,17 @@ func (s *Service) refreshOnce(ctx context.Context, cur *Session) (skipReason, er
 	if !ValidAuthJSON(data) {
 		return "", errAuthJSON
 	}
-	binding := secrets.Binding{OrganizationID: cur.OrganizationID, Kind: secrets.VendorCredential, EntityID: cur.CredentialID}
-	var owner *string
-	var kind pb.VendorCredentialKind
-	var generation int64
-	const read = "SELECT owner_user_id,kind,user_generation FROM vendor_credentials WHERE vendor_credential_id=$1"
-	err = s.DB.Pool.QueryRow(ctx, read, cur.CredentialID).Scan(&owner, &kind, &generation)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return deleted, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if owner != nil {
-		binding.OwnerUserID = *owner
-	}
+	binding := secrets.Binding{OrganizationID: cur.OrganizationID, OwnerUserID: *owner, Kind: secrets.VendorCredential, EntityID: cur.CredentialID}
 	sealed := s.Keys.Seal(data, binding)
 	// The condition is part of the statement, so a user who replaces the value
 	// at the same time always wins.
 	tag, err := s.DB.Pool.Exec(ctx, `UPDATE vendor_credentials SET ciphertext=$3,key_id=$4,value_set_at=clock_timestamp(),update_source=2
- WHERE vendor_credential_id=$1 AND user_generation=$2 AND kind=3`, cur.CredentialID, cur.UserGeneration, sealed.Ciphertext, sealed.KeyID)
+ WHERE vendor_credential_id=$1 AND user_generation=$2 AND kind=$5 AND scope=$6`, cur.CredentialID, cur.UserGeneration, sealed.Ciphertext, sealed.KeyID,
+		pb.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON, pb.CredentialScope_CREDENTIAL_SCOPE_USER)
 	if err != nil || tag.RowsAffected() == 1 {
 		return "", err
 	}
-	err = s.DB.Pool.QueryRow(ctx, read, cur.CredentialID).Scan(&owner, &kind, &generation)
+	err = s.DB.Pool.QueryRow(ctx, readOwner, cur.CredentialID).Scan(&owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return deleted, nil
 	}

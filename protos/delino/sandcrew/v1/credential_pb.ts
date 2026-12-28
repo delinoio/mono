@@ -129,7 +129,7 @@ export type SetVendorCredentialRequest = Message<"delino.sandcrew.v1.SetVendorCr
   kind: VendorCredentialKind;
 
   /**
-   * For CODEX_AUTH_JSON, the complete file content.
+   * For CODEX_AUTH_JSON, the complete file content. This kind requires USER scope.
    *
    * @generated from field: bytes value = 5;
    */
