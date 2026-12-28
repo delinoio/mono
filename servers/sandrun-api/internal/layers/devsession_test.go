@@ -1621,6 +1621,16 @@ func TestDevSessionFilesOwnSandErrors(t *testing.T) {
 	ctx := context.Background()
 	s, sandboxID := w.runningSession(t)
 	owner := w.env.User(w.org.Member)
+	assertLinkActive := func(t *testing.T, operation string) {
+		t.Helper()
+		res, err := owner.OwnSandLink.GetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{OrganizationId: w.org.ID}))
+		if err != nil {
+			t.Fatalf("%s: get OwnSand link: %v", operation, err)
+		}
+		if state := res.Msg.GetLink().GetState(); state != sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE {
+			t.Fatalf("%s: OwnSand link state = %v, want ACTIVE", operation, state)
+		}
+	}
 	upstream, err := w.fake.New(w.osOrg, ownsandKey('a'))
 	if err != nil {
 		t.Fatal(err)
@@ -1658,8 +1668,7 @@ func TestDevSessionFilesOwnSandErrors(t *testing.T) {
 		{name: "other permission error", code: connect.CodePermissionDenied, message: "access denied", want: keyDiagnostic},
 		{name: "guest permission denial", code: connect.CodePermissionDenied, message: "write file: permission denied",
 			want: "the guest denied access to the file or directory; check its permissions", guestDetail: true, wantCode: connect.CodePermissionDenied},
-		// Keep this case last: it invalidates the OwnSand link, which later cases need ACTIVE.
-		{name: "rejected API key", code: connect.CodeUnauthenticated, message: "invalid API key", want: keyDiagnostic},
+		{name: "unauthenticated file operation", code: connect.CodeUnauthenticated, message: "unauthenticated file operation", want: keyDiagnostic},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Record both writes upstream so SandRun's first call reopens each write.
@@ -1705,14 +1714,8 @@ func TestDevSessionFilesOwnSandErrors(t *testing.T) {
 				t.Fatalf("continued read returned a result: %v", stream.Msg())
 			}
 			wantError("continued read", stream.Err())
+			assertLinkActive(t, "continued read")
 			for i, final := range []bool{false, true} {
-				// A credential rejection invalidates the link. Relink before
-				// checking the next RPC's handling of the upstream rejection.
-				if tc.code == connect.CodeUnauthenticated {
-					if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
-						t.Fatal(err)
-					}
-				}
 				resp, err := owner.DevSession.WriteDevSessionFile(ctx, connect.NewRequest(&sandrunv1.WriteDevSessionFileRequest{
 					OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(), WriteId: writeIDs[i],
 					Path: path, Offset: 1, Data: []byte("ello"), Final: final,
@@ -1725,6 +1728,7 @@ func TestDevSessionFilesOwnSandErrors(t *testing.T) {
 					operation = "reopened write finalization"
 				}
 				wantError(operation, err)
+				assertLinkActive(t, operation)
 			}
 		})
 	}
