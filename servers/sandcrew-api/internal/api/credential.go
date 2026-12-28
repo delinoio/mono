@@ -94,6 +94,9 @@ func (s credentials) SetVendorCredential(ctx context.Context, r *connect.Request
 	if err := definedEnum("kind", m.Kind, pb.VendorCredentialKind_name); err != nil {
 		return nil, err
 	}
+	if m.Scope == pb.CredentialScope_CREDENTIAL_SCOPE_ORGANIZATION && m.Kind == pb.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON {
+		return nil, invalidf("Codex auth.json can only be saved as a personal credential.")
+	}
 	if err := validCredential(m.Vendor, m.Kind, m.Value); err != nil {
 		return nil, err
 	}

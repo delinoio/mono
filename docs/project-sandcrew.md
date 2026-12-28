@@ -117,7 +117,7 @@ The [shared directory](servers-sandcrew-api-foundation.md#shared-directory) repl
 
 ### Credentials and secrets
 
-- Vendor credentials exist per organization (registered by `owner` and `admin`) and per user. A user credential replaces the organization credential of the same vendor for that user's sessions. API keys and subscription tokens are allowed for every vendor: the Claude Code token of `claude setup-token`, and the OpenAI Codex ChatGPT sign-in file `auth.json`.
+- Vendor credentials exist per organization (registered by `owner` and `admin`) and per user. A user credential takes precedence over an organization credential of the same vendor for that user's sessions. Both scopes allow API keys and the Claude Code token of `claude setup-token`. The OpenAI Codex ChatGPT sign-in file `auth.json` is allowed only per user. Legacy organization sign-in files stay listed until an authorized manager deletes or replaces them. They are ineligible for new sessions, and already-started sessions keep their guest files.
 - Session secrets are secret environment variables that a user stores per organization. The new-session form selects which secrets the session gets; none is preselected.
 - `sandcrew-api` encrypts every credential and secret with AES-256-GCM with keys from `SANDCREW_SECRET_KEYS` (the format and rotation rules of `SANDRUN_SECRET_KEYS`). The API is write-only. Values never appear in logs, events, transcripts or analytics.
 - Code in a session sandbox can read every credential and secret that SandCrew gives to that session. SandCrew gives a session only its model credential and its selected secrets, and never a SandCrew, SandRun or OwnSand credential.

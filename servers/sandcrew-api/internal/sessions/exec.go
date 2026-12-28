@@ -28,11 +28,12 @@ const (
 )
 
 var (
-	errExecSize       = invalid("The selected secrets and the credential are too large to start a session. Remove a secret or shorten a value.")
-	errSecretsSize    = invalid("The selected secrets are too large. Remove a secret or shorten a value.")
-	errSecretUnknown  = invalid("invalid session_secret_ids: a session secret does not exist")
-	errNoCredential   = precondition("Add a credential for this agent in the settings before you start a session.")
-	errCredentialGone = errors.New("the credential of the session was deleted")
+	errExecSize         = invalid("The selected secrets and the credential are too large to start a session. Remove a secret or shorten a value.")
+	errSecretsSize      = invalid("The selected secrets are too large. Remove a secret or shorten a value.")
+	errSecretUnknown    = invalid("invalid session_secret_ids: a session secret does not exist")
+	errNoCredential     = precondition("Add a credential for this agent in the settings before you start a session.")
+	errLegacyCredential = precondition("The organization Codex auth.json credential is no longer used. Add your own Codex credential in the settings before you start a session.")
+	errCredentialGone   = errors.New("the credential of the session was deleted")
 )
 
 // statePath joins the parts to the bridge state directory of the session with
@@ -53,33 +54,49 @@ func (s *Session) StatePath(parts ...string) string { return s.statePath(parts..
 
 type credential struct {
 	id         string
+	scope      pb.CredentialScope
+	owner      string
 	kind       pb.VendorCredentialKind
 	generation int64
+	sealed     secrets.Sealed
 	value      []byte
 }
 
-const credentialColumns = "vendor_credential_id::text,coalesce(owner_user_id,''),kind,user_generation,key_id,ciphertext"
+const credentialColumns = "vendor_credential_id::text,scope,coalesce(owner_user_id,''),kind,user_generation,key_id,ciphertext"
 
-func (s *Service) credential(ctx context.Context, org, where string, args ...any) (*credential, error) {
+func (s *Service) loadCredential(ctx context.Context, where string, args ...any) (*credential, error) {
 	c := &credential{}
-	var owner string
-	var sealed secrets.Sealed
 	if err := s.DB.Pool.QueryRow(ctx, "SELECT "+credentialColumns+" FROM vendor_credentials WHERE "+where, args...).
-		Scan(&c.id, &owner, &c.kind, &c.generation, &sealed.KeyID, &sealed.Ciphertext); err != nil {
+		Scan(&c.id, &c.scope, &c.owner, &c.kind, &c.generation, &c.sealed.KeyID, &c.sealed.Ciphertext); err != nil {
 		return nil, err
 	}
-	var err error
-	c.value, err = s.Keys.Open(sealed, secrets.Binding{OrganizationID: org, OwnerUserID: owner, Kind: secrets.VendorCredential, EntityID: c.id})
-	return c, err
+	return c, nil
 }
 
-// selectCredential prefers the credential of the user over the organization's.
+func (c *credential) legacyOrganizationAuth() bool {
+	return c.scope == pb.CredentialScope_CREDENTIAL_SCOPE_ORGANIZATION && c.kind == pb.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON
+}
+
+func (c *credential) open(keys *secrets.Keyring, org string) error {
+	var err error
+	c.value, err = keys.Open(c.sealed, secrets.Binding{OrganizationID: org, OwnerUserID: c.owner, Kind: secrets.VendorCredential, EntityID: c.id})
+	return err
+}
+
+// selectCredential prefers the user's credential and reports a legacy
+// organization sign-in file from metadata before opening its value.
 func (s *Service) selectCredential(ctx context.Context, org, user string, vendor pb.AgentVendor) (*credential, error) {
-	c, err := s.credential(ctx, org, "organization_id=$1 AND vendor=$2 AND (owner_user_id=$3 OR owner_user_id IS NULL) ORDER BY scope DESC LIMIT 1", org, vendor, user)
+	c, err := s.loadCredential(ctx, "organization_id=$1 AND vendor=$2 AND (owner_user_id=$3 OR owner_user_id IS NULL) ORDER BY scope DESC LIMIT 1", org, vendor, user)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errNoCredential
 	}
-	return c, err
+	if err != nil {
+		return nil, err
+	}
+	if c.legacyOrganizationAuth() {
+		return nil, errLegacyCredential
+	}
+	return c, nil
 }
 
 type secret struct{ id, name, value string }

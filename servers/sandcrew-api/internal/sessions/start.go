@@ -93,11 +93,17 @@ func (s *Service) EndBridge(ctx context.Context, id string) error {
 
 func (b *Starter) start(ctx context.Context, cur *Session) (sandrun.ExecStream, error) {
 	s := b.Svc
-	cred, err := s.credential(ctx, cur.OrganizationID, "vendor_credential_id=$1", cur.CredentialID)
+	cred, err := s.loadCredential(ctx, "vendor_credential_id=$1", cur.CredentialID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fatal{errCredentialGone}
 	}
 	if err != nil {
+		return nil, err
+	}
+	if !cur.BridgeRan() && cred.legacyOrganizationAuth() {
+		return nil, fatal{errLegacyCredential}
+	}
+	if err := cred.open(s.Keys, cur.OrganizationID); err != nil {
 		return nil, err
 	}
 	defer clear(cred.value)
