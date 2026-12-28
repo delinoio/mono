@@ -289,10 +289,16 @@ async fn pick_directory<R: Runtime>(_app: &AppHandle<R>) -> Result<Option<PathBu
 fn sidecar(app: &Path) -> PathBuf {
     let beside = app.with_file_name(PROGRAM);
     // Debian and RPM packages with CEF move the app executable from `/usr/bin`
-    // to `/usr/share/DeliDev`, next to `libcef.so`, but not the sidecar.
-    // Remove this when the Tauri bundler keeps both in one directory.
+    // to `/usr/share/DeliDev`, next to `libcef.so`, but not the sidecar. Only
+    // an app in a `share/DeliDev` directory has this layout. Elsewhere, the
+    // third ancestor is an unrelated directory, such as `/` for
+    // `/opt/DeliDev/delidev`. Remove this when the Tauri bundler keeps both in
+    // one directory.
     if cfg!(target_os = "linux")
         && !beside.is_file()
+        && app
+            .parent()
+            .is_some_and(|directory| directory.ends_with("share/DeliDev"))
         && let Some(prefix) = app.ancestors().nth(3)
     {
         let packaged = prefix.join("bin").join(PROGRAM);
@@ -501,5 +507,31 @@ mod tests {
         fs::write(&packaged, "").unwrap();
 
         assert_eq!(sidecar(&prefix.0.join("share/DeliDev/delidev")), packaged);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_app_outside_the_package_keeps_the_sidecar_beside_it() {
+        let prefix = Prefix::new("unpackaged");
+        // Each app has a `bin` directory with a `byoa` in its third ancestor,
+        // where the package layout has it.
+        for (directory, bin) in [
+            ("opt/DeliDev", "bin"),
+            ("home/u/Apps/DeliDev", "home/u/bin"),
+            ("share/OtherApp", "bin"),
+        ] {
+            let app = prefix.0.join(directory).join("delidev");
+            let beside = app.with_file_name(PROGRAM);
+            fs::create_dir_all(app.parent().unwrap()).unwrap();
+            fs::create_dir_all(prefix.0.join(bin)).unwrap();
+            fs::write(prefix.0.join(bin).join(PROGRAM), "").unwrap();
+
+            // The missing file makes the plugin report `CommandNotFound`.
+            assert_eq!(sidecar(&app), beside, "{directory}");
+            assert!(!beside.exists(), "{directory}");
+
+            fs::write(&beside, "").unwrap();
+            assert_eq!(sidecar(&app), beside, "{directory}");
+        }
     }
 }

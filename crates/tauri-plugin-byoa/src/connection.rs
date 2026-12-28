@@ -118,9 +118,9 @@ impl Connections {
         thread::spawn(move || write_lines(stdin, &receiver));
         // The log of byoa has no prompt, path or credential.
         thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            read_log(BufReader::new(stderr), |line| {
                 tracing::info!(connection = id, "{line}");
-            }
+            });
         });
         let (output, received) = mpsc::channel();
         thread::spawn(move || read_lines(BufReader::new(stdout), &output));
@@ -259,6 +259,24 @@ fn read_lines(mut stdout: impl BufRead, output: &mpsc::Sender<String>) {
     }
 }
 
+/// Passes each line of the log of `byoa` to `log` until it ends. Bytes that
+/// are not valid UTF-8 are replaced. They must not end the reader, because this
+/// closes the pipe that `byoa` writes to.
+fn read_log(mut stderr: impl BufRead, mut log: impl FnMut(&str)) {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match stderr.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let text = line.strip_suffix(b"\n").map_or(line.as_slice(), |text| {
+            text.strip_suffix(b"\r").unwrap_or(text)
+        });
+        log(&String::from_utf8_lossy(text));
+    }
+}
+
 /// Passes the lines until the process ends, and returns its exit code. A
 /// process that does not end after its connection closed is killed.
 fn supervise(
@@ -307,4 +325,21 @@ fn supervise(
         pass(line);
     }
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_log_past_invalid_utf8() {
+        let mut lines = Vec::new();
+        read_log(&b"first\r\n\xff\xfe invalid\nthird\n\nlast"[..], |line| {
+            lines.push(line.to_owned())
+        });
+        assert_eq!(
+            lines,
+            ["first", "\u{fffd}\u{fffd} invalid", "third", "", "last"]
+        );
+    }
 }

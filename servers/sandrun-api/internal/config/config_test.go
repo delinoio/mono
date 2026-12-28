@@ -441,6 +441,18 @@ func TestLoadSecretKeysWhitespace(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsLineBreakInsideSecretKey(t *testing.T) {
+	material := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	const want = "SANDRUN_SECRET_KEYS: secrets: entry 1: the key must be 32 bytes in base64"
+	for _, lineBreak := range []string{"\n", "\r\n"} {
+		env := baseEnv(t)
+		env[EnvSecretKeys] = "probe-kid-1:" + material[:20] + lineBreak + material[20:]
+		if _, err := Load(lookup(env)); err == nil || err.Error() != want {
+			t.Errorf("line break %q: err = %v, want %q", lineBreak, err, want)
+		}
+	}
+}
+
 func TestInvalid(t *testing.T) {
 	secretKey := testKey(t)
 	for _, tc := range []struct {
