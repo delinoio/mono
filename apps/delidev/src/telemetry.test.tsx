@@ -148,13 +148,66 @@ describe("an error report", () => {
           "    at http://tauri.localhost/static/js/index.1a2b.js:1:20",
           "    at new Promise (<anonymous>)",
         ].join("\n"),
+        "cannot read https://api.test/a.js:1:2 of token",
       ),
     ).toEqual([frame("submit"), frame("Object.run"), frame(null)]);
     expect(
       parseStack(
         "submit@tauri://localhost/index.1a2b.js:1:20\ntauri://localhost/index.1a2b.js:1:20",
+        "index.1a2b.js",
       ),
     ).toEqual([frame("submit"), frame(null)]);
+  });
+
+  test("excludes Chromium message lines that look like frames", () => {
+    const message = [
+      "synthetic message",
+      "    at sample (https://example.test/message-a.js:3:4)",
+      "sample@https://example.test/message-b.js:5:6",
+      "message-c.js:7:8",
+    ].join("\n");
+    const error = new Error(message);
+    error.stack = [
+      `Error: ${message}`,
+      "    at submit (https://example.test/app.js:1:20)",
+    ].join("\n");
+    error.name = "CustomError";
+
+    const backend = new FakeBackend();
+    setBackend(backend);
+    reportError(error);
+    expect(backend.argsOf("telemetry_report")).toEqual([
+      {
+        error: {
+          name: "CustomError",
+          frames: [{ file: "app.js", function: "submit", line: 1, column: 20 }],
+        },
+      },
+    ]);
+  });
+
+  test("drops frames when the Chromium message does not match its header", () => {
+    const stack = [
+      "Error: previous message",
+      "    at submit (https://example.test/app.js:1:20)",
+    ].join("\n");
+    expect(parseStack(stack, "message")).toEqual([]);
+    expect(parseStack(stack, "")).toEqual([]);
+    expect(
+      parseStack(
+        "Error: synthetic message\nsample@https://example.test/message.js:1:2",
+        "synthetic message\nsample@https://example.test/message.js:1:2",
+      ),
+    ).toEqual([]);
+  });
+
+  test("reads Chromium frames with an empty message", () => {
+    expect(
+      parseStack(
+        "TypeError\n    at read (https://example.test/app.js:1:20)",
+        "",
+      ),
+    ).toEqual([{ file: "app.js", function: "read", line: 1, column: 20 }]);
   });
 
   test("contains no message, and a failed command is no defect", async () => {

@@ -78,17 +78,44 @@ interface Frame {
 const code = /^[\w$.<>-]{1,200}$/;
 const MAX_FRAMES = 50;
 
+const chromiumFrame =
+  /^[ \t]+at (?:(?:async )?(.+?) \()?([^\s()]+):(\d+):(\d+)\)?$/;
+const webKitFrame = /^(?:([^@\s]*)@)?([^\s@]+):(\d+):(\d+)$/;
+const webKitFirstLine =
+  /^(?:[^@\n]*@)?(?:[^\s@]+:\d+:\d+|\[native code\])(?:\n|$)/;
+
 /**
- * Reads the frames of a stack, in the form of Chromium (`at f (url:1:2)`) and
- * of WebKit (`f@url:1:2`). Every other line is dropped, because the first line
- * of a Chromium stack contains the message.
+ * Reads Chromium frames after the message header, or WebKit frames from
+ * the headerless trace.
  */
-export function parseStack(stack: string | undefined): Frame[] {
+export function parseStack(
+  stack: string | undefined,
+  message: string,
+): Frame[] {
+  if (!stack) return [];
+
+  let framePattern = webKitFrame;
+  const chromiumName = /^[^:\r\n]+(?=: |\n)/.exec(stack)?.[0];
+  if (
+    (chromiumName && stack.startsWith(": ", chromiumName.length)) ||
+    /^[ \t]+at /m.test(stack)
+  ) {
+    // The captured name can differ from error.name. Anchor the full message
+    // to the beginning of the trace so a frame cannot masquerade as the header.
+    if (!chromiumName) return [];
+    const header = message
+      ? `${chromiumName}: ${message}\n`
+      : `${chromiumName}\n`;
+    if (!stack.startsWith(header)) return [];
+    stack = stack.slice(header.length);
+    framePattern = chromiumFrame;
+  } else if (!webKitFirstLine.test(stack)) {
+    return [];
+  }
+
   const frames: Frame[] = [];
-  for (const line of (stack ?? "").split("\n")) {
-    const match =
-      /^\s*at (?:(?:async )?(.+?) \()?([^\s()]+):(\d+):(\d+)\)?$/.exec(line) ??
-      /^(?:([^@\s]*)@)?([^\s@]+):(\d+):(\d+)$/.exec(line);
+  for (const line of stack.split("\n")) {
+    const match = framePattern.exec(line);
     if (!match) continue;
     const [, name, url = "", row, column] = match;
     const file =
@@ -118,7 +145,7 @@ export function reportError(error: unknown): void {
   if (error.name === "CommandError") return;
   const report = {
     name: code.test(error.name) ? error.name : "Error",
-    frames: parseStack(error.stack),
+    frames: parseStack(error.stack, error.message),
   };
   call("telemetry_report", { error: report }).catch(() => {});
 }
