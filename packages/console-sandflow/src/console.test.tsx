@@ -1227,6 +1227,33 @@ test("shows the first workflow after a refresh when the empty library has no dra
   await screen.findByRole("heading", { name: "Workflow 1" });
 });
 
+test("disables New while the editor of a new workflow is showing", async () => {
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [savedWorkflow("old", "Old check")] }),
+    listRunnerProfiles: () => ({ profiles: [] }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByRole("heading", { name: "Old check" });
+  const newButtons = () =>
+    screen.getAllByRole("button", {
+      name: `+ ${messages.new}`,
+    }) as HTMLButtonElement[];
+  expect(newButtons().every((button) => !button.disabled)).toBe(true);
+  fireEvent.click(newButtons()[0]);
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  enter(messages.name, "Release check");
+  enter(messages.goal, "Check the branch");
+  expect(newButtons().every((button) => button.disabled)).toBe(true);
+  fireEvent.click(newButtons()[0]);
+  expect((screen.getByLabelText(messages.name) as HTMLInputElement).value).toBe(
+    "Release check",
+  );
+  // Opening a workflow ends the draft and enables New again.
+  fireEvent.click(screen.getByRole("button", { name: /Old check/ }));
+  await screen.findByRole("heading", { name: "Old check" });
+  expect(newButtons().every((button) => !button.disabled)).toBe(true);
+});
+
 test("closes the compact navigation drawer for New and for a workflow", async () => {
   stubMatchMedia((query) => query === "(max-width: 900px)");
   mount(

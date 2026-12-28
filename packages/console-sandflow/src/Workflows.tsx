@@ -113,6 +113,10 @@ export function Workflows({
             item.revision >= selected.revision,
         ) ?? selected)
       : items[0];
+  // The editor of a new workflow is showing. Another New would keep its draft
+  // without a sign, so the button stays disabled until the owner opens a
+  // workflow or saves the draft.
+  const newWorkflowShown = !active && (creating || Boolean(list.data));
   return (
     <div className="sandflow-root">
       <AppShell
@@ -128,6 +132,7 @@ export function Workflows({
                   <h2>{t("workflows")}</h2>
                   <Button
                     variant={ButtonVariant.Secondary}
+                    disabled={newWorkflowShown}
                     onClick={() => {
                       // The compact drawer closes itself only for choices in
                       // its list, not for actions in its header.
@@ -236,7 +241,7 @@ export function Workflows({
                 }
               </Views>
             </>
-          ) : creating || list.data ? (
+          ) : newWorkflowShown ? (
             <>
               <h1>{t("newWorkflow")}</h1>
               <Editor
