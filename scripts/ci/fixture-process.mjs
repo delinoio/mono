@@ -2,7 +2,13 @@
 //
 // POSIX fixture commands run in a group owned by a dedicated Node process.
 import { execFileSync, fork, spawn, spawnSync } from "node:child_process";
-import { closeSync, openSync, readdirSync, readFileSync } from "node:fs";
+import {
+  closeSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+} from "node:fs";
 import { finished } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
@@ -64,20 +70,79 @@ function listPsProcesses() {
   return processes;
 }
 
-// Linux reads /proc directly, so a check just before a signal is cheap and the
-// start time has clock-tick resolution. Other POSIX systems have no /proc and
-// use `ps`, whose start time has a resolution of one second.
+// The identity of a pipe or socket that a descriptor refers to, for example
+// `pipe:[123]`, or undefined for anything else (a file, a terminal, a closed
+// descriptor). Only these identities are shared by every holder of one
+// captured stream, so no other kind may count as a fixture resource.
+function readStreamIdentity(path) {
+  let target;
+  try {
+    target = readlinkSync(path);
+  } catch {
+    return undefined;
+  }
+  return /^(pipe|socket):\[\d+\]$/.test(target) ? target : undefined;
+}
+
+// The PIDs of the processes that hold a descriptor to one of the streams. A
+// descendant that left the owner's group and whose parent exited has no parent
+// link to the owner, but it still holds the captured streams that it inherited.
+function listProcStreamHolders(streams) {
+  const holders = [];
+  for (const name of readdirSync("/proc")) {
+    const pid = Number(name);
+    if (!Number.isInteger(pid)) continue;
+    let fds;
+    try {
+      fds = readdirSync(`/proc/${pid}/fd`);
+    } catch {
+      // The process exited, or its descriptors are not readable.
+      continue;
+    }
+    if (
+      fds.some((fd) =>
+        streams.includes(readStreamIdentity(`/proc/${pid}/fd/${fd}`)),
+      )
+    )
+      holders.push(pid);
+  }
+  return holders;
+}
+
+// Linux reads /proc directly, so a check just before a signal is cheap, the
+// start time has clock-tick resolution, and the holders of a stream can be
+// found. Other POSIX systems have no /proc and use `ps`, whose start time has a
+// resolution of one second. They cannot find the holders of a stream, so a
+// descendant that left the owner's group and lost its parent stays running
+// there (known limitation; `lsof` is not used).
 const processTable =
   process.platform === "linux"
-    ? { list: listProcProcesses, read: readProcProcess }
+    ? {
+        list: listProcProcesses,
+        read: readProcProcess,
+        holders: listProcStreamHolders,
+      }
     : { list: listPsProcesses, read: (pid) => listPsProcesses()?.get(pid) };
+
+// The owner's standard output and error streams, which every process of the
+// command inherits. Read them before the owner closes its own descriptors.
+function readCapturedStreams() {
+  if (process.platform !== "linux") return [];
+  return [1, 2]
+    .map((fd) => readStreamIdentity(`/proc/self/fd/${fd}`))
+    .filter((identity) => identity !== undefined);
+}
 
 // A descendant can leave the owner's group. GNU timeout does so with setpgid,
 // and its group keeps the captured pipes open after the group kill. Kill those
 // descendants and their groups first; the owner's own group is killed after.
+// A descendant can also lose its parent before the listing and be reparented
+// to init or a subreaper, so the parent links no longer reach it. A process
+// that holds one of the `streams` is also fixture-owned, with its descendants.
 // Tests replace the parameters to simulate processes.
 export function killForeignDescendants({
   root = process.pid,
+  streams = [],
   table = processTable,
   kill = (target, signal) => process.kill(target, signal),
 } = {}) {
@@ -90,9 +155,47 @@ export function killForeignDescendants({
     children.set(ppid, [...(children.get(ppid) ?? []), pid]);
 
   const ownGroup = listed.get(root)?.pgid;
+  // The owner's ancestors run the caller and hold the other end of the
+  // captured streams, so they and their groups are never fixture-owned.
+  const ancestors = new Set();
+  for (
+    let pid = listed.get(root)?.ppid;
+    pid > 0 && !ancestors.has(pid);
+    pid = listed.get(pid)?.ppid
+  )
+    ancestors.add(pid);
+  const protectedGroups = new Set(
+    [...ancestors].map((pid) => listed.get(pid)?.pgid),
+  );
+
+  let holders = [];
+  if (streams.length > 0 && table.holders) {
+    try {
+      holders = table.holders(streams);
+    } catch {
+      // Without the holders only the parent links find descendants.
+    }
+  }
+  // A holder that the listing does not show started after it, so the
+  // teardown of the owner group below covers it.
+  const roots = [
+    root,
+    ...holders.filter(
+      (pid) => pid !== root && !ancestors.has(pid) && listed.has(pid),
+    ),
+  ];
   const descendants = [];
-  for (const queue = [root]; queue.length > 0;) {
-    for (const child of children.get(queue.shift()) ?? []) {
+  const seen = new Set([root]);
+  for (const queue = roots; queue.length > 0;) {
+    const pid = queue.shift();
+    // The holders are descendants themselves; the root is not.
+    if (pid !== root && !seen.has(pid)) {
+      seen.add(pid);
+      descendants.push(pid);
+    }
+    for (const child of children.get(pid) ?? []) {
+      if (seen.has(child)) continue;
+      seen.add(child);
       descendants.push(child);
       queue.push(child);
     }
@@ -116,7 +219,7 @@ export function killForeignDescendants({
 
   const groups = Map.groupBy(descendants, (pid) => listed.get(pid).pgid);
   for (const [pgid, members] of groups) {
-    if (pgid <= 1 || pgid === ownGroup) continue;
+    if (pgid <= 1 || pgid === ownGroup || protectedGroups.has(pgid)) continue;
     // A group ID is not reused while a listed descendant is still a member.
     if (members.some((pid) => readListed(pid)?.pgid === pgid)) sigkill(-pgid);
   }
@@ -152,11 +255,12 @@ function hasLiveGroupMember(ownerPid) {
 
 function ownProcessGroup() {
   let command;
+  let streams = [];
   const report = (message) => {
     if (process.connected) process.send(message, () => {});
   };
   const stop = () => {
-    killForeignDescendants();
+    killForeignDescendants({ streams });
     process.kill(0, "SIGKILL");
   };
 
@@ -175,6 +279,7 @@ function ownProcessGroup() {
             message: error.message,
             details: { ...error },
           });
+        streams = readCapturedStreams();
         try {
           command = spawn(message.command, message.args, {
             ...message.options,
