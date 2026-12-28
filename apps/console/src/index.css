@@ -537,6 +537,18 @@ a:where(:not(.dui-button)):focus-visible {
   line-height: 1.55;
 }
 
+/* Organization names can be 100 characters with no break opportunity, so every
+   text that repeats one wraps inside its container. Dialog descriptions are
+   portaled out of the page, so they need their own class. */
+.console-overview .dui-page-description,
+.console-settings-stack .dui-page-description,
+.console-section-subtitle,
+.console-card-copy,
+.console-danger-item-title,
+.console-confirm-description {
+  overflow-wrap: anywhere;
+}
+
 /* Invite & Profile Forms */
 .console-inline-form,
 .console-profile-form {
