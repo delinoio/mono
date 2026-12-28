@@ -27,9 +27,9 @@ import (
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/productaccess"
-	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
@@ -56,6 +56,12 @@ func (v delegationValidator) Validate(ctx context.Context, raw string) (logtojwt
 
 func delegationTokens(t *testing.T) (testenv.Option, string, string) {
 	t.Helper()
+	opt, sign := delegationSigner(t)
+	return opt, sign(serviceID, auth.DelegatedScope), sign(serviceID, auth.RequiredScope)
+}
+
+func delegationSigner(t *testing.T) (testenv.Option, func(clientID, scope string) string) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -71,10 +77,10 @@ func delegationTokens(t *testing.T) (testenv.Option, string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sign := func(scope string) string {
+	sign := func(clientID, scope string) string {
 		raw, err := jwt.Signed(signer).Claims(map[string]any{
 			"iss": issuer, "aud": audience, "exp": time.Now().Add(time.Hour).Unix(),
-			"sub": serviceID, "client_id": serviceID, "scope": scope,
+			"sub": clientID, "client_id": clientID, "scope": scope,
 		}).Serialize()
 		if err != nil {
 			t.Fatal(err)
@@ -83,7 +89,7 @@ func delegationTokens(t *testing.T) (testenv.Option, string, string) {
 	}
 	return func(o *app.Options) {
 		o.Logto = delegationValidator{o.Logto, auth.NewLogtoValidator(auth.LogtoConfig{Issuer: issuer, Audience: audience, JWKSURL: srv.URL})}
-	}, sign("sandrun:act-for-user"), sign("sandrun:use")
+	}, sign
 }
 
 func actingAs[T any](user string, msg *T) *connect.Request[T] {
@@ -393,21 +399,43 @@ func TestDelegatedSession(t *testing.T) {
 	t.Fatal("missing delegated creation log with both actors")
 }
 
-func TestDelegatedClientAddressLimit(t *testing.T) {
+func TestDelegatedServiceUserLimit(t *testing.T) {
 	t.Parallel()
-	opt, token, _ := delegationTokens(t)
-	limits := testenv.GenerousLimits(time.Now)
-	limits.PerClient = ratelimit.New(0.001, 1, time.Now)
-	env := testenv.New(t, opt, testenv.WithLimits(limits))
-	service := env.BearerWithTimeout(token, testenv.FixtureRPCTimeout())
-	// In direct mode, changing the user and forwarding header must not
-	// move a request to a different address bucket.
-	call := func(user, forwarded string) error {
+	opt, sign := delegationSigner(t)
+	clock := new(testenv.Clock)
+	limits := api.DefaultLimits(clock.Now)
+	env := testenv.New(t, opt, testenv.WithLimits(limits), func(o *app.Options) {
+		o.ClientAddressMode = clientaddr.ModeVerifiedProxy
+	})
+	sandCrew := env.BearerWithTimeout(sign(serviceID, auth.DelegatedScope), testenv.FixtureRPCTimeout())
+	sandFlow := env.BearerWithTimeout(sign("sandflow-test", auth.DelegatedScope), testenv.FixtureRPCTimeout())
+	call := func(client sandrunv1connect.OrganizationServiceClient, user, forwarded string) error {
 		req := actingAs(user, &sandrunv1.ListOrganizationsRequest{})
-		req.Header().Set("X-Forwarded-For", forwarded)
-		_, err := service.Organization.ListOrganizations(t.Context(), req)
+		if forwarded != "" {
+			req.Header().Set("X-Forwarded-For", forwarded)
+		}
+		_, err := client.ListOrganizations(t.Context(), req)
 		return err
 	}
-	wantCode(t, "alice", call("alice", "192.0.2.1"), 0)
-	wantCode(t, "bob", call("bob", "192.0.2.2"), connect.CodeResourceExhausted)
+
+	const originalAddr, nextAddr = "192.0.2.1", "192.0.2.2"
+	for range 60 {
+		wantCode(t, "SandCrew for alice", call(sandCrew.Organization, "alice", originalAddr), 0)
+	}
+	err := call(sandCrew.Organization, "alice", originalAddr)
+	wantCode(t, "SandCrew for alice with an exhausted bucket", err, connect.CodeResourceExhausted)
+	if !strings.Contains(err.Error(), "retry in 1 s") {
+		t.Fatalf("rate limit response has no retry delay: %v", err)
+	}
+	wantCode(t, "SandCrew for bob", call(sandCrew.Organization, "bob", originalAddr), 0)
+	wantCode(t, "SandFlow for alice", call(sandFlow.Organization, "alice", originalAddr), 0)
+	wantCode(t, "SandCrew for alice from another address", call(sandCrew.Organization, "alice", nextAddr), connect.CodeResourceExhausted)
+	wantCode(t, "SandCrew for alice without an address", call(sandCrew.Organization, "alice", ""), connect.CodeResourceExhausted)
+	if ok, _ := limits.PerClient.Allow(originalAddr, 60); !ok {
+		t.Fatal("delegated calls charged the address bucket")
+	}
+
+	clock.Advance(time.Second / 2)
+	wantCode(t, "SandCrew for alice after refill", call(sandCrew.Organization, "alice", ""), 0)
+	wantCode(t, "SandCrew for alice after spending the refill", call(sandCrew.Organization, "alice", ""), connect.CodeResourceExhausted)
 }
