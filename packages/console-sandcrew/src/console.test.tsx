@@ -13,6 +13,8 @@ import {
 import {
   AgentActivity,
   InputRejectionReason,
+  PermissionOptionKind,
+  PermissionOptionSchema,
   PermissionOutcome,
   StopReason,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
@@ -47,6 +49,7 @@ import {
   type ListSessionsRequest,
   type ListSessionsResponse,
   type Session,
+  type TranscriptEvent,
   type WatchSessionResponse,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create, isMessage } from "@bufbuild/protobuf";
@@ -4000,6 +4003,79 @@ describe("chat view", () => {
       ).toBeNull(),
     );
     expect(await screen.findByText("The command finished.")).toBeTruthy();
+  });
+
+  test("offers only the permission options that the API accepts", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    // The control plane keeps the first 100 option IDs that are nonempty and
+    // at most 500 bytes, and rejects every other answer.
+    const options = [
+      { optionId: "", name: "Empty ID" },
+      { optionId: "x".repeat(501), name: "Long ID" },
+      { optionId: "y".repeat(500), name: "Longest ID" },
+      ...Array.from({ length: 101 }, (_, i) => ({
+        optionId: `option-${i}`,
+        name: `Choice ${i}`,
+      })),
+    ].map((option) =>
+      create(PermissionOptionSchema, {
+        ...option,
+        kind: PermissionOptionKind.ALLOW_ONCE,
+      }),
+    );
+    const widen = (event: TranscriptEvent): TranscriptEvent =>
+      event.event.case === "permissionRequest"
+        ? {
+            ...event,
+            event: {
+              ...event.event,
+              value: { ...event.event.value, options },
+            },
+          }
+        : event;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name !== "ListSessionEvents") return response;
+        const { events } = response.message as ListSessionEventsResponse;
+        return {
+          ...response,
+          message: { ...response.message, events: events.map(widen) },
+        } as never;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              const { event } = message as WatchSessionResponse;
+              yield event.case === "transcriptEvent"
+                ? { ...message, event: { ...event, value: widen(event.value) } }
+                : message;
+            }
+          })(),
+        } as never;
+      },
+    });
+    renderConsole(chatPath, { transport });
+    const request = await screen.findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    const names = within(request)
+      .getAllByRole("button")
+      .map((button) => button.textContent);
+    // The empty ID and the 501-byte ID are not offered; the 100 accepted
+    // options end with the 98th choice, so the last two choices are dropped.
+    expect(names).toHaveLength(100);
+    expect(names[0]).toBe("Longest ID");
+    expect(names.at(-1)).toBe("Choice 98");
+    await click(within(request).getByRole("button", { name: "Choice 98" }));
+    expect(
+      calls.find((c) => c.method === "AnswerPermission")?.input,
+    ).toMatchObject({ optionId: "option-98" });
   });
 
   test("retries a permission answer under the same client message ID", async () => {
