@@ -91,7 +91,7 @@ An AI agent can operate your workspace with the [MCP server](../../cmds/delino-g
 
 Run `cloud rpc action.describe` to list the actions with their input schemas. `Available` shows whether the hosted service supports an action. Send `{"Action":"alias.set"}` as input to see one action.
 
-To connect Claude Code, Codex or OpenCode 2, run `delino-gateway setup CLIENT --cloud --model ALIAS --issue-key` with the saved login or the token from [Sign in](#sign-in), or with a service token that has `manage` and `use`. A key that a service account issued stops when that account does. Add `--workspace ID` to select a workspace other than the saved login's. Without a saved login, add it if you have more than one workspace. See [coding agents](OPERATIONS.md#coding-agents) for the alias requirements.
+To connect Claude Code, Codex or OpenCode 2, run `delino-gateway setup CLIENT --cloud --model ALIAS --issue-key` with the saved login or the token from [Sign in](#sign-in-with-the-command), or with a service token that has `manage` and `use`. A key that a service account issued stops when that account does. Add `--workspace ID` to select a workspace other than the saved login's. Without a saved login, add it if you have more than one workspace. See [coding agents](OPERATIONS.md#coding-agents) for the alias requirements.
 
 You can also manage the complete workspace document with `config.preview`, `config.apply`, `config.history` and `config.rollback`, as in the [configuration guide](OPERATIONS.md#workspace-configuration-and-migration). Each provider in the document must be Mock or use an approved origin with `RequiresKey`. Set `Health.ProbeInterval` to zero or at least one minute. `config.import` drops endpoints that are not approved and reports a warning.
 
