@@ -546,6 +546,35 @@ test("rotation and revocation act on the selected installation", async () => {
   ).toBeTruthy();
 });
 
+test("details identify each UTC usage hour across daylight saving and calendar years", async () => {
+  open({
+    getInstallation: () => ({
+      installation: installation(),
+      usage: [
+        "2026-11-01T06:00:00Z",
+        "2026-11-01T05:00:00Z",
+        "2026-02-01T03:00:00Z",
+        "2025-02-01T03:00:00Z",
+      ].map((hour) => ({ hourUnix: BigInt(Date.parse(hour) / 1000) })),
+    }),
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Details edge-seoul" }),
+  );
+  const usage = await screen.findByRole("region", {
+    name: "Hourly usage table",
+  });
+  const rows = within(usage).getAllByRole("row").slice(1);
+  expect(
+    rows.map((row) => within(row).getAllByRole("cell")[0].textContent),
+  ).toEqual([
+    "Nov 1, 2026, 06:00 UTC",
+    "Nov 1, 2026, 05:00 UTC",
+    "Feb 1, 2026, 03:00 UTC",
+    "Feb 1, 2025, 03:00 UTC",
+  ]);
+});
+
 test("details load older usage from the oldest returned hour", async () => {
   const bounds: bigint[] = [];
   open({

@@ -26,6 +26,7 @@ import {
   type SubmitEvent,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -710,7 +711,21 @@ function formatPolicy(json: string): string {
 }
 
 function Details({ installation }: { installation: Installation }) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
+  const formatUsageHour = useMemo(
+    () =>
+      new Intl.DateTimeFormat(lang, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone: "UTC",
+        timeZoneName: "short",
+      }).format,
+    [lang],
+  );
   const {
     data,
     error,
@@ -811,7 +826,9 @@ function Details({ installation }: { installation: Installation }) {
                 <tbody>
                   {usage.map((hour) => (
                     <tr key={String(hour.hourUnix)}>
-                      <td>{formatDateTime(fromUnix(hour.hourUnix))}</td>
+                      <td className="installation-usage-hour">
+                        {formatUsageHour(Number(hour.hourUnix) * 1000)}
+                      </td>
                       <td>{formatNumber(Number(hour.requests))}</td>
                       <td>{formatNumber(Number(hour.inputTokens))}</td>
                       <td>{formatNumber(Number(hour.outputTokens))}</td>
