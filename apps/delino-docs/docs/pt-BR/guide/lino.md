@@ -6,7 +6,7 @@ O Lino é um assistente pessoal. Salve um recibo hoje, encontre-o mais tarde a p
 
 Você precisa ter acesso a uma versão do Lino para seguir estas etapas. Para salvar uma nota sem instalar o aplicativo para computador, [compartilhe a partir de um celular compatível](/pt-BR/guide/lino/sharing).
 
-1. Abra o Lino, entre pelo navegador e confirme o código de verificação. No computador, selecione **Somente chat** para começar sem instalar um serviço no dispositivo.
+1. Abra o Lino e entre pelo navegador. A versão 0.1.10 e as anteriores também exibem um código de verificação para você confirmar. No macOS e no Windows, selecione **Apenas conversar** para começar sem instalar um serviço no dispositivo. O aplicativo para Linux abre diretamente o chat.
 2. Em **Chat**, digite `The blue chair arrived on Tuesday. Keep the box until Friday.` Selecione **Apenas salvar**.
 3. Abra **Memórias** e pesquise `blue box`. Abra o resultado e confira o conteúdo original. Nenhum turno do modelo foi iniciado e nenhum lembrete foi criado.
 
@@ -14,7 +14,7 @@ Você precisa ter acesso a uma versão do Lino para seguir estas etapas. Para sa
 
 - [Encontre e edite memórias](/pt-BR/guide/lino/memories) e diferencie suas notas da interpretação de um assistente.
 - [Compartilhe a partir de um celular](/pt-BR/guide/lino/sharing) e recupere um rascunho salvo parcialmente.
-- [Configure um computador](/pt-BR/guide/lino/computer) para executar turnos do modelo. O modo Somente chat não oferece capacidade de execução.
+- [Configure um computador](/pt-BR/guide/lino/computer) para executar turnos do modelo. O modo Apenas conversar não oferece capacidade de execução.
 - [Monitore uma condição](/pt-BR/guide/lino/tasks), examine as evidências e limite o trabalho em segundo plano.
 
 O Lino não pode controlar seu computador, enviar mensagens nem fazer pagamentos por você. Se precisar de um agente de programação que possa alterar arquivos em um sandbox, use o [SandCrew](/pt-BR/guide/sandcrew).
