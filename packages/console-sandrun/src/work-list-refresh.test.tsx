@@ -129,4 +129,29 @@ describe("confirmed work mutations with a failed list refresh", () => {
     expect(busy()).toBe("Busy runners0");
     expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
   });
+
+  test("shows a canceled request as canceled and hides its Cancel action", async () => {
+    renderPage("requests", "CancelRequest", "ListRequests");
+    const name = /acme-robotics\/firmware · test \(ubuntu\)/;
+    const row = await screen.findByRole("row", { name });
+    const queued = () =>
+      screen.getByText("Queued requests").closest(".dui-stat-card")
+        ?.textContent;
+    const before = queued();
+
+    await click(within(row).getByRole("button", { name: "Cancel" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Cancel this request?",
+    });
+    await click(within(dialog).getByRole("button", { name: "Cancel request" }));
+
+    await waitFor(() => {
+      const updated = within(screen.getByRole("row", { name }));
+      expect(updated.getByText("Canceled")).toBeTruthy();
+      expect(updated.queryByRole("button", { name: "Cancel" })).toBeNull();
+    });
+    expect(before).toBe("Queued requests2");
+    expect(queued()).toBe("Queued requests1");
+    expect(await screen.findByText(/The last refresh failed/)).toBeTruthy();
+  });
 });
