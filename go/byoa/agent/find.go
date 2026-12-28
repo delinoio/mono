@@ -93,14 +93,27 @@ func inspect(path string) (Executable, bool) {
 
 var versionPattern = regexp.MustCompile(`\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?`)
 
-// Version runs `<program> --version` once for each executable. The result is
-// empty when the version is unknown.
+// Version returns the cached version of the executable or probes it on a cache
+// miss. The result is empty when the version is unknown.
 func (p *Program) Version(ctx context.Context, executable Executable) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.known == executable {
 		return p.version
 	}
+	return p.readVersion(ctx, executable)
+}
+
+// RefreshVersion reads the version again and updates the cache. A launcher
+// can select another version without changing the executable file.
+func (p *Program) RefreshVersion(ctx context.Context, executable Executable) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.readVersion(ctx, executable)
+}
+
+// readVersion runs with p.mu held.
+func (p *Program) readVersion(ctx context.Context, executable Executable) string {
 	output, _, err := Output(ctx, executable.Path, "--version")
 	version := versionPattern.FindString(output)
 	if ctx.Err() != nil {
@@ -135,8 +148,7 @@ func (p *Program) Inspect(ctx context.Context) Installation {
 		State:      byoav1.InstallState_INSTALL_STATE_INSTALLED,
 		Version:    p.Version(ctx, executable),
 	}
-	// An unknown version is not a reason to block the user.
-	if order, err := semver.CompareStrings(result.Version, p.Minimum); err == nil && order < 0 {
+	if p.CheckMinimum(result.Version) != nil {
 		result.State = byoav1.InstallState_INSTALL_STATE_INCOMPATIBLE
 	}
 	return result
@@ -145,16 +157,31 @@ func (p *Program) Inspect(ctx context.Context) Installation {
 // Require returns the executable or the error that explains why byoa cannot
 // use it.
 func (p *Program) Require(ctx context.Context) (Executable, error) {
-	installation := p.Inspect(ctx)
-	switch installation.State {
-	case byoav1.InstallState_INSTALL_STATE_INSTALLED:
-		return installation.Executable, nil
-	case byoav1.InstallState_INSTALL_STATE_INCOMPATIBLE:
-		return Executable{}, Errorf(byoav1.ErrorCode_ERROR_CODE_AGENT_INCOMPATIBLE,
-			"%s %s is older than %s", p.Name, installation.Version, p.Minimum)
-	default:
+	executable, err := p.requireExecutable()
+	if err != nil {
+		return Executable{}, err
+	}
+	if err := p.CheckMinimum(p.Version(ctx, executable)); err != nil {
+		return Executable{}, err
+	}
+	return executable, nil
+}
+
+func (p *Program) requireExecutable() (Executable, error) {
+	executable, found := p.Find()
+	if !found {
 		return Executable{}, Errorf(byoav1.ErrorCode_ERROR_CODE_AGENT_NOT_INSTALLED, "%s is not installed", p.Name)
 	}
+	return executable, nil
+}
+
+// CheckMinimum rejects a known version older than the supported minimum.
+func (p *Program) CheckMinimum(version string) error {
+	if order, err := semver.CompareStrings(version, p.Minimum); err == nil && order < 0 {
+		return Errorf(byoav1.ErrorCode_ERROR_CODE_AGENT_INCOMPATIBLE,
+			"%s %s is older than %s", p.Name, version, p.Minimum)
+	}
+	return nil
 }
 
 // NewStatus returns the status of an installation with an unknown login.

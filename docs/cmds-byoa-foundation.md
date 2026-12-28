@@ -47,7 +47,7 @@ Go. The command runs on Linux, macOS and Windows. It has no configuration file a
 ### Search for a program
 
 - The order is: the path of `--agent-path`, `PATH`, and the known installation directories. A selected path that does not work gives "not installed" and never another program. A match in the current directory is ignored.
-- `byoa` runs `<program> --version` once for each executable. A file with another path, size or modification time is another executable. An unknown version does not block the agent.
+- `byoa` caches the result of `<program> --version` for each executable. A file with another path, size or modification time is another executable. Before starting an asking OpenCode process, `byoa` reads the version again, refreshes the cache and applies the minimum version and permission rules to the fresh result. An unknown version blocks this start.
 - The minimum version of an agent is the oldest version that passed the [live checks](#build-and-test).
 - The `PATH` of an agent process gets the directory of the executable and the known installation directories, because an agent from npm needs `node`.
 

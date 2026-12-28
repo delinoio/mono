@@ -59,10 +59,10 @@ func newDriver(p profile, path string, log *slog.Logger) *Driver {
 	d := &Driver{profile: p, log: log, program: &agent.Program{
 		Agent: p.agent, Name: p.name, Minimum: p.minimum, Override: path, Log: log,
 	}}
-	d.ask = agent.NewPool(d.program, d.start(p.askEnvironment))
-	d.automatic = d.ask
+	d.automatic = agent.NewPool(d.program, d.start(nil))
+	d.ask = d.automatic
 	if p.askEnvironment != nil {
-		d.automatic = agent.NewPool(d.program, d.start(nil))
+		d.ask = agent.NewPoolWithStartValidation(d.program, d.start(p.askEnvironment))
 	}
 	return d
 }
@@ -117,13 +117,24 @@ type initializeResponse struct {
 
 func (d *Driver) start(askEnvironment func(string) ([]string, error)) func(context.Context, agent.Executable) (*client, error) {
 	return func(ctx context.Context, executable agent.Executable) (*client, error) {
-		version := d.program.Version(ctx, executable)
-		var environment []string
+		var (
+			version     string
+			environment []string
+		)
 		if askEnvironment != nil {
+			version = d.program.RefreshVersion(ctx, executable)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if err := d.program.CheckMinimum(version); err != nil {
+				return nil, err
+			}
 			var err error
 			if environment, err = askEnvironment(version); err != nil {
 				return nil, err
 			}
+		} else {
+			version = d.program.Version(ctx, executable)
 		}
 		ctx, cancel := context.WithTimeout(ctx, agent.StartTimeout)
 		defer cancel()
