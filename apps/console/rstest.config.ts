@@ -3,5 +3,6 @@ import { defineConfig } from "@rstest/core";
 export default defineConfig({
   testEnvironment: "happy-dom",
   include: ["src/**/*.test.{ts,tsx}"],
+  setupFiles: ["./src/testing/setup.ts"],
   tools: { swc: { jsc: { transform: { react: { runtime: "automatic" } } } } },
 });
