@@ -1209,6 +1209,7 @@ func TestTransferOwnership(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	f := newFixture(t, env)
+	invitation := invitationRowSnapshot(t, env, f.InvitationID)
 
 	memberRoles := func() map[string]accountsv1.BillingAccountRole {
 		t.Helper()
@@ -1268,6 +1269,7 @@ func TestTransferOwnership(t *testing.T) {
 	if roles[f.Viewer.ID] != roleOwner || roles[f.Owner.ID] != roleAdmin {
 		t.Fatalf("roles after transfer = %v", roles)
 	}
+	requireInvitationRowUnchanged(t, env, invitation)
 	// The previous owner is an admin now and cannot delete or transfer.
 	_, err = f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
 	wantCode(t, err, connect.CodePermissionDenied)
