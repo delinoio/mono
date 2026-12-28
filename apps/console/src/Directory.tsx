@@ -25,7 +25,12 @@ import { Skeleton } from "delino-ui/skeleton";
 import { StatCard, StatGrid } from "delino-ui/stat-card";
 import { ToastRegion } from "delino-ui/toast";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { access, products, productTarget } from "./catalog.ts";
+import {
+  access,
+  products,
+  productTarget,
+  sameOrganizationId,
+} from "./catalog.ts";
 import { useChange } from "./changes.ts";
 import { useI18n } from "./i18n.ts";
 import { Settings } from "./Settings.tsx";
@@ -268,7 +273,7 @@ export function Directory({
     const target = directory.data.find((item) =>
       slug === "products"
         ? item.kind === OrganizationKind.PERSONAL
-        : item.organizationId === section,
+        : sameOrganizationId(item.organizationId, section ?? ""),
     );
     const path =
       slug === "products"

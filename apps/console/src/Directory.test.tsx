@@ -36,7 +36,11 @@ import ko from "../i18n/messages/ko.json";
 import ptBR from "../i18n/messages/pt-BR.json";
 import zhHans from "../i18n/messages/zh-Hans.json";
 import { App } from "./App.tsx";
-import { callbackTarget, productTarget } from "./catalog.ts";
+import {
+  callbackTarget,
+  productTarget,
+  sameOrganizationId,
+} from "./catalog.ts";
 import { Directory } from "./Directory.tsx";
 import { I18nProvider } from "./i18n.ts";
 import { CreateOrganizationDialog } from "./Shell.tsx";
@@ -655,6 +659,39 @@ for (const [incoming, canonical] of [
     await waitFor(() => expect(replace).toHaveBeenCalledWith(canonical));
   });
 }
+
+test.each([
+  "018f0000-0000-7000-8000-00000000abcd",
+  "018F0000-0000-7000-8000-00000000ABCD",
+])(
+  "opens an organization deep link written as %s in either letter case",
+  async (id) => {
+    using replace = rs
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => {});
+    mount(`/orgs/${id}/sandrun/profiles`, {
+      listOrganizations: () => ({
+        organizations: [
+          personal,
+          { ...team, organizationId: "018f0000-0000-7000-8000-00000000abcd" },
+        ],
+      }),
+    });
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/studio/sandrun/profiles"),
+    );
+  },
+);
+
+test("does not match organization IDs that are not UUIDs without regard to case", () => {
+  expect(sameOrganizationId("Shared", "shared")).toBe(false);
+  expect(
+    sameOrganizationId(
+      "018F0000-0000-7000-8000-00000000ABCD",
+      "018f0000-0000-7000-8000-00000000abcd",
+    ),
+  ).toBe(true);
+});
 
 test("asks to confirm member and organization changes in accessible AlertDialogs", async () => {
   const transfers: unknown[] = [];
