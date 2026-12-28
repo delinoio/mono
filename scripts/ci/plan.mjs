@@ -791,7 +791,10 @@ function assertAncestorComparison(root, base, head) {
   );
 }
 
-export function plan(cwd, base, head) {
+// `includeUntracked` is for `pnpm check:changed`, whose head is a snapshot
+// commit that contains the untracked files of the working tree: the format
+// selection then treats them as present although the index lacks them.
+export function plan(cwd, base, head, { includeUntracked = false } = {}) {
   // Reuse the formatter's revision validation and literal-path selection. The
   // planner runs without installed dependencies and cannot evaluate the Rstack
   // exclusions. A formattable path with a non-UTF-8 name or a missing or
@@ -806,6 +809,7 @@ export function plan(cwd, base, head) {
       false,
       NonUtf8Policy.Defer,
       UnavailablePathPolicy.Defer,
+      includeUntracked,
     ).length > 0;
   // The formatter selection above validated both revisions.
   assertAncestorComparison(repositoryRoot(cwd), base, head);
