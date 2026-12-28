@@ -55,12 +55,19 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	// The credential baseline is read before the agent starts, so a
 	// refresh during initialize or session/new is a change. The watcher runs
 	// only after a successful start, so the bridge holds it until then: a
-	// start that ends earlier still checks the file once more.
+	// start that ends earlier still checks the file once more. Report a
+	// failed first read now, before any later step can end the start.
 	var credWatcher *credwatch.Watcher
-	var credWatchErr error
 	if launch.CredentialFile != "" {
-		credWatcher, credWatchErr = credwatch.New(launch.CredentialFile, b.cfg.CredentialInterval)
-		b.holdCredential(credWatcher)
+		credWatcher, err = credwatch.New(launch.CredentialFile, b.cfg.CredentialInterval)
+		if err != nil {
+			b.reportCredentialWatchFailed(err)
+			if b.failed() {
+				return ExitEventLogFailed, false
+			}
+		} else {
+			b.holdCredential(credWatcher)
+		}
 	}
 
 	installed, err := b.cfg.Install(ctx, b.start.GetVendor())
@@ -215,8 +222,8 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 			return failAgent("the agent process ended while the start configuration was applied")
 		}
 	}
-	if launch.CredentialFile != "" {
-		b.watchCredential(ctx, credWatcher, credWatchErr)
+	if credWatcher != nil {
+		b.watchCredential(ctx, credWatcher)
 	}
 	if b.failed() {
 		return ExitEventLogFailed, false

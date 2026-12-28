@@ -3,6 +3,8 @@
 package bridge
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,9 +13,47 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/install"
 	acp "github.com/delinoio/mono/go/byoa/acp/wire"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
+
+func TestCredentialBaselineFailureIsReportedBeforeInstallationFailure(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t, codexAuthJSON)
+	authFile := filepath.Join(h.stateDir, "codex-home", "auth.json")
+	if err := os.Chmod(authFile, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(authFile); err == nil {
+		t.Skip("the test process can read a file without read permissions")
+	} else if !errors.Is(err, os.ErrPermission) {
+		t.Fatal(err)
+	}
+	h.cfg.Install = func(context.Context, sandcrewv1.AgentVendor) (install.Result, error) {
+		return install.Result{}, errors.New("installer failed")
+	}
+
+	h.run()
+	if code := h.wait(); code != ExitStartFailed {
+		t.Fatalf("exit code = %d, want %d", code, ExitStartFailed)
+	}
+	events := h.events()
+	if got := kinds(events); !slices.Equal(got, []string{"hello", "session_state", "bridge_error", "bridge_error"}) {
+		t.Fatalf("start events = %v", got)
+	}
+	if state := events[1].GetSessionState().GetState(); state != sandcrewv1.AgentActivity_AGENT_ACTIVITY_STARTING {
+		t.Fatalf("first session state = %s, want STARTING", state)
+	}
+	if got := events[2].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_CREDENTIAL_WATCH_FAILED {
+		t.Errorf("first error kind = %s, want CREDENTIAL_WATCH_FAILED", got)
+	}
+	if got := events[3].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
+		t.Errorf("terminal error kind = %s, want AGENT_INSTALL_FAILED", got)
+	}
+	h.checkLog()
+}
 
 // startEnd is how a start ends before the credential watcher runs.
 type startEnd int

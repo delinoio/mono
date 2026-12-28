@@ -13,7 +13,7 @@ import (
 
 // holdCredential records watcher, which does not run yet, so that
 // flushCredential can check the file when the start ends before
-// watchCredential runs it. A nil watcher (the first read failed) is ignored.
+// watchCredential runs it.
 func (b *Bridge) holdCredential(watcher *credwatch.Watcher) {
 	b.credMu.Lock()
 	defer b.credMu.Unlock()
@@ -27,14 +27,9 @@ func (b *Bridge) reportCredentialWatchFailed(err error) {
 	b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_CREDENTIAL_WATCH_FAILED, "the credential file cannot be watched")
 }
 
-// watchCredential runs watcher, which was created with err before the
-// agent started.
-func (b *Bridge) watchCredential(ctx context.Context, watcher *credwatch.Watcher, err error) {
-	watchFailed := b.reportCredentialWatchFailed
-	if err != nil {
-		watchFailed(err)
-		return
-	}
+// watchCredential runs the watcher whose baseline was read before the agent
+// started.
+func (b *Bridge) watchCredential(ctx context.Context, watcher *credwatch.Watcher) {
 	watchCtx, stop := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	b.credMu.Lock()
@@ -44,7 +39,7 @@ func (b *Bridge) watchCredential(ctx context.Context, watcher *credwatch.Watcher
 		defer close(stopped)
 		b.cfg.RunCredentialWatcher(watchCtx, watcher, credwatch.Handlers{
 			Change: b.emitCredentialUpdate,
-			Error:  watchFailed,
+			Error:  b.reportCredentialWatchFailed,
 			PollingOnly: func(err error) {
 				b.logger.Warn("credential file notifications are not available; polling only", "error", err, "check_interval", b.cfg.CredentialInterval.String())
 			},
