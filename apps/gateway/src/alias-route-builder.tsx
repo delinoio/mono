@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useRef, useState, type SubmitEvent } from "react";
 import { asArray, asRecord, BadgeTone } from "./format";
+import { attemptOrder } from "./alias-route-order";
 import { type Values } from "./operations";
 import { t } from "./i18n";
 import { Badge } from "./ui";
@@ -32,6 +33,9 @@ interface RouteDraft {
   InputUSD: string;
   OutputUSD: string;
   Free: boolean;
+  // Lower numbers run first. Empty keeps the default, 0.
+  Priority: string;
+  KeyPriority: string;
   // Stored route settings that the form does not show.
   hidden: Values;
 }
@@ -50,6 +54,8 @@ function emptyRoute(id: number): RouteDraft {
     InputUSD: "",
     OutputUSD: "",
     Free: false,
+    Priority: "",
+    KeyPriority: "",
     hidden: {},
   };
 }
@@ -65,6 +71,8 @@ function routeDraft(route: Values, id: number): RouteDraft {
     InputUSD,
     OutputUSD,
     Free,
+    Priority,
+    KeyPriority,
     ...hidden
   } = route;
   const features = Array.isArray(Features) ? Features.map(String) : [];
@@ -82,6 +90,8 @@ function routeDraft(route: Values, id: number): RouteDraft {
     InputUSD: String(InputUSD ?? ""),
     OutputUSD: String(OutputUSD ?? ""),
     Free: Boolean(Free),
+    Priority: Priority != null ? String(Priority) : "",
+    KeyPriority: KeyPriority != null ? String(KeyPriority) : "",
     hidden,
   };
 }
@@ -107,6 +117,32 @@ const providerFields = [
   "KeyPriority",
   "Weight",
 ];
+
+/** An integer from a field: null when it is empty, undefined when it is not one. */
+function wholeNumber(value: string): number | null | undefined {
+  const text = value.trim();
+  if (!text) return null;
+  const number = Number(text);
+  return Number.isSafeInteger(number) ? number : undefined;
+}
+
+/**
+ * The position of each draft in the order the gateway tries the routes. The
+ * route chain labels and the list on Aliases use the same order.
+ */
+function attemptRanks(drafts: RouteDraft[]): Map<number, number> {
+  const ranked = drafts.map((draft) => ({
+    id: draft.id,
+    Priority: Number(draft.Priority.trim() || 0),
+    KeyPriority:
+      draft.Target === RouteTarget.Provider
+        ? Number(draft.KeyPriority.trim() || 0)
+        : 0,
+    // A pool route drops its weight when the form submits.
+    Weight: draft.Target === RouteTarget.Provider ? draft.hidden.Weight : 0,
+  }));
+  return new Map(attemptOrder(ranked).map((item, rank) => [item.id, rank]));
+}
 
 export function AliasRouteBuilder({
   initial,
@@ -151,6 +187,8 @@ export function AliasRouteBuilder({
         providerFields.includes(invalidField) &&
         validatedRoute.Target !== RouteTarget.Provider) ||
       (invalidField === "Pool" && validatedRoute.Target !== RouteTarget.Pool));
+
+  const ranks = attemptRanks(routes);
 
   function updateRoute(index: number, patch: Partial<RouteDraft>) {
     setRoutes((current) =>
@@ -209,8 +247,25 @@ export function AliasRouteBuilder({
         Model: r.Model.trim(),
         Context: ctx,
       };
+      const priority = wholeNumber(r.Priority);
+      const keyPriority = wholeNumber(r.KeyPriority);
+      if (priority === undefined || (!pooled && keyPriority === undefined)) {
+        setLocalError(
+          t(
+            priority === undefined
+              ? "aliasForm.routePriorityNeedsAWholeNumber"
+              : "aliasForm.routeKeyPriorityNeedsAWholeNumber",
+            { number: i + 1 },
+          ),
+        );
+        return;
+      }
+      if (priority !== null) entry.Priority = priority;
       if (pooled) for (const field of providerFields) delete entry[field];
-      else if (r.Key.trim()) entry.Key = r.Key.trim();
+      else {
+        if (r.Key.trim()) entry.Key = r.Key.trim();
+        if (keyPriority !== null) entry.KeyPriority = keyPriority;
+      }
       if (
         r.Features === r.storedFeatures.text &&
         r.storedFeatures.list.length
@@ -266,183 +321,214 @@ export function AliasRouteBuilder({
         />
       </label>
       <div className="route-builder-list">
-        {routes.map((route, index) => (
-          <fieldset className="route-builder-card" key={route.id}>
-            <div className="route-builder-head">
-              <div className="row">
-                <Badge
-                  tone={index === 0 ? BadgeTone.Accent : BadgeTone.Neutral}
-                >
-                  {index === 0
-                    ? t("common.n1Primary")
-                    : t("aliasForm.fallback", { number: index + 1 })}
-                </Badge>
+        {routes.map((route, index) => {
+          const rank = ranks.get(route.id) ?? index;
+          return (
+            <fieldset className="route-builder-card" key={route.id}>
+              <div className="route-builder-head">
+                <div className="row">
+                  <Badge
+                    tone={rank === 0 ? BadgeTone.Accent : BadgeTone.Neutral}
+                  >
+                    {rank === 0
+                      ? t("common.n1Primary")
+                      : t("aliasForm.fallback", { number: rank + 1 })}
+                  </Badge>
+                </div>
+                <div className="row">
+                  {index > 0 && (
+                    <button
+                      type="button"
+                      className="ghost small"
+                      onClick={() => moveRoute(index, -1)}
+                    >
+                      {t("aliasForm.moveUp")}
+                    </button>
+                  )}
+                  {index < routes.length - 1 && (
+                    <button
+                      type="button"
+                      className="ghost small"
+                      onClick={() => moveRoute(index, 1)}
+                    >
+                      {t("aliasForm.moveDown")}
+                    </button>
+                  )}
+                  {routes.length > 1 && (
+                    <button
+                      type="button"
+                      className="danger-subtle small"
+                      onClick={() =>
+                        setRoutes((curr) => curr.filter((_, i) => i !== index))
+                      }
+                    >
+                      {t("aliasForm.remove")}
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="row">
-                {index > 0 && (
-                  <button
-                    type="button"
-                    className="ghost small"
-                    onClick={() => moveRoute(index, -1)}
-                  >
-                    {t("aliasForm.moveUp")}
-                  </button>
-                )}
-                {index < routes.length - 1 && (
-                  <button
-                    type="button"
-                    className="ghost small"
-                    onClick={() => moveRoute(index, 1)}
-                  >
-                    {t("aliasForm.moveDown")}
-                  </button>
-                )}
-                {routes.length > 1 && (
-                  <button
-                    type="button"
-                    className="danger-subtle small"
-                    onClick={() =>
-                      setRoutes((curr) => curr.filter((_, i) => i !== index))
+              <div className="form-grid-2">
+                <label>
+                  <span>{t("aliasForm.routeTo")}</span>
+                  <select
+                    value={route.Target}
+                    onChange={(e) =>
+                      retarget(index, route, e.target.value as RouteTarget)
                     }
                   >
-                    {t("aliasForm.remove")}
-                  </button>
+                    <option value={RouteTarget.Provider}>
+                      {t("common.provider")}
+                    </option>
+                    <option value={RouteTarget.Pool}>
+                      {t("aliasForm.accountPool")}
+                    </option>
+                  </select>
+                </label>
+                {route.Target === RouteTarget.Pool ? (
+                  <label>
+                    <span>{t("aliasForm.poolName")}</span>
+                    <input
+                      required
+                      spellCheck={false}
+                      placeholder="coding-pool"
+                      value={route.Pool}
+                      onChange={(e) =>
+                        updateRoute(index, { Pool: e.target.value })
+                      }
+                    />
+                  </label>
+                ) : (
+                  <label>
+                    <span>{t("aliasForm.providerName")}</span>
+                    <input
+                      required
+                      spellCheck={false}
+                      placeholder="openai"
+                      value={route.Provider}
+                      onChange={(e) =>
+                        updateRoute(index, { Provider: e.target.value })
+                      }
+                    />
+                  </label>
                 )}
-              </div>
-            </div>
-            <div className="form-grid-2">
-              <label>
-                <span>{t("aliasForm.routeTo")}</span>
-                <select
-                  value={route.Target}
-                  onChange={(e) =>
-                    retarget(index, route, e.target.value as RouteTarget)
-                  }
-                >
-                  <option value={RouteTarget.Provider}>
-                    {t("common.provider")}
-                  </option>
-                  <option value={RouteTarget.Pool}>
-                    {t("aliasForm.accountPool")}
-                  </option>
-                </select>
-              </label>
-              {route.Target === RouteTarget.Pool ? (
                 <label>
-                  <span>{t("aliasForm.poolName")}</span>
+                  <span>{t("aliasForm.upstreamModel")}</span>
                   <input
                     required
                     spellCheck={false}
-                    placeholder="coding-pool"
-                    value={route.Pool}
+                    placeholder="gpt-5"
+                    value={route.Model}
                     onChange={(e) =>
-                      updateRoute(index, { Pool: e.target.value })
+                      updateRoute(index, { Model: e.target.value })
                     }
                   />
                 </label>
-              ) : (
+                {route.Target === RouteTarget.Provider && (
+                  <label>
+                    <span>{t("aliasForm.providerKeyNameOptional")}</span>
+                    <input
+                      spellCheck={false}
+                      placeholder="prod-openai"
+                      value={route.Key}
+                      onChange={(e) =>
+                        updateRoute(index, { Key: e.target.value })
+                      }
+                    />
+                  </label>
+                )}
                 <label>
-                  <span>{t("aliasForm.providerName")}</span>
+                  <span>
+                    {route.Target === RouteTarget.Pool
+                      ? t("aliasForm.contextLimitInTokens0")
+                      : t("aliasForm.contextLimitInTokens")}
+                  </span>
                   <input
+                    type="number"
+                    min={0}
                     required
-                    spellCheck={false}
-                    placeholder="openai"
-                    value={route.Provider}
+                    value={route.Context}
                     onChange={(e) =>
-                      updateRoute(index, { Provider: e.target.value })
+                      updateRoute(index, { Context: e.target.value })
                     }
                   />
                 </label>
-              )}
-              <label>
-                <span>{t("aliasForm.upstreamModel")}</span>
-                <input
-                  required
-                  spellCheck={false}
-                  placeholder="gpt-5"
-                  value={route.Model}
-                  onChange={(e) =>
-                    updateRoute(index, { Model: e.target.value })
-                  }
-                />
-              </label>
-              {route.Target === RouteTarget.Provider && (
                 <label>
-                  <span>{t("aliasForm.providerKeyNameOptional")}</span>
+                  <span>{t("aliasForm.inputUsdPerTokenOptional")}</span>
                   <input
                     spellCheck={false}
-                    placeholder="prod-openai"
-                    value={route.Key}
+                    placeholder="0.0000025"
+                    value={route.InputUSD}
                     onChange={(e) =>
-                      updateRoute(index, { Key: e.target.value })
+                      updateRoute(index, { InputUSD: e.target.value })
                     }
                   />
                 </label>
-              )}
-              <label>
-                <span>
-                  {route.Target === RouteTarget.Pool
-                    ? t("aliasForm.contextLimitInTokens0")
-                    : t("aliasForm.contextLimitInTokens")}
-                </span>
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  value={route.Context}
-                  onChange={(e) =>
-                    updateRoute(index, { Context: e.target.value })
-                  }
-                />
-              </label>
-              <label>
-                <span>{t("aliasForm.inputUsdPerTokenOptional")}</span>
-                <input
-                  spellCheck={false}
-                  placeholder="0.0000025"
-                  value={route.InputUSD}
-                  onChange={(e) =>
-                    updateRoute(index, { InputUSD: e.target.value })
-                  }
-                />
-              </label>
-              <label>
-                <span>{t("aliasForm.outputUsdPerTokenOptional")}</span>
-                <input
-                  spellCheck={false}
-                  placeholder="0.00001"
-                  value={route.OutputUSD}
-                  onChange={(e) =>
-                    updateRoute(index, { OutputUSD: e.target.value })
-                  }
-                />
-              </label>
-            </div>
-            <div className="form-grid-2">
-              <label>
-                <span>{t("aliasForm.featuresCommaSeparatedOptional")}</span>
-                <input
-                  spellCheck={false}
-                  placeholder="tools, vision"
-                  value={route.Features}
-                  onChange={(e) =>
-                    updateRoute(index, { Features: e.target.value })
-                  }
-                />
-              </label>
-              <label className="field-check">
-                <span>{t("aliasForm.thisModelIsFreeOptional")}</span>
-                <input
-                  type="checkbox"
-                  checked={route.Free}
-                  onChange={(e) =>
-                    updateRoute(index, { Free: e.target.checked })
-                  }
-                />
-              </label>
-            </div>
-          </fieldset>
-        ))}
+                <label>
+                  <span>{t("aliasForm.outputUsdPerTokenOptional")}</span>
+                  <input
+                    spellCheck={false}
+                    placeholder="0.00001"
+                    value={route.OutputUSD}
+                    onChange={(e) =>
+                      updateRoute(index, { OutputUSD: e.target.value })
+                    }
+                  />
+                </label>
+              </div>
+              <div className="form-grid-2">
+                <label>
+                  <span>{t("aliasForm.priorityOptional")}</span>
+                  <input
+                    inputMode="numeric"
+                    spellCheck={false}
+                    placeholder="0"
+                    value={route.Priority}
+                    onChange={(e) =>
+                      updateRoute(index, { Priority: e.target.value })
+                    }
+                  />
+                </label>
+                {route.Target === RouteTarget.Provider && (
+                  <label>
+                    <span>{t("aliasForm.keyPriorityOptional")}</span>
+                    <input
+                      inputMode="numeric"
+                      spellCheck={false}
+                      placeholder="0"
+                      value={route.KeyPriority}
+                      onChange={(e) =>
+                        updateRoute(index, { KeyPriority: e.target.value })
+                      }
+                    />
+                  </label>
+                )}
+              </div>
+              <div className="form-grid-2">
+                <label>
+                  <span>{t("aliasForm.featuresCommaSeparatedOptional")}</span>
+                  <input
+                    spellCheck={false}
+                    placeholder="tools, vision"
+                    value={route.Features}
+                    onChange={(e) =>
+                      updateRoute(index, { Features: e.target.value })
+                    }
+                  />
+                </label>
+                <label className="field-check">
+                  <span>{t("aliasForm.thisModelIsFreeOptional")}</span>
+                  <input
+                    type="checkbox"
+                    checked={route.Free}
+                    onChange={(e) =>
+                      updateRoute(index, { Free: e.target.checked })
+                    }
+                  />
+                </label>
+              </div>
+            </fieldset>
+          );
+        })}
       </div>
       <div>
         <button
