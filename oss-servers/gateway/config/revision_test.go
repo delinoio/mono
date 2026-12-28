@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/oss-servers/gateway/schema"
 )
 
 func TestParseRejectsAmbiguousAndSensitiveDocuments(t *testing.T) {
@@ -30,6 +32,27 @@ func TestParseRejectsAmbiguousAndSensitiveDocuments(t *testing.T) {
 	}
 }
 
+func TestParseRejectsFoldedDuplicateKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+	}{
+		{"keys", "Keys: {}\nKeyſ: {}"},
+		{"customers", "Cuſtomers: {}\nCustomers: {}"},
+		{"providers", "providers: {}\nProviderſ: {}"},
+		{"nested provider fields", "Providers:\n  p:\n    BaseURL: 'https://example.com'\n    BaſeURL: 'https://example.test'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := Parse(tc.source)
+			var problem *schema.Error
+			const diagnostic = "This mapping has the same key more than once. Upper and lower case do not differ. See line "
+			if b != nil || !errors.Is(err, ErrInvalid) || !errors.As(err, &problem) || problem.Field != "/YAML" || !strings.HasPrefix(problem.Message, diagnostic) {
+				t.Fatalf("expected duplicate-key diagnostic, got %v (%+v)", err, problem)
+			}
+		})
+	}
+}
+
 func TestParseAcceptsNamesAndPatterns(t *testing.T) {
 	for _, source := range []string{
 		`Policy: {Guard: {Rules: [{ID: r, Action: mask, Pattern: 'https?://\S+'}]}}`,
@@ -38,6 +61,7 @@ func TestParseAcceptsNamesAndPatterns(t *testing.T) {
 		"Providers: {token: {Name: token, Mock: true, Steps: [{Body: '{\"url\":\"https://example.com/?a=1\"}'}]}}",
 		"Providers: {Headers: {Name: Headers, BaseURL: 'https://example.com/v1'}}",
 		"Aliases: {token: {Name: token}, Password: {Name: Password}}\nDefaultAlias: token",
+		"Aliaſes: {paſſword: {Name: paſſword}}\nDefaultAlias: paſſword",
 		"Aliases: {api-key: {Name: api-key, Rules: [{Name: r, Keywords: ['https://example.com/?q=1']}]}}",
 		"Customers: {token: {Customer: token}, api_key: {Customer: api_key}}",
 		"Queue: {Priorities: {secret: 1}}",
@@ -54,6 +78,8 @@ func TestParseRejectsCredentialsInKnownSections(t *testing.T) {
 		"providers: {p: {name: p, baseUrl: 'https://example.com?key=do-not-print'}}",
 		"Providers: {p: {Name: p, ApiKey: do-not-print}}",
 		"Aliases: {token: {Name: token, password: do-not-print}}",
+		"Aliases: {named: {Name: named, paſſword: do-not-print}}",
+		"Providers: {p: {Name: p, 'API ſecret': do-not-print}}",
 		"Customers: {token: {Guard: {Rules: [{secret: do-not-print}]}}}",
 		"Policy: {token: do-not-print}",
 		"Queue: {Priorities: {a: 1}, token: do-not-print}",
@@ -129,6 +155,29 @@ func TestConfirmedRevisions(t *testing.T) {
 	}
 	if _, _, err = state.Execute("b", "owner", "config.history", []byte("{}"), now, live, validate); err != ErrInvalid {
 		t.Fatal("cross-tenant history")
+	}
+}
+
+func TestRollbackKeepsStoredFoldedDuplicateKeys(t *testing.T) {
+	old := json.RawMessage(`{"Keys":{},"Keyſ":{}}`)
+	state := State{Workspace: "a", Revisions: []Revision{{Version: 1, Document: old}}}
+	now := time.Now()
+	validate := func(doc json.RawMessage) error {
+		var settings struct{ Keys map[string]struct{} }
+		return json.Unmarshal(doc, &settings)
+	}
+	current := json.RawMessage(`{"Keys":{}}`)
+	result, next, err := state.Execute("a", "owner", "config.rollback", []byte(`{"Version":1}`), now, current, validate)
+	if err != nil || next != nil || len(state.Revisions) != 1 {
+		t.Fatalf("rollback preview failed: %v", err)
+	}
+	input, err := json.Marshal(request{Version: 1, Confirmation: result.(Preview).Confirmation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, next, err = state.Execute("a", "owner", "config.rollback", input, now, current, validate)
+	if err != nil || !bytes.Equal(next, old) || len(state.Revisions) != 2 || !bytes.Equal(state.Revisions[0].Document, old) {
+		t.Fatalf("rollback did not preserve the historical document: %v", err)
 	}
 }
 

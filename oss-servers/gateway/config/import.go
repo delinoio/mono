@@ -58,7 +58,7 @@ func validName(name string) bool {
 }
 
 func Import(source string) (ImportReport, error) {
-	data, err := yamlObject(source)
+	data, err := yamlObject(source, strings.ToLower)
 	if err != nil {
 		return ImportReport{}, err
 	}
