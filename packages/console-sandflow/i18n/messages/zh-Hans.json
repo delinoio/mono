@@ -21,6 +21,7 @@
   "organization": "组织",
   "profile": "Linux 运行器配置",
   "profileRequired": "请选择 Linux 运行器配置后再保存。",
+  "entryMissing": "请让模块以 async 默认导出开头，例如 export default async function。否则无法启动运行。",
   "profileUnavailable": "此 Linux 运行器配置已不可用。请选择其他 Linux 运行器配置后再保存。",
   "vendor": "智能体",
   "profileHint": "如需使用智能体，请在 SandCrew 中允许使用该配置。TypeScript 需要沙箱中安装 SJE。",

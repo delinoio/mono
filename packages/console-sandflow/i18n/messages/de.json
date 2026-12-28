@@ -21,6 +21,7 @@
   "organization": "Organisation",
   "profile": "Linux-Runner-Profil",
   "profileRequired": "Wählen Sie zum Speichern ein Linux-Runner-Profil aus.",
+  "entryMissing": "Beginnen Sie das Modul mit einem asynchronen Default-Export, zum Beispiel export default async function. Ohne ihn lässt sich kein Lauf starten.",
   "profileUnavailable": "Dieses Linux-Runner-Profil ist nicht mehr verfügbar. Wählen Sie zum Speichern ein anderes Linux-Runner-Profil aus.",
   "vendor": "Agent",
   "profileHint": "Lassen Sie das Profil in SandCrew zu, um Agenten zu verwenden. TypeScript erfordert SJE in der Sandbox.",

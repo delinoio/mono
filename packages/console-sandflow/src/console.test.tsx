@@ -225,6 +225,78 @@ test.each([true, false])(
 );
 
 test.each([
+  ["const draft = 1;", false],
+  ["export default function workflow() {}", false],
+  ["const x = 1;\nexport default async function workflow() {}", false],
+  ["export default async function workflow() {}", true],
+  ["// Release check\n/* notes */\n  export default async () => {};", true],
+])(
+  "flags a TypeScript module %j without an async default export before saving",
+  async (source, runnable) => {
+    const saved: string[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      saveWorkflow: ({ workflow }) => {
+        saved.push(workflow?.source ?? "");
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByText("Linux dev");
+    enter(messages.mode, String(Mode.TYPESCRIPT));
+    enter(messages.name, "Release check");
+    enter(messages.profile, "linux");
+    fireEvent.change(screen.getByRole("textbox", { name: "TypeScript" }), {
+      target: { value: source },
+    });
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    if (runnable) {
+      expect(screen.queryByText(messages.entryMissing)).toBeNull();
+      fireEvent.click(save);
+      await screen.findByText(/not saved/);
+      expect(saved).toEqual([source]);
+    } else {
+      const message = screen.getByText(messages.entryMissing);
+      expect(
+        screen
+          .getByRole("textbox", { name: "TypeScript" })
+          .getAttribute("aria-describedby"),
+      ).toBe(message.id);
+      expect(save.disabled).toBe(true);
+      fireEvent.submit(save.closest("form") as HTMLFormElement);
+      expect(saved).toEqual([]);
+    }
+  },
+);
+
+test.each([
+  ["whitespace", " ".repeat(100_000)],
+  ["empty block comments", "/**/".repeat(10_000)],
+  ["line comments", "// note\n".repeat(10_000)],
+])(
+  "flags a TypeScript module with long %s and no default export without freezing",
+  async (_prefix, filler) => {
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+    });
+    await screen.findByText("Linux dev");
+    enter(messages.mode, String(Mode.TYPESCRIPT));
+    fireEvent.change(screen.getByRole("textbox", { name: "TypeScript" }), {
+      target: { value: `${filler}const draft = 1;` },
+    });
+    expect(screen.getByText(messages.entryMissing)).toBeTruthy();
+  },
+  5_000,
+);
+
+test.each([
   ["한", 66, true],
   ["한", 67, false],
   ["a", 200, true],

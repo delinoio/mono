@@ -37,6 +37,19 @@ const methods = WorkflowService.method;
 // SaveWorkflow limits a name and an event name to 200 UTF-8 bytes, not
 // characters.
 const nameByteLimit = 200;
+// The SandFlow worker builds a program only from a module whose first
+// statement is an async default export. This mirrors ENTRY in
+// servers/sandflow-api/worker/src/replay.rs: keep both in step.
+// The worker uses Rust's linear-time regex engine, but JavaScript backtracks.
+// A nested `\s+` inside the repeated group, or a block comment that can grow to
+// a later `*/`, makes a failed match take exponential time. So the pattern
+// consumes one whitespace character per step and fixes each block comment with
+// a lookahead and a backreference (an atomic group). Remove this workaround
+// when the editor can match with a linear-time regex engine. A stray `*/`
+// after a block comment now ends the prefix, where the worker could extend the
+// comment to it; such a source is not valid TypeScript.
+const typescriptEntry =
+  /^(?:\s|\/\/[^\n]*\n|(?=(\/\*[\s\S]*?\*\/))\1)*export\s+default\s+async\b/;
 // SaveWorkflow stores nothing when it fails with one of these codes. Any other
 // failure, such as a lost response, can follow a stored workflow.
 const storedNothing: ReadonlySet<Code> = new Set([
@@ -371,6 +384,10 @@ function Editor({
     !profiles.options.some(([id]) => id === draft.runnerProfileId),
   );
   const profileUnavailableId = useId();
+  // A TypeScript module without the async default export cannot start a run,
+  // so the editor flags it before Save presents the workflow as runnable.
+  const entryMissing = !goal && !typescriptEntry.test(draft.source);
+  const entryMissingId = useId();
   // Save stays disabled without a profile, so the form says why.
   const profileMissing = !draft.runnerProfileId || profileUnavailable;
   const nameField = useRef<HTMLDivElement>(null);
@@ -446,7 +463,8 @@ function Editor({
       className="stack"
       onSubmit={(event) => {
         event.preventDefault();
-        if (save.isPending || conflicted || profileMissing) return;
+        if (save.isPending || conflicted || profileMissing || entryMissing)
+          return;
         if (nameTooLong || nameBlank) {
           // An error from an earlier attempt does not describe this draft.
           save.reset();
@@ -500,17 +518,26 @@ function Editor({
             </select>
           </label>
         </div>
-        <label>
-          {goal ? t("goal") : "TypeScript"}
-          <textarea
-            rows={goal ? 5 : 11}
-            spellCheck={goal}
-            className={goal ? "" : "code"}
-            required
-            value={draft.source}
-            onChange={(e) => update({ source: e.target.value })}
-          />
-        </label>
+        <div className="stack compact">
+          <label>
+            {goal ? t("goal") : "TypeScript"}
+            <textarea
+              rows={goal ? 5 : 11}
+              spellCheck={goal}
+              className={goal ? "" : "code"}
+              required
+              aria-invalid={entryMissing ? true : undefined}
+              aria-describedby={entryMissing ? entryMissingId : undefined}
+              value={draft.source}
+              onChange={(e) => update({ source: e.target.value })}
+            />
+          </label>
+          {entryMissing && draft.source.trim() && (
+            <small id={entryMissingId} className="field-error" role="status">
+              {t("entryMissing")}
+            </small>
+          )}
+        </div>
         {goal ? (
           <>
             <label>
@@ -640,7 +667,9 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         <div>
           <Button
             type="submit"
-            disabled={save.isPending || profileMissing || conflicted}
+            disabled={
+              save.isPending || profileMissing || conflicted || entryMissing
+            }
             aria-describedby={
               profileUnavailable
                 ? profileUnavailableId
