@@ -93,12 +93,12 @@ function CommandLine({ command }: { command: string }) {
 function AgentRow({ agent }: { agent: AgentView }) {
   const messages = useMessages();
   const { attempt, loggingOut } = useLogin(agent.agent);
-  // Holds the state in which the user opened the details, so that another
-  // state closes them.
   const [opened, setOpened] = useState<AgentState>();
   const details = useId();
   const focus = useFocusFallback<HTMLDivElement>();
   const open = opened === agent.state;
+  // Forget the opening on a state change so returning to that state stays closed.
+  if (opened !== undefined && !open) setOpened(undefined);
   const toggle = () => setOpened(open ? undefined : agent.state);
 
   let label: string | undefined;
