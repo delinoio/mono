@@ -1002,7 +1002,7 @@ describe("cancellation confirmation after a subscription refresh", () => {
     // The page formats the period end in the time zone of the browser, so
     // derive the date there instead of assuming the zone of the host.
     const periodEnd = await browser.evaluate(() =>
-      new Date("2026-12-01T00:00:00Z").toLocaleDateString("en", {
+      new Date("2099-12-01T00:00:00Z").toLocaleDateString("en", {
         dateStyle: "medium",
       }),
     );

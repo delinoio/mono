@@ -170,6 +170,7 @@
   "subscription.pending": "Waiting for Polar to confirm the first payment. This page updates when the payment is confirmed. If you closed the checkout before paying, continue the checkout.",
   "subscription.pastDue": "Your subscription is paused or a renewal payment is overdue.",
   "subscription.endsOn": "Ends on {date}.",
+  "subscription.endedOn": "This subscription ended on {date}. Linked organizations cannot use paid features, and it can no longer be resumed.",
   "subscription.renewsOn": "Renews on {date}.",
   "subscription.continueCheckout": "Continue checkout",
   "subscription.start": "Start subscription",

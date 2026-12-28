@@ -148,6 +148,7 @@
   "subscription.pending": "Die Bestätigung der ersten Zahlung durch Polar steht noch aus. Diese Seite wird aktualisiert, sobald die Zahlung bestätigt ist. Wenn Sie die Kaufabwicklung vor der Zahlung geschlossen haben, setzen Sie sie fort.",
   "subscription.pastDue": "Ihr Abonnement ist pausiert oder eine Verlängerungszahlung ist überfällig.",
   "subscription.endsOn": "Endet am {date}.",
+  "subscription.endedOn": "Dieses Abonnement ist am {date} ausgelaufen. Verknüpfte Organisationen können keine kostenpflichtigen Funktionen nutzen, und es kann nicht mehr fortgesetzt werden.",
   "subscription.renewsOn": "Wird am {date} verlängert.",
   "subscription.continueCheckout": "Kaufabwicklung fortsetzen",
   "subscription.start": "Abonnement abschließen",

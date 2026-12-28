@@ -264,7 +264,7 @@ describe("subscription", () => {
       if (failure !== undefined)
         api.failNext.set("ResumeSubscription", failure);
     });
-    await screen.findByText(/Ends on Dec 1, 2026/);
+    await screen.findByText(/Ends on Dec 1, 2099/);
     await click(screen.getByRole("button", { name: "Resume subscription" }));
     return rendered;
   }
@@ -272,7 +272,7 @@ describe("subscription", () => {
   test("an ended session offers sign-in and keeps the subscription", async () => {
     const { api, signIns } = await resume(unauthenticated());
     expectSessionNotice();
-    expect(screen.getByText(/Ends on Dec 1, 2026/)).toBeTruthy();
+    expect(screen.getByText(/Ends on Dec 1, 2099/)).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Resume subscription" }),
     ).toBeTruthy();
@@ -288,7 +288,7 @@ describe("subscription", () => {
     const notice = document.querySelector(".notice-error")!;
     const loaded = [
       screen.getByRole("heading", { name: "Subscription" }),
-      screen.getByText(/Ends on Dec 1, 2026/),
+      screen.getByText(/Ends on Dec 1, 2099/),
     ];
     for (const element of loaded) {
       // The notice precedes the element in document order.
@@ -312,7 +312,7 @@ describe("subscription", () => {
   test("a successful resume keeps its success and refresh behavior", async () => {
     const { api } = await resume(undefined);
     expect(calls(api, "ResumeSubscription")).toHaveLength(1);
-    expect(await screen.findByText(/Renews on Dec 1, 2026/)).toBeTruthy();
+    expect(await screen.findByText(/Renews on Dec 1, 2099/)).toBeTruthy();
     expect(screen.queryByRole("button", SIGN_IN)).toBeNull();
   });
 
@@ -320,7 +320,7 @@ describe("subscription", () => {
     await resume(unauthenticated());
     expectSessionNotice();
     await click(screen.getByRole("button", { name: "Resume subscription" }));
-    expect(await screen.findByText(/Renews on Dec 1, 2026/)).toBeTruthy();
+    expect(await screen.findByText(/Renews on Dec 1, 2099/)).toBeTruthy();
     expect(document.querySelector(".notice-error")).toBeNull();
   });
 });

@@ -148,6 +148,7 @@
   "subscription.pending": "初回のお支払いをPolarが確認するまでお待ちください。お支払いが確認されると、このページが更新されます。お支払い前に決済画面を閉じた場合は、決済手続きを再開してください。",
   "subscription.pastDue": "サブスクリプションが一時停止中か、更新のお支払いが期限を過ぎています。",
   "subscription.endsOn": "{date}に終了します。",
+  "subscription.endedOn": "このサブスクリプションは{date}に終了しました。連携している組織は有料機能を利用できず、再開することもできません。",
   "subscription.renewsOn": "{date}に更新されます。",
   "subscription.continueCheckout": "決済手続きを再開",
   "subscription.start": "サブスクリプションを開始",

@@ -312,7 +312,7 @@ function seedAccount(): FakeAccount {
     subscription: {
       status: SubscriptionStatus.ACTIVE,
       cancelAtPeriodEnd: false,
-      periodEnd: new Date("2026-12-01T00:00:00Z"),
+      periodEnd: new Date("2099-12-01T00:00:00Z"),
     },
     autoTopUp: {
       enabled: false,

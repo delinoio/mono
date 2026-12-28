@@ -923,7 +923,7 @@ describe("billing confirmations after a role refresh", () => {
     expect(calls(api, "CancelSubscription")).toEqual([
       expect.objectContaining({ billingAccountId: ACCOUNT_ID }),
     ]);
-    expect(await screen.findByText(/Ends on Dec 1, 2026/)).toBeTruthy();
+    expect(await screen.findByText(/Ends on Dec 1, 2099/)).toBeTruthy();
   });
 });
 
@@ -988,7 +988,7 @@ describe("subscription", () => {
 
   test("cancels at the period end and resumes", async () => {
     const { api } = await renderAccount(ADMIN);
-    expect(await screen.findByText(/Renews on Dec 1, 2026/)).toBeTruthy();
+    expect(await screen.findByText(/Renews on Dec 1, 2099/)).toBeTruthy();
     await click(screen.getByRole("button", { name: "Cancel subscription" }));
     const dialog = await screen.findByRole("alertdialog");
     await click(
@@ -996,11 +996,59 @@ describe("subscription", () => {
     );
     await settle(60);
     expect(calls(api, "CancelSubscription")).toHaveLength(1);
-    expect(await screen.findByText(/Ends on Dec 1, 2026/)).toBeTruthy();
+    expect(await screen.findByText(/Ends on Dec 1, 2099/)).toBeTruthy();
     await click(screen.getByRole("button", { name: "Resume subscription" }));
     await settle(60);
     expect(calls(api, "ResumeSubscription")).toHaveLength(1);
-    expect(await screen.findByText(/Renews on Dec 1, 2026/)).toBeTruthy();
+    expect(await screen.findByText(/Renews on Dec 1, 2099/)).toBeTruthy();
+  });
+
+  test.each([SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE])(
+    "refuses to resume after the paid period ended (status %s)",
+    async (status) => {
+      const api = createFakeApi();
+      api.accounts.get(ACCOUNT_ID)!.subscription = {
+        status,
+        cancelAtPeriodEnd: true,
+        periodEnd: new Date("2026-07-07T12:00:00Z"),
+      };
+      await renderAccount(ADMIN, { api });
+      expect(
+        await screen.findByText(
+          "This subscription ended on Jul 7, 2026. Linked organizations cannot use paid features, and it can no longer be resumed.",
+        ),
+      ).toBeTruthy();
+      expect(screen.queryByText(/Ends on/)).toBeNull();
+      const resume = screen.getByRole("button", {
+        name: "Resume subscription",
+      });
+      expect(resume.getAttribute("aria-disabled")).toBe("true");
+      await click(resume);
+      await settle(60);
+      expect(calls(api, "ResumeSubscription")).toEqual([]);
+    },
+  );
+
+  test("disables Resume when the paid period ends on an open page", async () => {
+    const api = createFakeApi();
+    api.accounts.get(ACCOUNT_ID)!.subscription = {
+      status: SubscriptionStatus.ACTIVE,
+      cancelAtPeriodEnd: true,
+      periodEnd: new Date(Date.now() + 1500),
+    };
+    await renderAccount(ADMIN, { api });
+    expect(await screen.findByText(/^Ends on/)).toBeTruthy();
+    const resume = screen.getByRole("button", { name: "Resume subscription" });
+    expect(resume.getAttribute("aria-disabled")).not.toBe("true");
+    expect(
+      await screen.findByText(/^This subscription ended on/, undefined, {
+        timeout: 4000,
+      }),
+    ).toBeTruthy();
+    expect(resume.getAttribute("aria-disabled")).toBe("true");
+    await click(resume);
+    await settle(60);
+    expect(calls(api, "ResumeSubscription")).toEqual([]);
   });
 
   test.each([

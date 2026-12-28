@@ -148,6 +148,7 @@
   "subscription.pending": "Aguardando a Polar confirmar o primeiro pagamento. Esta página é atualizada quando o pagamento é confirmado. Se você fechou a página de pagamento antes de pagar, retome o pagamento.",
   "subscription.pastDue": "Sua assinatura está pausada ou um pagamento de renovação está em atraso.",
   "subscription.endsOn": "Termina em {date}.",
+  "subscription.endedOn": "Esta assinatura terminou em {date}. As organizações vinculadas não podem usar os recursos pagos, e não é mais possível retomá-la.",
   "subscription.renewsOn": "Renova em {date}.",
   "subscription.continueCheckout": "Continuar para o pagamento",
   "subscription.start": "Iniciar assinatura",

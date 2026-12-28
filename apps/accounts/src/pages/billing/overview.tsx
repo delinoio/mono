@@ -7,6 +7,7 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
+import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { toast } from "delino-ui/toast";
@@ -25,6 +26,7 @@ import {
   RefetchNotice,
   Loading,
 } from "../../components/ui.tsx";
+import { useDeadline } from "../../deadline.ts";
 import { formatDate, labels } from "../../format.ts";
 import {
   CreditService,
@@ -316,6 +318,13 @@ function SubscriptionCard() {
   const canCancel = canPay && current && sub?.cancelAtPeriodEnd === false;
   const cancelOpen = canCancel && canceling;
   if (canceling && !cancelOpen) setCanceling(false);
+  // A scheduled cancellation ends the service at the period end, also while
+  // the stored status has yet to record it. Resume is possible only before.
+  const scheduledEnd = useDeadline(
+    current && sub?.cancelAtPeriodEnd && sub.currentPeriodEnd !== undefined
+      ? timestampMs(sub.currentPeriodEnd)
+      : undefined,
+  );
 
   // End the checkout lifetime as soon as a committed view loses payment
   // access, changes accounts, or unmounts. Keep the guard in the scope so
@@ -423,9 +432,11 @@ function SubscriptionCard() {
       {current && sub?.currentPeriodEnd !== undefined ? (
         <p>
           {t(
-            sub.cancelAtPeriodEnd
-              ? "subscription.endsOn"
-              : "subscription.renewsOn",
+            scheduledEnd.passed
+              ? "subscription.endedOn"
+              : sub.cancelAtPeriodEnd
+                ? "subscription.endsOn"
+                : "subscription.renewsOn",
             { date: formatDate(sub.currentPeriodEnd, lang) },
           )}
         </p>
@@ -458,7 +469,10 @@ function SubscriptionCard() {
           {current && sub!.cancelAtPeriodEnd ? (
             <Button
               pendingAnnouncement={t("common.loading")}
+              disabled={scheduledEnd.passed}
+              focusableWhenDisabled
               onClick={async () => {
+                if (scheduledEnd.check()) return;
                 try {
                   await resume.mutateAsync({ billingAccountId });
                   actionFailure.clear();
