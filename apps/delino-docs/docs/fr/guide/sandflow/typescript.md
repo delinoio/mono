@@ -1,10 +1,10 @@
-# Workflows TypeScript
+# Flux de travail TypeScript
 
 Choisissez TypeScript dans l’éditeur et sélectionnez un profil de session de développement Linux sur lequel SJE est installé. Utilisez un seul module qui exporte par défaut une fonction asynchrone. L’exécuteur fournit directement les fonctions et supprime les types sans les vérifier. N’importez pas de paquets et ne vous appuyez pas sur les variables globales de Node.js.
 
 ## Demander une approbation avant d’exécuter des commandes
 
-Enregistrez ce workflow et lancez-le avec `{"label":"test runner"}`. Refusez la demande d’approbation pour tester la sortie anticipée. Acceptez-la lors d’une deuxième exécution pour voir deux étapes dans le même groupe.
+Enregistrez ce flux de travail et lancez-le avec `{"label":"test runner"}`. Refusez la demande d’approbation pour tester la sortie anticipée. Acceptez-la lors d’une deuxième exécution pour voir deux étapes dans le même groupe.
 
 ```ts
 export default async function workflow(input: { label: string }) {

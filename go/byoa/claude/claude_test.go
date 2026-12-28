@@ -184,6 +184,15 @@ func TestRunEvents(t *testing.T) {
 	)
 }
 
+func TestProcessLogHasVersion(t *testing.T) {
+	var log byoatest.ProcessLog
+	d := New(byoatest.Use(t, "claude"), log.Log())
+	if result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "work"}, nil); result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	log.Expect(t, "2.1.352")
+}
+
 func TestRunArguments(t *testing.T) {
 	d := newDriver(t)
 	result := byoatest.Execute(t.Context(), d, agent.RunRequest{

@@ -106,7 +106,7 @@ SIGTERM 또는 SIGINT를 받으면 게이트웨이는 새 연결을 거부하고
 2. 데이터베이스를 매일 백업하며 [복원](/ko/guide/gateway/backup-upgrade#disaster)을 테스트했습니다.
 3. TLS가 활성화되어 있고 `/metrics`는 외부에 공개되지 않습니다.
 4. 워크스페이스에 [예산](/ko/guide/gateway/policies#budgets)이, 각 가상 키에 한도가 설정되어 있습니다.
-5. [상태 프로브](/ko/guide/gateway/routing#health)가 활성화되어 있거나 모델 목록이 없는 제공업체에 `Failures`를 설정했습니다.
+5. 모델 목록이 있는 제공업체에는 [상태 프로브](/ko/guide/gateway/routing#health)가 켜져 있습니다. 0.7.1 이하 버전에서는 그 밖의 제공업체에 `Failures`도 설정했습니다.
 6. 예산과 장애 [알림](/ko/guide/gateway/monitoring#alerts)이 팀에 전달됩니다.
 7. 애플리케이션은 결과가 불확실한 요청을 자동으로 [재시도](/ko/guide/gateway/applications#retries)하지 않습니다.
 

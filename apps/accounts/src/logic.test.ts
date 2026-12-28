@@ -667,6 +667,15 @@ describe("format", () => {
     expect(formatQuantity(5n, undefined)).toBe("5");
     expect(formatQuantity(1n, Meter.OWNSAND_CLASS_A_RPC)).toBe("1 call");
     expect(meterLabel("ownsand.class_b_rpc")).toBe("Class B API calls");
+    expect(formatQuantity(1n, Meter.SANDRUN_CI_JOB)).toBe("1 job");
+    expect(formatQuantity(2n, Meter.SANDFLOW_STEP)).toBe("2 steps");
+    expect(formatQuantity(10000n, Meter.GATEWAY_INFERENCE)).toBe(
+      "10,000 requests",
+    );
+    expect(formatQuantity(300n, Meter.SANDFLOW_R2_STORAGE)).toBe(
+      "300 byte-seconds",
+    );
+    expect(meterLabel("sandflow.r2_storage")).toBe("Run history storage");
     expect(meterLabel("other.meter")).toBe("other.meter");
   });
 

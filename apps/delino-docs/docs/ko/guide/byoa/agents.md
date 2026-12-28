@@ -85,7 +85,7 @@ BYOA는 에이전트를 직접 설치하거나 업데이트하지 않습니다. 
 - OpenCode에는 로그인이 필요 없는 모델이 있으므로 항상 준비 완료 상태로 표시됩니다. 다른 제공업체는 `opencode auth login`으로 추가하세요.
 - 권한 요청 모드로 실행할 때는 BYOA가 OpenCode의 일반 권한 규칙을 설정합니다. 사용자가 일반 규칙에서 거부한 작업도 권한 요청 대상으로 바뀝니다. 개별 OpenCode 에이전트의 규칙은 계속 적용됩니다.
 - BYOA는 OpenCode 1과 OpenCode 2에서 권한을 요청하도록 설정할 수 있습니다. 다른 메이저 버전에서는 호환성 문제로 권한 요청 모드 실행이 실패합니다.
-- OpenCode 2에서는 BYOA가 `OPENCODE_CONFIG_CONTENT` 환경 변수에 규칙을 추가합니다. 기존 값이 유효한 JSON이 아니면 실행이 실패합니다. OpenCode 1에서는 BYOA가 `OPENCODE_PERMISSION` 변수의 값을 대체합니다.
+- OpenCode 2에서는 BYOA가 `OPENCODE_CONFIG_CONTENT` 환경 변수에 규칙을 추가합니다. 기존 값이 유효한 JSON이 아니면 실행이 실패합니다. OpenCode 1에서는 `byoa` 0.2.5 이하가 `OPENCODE_PERMISSION` 변수의 값을 대체합니다. 이후 버전은 기존 값에 BYOA의 규칙을 추가하고 그 값의 `allow`를 `ask`로 바꾸며, 값이 유효하지 않으면 실행이 실패합니다.
 - BYOA는 사용 한도 초과와 다른 실패를 구분할 수 없습니다.
 
 ## 공급업체 약관 {#vendor-terms}

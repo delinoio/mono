@@ -99,6 +99,12 @@ func ServiceMeters(s accountsv1.ServiceId) []accountsv1.Meter {
 // ServiceDisplayName is the product name of a service in emails.
 func ServiceDisplayName(service string) string {
 	switch service {
+	case "sandrun":
+		return "SandRun"
+	case "sandflow":
+		return "SandFlow"
+	case "gateway":
+		return "Gateway Cloud"
 	case "ownsand":
 		return "OwnSand"
 	default:

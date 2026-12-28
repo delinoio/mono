@@ -96,7 +96,6 @@ export function useRequestIds() {
 }
 
 const MICRO_PER_CREDIT = 1_000n;
-const MICRO_PER_USD = 1_000_000n;
 
 /**
  * Formats micro-USD as Delino prepaid credits (1 USD = 1,000 credits, 1 credit
@@ -151,4 +150,3 @@ export function formatTimestamp(
 }
 
 export const MICRO_USD_PER_CREDIT = MICRO_PER_CREDIT;
-export const MICRO_USD_PER_USD = MICRO_PER_USD;

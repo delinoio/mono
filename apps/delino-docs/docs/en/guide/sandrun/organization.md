@@ -23,7 +23,7 @@ Nobody can read a saved credential. The console only shows when it was set.
 
 ## Invite a member
 
-In **Settings** → **Members**, a team owner or admin enters the member’s email address and shares the invitation link. The recipient must sign in with that verified primary email address and accept within 7 days.
+In **Settings** → **Members**, a team owner or admin enters the person's email address and shares the invitation link. The recipient must sign in with that verified primary email address and accept within 7 days.
 
 ## Change a role or remove a member
 

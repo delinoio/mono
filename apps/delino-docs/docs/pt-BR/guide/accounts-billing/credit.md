@@ -46,7 +46,7 @@ A página confirma que a Polar aceitou a recarga. O crédito aparece em **Saldo*
 
 Se a página informar que seu banco pede a confirmação do pagamento, nada foi cobrado ainda. Selecione **Confirmar pagamento** e confirme na página da Polar que é aberta. Depois disso, o crédito aparece em **Saldo**. O link funciona por uma hora. Se ele parar de funcionar, selecione **Tentar recarga novamente** para obter um novo.
 
-Se o resultado do pagamento for desconhecido, abra **Recarregar** novamente e selecione **Tentar recarga novamente**. A nova tentativa verifica a mesma recarga e não gera outra cobrança. Essa opção fica disponível por 24 horas, e somente enquanto você permanecer na página. Depois disso, consulte **Faturas** antes de selecionar **Fazer outra recarga**, pois uma nova recarga gera uma nova cobrança.
+Se o resultado do pagamento for desconhecido, abra **Recarregar** novamente e selecione **Tentar recarga novamente**. A nova tentativa verifica a mesma recarga e não gera outra cobrança. Essa opção fica disponível por 24 horas, e somente enquanto você permanecer na página. Depois disso, consulte **Faturas** antes de selecionar **Fazer outra recarga**, pois uma nova recarga gera uma nova cobrança. Às vezes, uma nova tentativa informa que não é mais possível tentar a recarga novamente. Essa tentativa não iniciou nenhuma cobrança, mas verifique **Faturas** antes de fazer outra recarga.
 
 ## Configurar a recarga automática {#automatic-top-up}
 

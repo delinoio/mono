@@ -3,7 +3,7 @@
 ## Ziel auswählen
 
 - **iPhone mit der Lino-App:** Wählen Sie im Teilen-Menü Lino aus und öffnen Sie Lino anschließend innerhalb von 15 Minuten. Sie können bis zu 24 Elemente teilen, darunter Text, Links, Fotos und Dateien. Ihr Entwurf im Chat wird dabei nicht ersetzt.
-- **Browser mit installierten Freigabezielen:** Öffnen Sie die [Lino-Freigabeseite](https://lino.api.delino.io/share/) und installieren Sie sie. Teilen Sie aus einer anderen App heraus Text, einen Link oder bis zu 24 Dateien mit Lino. Lassen Sie den Tab, in dem die Inhalte empfangen werden, bis zum Abschluss der Anmeldung geöffnet. Der Entwurf im Browser läuft nach 15 Minuten ab.
+- **Browser, der das Teilen mit installierten Web-Apps unterstützt:** Öffnen Sie die [Lino-Freigabeseite](https://lino.api.delino.io/share/) und installieren Sie sie. Teilen Sie aus einer anderen App heraus Text, einen Link oder bis zu 24 Dateien mit Lino. Lassen Sie den Tab, in dem die Inhalte empfangen werden, bis zum Abschluss der Anmeldung geöffnet. Der Entwurf im Browser läuft nach 15 Minuten ab.
 
 Bei beiden Methoden gilt eine Größenbeschränkung von 16 MiB pro Datei und 32 MiB insgesamt. Teilen Sie eine größere Auswahl in mehreren Durchgängen.
 
@@ -13,4 +13,4 @@ Bei beiden Methoden gilt eine Größenbeschränkung von 16 MiB pro Datei und 32 
 
 Wenn das Speichern einzelner Elemente fehlschlägt, versuchen Sie es mit demselben Konto erneut. Wenn Sie einen Entwurf verwerfen, bleiben bereits gespeicherte Elemente erhalten. Falls der Tab geschlossen wurde oder der Entwurf abgelaufen ist, sehen Sie zuerst unter **Erinnerungen** nach und teilen Sie nur die fehlenden Elemente erneut.
 
-Wenn Lino nicht als Freigabeziel angezeigt wird, prüfen Sie, ob der Browser installierte Freigabeziele unterstützt. Sie können den Link auch im [Chat](/de/guide/lino/memories) einfügen oder dort die Datei hinzufügen. In der mobilen App können Sie Aufgaben und Briefings verwalten, einen Computer können Sie jedoch nur auf dem Desktop einrichten.
+Wenn Lino nicht als Freigabeziel angezeigt wird, prüfen Sie, ob der Browser das Teilen mit installierten Web-Apps unterstützt. Sie können den Link auch im [Chat](/de/guide/lino/memories) einfügen oder dort die Datei hinzufügen. In der mobilen App können Sie Aufgaben und Briefings verwalten, einen Computer können Sie jedoch nur mit der App für macOS oder Windows einrichten.

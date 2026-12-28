@@ -106,6 +106,28 @@ func Operations() []string {
 	return ops
 }
 
+// StartsInference reports whether a supported operation submits model work.
+// In particular, a Realtime session starts with GET and cancellation uses POST.
+func StartsInference(method, path string) bool {
+	q := Request{Method: method, Path: path}
+	if !q.classify() {
+		return false
+	}
+	switch q.Operation {
+	case "/v1/chat/completions", "/v1/responses", "/v1/embeddings", "/v1/messages",
+		"/v1/images/generations", "/v1/images/edits", "/v1/audio/speech", "/v1/audio/transcriptions",
+		"/v1/batches", "/api/v1/videos", "/v1/rerank", "/v1/moderations", "/v1/ocr", "/v1/search", "/v1/realtime":
+		return true
+	}
+	if _, method, ok := strings.Cut(q.Operation, ":"); ok {
+		switch method {
+		case "generateContent", "streamGenerateContent", "embedContent", "batchEmbedContents", "predict":
+			return true
+		}
+	}
+	return false
+}
+
 // Classify before using an upstream URL. In particular do not turn an unknown
 // path into a credentialed request to an arbitrary provider endpoint.
 func (q *Request) classify() bool {

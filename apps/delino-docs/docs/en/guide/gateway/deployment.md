@@ -106,7 +106,7 @@ The providers' state does not affect these results. [Requests and monitoring](/g
 2. The database has daily backups, and you tested a [restore](/guide/gateway/backup-upgrade#disaster).
 3. TLS is active, and `/metrics` is not public.
 4. The workspace has a [budget](/guide/gateway/policies#budgets), and each virtual key has limits.
-5. [Health probes](/guide/gateway/routing#health) are on, or you set `Failures` for providers without a model list.
+5. [Health probes](/guide/gateway/routing#health) are on for providers with a model list. In version 0.7.1 and earlier, you also set `Failures` for the other providers.
 6. [Alerts](/guide/gateway/monitoring#alerts) for budgets and incidents reach your team.
 7. Applications do not automatically [retry](/guide/gateway/applications#retries) uncertain requests.
 

@@ -424,7 +424,7 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                         <p className="muted">
                           {t("newSession.noSecrets")}{" "}
                           <Link
-                            to={orgPath(RouteId.SettingsUser, organizationId)}
+                            to={`${orgPath(RouteId.SettingsUser, organizationId)}?tab=secrets`}
                           >
                             {t("newSession.addSecret")}
                           </Link>

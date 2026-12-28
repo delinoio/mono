@@ -1040,10 +1040,21 @@ func TestReporterShutdownReportsDeliveryAbortedByAnotherCall(t *testing.T) {
 	}
 }
 
-// nilReceiverError is an error whose Error method dereferences its receiver.
+// nilReceiverError is an error whose Error method panics on a nil receiver.
 type nilReceiverError struct{ msg string }
 
-func (e *nilReceiverError) Error() string { return e.msg }
+func (e *nilReceiverError) Error() string {
+	// Workaround: the panic is explicit, and not the hardware fault of a
+	// dereference. On windows/amd64, recovering from a hardware fault can
+	// write below the goroutine stack and kill the test process with
+	// "exception dispatched below goroutine stack bottom"
+	// (https://go.dev/issue/81238). The logger handles both panics the same
+	// way. Remove this check when the Go toolchain of go.mod has the fix.
+	if e == nil {
+		panic("nil receiver")
+	}
+	return e.msg
+}
 
 // wrappingError wraps err and hides its text, so the Sentry SDK reaches the
 // Error method of err only while it unwraps the chain.

@@ -5,7 +5,7 @@ Gateway Cloud es una versión preliminar alojada de Delino Gateway. Tiene dos mo
 - **Inferencia alojada:** Delino ejecuta la puerta de enlace. Sus aplicaciones envían solicitudes a `https://gateway.api.delino.io` y usted proporciona sus propias claves de proveedor.
 - **Hybrid:** Su propia instalación procesa las solicitudes. Usted publica la política de la instalación en Gateway Cloud, que recibe el estado y el uso total de esta.
 
-Usted paga directamente a los proveedores de modelos. Gateway Cloud no cobra tarifas adicionales durante la fase preliminar ni requiere una cuenta de facturación.
+Usted paga directamente a los proveedores de modelos. Gateway Cloud cobra 0,1 créditos por cada solicitud a un modelo que se procese correctamente. [Vincule una cuenta de facturación](/es/guide/accounts-billing#set-up-billing) antes de enviar solicitudes.
 
 Necesita una [cuenta de Delino](/es/guide/accounts-billing/account).
 
@@ -100,7 +100,7 @@ La CLI no usa `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` ni `DELINO_GATE
 - Puede crear equipos, espacios de trabajo y [tokens de servicio](#service-tokens). El propietario administra todos los productos. En **Configuración** → **Permisos**, el propietario concede acceso a cada producto a los demás miembros, incluidos los administradores de la organización.
 - Las siguientes funciones no están disponibles: copias de seguridad y restauración, ejecuciones de agentes, rotación programada de claves, webhooks, estado público, extractos de proveedores e inicio de sesión con OIDC.
 - Puede cambiar toda la [configuración del espacio de trabajo](/es/guide/gateway/configuration) con `config.preview`, `config.apply`, `config.history` y `config.rollback`. Cada proveedor de la configuración debe ser un proveedor simulado o usar un origen aprobado y requerir una clave. `config.import` elimina los demás endpoints y muestra una advertencia.
-- `Health.ProbeInterval` debe ser 0 o de al menos un minuto. Sin comprobaciones, un [modelo en mal estado](/es/guide/gateway/routing#health) no se recupera.
+- `Health.ProbeInterval` debe ser 0 o de al menos un minuto. Sin comprobaciones, un [modelo en mal estado](/es/guide/gateway/routing#health) solo se recupera mediante una solicitud posterior.
 - Una regla de monitorización no puede tener un `Destination`. Consulte las [alertas registradas](/es/guide/gateway/monitoring#recorded-alerts) con `monitor.get` y el estado de los proveedores con `status.get`.
 
 Los detalles de las solicitudes se conservan durante 30 días. Los registros de uso y las entradas de auditoría se conservan durante 365 días.
@@ -133,7 +133,7 @@ Con Hybrid, su instalación sigue procesando todas las solicitudes y conserva la
 ### Conectar una instalación
 
 1. Configure los proveedores, las claves de proveedor y las rutas en su instalación. Mantenga la [sesión de administración local](/es/guide/gateway/cli#session) en `DELINO_GATEWAY_TOKEN` y `DELINO_GATEWAY_WORKSPACE`, y el token de la nube en `DELINO_GATEWAY_CLOUD_TOKEN`.
-2. Registre la instalación. El nombre sirve para que las personas la identifiquen. Cada una de sus instalaciones necesita un nombre propio hasta que la revoque. Gateway Cloud también limita el número de instalaciones de cada cuenta, incluidas las revocadas.
+2. Registre la instalación. El nombre sirve para que las personas la identifiquen y puede tener hasta 128 bytes. Cada una de sus instalaciones necesita un nombre propio hasta que la revoque. Gateway Cloud también limita el número de instalaciones de cada cuenta, incluidas las revocadas.
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"

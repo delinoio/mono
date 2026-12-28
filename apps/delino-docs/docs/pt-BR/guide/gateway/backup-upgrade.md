@@ -41,9 +41,13 @@ printf '%s' "$backup_password" | jq -Rs '{Password: .}' |
 
 O arquivo contém o backup como texto em Base64. Ele não contém a senha. As chaves de provedor no arquivo de backup também são criptografadas com a chave da instalação, e a restauração nunca as utiliza.
 
+Um arquivo pode ter até 63 MiB de texto Base64. Para um espaço de trabalho com mais dados, `backup.create` falha com o código `resource_exhausted` e a mensagem `archive_too_large`. Em vez disso, faça um [backup do banco de dados](#database).
+
 ## Restaurar um espaço de trabalho {#restore}
 
 A restauração exige as permissões `manage` e `manage_keys`. Ela tem duas etapas: uma prévia e uma confirmação.
+
+Uma requisição de `backup.restore` pode ter até 64 MiB, o que comporta qualquer arquivo retornado por `backup.create`. O gateway recusa uma requisição maior com o código `resource_exhausted` e não altera nada.
 
 No console, abra a aba **Importação e backups** e selecione **Pré-visualizar restauração**. Insira a senha e o arquivo de backup, revise as alterações e selecione **Restaurar backup**.
 

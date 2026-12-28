@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  ProductBillingAction,
   BillingStatus,
   BillingUsageService,
   type LinkedOrganization,
   ServiceId,
 } from "@delino/accounts-protos/v1/usage_pb";
+import { useState } from "react";
+import { useMutation } from "@connectrpc/connect-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { TextField } from "delino-ui/text-field";
+import { Button, ButtonVariant } from "delino-ui/button";
+import { toast } from "delino-ui/toast";
+import { invalidateServices } from "../../api.ts";
+import { useActionFailure } from "../../components/action-failure.tsx";
+import { can, Permission } from "../../roles.ts";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { useBillingAccount } from "../../components/shell.tsx";
 import {
@@ -50,7 +60,7 @@ function StatusBadge({ org }: { org: LinkedOrganization }) {
 
 /** The organizations section: linked organizations with direct console links. */
 export function OrganizationsSection() {
-  const { billingAccountId } = useBillingAccount();
+  const { billingAccountId, role } = useBillingAccount();
   const orgs = useAllPages(
     BillingUsageService.method.listLinkedOrganizations,
     { billingAccountId },
@@ -65,6 +75,9 @@ export function OrganizationsSection() {
   const urls = suiteAppUrls();
   return (
     <div className="stack">
+      {can(role, Permission.ManagePayments) && (
+        <ProductBilling key={billingAccountId} account={billingAccountId} />
+      )}
       <section className="section" aria-label={t("organizations.title")}>
         <div className="section-header">
           <span className="muted" />
@@ -101,6 +114,12 @@ export function OrganizationsSection() {
                         </span>
                         <Badge>{serviceName(org.service, i18n)}</Badge>
                       </div>
+                      {org.organizationSlug && (
+                        <span className="muted">
+                          {t("products.slug")}{" "}
+                          <code>{org.organizationSlug}</code>
+                        </span>
+                      )}
                       <span className="muted">
                         {t("organizations.details", {
                           service: serviceName(org.service, i18n),
@@ -135,5 +154,56 @@ export function OrganizationsSection() {
         {t("organizations.callout", { service: "OwnSand" })}
       </p>
     </div>
+  );
+}
+
+function ProductBilling({ account }: { account: string }) {
+  const { t } = useI18n();
+  const [slug, setSlug] = useState("");
+  const client = useQueryClient();
+  const failure = useActionFailure();
+  const update = useMutation(BillingUsageService.method.setProductBilling, {
+    onSuccess: () => invalidateServices(client, BillingUsageService),
+  });
+  function submit(action: ProductBillingAction) {
+    update.mutate(
+      { billingAccountId: account, organizationSlug: slug.trim(), action },
+      {
+        onSuccess: () => {
+          failure.clear();
+          setSlug("");
+          toast.success(t("products.saved"));
+        },
+        onError: failure.report,
+      },
+    );
+  }
+  const disabled = update.isPending || !slug.trim();
+  return (
+    <section className="section stack">
+      <p>{t("products.help")}</p>
+      <TextField
+        label={t("products.slug")}
+        value={slug}
+        disabled={update.isPending}
+        onChange={(e) => setSlug(e.target.value)}
+      />
+      <div className="list-actions">
+        <Button
+          disabled={disabled}
+          onClick={() => submit(ProductBillingAction.LINK)}
+        >
+          {t("products.link")}
+        </Button>
+        <Button
+          variant={ButtonVariant.Secondary}
+          disabled={disabled}
+          onClick={() => submit(ProductBillingAction.UNLINK)}
+        >
+          {t("products.unlink")}
+        </Button>
+      </div>
+      {failure.notice}
+    </section>
   );
 }

@@ -129,23 +129,31 @@ func (s organizations) UpdateOrganizationSettings(ctx context.Context, r *connec
 	}
 	var change []func(*settings)
 	var requested []string
-	profiles := false
+	var paths []string
+	seenPaths := make(map[string]struct{})
 	for _, path := range r.Msg.UpdateMask.GetPaths() {
+		if _, seen := seenPaths[path]; seen {
+			continue
+		}
+		seenPaths[path] = struct{}{}
+		paths = append(paths, path)
 		switch path {
 		case "allowed_runner_profile_ids":
-			profiles = true
-			requested = nil
+			const maxProfiles = 1000
+			seenIDs := make(map[string]struct{})
 			for _, id := range in.GetAllowedRunnerProfileIds() {
 				id, err := canonical("allowed_runner_profile_ids", id)
 				if err != nil {
 					return nil, err
 				}
-				if !slices.Contains(requested, id) {
-					requested = append(requested, id)
+				if _, seen := seenIDs[id]; seen {
+					continue
 				}
-			}
-			if len(requested) > 1000 {
-				return nil, invalidf("invalid allowed_runner_profile_ids: must have at most 1000 entries")
+				if len(requested) == maxProfiles {
+					return nil, invalidf("invalid allowed_runner_profile_ids: must have at most 1000 entries")
+				}
+				seenIDs[id] = struct{}{}
+				requested = append(requested, id)
 			}
 			change = append(change, func(v *settings) { v.profiles = requested })
 		case "pause_delay":
@@ -180,7 +188,8 @@ func (s organizations) UpdateOrganizationSettings(ctx context.Context, r *connec
 		}
 	}
 	var resolved []*sandrunv1.DevSessionProfile
-	if profiles {
+	_, updateProfiles := seenPaths["allowed_runner_profile_ids"]
+	if updateProfiles {
 		if resolved, err = sandrun.Profiles(ctx, s.SandRun, user, org); err != nil {
 			return nil, sessions.Upstream(err)
 		}
@@ -199,7 +208,7 @@ func (s organizations) UpdateOrganizationSettings(ctx context.Context, r *connec
 		if v, err = loadSettings(ctx, tx, org, " FOR UPDATE"); err != nil {
 			return err
 		}
-		if profiles {
+		if updateProfiles {
 			if err := checkProfiles(v.profiles, requested, resolved); err != nil {
 				return err
 			}
@@ -219,7 +228,7 @@ func (s organizations) UpdateOrganizationSettings(ctx context.Context, r *connec
 	if err != nil {
 		return nil, err
 	}
-	s.Log.InfoContext(ctx, "organization_settings_updated", "organization_id", org, "user_id", user, "paths", r.Msg.UpdateMask.GetPaths())
+	s.Log.InfoContext(ctx, "organization_settings_updated", "organization_id", org, "user_id", user, "paths", paths)
 	return connect.NewResponse(&pb.UpdateOrganizationSettingsResponse{Settings: v.proto(org)}), nil
 }
 

@@ -4,7 +4,7 @@ Abra **Sesiones** → **Mis sesiones** y seleccione una etiqueta. En **Todas las
 
 ## Supervisar un turno
 
-En las opciones del chat, cambie **Permisos** de **Aprobar automáticamente** a **Preguntar antes de ejecutar herramientas** para revisar las solicitudes posteriores. Revise la acción propuesta y elija una de las respuestas que ofrece el agente. La transcripción también registra las aprobaciones automáticas. Una solicitud de permiso no constituye una barrera de seguridad: el sandbox limita los recursos a los que puede acceder el código.
+En las opciones del chat, cambie **Permisos** de **Aprobar automáticamente** a **Pedir permiso antes de ejecutar herramientas** para revisar las solicitudes posteriores. Revise la acción propuesta y elija una de las respuestas que ofrece el agente. La transcripción también registra las aprobaciones automáticas. Una solicitud de permiso no constituye una barrera de seguridad: el sandbox limita los recursos a los que puede acceder el código.
 
 Utilice los controles de modelo y modo del agente cuando estén disponibles. Las sesiones de solo lectura tienen una política fija y no ofrecen opciones de permisos ni de modo. **Detener** interrumpe el turno, no la sesión. No deshace los cambios ya realizados.
 
@@ -20,6 +20,6 @@ Envíe un mensaje o responda a la solicitud pendiente. Si la sesión aún está 
 
 Las sesiones no tienen una duración máxima fija, pero las sesiones en pausa pueden caducar. Guarde los archivos fuera del sandbox antes de la hora de eliminación. Cuando vence el plazo de retención, SandCrew elimina el sandbox y finaliza la sesión.
 
-Las sesiones finalizadas conservan su transcripción. Seleccione **Iniciar nueva sesión a partir de la transcripción** y describa qué hacer a continuación. El nuevo espacio de trabajo contiene el archivo `.sandcrew/previous-session.md` con los mensajes, los planes, los títulos de las herramientas, los cambios y los registros de permisos, pero no los archivos originales ni la salida sin procesar de las herramientas. Vuelva a obtener una copia del trabajo guardado.
+Las sesiones finalizadas conservan su transcripción. Seleccione **Iniciar una nueva sesión a partir de la transcripción** y describa qué hacer a continuación. El nuevo espacio de trabajo contiene el archivo `.sandcrew/previous-session.md` con los mensajes, los planes, los títulos de las herramientas, los cambios y los registros de permisos, pero no los archivos originales ni la salida sin procesar de las herramientas. Vuelva a obtener una copia del trabajo guardado.
 
 **Eliminar** borra permanentemente la sesión y su transcripción. No utilice esta opción para poner el trabajo en pausa.

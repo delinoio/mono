@@ -803,6 +803,11 @@ export function inputFor(op: Operation, form: FormData): Values {
   return op.build ? op.build(data) : data;
 }
 
+// model.set identifies a model by Provider and ID and cannot rename it. The
+// prefilled edit form keeps them fixed, because other values create a second
+// model that lacks the unchanged values, which changedModel does not send.
+export const modelIdentity: readonly string[] = ["Provider", "ID"];
+
 // model.set turns every supplied value into a manual value that a later provider
 // sync cannot replace. Send only what the person changed in a prefilled form,
 // and clear the manual value of a field that the person emptied.

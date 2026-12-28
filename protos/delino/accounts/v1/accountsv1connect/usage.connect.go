@@ -55,6 +55,9 @@ const (
 	// UsageServiceGetOrganizationBillingProcedure is the fully-qualified name of the UsageService's
 	// GetOrganizationBilling RPC.
 	UsageServiceGetOrganizationBillingProcedure = "/delino.accounts.v1.UsageService/GetOrganizationBilling"
+	// BillingUsageServiceSetProductBillingProcedure is the fully-qualified name of the
+	// BillingUsageService's SetProductBilling RPC.
+	BillingUsageServiceSetProductBillingProcedure = "/delino.accounts.v1.BillingUsageService/SetProductBilling"
 	// BillingUsageServiceListLinkedOrganizationsProcedure is the fully-qualified name of the
 	// BillingUsageService's ListLinkedOrganizations RPC.
 	BillingUsageServiceListLinkedOrganizationsProcedure = "/delino.accounts.v1.BillingUsageService/ListLinkedOrganizations"
@@ -418,6 +421,7 @@ func (UnimplementedUsageServiceHandler) GetOrganizationBilling(context.Context, 
 
 // BillingUsageServiceClient is a client for the delino.accounts.v1.BillingUsageService service.
 type BillingUsageServiceClient interface {
+	SetProductBilling(context.Context, *connect.Request[v1.SetProductBillingRequest]) (*connect.Response[v1.SetProductBillingResponse], error)
 	// List the organizations that are linked to the billing account now,
 	// ordered by link time.
 	ListLinkedOrganizations(context.Context, *connect.Request[v1.ListLinkedOrganizationsRequest]) (*connect.Response[v1.ListLinkedOrganizationsResponse], error)
@@ -437,6 +441,12 @@ func NewBillingUsageServiceClient(httpClient connect.HTTPClient, baseURL string,
 	baseURL = strings.TrimRight(baseURL, "/")
 	billingUsageServiceMethods := v1.File_delino_accounts_v1_usage_proto.Services().ByName("BillingUsageService").Methods()
 	return &billingUsageServiceClient{
+		setProductBilling: connect.NewClient[v1.SetProductBillingRequest, v1.SetProductBillingResponse](
+			httpClient,
+			baseURL+BillingUsageServiceSetProductBillingProcedure,
+			connect.WithSchema(billingUsageServiceMethods.ByName("SetProductBilling")),
+			connect.WithClientOptions(opts...),
+		),
 		listLinkedOrganizations: connect.NewClient[v1.ListLinkedOrganizationsRequest, v1.ListLinkedOrganizationsResponse](
 			httpClient,
 			baseURL+BillingUsageServiceListLinkedOrganizationsProcedure,
@@ -454,8 +464,14 @@ func NewBillingUsageServiceClient(httpClient connect.HTTPClient, baseURL string,
 
 // billingUsageServiceClient implements BillingUsageServiceClient.
 type billingUsageServiceClient struct {
+	setProductBilling       *connect.Client[v1.SetProductBillingRequest, v1.SetProductBillingResponse]
 	listLinkedOrganizations *connect.Client[v1.ListLinkedOrganizationsRequest, v1.ListLinkedOrganizationsResponse]
 	listUsageSummary        *connect.Client[v1.ListUsageSummaryRequest, v1.ListUsageSummaryResponse]
+}
+
+// SetProductBilling calls delino.accounts.v1.BillingUsageService.SetProductBilling.
+func (c *billingUsageServiceClient) SetProductBilling(ctx context.Context, req *connect.Request[v1.SetProductBillingRequest]) (*connect.Response[v1.SetProductBillingResponse], error) {
+	return c.setProductBilling.CallUnary(ctx, req)
 }
 
 // ListLinkedOrganizations calls delino.accounts.v1.BillingUsageService.ListLinkedOrganizations.
@@ -471,6 +487,7 @@ func (c *billingUsageServiceClient) ListUsageSummary(ctx context.Context, req *c
 // BillingUsageServiceHandler is an implementation of the delino.accounts.v1.BillingUsageService
 // service.
 type BillingUsageServiceHandler interface {
+	SetProductBilling(context.Context, *connect.Request[v1.SetProductBillingRequest]) (*connect.Response[v1.SetProductBillingResponse], error)
 	// List the organizations that are linked to the billing account now,
 	// ordered by link time.
 	ListLinkedOrganizations(context.Context, *connect.Request[v1.ListLinkedOrganizationsRequest]) (*connect.Response[v1.ListLinkedOrganizationsResponse], error)
@@ -486,6 +503,12 @@ type BillingUsageServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewBillingUsageServiceHandler(svc BillingUsageServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	billingUsageServiceMethods := v1.File_delino_accounts_v1_usage_proto.Services().ByName("BillingUsageService").Methods()
+	billingUsageServiceSetProductBillingHandler := connect.NewUnaryHandler(
+		BillingUsageServiceSetProductBillingProcedure,
+		svc.SetProductBilling,
+		connect.WithSchema(billingUsageServiceMethods.ByName("SetProductBilling")),
+		connect.WithHandlerOptions(opts...),
+	)
 	billingUsageServiceListLinkedOrganizationsHandler := connect.NewUnaryHandler(
 		BillingUsageServiceListLinkedOrganizationsProcedure,
 		svc.ListLinkedOrganizations,
@@ -500,6 +523,8 @@ func NewBillingUsageServiceHandler(svc BillingUsageServiceHandler, opts ...conne
 	)
 	return "/delino.accounts.v1.BillingUsageService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case BillingUsageServiceSetProductBillingProcedure:
+			billingUsageServiceSetProductBillingHandler.ServeHTTP(w, r)
 		case BillingUsageServiceListLinkedOrganizationsProcedure:
 			billingUsageServiceListLinkedOrganizationsHandler.ServeHTTP(w, r)
 		case BillingUsageServiceListUsageSummaryProcedure:
@@ -512,6 +537,10 @@ func NewBillingUsageServiceHandler(svc BillingUsageServiceHandler, opts ...conne
 
 // UnimplementedBillingUsageServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedBillingUsageServiceHandler struct{}
+
+func (UnimplementedBillingUsageServiceHandler) SetProductBilling(context.Context, *connect.Request[v1.SetProductBillingRequest]) (*connect.Response[v1.SetProductBillingResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.accounts.v1.BillingUsageService.SetProductBilling is not implemented"))
+}
 
 func (UnimplementedBillingUsageServiceHandler) ListLinkedOrganizations(context.Context, *connect.Request[v1.ListLinkedOrganizationsRequest]) (*connect.Response[v1.ListLinkedOrganizationsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.accounts.v1.BillingUsageService.ListLinkedOrganizations is not implemented"))

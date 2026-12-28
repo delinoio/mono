@@ -106,7 +106,7 @@ L’état des fournisseurs n’a aucune incidence sur ces résultats. La page [R
 2. La base de données est sauvegardée quotidiennement et vous avez testé une [restauration](/fr/guide/gateway/backup-upgrade#disaster).
 3. TLS est activé et `/metrics` n’est pas accessible au public.
 4. L’espace de travail dispose d’un [budget](/fr/guide/gateway/policies#budgets) et chaque clé virtuelle est soumise à des limites.
-5. Les [sondes de santé](/fr/guide/gateway/routing#health) sont activées ou vous avez défini `Failures` pour les fournisseurs sans liste de modèles.
+5. Les [sondes de santé](/fr/guide/gateway/routing#health) sont activées pour les fournisseurs qui ont une liste de modèles. Dans la version 0.7.1 et les versions antérieures, vous avez aussi défini `Failures` pour les autres fournisseurs.
 6. Les [alertes](/fr/guide/gateway/monitoring#alerts) relatives aux budgets et aux incidents parviennent à votre équipe.
 7. Les applications ne font pas de [nouvelles tentatives](/fr/guide/gateway/applications#retries) automatiques pour les requêtes dont l’issue est incertaine.
 

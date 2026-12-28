@@ -86,26 +86,26 @@ Queue:
 
 ## 工作区设置 {#settings}
 
-| 设置                           | 默认值    | 含义                                                                                                                |
-| ------------------------------ | --------- | ------------------------------------------------------------------------------------------------------------------- |
-| `Providers`                    | 无        | 按名称组织的[提供商](/zh-Hans/guide/gateway/providers#fields)。                                                     |
-| `Aliases`                      | 无        | 按名称组织的[别名](/zh-Hans/guide/gateway/routing#route-fields)。                                                   |
-| `Pools`                        | 无        | 按名称组织的[自有账号池](/zh-Hans/guide/gateway/account-pools#pool)。您不能添加或更改他人的账号池。                 |
-| `DefaultAlias`                 | 无        | 用于[未指定模型的请求](/zh-Hans/guide/gateway/inference-api#model)的别名。                                          |
-| `Policy`                       | 无        | 工作区[策略](/zh-Hans/guide/gateway/policies)。                                                                     |
-| `Keys`, `Customers`            | 无        | 分别按虚拟密钥 ID 和客户 ID 组织的策略。                                                                            |
-| `Queue`                        | 关闭      | 用于超出并发限制的请求的[队列](/zh-Hans/guide/gateway/policies#queue)。                                             |
-| `Health.Failures`              | 3         | 将模型标记为[不健康](/zh-Hans/guide/gateway/routing#health)所需的连续失败次数。                                     |
-| `Health.Recoveries`            | 1         | 将模型恢复为健康状态所需的连续成功次数。                                                                            |
-| `Health.ProbeInterval`         | 0（关闭） | 探测间隔，单位为纳秒。                                                                                              |
-| `Health.KeyCooldown`           | 1 分钟    | [被封禁的提供商密钥](/zh-Hans/guide/gateway/routing#blocked-keys)的基础冷却时间，单位为纳秒。                       |
-| `TimeoutSeconds`               | 120       | 请求的总时限，包括所有尝试。每条路由还有[自己的时限](/zh-Hans/guide/gateway/inference-api#limits)。                 |
-| `FirstSeconds`                 | 0（关闭） | 单次尝试等待首次输出的最长时间。                                                                                    |
-| `IdleSeconds`                  | 0（关闭） | 流式传输中两次输出之间的最长间隔。                                                                                  |
-| `StoreResults`, `CacheSeconds` | 关闭      | [结果缓存](#cache)。                                                                                                |
-| `ResourceSeconds`              | 0（关闭） | [文件、批处理任务、视频和已存储响应](/zh-Hans/guide/gateway/inference-api#resources)的最长可访问时间。              |
-| `ShadowAlias`, `ShadowPercent` | 关闭      | [影子流量](#shadow)。                                                                                               |
-| `AllowUnknownPrice`            | `false`   | 允许使用未设置价格的路由。在您[结算这些请求](/zh-Hans/guide/gateway/usage#settle)之前，预算无法计入这些请求的费用。 |
+| 设置                           | 默认值    | 含义                                                                                                                                               |
+| ------------------------------ | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Providers`                    | 无        | 按名称组织的[提供商](/zh-Hans/guide/gateway/providers#fields)。                                                                                    |
+| `Aliases`                      | 无        | 按名称组织的[别名](/zh-Hans/guide/gateway/routing#route-fields)。                                                                                  |
+| `Pools`                        | 无        | 按名称组织的[自有账号池](/zh-Hans/guide/gateway/account-pools#pool)。您不能添加或更改他人的账号池。                                                |
+| `DefaultAlias`                 | 无        | 用于[未指定模型的请求](/zh-Hans/guide/gateway/inference-api#model)的别名。                                                                         |
+| `Policy`                       | 无        | 工作区[策略](/zh-Hans/guide/gateway/policies)。                                                                                                    |
+| `Keys`, `Customers`            | 无        | 分别按虚拟密钥 ID 和客户 ID 组织的策略。                                                                                                           |
+| `Queue`                        | 关闭      | 用于超出并发限制的请求的[队列](/zh-Hans/guide/gateway/policies#queue)。                                                                            |
+| `Health.Failures`              | 3         | 将模型标记为[不健康](/zh-Hans/guide/gateway/routing#health)所需的连续失败次数。                                                                    |
+| `Health.Recoveries`            | 1         | 将模型恢复为健康状态所需的连续成功次数。                                                                                                           |
+| `Health.ProbeInterval`         | 0（关闭） | 探测间隔，单位为纳秒。                                                                                                                             |
+| `Health.KeyCooldown`           | 1 分钟    | [被封禁的提供商密钥](/zh-Hans/guide/gateway/routing#blocked-keys)和[不健康模型](/zh-Hans/guide/gateway/routing#health)的基础冷却时间，单位为纳秒。 |
+| `TimeoutSeconds`               | 120       | 请求的总时限，包括所有尝试。每条路由还有[自己的时限](/zh-Hans/guide/gateway/inference-api#limits)。                                                |
+| `FirstSeconds`                 | 0（关闭） | 单次尝试等待首次输出的最长时间。                                                                                                                   |
+| `IdleSeconds`                  | 0（关闭） | 流式传输中两次输出之间的最长间隔。                                                                                                                 |
+| `StoreResults`, `CacheSeconds` | 关闭      | [结果缓存](#cache)。                                                                                                                               |
+| `ResourceSeconds`              | 0（关闭） | [文件、批处理任务、视频和已存储响应](/zh-Hans/guide/gateway/inference-api#resources)的最长可访问时间。                                             |
+| `ShadowAlias`, `ShadowPercent` | 关闭      | [影子流量](#shadow)。                                                                                                                              |
+| `AllowUnknownPrice`            | `false`   | 允许使用未设置价格的路由。在您[结算这些请求](/zh-Hans/guide/gateway/usage#settle)之前，预算无法计入这些请求的费用。                                |
 
 控制台和 CLI 没有其他方式可以设置 `DefaultAlias`、`Queue`、`Health`、各项时限、缓存和影子流量。请在此文档中设置这些选项。
 

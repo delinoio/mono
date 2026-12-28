@@ -79,12 +79,17 @@ func (d *DB[T]) Ping(ctx context.Context) error { return d.pool.Ping(ctx) }
 func (d *DB[T]) aad() []byte                    { return []byte("delino-gateway/v1/" + d.name) }
 func (d *DB[T]) encode(b []byte) []byte         { return d.box.Seal(nil, nil, b, d.aad()) }
 func (d *DB[T]) View(ctx context.Context, fn func(*T) error) error {
-	return d.transaction(ctx, false, fn)
+	return d.transaction(ctx, false, func(_ pgx.Tx, s *T) error { return fn(s) })
 }
 func (d *DB[T]) Update(ctx context.Context, fn func(*T) error) error {
+	return d.UpdateTx(ctx, func(_ pgx.Tx, s *T) error { return fn(s) })
+}
+
+// UpdateTx includes related database writes in the same commit as the state.
+func (d *DB[T]) UpdateTx(ctx context.Context, fn func(pgx.Tx, *T) error) error {
 	return d.transaction(ctx, true, fn)
 }
-func (d *DB[T]) transaction(ctx context.Context, write bool, fn func(*T) error) error {
+func (d *DB[T]) transaction(ctx context.Context, write bool, fn func(pgx.Tx, *T) error) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		q := "SELECT payload FROM delino_gateway_state WHERE installation=$1 AND schema_version=1"
 		if write {
@@ -102,7 +107,7 @@ func (d *DB[T]) transaction(ctx context.Context, write bool, fn func(*T) error) 
 		if err := json.Unmarshal(payload, &state); err != nil {
 			return err
 		}
-		if err := fn(&state); err != nil {
+		if err := fn(tx, &state); err != nil {
 			return err
 		}
 		if !write {

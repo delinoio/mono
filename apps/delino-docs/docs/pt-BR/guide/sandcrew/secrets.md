@@ -4,7 +4,7 @@ Uma credencial de fornecedor permite que o agente use um modelo. Os segredos de 
 
 ## Escolher uma credencial de fornecedor
 
-Na organização correta, abra **Configurações** → **Suas credenciais de fornecedores**. Selecione **Definir** para o fornecedor, escolha o tipo e salve o valor.
+Na organização correta, abra **Configurações** → **Suas credenciais de fornecedores**. Selecione **Configurar** para o fornecedor, escolha o tipo e salve o valor.
 
 - **Claude Code:** forneça uma chave de API ou o token gerado por `claude setup-token`.
 - **OpenAI Codex:** forneça uma chave de API ou escolha um arquivo `auth.json`. O arquivo deve conter um objeto JSON de no máximo 64 KiB. Um JSON válido não garante que o fornecedor aceite o login.
@@ -15,7 +15,7 @@ O SandCrew não volta a exibir os valores salvos. Use **Substituir** para altera
 
 ## Passar um segredo para uma única sessão
 
-1. Em **Configurações** → **Segredos de sessão**, selecione **Adicionar segredo**. Escolha um nome como `PROJECT_READ_TOKEN` e cole um valor de curta duração que conceda apenas o acesso necessário para a tarefa.
+1. Em **Configurações** → **Segredos da sessão**, selecione **Adicionar segredo**. Escolha um nome como `PROJECT_READ_TOKEN` e cole um valor de curta duração que conceda apenas o acesso necessário para a tarefa.
 2. Em **Nova sessão**, selecione o segredo. Por padrão, nenhum segredo é selecionado. No prompt, faça referência à variável pelo nome. Não cole o valor no chat nem peça ao agente que o exiba.
 3. Ao terminar, revogue o valor na origem. Exclua o segredo salvo se não precisar mais dele. Se for necessário reiniciar o processo do agente ao retomar a sessão, ele receberá os valores atuais dos segredos selecionados e ignorará os que foram excluídos.
 

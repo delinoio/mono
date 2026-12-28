@@ -106,7 +106,7 @@ El estado de los proveedores no afecta a estos resultados. En [Solicitudes y sup
 2. Se hacen copias de seguridad diarias de la base de datos y usted ha probado una [restauración](/es/guide/gateway/backup-upgrade#disaster).
 3. TLS está activo y `/metrics` no es público.
 4. El espacio de trabajo tiene un [presupuesto](/es/guide/gateway/policies#budgets) y cada clave virtual tiene límites.
-5. Las [sondas de estado](/es/guide/gateway/routing#health) están activadas o usted ha configurado `Failures` para los proveedores que no tienen una lista de modelos.
+5. Las [comprobaciones de estado](/es/guide/gateway/routing#health) están activadas para los proveedores con una lista de modelos. En la versión 0.7.1 y anteriores, también ha configurado `Failures` para los demás proveedores.
 6. Su equipo recibe las [alertas](/es/guide/gateway/monitoring#alerts) de presupuestos e incidentes.
 7. Las aplicaciones no [reintentan](/es/guide/gateway/applications#retries) automáticamente las solicitudes de resultado incierto.
 

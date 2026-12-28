@@ -53,17 +53,9 @@ export function SignInCard({
           </Banner>
         ) : workspace.signingIn ? (
           <>
-            {workspace.deviceCode ? (
-              <div className="device-code-panel">
-                <p className="muted">{t("auth.verify")}</p>
-                <code className="device-code">{workspace.deviceCode}</code>
-              </div>
-            ) : (
-              <div className="loading-stack" aria-busy="true">
-                <span className="sr-only">{t("common.loading")}</span>
-                <Skeleton height="72px" />
-              </div>
-            )}
+            <p role="status" className="muted">
+              {t("auth.continueInBrowser")}
+            </p>
             <Button
               variant={ButtonVariant.Secondary}
               fullWidth

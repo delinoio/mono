@@ -45,7 +45,7 @@ Todos los tipos de trabajo siguen estos pasos:
 
 ## Costes
 
-SandRun no cobra por su uso en esta versión. OwnSand aplica sus [tarifas de uso](/es/guide/accounts-billing/prices) habituales a los sandboxes que crea SandRun. SandRun accede a los sandboxes a través del servicio de retransmisión de Delino, por lo que la salida de los comandos y las transferencias de archivos de las sesiones de desarrollo se contabilizan como datos retransmitidos.
+SandRun cobra 5 créditos por cada trabajo de CI que se inicia en un ejecutor de SandRun. [Vincule una cuenta de facturación](/es/guide/accounts-billing#set-up-billing) antes de ejecutar trabajos. OwnSand aplica sus [tarifas de uso](/es/guide/accounts-billing/prices) habituales a los sandboxes que crea SandRun. SandRun accede a los sandboxes a través del servicio de retransmisión de Delino, por lo que la salida de los comandos y las transferencias de archivos de las sesiones de desarrollo se contabilizan como datos retransmitidos.
 
 ## Buscar una página
 

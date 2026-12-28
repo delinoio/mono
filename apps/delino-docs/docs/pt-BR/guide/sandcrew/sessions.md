@@ -4,7 +4,7 @@ Abra **Sessões** → **Minhas sessões** e selecione um rótulo. A opção **To
 
 ## Supervisionar um turno
 
-Nas opções do chat, altere **Permissões** de **Aprovar automaticamente** para **Perguntar antes de executar ferramentas** para revisar as próximas solicitações. Confira a ação proposta e escolha uma das respostas oferecidas pelo agente. A transcrição também registra as aprovações automáticas. Uma solicitação de confirmação não é uma barreira de segurança: o sandbox limita o que o código pode acessar.
+Nas opções do chat, altere **Permissões** de **Aprovar automaticamente** para **Pedir aprovação antes de executar ferramentas** para revisar as próximas solicitações. Confira a ação proposta e escolha uma das respostas oferecidas pelo agente. A transcrição também registra as aprovações automáticas. Uma solicitação de confirmação não é uma barreira de segurança: o sandbox limita o que o código pode acessar.
 
 Use os controles de modelo e modo do agente quando estiverem disponíveis. Uma sessão somente leitura tem uma política fixa e não oferece opções de permissão ou modo. **Parar** interrompe o turno, não a sessão. Essa ação não desfaz as alterações já realizadas.
 

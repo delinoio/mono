@@ -32,17 +32,17 @@
 
 结算账户需要开通每月 10 美元的订阅。[账户与结算](/zh-Hans/guide/accounts-billing)介绍了结算账户，[价格与用量](/zh-Hans/guide/accounts-billing/prices)列出了各项价格。
 
-如果您使用自托管的 Gateway 或 BYOA，请直接查看相应产品的指南。如果您使用托管产品，请查看 [Delino 控制台访问指南](/zh-Hans/guide/getting-started/console)。仅当您的组织需要使用设备时，才需要按照 OwnSand 的结算步骤操作。
+如果您使用自托管的 Gateway 或 BYOA，请直接查看相应产品的指南。如果您使用托管产品，请查看 [Delino Console 访问指南](/zh-Hans/guide/getting-started/console)。仅当您的组织需要使用设备时，才需要按照 OwnSand 的结算步骤操作。
 
 ## 登录 {#sign-in}
 
-登录 [Delino 控制台](https://console.delino.io)。Delino 会自动为您创建个人组织。
+登录 [Delino Console](https://console.delino.io)。Delino 会自动为您创建个人组织。
 
-登录后，控制台会显示您所属的组织。有关登录方式，请参阅 [Delino 账户](/zh-Hans/guide/accounts-billing/account)。
+登录后，控制台会打开您的个人组织。有关登录方式，请参阅 [Delino 账户](/zh-Hans/guide/accounts-billing/account)。
 
 ## 创建或加入组织 {#organization}
 
-一个组织在所有产品中共用一份成员列表。OwnSand 管理设备和沙箱，SandRun 管理运行器配置文件和集成。产品链接默认打开您的个人组织。如需与团队协作，请先在 Delino 控制台中选择团队所属的组织，然后在该组织中打开产品。
+一个组织在所有产品中共用一份成员列表。OwnSand 管理设备和沙箱，SandRun 管理运行器配置文件和集成。产品链接默认打开您的个人组织。如需与团队协作，请先在 Delino Console 中选择团队所属的组织，然后在该组织中打开产品。
 
 - 如需为团队创建组织，请选择**创建组织**，然后输入名称和 URL。您将成为该组织的所有者。
 - 在**设置** → **成员**中，团队所有者或管理员输入成员的电子邮件地址，然后分享邀请链接。受邀者必须使用该已验证的主电子邮件地址登录，并在 7 天内接受邀请。
@@ -57,7 +57,7 @@ OwnSand 组织从一开始就需要结算账户。如果没有结算账户，Own
 
 ## 安装命令行工具
 
-您可以在 Delino 控制台中完成大多数任务。请根据需要下载以下工具。
+您可以在 Delino Console 中完成大多数任务。请根据需要下载以下工具。
 
 - **OwnSand 设备代理程序：**安装在每台运行沙箱的计算机上。
 - **[Delino CLI](/zh-Hans/guide/getting-started/cli)：**用于脚本、文件传输、开发会话和 SandRun MCP 服务器。

@@ -45,7 +45,11 @@ func (g *gateway) operation(ctx context.Context, actor, ws, action string, raw j
 		if err := in.validate(); err != nil {
 			return nil, err
 		}
-		return g.playground(ctx, actor, ws, in, g.infer)
+		infer := g.playgroundInfer
+		if infer == nil {
+			infer = g.infer
+		}
+		return g.playground(ctx, actor, ws, in, infer)
 	default:
 		return nil, errInvalid
 	}

@@ -188,6 +188,18 @@ func newDriver(t *testing.T) *Driver {
 	return d
 }
 
+func TestProcessLogHasVersion(t *testing.T) {
+	var log byoatest.ProcessLog
+	d := New(byoatest.Use(t, "codex"), log.Log())
+	t.Cleanup(d.Close)
+	if result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "work"}, nil); result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	// Close waits for the end of the shared process.
+	d.Close()
+	log.Expect(t, "0.179.0")
+}
+
 func TestStatus(t *testing.T) {
 	for account, want := range map[string]string{
 		`{"account":{"type":"chatgpt","email":"a@example.com","planType":"plus"}}`: "LOGIN_STATE_LOGGED_IN ACCOUNT_KIND_SUBSCRIPTION a@example.com plus",

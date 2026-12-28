@@ -31,6 +31,7 @@ import (
 
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
+	"github.com/delinoio/mono/servers/internal/usage"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
 )
@@ -93,6 +94,7 @@ func DefaultLimits(now func() time.Time) Limits {
 // Service holds the dependencies of every handler, of the core layer and of
 // later layers.
 type Service struct {
+	Billing          *usage.Client
 	Directory        Directory
 	SandCrewClientID string
 	DB               *db.DB

@@ -13,7 +13,7 @@ func TestServiceFromKey(t *testing.T) {
 	if s, ok := ServiceFromKey("ownsand"); !ok || s != accountsv1.ServiceId_SERVICE_ID_OWNSAND {
 		t.Fatalf(`ServiceFromKey("ownsand") = %s, %v`, s, ok)
 	}
-	for _, bad := range []string{"", "OWNSAND", "unspecified", "sandrun", "ownſand", "ownſAND", "ownsand\u00a0", "ownsand "} {
+	for _, bad := range []string{"", "OWNSAND", "unspecified", "unknown", "ownſand", "ownſAND", "ownsand\u00a0", "ownsand "} {
 		if s, ok := ServiceFromKey(bad); ok || s != accountsv1.ServiceId_SERVICE_ID_UNSPECIFIED {
 			t.Errorf("ServiceFromKey(%q) = %s, %v", bad, s, ok)
 		}

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/delinoio/mono/oss-servers/gateway/hybrid"
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
 	"github.com/delinoio/mono/oss-servers/gateway/ledger"
@@ -26,16 +28,21 @@ import (
 // A disconnected client cannot cancel the accounting transaction. The original
 // durable reservation remains in force if the database fails during settlement.
 // It returns the soonest time at which a tried route ends its provider limit.
-func (g *gateway) settle(ctx context.Context, id string, a keys.Access, req routing.Request, c routing.Candidate, price metering.Price, quote metering.Quote, result native.Result, retention privacy.Request, resource resources.Request, tags map[string]string, now time.Time, tried ...routing.Candidate) (time.Time, error) {
+func (g *gateway) settle(ctx context.Context, op *call, a keys.Access, req routing.Request, c routing.Candidate, price metering.Price, quote metering.Quote, result native.Result, resource resources.Request, now time.Time) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	var recovery time.Time
-	err := g.db.Update(ctx, func(s *state) error {
-		if err := g.finishAttempt(s, id, a, req, c, price, quote, result, retention, resource, tags, now); err != nil {
+	err := g.db.UpdateTx(ctx, func(tx pgx.Tx, s *state) error {
+		if err := g.finishAttempt(s, op.id, a, req, c, price, quote, result, op.retention, resource, op.tags, now); err != nil {
 			return err
 		}
+		if g.recordInference != nil && chargeInference(s.Requests[op.id], op.retention) {
+			if err := g.recordInference(ctx, tx, op.organization); err != nil {
+				return err
+			}
+		}
 		recovery = time.Time{}
-		for _, prior := range append(slices.Clone(tried), c) {
+		for _, prior := range append(slices.Clone(op.tried), c) {
 			// A marker for a refused credential names no route.
 			if prior.Model != "" {
 				recovery = routing.Sooner(recovery, s.Routing.RecoveryFor(req, prior, 0, now))
@@ -87,12 +94,12 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	if billable && resource.CreatesBatch() {
 		batch = createdBatch(s, t, result.Body)
 	}
+	attributed := attributionOf(tags, price)
 	rec := metering.Record{
 		ID: id, At: t.At, Workspace: t.Workspace, User: a.Owner, Team: s.Identity.Workspaces[t.Workspace].Team,
 		Key: t.Key, Run: t.Run, Alias: t.Alias, Model: c.Model, Provider: c.Provider, ProviderKey: c.Key, Account: c.Account,
-		Price: price, Customer: tags["\x00customer"], Tags: maps.Clone(tags), Shadow: t.Shadow, Mock: t.Mock,
+		Price: attributed.Price, Customer: attributed.Customer, Tags: attributed.Tags, Shadow: t.Shadow, Mock: t.Mock,
 	}
-	delete(rec.Tags, "\x00customer")
 	if batch != "" {
 		// The batch has not run yet. Keep the hold, and record the usage once
 		// the batch reports its end.
@@ -197,6 +204,14 @@ func providerOutcome(result native.Result) routing.Outcome {
 	}
 }
 
+// attributionOf separates the customer from the tags of a request, which
+// carry it under a reserved name.
+func attributionOf(tags map[string]string, price metering.Price) attribution {
+	a := attribution{Customer: tags["\x00customer"], Tags: maps.Clone(tags), Price: price}
+	delete(a.Tags, "\x00customer")
+	return a
+}
+
 // eventStream reports whether the provider framed its response as server-sent
 // events, whatever the request asked for.
 func eventStream(header http.Header) bool {
@@ -249,6 +264,8 @@ func (g *gateway) debit(s *state, t *trace, r metering.Record, billable bool, no
 		return err
 	}
 	t.MicroUSD, t.Tokens, t.Unsettled = r.MicroUSD, r.Usage.Tokens(), false
+	// A settled request never needs a rebuilt usage record.
+	delete(s.Attribution, t.ID)
 	if t.Run != "" {
 		var failure string
 		if len(t.Attempts) > 0 {
@@ -272,8 +289,9 @@ type reconcileInput struct {
 const invalidCharge = "The charge must be a nonnegative decimal string in USD, such as 0.0125."
 
 // reconcile accepts a confirmed provider amount, including explicit zero.
-// A crash after dispatch can leave only a trace and reservation. Reconstruct
-// attribution from the trace without resending the original request.
+// A crash after dispatch can leave only a trace, a reservation and the stored
+// attribution. Reconstruct the usage record from them without resending the
+// original request.
 func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.Time) (any, error) {
 	var in reconcileInput
 	if err := decode(raw, &in); err != nil {
@@ -305,6 +323,12 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 		if n := len(t.Attempts); n > 0 {
 			r.ProviderKey = t.Attempts[n-1].Key
 		}
+		// A request that an earlier version dispatched has no attribution.
+		stored, ok := s.Attribution[in.ID]
+		if !ok {
+			slog.Info("reconciling a request without stored attribution", "request_id", in.ID)
+		}
+		r.Customer, r.Tags, r.Price = stored.Customer, stored.Tags, stored.Price
 	}
 	if in.Input != nil {
 		r.Usage.Input = *in.Input
@@ -347,4 +371,8 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 		t.Status = "reconciled"
 	}
 	return t, nil
+}
+
+func chargeInference(request *trace, original privacy.Request) bool {
+	return request.Status == "completed" && !request.Mock && !request.Shadow && native.StartsInference(original.Method, original.Path)
 }

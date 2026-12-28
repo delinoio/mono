@@ -14,13 +14,11 @@ import (
 	"strconv"
 	"time"
 
-	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss-servers/gateway/catalog"
 	"github.com/delinoio/mono/oss-servers/gateway/hybrid"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/monitor"
 	"github.com/delinoio/mono/oss-servers/gateway/store"
-	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 )
 
 func database(ctx context.Context) (*gateway, error) {
@@ -136,7 +134,7 @@ func (g *gateway) configureServer(ctx context.Context) error {
 
 func (g *gateway) handler(console http.Handler) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle(gatewayv1connect.NewManagementServiceHandler(g, connect.WithReadMaxBytes(16<<20)))
+	mux.Handle(g.managementHandler())
 	for _, path := range []string{"/v1/", "/v1beta/", "/api/v1/"} {
 		mux.HandleFunc(path, g.infer)
 	}

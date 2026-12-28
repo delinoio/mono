@@ -221,11 +221,13 @@ Das Anfrageprotokoll zeigt für jeden Versuch den Status, die Dauer und den näc
 
 Das Gateway zeichnet das Ergebnis jedes echten Versuchs für jeden Anbieter und jedes Modell auf.
 
-- Nach 3 aufeinanderfolgenden Fehlern (Serverfehlern oder Zeitüberschreitungen) gilt das Modell als nicht funktionsfähig. Das Gateway lehnt seine Routen mit dem Grund `provider_unhealthy` ab.
+- Nach 3 aufeinanderfolgenden Fehlern (Serverfehlern oder Zeitüberschreitungen) gilt das Modell als nicht funktionsfähig. Das Gateway lehnt seine Routen dann für einige Zeit mit dem Grund `provider_unhealthy` ab.
 - Wird ein Anbieterschlüssel zurückgewiesen oder ist ein Konto ausgeschöpft, [sperrt das Gateway den Schlüssel](#blocked-keys) für einige Zeit. Der Grund lautet `key_unavailable`. Diese Ergebnisse zählen nicht als Fehler des Modells.
 - Wenn der Anbieter sein verbleibendes Kontingent in den Antwortheadern meldet, lehnt das Gateway eine Route ohne ausreichendes Kontingent bis zum Zeitpunkt der Zurücksetzung ab. Der Grund lautet `quota_exhausted`. Kann das Gateway den Zeitpunkt der Zurücksetzung nicht auslesen, ignoriert es die Kontingentangabe nach einer Minute.
 
-**Ein nicht funktionsfähiges Modell wird nur durch eine erfolgreiche Zustandsprüfung wieder verfügbar.** Abwarten allein genügt nicht, und ohne Prüfungen bleibt das Modell nicht verfügbar. Zustandsprüfungen sind standardmäßig deaktiviert. Aktivieren Sie sie, bevor Sie einen Alias im Produktivbetrieb verwenden:
+**Ein nicht funktionsfähiges Modell wird nach einer Wartezeit erneut versucht.** Die Wartezeit beginnt beim letzten Fehler und dauert eine Minute oder so lange wie in `Health.KeyCooldown` angegeben. Danach probiert eine Anfrage das Modell aus. Schlägt dieser Versuch fehl, ist die nächste Wartezeit doppelt so lang, höchstens 1 Stunde. Nach `Health.Recoveries` Erfolgen gilt das Modell wieder als funktionsfähig. Solange alle Routen, die eine Anfrage bedienen könnten, so warten, antwortet das Gateway mit dem Status 429, dem Code `rate_limit` und `Retry-After`, ohne einen Anbieter aufzurufen. In Version 0.7.1 und früher genügt Abwarten allein nicht; nur eine erfolgreiche Zustandsprüfung macht das Modell wieder verfügbar.
+
+Eine Zustandsprüfung kann ein Modell wieder verfügbar machen, bevor eine Anfrage es ausprobieren muss. Zustandsprüfungen sind standardmäßig deaktiviert. So aktivieren Sie sie:
 
 1. Fügen Sie `/v1/models` zu den `Operations` des Anbieters hinzu. Die Zustandsprüfung ruft diesen Pfad ab und sucht in der Liste nach der Modell-ID.
 2. Legen Sie in der [Konfiguration des Arbeitsbereichs](/de/guide/gateway/configuration) ein Prüfintervall fest. Zeitspannen werden in Nanosekunden angegeben. In diesem Beispiel wird jedes Modell alle 30 Sekunden geprüft:
@@ -238,9 +240,9 @@ Das Gateway zeichnet das Ergebnis jedes echten Versuchs für jeden Anbieter und 
      KeyCooldown: 60000000000
    ```
 
-Eine Zustandsprüfung benötigt eine Modellliste im OpenAI-Format mit Bearer-Authentifizierung. Sie verwendet niemals einen Anbieterschlüssel mit einer Einschränkung für `Users` oder `Keys`. Wenn die Richtlinie des Arbeitsbereichs die `CIDRs` einschränkt, muss die Liste `127.0.0.1` enthalten, da die Zustandsprüfung diese Adresse verwendet. Die nativen APIs von Anthropic und Gemini bieten keine solche Liste. Fügen Sie bei diesen Anbietern `/v1/models` nicht hinzu, da die abgelehnte Zustandsprüfung den Schlüssel sperren würde. Setzen Sie `Failures` stattdessen auf einen hohen Wert, beispielsweise `1000000`.
+Eine Zustandsprüfung benötigt eine Modellliste im OpenAI-Format mit Bearer-Authentifizierung. Sie verwendet niemals einen Anbieterschlüssel mit einer Einschränkung für `Users` oder `Keys`. Wenn die Richtlinie des Arbeitsbereichs die `CIDRs` einschränkt, muss die Liste `127.0.0.1` enthalten, da die Zustandsprüfung diese Adresse verwendet. Die nativen APIs von Anthropic und Gemini bieten keine solche Liste. Fügen Sie bei diesen Anbietern `/v1/models` nicht hinzu, da die abgelehnte Zustandsprüfung den Schlüssel sperren würde.
 
-Wenn ein Modell bereits als nicht funktionsfähig gilt und Sie keine Zustandsprüfungen verwenden können, registrieren Sie denselben Endpunkt als Anbieter mit einem neuen Namen, fügen Sie dessen Schlüssel hinzu und binden Sie die Routen an ihn.
+Setzen Sie in Version 0.7.1 und früher `Failures` bei Anbietern, die Sie nicht prüfen können, auf einen hohen Wert, beispielsweise `1000000`. Wenn ein Modell bereits als nicht funktionsfähig gilt und Sie keine Zustandsprüfungen verwenden können, registrieren Sie denselben Endpunkt als Anbieter mit einem neuen Namen, fügen Sie dessen Schlüssel hinzu und binden Sie die Routen an ihn.
 
 ### Gesperrte Anbieterschlüssel {#blocked-keys}
 

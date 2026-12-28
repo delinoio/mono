@@ -106,7 +106,7 @@ O estado dos provedores não altera esses resultados. [Solicitações e monitora
 2. O banco de dados tem backups diários e você testou uma [restauração](/pt-BR/guide/gateway/backup-upgrade#disaster).
 3. O TLS está ativo e `/metrics` não está acessível ao público.
 4. O espaço de trabalho tem um [orçamento](/pt-BR/guide/gateway/policies#budgets) e cada chave virtual tem limites.
-5. As [verificações de integridade](/pt-BR/guide/gateway/routing#health) estão ativadas ou você definiu `Failures` para os provedores sem lista de modelos.
+5. As [verificações de integridade](/pt-BR/guide/gateway/routing#health) estão ativadas para os provedores com lista de modelos. Na versão 0.7.1 e anteriores, você também definiu `Failures` para os demais provedores.
 6. Sua equipe recebe [alertas](/pt-BR/guide/gateway/monitoring#alerts) de orçamento e de incidentes.
 7. As aplicações não [tentam novamente](/pt-BR/guide/gateway/applications#retries) de forma automática as solicitações de resultado incerto.
 

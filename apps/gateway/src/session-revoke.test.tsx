@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Console } from "./console";
+import { formatDateTime } from "./format";
 import { rememberSession, type Values } from "./operations";
 
 afterEach(() => {
@@ -19,7 +20,10 @@ afterEach(() => {
 
 // Signs in as the session "local" and opens My sessions with a second session.
 // `session.list` keeps returning both, so only the console can drop a row.
-async function openSessions(revoke: () => Response) {
+async function openSessions(
+  revoke: () => Response,
+  sessions: Values[] = [{ ID: "local" }, { ID: "other" }],
+) {
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -32,7 +36,7 @@ async function openSessions(revoke: () => Response) {
       Bindings: [],
       Permissions: { w: ["manage", "view"] },
     },
-    "session.list": [{ ID: "local" }, { ID: "other" }],
+    "session.list": sessions,
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action } = JSON.parse(String(options?.body));
@@ -54,6 +58,11 @@ function reply(result: unknown) {
 
 function listed(id: string) {
   return screen.queryByText(id, { selector: ".inset-row .cell-mono" });
+}
+
+function caption(id: string) {
+  return listed(id)!.closest(".inset-row")!.querySelector(".caption")!
+    .textContent;
 }
 
 // Presses Revoke on a row and submits the dialog that opens.
@@ -90,4 +99,28 @@ test("revoking the current session returns to sign-in", async () => {
   await openSessions(() => reply(null));
   revoke("local");
   expect(await screen.findByLabelText("Email address")).toBeTruthy();
+});
+
+test("each listed session shows its own expiry", async () => {
+  const local = "2026-03-04T17:30:00Z";
+  const other = "2026-03-04T18:30:00Z";
+  await openSessions(
+    () => reply(null),
+    [
+      { Actor: "owner", ID: "local", Workspace: "", Expires: local },
+      { Actor: "owner", ID: "other", Workspace: "", Expires: other },
+    ],
+  );
+  expect(formatDateTime(local)).not.toBe(formatDateTime(other));
+  expect(caption("local")).toBe(`Expires ${formatDateTime(local)}`);
+  expect(caption("other")).toBe(`Expires ${formatDateTime(other)}`);
+  expect(screen.getAllByText("Current tab")).toHaveLength(1);
+  expect(
+    within(listed("local")!.parentElement!).getByText("Current tab"),
+  ).toBeTruthy();
+});
+
+test("a listed session without an expiry states the session lifetime", async () => {
+  await openSessions(() => reply(null));
+  expect(caption("other")).toBe("Active 12-hour session");
 });

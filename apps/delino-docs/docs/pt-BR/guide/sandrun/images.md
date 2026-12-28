@@ -100,7 +100,17 @@ Os executores que já foram iniciados continuam usando a imagem antiga. Os novos
 O SandRun exclui um executor que não consegue iniciar, por isso você não pode examiná-lo. Em vez disso, teste a imagem no OwnSand. Crie um sandbox a partir do modelo com os mesmos recursos do perfil e execute os comandos necessários para o seu trabalho:
 
 ```sh
-delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c '
+  if command -v sha256sum >/dev/null; then
+    checksum=sha256sum
+  elif command -v shasum >/dev/null; then
+    checksum=shasum
+  else
+    printf "Install either sha256sum or shasum.\n" >&2
+    exit 1
+  fi
+  command -v curl bash git tar "$checksum" && uname -m && curl -fsSI https://github.com | head -n 1
+'
 ```
 
-O comando exibe o caminho de cada ferramenta, a arquitetura e o status HTTP do GitHub. Se faltar um caminho, instale a ferramenta correspondente.
+O comando exibe os caminhos das ferramentas, a arquitetura e o status HTTP do GitHub. Ele exige `sha256sum` ou `shasum`. Se nenhuma das duas ferramentas estiver disponível, instale uma na imagem.

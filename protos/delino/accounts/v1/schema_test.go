@@ -106,6 +106,7 @@ func TestMeterStableIdentifiers(t *testing.T) {
 	want := []string{
 		"ownsand.relay_egress", "ownsand.r2_storage",
 		"ownsand.class_a_rpc", "ownsand.class_b_rpc",
+		"sandrun.ci_job", "sandflow.step", "gateway.inference", "sandflow.r2_storage",
 	}
 	if len(got) != len(want) {
 		t.Errorf("Meter has %d stable identifiers, want %d: %v", len(got), len(want), got)

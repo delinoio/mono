@@ -1,16 +1,16 @@
 # DeliDev
 
-DeliDev es una aplicación de escritorio para [SandCrew](/es/guide/sandcrew), [SandRun](/es/guide/sandrun) y [OwnSand](/es/guide/ownsand). Úsela para responder a un agente de programación, consultar una ejecución en cola o reanudar un sandbox sin cambiar de pestaña en el navegador. El trabajo se ejecuta en los dispositivos de su organización. Instalar DeliDev no añade su equipo al grupo de dispositivos.
+DeliDev es una aplicación de escritorio que reúne [SandCrew](/es/guide/sandcrew), [SandRun](/es/guide/sandrun), [OwnSand](/es/guide/ownsand), [SandFlow](/es/guide/sandflow) y la configuración de [Delino Accounts](https://accounts.delino.io). Úsela para responder a un agente de programación, aprobar un paso de un flujo de trabajo, consultar una ejecución en cola o reanudar un sandbox sin cambiar de pestaña en el navegador. Las sesiones y los trabajos en la nube se ejecutan en los dispositivos de su organización. Los [agentes locales](/es/guide/delidev/workspace#local-agents) se ejecutan en su propio equipo. Instalar DeliDev no añade su equipo al grupo de dispositivos.
 
 ## Conectar su cuenta
 
-1. [Instale DeliDev](/es/guide/delidev/installation) y seleccione **Iniciar sesión**. La aplicación muestra un código y abre el navegador.
-2. Compruebe el código y la cuenta antes de aprobar la solicitud. Vuelva a DeliDev. Si cancela o rechaza la solicitud, o si deja que caduque, vuelva a iniciar sesión.
-3. Abra **Sesiones**, **Ejecuciones** o **Entornos**. Seleccione la organización en la que desea trabajar. Cada vista muestra únicamente las organizaciones en las que puede usar ese producto.
-4. Abra [su espacio de trabajo](/es/guide/delidev/workspace). Para gestionar el acceso o configurar un producto, abra Delino Console desde la aplicación.
+1. [Instale DeliDev](/es/guide/delidev/installation) y seleccione **Iniciar sesión con Delino**. Se abre el navegador.
+2. Complete el inicio de sesión y vuelva a DeliDev. Para dejar de esperar, seleccione **Cancelar** en la aplicación. La versión 0.3.8 y las anteriores muestran además un código. Compruebe que el código y la cuenta son correctos antes de aprobar la solicitud.
+3. Elija una organización en la barra lateral. Se aplica a todas las vistas. La barra lateral oculta las vistas de los productos que no puede usar en esa organización.
+4. Abra [su espacio de trabajo](/es/guide/delidev/workspace).
 
-Al cerrar sesión, finaliza la sesión de la aplicación, no la del navegador. DeliDev mantiene su sesión en memoria. Si sale de la aplicación, deberá volver a iniciar sesión. Si el inicio de sesión no está disponible en su versión de la aplicación, use [Delino Console](https://console.delino.io) en el navegador.
+Al cerrar sesión, finaliza la sesión de la aplicación, no la del navegador. La aplicación de escritorio mantiene su sesión solo en memoria, así que deberá volver a iniciar sesión después de salir de ella. Si el inicio de sesión no está disponible en su versión de la aplicación, use [Delino Console](https://console.delino.io) en el navegador.
 
 ## Configurar preferencias
 
-Abra **Configuración** para elegir un idioma, consultar la versión de la aplicación y cambiar sus preferencias de privacidad. Puede activar por separado el análisis de uso y los informes de errores.
+En el primer inicio, DeliDev pregunta si puede enviar análisis de uso e informes de errores. Puede continuar sin activar ninguno. Abra **Ajustes** para elegir el idioma y la apariencia, cambiar estas preferencias de privacidad y consultar la versión de la aplicación. **Ajustes** también funciona sin iniciar sesión.

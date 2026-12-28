@@ -58,7 +58,7 @@ Verwenden Sie den Agenten, um eine Sitzung zu löschen.
 
 `byoa` schreibt sein Protokoll ausschließlich nach stderr. In einer Tauri-Anwendung gibt das Plugin die Zeilen an Ihren `tracing`-Subscriber weiter.
 
-Das Protokoll enthält die Anfrage-IDs, die Namen der Anfragen und der Agenten, Fehlercodes, Laufzeiten, Prozess-IDs, Exitcodes sowie den Namen und die Version Ihrer Anwendung. Es enthält keine Prompts, Antworten, Befehle, Pfade, Kontonamen, Anmeldeseiten oder Zugangsdaten.
+Das Protokoll enthält die Anfrage-IDs, die Namen der Anfragen und der Agenten, Fehlercodes, Laufzeiten, Prozess-IDs, Exitcodes, Agentenversionen sowie den Namen und die Version Ihrer Anwendung. Es enthält keine Prompts, Antworten, Befehle, Pfade, Kontonamen, Anmeldeseiten oder Zugangsdaten.
 
 `byoa` verwirft die stderr-Ausgabe eines Agenten, da sie Prompts und Pfade enthalten kann.
 

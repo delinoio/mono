@@ -22,7 +22,7 @@
 
 3. **监听地址：** 其他进程可能占用了 `ADDR` 指定的端口。
 4. **保留时长：** `REQUEST_TTL`、`USAGE_TTL`、`AUDIT_TTL` 和 `IDEMPOTENCY_TTL` 必须为正值，单位为 `h`、`m` 或 `s`。`30d` 无效。
-5. **可选设置：** 移除 `OIDC_ISSUER`、`OIDC_CLIENT_ID`、`HYBRID`、`OPENAI_BILLING`、`STOP_ATTEMPTS` 和 OTLP 端点，然后逐一添加回来。网关启动时，OIDC 签发者必须能够响应请求。
+5. **可选设置：** 移除 `OIDC_ISSUER`、`OIDC_CLIENT_ID`、`HYBRID`、`PUBLIC_ORIGIN`、`OPENAI_BILLING`、`STOP_ATTEMPTS` 和 OTLP 端点，然后逐一添加回来。网关启动时，OIDC 签发者必须能够响应请求。
 
 | 消息                                                                                                     | 原因和解决方法                                                                                                      |
 | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -90,33 +90,33 @@
 
 别名不存在，或没有路由可以处理该请求。请模拟请求，并在 `Denied` 中查找原因：
 
-| 原因                                              | 解决方法                                                                                                                         |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `Denied` 中没有条目                               | 别名不正确，或请求未指定模型且没有默认别名。                                                                                     |
-| `unsupported:/v1/...`                             | 将该路径添加到提供商的 `Operations` 中。                                                                                         |
-| `unsupported:streaming`、`unsupported:tools` 等   | 如果模型支持该功能，请将其添加到路由的 `Features` 中。                                                                           |
-| `context_limit`                                   | 设置路由的 `Context`。如果已设置，则说明输入和最大输出的总量过大。                                                               |
-| `model_denied`、`provider_denied`                 | 策略或虚拟密钥不允许使用该路由。`Models` 必须包含提供商的模型 ID，而不是别名。                                                   |
-| `region_denied`、`retention_denied`、`local_only` | 访问规则与 `Region`、`RetentionDays` 或提供商不匹配。                                                                            |
-| `ip_denied`                                       | 客户端地址不在 `CIDRs` 中。使用代理时，此地址为代理的地址。                                                                      |
-| `credential_grant_denied`                         | 提供商密钥仅限用于其他用户、虚拟密钥或模型。                                                                                     |
-| `credential_unavailable`                          | 提供商密钥缺失，或其密钥存储在过去 30 秒内未响应。                                                                               |
-| `pool_owner_denied`、`account_owner_denied`       | 虚拟密钥的所有者与[账号池或账号](/zh-Hans/guide/gateway/account-pools#rules)的所有者不同。                                       |
-| `key_holder_denied`                               | 虚拟密钥由他人签发、轮换或派生，或者由旧版本签发。请自行[轮换密钥](/zh-Hans/guide/gateway/virtual-keys#rotate)。                 |
-| `account_owner_unavailable`                       | 所有者在工作区中没有 `use` 权限，或者进行过密码恢复。恢复后，请[重新确认账号](/zh-Hans/guide/gateway/account-pools#manage)。     |
-| `model_not_offered`                               | 账号的提供商未列出该模型。请查看 `model.list`，或将名称添加到[账号池](/zh-Hans/guide/gateway/account-pools#pool)的 `Models` 中。 |
-| `pool_without_accounts`                           | 账号池为空。请[连接账号](/zh-Hans/guide/gateway/account-pools#connect)。                                                         |
-| `key_unavailable`                                 | 提供商密钥[已被封禁](/zh-Hans/guide/gateway/routing#blocked-keys)。`credential.list` 中的 `Block` 会显示原因和结束时间。         |
-| `quota_exhausted`                                 | 提供商报告配额已用尽。请等待**提供商密钥**中显示的重置时间。                                                                     |
-| `provider_unhealthy`                              | 模型连续多次失败。需要一次成功的[健康探测](/zh-Hans/guide/gateway/routing#health)。                                              |
-| `stale_model`                                     | 上次同步模型列表失败，或模型已不在列表中。请重新[同步](/zh-Hans/guide/gateway/providers#models)。                                |
-| `retired_model`                                   | 已过停用日期。请绑定其他模型。                                                                                                   |
+| 原因                                              | 解决方法                                                                                                                                                         |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Denied` 中没有条目                               | 别名不正确，或请求未指定模型且没有默认别名。                                                                                                                     |
+| `unsupported:/v1/...`                             | 将该路径添加到提供商的 `Operations` 中。                                                                                                                         |
+| `unsupported:streaming`、`unsupported:tools` 等   | 如果模型支持该功能，请将其添加到路由的 `Features` 中。                                                                                                           |
+| `context_limit`                                   | 设置路由的 `Context`。如果已设置，则说明输入和最大输出的总量过大。                                                                                               |
+| `model_denied`、`provider_denied`                 | 策略或虚拟密钥不允许使用该路由。`Models` 必须包含提供商的模型 ID，而不是别名。                                                                                   |
+| `region_denied`、`retention_denied`、`local_only` | 访问规则与 `Region`、`RetentionDays` 或提供商不匹配。                                                                                                            |
+| `ip_denied`                                       | 客户端地址不在 `CIDRs` 中。使用代理时，此地址为代理的地址。                                                                                                      |
+| `credential_grant_denied`                         | 提供商密钥仅限用于其他用户、虚拟密钥或模型。                                                                                                                     |
+| `credential_unavailable`                          | 提供商密钥缺失，或其密钥存储在过去 30 秒内未响应。                                                                                                               |
+| `pool_owner_denied`、`account_owner_denied`       | 虚拟密钥的所有者与[账号池或账号](/zh-Hans/guide/gateway/account-pools#rules)的所有者不同。                                                                       |
+| `key_holder_denied`                               | 虚拟密钥由他人签发、轮换或派生，或者由旧版本签发。请自行[轮换密钥](/zh-Hans/guide/gateway/virtual-keys#rotate)。                                                 |
+| `account_owner_unavailable`                       | 所有者在工作区中没有 `use` 权限，或者进行过密码恢复。恢复后，请[重新确认账号](/zh-Hans/guide/gateway/account-pools#manage)。                                     |
+| `model_not_offered`                               | 账号的提供商未列出该模型。请查看 `model.list`，或将名称添加到[账号池](/zh-Hans/guide/gateway/account-pools#pool)的 `Models` 中。                                 |
+| `pool_without_accounts`                           | 账号池为空。请[连接账号](/zh-Hans/guide/gateway/account-pools#connect)。                                                                                         |
+| `key_unavailable`                                 | 提供商密钥[已被封禁](/zh-Hans/guide/gateway/routing#blocked-keys)。`credential.list` 中的 `Block` 会显示原因和结束时间。                                         |
+| `quota_exhausted`                                 | 提供商报告配额已用尽。请等待**提供商密钥**中显示的重置时间。                                                                                                     |
+| `provider_unhealthy`                              | 模型连续多次失败。冷却时间结束后网关会再次尝试；[健康探测](/zh-Hans/guide/gateway/routing#health)成功可以让它更早恢复。在 0.7.1 及更早版本中，只能通过探测恢复。 |
+| `stale_model`                                     | 上次同步模型列表失败，或模型已不在列表中。请重新[同步](/zh-Hans/guide/gateway/providers#models)。                                                                |
+| `retired_model`                                   | 已过停用日期。请绑定其他模型。                                                                                                                                   |
 
 如果模拟找到了路由，但 `Denial` 中包含 `budget exhausted` 或 `rate limit reached` 等文本，则说明请求因触及限额而被拒绝。
 
 ### 429
 
-`rate_limit` 可能来自网关的 `RPM` 或 `TPM` 限制，也可能来自提供商。如果来自提供商，请求日志中会显示一次状态码为 429 的尝试。对于 `capacity`，请提高 `Concurrency` 或启用[队列](/zh-Hans/guide/gateway/policies#queue)。对于 `queue_full` 和 `queue_expired`，请提高并发数或队列限额。
+`rate_limit` 可能来自网关的 `RPM` 或 `TPM` 限制，也可能来自提供商。如果来自提供商，请求日志中会显示一次状态码为 429 的尝试。当所有路由都因提供商限制或[不健康的模型](/zh-Hans/guide/gateway/routing#health)而等待时，网关也会返回此代码。请按 `Retry-After` 给出的时间等待。对于 `capacity`，请提高 `Concurrency` 或启用[队列](/zh-Hans/guide/gateway/policies#queue)。对于 `queue_full` 和 `queue_expired`，请提高并发数或队列限额。
 
 ### 502 `uncertain` 和 504 `timeout`
 

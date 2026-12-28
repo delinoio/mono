@@ -167,7 +167,7 @@ pub async fn claim(pool: &PgPool, shared: bool) -> Result<Option<Claim>> {
 }
 
 impl Claim {
-    pub async fn commit(self, pool: &PgPool) -> Result<()> {
+    pub async fn commit(self, pool: &PgPool, completed: i64) -> Result<()> {
         let e = self.execution;
         let r = &e.run;
         let due = match r.status {
@@ -187,6 +187,27 @@ impl Claim {
         .await?;
         if valid != Some(true) {
             return Err("lease lost".into());
+        }
+        if self.membership.is_some() && completed > 0 {
+            // Only this lease can commit the transition to succeeded.
+            let added = sqlx::query(
+                "INSERT INTO product_usage \
+                 (organization_id,meter,window_start,quantity,amount_usd_micros)
+             VALUES ($1,$2,date_bin('5 minutes',clock_timestamp(),'epoch'),$3,$4)
+             ON CONFLICT(organization_id,meter,window_start) DO UPDATE
+             SET quantity=product_usage.quantity+excluded.quantity,
+             amount_usd_micros=product_usage.amount_usd_micros+excluded.amount_usd_micros
+             WHERE product_usage.attempts=0",
+            )
+            .bind(Uuid::parse_str(&e.organization_id)?)
+            .bind(crate::accounts::Meter::SandflowStep as i32)
+            .bind(completed)
+            .bind(completed * 1000)
+            .execute(&mut *tx)
+            .await?;
+            if added.rows_affected() != 1 {
+                return Err("step usage window sealed".into());
+            }
         }
         if r.status == Status::Succeeded && !r.memory.is_empty() {
             sqlx::query("SELECT workflow_id FROM workflows WHERE workflow_id=$1 FOR UPDATE")

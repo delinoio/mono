@@ -731,9 +731,9 @@ export function AccessPage({
                             )}
                           </div>
                           <span className="caption">
-                            {s.ExpiresAt
+                            {s.Expires
                               ? t("access.expires", {
-                                  expiresAt: formatDateTime(s.ExpiresAt),
+                                  expiresAt: formatDateTime(s.Expires),
                                 })
                               : t("access.active12HourSession")}
                           </span>

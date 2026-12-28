@@ -12,6 +12,8 @@ mod android;
 #[cfg(target_os = "ios")]
 mod ios;
 
+pub mod login;
+
 type Secret = Zeroizing<String>;
 
 #[derive(Debug)]

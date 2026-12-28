@@ -614,8 +614,13 @@ func (h *AccountHandler) GetAccountDeletionStatus(ctx context.Context, _ *connec
 	if err != nil {
 		return nil, h.internal(ctx, "get_deletion_status.teams", err)
 	}
+	linked, err := personalBillingLinked(ctx, tx, userID)
+	if err != nil {
+		return nil, h.internal(ctx, "get_deletion_status.personal_billing", err)
+	}
 	return connect.NewResponse(&accountsv1.GetAccountDeletionStatusResponse{
-		CanDelete:               len(blockers) == 0 && !teamOwner,
+		CanDelete:               len(blockers) == 0 && !teamOwner && !linked,
+		PersonalBillingLinked:   linked,
 		BlockingBillingAccounts: blockers,
 		LatestExport:            latest,
 	}), nil

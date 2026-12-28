@@ -1,6 +1,6 @@
-# Consola de Delino
+# Delino Console
 
-Inicie sesión en la [consola de Delino](https://console.delino.io) para seleccionar una organización y abrir un producto. Delino crea automáticamente una organización personal. Los siguientes enlaces siempre abren esa organización, incluso si la última vez trabajó en un equipo:
+Inicie sesión en [Delino Console](https://console.delino.io) para seleccionar una organización y abrir un producto. Delino crea automáticamente una organización personal. Los siguientes enlaces siempre abren esa organización, incluso si la última vez trabajó en un equipo:
 
 - [OwnSand](https://console.delino.io/products/ownsand) para dispositivos y sandboxes.
 - [SandRun](https://console.delino.io/products/sandrun) para perfiles de ejecutores, GitHub Actions y sesiones de desarrollo.
@@ -16,6 +16,10 @@ Inicie sesión en la [consola de Delino](https://console.delino.io) para selecci
 4. Pida al destinatario que seleccione el equipo y abra el producto desde el catálogo del equipo. Si faltan recursos, compruebe la cuenta, la organización y el permiso de acceso antes de crear un segundo recurso.
 
 Por ejemplo, conceda a un desarrollador acceso a SandCrew para que pueda usar un ejecutor autorizado. El equipo puede [preparar los dispositivos y los perfiles](/es/guide/sandcrew/setup) en la misma organización sin compartir una clave de API de OwnSand ni conceder permisos de administración de dispositivos.
+
+## Añadir la consola a la pantalla de inicio {#home-screen}
+
+Puede instalar Delino Console desde el menú **Instalar** o **Añadir a pantalla de inicio** de su navegador. El icono abre la consola en su propia ventana, en la página de inicio, aunque la haya instalado desde la página de un producto o un enlace de invitación. Sigue necesitando conexión de red e inicia sesión como de costumbre.
 
 ## Gestionar los miembros y la facturación
 

@@ -6,11 +6,11 @@ O proprietário e os [administradores](/pt-BR/guide/ownsand/organizations#roles)
 
 A lista de dispositivos no console e o comando `delino ownsand device list` mostram estes estados:
 
-| Estado   | Significado                                                                                                          |
-| -------- | -------------------------------------------------------------------------------------------------------------------- |
-| Online   | O agente está conectado. O dispositivo pode receber sandboxes se os limites permitirem                               |
-| Offline  | O agente não está conectado. Os sandboxes aparecem como **Inacessíveis**, e o dispositivo não recebe novos sandboxes |
-| Removido | O dispositivo foi removido da organização                                                                            |
+| Estado   | Significado                                                                                                         |
+| -------- | ------------------------------------------------------------------------------------------------------------------- |
+| Online   | O agente está conectado. O dispositivo pode receber sandboxes se os limites permitirem                              |
+| Offline  | O agente não está conectado. Os sandboxes aparecem como **Inacessível**, e o dispositivo não recebe novos sandboxes |
+| Removido | O dispositivo foi removido da organização                                                                           |
 
 O OwnSand marca um dispositivo como offline quando a conexão é encerrada ou 45 segundos após a última mensagem do agente. A página do dispositivo também mostra a capacidade do host, os sistemas operacionais convidados compatíveis e o horário do último contato.
 
@@ -47,7 +47,7 @@ O OwnSand não tem uma opção para desativar um dispositivo. Para impedir que e
 4. Faça a manutenção.
 5. Restaure os valores anteriores dos limites.
 
-**Aviso:** Parar ou reiniciar o agente ou reiniciar o computador encerra todos os sandboxes, exceto os que estão pausados e têm o [estado completo da memória salvo](/pt-BR/guide/ownsand/sandboxes#pause). Os sandboxes perdidos aparecem com o estado **Falha** e o motivo **Perdido no dispositivo**. Os snapshots são mantidos.
+**Aviso:** Parar ou reiniciar o agente ou reiniciar o computador encerra todos os sandboxes, exceto os que estão pausados e têm o [estado completo da memória salvo](/pt-BR/guide/ownsand/sandboxes#pause). Os sandboxes perdidos aparecem com o estado **Falhou** e o motivo **Perdido no dispositivo**. Os snapshots são mantidos.
 
 ## Atualizar o agente {#updates}
 
@@ -65,14 +65,14 @@ A versão padrão pode ser anterior à versão mais recente disponível no GitHu
 
 A lista de dispositivos mostra o estado da atualização ao lado da versão do agente:
 
-| Estado                                     | Significado                                                                                          |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| **Atualizado**                             | Nenhuma atualização é necessária                                                                     |
-| **Baixando**                               | O agente está baixando e verificando a versão                                                        |
-| **Aguardando ociosidade**                  | A atualização está pronta. O agente a instala quando o dispositivo fica ocioso                       |
-| **Instalando**                             | O agente está instalando a atualização. O dispositivo não recebe sandboxes durante esse período      |
-| **Falha na atualização**                   | Houve uma falha no download, na verificação ou na instalação. O log do agente indica a causa         |
-| **Versão revogada, aguardando ociosidade** | A versão foi revogada. O dispositivo não recebe novos sandboxes até que a atualização seja instalada |
+| Estado                                      | Significado                                                                                          |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **Atualizado**                              | Nenhuma atualização é necessária                                                                     |
+| **Baixando**                                | O agente está baixando e verificando a versão                                                        |
+| **Aguardando inatividade**                  | A atualização está pronta. O agente a instala quando o dispositivo fica ocioso                       |
+| **Instalando**                              | O agente está instalando a atualização. O dispositivo não recebe sandboxes durante esse período      |
+| **Falha na atualização**                    | Houve uma falha no download, na verificação ou na instalação. O log do agente indica a causa         |
+| **Versão revogada, aguardando inatividade** | A versão foi revogada. O dispositivo não recebe novos sandboxes até que a atualização seja instalada |
 
 Se um dispositivo estiver aguardando ociosidade há mais de 24 horas, o OwnSand deixará de enviar novos sandboxes para ele até que a atualização seja instalada. Os sandboxes com TTL máximo são encerrados em até 7 dias. Um sandbox [sem TTL máximo](/pt-BR/guide/ownsand/sandboxes#no-maximum-ttl) pode atrasar a atualização por mais tempo. Exclua-o para que o agente possa instalar a atualização.
 
