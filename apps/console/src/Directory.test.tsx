@@ -1411,3 +1411,65 @@ test("closes a delete confirmation after the viewer stops owning the organizatio
   expect(screen.getByText(messages.confirmationClosed)).toBeTruthy();
   expect(deleted).toHaveLength(0);
 });
+
+test("does not report a confirmed transfer as a stale confirmation while the directory refreshes", async () => {
+  let transferred = false;
+  let releaseOrganizations: () => void = () => {};
+  const organizationsHeld = new Promise<void>((resolve) => {
+    releaseOrganizations = resolve;
+  });
+  let membersReads = 0;
+  mount("/studio/settings/members", {
+    // The organization directory finishes after the roster, so the roster shows
+    // the new owner while the confirmed action is still waiting for the refresh.
+    listOrganizations: async () => {
+      if (transferred) await organizationsHeld;
+      return { organizations: [personal, team] };
+    },
+    listOrganizationMembers: () => {
+      if (transferred) membersReads += 1;
+      return {
+        members: [
+          {
+            userId: "alice",
+            membershipId: "alice-member",
+            role: transferred
+              ? OrganizationRole.OWNER
+              : OrganizationRole.MEMBER,
+          },
+          {
+            userId: "cai",
+            membershipId: "cai-member",
+            role: OrganizationRole.MEMBER,
+          },
+        ],
+      };
+    },
+    transferOrganizationOwnership: () => {
+      transferred = true;
+      return {};
+    },
+  });
+  await screen.findByText("cai");
+
+  fireEvent.click(
+    screen.getAllByRole("button", { name: messages.transfer })[0],
+  );
+  const alertDialog = await screen.findByRole("alertdialog");
+  fireEvent.click(
+    within(alertDialog).getByRole("button", {
+      name: messages.transfer,
+    }),
+  );
+
+  await waitFor(() => expect(membersReads).toBeGreaterThan(0));
+  // Let the refreshed roster render while the organization refresh is held.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(screen.queryByText(messages.confirmationClosed)).toBeNull();
+
+  releaseOrganizations();
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.queryByText(messages.confirmationClosed)).toBeNull();
+});

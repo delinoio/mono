@@ -150,6 +150,10 @@ export function Settings({
   );
   // Set when a refresh made the open confirmation unavailable and closed it.
   const [confirmationClosed, setConfirmationClosed] = useState(false);
+  // True from the click on the confirm action until its result is applied. The
+  // action's own success refreshes the roster and the membership, and that
+  // refresh is not an outside change to the confirmation.
+  const [confirmationExecuting, setConfirmationExecuting] = useState(false);
   const change = useChange();
 
   const members = useQuery({
@@ -173,6 +177,7 @@ export function Settings({
   const roster = members.data;
   const confirmationStale =
     confirmation !== null &&
+    !confirmationExecuting &&
     roster !== undefined &&
     membership !== undefined &&
     !confirmationAvailable(
@@ -298,6 +303,16 @@ export function Settings({
   async function executeConfirmation() {
     // A click can reach the action before the effect closes a stale dialog.
     if (!confirmation || confirmationStale) return;
+    setConfirmationExecuting(true);
+    try {
+      await runConfirmation(confirmation);
+      setConfirmation(null);
+    } finally {
+      setConfirmationExecuting(false);
+    }
+  }
+
+  async function runConfirmation(confirmation: PendingConfirmation) {
     switch (confirmation.kind) {
       case ConfirmKind.Transfer: {
         const target = {
@@ -333,7 +348,6 @@ export function Settings({
         break;
       }
     }
-    setConfirmation(null);
   }
 
   if (isPermissions) {
