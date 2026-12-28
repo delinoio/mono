@@ -63,10 +63,11 @@ type client struct {
 }
 
 func (d *Driver) start(ctx context.Context, executable agent.Executable) (*client, error) {
+	version := d.program.Version(ctx, executable)
 	ctx, cancel := context.WithTimeout(ctx, agent.StartTimeout)
 	defer cancel()
 	process, err := agent.StartProcess(agent.ProcessOptions{
-		Agent: d.program.Agent, Executable: executable, Arguments: []string{"app-server"}, Log: d.log,
+		Agent: d.program.Agent, Executable: executable, Version: version, Arguments: []string{"app-server"}, Log: d.log,
 	})
 	if err != nil {
 		return nil, agent.StartFailed(d.program)

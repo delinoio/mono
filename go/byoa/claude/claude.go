@@ -117,11 +117,13 @@ func (d *Driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 	if request.SessionID != "" {
 		arguments = append(arguments, "--resume", request.SessionID)
 	}
+	version := d.program.Version(ctx, executable)
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
 	process, err := agent.StartProcess(agent.ProcessOptions{
-		Agent: d.program.Agent, Executable: executable, Arguments: arguments, Directory: request.Directory, Log: d.log,
+		Agent: d.program.Agent, Executable: executable, Version: version,
+		Arguments: arguments, Directory: request.Directory, Log: d.log,
 	})
 	if err != nil {
 		return 0, agent.StartFailed(d.program)
