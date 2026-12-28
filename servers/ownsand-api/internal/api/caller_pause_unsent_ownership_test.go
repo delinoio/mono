@@ -240,6 +240,9 @@ func TestCallerPauseConfirmedPauseTakesOwnership(t *testing.T) {
 	f.agent.SetOnCommand(func(a *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 		return a.DefaultAnswer(cmd)
 	})
+	// This pause must be confirmed. The 300 ms command wait of the late-pause
+	// fixture is shorter than the round trip on a loaded runner.
+	f.env.App.Service.SetNextCommandWaitForTest(30 * time.Second)
 	if err := f.invokeCallerPause(t.Context(), id); err != nil {
 		t.Fatalf("PauseSandbox = %v", err)
 	}
