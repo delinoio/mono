@@ -8,6 +8,7 @@
   "common.refresh": "Atualizar",
   "common.retry": "Tentar novamente",
   "common.failed": "Não foi possível concluir esta ação. Verifique sua conexão e tente novamente.",
+  "common.rateLimited": "Muitas solicitações. Aguarde um momento e tente novamente.",
   "common.stale": "Não foi possível atualizar. Exibindo os últimos resultados disponíveis.",
   "common.save": "Salvar",
   "common.saved": "Salvo",

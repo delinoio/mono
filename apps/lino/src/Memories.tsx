@@ -94,7 +94,9 @@ export function Memories({
             onChange={(e) => setText(e.target.value)}
           />
         </div>
-        {results.isError && <Failure retry={results.refetch} />}
+        {results.isError && (
+          <Failure error={results.error} retry={results.refetch} />
+        )}
         {results.isPending && (
           <p className="lino-muted lino-list-status" role="status">
             {t("common.loading")}
@@ -199,7 +201,8 @@ function Original({ id, select, useMemory }: Selection & { id: string }) {
         <p className="lino-muted">{t("memory.removed")}</p>
       </Card>
     );
-  if (!result.data?.memory) return <Failure retry={result.refetch} />;
+  if (!result.data?.memory)
+    return <Failure error={result.error} retry={result.refetch} />;
   return (
     <Detail
       memory={result.data.memory}
@@ -424,7 +427,7 @@ function Detail({
               </div>
             )}
           </div>
-          {action.isError && <Failure />}
+          {action.isError && <Failure error={action.error} />}
           <div className="lino-card-footer">
             <Button
               type="submit"

@@ -16,7 +16,7 @@ import {
   useState,
 } from "react";
 import { useI18n } from "./i18n.ts";
-import { native } from "./ipc.ts";
+import { isRateLimited, native } from "./ipc.ts";
 
 export function useLino() {
   const transport = useTransport();
@@ -210,7 +210,13 @@ export function RichText({ text }: { text: string }) {
   );
 }
 
-export function Failure({ retry }: { retry?: () => unknown }) {
+export function Failure({
+  error,
+  retry,
+}: {
+  error?: unknown;
+  retry?: () => unknown;
+}) {
   const { t } = useI18n();
   return (
     <Banner
@@ -229,7 +235,7 @@ export function Failure({ retry }: { retry?: () => unknown }) {
         ) : undefined
       }
     >
-      {t("common.failed")}
+      {t(isRateLimited(error) ? "common.rateLimited" : "common.failed")}
     </Banner>
   );
 }

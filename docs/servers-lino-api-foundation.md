@@ -24,6 +24,8 @@ The share client ID and `lino:share` must appear together on a verified user tok
 
 The public GET endpoint `/share/config.json` returns only the tenant origin and public client ID. Static GET and HEAD routes return only the bundled files. The service worker handles incoming shares within `/share/`. A POST that reaches the server gets a 405 response without parsing or storing the draft. An explicit save uses the existing authenticated `SaveMemory` RPC. Never log callback parameters, shared material or request bodies. The page blocks framing and inline scripts and limits network requests to this origin and the configured Logto tenant.
 
+If `GetHome` during sign-in or `SaveMemory` returns `resource_exhausted` with `RateLimitDetail`, keep the pending draft and tell the user to wait, sign in and retry. A save retry keeps the same owner and request IDs, including when some items already saved. Other errors keep their existing messages.
+
 ### Personal API
 
 - `GetHome` reads the conversation, tasks and their histories, briefings, preferences and execution settings. `SendMessage` records a request and wakes the worker. A caller supplies the same UUID v7 request ID for each retry.

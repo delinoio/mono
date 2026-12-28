@@ -8,6 +8,7 @@
   "common.refresh": "Aktualisieren",
   "common.retry": "Erneut versuchen",
   "common.failed": "Diese Aktion ist fehlgeschlagen. Überprüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+  "common.rateLimited": "Zu viele Anfragen. Warten Sie einen Moment und versuchen Sie es erneut.",
   "common.stale": "Aktualisierung fehlgeschlagen. Die letzten verfügbaren Ergebnisse werden angezeigt.",
   "common.save": "Speichern",
   "common.saved": "Gespeichert",

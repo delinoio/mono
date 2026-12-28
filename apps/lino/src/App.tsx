@@ -24,6 +24,7 @@ import { Computer } from "./Computer.tsx";
 import { useI18n, type MessageKey } from "./i18n.ts";
 import {
   expired,
+  isRateLimited,
   linoTransport,
   native,
   PlatformContext,
@@ -308,7 +309,7 @@ function Home({
             className="lino-welcome-logo"
           />
           {home.isError ? (
-            <Failure retry={home.refetch} />
+            <Failure error={home.error} retry={home.refetch} />
           ) : (
             <div className="lino-loading-status" role="status">
               <Progress label={t("common.loading")} value={null} />
@@ -329,7 +330,7 @@ function Home({
     <View
       data={home.data}
       sessionId={sessionId}
-      stale={home.isError}
+      refreshError={home.error}
       signOut={signOut}
       refresh={() => void cache.invalidateQueries()}
     />
@@ -367,7 +368,7 @@ export function notifyUrgent(data: GetHomeResponse, body: string) {
 interface AssistantProps {
   data: GetHomeResponse;
   sessionId: string;
-  stale: boolean;
+  refreshError: unknown;
   signOut: () => void;
   refresh: () => void;
 }
@@ -447,7 +448,8 @@ function ShareInbox({
     return () => clearTimeout(timer);
   }, [isSuccess, reset]);
   const draft = inbox.data;
-  if (inbox.isError) return <Failure retry={inbox.refetch} />;
+  if (inbox.isError)
+    return <Failure error={inbox.error} retry={inbox.refetch} />;
   if (!draft)
     return isSuccess && finish.variables.save ? (
       <div className="lino-global-banner" role="status">
@@ -464,7 +466,9 @@ function ShareInbox({
           </li>
         ))}
       </ul>
-      {finish.isError && finish.variables.id === draft.id && <Failure />}
+      {finish.isError && finish.variables.id === draft.id && (
+        <Failure error={finish.error} />
+      )}
       <div className="dui-dialog-actions">
         <Button
           type="button"
@@ -499,7 +503,7 @@ function ShareInbox({
 function Assistant({
   data,
   sessionId,
-  stale,
+  refreshError,
   signOut,
   refresh,
   setup,
@@ -643,10 +647,14 @@ function Assistant({
         {platform === "ios" && (
           <ShareInbox sessionId={sessionId} account={data.userId} />
         )}
-        {stale && (
+        {refreshError != null && (
           <div className="lino-global-banner">
             <Banner variant={BannerVariant.Warning} role="alert">
-              {t("common.stale")}
+              {t(
+                isRateLimited(refreshError)
+                  ? "common.rateLimited"
+                  : "common.stale",
+              )}
             </Banner>
           </div>
         )}

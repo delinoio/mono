@@ -8,6 +8,7 @@
   "common.refresh": "更新",
   "common.retry": "再試行",
   "common.failed": "操作に失敗しました。接続を確認して、もう一度お試しください。",
+  "common.rateLimited": "リクエストが多すぎます。少し待ってから、もう一度お試しください。",
   "common.stale": "更新できませんでした。前回取得した結果を表示しています。",
   "common.save": "保存",
   "common.saved": "保存済み",

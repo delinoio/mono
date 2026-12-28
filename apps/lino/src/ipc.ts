@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { base64Encode } from "@bufbuild/protobuf/wire";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
+import { RateLimitDetailSchema } from "@delino/lino-protos/v1/lino_pb";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createContext, useContext } from "react";
@@ -21,6 +23,26 @@ export interface Session {
   platform: Platform;
   configured: boolean;
   sessionId: string | null;
+}
+
+export function isRateLimited(error: unknown): boolean {
+  if (error instanceof ConnectError)
+    return (
+      error.code === Code.ResourceExhausted &&
+      error.findDetails(RateLimitDetailSchema).length > 0
+    );
+  // The native share commands reject with the Connect JSON envelope directly.
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "resource_exhausted" &&
+    "details" in error &&
+    Array.isArray(error.details) &&
+    error.details.some(
+      (detail) => detail?.type === RateLimitDetailSchema.typeName,
+    )
+  );
 }
 
 async function shareCommand<T>(sessionId: string, command: string, args = {}) {

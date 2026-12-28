@@ -6,6 +6,8 @@ const resource = "https://lino.api.delino.io";
 const redirectURI = () => location.origin + "/share/";
 const random = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
 
+export class RateLimitError extends Error {}
+
 export function forgetFlow() {
   sessionStorage.removeItem(flowKey);
 }
@@ -42,8 +44,8 @@ export async function authorizationURL({ logtoEndpoint, appId }, handle) {
   return url;
 }
 
-export async function json(url, options) {
-  const response = await fetch(url, {
+function request(url, options) {
+  return fetch(url, {
     ...options,
     credentials: "omit",
     redirect: "error",
@@ -51,12 +53,16 @@ export async function json(url, options) {
     referrerPolicy: "no-referrer",
     signal: AbortSignal.timeout(90000),
   });
+}
+
+export async function json(url, options) {
+  const response = await request(url, options);
   if (!response.ok) throw new Error("Request failed");
   return response.json();
 }
 
-function call(token, procedure, message) {
-  return json("/delino.lino.v1.LinoService/" + procedure, {
+async function call(token, procedure, message) {
+  const response = await request("/delino.lino.v1.LinoService/" + procedure, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -65,6 +71,19 @@ function call(token, procedure, message) {
     },
     body: JSON.stringify(message),
   });
+  if (response.ok) return response.json();
+  if (response.status === 429) {
+    const error = await response.json().catch(() => null);
+    if (
+      error?.code === "resource_exhausted" &&
+      Array.isArray(error.details) &&
+      error.details.some(
+        (detail) => detail?.type === "delino.lino.v1.RateLimitDetail",
+      )
+    )
+      throw new RateLimitError();
+  }
+  throw new Error("Request failed");
 }
 
 export async function signIn({ logtoEndpoint, appId }, handle, query) {

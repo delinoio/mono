@@ -12,6 +12,8 @@ Für die folgenden Schritte benötigen Sie Zugriff auf eine Version von Lino. Um
 
 ## Nächste Schritte
 
+Wenn Lino meldet, dass zu viele Anfragen eingegangen sind, warten Sie einen Moment und versuchen Sie es erneut.
+
 - [Erinnerungen finden und bearbeiten](/de/guide/lino/memories) und Ihre Notizen von der Interpretation eines Assistenten unterscheiden.
 - [Inhalte über ein Smartphone teilen](/de/guide/lino/sharing) und einen teilweise gespeicherten Entwurf wiederherstellen.
 - [Einen Computer einrichten](/de/guide/lino/computer), um Modellanfragen auszuführen. Der Modus „Nur chatten“ stellt keine Ausführungskapazität bereit.

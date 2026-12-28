@@ -71,6 +71,7 @@ export const failures = [
   "image_failed",
   "impact_changed",
   "unavailable",
+  "rate_limited",
   "limits",
   "test_failed",
   "unauthenticated",

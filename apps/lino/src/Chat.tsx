@@ -321,7 +321,7 @@ export function Chat({
             {t("chat.recognizeFailed")}
           </Banner>
         ) : (
-          action.isError && <Failure />
+          action.isError && <Failure error={action.error} />
         )}
         {tooLong && (
           <Banner variant={BannerVariant.Danger} role="alert">

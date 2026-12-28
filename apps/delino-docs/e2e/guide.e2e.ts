@@ -29,6 +29,18 @@ interface ColorKit {
 }
 
 describe("guide", () => {
+  test("explains how to retry a rate-limited share without duplicating saves", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/guide/lino/sharing");
+    await expect(
+      screen.getByText("sign in again and retry the save from the same draft", {
+        exact: false,
+      }),
+    ).toBeVisible();
+  });
+
   test("opens the introduction from the home page", async ({
     app,
     browser,
