@@ -128,6 +128,21 @@ func TestDirectoryWorkspaces(t *testing.T) {
 	if !checked || denied.Code != http.StatusForbidden {
 		t.Fatalf("billing gate: checked=%v status=%d", checked, denied.Code)
 	}
+	for _, op := range []struct{ method, path string }{
+		{"GET", "/v1/batches/id"},
+		{"GET", "/v1/files/id/content"},
+		{"POST", "/v1/batches/id/cancel"},
+		{"DELETE", "/v1/responses/id"},
+	} {
+		checked = false
+		req := httptest.NewRequest(op.method, op.path, nil)
+		req.Header.Set("Authorization", "Bearer "+issued.Token)
+		resp := httptest.NewRecorder()
+		api.infer(resp, req)
+		if checked || resp.Code != http.StatusNotFound {
+			t.Errorf("%s %s: billing checked=%v status=%d", op.method, op.path, checked, resp.Code)
+		}
+	}
 	api.allowUsage = nil
 	delete(directory, "alice")
 	call("alice", org, workspace, "usage.get", "{}", connect.CodePermissionDenied)

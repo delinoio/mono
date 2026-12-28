@@ -13,6 +13,7 @@ import (
 
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
+	"github.com/delinoio/mono/oss-servers/gateway/native"
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/usage"
@@ -80,7 +81,7 @@ func (s *server) infer(w http.ResponseWriter, req *http.Request) {
 		if err != nil || current.Membership != owner.Membership {
 			return false, err
 		}
-		if s.allowUsage != nil {
+		if s.allowUsage != nil && native.StartsInference(req.Method, req.URL.Path) {
 			if err = s.allowUsage(req.Context(), owner.Organization); errors.Is(err, usage.ErrBlocked) {
 				return false, nil
 			}
