@@ -25,6 +25,7 @@ import {
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useLayoutEffect,
   useRef,
@@ -360,6 +361,32 @@ function BillingAccountSwitcher({
   const i18n = useI18n();
   const { t } = i18n;
   const [opened, setOpened] = useState(false);
+  const menuContent = useRef<HTMLDivElement>(null);
+  const detachedFocusedRow = useRef<HTMLDivElement>(null);
+  const trackTransientRow = useCallback((row: HTMLDivElement | null) => {
+    if (!row) return;
+    return () => {
+      if (row.ownerDocument.activeElement === row) {
+        detachedFocusedRow.current = row;
+      }
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const row = detachedFocusedRow.current;
+    detachedFocusedRow.current = null;
+    const menu = menuContent.current;
+    if (
+      !row ||
+      row.isConnected ||
+      !menu?.hasAttribute("data-open") ||
+      menu.ownerDocument.activeElement !== menu.ownerDocument.body
+    )
+      return;
+    const firstItem = menu.querySelector<HTMLElement>(
+      '[role="menuitem"]:not([aria-disabled="true"])',
+    );
+    (firstItem ?? menu).focus();
+  });
   const accounts = useAllPages(
     BillingAccountService.method.listBillingAccounts,
     {},
@@ -456,25 +483,32 @@ function BillingAccountSwitcher({
           <span className="account-switcher-label">{label}</span>
           <span aria-hidden="true">▾</span>
         </MenuTrigger>
-        <MenuContent align="start">
+        <MenuContent align="start" ref={menuContent}>
           <MenuGroup>
             <MenuGroupLabel>{t("nav.billingAccounts")}</MenuGroupLabel>
             {accounts.isPending ||
             (accounts.error !== undefined && accounts.isFetching) ? (
-              <MenuItem value="__loading" disabled>
+              <MenuItem value="__loading" disabled ref={trackTransientRow}>
                 {t("billingAccounts.loading")}
               </MenuItem>
             ) : accounts.error !== undefined ? (
               <>
-                <MenuItem value="__error" disabled>
+                <MenuItem value="__error" disabled ref={trackTransientRow}>
                   {errorMessage(accounts.error, i18n)}
                 </MenuItem>
                 {isUnauthenticated(accounts.error) ? (
-                  <MenuItem value={SwitcherAction.SignIn}>
+                  <MenuItem
+                    value={SwitcherAction.SignIn}
+                    ref={trackTransientRow}
+                  >
                     {t("auth.signInWithDelino")}
                   </MenuItem>
                 ) : (
-                  <MenuItem value={SwitcherAction.Retry} closeOnSelect={false}>
+                  <MenuItem
+                    value={SwitcherAction.Retry}
+                    closeOnSelect={false}
+                    ref={trackTransientRow}
+                  >
                     {t("common.tryAgain")}
                   </MenuItem>
                 )}
@@ -514,18 +548,26 @@ function BillingAccountSwitcher({
                 {accounts.isLoadingMore ||
                 (accounts.continuationError !== undefined &&
                   accounts.isFetching) ? (
-                  <MenuItem value="__loading_more" disabled>
+                  <MenuItem
+                    value="__loading_more"
+                    disabled
+                    ref={trackTransientRow}
+                  >
                     {t("common.loadingMore")}
                   </MenuItem>
                 ) : accounts.continuationError !== undefined ? (
                   isUnauthenticated(accounts.continuationError) ? (
-                    <MenuItem value={SwitcherAction.SignIn}>
+                    <MenuItem
+                      value={SwitcherAction.SignIn}
+                      ref={trackTransientRow}
+                    >
                       {t("auth.signInWithDelino")}
                     </MenuItem>
                   ) : (
                     <MenuItem
                       value={SwitcherAction.RetryContinuation}
                       closeOnSelect={false}
+                      ref={trackTransientRow}
                     >
                       {t("common.tryAgain")}
                     </MenuItem>
