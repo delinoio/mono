@@ -350,6 +350,73 @@ test("a page refresh reads the open list again", async () => {
   ).toBe("Upcoming retirements2");
 });
 
+test("catalog refresh keeps an available provider but does not restore a removed one", async () => {
+  const models = [
+    { Provider: "alpha", ID: "alpha-model" },
+    { Provider: "beta", ID: "beta-model" },
+    { Provider: "gamma", ID: "gamma-model" },
+  ];
+  const requests = openRetirements({ "model.list": models });
+  await (await request(requests, 0)).release([]);
+  openTab(/^Catalog/);
+  const provider =
+    screen.getByLabelText<HTMLSelectElement>("Filter by provider");
+  fireEvent.change(provider, { target: { value: "alpha" } });
+
+  models[0] = { Provider: "alpha", ID: "new-alpha-model" };
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText("new-alpha-model");
+  expect(provider.value).toBe("alpha");
+  expect(screen.queryByText("beta-model")).toBeNull();
+
+  const removed = models.shift()!;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText("beta-model");
+  expect(provider.value).toBe("");
+  expect(screen.getByText("gamma-model")).toBeTruthy();
+
+  openTab(/^Upcoming retirements/);
+  const all = await request(requests, 1);
+  expect(all.input).toEqual({ Days: 30 });
+  await all.release([]);
+  openTab(/^Catalog/);
+
+  models.unshift(removed);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText("new-alpha-model");
+  expect(
+    screen.getByLabelText<HTMLSelectElement>("Filter by provider").value,
+  ).toBe("");
+  expect(screen.getByText("beta-model")).toBeTruthy();
+  expect(screen.getByText("gamma-model")).toBeTruthy();
+});
+
+test("the first retirement reload after a provider disappears is unfiltered", async () => {
+  const models = [
+    { Provider: "alpha", ID: "alpha-model", RetiresAt: inDays(6) },
+    { Provider: "beta", ID: "beta-model", RetiresAt: inDays(6) },
+    { Provider: "gamma", ID: "gamma-model", RetiresAt: inDays(6) },
+  ];
+  const requests = openRetirements({ "model.list": models });
+  await (await request(requests, 0)).release([]);
+  reopenWithProvider("alpha");
+  const alpha = await request(requests, 1);
+  expect(alpha.input).toEqual({ Days: 30, Provider: "alpha" });
+  expect(scope("alpha")).toBeTruthy();
+
+  models.shift();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  const refreshed = await request(requests, 2);
+  expect(refreshed.input).toEqual({ Days: 30 });
+  expect(scope("alpha")).toBeNull();
+  await refreshed.releaseRows(models.map((Model) => ({ Model })));
+  await alpha.release(["alpha-model"]);
+  expect(screen.getByText("beta / beta-model")).toBeTruthy();
+  expect(screen.getByText("gamma / gamma-model")).toBeTruthy();
+  expect(row("alpha-model")).toBeNull();
+  expect(requests).toHaveLength(3);
+});
+
 /** Opens **Edit** for a catalog model and returns the retirement input. */
 async function editModel(id: string) {
   const edit = await screen.findByRole("button", {

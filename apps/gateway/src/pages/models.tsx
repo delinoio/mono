@@ -225,6 +225,9 @@ export function ModelsPage({
     if (missing.length > 0) loadSyncStatus(missing);
   }, [tab, providerSet]);
 
+  if (providerFilter !== ALL_PROVIDERS && !providers.includes(providerFilter))
+    setProviderFilter(ALL_PROVIDERS);
+
   const query = filter.trim().toLowerCase();
   const matches = rows.filter((row) => {
     if (
