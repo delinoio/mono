@@ -136,5 +136,6 @@
   "signOutFailed": "无法退出登录。请重试。",
   "openMenu": "打开导航菜单",
   "closeMenu": "关闭导航菜单",
-  "accountMenu": "账号与语言"
+  "accountMenu": "账号与语言",
+  "confirmationClosed": "成员列表或您的角色已更改，因此已关闭确认。请检查页面后重试。"
 }

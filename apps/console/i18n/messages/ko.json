@@ -136,5 +136,6 @@
   "signOutFailed": "로그아웃하지 못했습니다. 다시 시도하세요.",
   "openMenu": "탐색 메뉴 열기",
   "closeMenu": "탐색 메뉴 닫기",
-  "accountMenu": "계정 및 언어"
+  "accountMenu": "계정 및 언어",
+  "confirmationClosed": "멤버 목록 또는 본인의 역할이 변경되어 확인 창을 닫았습니다. 페이지를 확인한 후 다시 시도하세요."
 }

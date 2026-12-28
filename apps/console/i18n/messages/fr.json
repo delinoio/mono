@@ -136,5 +136,6 @@
   "signOutFailed": "Impossible de vous déconnecter. Veuillez réessayer.",
   "openMenu": "Ouvrir le menu de navigation",
   "closeMenu": "Fermer le menu de navigation",
-  "accountMenu": "Compte et langue"
+  "accountMenu": "Compte et langue",
+  "confirmationClosed": "La liste des membres ou votre rôle a changé ; la confirmation a donc été fermée. Vérifiez la page et réessayez."
 }
