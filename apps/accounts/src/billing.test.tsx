@@ -24,6 +24,7 @@ import {
   InvitationState,
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
+import { BillingStatus } from "@delino/accounts-protos/v1/usage_pb";
 import { createQueryClient } from "./api.ts";
 import { pendingInvitation } from "./invitation.ts";
 import { afterSignInPath } from "./pages/callback.tsx";
@@ -1637,6 +1638,59 @@ describe("usage", () => {
 });
 
 describe("organizations", () => {
+  test.each([
+    { change: "unlinked", remainsLinked: false },
+    { change: "reactivated", remainsLinked: true },
+  ])(
+    "refreshes the Overview preview after an organization is $change",
+    async ({ remainsLinked }) => {
+      const api = createFakeApi();
+      const account = api.accounts.get(ACCOUNT_ID)!;
+      const organization = account.linked[0]!;
+      const status = organization.status!;
+      account.linked = [
+        {
+          ...organization,
+          status: { ...status, status: BillingStatus.SUSPENDED },
+        },
+      ];
+      await renderAccount(undefined, { api });
+
+      const title = "Linked organizations";
+      const preview = screen.getByRole("region", { name: title });
+      expect(within(preview).getByText("Suspended")).toBeTruthy();
+      account.linked = remainsLinked ? [organization] : [];
+
+      await click(within(preview).getByRole("link", { name: /Manage/ }));
+      if (remainsLinked) {
+        const list = await screen.findByRole("list", { name: title });
+        expect(within(list).getByText("Active")).toBeTruthy();
+      } else {
+        await screen.findByText("No linked organizations");
+      }
+
+      // Return within the preview's freshness window, after the newer full read.
+      await click(screen.getByRole("link", { name: "Acme Robotics" }));
+      await waitFor(() => {
+        const updated = screen.queryByRole("region", { name: title });
+        if (remainsLinked) {
+          expect(updated).toBeTruthy();
+          expect(within(updated!).getByText("Active")).toBeTruthy();
+          expect(within(updated!).queryByText("Suspended")).toBeNull();
+        } else {
+          expect(updated).toBeNull();
+        }
+      });
+      expect(calls(api, "ListLinkedOrganizations")).toMatchObject(
+        [3, 200, 3].map((pageSize) => ({
+          billingAccountId: ACCOUNT_ID,
+          pageSize,
+          pageToken: "",
+        })),
+      );
+    },
+  );
+
   test("lists linked organizations read-only", async () => {
     await renderAccount(VIEWER);
     await openTab("Organizations");

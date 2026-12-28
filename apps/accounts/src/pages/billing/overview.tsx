@@ -11,7 +11,11 @@ import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { toast } from "delino-ui/toast";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { cancelPendingFirstRead, invalidateServices } from "../../api.ts";
+import {
+  cancelPendingFirstRead,
+  invalidateServices,
+  LIST_PAGE_SIZE,
+} from "../../api.ts";
 import { useActionFailure } from "../../components/action-failure.tsx";
 import { useBillingAccount } from "../../components/shell.tsx";
 import {
@@ -583,10 +587,30 @@ function CreditGrants() {
 
 function LinkedOrganizationsPreview() {
   const { billingAccountId } = useBillingAccount();
+  const queryClient = useQueryClient();
+  const transport = useTransport();
+  const schema = BillingUsageService.method.listLinkedOrganizations;
+  const fullListKey = createConnectQueryKey({
+    schema,
+    transport,
+    input: { billingAccountId, pageSize: LIST_PAGE_SIZE },
+    cardinality: "infinite",
+    pageParamKey: "pageToken",
+  });
   const orgs = useQuery(
-    BillingUsageService.method.listLinkedOrganizations,
+    schema,
     { billingAccountId, pageSize: 3, pageToken: "" },
-    { staleTime: 30_000, refetchOnMount: false, refetchOnWindowFocus: false },
+    {
+      staleTime: 30_000,
+      refetchOnMount: ({ state }) => {
+        // The Organizations page caches its paginated reads separately. A
+        // newer successful read there makes even a fresh preview worth rereading.
+        const fullListUpdatedAt =
+          queryClient.getQueryState(fullListKey)?.dataUpdatedAt ?? 0;
+        return fullListUpdatedAt > state.dataUpdatedAt ? "always" : true;
+      },
+      refetchOnWindowFocus: false,
+    },
   );
   const { t } = useI18n();
   const preview = orgs.data?.linkedOrganizations ?? [];
