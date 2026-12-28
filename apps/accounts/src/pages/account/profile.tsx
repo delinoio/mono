@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMutation, useQuery } from "@connectrpc/connect-query";
-import { AccountService } from "@delino/accounts-protos/v1/account_pb";
+import {
+  createConnectQueryKey,
+  useMutation,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
+import {
+  AccountService,
+  type GetProfileResponse,
+} from "@delino/accounts-protos/v1/account_pb";
 import { useQueryClient } from "@tanstack/react-query";
 import { Avatar, AvatarSize } from "delino-ui/avatar";
 import { Badge, BadgeVariant } from "delino-ui/badge";
@@ -76,7 +84,26 @@ export function ProfileSection() {
   const { lang, t } = i18n;
 
   const query = useQuery(AccountService.method.getProfile, {});
-  const update = useMutation(AccountService.method.updateProfile);
+  const transport = useTransport();
+  const update = useMutation(AccountService.method.updateProfile, {
+    // The response holds the confirmed profile. Store it before the page drops
+    // the draft, so a failed confirmation read cannot bring back the values
+    // from before the save.
+    onSuccess: (response) => {
+      queryClient.setQueryData(
+        createConnectQueryKey({
+          schema: AccountService.method.getProfile,
+          transport,
+          input: {},
+          cardinality: "finite",
+        }),
+        (previous: GetProfileResponse | undefined) =>
+          previous === undefined || response.profile === undefined
+            ? previous
+            : { ...previous, profile: response.profile },
+      );
+    },
+  });
 
   const profile = query.data?.profile;
   const [draft, setDraft] = useState<{

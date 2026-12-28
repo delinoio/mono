@@ -8,12 +8,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { Code, ConnectError } from "@connectrpc/connect";
 import korean from "../i18n/messages/ko.json";
 import { ACCOUNT_ID, ADMIN, createFakeApi, OWNER } from "./testing/fake-api.ts";
 import {
   createFakeLogtoAccountClient,
   renderApp,
   renderAppWithI18n,
+  settle,
 } from "./testing/render.tsx";
 
 describe("account management pages", () => {
@@ -102,6 +104,28 @@ describe("account management pages", () => {
     await waitFor(() => {
       expect(api.accountProfile.avatarUrl).toMatch(/^data:image\/png;base64,/);
     });
+  });
+
+  test("Profile: keeps the saved values when the confirmation read fails", async () => {
+    const api = createFakeApi();
+    renderApp("/account", { api });
+
+    const nameInput = (await screen.findByLabelText(
+      "Display name",
+    )) as HTMLInputElement;
+    api.failNext.set(
+      "GetProfile",
+      new ConnectError("read failed", Code.Unavailable),
+    );
+    fireEvent.change(nameInput, { target: { value: "New name" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => {
+      expect(api.failNext.has("GetProfile")).toBe(false);
+    });
+    await settle();
+    expect(api.accountProfile.displayName).toBe("New name");
+    expect(nameInput.value).toBe("New name");
   });
 
   test("Profile: visible field errors change language without a new submission and clear on edit", async () => {
@@ -432,6 +456,28 @@ describe("account management pages", () => {
       /^Request your profile, preferences, and billing account memberships/,
     );
     expect(description.textContent).not.toMatch(/session/i);
+  });
+
+  test("Preferences: keeps the saved values when the confirmation read fails", async () => {
+    const api = createFakeApi();
+    await renderAppWithI18n("/account/preferences", { api });
+
+    const productUpdates = await screen.findByRole("switch", {
+      name: "Product updates",
+    });
+    api.failNext.set(
+      "GetPreferences",
+      new ConnectError("read failed", Code.Unavailable),
+    );
+    fireEvent.click(productUpdates);
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+
+    await waitFor(() => {
+      expect(api.failNext.has("GetPreferences")).toBe(false);
+    });
+    await settle();
+    expect(api.accountPreferences.productUpdatesEnabled).toBe(true);
+    expect(productUpdates.getAttribute("aria-checked")).toBe("true");
   });
 
   test("Preferences: applies loaded server appearance and language without requiring save", async () => {
