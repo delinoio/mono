@@ -678,6 +678,7 @@
   "usage.from": "Desde",
   "usage.until": "Hasta",
   "usage.groupBy": "Agrupar por",
+  "usage.groupNotRecorded": "Sin registrar",
   "usage.loading": "Cargando…",
   "usage.apply": "Aplicar",
   "usage.completeFrom": "Introduzca la fecha y la hora de inicio completas o deje el campo vacío.",

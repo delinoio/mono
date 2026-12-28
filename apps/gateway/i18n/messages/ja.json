@@ -678,6 +678,7 @@
   "usage.from": "開始",
   "usage.until": "終了",
   "usage.groupBy": "グループ化",
+  "usage.groupNotRecorded": "記録なし",
   "usage.loading": "読み込み中…",
   "usage.apply": "適用",
   "usage.completeFrom": "開始の日時をすべて入力するか、欄を空にしてください。",

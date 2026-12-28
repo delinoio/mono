@@ -148,7 +148,8 @@ export function UsagePage({
     { key: string; requests: number; tokens: number; microUsd: number }
   >();
   for (const r of records) {
-    const dimKey = String(r[usageDimensions[groupBy]] || "unknown");
+    const value = r[usageDimensions[groupBy]];
+    const dimKey = typeof value === "string" ? value : "";
     const cur = localGroups.get(dimKey) ?? {
       key: dimKey,
       requests: 0,
@@ -425,13 +426,17 @@ export function UsagePage({
                     </thead>
                     <tbody>
                       {breakdownRows.map((row) => {
+                        const label =
+                          row.key === ""
+                            ? t("usage.groupNotRecorded")
+                            : row.key;
                         const pct =
                           summarySpend > 0
                             ? Math.min(100, (row.microUsd / summarySpend) * 100)
                             : 0;
                         return (
                           <tr key={row.key}>
-                            <td className="cell-mono cell-strong">{row.key}</td>
+                            <td className="cell-mono cell-strong">{label}</td>
                             <td className="cell-numeric">
                               {formatNumber(row.requests)}
                             </td>
@@ -446,7 +451,7 @@ export function UsagePage({
                                   max={100}
                                   value={pct}
                                   aria-label={t("usage.shareValue", {
-                                    key: row.key,
+                                    key: label,
                                     value: formatDecimal(pct, 1),
                                   })}
                                 />

@@ -678,6 +678,7 @@
   "usage.from": "开始",
   "usage.until": "结束",
   "usage.groupBy": "分组依据",
+  "usage.groupNotRecorded": "未记录",
   "usage.loading": "正在加载…",
   "usage.apply": "应用",
   "usage.completeFrom": "请输入完整的开始日期和时间，或清空该字段。",
