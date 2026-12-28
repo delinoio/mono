@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,19 @@ const (
 	// started event never arrived.
 	execUnconfirmedDiagnostic = "error: interrupted; the command start was not confirmed: it may or may not be running in the sandbox\n"
 )
+
+// TestExecUnconfirmedDiagnosticMatchesContract keeps the interrupt diagnostic
+// that the CLI contract quotes identical to the one that the CLI prints.
+func TestExecUnconfirmedDiagnosticMatchesContract(t *testing.T) {
+	doc, err := os.ReadFile("../../../../docs/cmds-ownsand-cli-foundation.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := strings.TrimSuffix(strings.TrimPrefix(execUnconfirmedDiagnostic, "error: "), "\n")
+	if !strings.Contains(string(doc), "`"+quoted+"`") {
+		t.Fatalf("the CLI contract does not quote %q", quoted)
+	}
+}
 
 // runUntilRelayEvent runs one invocation, cancels its context once the fake
 // control plane reports want on relayArrived, and returns the result. The test

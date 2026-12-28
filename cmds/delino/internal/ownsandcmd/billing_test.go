@@ -431,6 +431,20 @@ func TestBillingStatus(t *testing.T) {
 	}
 }
 
+// suspendedActions is every action that the server rejects while the
+// organization is suspended; the suspended note must name each of them.
+var suspendedActions = []string{
+	"creating or resuming a sandbox",
+	"creating or exporting a snapshot",
+	"creating a template",
+	"creating an enrollment token",
+	"enrolling a device",
+	"running or attaching to a command",
+	"reading or writing a file",
+	"opening a session",
+	"authorizing a relay",
+}
+
 func TestBillingStatusSuspended(t *testing.T) {
 	r := newRunner(t)
 	r.signInAs("owner")
@@ -448,7 +462,8 @@ func TestBillingStatusSuspended(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	for _, want := range []string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "rejects exec and file operations", "pauses its running sandboxes automatically", "A pause can still be pending", "https://accounts.delino.io"} {
+	wantStdout := append([]string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "pauses its running sandboxes automatically", "A pause can still be pending", "https://accounts.delino.io"}, suspendedActions...)
+	for _, want := range wantStdout {
 		if !strings.Contains(res.stdout, want) {
 			t.Fatalf("stdout misses %q:\n%s", want, res.stdout)
 		}
@@ -462,7 +477,11 @@ func TestBillingStatusSuspended(t *testing.T) {
 	if jsonRes.code != ExitOK {
 		t.Fatalf("%+v", jsonRes)
 	}
-	for _, want := range []string{"A pause can still be pending", "rejects exec and file operations", "https://accounts.delino.io"} {
+	var one map[string]any
+	if err := json.Unmarshal([]byte(jsonRes.stdout), &one); err != nil {
+		t.Fatalf("JSON mode stdout is not one JSON object: %v\n%s", err, jsonRes.stdout)
+	}
+	for _, want := range append([]string{"A pause can still be pending", "https://accounts.delino.io"}, suspendedActions...) {
 		if !strings.Contains(jsonRes.stderr, want) {
 			t.Fatalf("the JSON mode note on standard error misses %q: %+v", want, jsonRes)
 		}
