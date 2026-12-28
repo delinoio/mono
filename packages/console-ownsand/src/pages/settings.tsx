@@ -279,7 +279,8 @@ interface PolicyDraft {
  * they are dropped when the user leaves Settings or the organization.
  */
 function useAgentPolicyForm() {
-  const { organizationId } = useOrg();
+  const { organizationId, role } = useOrg();
+  const editable = can(role, Permission.ChangeAgentVersionPolicy);
   const { signInError, startAction } = useActionSignInNotice();
   // Feedback after an awaited request uses the language active at that time.
   const latestT = useLatestTranslate();
@@ -314,6 +315,18 @@ function useAgentPolicyForm() {
   // until the submitted draft is cleared. The ref guards a second submission
   // in the same tick, before React disables the button.
   const saving = useRef(false);
+  // A form that became read-only (the role lost the permission) shows the
+  // saved policy, never an unsaved edit. Discard the edit, so regaining edit
+  // access starts from the saved policy. A save in flight settles its own
+  // draft first.
+  if (
+    !editable &&
+    !update.isPending &&
+    (missingVersion || draft.mode !== undefined || draft.version !== undefined)
+  ) {
+    setDraft({});
+    setMissingVersion(false);
+  }
 
   const save = async (
     mode: AgentVersionPolicyMode,
@@ -347,6 +360,7 @@ function useAgentPolicyForm() {
 
   return {
     draft,
+    editable,
     editDraft(change: PolicyDraft) {
       setDraft((draft) => ({ ...draft, ...change }));
       if (change.version !== undefined) setMissingVersion(false);
@@ -363,15 +377,17 @@ function AgentPolicy({
 }: {
   form: ReturnType<typeof useAgentPolicyForm>;
 }) {
-  const { organizationId, role } = useOrg();
+  const { organizationId } = useOrg();
   const i18n = useI18n();
   const { t, lang } = i18n;
   const policy = useQuery(DeviceService.method.getAgentVersionPolicy, {
     organizationId,
   });
-  const { draft, editDraft, missingVersion, pending, signInError } = form;
-  const editable = can(role, Permission.ChangeAgentVersionPolicy);
+  const { editable, editDraft, missingVersion, pending, signInError } = form;
   const current = policy.data?.policy;
+  // A read-only form has no edit to show, also in the render that precedes
+  // the discard in `useAgentPolicyForm`.
+  const draft = editable ? form.draft : {};
   const mode =
     draft.mode ?? (current?.mode || AgentVersionPolicyMode.FOLLOW_DEFAULT);
   const version = draft.version ?? current?.pinnedVersion ?? "";
