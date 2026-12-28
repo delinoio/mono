@@ -3631,6 +3631,55 @@ describe("chat view", () => {
     await waitFor(() => expect(gets()).toBeGreaterThan(1));
   });
 
+  test("shows a stopped chat stream inside the transcript, before its end", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...base,
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        // The stream ends with a terminal error after it caught up.
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              yield message;
+              if ((message as WatchSessionResponse).event.case === "caughtUp") {
+                throw new ConnectError("gone", Code.NotFound);
+              }
+            }
+          })(),
+        };
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    const notice = await within(transcript).findByRole("alert");
+    expect(notice.textContent).toContain("Live updates stopped.");
+    // A reader who follows the end of a long chat sees the notice there, so
+    // it follows the last message and precedes the end marker. A second
+    // notice above the transcript would be out of view.
+    expect(
+      screen
+        .getAllByRole("alert")
+        .filter((alert) => alert.textContent?.includes("Live updates stopped")),
+    ).toEqual([notice]);
+    const last = transcript.lastElementChild!;
+    expect(notice.nextElementSibling).toBe(last);
+    expect(last.childElementCount).toBe(0);
+    expect(
+      within(transcript)
+        .getAllByRole("article")
+        .at(-1)!
+        .compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      within(notice).getByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
+  });
+
   test("shows every kind of transcript event", async () => {
     renderConsole(chatPath);
     const transcript = await screen.findByRole("region", {
@@ -7986,6 +8035,74 @@ describe("transcript scrolling", () => {
     } finally {
       Element.prototype.scrollIntoView = original;
     }
+  });
+});
+
+describe("transcript notice", () => {
+  const exchanges = (count: number) =>
+    buildTranscript(
+      Array.from({ length: count }, (_, index) =>
+        create(TranscriptEventSchema, {
+          sequence: BigInt(index + 1),
+          event: {
+            case: "agentMessageChunk",
+            value: {
+              content: { block: { case: "text", value: `Reply ${index}` } },
+            },
+          },
+        }),
+      ),
+    );
+
+  test("scrolls a notice at the end of a long chat into view with the end marker", () => {
+    const scrolls: Element[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function () {
+      scrolls.push(this);
+    };
+    try {
+      const { container } = render(
+        <TranscriptView
+          transcript={exchanges(64)}
+          loaded
+          loadError={undefined}
+          onRetry={() => {}}
+          notice={<p role="alert">Live updates stopped.</p>}
+        />,
+      );
+      const chat = container.querySelector(".chat")!;
+      const alert = within(chat as HTMLElement).getByRole("alert");
+      // The notice sits between the last message and the end marker that the
+      // view scrolls to, never above the first message.
+      expect(chat.lastElementChild!.previousElementSibling).toBe(alert);
+      expect(scrolls.at(-1)).toBe(chat.lastElementChild);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  test("keeps the notice while the transcript loads or fails to load", () => {
+    const notice = <p role="alert">Live updates stopped.</p>;
+    const { rerender } = render(
+      <TranscriptView
+        transcript={exchanges(0)}
+        loaded={false}
+        loadError={undefined}
+        onRetry={() => {}}
+        notice={notice}
+      />,
+    );
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    rerender(
+      <TranscriptView
+        transcript={exchanges(0)}
+        loaded={false}
+        loadError={new ConnectError("down", Code.Unavailable)}
+        onRetry={() => {}}
+        notice={notice}
+      />,
+    );
+    expect(screen.getAllByRole("alert").length).toBe(2);
   });
 });
 
