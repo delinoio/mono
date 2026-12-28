@@ -305,8 +305,14 @@ func openStream(t *testing.T, c *Conn) *Stream {
 	return s
 }
 
+// queueTestGuard ends a queue test that blocks. The connection of such a test
+// lives on this deadline and the test then requires that the connection has no
+// error, so the guard must be far longer than a stall of a loaded runner: a
+// Windows run needed 1.5 seconds for one of these tests.
+const queueTestGuard = 30 * time.Second
+
 func TestStreamQueueBoundsFramesWithCredit(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), queueTestGuard)
 	defer cancel()
 	limits := testLimits
 	limits.MaxQueuedFrames = 3
@@ -355,7 +361,7 @@ func TestStreamQueueBoundsFramesWithCredit(t *testing.T) {
 }
 
 func TestStreamQueueCountFollowsNext(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), queueTestGuard)
 	defer cancel()
 	limits := testLimits
 	limits.MaxQueuedFrames = 2
