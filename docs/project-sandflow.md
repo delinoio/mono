@@ -41,3 +41,11 @@ Update the affected contracts, bindings and consumers together when identity, di
 - [OwnSand](project-ownsand.md)
 - [SandRun](project-sandrun.md)
 - [SandCrew](project-sandcrew.md)
+
+## Billing
+
+A shared organization pays 1 credit for each successful command or agent step. Controller turns, script replay, waiting for approval, sleeps, events, polling, failed attempts and manual resolutions are free. See [execution billing](servers-sandflow-api-foundation.md#execution-billing).
+
+## Archived run storage
+
+SandFlow charges 30 credits per GiB per 730 hours for [verified run archives](servers-sandflow-api-foundation.md#archive-storage-billing). This charge is separate from successful steps. It covers no other data.

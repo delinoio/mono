@@ -23,6 +23,7 @@ pub const INTERRUPTED: &str = "Execution stream interrupted.";
 
 pub struct Clients {
     pub directory: Option<Service>,
+    billing: Option<Service>,
     pub crew: Service,
     pub run: Service,
 }
@@ -97,6 +98,16 @@ impl Clients {
                     "delino.accounts.v1.ProductAccessService",
                 )?)
             },
+            billing: if setting("ACCOUNTS_API_URL", "").is_empty() {
+                None
+            } else {
+                Some(make(
+                    "ACCOUNTS_API_URL",
+                    "https://accounts.api.delino.io",
+                    "accounts:report-usage",
+                    "delino.accounts.v1.UsageService",
+                )?)
+            },
             crew: make(
                 "SANDCREW_API_URL",
                 "https://sandcrew.api.delino.io",
@@ -142,6 +153,28 @@ impl Clients {
             )
         {
             return Err(FAILED);
+        }
+        let billing = self.billing.as_ref().ok_or(FAILED)?;
+        let service = accounts::ServiceId::Sandflow as i32;
+        let account: accounts::GetOrganizationBillingResponse = tokio::time::timeout(
+            Duration::from_secs(8),
+            billing.call(
+                "",
+                "GetOrganizationBilling",
+                accounts::GetOrganizationBillingRequest {
+                    service,
+                    organization_id: organization.into(),
+                },
+            ),
+        )
+        .await
+        .map_err(|_| FAILED)??;
+        let status = account.status.ok_or(FAILED)?;
+        if status.service != service
+            || status.organization_id != organization
+            || status.status() != accounts::BillingStatus::Allowed
+        {
+            return Err("Workflow billing unavailable.");
         }
         Ok(())
     }

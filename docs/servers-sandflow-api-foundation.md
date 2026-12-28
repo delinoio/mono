@@ -80,3 +80,13 @@ Update the protocol, execution contracts and console together when behavior chan
 - [Repository defaults](repository-defaults.md)
 - [Authentication](repository-auth-contract.md)
 - [Environment](repository-environment-contract.md)
+
+## Execution billing
+
+Map the SandFlow machine client to `sandflow` in Accounts and grant `accounts:report-usage`. Check billing before new manual and event starts, scheduled starts and worker turns in shared directory mode. On blocked, suspended, unlinked or unavailable status, reject starts and defer execution. History and cancellation remain accessible. The worker adds 1,000 micro-USD per newly successful command or agent step in the lease-guarded transaction that saves the run. The API delivers [usage reports](repository-billing-contract.md#usage-delivery), including in API-only mode.
+
+## Archive storage billing
+
+Use the SandFlow machine client and the `sandflow` service mapping for both meters. In shared directory mode, sample the verified R2 size of successful and cancelled run histories once per five-minute UTC window. Do not include inline state, failed uploads, memory, summaries or SandCrew transcripts. Store the organization from the immutable run summary with the verified size. For older verified archives, read the summary and check its run and organization IDs before the first sample. Never charge for past windows. Standalone runs have no directory membership and stay outside the sample.
+
+Claim the window and record all organization totals in one transaction. Multiply stored bytes by 300 seconds. Charge 30,000 micro-USD per GiB per 730 hours and round up once per organization and window. Keep sampling during a billing block. Use the same [report delivery](repository-billing-contract.md#usage-delivery) as execution steps, even if R2 is temporarily unavailable. No history reads or retries add usage.

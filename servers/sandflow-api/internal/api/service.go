@@ -18,12 +18,14 @@ import (
 	rpc "github.com/delinoio/mono/protos/delino/sandflow/v1/sandflowv1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/productaccess"
+	"github.com/delinoio/mono/servers/internal/usage"
 	"github.com/delinoio/mono/servers/sandflow-api/internal/db"
 )
 
 const Audience = "https://sandflow.api.delino.io"
 
 type Service struct {
+	Billing  *usage.Client
 	Archive  RunArchive
 	Access   Directory
 	DB       *db.DB

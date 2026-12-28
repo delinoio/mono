@@ -154,6 +154,12 @@ func (s *Service) StartRun(ctx context.Context, r *connect.Request[v1.StartRunRe
 	}
 	var run *v1.Run
 	var previous string
+	// Defer the gate until after the idempotent read so retries of committed
+	// deliveries work during a block. No network call holds a workflow lock.
+	var gate error
+	if s.Billing != nil {
+		gate = s.Billing.Allow(ctx, grantFor(ctx).OrganizationID)
+	}
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		w, err := lockWorkflow(ctx, tx, m.WorkflowId)
 		if err != nil {
@@ -171,6 +177,9 @@ func (s *Service) StartRun(ctx context.Context, r *connect.Request[v1.StartRunRe
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if gate != nil {
+			return rpcError(connect.CodeFailedPrecondition, gate.Error())
 		}
 		run, err = start(ctx, tx, w, &m.RequestId, m.EventName, m.InputJson, time.Now().UTC())
 		return err
