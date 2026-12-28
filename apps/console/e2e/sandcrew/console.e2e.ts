@@ -3273,6 +3273,47 @@ describe("settings", () => {
     });
   }
 
+  test("reveals the selected settings category on a compact deep link", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openConsole({ app, screen }, "/acme/sandcrew/settings");
+    // German labels push the last categories out of the 320 px strip.
+    await screen.getByRole("combobox", "Language").tap();
+    await screen.getByRole("option", "Deutsch").tap();
+    await browser.setViewport({ width: 320, height: 610 });
+    await openConsole(
+      { app, screen },
+      "/acme/sandcrew/settings?tab=notifications",
+    );
+    await waitForCompactTopBar(browser);
+
+    const selected = screen.getByRole("radio", "Benachrichtigungen");
+    await expect(selected).toBeChecked();
+    const layout = await browser.evaluate(() => {
+      const strip = document.querySelector(".tabs-toolbar");
+      const item = strip?.querySelector('[role="radio"][aria-checked="true"]');
+      if (!strip || !item) throw new Error("Selected category not found");
+      const stripBox = strip.getBoundingClientRect();
+      const itemBox = item.getBoundingClientRect();
+      return {
+        viewport: window.innerWidth,
+        stripLeft: stripBox.left,
+        stripRight: stripBox.right,
+        itemLeft: itemBox.left,
+        itemRight: itemBox.right,
+        pageScroll: window.scrollY,
+      };
+    });
+    expect(layout.viewport).toBe(320);
+    // Sub-pixel scroll positions can leave a fraction of a pixel outside.
+    expect(layout.itemLeft).toBeGreaterThanOrEqual(layout.stripLeft - 1);
+    expect(layout.itemRight).toBeLessThanOrEqual(layout.stripRight + 1);
+    expect(layout.pageScroll).toBe(0);
+    await app.screenshot("settings-category-deep-link-320px");
+  });
+
   test("shows how to allow notifications that the browser blocks", async ({
     app,
     screen,
