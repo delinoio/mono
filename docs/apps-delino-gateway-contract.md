@@ -40,7 +40,7 @@ Every team starts with a workspace named `Default`, so a workspace name does not
 
 Keep Access available without a workspace. Use the signed-in account and current organization and team grants from `identity.list` for personal and scope actions. Each listed session shows the end time from the `Expires` value of its `session.list` row. A row without that value states the 12-hour session lifetime instead. After a successful `session.revoke` from Access, remove that session from **Active sessions** without a manual refresh. A failed revoke leaves the list unchanged.
 
-On Policies, the **Effective limits** card shows the token cap and the request cap separately, in both the workspace and the virtual key scope. Each cap shows the smallest positive value of the returned `Limits` layers with its unit, or `Unlimited`.
+On Policies, the **Effective limits** card shows the token cap and the request cap separately, in both the workspace and the virtual key scope. Each cap shows the smallest positive value of the returned `Limits` layers with its unit, or `Unlimited`. The **Budget** tile shows the smallest positive lifetime `Budget` and, for each calendar period, the smallest `block` window `Amount` of the layers with its period, such as `$2.00 Daily`. A `warn` window blocks nothing and does not count. The tile shows `Unlimited` only when neither a lifetime budget nor a blocking window applies.
 
 On Policies, the virtual key scope shows only the reply for the selected key. A new selection removes the policy of the previous key, and a late reply or error for an earlier selection changes nothing.
 

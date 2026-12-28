@@ -462,6 +462,12 @@ const guardToolLists = [
   { field: "DenyTypes", label: "policies.denyTypes", allowlist: false },
 ] as const;
 
+// Calendar periods from the shortest to the longest. An unknown one comes last.
+function windowOrder(period: string) {
+  const index = ["daily", "weekly", "monthly"].indexOf(period);
+  return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+}
+
 function guardSettings(policy: Values) {
   const guard = asRecord(policy.Guard);
   const settings: { label: string; entries: string[] }[] = [];
@@ -625,10 +631,39 @@ export function PoliciesPage({
   ].filter((layer) => layer.settings.length > 0);
   const priorities = Object.keys(asRecord(queue.Priorities));
 
+  // The Gateway enforces each blocking calendar window of a layer next to the
+  // lifetime Budget, so a workspace with only a daily cap is not unlimited.
+  // A warning window blocks nothing. Show the smallest cap of each period.
+  const windowCaps = new Map<string, number>();
+  for (const layer of [...limitsList, topLimits, directLimits]) {
+    for (const window of asArray<Values>(asRecord(layer).Windows)) {
+      const { Period, Amount, Action } = asRecord(window);
+      if (Action !== "block" || typeof Amount !== "number" || !(Amount >= 0))
+        continue;
+      const period = String(Period);
+      const existing = windowCaps.get(period);
+      if (existing === undefined || Amount < existing)
+        windowCaps.set(period, Amount);
+    }
+  }
+  const windowLabels: Record<string, string> = {
+    daily: t("accounts.windowDaily"),
+    weekly: t("accounts.windowWeekly"),
+    monthly: t("accounts.windowMonthly"),
+  };
+  const budgetParts = [
+    ...(typeof mergedLimits.Budget === "number" && mergedLimits.Budget > 0
+      ? [formatMicroUSD(mergedLimits.Budget)]
+      : []),
+    ...[...windowCaps]
+      .sort(([a], [b]) => windowOrder(a) - windowOrder(b))
+      .map(
+        ([period, amount]) =>
+          `${formatMicroUSD(amount)} ${windowLabels[period] ?? period}`,
+      ),
+  ];
   const budgetDisplay =
-    typeof mergedLimits.Budget === "number" && mergedLimits.Budget > 0
-      ? formatMicroUSD(mergedLimits.Budget)
-      : t("common.unlimited");
+    budgetParts.length > 0 ? budgetParts.join(" · ") : t("common.unlimited");
   const rpmDisplay =
     typeof mergedLimits.RPM === "number" && mergedLimits.RPM > 0
       ? formatNumber(mergedLimits.RPM)
