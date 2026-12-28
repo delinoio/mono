@@ -100,7 +100,17 @@ Bereits gestartete Runner behalten das alte Image. Neue Runner verwenden das neu
 SandRun löscht einen Runner, dessen Start fehlschlägt. Sie können ihn daher nicht untersuchen. Testen Sie das Image stattdessen in OwnSand. Erstellen Sie aus der Vorlage eine Sandbox mit denselben Ressourcen wie im Profil und führen Sie die für Ihre Arbeit erforderlichen Befehle aus:
 
 ```sh
-delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c '
+  if command -v sha256sum >/dev/null; then
+    checksum=sha256sum
+  elif command -v shasum >/dev/null; then
+    checksum=shasum
+  else
+    printf "Install either sha256sum or shasum.\n" >&2
+    exit 1
+  fi
+  command -v curl bash git tar "$checksum" && uname -m && curl -fsSI https://github.com | head -n 1
+'
 ```
 
-Der Befehl gibt den Pfad jedes Tools, die Architektur und den HTTP-Status von GitHub aus. Wenn ein Pfad fehlt, installieren Sie das betreffende Tool.
+Der Befehl gibt Toolpfade, die Architektur und den HTTP-Status von GitHub aus. Er benötigt entweder `sha256sum` oder `shasum`. Wenn keines der beiden Tools verfügbar ist, installieren Sie eines im Image.
