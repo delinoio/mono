@@ -27,30 +27,6 @@ describe("guide sections", () => {
     });
   }
 
-  for (const { prefix, personal, organization } of [
-    {
-      prefix: "",
-      personal: "add your own Codex credential before starting a new session",
-      organization: "or replace it with an API key",
-    },
-    {
-      prefix: "/ko",
-      personal: "새 세션을 시작하기 전에 개인 Codex 자격 증명을 추가하세요",
-      organization: "기존 파일을 삭제하거나 API 키로 교체할 수 있습니다",
-    },
-  ]) {
-    test(`explains how to replace a shared Codex sign-in file on ${prefix || "/"}`, async ({
-      app,
-      screen,
-    }) => {
-      await app.open(`${prefix}/guide/sandcrew/secrets`);
-      await expect(screen.getByText(personal, { exact: false })).toBeVisible();
-      await expect(
-        screen.getByText(organization, { exact: false }),
-      ).toBeVisible();
-    });
-  }
-
   for (const { prefix, overview, prices } of [
     { prefix: "", overview: "Overview", prices: "Prices and usage" },
     { prefix: "/ko", overview: "개요", prices: "요금 및 사용량" },
@@ -135,6 +111,30 @@ describe("guide sections", () => {
         await expect(link(page)).toHaveText(title);
         await expect(browser.locator(".rp-doc h1")).toContainText(title);
       }
+    });
+  }
+
+  for (const { prefix, personal, organization } of [
+    {
+      prefix: "",
+      personal: "add your own Codex credential before starting a new session",
+      organization: "or replace it with an API key",
+    },
+    {
+      prefix: "/ko",
+      personal: "새 세션을 시작하기 전에 개인 Codex 자격 증명을 추가하세요",
+      organization: "기존 파일을 삭제하거나 API 키로 교체할 수 있습니다",
+    },
+  ]) {
+    test(`explains how to replace a shared Codex sign-in file on ${prefix || "/"}`, async ({
+      app,
+      screen,
+    }) => {
+      await app.open(`${prefix}/guide/sandcrew/secrets`);
+      await expect(screen.getByText(personal, { exact: false })).toBeVisible();
+      await expect(
+        screen.getByText(organization, { exact: false }),
+      ).toBeVisible();
     });
   }
 
