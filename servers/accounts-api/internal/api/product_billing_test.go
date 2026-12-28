@@ -112,3 +112,21 @@ func TestPersonalProductLinkBlocksDeletion(t *testing.T) {
 	wantCode(t, err, connect.CodeFailedPrecondition)
 	set(v1.ProductBillingAction_PRODUCT_BILLING_ACTION_UNLINK, false)
 }
+
+func TestProductBillingDuringAccountDeletion(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "payer")
+	account := createAccount(t, owner, "Payer").BillingAccountId
+	ctx := t.Context()
+	org, err := env.Organizations(owner.ID).EnsurePersonalOrganization(ctx, connect.NewRequest(&v1.EnsurePersonalOrganizationRequest{}))
+	wantCode(t, err, 0)
+	_, err = env.DB.Pool.Exec(ctx, `INSERT INTO account_deletions(user_id,request_time) VALUES ($1,$2)`, owner.ID, env.Clock.Now())
+	wantCode(t, err, 0)
+	for _, action := range []v1.ProductBillingAction{v1.ProductBillingAction_PRODUCT_BILLING_ACTION_LINK, v1.ProductBillingAction_PRODUCT_BILLING_ACTION_UNLINK} {
+		_, err = env.BillingUsage(owner.ID).SetProductBilling(ctx, connect.NewRequest(&v1.SetProductBillingRequest{
+			BillingAccountId: account, OrganizationSlug: org.Msg.Organization.Slug, Action: action,
+		}))
+		wantCode(t, err, connect.CodeFailedPrecondition)
+	}
+}

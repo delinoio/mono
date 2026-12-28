@@ -36,7 +36,14 @@ func (h *BillingUsageHandler) SetProductBilling(ctx context.Context, req *connec
 	}
 	audit := &auditLog{}
 	err = h.billing.InObservedTx(ctx, func(tx pgx.Tx, obs *billing.TxObservations) error {
-		a, err := loadAccess(ctx, tx, account, user, lockAccount)
+		deleting, err := lockAndCheckAccountNotDeleting(ctx, tx, user)
+		if err != nil {
+			return err
+		}
+		if deleting {
+			return failedPrecondition("account deletion is in progress")
+		}
+		a, err := loadAccess(ctx, tx, account, user, lockNone)
 		if err != nil {
 			return err
 		}
@@ -49,6 +56,16 @@ func (h *BillingUsageHandler) SetProductBilling(ctx context.Context, req *connec
 			return notFound("organization not found")
 		}
 		if err != nil {
+			return err
+		}
+		// Match DeleteAccount's organization-before-payer lock order even
+		// when another member is deleting their account. Recheck permissions
+		// after acquiring the payer lock because a role can change while waiting.
+		a, err = loadAccess(ctx, tx, account, user, lockAccount)
+		if err != nil {
+			return err
+		}
+		if err = require(a, PermissionManage); err != nil {
 			return err
 		}
 		if link {
