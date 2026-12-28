@@ -3634,6 +3634,49 @@ describe("settings", () => {
     ).toBeVisible();
   });
 
+  test("keeps a profile that another admin allowed while the allow list has unsaved edits", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openConsole({ app, screen }, "/acme/sandcrew/settings/organization");
+    const linux = screen.getByRole("checkbox", "Linux 4 vCPU");
+    const macos = screen.getByRole("checkbox", "macOS 4 vCPU");
+    await expect(linux).toBeChecked();
+    await expect(macos).toBeChecked();
+    await linux.tap();
+    await macos.tap();
+    await screen.getByRole("button", "Save settings").tap();
+    await expect(
+      screen.getByRole("region", "Notifications").getByText("Settings saved"),
+    ).toBeVisible();
+    await expect(linux).not.toBeChecked();
+
+    await linux.tap();
+    await expect(linux).toBeChecked();
+    await browser.evaluate(async (id) => {
+      sessionStorage.setItem("sandcrew.mock-admin-allowed-runner-profile", id);
+      // Age the query before simulating a return to the tab.
+      const now = Date.now;
+      Date.now = () => now() + 11_000;
+      try {
+        window.dispatchEvent(new Event("visibilitychange"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      } finally {
+        Date.now = now;
+      }
+      return null;
+    }, MACOS_PROFILE);
+    await expect(macos).toBeChecked();
+    await expect(linux).toBeChecked();
+    await app.screenshot("organization-settings-allow-list-merged");
+
+    await screen.getByRole("button", "Save settings").tap();
+    await expect(screen.getByRole("button", "Save settings")).toBeDisabled();
+    await expect(linux).toBeChecked();
+    await expect(macos).toBeChecked();
+  });
+
   test("saves the organization settings", async ({ app, browser, screen }) => {
     await openWithSingleRowPages(
       { app, browser, screen },

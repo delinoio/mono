@@ -7020,6 +7020,44 @@ describe("settings", () => {
     expect(await screen.findByText("Settings saved")).toBeTruthy();
   });
 
+  test("keeps a profile that another admin allowed while the list has unsaved edits", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const otherAdmin = createClient(OrganizationService, base);
+    const { transport, calls } = recording(base);
+    const queryClient = testQueryClient();
+    const allow = (ids: string[]) =>
+      otherAdmin.updateOrganizationSettings({
+        organizationId: ACME,
+        settings: { allowedRunnerProfileIds: ids },
+        updateMask: { paths: ["allowed_runner_profile_ids"] },
+      });
+    await allow([MOCK_IDS.deletedProfile]);
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient,
+    });
+    await click(await screen.findByRole("checkbox", { name: "Linux 4 vCPU" }));
+    await allow([MOCK_IDS.deletedProfile, MOCK_IDS.macosProfile]);
+    await act(async () => invalidateServices(queryClient, OrganizationService));
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.method === "GetOrganizationSettings").length,
+      ).toBeGreaterThan(1),
+    );
+    await click(screen.getByRole("button", { name: "Save settings" }));
+    const update = calls.find((c) => c.method === "UpdateOrganizationSettings")!
+      .input as {
+      updateMask: { paths: string[] };
+      settings: { allowedRunnerProfileIds: string[] };
+    };
+    expect(update.updateMask.paths).toEqual(["allowed_runner_profile_ids"]);
+    expect(update.settings.allowedRunnerProfileIds).toEqual([
+      MOCK_IDS.deletedProfile,
+      MOCK_IDS.macosProfile,
+      MOCK_IDS.linuxProfile,
+    ]);
+  });
+
   test.each([
     ["1", 60n],
     ["1440", 86400n],
