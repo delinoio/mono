@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/delinoio/mono/oss-servers/gateway/schema"
 	"go.yaml.in/yaml/v3"
@@ -213,7 +214,7 @@ func diff(changes *[]Change, path string, before, after map[string]any) {
 // Parse accepts a single bounded YAML mapping. Disallow aliases, merge keys,
 // custom tags and ambiguous field names before any schema-specific decoding.
 func Parse(source string) (json.RawMessage, error) {
-	m, err := yamlObject(source)
+	m, err := yamlObject(source, foldField)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +228,7 @@ func Parse(source string) (json.RawMessage, error) {
 	return b, nil
 }
 
-func yamlObject(source string) (map[string]any, error) {
+func yamlObject(source string, foldKey func(string) string) (map[string]any, error) {
 	if len(source) > 1<<20 {
 		return nil, yamlError("", "The document can have at most 1 MiB.")
 	}
@@ -244,7 +245,7 @@ func yamlObject(source string) (map[string]any, error) {
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil, yamlError("", "The document must be one YAML mapping.")
 	}
-	if err := validNode(doc.Content[0], 0); err != nil {
+	if err := validNode(doc.Content[0], 0, foldKey); err != nil {
 		return nil, err
 	}
 	if d.Decode(new(yaml.Node)) != io.EOF {
@@ -269,7 +270,7 @@ func nodeError(node *yaml.Node, message string) error {
 	return yamlError("", message+" See line "+strconv.Itoa(node.Line)+".")
 }
 
-func validNode(node *yaml.Node, depth int) error {
+func validNode(node *yaml.Node, depth int, foldKey func(string) string) error {
 	if depth > 64 {
 		return nodeError(node, "The document has too many nested levels.")
 	}
@@ -291,16 +292,16 @@ func validNode(node *yaml.Node, depth int) error {
 		seen := map[string]bool{}
 		for i := 0; i < len(node.Content); i += 2 {
 			k := node.Content[i]
-			lower := strings.ToLower(k.Value)
+			folded := foldKey(k.Value)
 			switch {
 			case k.ShortTag() == "!!merge":
 				return nodeError(k, plain)
-			case k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" || lower == "":
+			case k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" || k.Value == "":
 				return nodeError(k, "Each key must be nonempty text. Quote a key that is a number, a date or a Boolean.")
-			case seen[lower]:
+			case seen[folded]:
 				return nodeError(k, "This mapping has the same key more than once. Upper and lower case do not differ.")
 			}
-			seen[lower] = true
+			seen[folded] = true
 		}
 	case yaml.SequenceNode:
 		if node.ShortTag() != "!!seq" {
@@ -310,18 +311,32 @@ func validNode(node *yaml.Node, depth int) error {
 		return nodeError(node, plain)
 	}
 	for _, n := range node.Content {
-		if err := validNode(n, depth+1); err != nil {
+		if err := validNode(n, depth+1, foldKey); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// foldField uses the smallest rune in each Unicode simple-fold cycle, as
+// encoding/json does when matching struct fields.
+func foldField(name string) string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
+		}
+	}, name)
+}
+
 var normalizedField = strings.NewReplacer("_", "", "-", "", " ", "")
 
 func secretField(name string) bool {
-	switch normalizedField.Replace(strings.ToLower(name)) {
-	case "apikey", "accesskey", "secretkey", "apisecret", "secret", "clientsecret", "password", "token", "accesstoken", "refreshtoken", "authorization", "privatekey", "credential", "credentials", "plaintext", "bearer", "headers", "extraheaders", "masterkey":
+	switch normalizedField.Replace(foldField(name)) {
+	case "APIKEY", "ACCESSKEY", "SECRETKEY", "APISECRET", "SECRET", "CLIENTSECRET", "PASSWORD", "TOKEN", "ACCESSTOKEN", "REFRESHTOKEN", "AUTHORIZATION", "PRIVATEKEY", "CREDENTIAL", "CREDENTIALS", "PLAINTEXT", "BEARER", "HEADERS", "EXTRAHEADERS", "MASTERKEY":
 		return true
 	}
 	return false
