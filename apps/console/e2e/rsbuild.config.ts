@@ -119,8 +119,8 @@ export default defineConfig(async (env) => {
             /^@logto\/react$/,
             (request) => {
               if (
-                request.context ===
-                fileURLToPath(new URL("../src", import.meta.url))
+                request.contextInfo.issuer ===
+                fileURLToPath(new URL("../src/App.tsx", import.meta.url))
               ) {
                 request.request = fileURLToPath(
                   new URL("./mock/logto.ts", import.meta.url),

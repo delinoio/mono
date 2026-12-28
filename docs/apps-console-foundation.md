@@ -42,7 +42,7 @@ Listing products does not provision resources. Use the first successful device r
 
 ## Storage
 
-Scope query keys and subscriptions by subject, organization ID and product. Cancel subscriptions and discard old forms, secrets and cached results on identity or organization change. A saved route or product preference does not prove access.
+Scope query keys and subscriptions by subject, organization ID and product. Keep open pages and unsaved input when another tab refreshes the established sign-in for the same user. Discard old forms, secrets and cached results and cancel subscriptions on sign-out, an identity or organization change, or when a change to the saved sign-in leaves the identity uncertain. A saved route or product preference does not prove access.
 
 ## Security
 
