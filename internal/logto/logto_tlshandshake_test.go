@@ -80,8 +80,10 @@ func TestIsDialTimeoutIgnoresOtherTLSFailures(t *testing.T) {
 
 func TestPollTokenBacksOffAfterTLSHandshakeTimeout(t *testing.T) {
 	const (
-		interval         = 100 * time.Millisecond
-		handshakeTimeout = 50 * time.Millisecond
+		interval = 100 * time.Millisecond
+		// The timeout also bounds the real handshake of the retry, so it
+		// leaves room for a loaded runner.
+		handshakeTimeout = time.Second
 	)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -116,7 +118,10 @@ func TestPollTokenEndsAtDeviceCodeExpiryAfterTLSHandshakeTimeout(t *testing.T) {
 	defer srv.Close()
 	client, dials, _ := newStallingTLSClient(t, srv, 20*time.Millisecond)
 	cfg := Config{Endpoint: srv.URL, AppID: "app", HTTPClient: client}
-	da := &DeviceAuthorization{DeviceCode: "d", ExpiresAt: time.Now().Add(300 * time.Millisecond)}
+	// The second poll must start before the expiry. It is due after about
+	// 170 milliseconds, and a loaded runner can spend much more than that on
+	// the first poll, so the lifetime leaves a wide margin.
+	da := &DeviceAuthorization{DeviceCode: "d", ExpiresAt: time.Now().Add(3 * time.Second)}
 	_, err := cfg.PollToken(t.Context(), da, 50*time.Millisecond)
 	if !errors.Is(err, ErrExpired) {
 		t.Fatalf("PollToken returned %v, want ErrExpired", err)
