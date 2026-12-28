@@ -265,6 +265,8 @@
   "sandboxes.createDialog.loadingSources": "Loading sources",
   "sandboxes.createDialog.source": "Source",
   "sandboxes.createDialog.chooseSource": "Choose a source",
+  "sandboxes.createDialog.memoryRestoreRequires": "This snapshot holds memory state. A sandbox restores it only on the device that took the snapshot, with these settings: {vcpus} vCPUs, {memory} MiB memory, {disk} GiB disk, network: {network}.",
+  "sandboxes.createDialog.memoryRestoreMismatch": "The current settings or device do not match, so the sandbox boots cold from the snapshot disk and does not restore memory state.",
   "sandboxes.createDialog.vcpus": "vCPUs",
   "sandboxes.createDialog.memory": "Memory (MiB)",
   "sandboxes.createDialog.disk": "Disk (GiB)",
