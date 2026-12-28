@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 //! Connect protobuf clients. Only fixed diagnostics cross the RPC boundary.
-use std::{
-    net::IpAddr,
-    time::{Duration, Instant},
-};
+use std::{net::IpAddr, time::Duration};
 
 use bytes::{Buf, BytesMut};
 use prost::Message;
 use reqwest::{Client, Response, Url};
+use sandflow_worker::{Attempt, Response as ExecutionResponse};
 use serde::Deserialize;
-use tokio::sync::Mutex;
+use tokio::{
+    sync::Mutex,
+    time::{Instant, timeout_at},
+};
 
 use crate::{Result, accounts, setting};
 
@@ -18,8 +19,137 @@ const LIMIT: usize = 8 << 20;
 pub type Call<T> = std::result::Result<T, &'static str>;
 const FAILED: &str = "Execution service request failed.";
 const INVALID: &str = "Invalid execution service response.";
-pub const EXISTS: &str = "Command already admitted.";
-pub const INTERRUPTED: &str = "Execution stream interrupted.";
+
+pub type RpcResult<T> = std::result::Result<T, Error>;
+pub type AttemptResult<T> = std::result::Result<T, AttemptError>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Code {
+    Aborted,
+    AlreadyExists,
+    DeadlineExceeded,
+    ResourceExhausted,
+    Unavailable,
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Wire(Code),
+    Transport,
+    Timeout,
+    GatewayUnavailable,
+    Interrupted,
+    Invalid,
+    Limit,
+    Rejected,
+    Local(&'static str),
+}
+
+impl Error {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Wire(Code::AlreadyExists) => "Command already admitted.",
+            Self::Timeout => "Execution service timeout.",
+            Self::Interrupted => "Execution stream interrupted.",
+            Self::Invalid | Self::Limit => INVALID,
+            Self::Local(message) => message,
+            _ => FAILED,
+        }
+    }
+
+    pub fn interrupted(self) -> bool {
+        matches!(
+            self,
+            Self::Transport
+                | Self::Timeout
+                | Self::Interrupted
+                | Self::Wire(Code::Unavailable | Code::DeadlineExceeded)
+        )
+    }
+
+    pub fn log_pending(self, attempt_id: &str, operation: &str) {
+        let code = match self {
+            Self::Wire(Code::Aborted) => "aborted",
+            Self::Wire(Code::AlreadyExists) => "already_exists",
+            Self::Wire(Code::ResourceExhausted) => "resource_exhausted",
+            Self::Wire(Code::DeadlineExceeded) | Self::Timeout => "deadline_exceeded",
+            Self::Wire(Code::Unavailable) | Self::GatewayUnavailable => "unavailable",
+            Self::Transport => "transport",
+            Self::Interrupted => "interrupted",
+            _ => "unknown",
+        };
+        tracing::warn!(attempt_id, operation, code, "sandflow_attempt_pending");
+    }
+}
+
+fn transport(error: reqwest::Error) -> Error {
+    if error.is_timeout() {
+        Error::Timeout
+    } else if error.is_builder() {
+        Error::Invalid
+    } else {
+        Error::Transport
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Retry {
+    Safe,
+    ResourceRejected,
+}
+
+impl Retry {
+    fn accepts(self, error: Error) -> bool {
+        match error {
+            Error::Wire(Code::ResourceExhausted) => true,
+            Error::Wire(Code::Unavailable | Code::DeadlineExceeded | Code::Aborted)
+            | Error::Transport
+            | Error::Timeout
+            | Error::GatewayUnavailable => matches!(self, Self::Safe),
+            _ => false,
+        }
+    }
+}
+
+pub enum AttemptError {
+    Final(&'static str),
+    Pending {
+        operation: &'static str,
+        error: Error,
+    },
+}
+
+impl From<&'static str> for AttemptError {
+    fn from(error: &'static str) -> Self {
+        Self::Final(error)
+    }
+}
+
+impl AttemptError {
+    pub fn response(self, saved: &Attempt) -> ExecutionResponse {
+        match self {
+            Self::Final(error) => ExecutionResponse::failed(error),
+            Self::Pending { operation, error } => {
+                error.log_pending(&saved.id, operation);
+                ExecutionResponse {
+                    pending: true,
+                    session_id: saved.session_id.clone(),
+                    device_id: saved.device_id.clone(),
+                    state: saved.state.clone(),
+                    ..Default::default()
+                }
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Failure {
+    code: Code,
+}
 
 pub struct Clients {
     pub directory: Option<Service>,
@@ -145,7 +275,8 @@ impl Clients {
             directory.call("", "CheckProductAccess", request),
         )
         .await
-        .map_err(|_| FAILED)??;
+        .map_err(|_| FAILED)?
+        .map_err(Error::message)?;
         if grant.membership_id != member.to_string()
             || !matches!(
                 grant.role(),
@@ -168,7 +299,8 @@ impl Clients {
             ),
         )
         .await
-        .map_err(|_| FAILED)??;
+        .map_err(|_| FAILED)?
+        .map_err(Error::message)?;
         let status = account.status.ok_or(FAILED)?;
         if status.service != service
             || status.organization_id != organization
@@ -180,19 +312,57 @@ impl Clients {
     }
 }
 
-async fn body(mut response: Response, limit: usize) -> Call<Vec<u8>> {
+async fn body(mut response: Response, limit: usize) -> RpcResult<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|size| size > limit as u64)
+    {
+        return Err(Error::Limit);
+    }
     let mut data = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| FAILED)? {
+    while let Some(chunk) = response.chunk().await.map_err(transport)? {
         if data.len() + chunk.len() > limit {
-            return Err(INVALID);
+            return Err(Error::Limit);
         }
         data.extend_from_slice(&chunk);
     }
     Ok(data)
 }
 
+async fn rejected(response: Response) -> Error {
+    let status = response.status().as_u16();
+    if matches!(status, 401 | 403 | 404) {
+        return Error::Rejected;
+    }
+    if !response
+        .headers()
+        .get("content-type")
+        .and_then(|media| media.to_str().ok())
+        .and_then(|media| media.split(';').next())
+        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
+    {
+        return match status {
+            // Connect maps bare intermediary errors to unavailable. They are
+            // safe to retry only for reads or idempotent submissions.
+            429 | 502..=504 => Error::GatewayUnavailable,
+            _ => Error::Rejected,
+        };
+    }
+    match body(response, LIMIT).await {
+        Ok(data) => match serde_json::from_slice::<Failure>(&data) {
+            Ok(Failure {
+                code: Code::ResourceExhausted,
+            }) if status != 429 => Error::Invalid,
+            Ok(Failure { code }) => Error::Wire(code),
+            Err(_) => Error::Invalid,
+        },
+        Err(Error::Limit) => Error::Limit,
+        Err(_) => Error::Invalid,
+    }
+}
+
 impl Service {
-    async fn token(&self) -> Call<String> {
+    async fn token(&self) -> RpcResult<String> {
         #[derive(Deserialize)]
         struct Grant {
             access_token: String,
@@ -218,20 +388,20 @@ impl Service {
             ])
             .send()
             .await
-            .map_err(|_| FAILED)?;
+            .map_err(transport)?;
         if response.status() != 200 {
-            return Err(FAILED);
+            return Err(Error::Rejected);
         }
         let grant: Grant =
-            serde_json::from_slice(&body(response, 1 << 20).await?).map_err(|_| FAILED)?;
+            serde_json::from_slice(&body(response, 1 << 20).await?).map_err(|_| Error::Invalid)?;
         let expiry = now
             .checked_add(Duration::from_secs(grant.expires_in))
-            .ok_or(FAILED)?;
+            .ok_or(Error::Invalid)?;
         if grant.access_token.trim().is_empty()
             || !grant.token_type.eq_ignore_ascii_case("bearer")
             || expiry <= Instant::now()
         {
-            return Err(FAILED);
+            return Err(Error::Invalid);
         }
         if let Some(refresh) = expiry.checked_sub(Duration::from_secs(60)) {
             *cache = Some((refresh, grant.access_token.clone()));
@@ -239,35 +409,47 @@ impl Service {
         Ok(grant.access_token)
     }
 
-    async fn send(&self, owner: &str, method: &str, data: Vec<u8>, stream: bool) -> Call<Response> {
+    async fn send(
+        &self,
+        owner: &str,
+        method: &str,
+        data: Vec<u8>,
+        stream: bool,
+    ) -> RpcResult<Response> {
         let media = if stream {
             "application/connect+proto"
         } else {
             "application/proto"
         };
+        let token = self.token().await.map_err(|error| {
+            if stream && matches!(error, Error::Transport | Error::Timeout) {
+                // The stream has not been sent. Keep a grant failure distinct
+                // from an interruption after an exec might have been admitted.
+                Error::Rejected
+            } else {
+                error
+            }
+        })?;
         let mut request = self
             .http
             .post(format!("{}{method}", self.base))
-            .bearer_auth(self.token().await?)
+            .bearer_auth(token)
             .header("Connect-Protocol-Version", "1")
             .header("Content-Type", media)
             .body(data);
         if !owner.is_empty() {
             request = request.header("Delino-Acting-User", owner);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|_| if stream { INTERRUPTED } else { FAILED })?;
+        let response = request.send().await.map_err(transport)?;
         if response.status() != 200 {
-            return Err(FAILED);
+            return Err(rejected(response).await);
         }
         if !response
             .headers()
             .get("content-type")
             .is_some_and(|s| s == media)
         {
-            return Err(INVALID);
+            return Err(Error::Invalid);
         }
         Ok(response)
     }
@@ -277,17 +459,67 @@ impl Service {
         owner: &str,
         method: &str,
         request: impl Message,
-    ) -> Call<T> {
+    ) -> RpcResult<T> {
         let response = self
             .send(owner, method, request.encode_to_vec(), false)
             .await?;
-        T::decode(body(response, LIMIT).await?.as_slice()).map_err(|_| INVALID)
+        T::decode(body(response, LIMIT).await?.as_slice()).map_err(|_| Error::Invalid)
     }
 
-    pub async fn stream(&self, owner: &str, method: &str, request: impl Message) -> Call<Stream> {
+    pub async fn before<T: Message + Default>(
+        &self,
+        deadline: Instant,
+        owner: &str,
+        method: &str,
+        request: impl Message,
+    ) -> RpcResult<T> {
+        // The budget is shared by the calls in an attempt. At expiry leave
+        // the in-flight operation's timeout classification to its caller.
+        if Instant::now() >= deadline {
+            return Err(Error::Timeout);
+        }
+        timeout_at(deadline, self.call(owner, method, request))
+            .await
+            .map_err(|_| Error::Timeout)?
+    }
+
+    pub async fn poll<T: Message + Default>(
+        &self,
+        deadline: Instant,
+        owner: &str,
+        method: &'static str,
+        request: impl Message,
+        retry: Retry,
+    ) -> AttemptResult<T> {
+        self.before(deadline, owner, method, request)
+            .await
+            .map_err(|error| {
+                if retry.accepts(error) {
+                    AttemptError::Pending {
+                        operation: method,
+                        error,
+                    }
+                } else {
+                    AttemptError::Final(error.message())
+                }
+            })
+    }
+
+    pub async fn stream(
+        &self,
+        owner: &str,
+        method: &str,
+        request: impl Message,
+    ) -> RpcResult<Stream> {
+        let size = request.encoded_len();
+        // SandRun rejects larger requests with resource_exhausted before
+        // admission. Catch that permanent input error before sending.
+        if size > 2 << 20 {
+            return Err(Error::Local("SandRun command request exceeded 2 MiB."));
+        }
         let mut data = vec![0];
-        data.extend_from_slice(&(request.encoded_len() as u32).to_be_bytes());
-        request.encode(&mut data).map_err(|_| INVALID)?;
+        data.extend_from_slice(&(size as u32).to_be_bytes());
+        request.encode(&mut data).map_err(|_| Error::Invalid)?;
         let response = self.send(owner, method, data, true).await?;
         Ok(Stream {
             response,
@@ -302,48 +534,45 @@ pub struct Stream {
 }
 
 impl Stream {
-    async fn fill(&mut self, n: usize) -> Call<()> {
+    async fn fill(&mut self, n: usize) -> RpcResult<()> {
         while self.data.len() < n {
             let chunk = self
                 .response
                 .chunk()
                 .await
-                .map_err(|_| INTERRUPTED)?
-                .ok_or(INTERRUPTED)?;
+                .map_err(transport)?
+                .ok_or(Error::Interrupted)?;
             self.data.extend_from_slice(&chunk);
         }
         Ok(())
     }
 
-    pub async fn next<T: Message + Default>(&mut self) -> Call<Option<T>> {
+    pub async fn next<T: Message + Default>(&mut self) -> RpcResult<Option<T>> {
         self.fill(5).await?;
         let flags = self.data.get_u8();
         let size = self.data.get_u32() as usize;
         if size > LIMIT {
-            return Err(INVALID);
+            return Err(Error::Limit);
+        }
+        if !matches!(flags, 0 | 2) {
+            return Err(Error::Invalid);
         }
         self.fill(size).await?;
         let frame = self.data.split_to(size);
         match flags {
-            0 => T::decode(frame.freeze()).map(Some).map_err(|_| INVALID),
+            0 => T::decode(frame.freeze())
+                .map(Some)
+                .map_err(|_| Error::Invalid),
             2 => {
                 #[derive(Deserialize)]
                 struct End {
                     error: Option<Failure>,
                 }
-                #[derive(Deserialize)]
-                struct Failure {
-                    code: String,
-                }
-                let end: End = serde_json::from_slice(&frame).map_err(|_| INVALID)?;
-                match end.error.as_ref().map(|e| e.code.as_str()) {
-                    None => Ok(None),
-                    Some("already_exists") => Err(EXISTS),
-                    Some("unavailable" | "deadline_exceeded") => Err(INTERRUPTED),
-                    _ => Err(FAILED),
-                }
+                let end: End = serde_json::from_slice(&frame).map_err(|_| Error::Invalid)?;
+                end.error
+                    .map_or(Ok(None), |failure| Err(Error::Wire(failure.code)))
             }
-            _ => Err(INVALID),
+            _ => Err(Error::Invalid),
         }
     }
 }
@@ -365,5 +594,27 @@ mod tests {
         }
         assert!(endpoint("http://127.0.0.1:8090", true).is_ok());
         assert!(endpoint("https://issuer.example/token", false).is_ok());
+    }
+
+    #[test]
+    fn replay_policy_requires_an_explicit_rejection_for_session_creation() {
+        for error in [
+            Error::Wire(Code::Unavailable),
+            Error::Wire(Code::Aborted),
+            Error::Wire(Code::DeadlineExceeded),
+            Error::Transport,
+            Error::Timeout,
+            Error::GatewayUnavailable,
+        ] {
+            assert!(Retry::Safe.accepts(error));
+            assert!(!Retry::ResourceRejected.accepts(error));
+        }
+        let rejected = Error::Wire(Code::ResourceExhausted);
+        assert!(Retry::Safe.accepts(rejected));
+        assert!(Retry::ResourceRejected.accepts(rejected));
+        for error in [Error::Invalid, Error::Limit, Error::Wire(Code::Other)] {
+            assert!(!Retry::Safe.accepts(error));
+            assert!(!Retry::ResourceRejected.accepts(error));
+        }
     }
 }
