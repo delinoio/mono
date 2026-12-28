@@ -675,6 +675,7 @@
   "usage.groupBy": "Gruppieren nach",
   "usage.loading": "Wird geladen…",
   "usage.apply": "Anwenden",
+  "usage.filtersUnapplied": "Die Filteränderungen sind auf diese Ergebnisse noch nicht angewendet.",
   "usage.advanced": "Erweitert",
   "usage.totalSpend": "Gesamtausgaben",
   "usage.usdSettledAndEstimated": "USD · Abgerechnet & geschätzt",

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import {
   asArray,
   asRecord,
@@ -17,6 +17,7 @@ import {
   supports,
   type Values,
 } from "../operations";
+import { usageDimensions, type UsageDimension } from "../usage-report";
 import {
   Badge,
   EmptyState,
@@ -30,19 +31,6 @@ import type { PageContext } from "./types";
 /* ==========================================================================
    Usage Page (Completely Redesigned)
    ========================================================================== */
-
-// Group by choices and the usage record field that each one groups on.
-const usageDimensions = {
-  model: "Model",
-  provider: "Provider",
-  alias: "Alias",
-  key: "Key",
-  account: "Account",
-  customer: "Customer",
-  run: "Run",
-} as const;
-
-type UsageDimension = keyof typeof usageDimensions;
 
 const dimensionLabels = {
   model: "usage.dimensionModel",
@@ -101,22 +89,19 @@ export function UsagePage({
   session,
   permissions,
   data,
+  usage,
   open,
 }: PageContext) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [provider, setProvider] = useState("");
   const [groupBy, setGroupBy] = useState<UsageDimension>("model");
-  // The result of the last Apply. Its groups are keyed by the dimension of that
-  // request, so they describe no other Group by selection.
-  const [report, setReport] = useState<{
-    groupBy: UsageDimension;
-    totals: Values;
-    records: Values[];
-  } | null>(null);
-  const [records, setRecords] = useState<Values[]>(() => asArray<Values>(data));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const report = usage?.report;
+  const records = report?.records ?? asArray<Values>(data);
+  const unapplied =
+    from !== (report?.query.from ?? "") ||
+    to !== (report?.query.to ?? "") ||
+    provider.trim() !== (report?.query.provider ?? "");
 
   // Billing reconciliation state
   const [stmtAccount, setStmtAccount] = useState("");
@@ -138,49 +123,6 @@ export function UsagePage({
       : []),
   ]);
 
-  // A page refresh loads all records. After Apply, keep the records that it
-  // returned, so that the filters stay in effect, and take only the reloaded
-  // version of each of them, for example after Settle.
-  useEffect(() => {
-    const loaded = asArray<Values>(data);
-    if (!report) {
-      setRecords(loaded);
-      return;
-    }
-    const latest = new Map(loaded.map((r) => [r.ID, r]));
-    setRecords((shown) => shown.map((r) => latest.get(r.ID) ?? r));
-  }, [data]);
-
-  async function applyFilters(nextGroupBy = groupBy) {
-    setBusy(true);
-    setError("");
-    try {
-      const base: Values = {};
-      if (from) base.From = new Date(from).toISOString();
-      if (to) base.To = new Date(to).toISOString();
-      if (provider.trim()) base.Provider = provider.trim();
-      const [repRes, listRes] = await Promise.all([
-        execute(
-          session,
-          "usage.get",
-          nextGroupBy ? { ...base, GroupBy: nextGroupBy } : base,
-        ),
-        execute(session, "usage.list", base),
-      ]);
-      const applied = asArray<Values>(listRes.data);
-      setReport({
-        groupBy: nextGroupBy,
-        totals: asRecord(repRes.data),
-        records: applied,
-      });
-      setRecords(applied);
-    } catch (err) {
-      setError(friendly(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   let totalMicroUsd = 0;
   let totalTokens = 0;
   let unsettledCount = 0;
@@ -192,14 +134,13 @@ export function UsagePage({
     }
   }
 
-  // Group locally when no report is keyed by the selected dimension. After
-  // Apply, use the records that it returned, so that the rows stay in line with
-  // the totals of that report.
+  // Group the applied report records locally for dimensions other than the
+  // one that produced the server totals.
   const localGroups = new Map<
     string,
     { key: string; requests: number; tokens: number; microUsd: number }
   >();
-  for (const r of report?.records ?? records) {
+  for (const r of records) {
     const dimKey = String(r[usageDimensions[groupBy]] || "unknown");
     const cur = localGroups.get(dimKey) ?? {
       key: dimKey,
@@ -214,7 +155,7 @@ export function UsagePage({
   }
 
   const serverGroups =
-    report?.groupBy === groupBy
+    report?.query.groupBy === groupBy
       ? Object.entries(
           asRecord(report.totals.Groups ?? report.totals.Breakdown),
         ).map(([k, v]) => {
@@ -348,10 +289,17 @@ export function UsagePage({
               <button
                 type="button"
                 className="small"
-                disabled={busy}
-                onClick={() => void applyFilters()}
+                disabled={usage?.loading}
+                onClick={() =>
+                  usage?.submit({
+                    from,
+                    to,
+                    provider: provider.trim(),
+                    groupBy,
+                  })
+                }
               >
-                {busy ? t("usage.loading") : t("usage.apply")}
+                {usage?.loading ? t("usage.loading") : t("usage.apply")}
               </button>
               <button
                 type="button"
@@ -364,9 +312,9 @@ export function UsagePage({
           </article>
         )}
 
-        {error && (
-          <p className="notice" role="alert">
-            {error}
+        {unapplied && tab !== "billing" && (
+          <p className="notice" role="status">
+            {t("usage.filtersUnapplied")}
           </p>
         )}
 

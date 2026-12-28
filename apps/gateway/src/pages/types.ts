@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { DialogView } from "../dialog";
 import type { Directory, Page, Session } from "../operations";
+import type { UsageQuery, UsageReport } from "../usage-report";
 
 export interface PageNavigateOptions {
   tab?: string;
@@ -16,6 +17,11 @@ export interface PageContext {
   directory: Directory;
   permissions: string[];
   data: unknown;
+  usage?: {
+    report?: UsageReport;
+    loading: boolean;
+    submit: (query: UsageQuery) => void;
+  };
   requestedTab?: string;
   setTab: (tab: string) => void;
   initialOptions?: PageNavigateOptions;
