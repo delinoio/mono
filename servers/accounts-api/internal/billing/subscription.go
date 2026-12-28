@@ -526,6 +526,8 @@ func (s *Service) checkoutOfCurrentCustomer(ctx context.Context, accountID strin
 type CheckoutOwner struct {
 	// AccountName is the name of the billing account.
 	AccountName string
+	// UserID is the ID of the caller whose email creates the Polar owner.
+	UserID string
 	// Email returns the email address that receives the receipts. It is a
 	// function because only a new checkout needs it.
 	Email func(context.Context) (string, error)
@@ -574,9 +576,9 @@ func (s *Service) StartSubscription(ctx context.Context, tx pgx.Tx, observations
 			slog.Any("error", err))
 		return polar.Checkout{}, Subscription{}, false, providerError(err, "checkout")
 	}
-	customer, err := s.polar.EnsureCustomer(ctx, accountID, owner.AccountName, email)
+	customer, err := s.polarCheckoutCustomer(ctx, tx, accountID, owner, email)
 	if err != nil {
-		return fail("ensure_customer", err)
+		return polar.Checkout{}, Subscription{}, false, err
 	}
 	page := s.webOrigin + "/billing/" + accountID
 	checkout, err = s.polar.CreateCheckout(ctx, polar.CheckoutRequest{

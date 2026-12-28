@@ -226,29 +226,45 @@ func (h *CreditHandler) GetSubscription(ctx context.Context, req *connect.Reques
 // admin only. The checkout URL is never logged.
 func (h *CreditHandler) StartSubscription(ctx context.Context, req *connect.Request[accountsv1.StartSubscriptionRequest]) (*connect.Response[accountsv1.StartSubscriptionResponse], error) {
 	resp := &accountsv1.StartSubscriptionResponse{}
-	err := h.change(ctx, "start_subscription", req.Msg.GetBillingAccountId(), func(tx pgx.Tx, observations *billing.TxObservations, audit *auditLog, accountID, userID string, now time.Time) error {
-		var name string
-		if err := tx.QueryRow(ctx, `SELECT name FROM billing_accounts WHERE billing_account_id = $1`, accountID).Scan(&name); err != nil {
-			return err
-		}
-		checkout, sub, created, err := h.billing.StartSubscription(ctx, tx, observations, accountID, billing.CheckoutOwner{
-			AccountName: name,
-			Email:       func(ctx context.Context) (string, error) { return h.receiptEmail(ctx, userID) },
-		}, now)
-		if err != nil {
-			return err
-		}
-		resp.PaddleTransactionId = checkout.ID
-		resp.CheckoutUrl = checkout.URL
-		resp.Subscription = sub.Proto()
-		if !created {
-			return nil
-		}
-		return h.recordAudit(ctx, tx, audit, now, auditEvent{
-			BillingAccountID: accountID, Kind: AuditSubscriptionStarted, ActorUserID: userID,
-			Details: map[string]string{"checkout_id": checkout.ID},
+	var retry bool
+	start := func() error {
+		retry = false
+		return h.change(ctx, "start_subscription", req.Msg.GetBillingAccountId(), func(tx pgx.Tx, observations *billing.TxObservations, audit *auditLog, accountID, userID string, now time.Time) error {
+			var name string
+			if err := tx.QueryRow(ctx, `SELECT name FROM billing_accounts WHERE billing_account_id = $1`, accountID).Scan(&name); err != nil {
+				return err
+			}
+			checkout, sub, created, err := h.billing.StartSubscription(ctx, tx, observations, accountID, billing.CheckoutOwner{
+				AccountName: name,
+				UserID:      userID,
+				Email:       func(ctx context.Context) (string, error) { return h.receiptEmail(ctx, userID) },
+			}, now)
+			if errors.Is(err, billing.ErrPolarOwnerTrackingReset) {
+				retry = true
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			resp.PaddleTransactionId = checkout.ID
+			resp.CheckoutUrl = checkout.URL
+			resp.Subscription = sub.Proto()
+			if !created {
+				return nil
+			}
+			return h.recordAudit(ctx, tx, audit, now, auditEvent{
+				BillingAccountID: accountID, Kind: AuditSubscriptionStarted, ActorUserID: userID,
+				Details: map[string]string{"checkout_id": checkout.ID},
+			})
 		})
-	})
+	}
+	err := start()
+	if err == nil && retry {
+		err = start()
+	}
+	if err == nil && retry {
+		err = connect.NewError(connect.CodeUnavailable, errors.New("the payment account changed; try again later"))
+	}
 	if err != nil {
 		return nil, err
 	}
