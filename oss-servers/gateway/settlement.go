@@ -82,7 +82,7 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	}
 	// A response withheld by a guardrail may already have incurred a charge.
 	// Keep the hold until the operator verifies the outcome.
-	uncertain := result.Uncertain || failed && (result.Committed || result.Code == "policy_denied")
+	uncertain := result.Uncertain || failed && (result.Committed && !result.ClientRejected || result.Code == "policy_denied")
 	if uncertain {
 		t.Status = "uncertain"
 		t.Unsettled = true
@@ -124,8 +124,10 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 			// have generated far more than the estimate, so keep the hold
 			// until the operator reconciles it. A free route has no charge
 			// to verify.
-			// The same holds for a batch whose response names no batch.
-			if !uncertain && !price.Free && (eventStream(result.Header) || resource.CreatesBatch()) {
+			// The relay does not extract usage from Realtime frames. A
+			// batch response without an ID also leaves its charge unknown.
+			realtime := retention.Path == "/v1/realtime" && result.Status == http.StatusSwitchingProtocols
+			if !uncertain && !price.Free && (realtime || eventStream(result.Header) || resource.CreatesBatch()) {
 				u.Incomplete = true
 				slog.Warn("usage missing from completed response", "request_id", id, "provider", c.Provider, "model", c.Model)
 			}
