@@ -922,6 +922,77 @@ describe("organization shell", () => {
   });
 });
 
+describe("focus after browser Back and Forward", () => {
+  const settingsPath = `/orgs/${ACME}/settings`;
+  const organizationPath = `${settingsPath}/organization`;
+
+  const sidebar = () =>
+    screen.findByRole("navigation", { name: "Organization" });
+  const sidebarLink = async (name: string) =>
+    within(await sidebar()).getByRole("link", { name });
+
+  /** Opens a sidebar link the way the keyboard does, which focuses it first. */
+  async function follow(name: string) {
+    const link = await sidebarLink(name);
+    act(() => link.focus());
+    await click(link);
+  }
+
+  async function traverse(direction: "back" | "forward") {
+    await act(async () => {
+      window.history[direction]();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+
+  test("moves from the link that left the page to the restored page's link", async () => {
+    renderConsole(organizationPath);
+    await screen.findByRole("heading", { name: "Organization settings" });
+    await follow("Settings");
+    // An in-console navigation keeps the focus on the clicked link.
+    expect(document.activeElement).toBe(await sidebarLink("Settings"));
+
+    await traverse("back");
+
+    expect(window.location.pathname).toBe(organizationPath);
+    expect(document.activeElement).toBe(
+      await sidebarLink("Organization settings"),
+    );
+
+    await traverse("forward");
+
+    expect(window.location.pathname).toBe(settingsPath);
+    expect(document.activeElement).toBe(await sidebarLink("Settings"));
+  });
+
+  test("moves to the heading of a page that no sidebar link opens", async () => {
+    renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.otherSession}`);
+    const title = await screen.findByRole("heading", { level: 1 });
+    const name = title.textContent ?? "";
+    await follow("Sessions");
+    await screen.findByRole("heading", { level: 1, name: "Sessions" });
+
+    await traverse("back");
+
+    // "Sessions" stays marked for a chat, but it would leave the chat.
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 1, name }),
+    );
+  });
+
+  test("keeps the focus that is not on a sidebar section link", async () => {
+    renderConsole(organizationPath);
+    await screen.findByRole("heading", { name: "Organization settings" });
+    await follow("Settings");
+    const account = screen.getByRole("link", { name: "Account settings" });
+    act(() => account.focus());
+
+    await traverse("back");
+
+    expect(document.activeElement).toBe(account);
+  });
+});
+
 describe("session list", () => {
   test("lists the caller's sessions with states and end reasons", async () => {
     renderConsole(`/orgs/${ACME}/sessions`);

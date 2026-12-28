@@ -12,6 +12,8 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { AppShellNavProvider } from "delino-ui/app-shell";
+import { type ComponentType, Fragment, type ReactNode } from "react";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
@@ -55,28 +57,34 @@ function stubMatchMedia(matcher: (query: string) => boolean) {
     }) as MediaQueryList) as typeof window.matchMedia;
 }
 
-function renderConsoleAt(path: string) {
+function renderConsoleAt(
+  path: string,
+  // The Console that hosts SandCrew provides the mobile navigation drawer.
+  Host: ComponentType<{ children: ReactNode }> = Fragment,
+) {
   const transport = createMockTransport({ agentStepMs: 5 });
   window.history.replaceState(null, "", path);
   return render(
-    <AuthContextProvider value={auth}>
-      <Console
-        config={{
-          apiOrigin: "https://api.test",
-          authMode: AuthMode.Mock,
-          logto: undefined,
-        }}
-        transport={transport}
-        queryClient={queryClients.track(
-          new QueryClient({
-            defaultOptions: {
-              queries: { retry: false },
-              mutations: { retry: false },
-            },
-          }),
-        )}
-      />
-    </AuthContextProvider>,
+    <Host>
+      <AuthContextProvider value={auth}>
+        <Console
+          config={{
+            apiOrigin: "https://api.test",
+            authMode: AuthMode.Mock,
+            logto: undefined,
+          }}
+          transport={transport}
+          queryClient={queryClients.track(
+            new QueryClient({
+              defaultOptions: {
+                queries: { retry: false },
+                mutations: { retry: false },
+              },
+            }),
+          )}
+        />
+      </AuthContextProvider>
+    </Host>,
   );
 }
 
@@ -221,6 +229,36 @@ describe("mobile chat header", () => {
     expect(
       screen.queryByRole("button", { name: "Session actions" }),
     ).toBeNull();
+  });
+});
+
+describe("mobile navigation drawer focus", () => {
+  test("moves to the restored page's link when Back arrives in the open drawer", async () => {
+    stubMatchMedia((query) => query === "(max-width: 900px)");
+    window.history.replaceState(
+      null,
+      "",
+      `/orgs/${MOCK_IDS.acme}/settings/organization`,
+    );
+    window.history.pushState(null, "", `/orgs/${MOCK_IDS.acme}/settings`);
+    renderConsoleAt(window.location.pathname, AppShellNavProvider);
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open navigation menu" }),
+      );
+    });
+    const drawer = await screen.findByRole("dialog", { name: "Organization" });
+    act(() => within(drawer).getByRole("link", { name: "Settings" }).focus());
+
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect(document.activeElement).toBe(
+      within(drawer).getByRole("link", { name: "Organization settings" }),
+    );
   });
 });
 
