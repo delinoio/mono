@@ -274,6 +274,29 @@ test.each([
 );
 
 test.each([
+  ["whitespace", " ".repeat(100_000)],
+  ["empty block comments", "/**/".repeat(10_000)],
+  ["line comments", "// note\n".repeat(10_000)],
+])(
+  "flags a TypeScript module with long %s and no default export without freezing",
+  async (_prefix, filler) => {
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+    });
+    await screen.findByText("Linux dev");
+    enter(messages.mode, String(Mode.TYPESCRIPT));
+    fireEvent.change(screen.getByRole("textbox", { name: "TypeScript" }), {
+      target: { value: `${filler}const draft = 1;` },
+    });
+    expect(screen.getByText(messages.entryMissing)).toBeTruthy();
+  },
+  5_000,
+);
+
+test.each([
   ["한", 66, true],
   ["한", 67, false],
   ["a", 200, true],
