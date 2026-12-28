@@ -75,6 +75,8 @@ On Configuration, **Revisions & Rollback** shows in **Actor** the [recorded appl
 
 On Aliases, the route chain of an alias without a positive `Weight` lists its routes by `Priority`, then `KeyPriority`, then listed order, and labels the first one `Primary`. This is the order of the gateway before model rules, session affinity, strategy metrics, quota and eligibility checks. An alias with a positive `Weight` keeps its listed order, because weighted selection has no fixed order.
 
+On Aliases, the simulator and cost estimator shows the decision only for the virtual key, alias and input of the request that produced it. Editing one of them, choosing **Simulate** on another alias, or a submission that is rejected or fails removes the earlier decision and its request ID, and a reply for an earlier request is dropped.
+
 `alias.set` replaces the whole alias. When the operator edits an alias, send its stored settings that the form does not show, including `LocalOnly`, `Strategy`, `Rules` and the other route fields. Route settings move with their route. Turning on the free flag removes the hidden nonzero price overrides of that route. Do not submit an edit that leaves a routing rule without a route for its model. A route names a provider or an account pool. The form for a pool route hides the provider key and drops the stored fields that such a route cannot have. The alias list shows the name of the pool in place of the provider.
 
 When a submitted alias route has a located validation error, keep its feedback with that route if the operator reorders the routes. Hide the feedback when the route is removed or its current target no longer uses the field.
