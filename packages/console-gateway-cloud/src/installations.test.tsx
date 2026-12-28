@@ -14,7 +14,7 @@ import {
   type Installation,
   InstallationSchema,
 } from "@delino/gateway-protos/v1/cloud_pb";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, rs, test } from "@rstest/core";
 import {
   cleanup,
@@ -57,14 +57,16 @@ function installation(fields = {}): Installation {
   });
 }
 
-function open(service: Partial<ServiceImpl<typeof CloudService>>) {
+function open(
+  service: Partial<ServiceImpl<typeof CloudService>>,
+  queryClient = createQueryClient(),
+) {
   const transport = createRouterTransport(({ service: register }) => {
     register(CloudService, {
       listInstallations: () => ({ installations: [installation()] }),
       ...service,
     });
   });
-  const queryClient = createQueryClient();
   render(
     <TransportProvider transport={transport}>
       <QueryClientProvider client={queryClient}>
@@ -322,6 +324,127 @@ test("publication locks the draft until the reply and a failed draft can be edit
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await screen.findByText("v6");
   expect(published).toHaveLength(2);
+});
+
+test.each([
+  ["a version conflict", true],
+  ["a successful publication", false],
+] as const)(
+  "reopening Publish policy reads the current revision after %s",
+  async (_scenario, conflict) => {
+    // In Console the query client retains results after the dialog closes.
+    const queryClient = new QueryClient();
+    let completeSecondRead!: () => void;
+    const secondRead = new Promise<void>((resolve) => {
+      completeSecondRead = resolve;
+    });
+    const reads: string[] = [];
+    const published: { expectedVersion: bigint; configurationJson: string }[] =
+      [];
+    const firstPolicy = { initial: {} };
+    const secondPolicy = conflict ? { concurrent: {} } : { submitted: {} };
+    const draft = '{"submitted":{}}';
+    let version = 1n;
+    let configurationJson = JSON.stringify(firstPolicy);
+    open(
+      {
+        listInstallations: () => ({
+          installations: [installation({ version })],
+        }),
+        getInstallation: async ({ installationId }) => {
+          reads.push(installationId);
+          if (reads.length === 2) await secondRead;
+          return { installation: installation({ version }), configurationJson };
+        },
+        publishPolicy: (request) => {
+          published.push({
+            expectedVersion: request.expectedVersion,
+            configurationJson: request.configurationJson,
+          });
+          version += 1n;
+          configurationJson = request.configurationJson;
+          if (conflict && published.length === 1) {
+            configurationJson = JSON.stringify(secondPolicy);
+            throw new ConnectError("stale", Code.FailedPrecondition);
+          }
+          return { version };
+        },
+      },
+      queryClient,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Publish policy edge-seoul" }),
+    );
+    const initial =
+      await screen.findByLabelText<HTMLTextAreaElement>(/replaces v1/);
+    expect(initial.value).toBe(JSON.stringify(firstPolicy, null, 2));
+    fireEvent.change(initial, { target: { value: draft } });
+    fireEvent.click(screen.getByLabelText(/Replace the policy/));
+    click("Publish policy");
+    if (conflict) {
+      await screen.findByText(/The installation changed/);
+      expect(initial.value).toBe(draft);
+      expect(initial.disabled).toBe(false);
+      click("Close");
+    }
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Refresh" })
+          .disabled,
+      ).toBe(false),
+    );
+    click("Refresh");
+    await screen.findByText("v2");
+
+    click("Publish policy edge-seoul");
+    await screen.findByText("Loading the current policy…");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Publish policy" })).toBeNull();
+    await waitFor(() => expect(reads).toEqual([ID, ID]));
+    completeSecondRead();
+
+    const reopened =
+      await screen.findByLabelText<HTMLTextAreaElement>(/replaces v2/);
+    const currentText = JSON.stringify(secondPolicy, null, 2);
+    expect(reopened.value).toBe(currentText);
+    fireEvent.click(screen.getByLabelText(/Replace the policy/));
+    click("Publish policy");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(reads).toEqual([ID, ID]);
+    expect(published).toEqual([
+      { expectedVersion: 1n, configurationJson: draft },
+      { expectedVersion: 2n, configurationJson: currentText },
+    ]);
+  },
+);
+
+test("a failed policy read on reopening does not expose the cached editor", async () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  let reads = 0;
+  open(
+    {
+      getInstallation: () => {
+        reads += 1;
+        if (reads > 1) throw new ConnectError("gone", Code.NotFound);
+        return { installation: installation(), configurationJson: '{"w":{}}' };
+      },
+    },
+    queryClient,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Publish policy edge-seoul" }),
+  );
+  await screen.findByLabelText(/replaces v4/);
+  click("Close");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  click("Publish policy edge-seoul");
+  await screen.findByRole("alert");
+  expect(reads).toBe(2);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Publish policy" })).toBeNull();
 });
 
 test.each([
