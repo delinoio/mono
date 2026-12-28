@@ -138,6 +138,80 @@ function pendingRedirect() {
   );
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+test("installation freshness follows the list reply across a failed refresh and retry", async () => {
+  const firstUpdate = new Date("2026-12-27T08:30:00Z");
+  const nextUpdate = new Date("2026-12-27T08:30:02Z");
+  using clock = rs.spyOn(Date, "now").mockReturnValue(firstUpdate.getTime());
+  const fetchMock = rs.mocked(globalThis.fetch);
+  const fetchDirectory = fetchMock.getMockImplementation()!;
+  const directoryRefreshed = deferred<void>();
+  const failedList = deferred<Response>();
+  const retriedList = deferred<Response>();
+  let directoryReads = 0;
+  let listReads = 0;
+  const list = (name: string) =>
+    Response.json({
+      installations: [{ installationId: "fixture-installation", name }],
+    });
+  fetchMock.mockImplementation(async (url, init) => {
+    if (String(url).endsWith("/ListInstallations")) {
+      listReads += 1;
+      if (listReads === 2) return failedList.promise;
+      if (listReads === 3) return retriedList.promise;
+      return list("Previous installation");
+    }
+    const response = await fetchDirectory(url, init);
+    if (++directoryReads === 2) directoryRefreshed.resolve();
+    return response;
+  });
+
+  open("/#!/installations");
+  await screen.findByText("Previous installation");
+  const refresh = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Refresh",
+  });
+  const status = () => screen.getByRole("status");
+  const timestamp = () =>
+    status().querySelector("time")?.getAttribute("datetime");
+  expect(timestamp()).toBe(firstUpdate.toISOString());
+
+  clock.mockReturnValue(nextUpdate.getTime());
+  fireEvent.click(refresh);
+  await act(() => directoryRefreshed.promise);
+  await waitFor(() => expect(listReads).toBe(2));
+  expect(status().textContent).toContain("Refreshing");
+  expect(timestamp()).toBe(firstUpdate.toISOString());
+  expect(refresh.disabled).toBe(true);
+  expect(screen.getByText("Previous installation")).toBeTruthy();
+
+  failedList.resolve(Response.json({ code: "internal" }, { status: 500 }));
+  await screen.findByRole("alert");
+  expect(status().textContent).toContain("Stale");
+  expect(timestamp()).toBe(firstUpdate.toISOString());
+  expect(refresh.disabled).toBe(false);
+  expect(screen.getByText("Previous installation")).toBeTruthy();
+
+  fireEvent.click(refresh);
+  await waitFor(() => expect(listReads).toBe(3));
+  expect(status().textContent).toContain("Refreshing");
+  expect(timestamp()).toBe(firstUpdate.toISOString());
+  retriedList.resolve(list("Current installation"));
+  await screen.findByText("Current installation");
+  expect(timestamp()).toBe(nextUpdate.toISOString());
+  expect(status().textContent).not.toMatch(/Refreshing|Stale/);
+  expect(refresh.disabled).toBe(false);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Previous installation")).toBeNull();
+});
+
 test("the embedded workspace uses the host session and organization", async () => {
   render(
     <GatewayCloud

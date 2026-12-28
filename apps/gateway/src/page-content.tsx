@@ -49,6 +49,6 @@ export function PageContent(ctx: PageContext) {
     case "Configuration":
       return <ConfigurationPage {...ctx} />;
     case "Installations":
-      return getHost()?.installations(ctx.data);
+      return getHost()?.installations(ctx.refresh);
   }
 }

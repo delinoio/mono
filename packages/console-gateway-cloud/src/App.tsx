@@ -59,8 +59,11 @@ export function Console({ config }: { config: ConsoleConfig }) {
       token,
       actions: HOSTED_ACTIONS,
       accountUrl: ACCOUNTS_URL,
-      installations: (refreshed) => (
-        <InstallationsPage apiOrigin={config.apiOrigin} refreshed={refreshed} />
+      installations: (refreshDirectory) => (
+        <InstallationsPage
+          apiOrigin={config.apiOrigin}
+          refreshDirectory={refreshDirectory}
+        />
       ),
     });
     return { transport, queryClient };

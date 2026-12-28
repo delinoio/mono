@@ -65,18 +65,16 @@ function open(service: Partial<ServiceImpl<typeof CloudService>>) {
     });
   });
   const queryClient = createQueryClient();
-  const page = (refreshed: number) => (
+  render(
     <TransportProvider transport={transport}>
       <QueryClientProvider client={queryClient}>
         <InstallationsPage
           apiOrigin="https://api.example"
-          refreshed={refreshed}
+          refreshDirectory={() => {}}
         />
       </QueryClientProvider>
-    </TransportProvider>
+    </TransportProvider>,
   );
-  const { rerender } = render(page(0));
-  return { refresh: () => rerender(page(1)) };
 }
 
 function click(name: string) {
@@ -348,22 +346,23 @@ test("details load older usage from the oldest returned hour", async () => {
   expect(screen.queryByRole("button", { name: "Load older usage" })).toBeNull();
 });
 
-test("a refresh reloads the list and a failure keeps the known rows", async () => {
+test("a failed refresh keeps a previously empty list and marks it stale", async () => {
   let calls = 0;
-  const { refresh } = open({
+  open({
     listInstallations: () => {
       calls += 1;
       if (calls > 1) throw new ConnectError("fixture", Code.Internal);
-      return { installations: [installation()] };
+      return { installations: [] };
     },
   });
-  await screen.findByText("edge-seoul");
-  refresh();
+  await screen.findByText("No installations yet");
+  click("Refresh");
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Could not verify",
   );
   expect(calls).toBe(2);
-  expect(screen.getByText("edge-seoul")).toBeTruthy();
+  expect(screen.getByText("No installations yet")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("Stale");
 });
 
 test("a policy must be one JSON object within the size limit", () => {

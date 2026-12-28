@@ -25,7 +25,6 @@ import {
   type ReactNode,
   type SubmitEvent,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -114,27 +113,31 @@ function useLeaseExpiry(installations: readonly Installation[]) {
 
 export function InstallationsPage({
   apiOrigin,
-  refreshed,
+  refreshDirectory,
 }: {
   apiOrigin: string;
-  /** Changes each time the user refreshes the console. */
-  refreshed: unknown;
+  refreshDirectory: () => void;
 }) {
-  const { t } = useI18n();
-  const { data, error, isPending, refetch } = useQuery(
+  const { lang, t } = useI18n();
+  const { data, dataUpdatedAt, error, fetchStatus, refetch } = useQuery(
     CloudService.method.listInstallations,
   );
   const [dialog, setDialog] = useState<DialogState>();
-  const [shown, setShown] = useState(refreshed);
-  const reload = useEffectEvent(() => {
-    if (shown === refreshed) return;
-    setShown(refreshed);
-    void refetch();
-  });
-  useEffect(() => reload(), [refreshed]);
+  function refresh() {
+    refreshDirectory();
+    void refetch({ cancelRefetch: false });
+  }
 
   const installations = data?.installations ?? [];
   useLeaseExpiry(installations);
+  const refreshing = fetchStatus !== "idle";
+  const stale = Boolean(error && data);
+  const status = refreshing
+    ? t(data ? "access.refreshing" : "cloud.loadingInstallations")
+    : stale
+      ? t("common.stale")
+      : undefined;
+  const updated = data ? new Date(dataUpdatedAt) : undefined;
   return (
     <>
       <div className="page-header">
@@ -143,8 +146,41 @@ export function InstallationsPage({
             {t("page.installations")}
           </h1>
           <p id="description">{t("page.installationsDescription")}</p>
+          {(status || updated) && (
+            <div
+              className={`status-pill installation-refresh-status ${
+                refreshing
+                  ? "status-pill-loading"
+                  : stale
+                    ? "status-pill-stale"
+                    : ""
+              }`}
+              role="status"
+            >
+              <span className="status-dot" aria-hidden="true" />
+              <span>
+                {status}
+                {status && updated && " · "}
+                {updated && (
+                  <time dateTime={updated.toISOString()}>
+                    {t("workspace.updatedAt", {
+                      time: updated.toLocaleTimeString(lang),
+                    })}
+                  </time>
+                )}
+              </span>
+            </div>
+          )}
         </div>
         <div className="page-primary-action">
+          <button
+            type="button"
+            className="secondary"
+            disabled={refreshing}
+            onClick={refresh}
+          >
+            {t("workspace.refresh")}
+          </button>
           <button
             type="button"
             className="primary"
@@ -159,11 +195,7 @@ export function InstallationsPage({
           {errorMessage(error, t)}
         </p>
       )}
-      {isPending ? (
-        <p className="caption" role="status">
-          {t("cloud.loadingInstallations")}
-        </p>
-      ) : installations.length === 0 && !error ? (
+      {data && installations.length === 0 ? (
         <EmptyState
           title={t("cloud.noInstallations")}
           description={t("cloud.noInstallationsHelp")}
