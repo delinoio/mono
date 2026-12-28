@@ -15,7 +15,7 @@ import {
   formatNumber,
   formatRelativeTime,
 } from "./format";
-import { registry, t } from "./i18n";
+import { plural, registry, t } from "./i18n";
 import { LanguageProvider, loadInitialLanguage } from "./language";
 import { Workspace } from "./workspace";
 
@@ -144,6 +144,26 @@ test("numbers, amounts and times use the selected language", async () => {
   expect(formatMicroUSD(1_500_000)).toBe("$1.50");
   expect(formatCompactTokens(1_500_000)).toBe("1.5M");
   expect(formatCompactTokens(12_345)).toBe("12K");
+});
+
+test("the customer count caption is grammatical for one customer", async () => {
+  // German "Über" takes the accusative here, and "Kunde" is a weak noun, so its
+  // accusative singular is "Kunden". The text for 1 is not the plural by mistake.
+  const captions = () =>
+    [0, 1, 2].map((count) => plural("usage.acrossCustomer", count));
+  await open(["de"]);
+  expect(captions()).toEqual([
+    "Über 0 Kunden",
+    "Über 1 Kunden",
+    "Über 2 Kunden",
+  ]);
+  cleanup();
+  await open(["en"]);
+  expect(captions()).toEqual([
+    "Across 0 customers",
+    "Across 1 customer",
+    "Across 2 customers",
+  ]);
 });
 
 test("a page without a language provider is in English and has no menu", () => {
