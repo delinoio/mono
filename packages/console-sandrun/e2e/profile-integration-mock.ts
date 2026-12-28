@@ -87,6 +87,10 @@ import {
   requestCancellationFixture,
 } from "./request-cancellation-fixture.ts";
 import {
+  AUDIT_DELEGATED_FIXTURE,
+  delegatedAuditTransport,
+} from "./audit-delegated-fixture.ts";
+import {
   REQUEST_HISTORY_ORDER_FIXTURE,
   requestHistoryOrderFixtures,
 } from "./request-history-order-fixture.ts";
@@ -454,6 +458,10 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     );
     window.sandrunRequestCancellationFixture = fixture;
     return transport;
+  }
+
+  if (sessionStorage.getItem(AUDIT_DELEGATED_FIXTURE) === "enabled") {
+    return delegatedAuditTransport(createSettingsMock(options));
   }
 
   if (sessionStorage.getItem(REQUEST_HISTORY_ORDER_FIXTURE) === "enabled") {

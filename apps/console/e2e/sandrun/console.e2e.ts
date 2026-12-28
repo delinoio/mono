@@ -16,6 +16,10 @@ import {
   EXPIRED_KEY_ID,
   SHARED_PREFIX_KEY_ID,
 } from "../../../../packages/console-sandrun/e2e/api-key-revoke-fixture.ts";
+import {
+  AUDIT_DELEGATED_FIXTURE,
+  AUDIT_SERVICE_CLIENT_ID,
+} from "../../../../packages/console-sandrun/e2e/audit-delegated-fixture.ts";
 import { Code } from "@connectrpc/connect";
 import { AuditAction } from "@delino/sandrun-protos/v1/audit_pb";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
@@ -2610,6 +2614,58 @@ describe("audit", () => {
     ).toBe(true);
     await app.screenshot("audit-full-target-ids-narrow");
   });
+
+  for (const layout of [
+    {
+      name: "wide",
+      width: 1280,
+      rows: 'table[aria-label="Audit events"] tbody tr',
+    },
+    { name: "narrow", width: 375, rows: 'ul[aria-label="Audit events"] > li' },
+  ]) {
+    test(`names the service of a delegated event on a ${layout.name} screen`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate((key: string) => {
+        sessionStorage.setItem(key, "enabled");
+        return null;
+      }, AUDIT_DELEGATED_FIXTURE);
+      await browser.setViewport({ width: layout.width, height: 800 });
+      await app.open("/acme/sandrun/audit");
+
+      await expect(
+        screen.getByText(AUDIT_SERVICE_CLIENT_ID, { exact: true }),
+      ).toBeVisible();
+      // Only the delegated event names a service. The event with an API key
+      // keeps its own suffix, and the direct events show the user alone.
+      const actors = await browser.evaluate((selector: string) => {
+        return Array.from(document.querySelectorAll(selector), (row) => ({
+          service: row.textContent?.includes("via service") ?? false,
+          key: row.textContent?.includes("with API key") ?? false,
+          serviceText:
+            Array.from(row.querySelectorAll("span.muted"), (span) => {
+              return span.textContent?.trim();
+            }).find((text) => text?.startsWith("via service")) ?? null,
+        }));
+      }, layout.rows);
+      expect(actors.filter((row) => row.service)).toHaveLength(1);
+      expect(actors.filter((row) => row.key)).toHaveLength(1);
+      expect(actors.find((row) => row.service)?.serviceText).toBe(
+        `via service ${AUDIT_SERVICE_CLIENT_ID}`,
+      );
+      expect(
+        await browser.evaluate(
+          () =>
+            document.documentElement.scrollWidth <=
+            document.documentElement.clientWidth,
+        ),
+      ).toBe(true);
+      await app.screenshot(`audit-delegated-service-${layout.name}`);
+    });
+  }
 });
 
 describe("Dev session deletion", () => {
