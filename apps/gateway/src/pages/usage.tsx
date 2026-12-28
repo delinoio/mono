@@ -1,0 +1,703 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useEffect, useState, type SubmitEvent } from "react";
+import {
+  asArray,
+  asRecord,
+  formatDateTime,
+  formatDecimal,
+  formatMicroUSD,
+  formatNumber,
+  statusTone,
+} from "../format";
+import { type MessageKey, plural, t } from "../i18n";
+import {
+  canOperate,
+  execute,
+  friendly,
+  supports,
+  type Values,
+} from "../operations";
+import {
+  Badge,
+  EmptyState,
+  KpiCard,
+  RawJsonDetails,
+  pageTabs,
+  SubTabs,
+} from "../ui";
+import type { PageContext } from "./types";
+
+/* ==========================================================================
+   Usage Page (Completely Redesigned)
+   ========================================================================== */
+
+// Group by choices and the usage record field that each one groups on.
+const usageDimensions = {
+  model: "Model",
+  provider: "Provider",
+  alias: "Alias",
+  key: "Key",
+  account: "Account",
+  customer: "Customer",
+  run: "Run",
+} as const;
+
+type UsageDimension = keyof typeof usageDimensions;
+
+const dimensionLabels = {
+  model: "usage.dimensionModel",
+  provider: "usage.dimensionProvider",
+  alias: "usage.dimensionAlias",
+  key: "usage.dimensionKey",
+  account: "usage.dimensionAccount",
+  customer: "usage.dimensionCustomer",
+  run: "usage.dimensionRun",
+} as const satisfies Record<UsageDimension, MessageKey>;
+
+const dimensionTitles = {
+  model: "usage.spendByModel",
+  provider: "usage.spendByProvider",
+  alias: "usage.spendByAlias",
+  key: "usage.spendByKey",
+  account: "usage.spendByAccount",
+  customer: "usage.spendByCustomer",
+  run: "usage.spendByRun",
+} as const satisfies Record<UsageDimension, MessageKey>;
+
+const dimensionCounts = {
+  model: "usage.acrossModel",
+  provider: "usage.acrossProvider",
+  alias: "usage.acrossAlias",
+  key: "usage.acrossKey",
+  account: "usage.acrossAccount",
+  customer: "usage.acrossCustomer",
+  run: "usage.acrossRun",
+} as const satisfies Record<UsageDimension, string>;
+
+// The usage record bases (metering.Basis) that the Requests caption counts.
+// The ledger holds a request with an unknown basis until it is reconciled.
+enum UsageBasis {
+  Unknown = "unknown",
+  Estimated = "estimated",
+}
+
+function recordCost(r: Values) {
+  return typeof r.MicroUSD === "number" ? r.MicroUSD : 0;
+}
+
+// A record nests its counts under Usage. Input and Output already include the
+// Cached and Reasoning subsets, so their sum matches usage.get.
+function recordTokens(r: Values) {
+  const usage = asRecord(r.Usage);
+  return (
+    (typeof usage.Input === "number" ? usage.Input : 0) +
+    (typeof usage.Output === "number" ? usage.Output : 0)
+  );
+}
+
+export function UsagePage({
+  requestedTab,
+  setTab,
+  session,
+  permissions,
+  data,
+  open,
+}: PageContext) {
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [provider, setProvider] = useState("");
+  const [groupBy, setGroupBy] = useState<UsageDimension>("model");
+  // The result of the last Apply. Its groups are keyed by the dimension of that
+  // request, so they describe no other Group by selection.
+  const [report, setReport] = useState<{
+    groupBy: UsageDimension;
+    totals: Values;
+    records: Values[];
+  } | null>(null);
+  const [records, setRecords] = useState<Values[]>(() => asArray<Values>(data));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  // Billing reconciliation state
+  const [stmtAccount, setStmtAccount] = useState("");
+  const [stmtProvider, setStmtProvider] = useState("");
+  const [stmtFrom, setStmtFrom] = useState("");
+  const [stmtTo, setStmtTo] = useState("");
+  const [stmtResult, setStmtResult] = useState<Values | null>(null);
+  const [stmtBusy, setStmtBusy] = useState(false);
+  const [stmtError, setStmtError] = useState("");
+
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    { id: "breakdown", label: t("usage.breakdown") },
+    {
+      id: "records",
+      label: t("usage.usageRecords", { count: records.length }),
+    },
+    ...(supports("billing.get")
+      ? [{ id: "billing" as const, label: t("usage.billingReconciliation") }]
+      : []),
+  ]);
+
+  // A page refresh loads all records. After Apply, keep the records that it
+  // returned, so that the filters stay in effect, and take only the reloaded
+  // version of each of them, for example after Settle.
+  useEffect(() => {
+    const loaded = asArray<Values>(data);
+    if (!report) {
+      setRecords(loaded);
+      return;
+    }
+    const latest = new Map(loaded.map((r) => [r.ID, r]));
+    setRecords((shown) => shown.map((r) => latest.get(r.ID) ?? r));
+  }, [data]);
+
+  async function applyFilters(nextGroupBy = groupBy) {
+    setBusy(true);
+    setError("");
+    try {
+      const base: Values = {};
+      if (from) base.From = new Date(from).toISOString();
+      if (to) base.To = new Date(to).toISOString();
+      if (provider.trim()) base.Provider = provider.trim();
+      const [repRes, listRes] = await Promise.all([
+        execute(
+          session,
+          "usage.get",
+          nextGroupBy ? { ...base, GroupBy: nextGroupBy } : base,
+        ),
+        execute(session, "usage.list", base),
+      ]);
+      const applied = asArray<Values>(listRes.data);
+      setReport({
+        groupBy: nextGroupBy,
+        totals: asRecord(repRes.data),
+        records: applied,
+      });
+      setRecords(applied);
+    } catch (err) {
+      setError(friendly(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  let totalMicroUsd = 0;
+  let totalTokens = 0;
+  let unsettledCount = 0;
+  for (const r of records) {
+    totalMicroUsd += recordCost(r);
+    totalTokens += recordTokens(r);
+    if (r.Basis === UsageBasis.Unknown || r.Basis === UsageBasis.Estimated) {
+      unsettledCount++;
+    }
+  }
+
+  // Group locally when no report is keyed by the selected dimension. After
+  // Apply, use the records that it returned, so that the rows stay in line with
+  // the totals of that report.
+  const localGroups = new Map<
+    string,
+    { key: string; requests: number; tokens: number; microUsd: number }
+  >();
+  for (const r of report?.records ?? records) {
+    const dimKey = String(r[usageDimensions[groupBy]] || "unknown");
+    const cur = localGroups.get(dimKey) ?? {
+      key: dimKey,
+      requests: 0,
+      tokens: 0,
+      microUsd: 0,
+    };
+    cur.requests += 1;
+    cur.tokens += recordTokens(r);
+    cur.microUsd += recordCost(r);
+    localGroups.set(dimKey, cur);
+  }
+
+  const serverGroups =
+    report?.groupBy === groupBy
+      ? Object.entries(
+          asRecord(report.totals.Groups ?? report.totals.Breakdown),
+        ).map(([k, v]) => {
+          const item = asRecord(v);
+          return {
+            key: k,
+            requests: typeof item.Requests === "number" ? item.Requests : 0,
+            tokens: typeof item.Tokens === "number" ? item.Tokens : 0,
+            microUsd: typeof item.MicroUSD === "number" ? item.MicroUSD : 0,
+          };
+        })
+      : [];
+
+  const breakdownRows = (
+    serverGroups.length > 0 ? serverGroups : Array.from(localGroups.values())
+  ).sort((a, b) => b.microUsd - a.microUsd || b.requests - a.requests);
+
+  const totals = report?.totals;
+  const summarySpend =
+    typeof totals?.MicroUSD === "number" ? totals.MicroUSD : totalMicroUsd;
+  const summaryTokens =
+    typeof totals?.Tokens === "number" ? totals.Tokens : totalTokens;
+  const summaryRequests =
+    typeof totals?.Requests === "number" ? totals.Requests : records.length;
+
+  async function compareStatement(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!stmtAccount.trim() || !stmtFrom || !stmtTo) {
+      setStmtError(t("usage.provideAccountFromAndUntil"));
+      return;
+    }
+    setStmtBusy(true);
+    setStmtError("");
+    try {
+      const input: Values = {
+        Account: stmtAccount.trim(),
+        From: new Date(stmtFrom).toISOString(),
+        To: new Date(stmtTo).toISOString(),
+        Currency: "USD",
+      };
+      if (stmtProvider.trim()) input.Provider = stmtProvider.trim();
+      const res = await execute(session, "billing.get", input);
+      setStmtResult(asRecord(res.data));
+    } catch (err) {
+      setStmtError(friendly(err));
+    } finally {
+      setStmtBusy(false);
+    }
+  }
+
+  const canReconcile = canOperate("usage.reconcile", permissions);
+  const canSetBilling = canOperate("billing.set", permissions);
+
+  return (
+    <>
+      <div className="page-header">
+        <div className="page-title-group">
+          <h1 id="title" tabIndex={-1}>
+            {t("usage.usage")}
+          </h1>
+          <p id="description">
+            {t(
+              supports("billing.get")
+                ? "usage.description"
+                : "usage.descriptionWithoutBilling",
+            )}
+          </p>
+        </div>
+        {canReconcile && (
+          <div className="page-primary-action">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => open({ action: "usage.reconcile" })}
+            >
+              {t("usage.settleARequest")}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <SubTabs
+        label={t("usage.usageViews")}
+        active={tab}
+        onChange={setTab}
+        tabs={tabs}
+      >
+        {tab !== "billing" && (
+          <article className="filter-bar">
+            <label className="compact-field">
+              <span>{t("usage.from")}</span>
+              <input
+                type="datetime-local"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+              />
+            </label>
+            <label className="compact-field">
+              <span>{t("usage.until")}</span>
+              <input
+                type="datetime-local"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+              />
+            </label>
+            <label className="compact-field">
+              <span>{t("common.provider")}</span>
+              <input
+                placeholder={t("common.allProviders")}
+                spellCheck={false}
+                value={provider}
+                onChange={(e) => setProvider(e.target.value)}
+              />
+            </label>
+            {tab === "breakdown" && (
+              <label className="compact-field">
+                <span>{t("usage.groupBy")}</span>
+                <select
+                  value={groupBy}
+                  onChange={(e) => setGroupBy(e.target.value as UsageDimension)}
+                >
+                  {Object.entries(dimensionLabels).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {t(label)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="filter-bar-actions">
+              <button
+                type="button"
+                className="small"
+                disabled={busy}
+                onClick={() => void applyFilters()}
+              >
+                {busy ? t("usage.loading") : t("usage.apply")}
+              </button>
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => open({ action: "usage.get" })}
+              >
+                {t("usage.advanced")}
+              </button>
+            </div>
+          </article>
+        )}
+
+        {error && (
+          <p className="notice" role="alert">
+            {error}
+          </p>
+        )}
+
+        {tab === "breakdown" && (
+          <>
+            <div className="kpi-grid">
+              <KpiCard
+                label={t("usage.totalSpend")}
+                value={formatMicroUSD(summarySpend)}
+                caption={t("usage.usdSettledAndEstimated")}
+                icon="M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 3 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"
+              />
+              <KpiCard
+                label={t("usage.totalTokens")}
+                value={formatNumber(summaryTokens)}
+                caption={plural(dimensionCounts[groupBy], breakdownRows.length)}
+                icon="M12 3 3 7.5 12 12l9-4.5zM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5"
+              />
+              <KpiCard
+                label={t("common.requests")}
+                value={formatNumber(summaryRequests)}
+                caption={
+                  unsettledCount > 0
+                    ? t("usage.estimatedUnsettled", { unsettledCount })
+                    : t("usage.allSettled")
+                }
+                icon="M2 12h4l3-7 4 14 3-7h6"
+              />
+            </div>
+
+            {breakdownRows.length === 0 ? (
+              <EmptyState
+                title={t("usage.noUsageRecordedYet")}
+                description={t("usage.usageBreakdownsAppearHereOnce")}
+              />
+            ) : (
+              <article className="table-card">
+                <div className="table-toolbar">
+                  <h2>{t(dimensionTitles[groupBy])}</h2>
+                  <Badge>{plural("usage.groups", breakdownRows.length)}</Badge>
+                </div>
+                <div
+                  className="scroll"
+                  tabIndex={0}
+                  role="region"
+                  aria-label={t("usage.usageBreakdownTable")}
+                >
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t(dimensionLabels[groupBy])}</th>
+                        <th className="cell-numeric">{t("common.requests")}</th>
+                        <th className="cell-numeric">{t("common.tokens")}</th>
+                        <th>{t("usage.share")}</th>
+                        <th className="cell-numeric">{t("usage.cost")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {breakdownRows.map((row) => {
+                        const pct =
+                          summarySpend > 0
+                            ? Math.min(100, (row.microUsd / summarySpend) * 100)
+                            : 0;
+                        return (
+                          <tr key={row.key}>
+                            <td className="cell-mono cell-strong">{row.key}</td>
+                            <td className="cell-numeric">
+                              {formatNumber(row.requests)}
+                            </td>
+                            <td className="cell-numeric">
+                              {formatNumber(row.tokens)}
+                            </td>
+                            <td>
+                              <div className="share-cell">
+                                <meter
+                                  className="share-meter"
+                                  min={0}
+                                  max={100}
+                                  value={pct}
+                                  aria-label={t("usage.shareValue", {
+                                    key: row.key,
+                                    value: formatDecimal(pct, 1),
+                                  })}
+                                />
+                                <span className="caption tabular">
+                                  {formatDecimal(pct, 1)}%
+                                </span>
+                              </div>
+                            </td>
+                            <td className="cell-numeric cell-strong">
+                              {formatMicroUSD(row.microUsd)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </article>
+            )}
+          </>
+        )}
+
+        {tab === "records" &&
+          (records.length === 0 ? (
+            <EmptyState
+              title={t("usage.noUsageRecords")}
+              description={t("usage.adjustYourFiltersOrRefresh")}
+            />
+          ) : (
+            <article className="table-card">
+              <div className="table-toolbar">
+                <h2>{t("usage.usageLedger")}</h2>
+                <div className="row">
+                  <Badge>
+                    {plural("usage.matchingRecords", records.length)}
+                  </Badge>
+                  <button
+                    type="button"
+                    className="ghost small"
+                    onClick={() => open({ action: "usage.list" })}
+                  >
+                    {t("usage.filterDialog")}
+                  </button>
+                </div>
+              </div>
+              <div
+                className="scroll"
+                tabIndex={0}
+                role="region"
+                aria-label={t("usage.usageRecordsTable")}
+              >
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t("usage.time")}</th>
+                      <th>{t("common.provider")}</th>
+                      <th>{t("common.account")}</th>
+                      <th>{t("common.model")}</th>
+                      <th>{t("usage.basis")}</th>
+                      <th className="cell-numeric">{t("usage.cost")}</th>
+                      <th className="cell-actions">{t("common.actions")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {records.map((row, index) => {
+                      const basis = String(row.Basis ?? "—");
+                      const reqId = String(row.ID ?? row.RequestID ?? "");
+                      return (
+                        <tr key={reqId || index}>
+                          <td className="tabular">{formatDateTime(row.At)}</td>
+                          <td className="cell-strong">
+                            {String(row.Provider ?? "—")}
+                          </td>
+                          <td className="cell-mono">
+                            {String(row.Account ?? "—")}
+                          </td>
+                          <td className="cell-mono">
+                            {String(row.Model ?? "—")}
+                          </td>
+                          <td>
+                            <Badge tone={statusTone(basis)}>{basis}</Badge>
+                          </td>
+                          <td className="cell-numeric cell-strong">
+                            {formatMicroUSD(row.MicroUSD)}
+                          </td>
+                          <td className="cell-actions">
+                            <div className="row row-end">
+                              {canReconcile && reqId && (
+                                <button
+                                  type="button"
+                                  className="link"
+                                  onClick={() =>
+                                    open({
+                                      action: "usage.reconcile",
+                                      initial: { ID: reqId },
+                                    })
+                                  }
+                                >
+                                  {t("usage.settle")}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="link"
+                                onClick={() => open({ row, page: "Usage" })}
+                              >
+                                {t("common.inspect")}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          ))}
+
+        {tab === "billing" && (
+          <div className="split-2">
+            <article className="surface-card">
+              <div className="card-header">
+                <div>
+                  <h2>{t("usage.compareProviderStatement")}</h2>
+                  <p className="card-subtitle">
+                    {t("usage.reconcileGatewayRecordedTotalsAgainst")}
+                  </p>
+                </div>
+                {canSetBilling && (
+                  <button
+                    type="button"
+                    className="small"
+                    onClick={() => open({ action: "billing.set" })}
+                  >
+                    {t("usage.enterStatement")}
+                  </button>
+                )}
+              </div>
+              <form onSubmit={compareStatement}>
+                <label>
+                  <span>{t("usage.accountAsShownInUsage")}</span>
+                  <input
+                    required
+                    spellCheck={false}
+                    placeholder="openai/org-prod"
+                    value={stmtAccount}
+                    onChange={(e) => setStmtAccount(e.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>{t("usage.providerNameOptional")}</span>
+                  <input
+                    spellCheck={false}
+                    placeholder="openai"
+                    value={stmtProvider}
+                    onChange={(e) => setStmtProvider(e.target.value)}
+                  />
+                </label>
+                <div className="form-grid-2">
+                  <label>
+                    <span>{t("usage.from")}</span>
+                    <input
+                      type="datetime-local"
+                      required
+                      value={stmtFrom}
+                      onChange={(e) => setStmtFrom(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>{t("usage.untilExclusive")}</span>
+                    <input
+                      type="datetime-local"
+                      required
+                      value={stmtTo}
+                      onChange={(e) => setStmtTo(e.target.value)}
+                    />
+                  </label>
+                </div>
+                {stmtError && (
+                  <p className="notice" role="alert">
+                    {stmtError}
+                  </p>
+                )}
+                <div className="row">
+                  <button type="submit" className="primary" disabled={stmtBusy}>
+                    {stmtBusy
+                      ? t("common.comparing")
+                      : t("usage.compareStatement")}
+                  </button>
+                </div>
+              </form>
+            </article>
+
+            <article className="surface-card">
+              <h2>{t("usage.reconciliationSummary")}</h2>
+              {stmtResult ? (
+                <div className="section-stack mt-md">
+                  <div className="stat-tile-grid">
+                    <div className="stat-tile">
+                      <span className="stat-tile-label">
+                        {t("usage.gatewayRecorded")}
+                      </span>
+                      <strong className="stat-tile-value">
+                        {formatMicroUSD(stmtResult.MicroUSD)}
+                      </strong>
+                    </div>
+                    <div className="stat-tile">
+                      <span className="stat-tile-label">
+                        {t("usage.providerStatement")}
+                      </span>
+                      <strong className="stat-tile-value">
+                        {stmtResult.Statement
+                          ? formatMicroUSD(
+                              asRecord(stmtResult.Statement).MicroUSD,
+                            )
+                          : t("usage.notEntered")}
+                      </strong>
+                    </div>
+                    <div className="stat-tile">
+                      <span className="stat-tile-label">
+                        {t("usage.delta")}
+                      </span>
+                      <strong className="stat-tile-value">
+                        {typeof stmtResult.DeltaMicroUSD === "number"
+                          ? formatMicroUSD(stmtResult.DeltaMicroUSD)
+                          : "—"}
+                      </strong>
+                    </div>
+                    <div className="stat-tile">
+                      <span className="stat-tile-label">
+                        {t("common.requests")}
+                      </span>
+                      <strong className="stat-tile-value">
+                        {formatNumber(stmtResult.Requests)}
+                      </strong>
+                    </div>
+                  </div>
+                  <RawJsonDetails value={stmtResult} />
+                </div>
+              ) : (
+                <EmptyState
+                  title={t("usage.noStatementLoaded")}
+                  description={t("usage.selectAnAccountAndTime")}
+                />
+              )}
+            </article>
+          </div>
+        )}
+      </SubTabs>
+    </>
+  );
+}
