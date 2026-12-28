@@ -194,6 +194,102 @@ test("a late successful request reply keeps the newer request error", async () =
   expect(panel().textContent).not.toContain("req-a");
 });
 
+test("request filters keep the selected row and actions on a matching request", async () => {
+  const completed = request("req-paid", { Unsettled: false });
+  const unsettled = request("req-unsettled");
+  const failed = request("req-failed", { Status: "503", Unsettled: false });
+  mockGateway({ "request.list": () => [completed, unsettled, failed] });
+  await open("requests");
+
+  expect(panel().textContent).toContain("Request trace · req-paid");
+  expect(selectedRow()).toContain("req-paid");
+
+  fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+  expect(panel().textContent).toContain("Request trace · req-failed");
+  expect(selectedRow()).toContain("req-failed");
+  expect(screen.queryByRole("button", { name: "Inspect req-paid" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Settle charge" }));
+  expect(dialog().getByLabelText<HTMLInputElement>("Request ID").value).toBe(
+    "req-failed",
+  );
+  fireEvent.click(dialog().getByRole("button", { name: "Close" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Unsettled" }));
+  expect(panel().textContent).toContain("Request trace · req-unsettled");
+  expect(selectedRow()).toContain("req-unsettled");
+
+  const search = screen.getByRole<HTMLInputElement>("searchbox");
+  fireEvent.change(search, { target: { value: "req-missing" } });
+  expect(
+    screen.getByRole("heading", { name: "No matching requests" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("Clear the search and status filter to see all requests."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.queryByRole("heading", { name: /^Request trace/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Settle charge" })).toBeNull();
+  expect(screen.queryByText("No records yet")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+  expect(search.value).toBe("");
+  expect(document.activeElement).toBe(search);
+  expect(
+    screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(panel().textContent).toContain("Request trace · req-paid");
+  expect(selectedRow()).toContain("req-paid");
+});
+
+test("a request excluded while loading cannot replace the matching trace", async () => {
+  const detail = held("ID");
+  const completed = request("req-paid", { Unsettled: false });
+  const failed = request("req-failed", { Status: "503", Unsettled: false });
+  mockGateway({
+    "request.list": () => [completed, failed],
+    "request.get": detail.reply,
+  });
+  await open("requests");
+
+  select("req-paid");
+  expect(panel().textContent).toContain("Loading request trace…");
+  fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+  expect(panel().textContent).toContain("Request trace · req-failed");
+  expect(panel().textContent).not.toContain("Loading request trace…");
+  await detail.settle("req-paid", completed);
+  expect(panel().textContent).toContain("Request trace · req-failed");
+  expect(selectedRow()).toContain("req-failed");
+
+  const search = screen.getByRole("searchbox");
+  select("req-failed");
+  fireEvent.change(search, { target: { value: "req-missing" } });
+  await detail.settle("req-failed", new Error("failed"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Loading request trace…")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Settle charge" })).toBeNull();
+  expect(
+    screen.getByRole("heading", { name: "No matching requests" }),
+  ).toBeTruthy();
+});
+
+test("an agent run can open a request by ID when the log is empty", async () => {
+  const item = run("run-a");
+  const calls = mockGateway({
+    "run.list": () => [item],
+    "run.get": () => trace(item),
+    "request.list": () => [],
+    "request.get": (input) => request(String(input.ID)),
+  });
+  await open("agent-runs");
+  fireEvent.click(await screen.findByRole("button", { name: "req-run-a →" }));
+
+  await screen.findByRole("heading", { name: "Request trace · req-run-a" });
+  expect(screen.getByRole("heading", { name: "No records yet" })).toBeTruthy();
+  expect(calls.filter((call) => call.action === "request.get")).toEqual([
+    { action: "request.get", input: { ID: "req-run-a" } },
+  ]);
+});
+
 test("late run replies cannot put another run's trace under the actions", async () => {
   const detail = held("RunID");
   const rows = [run("run-x"), run("run-a"), run("run-b", { StoppedAt: now })];
