@@ -310,6 +310,92 @@ test("Advanced starts with empty filters when Usage is unfiltered", async () => 
   }
 });
 
+test.each(["From", "Until"])(
+  "an incomplete %s filter keeps the applied report and sends no requests",
+  async (label) => {
+    const fixture = openUsage([record("r1", "openai"), record("r2", "other")]);
+    await screen.findByRole("region", { name: "Usage records table" });
+    const from = "2026-11-01T00:30";
+    const until = "2026-11-02T00:30";
+    setPeriod(from, until);
+    applyProvider("openai");
+    await waitFor(() => expect(rows()).toEqual([["openai", "provider"]]));
+    fixture.reads.length = 0;
+
+    const field = screen.getByLabelText<HTMLInputElement>(label);
+    fireEvent.change(field, { target: { value: "" } });
+    // Happy DOM has no segmented date editor. Real browsers return an empty
+    // value plus badInput when the operator deletes just one date component.
+    const validity = rs.spyOn(field, "validity", "get").mockReturnValue({
+      ...field.validity,
+      badInput: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(screen.getByRole("alert").textContent).toBe(
+      `Enter a complete ${label} date and time, or clear the field.`,
+    );
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(field);
+    expect(fixture.reads).toEqual([]);
+    expect(rows()).toEqual([["openai", "provider"]]);
+
+    validity.mockRestore();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(fixture.reads).toHaveLength(2));
+    const remainingBound =
+      label === "From"
+        ? { To: new Date(until).toISOString() }
+        : { From: new Date(from).toISOString() };
+    expect(fixture.reads).toEqual([
+      {
+        action: "usage.get",
+        input: { ...remainingBound, Provider: "openai", GroupBy: "model" },
+      },
+      {
+        action: "usage.list",
+        input: { ...remainingBound, Provider: "openai" },
+      },
+    ]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+test("submitting the corrected Usage form clears the date range error", async () => {
+  const fixture = openUsage([record("r1", "openai"), record("r2", "other")]);
+  await screen.findByRole("region", { name: "Usage records table" });
+  fixture.reads.length = 0;
+  const from = "2026-11-02T00:30";
+  const until = "2026-11-03T00:30";
+  setPeriod(from, "2026-11-01T00:30");
+  const apply = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Apply",
+  });
+  fireEvent.click(apply);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Until must be later than From.",
+  );
+  expect(fixture.reads).toEqual([]);
+
+  setPeriod(from, until);
+  setProvider(" openai ");
+  fireEvent.submit(apply.form!);
+  await waitFor(() => expect(rows()).toEqual([["openai", "provider"]]));
+  expect(fixture.reads.map(({ input }) => input)).toEqual([
+    {
+      From: new Date(from).toISOString(),
+      To: new Date(until).toISOString(),
+      Provider: "openai",
+      GroupBy: "model",
+    },
+    {
+      From: new Date(from).toISOString(),
+      To: new Date(until).toISOString(),
+      Provider: "openai",
+    },
+  ]);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("a delayed reply keeps edits unapplied and refresh uses the submitted scope", async () => {
   const fixture = openUsage([
     record("r1", "free"),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState, type SubmitEvent } from "react";
+import { useId, useRef, useState, type SubmitEvent } from "react";
 import {
   asArray,
   asRecord,
@@ -94,6 +94,12 @@ export function UsagePage({
 }: PageContext) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const fromInput = useRef<HTMLInputElement>(null);
+  const untilInput = useRef<HTMLInputElement>(null);
+  const dateErrorID = useId();
+  const [dateError, setDateError] = useState<
+    "usage.completeFrom" | "usage.completeUntil" | "usage.untilAfterFrom"
+  >();
   const [provider, setProvider] = useState("");
   const [groupBy, setGroupBy] = useState<UsageDimension>("model");
   const report = usage?.report;
@@ -182,6 +188,38 @@ export function UsagePage({
   const summaryRequests =
     typeof totals?.Requests === "number" ? totals.Requests : records.length;
 
+  function applyFilters(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fromField = fromInput.current;
+    const untilField = untilInput.current;
+    if (!fromField || !untilField || usage?.loading) return;
+
+    // An incomplete native date can have the same empty value as a cleared field.
+    // Check the live inputs here so the form can show a localized error.
+    const from = fromField.value;
+    const to = untilField.value;
+    const fromTime = new Date(from).getTime();
+    const untilTime = new Date(to).getTime();
+    if (fromField.validity.badInput || (from && Number.isNaN(fromTime))) {
+      setDateError("usage.completeFrom");
+      fromField.focus();
+      return;
+    }
+    if (untilField.validity.badInput || (to && Number.isNaN(untilTime))) {
+      setDateError("usage.completeUntil");
+      untilField.focus();
+      return;
+    }
+    if (from && to && fromTime >= untilTime) {
+      setDateError("usage.untilAfterFrom");
+      untilField.focus();
+      return;
+    }
+
+    setDateError(undefined);
+    usage?.submit({ from, to, provider: provider.trim(), groupBy });
+  }
+
   async function compareStatement(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!stmtAccount.trim() || !stmtFrom || !stmtTo) {
@@ -209,6 +247,9 @@ export function UsagePage({
 
   const canReconcile = canOperate("usage.reconcile", permissions);
   const canSetBilling = canOperate("billing.set", permissions);
+  const invalidFrom = dateError === "usage.completeFrom";
+  const invalidUntil =
+    dateError === "usage.completeUntil" || dateError === "usage.untilAfterFrom";
 
   return (
     <>
@@ -245,21 +286,27 @@ export function UsagePage({
         tabs={tabs}
       >
         {tab !== "billing" && (
-          <article className="filter-bar">
+          <form className="filter-bar" noValidate onSubmit={applyFilters}>
             <label className="compact-field">
               <span>{t("usage.from")}</span>
               <input
                 type="datetime-local"
+                ref={fromInput}
                 value={from}
                 onChange={(e) => setFrom(e.target.value)}
+                aria-invalid={invalidFrom || undefined}
+                aria-describedby={invalidFrom ? dateErrorID : undefined}
               />
             </label>
             <label className="compact-field">
               <span>{t("usage.until")}</span>
               <input
                 type="datetime-local"
+                ref={untilInput}
                 value={to}
                 onChange={(e) => setTo(e.target.value)}
+                aria-invalid={invalidUntil || undefined}
+                aria-describedby={invalidUntil ? dateErrorID : undefined}
               />
             </label>
             <label className="compact-field">
@@ -287,19 +334,7 @@ export function UsagePage({
               </label>
             )}
             <div className="filter-bar-actions">
-              <button
-                type="button"
-                className="small"
-                disabled={usage?.loading}
-                onClick={() =>
-                  usage?.submit({
-                    from,
-                    to,
-                    provider: provider.trim(),
-                    groupBy,
-                  })
-                }
-              >
+              <button type="submit" className="small" disabled={usage?.loading}>
                 {usage?.loading ? t("usage.loading") : t("usage.apply")}
               </button>
               <button
@@ -319,7 +354,13 @@ export function UsagePage({
                 {t("usage.advanced")}
               </button>
             </div>
-          </article>
+          </form>
+        )}
+
+        {dateError && tab !== "billing" && (
+          <p className="notice" id={dateErrorID} role="alert">
+            {t(dateError)}
+          </p>
         )}
 
         {unapplied && tab !== "billing" && (
