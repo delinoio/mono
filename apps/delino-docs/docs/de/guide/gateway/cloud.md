@@ -100,7 +100,7 @@ Die CLI verwendet `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` und `DELINO
 - Sie können Teams, Arbeitsbereiche und [Diensttokens](#service-tokens) erstellen. Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
 - Folgende Funktionen sind nicht verfügbar: Sicherung und Wiederherstellung, Agentenläufe, geplante Schlüsselrotation, Webhooks, öffentlicher Status, Anbieterabrechnungen und OIDC-Anmeldung.
 - Sie können die gesamte [Arbeitsbereichskonfiguration](/de/guide/gateway/configuration) mit `config.preview`, `config.apply`, `config.history` und `config.rollback` ändern. Jeder darin enthaltene Anbieter muss entweder ein Mock-Anbieter sein oder einen genehmigten Ursprung verwenden und einen Schlüssel erfordern. `config.import` entfernt andere Endpunkte und gibt eine Warnung aus.
-- `Health.ProbeInterval` muss 0 oder mindestens eine Minute betragen. Ohne Prüfungen wird ein [nicht funktionsfähiges Modell](/de/guide/gateway/routing#health) nicht wieder verfügbar.
+- `Health.ProbeInterval` muss 0 oder mindestens eine Minute betragen. Ohne Prüfungen wird ein [nicht funktionsfähiges Modell](/de/guide/gateway/routing#health) erst durch eine spätere Anfrage wieder verfügbar.
 - Eine Überwachungsregel darf keine `Destination` enthalten. Rufen Sie die [aufgezeichneten Warnmeldungen](/de/guide/gateway/monitoring#recorded-alerts) mit `monitor.get` und den Zustand der Anbieter mit `status.get` ab.
 
 Anfragedetails werden 30 Tage lang aufbewahrt. Nutzungsdaten und Audit-Protokolleinträge werden 365 Tage lang aufbewahrt.

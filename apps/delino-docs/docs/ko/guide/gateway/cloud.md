@@ -100,7 +100,7 @@ CLI는 `cloud` 명령어에 `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN`, 
 - 팀, 워크스페이스, [서비스 토큰](#service-tokens)을 만들 수 있습니다. 소유자는 모든 제품의 관리자입니다. 조직 관리자를 포함한 다른 멤버에게는 소유자가 **설정** → **권한**에서 제품별로 접근 권한을 부여합니다.
 - 백업과 복원, 에이전트 실행, 예약된 키 교체, 웹훅, 공개 상태, 제공업체 명세서, OIDC 로그인 기능은 사용할 수 없습니다.
 - `config.preview`, `config.apply`, `config.history`, `config.rollback`으로 전체 [워크스페이스 구성](/ko/guide/gateway/configuration)을 변경할 수 있습니다. 구성의 각 제공업체는 모의 제공업체이거나, 승인된 출처를 사용하고 키를 요구해야 합니다. `config.import`는 그 외의 엔드포인트를 제거하고 경고를 표시합니다.
-- `Health.ProbeInterval`은 0이거나 1분 이상이어야 합니다. 프로브가 없으면 [비정상 상태의 모델](/ko/guide/gateway/routing#health)이 복구되지 않습니다.
+- `Health.ProbeInterval`은 0이거나 1분 이상이어야 합니다. 프로브가 없으면 [비정상 상태의 모델](/ko/guide/gateway/routing#health)은 이후의 요청을 통해서만 복구됩니다.
 - 모니터링 규칙에 `Destination`을 지정할 수 없습니다. `monitor.get`으로 [기록된 알림](/ko/guide/gateway/monitoring#recorded-alerts)을 확인하고 `status.get`으로 제공업체의 상태를 확인합니다.
 
 요청 세부 정보는 30일 동안 보관됩니다. 사용량 기록과 감사 항목은 365일 동안 보관됩니다.

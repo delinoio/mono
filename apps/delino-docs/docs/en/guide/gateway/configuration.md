@@ -86,26 +86,26 @@ These rules apply to the document:
 
 ## Workspace settings {#settings}
 
-| Setting                        | Default  | Meaning                                                                                                                         |
-| ------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `Providers`                    | None     | [Providers](/guide/gateway/providers#fields) by name.                                                                           |
-| `Aliases`                      | None     | [Aliases](/guide/gateway/routing#route-fields) by name.                                                                         |
-| `Pools`                        | None     | [Pools of your own accounts](/guide/gateway/account-pools#pool) by name. You cannot add or change another person's pool.        |
-| `DefaultAlias`                 | None     | Alias for requests [without a model](/guide/gateway/inference-api#model).                                                       |
-| `Policy`                       | None     | Workspace [policy](/guide/gateway/policies).                                                                                    |
-| `Keys`, `Customers`            | None     | Policies by virtual key ID and by customer ID.                                                                                  |
-| `Queue`                        | Off      | [Queue](/guide/gateway/policies#queue) for requests above the concurrency limit.                                                |
-| `Health.Failures`              | 3        | Consecutive failures that make a model [unhealthy](/guide/gateway/routing#health).                                              |
-| `Health.Recoveries`            | 1        | Consecutive successes that make it healthy again.                                                                               |
-| `Health.ProbeInterval`         | 0 (off)  | Time between probes, in nanoseconds.                                                                                            |
-| `Health.KeyCooldown`           | 1 minute | Base time of a [blocked provider key](/guide/gateway/routing#blocked-keys), in nanoseconds.                                     |
-| `TimeoutSeconds`               | 120      | Time limit for a request, including all its attempts. Each route also has [its own limit](/guide/gateway/inference-api#limits). |
-| `FirstSeconds`                 | 0 (off)  | Maximum time to an attempt's first output.                                                                                      |
-| `IdleSeconds`                  | 0 (off)  | Maximum time between two outputs of a stream.                                                                                   |
-| `StoreResults`, `CacheSeconds` | Off      | [Result cache](#cache).                                                                                                         |
-| `ResourceSeconds`              | 0 (off)  | How long you can access [files, batches, videos and stored responses](/guide/gateway/inference-api#resources).                  |
-| `ShadowAlias`, `ShadowPercent` | Off      | [Shadow traffic](#shadow).                                                                                                      |
-| `AllowUnknownPrice`            | `false`  | Allows routes without a price. Budgets cannot count these requests until you [settle them](/guide/gateway/usage#settle).        |
+| Setting                        | Default  | Meaning                                                                                                                                                                |
+| ------------------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Providers`                    | None     | [Providers](/guide/gateway/providers#fields) by name.                                                                                                                  |
+| `Aliases`                      | None     | [Aliases](/guide/gateway/routing#route-fields) by name.                                                                                                                |
+| `Pools`                        | None     | [Pools of your own accounts](/guide/gateway/account-pools#pool) by name. You cannot add or change another person's pool.                                               |
+| `DefaultAlias`                 | None     | Alias for requests [without a model](/guide/gateway/inference-api#model).                                                                                              |
+| `Policy`                       | None     | Workspace [policy](/guide/gateway/policies).                                                                                                                           |
+| `Keys`, `Customers`            | None     | Policies by virtual key ID and by customer ID.                                                                                                                         |
+| `Queue`                        | Off      | [Queue](/guide/gateway/policies#queue) for requests above the concurrency limit.                                                                                       |
+| `Health.Failures`              | 3        | Consecutive failures that make a model [unhealthy](/guide/gateway/routing#health).                                                                                     |
+| `Health.Recoveries`            | 1        | Consecutive successes that make it healthy again.                                                                                                                      |
+| `Health.ProbeInterval`         | 0 (off)  | Time between probes, in nanoseconds.                                                                                                                                   |
+| `Health.KeyCooldown`           | 1 minute | Base time of a [blocked provider key](/guide/gateway/routing#blocked-keys) and of the cooldown of an [unhealthy model](/guide/gateway/routing#health), in nanoseconds. |
+| `TimeoutSeconds`               | 120      | Time limit for a request, including all its attempts. Each route also has [its own limit](/guide/gateway/inference-api#limits).                                        |
+| `FirstSeconds`                 | 0 (off)  | Maximum time to an attempt's first output.                                                                                                                             |
+| `IdleSeconds`                  | 0 (off)  | Maximum time between two outputs of a stream.                                                                                                                          |
+| `StoreResults`, `CacheSeconds` | Off      | [Result cache](#cache).                                                                                                                                                |
+| `ResourceSeconds`              | 0 (off)  | How long you can access [files, batches, videos and stored responses](/guide/gateway/inference-api#resources).                                                         |
+| `ShadowAlias`, `ShadowPercent` | Off      | [Shadow traffic](#shadow).                                                                                                                                             |
+| `AllowUnknownPrice`            | `false`  | Allows routes without a price. Budgets cannot count these requests until you [settle them](/guide/gateway/usage#settle).                                               |
 
 The console and the CLI have no other way to set `DefaultAlias`, `Queue`, `Health`, the time limits, the cache and shadow traffic. Set them in this document.
 

@@ -100,7 +100,7 @@ CLI は `cloud` コマンドで `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEWAY_TOK
 - チーム、ワークスペース、[サービストークン](#service-tokens)を作成できます。 オーナーはすべての製品の管理者です。組織の管理者を含むほかのメンバーには、オーナーが **設定** → **権限** で製品ごとにアクセス権を付与します。
 - バックアップと復元、エージェントの実行、スケジュールに基づくキーのローテーション、Webhook、ステータスの公開、プロバイダーの明細書、OIDC ログインは利用できません。
 - `config.preview`、`config.apply`、`config.history`、`config.rollback` を使用して、[ワークスペース設定](/ja/guide/gateway/configuration)全体を変更できます。設定に含める各プロバイダーは、モックプロバイダーであるか、承認済みのオリジンを使用してキーを必須とするプロバイダーである必要があります。`config.import` はそれ以外のエンドポイントを削除し、警告を表示します。
-- `Health.ProbeInterval` は 0 または 1 分以上に設定する必要があります。プローブがない場合、[異常な状態のモデル](/ja/guide/gateway/routing#health)は復旧しません。
+- `Health.ProbeInterval` は 0 または 1 分以上に設定する必要があります。プローブがない場合、[異常な状態のモデル](/ja/guide/gateway/routing#health)は後続のリクエストによってのみ復旧します。
 - 監視ルールに `Destination` は指定できません。[記録されたアラート](/ja/guide/gateway/monitoring#recorded-alerts)は `monitor.get` で、プロバイダーのヘルスは `status.get` で確認します。
 
 リクエストの詳細は 30 日間保持されます。使用量の記録と監査エントリは 365 日間保持されます。

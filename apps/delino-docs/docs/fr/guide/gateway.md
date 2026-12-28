@@ -53,7 +53,7 @@ Un jeton d’inférence et un jeton de gestion sont distincts. Une clé virtuell
 - L’installation conserve son état dans une seule ligne chiffrée de la base de données. Les opérations d’écriture s’exécutent une par une, et chacune prend plus de temps à mesure que les données conservées augmentent. Testez la passerelle avec votre propre charge et vos paramètres de conservation des données avant de l’utiliser en production.
 - `GET /v1/models` renvoie la liste des modèles d’un seul fournisseur, et non celle de vos alias.
 - Un fournisseur simulé ne prend pas en charge les connexions Realtime.
-- Après trois échecs consécutifs, la passerelle cesse d’utiliser un modèle. Elle ne le réutilise qu’après un contrôle d’état réussi. Ces contrôles sont désactivés par défaut. Consultez [État de santé et rétablissement](/fr/guide/gateway/routing#health).
+- Dans la version 0.7.1 et les versions antérieures, après trois échecs consécutifs, la passerelle ne réutilise un modèle qu’après un contrôle d’état réussi. Ces contrôles sont désactivés par défaut. Consultez [État de santé et rétablissement](/fr/guide/gateway/routing#health).
 - La compatibilité avec les versions antérieures n’est pas garantie.
 
 ## Trouver la page adaptée à votre tâche

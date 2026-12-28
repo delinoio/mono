@@ -90,33 +90,33 @@
 
 エイリアスが存在しないか、リクエストを処理できるルートがありません。リクエストをシミュレーションし、`Denied` で理由を確認してください。
 
-| 理由                                              | 解決方法                                                                                                                                                                            |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Denied` に項目がない                             | エイリアス名が正しくないか、リクエストにモデルが指定されておらず、デフォルトのエイリアスもありません。                                                                              |
-| `unsupported:/v1/...`                             | プロバイダーの `Operations` にパスを追加してください。                                                                                                                              |
-| `unsupported:streaming`、`unsupported:tools` など | モデルがその機能をサポートしている場合、ルートの `Features` に機能を追加してください。                                                                                              |
-| `context_limit`                                   | ルートの `Context` を設定してください。設定済みの場合、入力と最大出力の合計が大きすぎます。                                                                                         |
-| `model_denied`、`provider_denied`                 | ポリシーまたは仮想キーがルートを許可していません。`Models` にはエイリアスではなく、プロバイダーのモデル ID を含める必要があります。                                                 |
-| `region_denied`、`retention_denied`、`local_only` | アクセスルールが `Region`、`RetentionDays`、またはプロバイダーと一致していません。                                                                                                  |
-| `ip_denied`                                       | クライアントのアドレスが `CIDRs` に含まれていません。プロキシ経由の場合、これはプロキシのアドレスです。                                                                             |
-| `credential_grant_denied`                         | プロバイダーキーの使用がほかのユーザー、仮想キー、またはモデルに限定されています。                                                                                                  |
-| `credential_unavailable`                          | プロバイダーキーがないか、そのシークレットストアが直近 30 秒間に応答しませんでした。                                                                                                |
-| `pool_owner_denied`、`account_owner_denied`       | 仮想キーのオーナーが、[プールまたはアカウント](/ja/guide/gateway/account-pools#rules)のオーナーと異なります。                                                                       |
-| `key_holder_denied`                               | ほかの人が仮想キーを発行、ローテーション、または派生させたか、古いバージョンで発行されたキーです。自分で[キーをローテーション](/ja/guide/gateway/virtual-keys#rotate)してください。 |
-| `account_owner_unavailable`                       | オーナーにワークスペースの `use` 権限がないか、オーナーがパスワードを復旧しました。復旧後は、[アカウントを再度確認](/ja/guide/gateway/account-pools#manage)してください。           |
-| `model_not_offered`                               | アカウントのプロバイダーがこのモデルを一覧に含めていません。`model.list` を確認するか、[プール](/ja/guide/gateway/account-pools#pool)の `Models` に名前を追加してください。         |
-| `pool_without_accounts`                           | プールが空です。[アカウントを接続](/ja/guide/gateway/account-pools#connect)してください。                                                                                           |
-| `key_unavailable`                                 | プロバイダーキーが[ブロックされています](/ja/guide/gateway/routing#blocked-keys)。`credential.list` の `Block` に原因と終了時刻が表示されます。                                     |
-| `quota_exhausted`                                 | プロバイダーからクォータを使い切ったと報告されました。**プロバイダーキー**に表示されるリセット時刻までお待ちください。                                                              |
-| `provider_unhealthy`                              | モデルが連続して数回失敗しました。[ヘルスプローブ](/ja/guide/gateway/routing#health)が成功する必要があります。                                                                      |
-| `stale_model`                                     | モデル一覧の前回の同期に失敗したか、モデルが一覧から削除されています。もう一度[同期してください](/ja/guide/gateway/providers#models)。                                              |
-| `retired_model`                                   | 提供終了日を過ぎています。別のモデルをバインドしてください。                                                                                                                        |
+| 理由                                              | 解決方法                                                                                                                                                                                                                  |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Denied` に項目がない                             | エイリアス名が正しくないか、リクエストにモデルが指定されておらず、デフォルトのエイリアスもありません。                                                                                                                    |
+| `unsupported:/v1/...`                             | プロバイダーの `Operations` にパスを追加してください。                                                                                                                                                                    |
+| `unsupported:streaming`、`unsupported:tools` など | モデルがその機能をサポートしている場合、ルートの `Features` に機能を追加してください。                                                                                                                                    |
+| `context_limit`                                   | ルートの `Context` を設定してください。設定済みの場合、入力と最大出力の合計が大きすぎます。                                                                                                                               |
+| `model_denied`、`provider_denied`                 | ポリシーまたは仮想キーがルートを許可していません。`Models` にはエイリアスではなく、プロバイダーのモデル ID を含める必要があります。                                                                                       |
+| `region_denied`、`retention_denied`、`local_only` | アクセスルールが `Region`、`RetentionDays`、またはプロバイダーと一致していません。                                                                                                                                        |
+| `ip_denied`                                       | クライアントのアドレスが `CIDRs` に含まれていません。プロキシ経由の場合、これはプロキシのアドレスです。                                                                                                                   |
+| `credential_grant_denied`                         | プロバイダーキーの使用がほかのユーザー、仮想キー、またはモデルに限定されています。                                                                                                                                        |
+| `credential_unavailable`                          | プロバイダーキーがないか、そのシークレットストアが直近 30 秒間に応答しませんでした。                                                                                                                                      |
+| `pool_owner_denied`、`account_owner_denied`       | 仮想キーのオーナーが、[プールまたはアカウント](/ja/guide/gateway/account-pools#rules)のオーナーと異なります。                                                                                                             |
+| `key_holder_denied`                               | ほかの人が仮想キーを発行、ローテーション、または派生させたか、古いバージョンで発行されたキーです。自分で[キーをローテーション](/ja/guide/gateway/virtual-keys#rotate)してください。                                       |
+| `account_owner_unavailable`                       | オーナーにワークスペースの `use` 権限がないか、オーナーがパスワードを復旧しました。復旧後は、[アカウントを再度確認](/ja/guide/gateway/account-pools#manage)してください。                                                 |
+| `model_not_offered`                               | アカウントのプロバイダーがこのモデルを一覧に含めていません。`model.list` を確認するか、[プール](/ja/guide/gateway/account-pools#pool)の `Models` に名前を追加してください。                                               |
+| `pool_without_accounts`                           | プールが空です。[アカウントを接続](/ja/guide/gateway/account-pools#connect)してください。                                                                                                                                 |
+| `key_unavailable`                                 | プロバイダーキーが[ブロックされています](/ja/guide/gateway/routing#blocked-keys)。`credential.list` の `Block` に原因と終了時刻が表示されます。                                                                           |
+| `quota_exhausted`                                 | プロバイダーからクォータを使い切ったと報告されました。**プロバイダーキー**に表示されるリセット時刻までお待ちください。                                                                                                    |
+| `provider_unhealthy`                              | モデルが連続して失敗しました。ゲートウェイはクールダウンの後にもう一度試します。[ヘルスプローブ](/ja/guide/gateway/routing#health)が成功すると、より早く復旧します。バージョン 0.7.1 以前では、プローブでのみ復旧します。 |
+| `stale_model`                                     | モデル一覧の前回の同期に失敗したか、モデルが一覧から削除されています。もう一度[同期してください](/ja/guide/gateway/providers#models)。                                                                                    |
+| `retired_model`                                   | 提供終了日を過ぎています。別のモデルをバインドしてください。                                                                                                                                                              |
 
 シミュレーションでルートが見つかっても、`Denial` に `budget exhausted` や `rate limit reached` などのテキストがある場合は、制限によってリクエストが拒否されています。
 
 ### 429
 
-`rate_limit` は、ゲートウェイの `RPM` または `TPM` の制限、あるいはプロバイダーによるものです。プロバイダーによる場合、リクエストログにステータス 429 の試行が表示されます。`capacity` の場合は、`Concurrency` を引き上げるか、[キュー](/ja/guide/gateway/policies#queue)を有効にしてください。`queue_full` と `queue_expired` の場合は、同時実行数またはキューの上限を引き上げてください。
+`rate_limit` は、ゲートウェイの `RPM` または `TPM` の制限、あるいはプロバイダーによるものです。プロバイダーによる場合、リクエストログにステータス 429 の試行が表示されます。すべてのルートがプロバイダーの制限や[異常状態のモデル](/ja/guide/gateway/routing#health)のために待機している間も、ゲートウェイはこのコードを返します。`Retry-After` の時間だけ待ってください。`capacity` の場合は、`Concurrency` を引き上げるか、[キュー](/ja/guide/gateway/policies#queue)を有効にしてください。`queue_full` と `queue_expired` の場合は、同時実行数またはキューの上限を引き上げてください。
 
 ### 502 `uncertain` と 504 `timeout`
 

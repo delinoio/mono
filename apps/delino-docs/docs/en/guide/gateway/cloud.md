@@ -100,7 +100,7 @@ The CLI does not use `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` or `DELI
 - You can create teams, workspaces and [service tokens](#service-tokens). The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
 - These features are not available: backup and restore, agent runs, scheduled key rotation, webhooks, public status, provider statements and OIDC sign-in.
 - You can change the entire [workspace configuration](/guide/gateway/configuration) with `config.preview`, `config.apply`, `config.history` and `config.rollback`. Each provider in it must be a mock provider, or use an approved origin and require a key. `config.import` removes other endpoints and reports a warning.
-- `Health.ProbeInterval` must be 0 or at least one minute. Without probes, an [unhealthy model](/guide/gateway/routing#health) does not recover.
+- `Health.ProbeInterval` must be 0 or at least one minute. Without probes, an [unhealthy model](/guide/gateway/routing#health) recovers only through a later request.
 - A monitoring rule cannot have a `Destination`. Read the [recorded alerts](/guide/gateway/monitoring#recorded-alerts) with `monitor.get`, and provider health with `status.get`.
 
 Request details stay for 30 days. Usage records and audit entries stay for 365 days.

@@ -90,33 +90,33 @@
 
 별칭이 존재하지 않거나 요청을 처리할 수 있는 라우트가 없습니다. 요청을 시뮬레이션하고 `Denied`에서 거부 사유를 확인하세요.
 
-| 사유                                              | 해결 방법                                                                                                                                                       |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Denied`에 항목이 없음                            | 별칭 이름이 잘못되었거나 요청에 모델이 없고 기본 별칭도 없습니다.                                                                                               |
-| `unsupported:/v1/...`                             | 제공업체의 `Operations`에 해당 경로를 추가하세요.                                                                                                               |
-| `unsupported:streaming`, `unsupported:tools` 등   | 모델이 해당 기능을 지원한다면 라우트의 `Features`에 추가하세요.                                                                                                 |
-| `context_limit`                                   | 라우트의 `Context`를 설정하세요. 이미 설정되어 있다면 입력과 최대 출력의 합이 너무 큽니다.                                                                      |
-| `model_denied`, `provider_denied`                 | 정책 또는 가상 키가 해당 라우트를 허용하지 않습니다. `Models`에는 별칭이 아닌 제공업체의 모델 ID가 포함되어야 합니다.                                           |
-| `region_denied`, `retention_denied`, `local_only` | 접근 규칙이 `Region`, `RetentionDays` 또는 제공업체와 맞지 않습니다.                                                                                            |
-| `ip_denied`                                       | 클라이언트 주소가 `CIDRs`에 없습니다. 프록시 뒤에서는 이 주소가 프록시의 주소입니다.                                                                            |
-| `credential_grant_denied`                         | 제공업체 키가 다른 사용자, 가상 키, 모델로 제한되어 있습니다.                                                                                                   |
-| `credential_unavailable`                          | 제공업체 키가 없거나 지난 30초 안에 시크릿 저장소가 응답하지 않았습니다.                                                                                        |
-| `pool_owner_denied`, `account_owner_denied`       | 가상 키의 소유자가 [풀이나 계정](/ko/guide/gateway/account-pools#rules)의 소유자와 다릅니다.                                                                    |
-| `key_holder_denied`                               | 다른 사람이 가상 키를 발급, 교체 또는 파생했거나 이전 버전에서 발급한 키입니다. 직접 [키를 교체](/ko/guide/gateway/virtual-keys#rotate)하세요.                  |
-| `account_owner_unavailable`                       | 소유자에게 워크스페이스의 `use` 권한이 없거나 소유자가 비밀번호를 복구했습니다. 복구한 후에는 [계정을 다시 확인](/ko/guide/gateway/account-pools#manage)하세요. |
-| `model_not_offered`                               | 계정의 제공업체 목록에 이 모델이 없습니다. `model.list`를 확인하거나 [풀](/ko/guide/gateway/account-pools#pool)의 `Models`에 이름을 추가하세요.                 |
-| `pool_without_accounts`                           | 풀이 비어 있습니다. [계정을 연결](/ko/guide/gateway/account-pools#connect)하세요.                                                                               |
-| `key_unavailable`                                 | 제공업체 키가 [차단되었습니다](/ko/guide/gateway/routing#blocked-keys). `credential.list`의 `Block`에 차단 원인과 종료 시점이 표시됩니다.                       |
-| `quota_exhausted`                                 | 제공업체가 할당량이 소진되었다고 보고했습니다. **제공업체 키**에 표시된 초기화 시점까지 기다리세요.                                                             |
-| `provider_unhealthy`                              | 모델에서 여러 차례 연속으로 오류가 발생했습니다. [상태 프로브](/ko/guide/gateway/routing#health)가 성공해야 합니다.                                             |
-| `stale_model`                                     | 마지막 모델 목록 동기화에 실패했거나 해당 모델이 더 이상 목록에 없습니다. 다시 [동기화하세요](/ko/guide/gateway/providers#models).                              |
-| `retired_model`                                   | 지원 종료일이 지났습니다. 다른 모델을 연결하세요.                                                                                                               |
+| 사유                                              | 해결 방법                                                                                                                                                                                                                   |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Denied`에 항목이 없음                            | 별칭 이름이 잘못되었거나 요청에 모델이 없고 기본 별칭도 없습니다.                                                                                                                                                           |
+| `unsupported:/v1/...`                             | 제공업체의 `Operations`에 해당 경로를 추가하세요.                                                                                                                                                                           |
+| `unsupported:streaming`, `unsupported:tools` 등   | 모델이 해당 기능을 지원한다면 라우트의 `Features`에 추가하세요.                                                                                                                                                             |
+| `context_limit`                                   | 라우트의 `Context`를 설정하세요. 이미 설정되어 있다면 입력과 최대 출력의 합이 너무 큽니다.                                                                                                                                  |
+| `model_denied`, `provider_denied`                 | 정책 또는 가상 키가 해당 라우트를 허용하지 않습니다. `Models`에는 별칭이 아닌 제공업체의 모델 ID가 포함되어야 합니다.                                                                                                       |
+| `region_denied`, `retention_denied`, `local_only` | 접근 규칙이 `Region`, `RetentionDays` 또는 제공업체와 맞지 않습니다.                                                                                                                                                        |
+| `ip_denied`                                       | 클라이언트 주소가 `CIDRs`에 없습니다. 프록시 뒤에서는 이 주소가 프록시의 주소입니다.                                                                                                                                        |
+| `credential_grant_denied`                         | 제공업체 키가 다른 사용자, 가상 키, 모델로 제한되어 있습니다.                                                                                                                                                               |
+| `credential_unavailable`                          | 제공업체 키가 없거나 지난 30초 안에 시크릿 저장소가 응답하지 않았습니다.                                                                                                                                                    |
+| `pool_owner_denied`, `account_owner_denied`       | 가상 키의 소유자가 [풀이나 계정](/ko/guide/gateway/account-pools#rules)의 소유자와 다릅니다.                                                                                                                                |
+| `key_holder_denied`                               | 다른 사람이 가상 키를 발급, 교체 또는 파생했거나 이전 버전에서 발급한 키입니다. 직접 [키를 교체](/ko/guide/gateway/virtual-keys#rotate)하세요.                                                                              |
+| `account_owner_unavailable`                       | 소유자에게 워크스페이스의 `use` 권한이 없거나 소유자가 비밀번호를 복구했습니다. 복구한 후에는 [계정을 다시 확인](/ko/guide/gateway/account-pools#manage)하세요.                                                             |
+| `model_not_offered`                               | 계정의 제공업체 목록에 이 모델이 없습니다. `model.list`를 확인하거나 [풀](/ko/guide/gateway/account-pools#pool)의 `Models`에 이름을 추가하세요.                                                                             |
+| `pool_without_accounts`                           | 풀이 비어 있습니다. [계정을 연결](/ko/guide/gateway/account-pools#connect)하세요.                                                                                                                                           |
+| `key_unavailable`                                 | 제공업체 키가 [차단되었습니다](/ko/guide/gateway/routing#blocked-keys). `credential.list`의 `Block`에 차단 원인과 종료 시점이 표시됩니다.                                                                                   |
+| `quota_exhausted`                                 | 제공업체가 할당량이 소진되었다고 보고했습니다. **제공업체 키**에 표시된 초기화 시점까지 기다리세요.                                                                                                                         |
+| `provider_unhealthy`                              | 모델에서 여러 차례 연속으로 오류가 발생했습니다. 게이트웨이는 대기 시간이 지나면 다시 시도하며, [상태 프로브](/ko/guide/gateway/routing#health)가 성공하면 더 빨리 복구됩니다. 0.7.1 이하 버전에서는 프로브로만 복구됩니다. |
+| `stale_model`                                     | 마지막 모델 목록 동기화에 실패했거나 해당 모델이 더 이상 목록에 없습니다. 다시 [동기화하세요](/ko/guide/gateway/providers#models).                                                                                          |
+| `retired_model`                                   | 지원 종료일이 지났습니다. 다른 모델을 연결하세요.                                                                                                                                                                           |
 
 시뮬레이션에서 라우트를 찾았지만 `Denial`에 `budget exhausted` 또는 `rate limit reached` 같은 문구가 표시된다면 한도 때문에 요청이 거부된 것입니다.
 
 ### 429
 
-`rate_limit`은 게이트웨이의 `RPM` 또는 `TPM` 한도나 제공업체 때문에 발생합니다. 제공업체에서 발생했다면 요청 로그에 상태가 429인 시도가 표시됩니다. `capacity`라면 `Concurrency`를 높이거나 [대기열](/ko/guide/gateway/policies#queue)을 켜세요. `queue_full`과 `queue_expired`라면 동시 실행 수나 대기열 한도를 높이세요.
+`rate_limit`은 게이트웨이의 `RPM` 또는 `TPM` 한도나 제공업체 때문에 발생합니다. 제공업체에서 발생했다면 요청 로그에 상태가 429인 시도가 표시됩니다. 모든 라우트가 제공업체 한도나 [비정상 모델](/ko/guide/gateway/routing#health) 때문에 대기하는 동안에도 게이트웨이는 이 코드로 응답합니다. `Retry-After`에 지정된 시간만큼 기다리세요. `capacity`라면 `Concurrency`를 높이거나 [대기열](/ko/guide/gateway/policies#queue)을 켜세요. `queue_full`과 `queue_expired`라면 동시 실행 수나 대기열 한도를 높이세요.
 
 ### 502 `uncertain`과 504 `timeout`
 
