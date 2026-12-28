@@ -21,9 +21,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"net"
 	"strings"
-	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -33,6 +31,7 @@ import (
 	"github.com/pressly/goose/v3/database"
 	"github.com/pressly/goose/v3/lock"
 
+	"github.com/delinoio/mono/servers/internal/dialtrack"
 	"github.com/delinoio/mono/servers/internal/migratelock"
 	"github.com/delinoio/mono/servers/internal/pgerror"
 )
@@ -70,8 +69,8 @@ type DB struct {
 	// dials and sessionDials abort connection attempts that are still in
 	// progress when the pools close. They are nil for a DB that is not built
 	// by OpenWithDirect.
-	dials        *dialTracker
-	sessionDials *dialTracker
+	dials        *dialtrack.Tracker
+	sessionDials *dialtrack.Tracker
 }
 
 // minimumPoolConns is the smallest accepted pool_max_conns of the request
@@ -136,15 +135,15 @@ func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 // openPool creates a pool and checks one connection. name labels the errors.
 // A failure aborts the connection attempts that are still in progress before
 // it closes the pool.
-func openPool(ctx context.Context, cfg *pgxpool.Config, name string) (*pgxpool.Pool, *dialTracker, error) {
-	dials := trackPoolDials(cfg)
+func openPool(ctx context.Context, cfg *pgxpool.Config, name string) (*pgxpool.Pool, *dialtrack.Tracker, error) {
+	dials := dialtrack.Track(cfg)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
-		dials.abort()
+		dials.Abort()
 		return nil, nil, fmt.Errorf("open %s: %w", name, err)
 	}
 	if err := pool.Ping(ctx); err != nil {
-		dials.abort()
+		dials.Abort()
 		pool.Close()
 		return nil, nil, fmt.Errorf("ping %s: %w", name, err)
 	}
@@ -168,158 +167,12 @@ func (d *DB) SeparateSession() bool { return d.session != nil }
 // progress, such as the initial preconnects of a positive pool minimum, so a
 // stalled database endpoint cannot delay Close until the connect timeout.
 func (d *DB) Close() {
-	d.sessionDials.abort()
+	d.sessionDials.Abort()
 	if d.session != nil {
 		d.session.Close()
 	}
-	d.dials.abort()
+	d.dials.Abort()
 	d.Pool.Close()
-}
-
-// dialTracker tracks the connections of a pool that have not finished their
-// PostgreSQL handshake. pgxpool.Close waits for constructors that still run,
-// and pgxpool starts its initial preconnects (pool_min_conns and
-// pool_min_idle_conns) with a context that the caller cannot cancel, so a
-// stalled endpoint would hold Close for the connect timeout. abort closes
-// those connections, cancels the lookups and dials that are still running
-// and refuses new ones; established connections are not touched, so graceful
-// shutdown of in-use connections is unchanged.
-type dialTracker struct {
-	// ctx has the pool-scoped lifetime of the tracked lookups and dials. It
-	// ends when abort runs, and each lookup and dial context ends with it.
-	ctx    context.Context
-	cancel context.CancelFunc
-
-	mu      sync.Mutex
-	aborted bool
-	pending map[*trackedConn]struct{}
-}
-
-var errDialAborted = errors.New("database pool closed while connecting")
-
-// scoped returns ctx that also ends when the tracker aborts, and the function
-// that releases it. It reports false once the tracker is aborted.
-func (t *dialTracker) scoped(ctx context.Context) (context.Context, func(), bool) {
-	t.mu.Lock()
-	aborted := t.aborted
-	t.mu.Unlock()
-	if aborted {
-		return ctx, func() {}, false
-	}
-	// The derived context keeps the deadline and the values of ctx. A
-	// connection that the dial returned does not depend on it afterwards.
-	scoped, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(t.ctx, cancel)
-	return scoped, func() {
-		stop()
-		cancel()
-	}, true
-}
-
-// trackPoolDials wraps the lookup function, the dial function and the
-// AfterConnect hook of cfg.
-func trackPoolDials(cfg *pgxpool.Config) *dialTracker {
-	t := &dialTracker{pending: make(map[*trackedConn]struct{})}
-	t.ctx, t.cancel = context.WithCancel(context.Background())
-	lookup := cfg.ConnConfig.LookupFunc
-	if lookup == nil {
-		lookup = net.DefaultResolver.LookupHost
-	}
-	cfg.ConnConfig.LookupFunc = func(ctx context.Context, host string) ([]string, error) {
-		scoped, release, ok := t.scoped(ctx)
-		if !ok {
-			return nil, errDialAborted
-		}
-		defer release()
-		addrs, err := lookup(scoped, host)
-		if err != nil && t.ctx.Err() != nil {
-			return nil, errDialAborted
-		}
-		return addrs, err
-	}
-	dial := cfg.ConnConfig.DialFunc
-	if dial == nil {
-		dial = (&net.Dialer{}).DialContext
-	}
-	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		scoped, release, ok := t.scoped(ctx)
-		if !ok {
-			return nil, errDialAborted
-		}
-		defer release()
-		conn, err := dial(scoped, network, addr)
-		if err != nil {
-			if t.ctx.Err() != nil {
-				return nil, errDialAborted
-			}
-			return nil, err
-		}
-		tc := &trackedConn{Conn: conn, tracker: t}
-		t.mu.Lock()
-		if t.aborted {
-			t.mu.Unlock()
-			_ = conn.Close()
-			return nil, errDialAborted
-		}
-		t.pending[tc] = struct{}{}
-		t.mu.Unlock()
-		return tc, nil
-	}
-	afterConnect := cfg.AfterConnect
-	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		// The handshake is complete: the connection is no longer aborted.
-		var raw net.Conn = conn.PgConn().Conn()
-		for {
-			if tc, ok := raw.(*trackedConn); ok {
-				t.settle(tc)
-				break
-			}
-			inner, ok := raw.(interface{ NetConn() net.Conn })
-			if !ok {
-				break
-			}
-			raw = inner.NetConn()
-		}
-		if afterConnect != nil {
-			return afterConnect(ctx, conn)
-		}
-		return nil
-	}
-	return t
-}
-
-func (t *dialTracker) settle(tc *trackedConn) {
-	t.mu.Lock()
-	delete(t.pending, tc)
-	t.mu.Unlock()
-}
-
-// abort cancels the lookups and dials that are still running, closes the
-// connections that are still connecting and makes later lookups and dials
-// fail. It is safe to call more than once and on a nil tracker.
-func (t *dialTracker) abort() {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	t.aborted = true
-	t.cancel()
-	pending := t.pending
-	t.pending = make(map[*trackedConn]struct{})
-	t.mu.Unlock()
-	for tc := range pending {
-		_ = tc.Conn.Close()
-	}
-}
-
-type trackedConn struct {
-	net.Conn
-	tracker *dialTracker
-}
-
-func (c *trackedConn) Close() error {
-	c.tracker.settle(c)
-	return c.Conn.Close()
 }
 
 // Querier is implemented by the pool and by transactions.
