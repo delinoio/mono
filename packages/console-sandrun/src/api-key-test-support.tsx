@@ -2,7 +2,7 @@
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { ApiKeyState } from "@delino/sandrun-protos/v1/common_pb";
 import { QueryClient } from "@tanstack/react-query";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
@@ -71,10 +71,4 @@ export async function cleanupApiKeys(queryClient: QueryClient | undefined) {
   cleanup();
   await queryClient?.cancelQueries();
   queryClient?.clear();
-}
-
-export async function wait(ms: number) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  });
 }
