@@ -350,6 +350,32 @@ test("a request excluded while loading cannot replace the matching trace", async
   ).toBeTruthy();
 });
 
+test("a selection made as soon as the rows appear is kept", async () => {
+  const detail = held("ID");
+  const rows = [request("req-a"), request("req-b")];
+  mockGateway({ "request.list": () => rows, "request.get": detail.reply });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/requests");
+  // Click inside the observer callback, which runs after the rows are
+  // committed and before the effects of that commit.
+  const clicked = new Promise<void>((resolve) => {
+    const observer = new MutationObserver(() => {
+      if (!screen.queryByRole("button", { name: "Inspect req-b" })) return;
+      observer.disconnect();
+      select("req-b");
+      resolve();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  render(<Console />);
+  await clicked;
+
+  expect(selectedRow()).toContain("req-b");
+  expect(panel().textContent).toContain("Loading request trace…");
+  await detail.settle("req-b", request("req-b"));
+  expect(panel().textContent).toContain("Request trace · req-b");
+});
+
 test("an agent run can open a request by ID when the log is empty", async () => {
   const item = run("run-a");
   const calls = mockGateway({
