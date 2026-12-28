@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
+	"github.com/delinoio/mono/oss-servers/gateway/ledger"
 )
 
 type severity string
@@ -36,6 +37,9 @@ const (
 	findIncident    findingCode = "provider_incident"
 	findAlert       findingCode = "alert"
 	findBudget      findingCode = "budget_threshold"
+	findOverage     findingCode = "budget_overage"
+	findUnpriced    findingCode = "unknown_price"
+	findUnverified  findingCode = "unverified"
 	findRequests    findingCode = "failed_requests"
 	findDenial      findingCode = "route_denied"
 	findSetup       findingCode = "setup_incomplete"
@@ -43,13 +47,17 @@ const (
 )
 
 func (findingCode) EnumValues() []string {
-	return []string{string(findAccount), string(findCredential), string(findPool), string(findIncident), string(findAlert), string(findBudget), string(findRequests), string(findDenial), string(findSetup), string(findNotReadable)}
+	return []string{
+		string(findAccount), string(findCredential), string(findPool), string(findIncident), string(findAlert),
+		string(findBudget), string(findOverage), string(findUnpriced), string(findUnverified),
+		string(findRequests), string(findDenial), string(findSetup), string(findNotReadable),
+	}
 }
 
 type finding struct {
 	Severity severity
 	Code     findingCode
-	// Subject is the name of an account, pool, model or request.
+	// Subject identifies the affected item, when available.
 	Subject   string `json:",omitempty"`
 	Text      string
 	Until     *time.Time     `json:",omitempty"`
@@ -291,22 +299,8 @@ func (s *Server) diagnose(ctx context.Context, in diagnoseInput) (diagnosis, err
 			d.add(finding{Severity: warning, Code: findAlert, Subject: a.Event.Rule.Name, Text: "Alert of the kind " + a.Event.Rule.Kind + " for " + cmp.Or(a.Event.Scope, "the workspace") + " at " + a.Recorded.Format(time.RFC3339) + "."})
 		}
 	}
-	var budgets []struct {
-		ScopeID, Period string
-		At              time.Time
-		Percent         int
-	}
-	if err := s.optional(ctx, &d, "budget.alerts", &budgets); err != nil {
+	if err := s.diagnoseBudgetAlerts(ctx, &d, since); err != nil {
 		return d, err
-	}
-	for _, b := range slices.Backward(budgets) {
-		if b.At.After(since) {
-			f := finding{Severity: warning, Code: findBudget, Subject: b.ScopeID, Text: fmt.Sprintf("Usage reached %d%% of a %s budget at %s.", b.Percent, cmp.Or(b.Period, "lifetime"), b.At.Format(time.RFC3339))}
-			if b.Percent >= 100 {
-				f.Severity = severe
-			}
-			d.add(f)
-		}
 	}
 	var requests []requestTrace
 	if err := s.optional(ctx, &d, "request.list", &requests); err != nil {
@@ -318,6 +312,48 @@ func (s *Server) diagnose(ctx context.Context, in diagnoseInput) (diagnosis, err
 		d.Summary += " This server only reads. Use the commands in NextSteps, or start it with --allow configure or --allow manage."
 	}
 	return d, nil
+}
+
+func (s *Server) diagnoseBudgetAlerts(ctx context.Context, d *diagnosis, since time.Time) error {
+	var alerts []struct {
+		Kind    ledger.AlertKind
+		ScopeID string
+		Period  ledger.Period
+		At      time.Time
+		Percent int
+	}
+	if err := s.optional(ctx, d, "budget.alerts", &alerts); err != nil {
+		return err
+	}
+	unpriced, unverified := 0, 0
+	for _, alert := range slices.Backward(alerts) {
+		if !alert.At.After(since) {
+			continue
+		}
+		switch alert.Kind {
+		case ledger.Threshold:
+			f := finding{Severity: warning, Code: findBudget, Subject: alert.ScopeID}
+			f.Text = fmt.Sprintf("Usage reached %d%% of a %s budget at %s.", alert.Percent, cmp.Or(alert.Period, ledger.Lifetime), alert.At.Format(time.RFC3339))
+			if alert.Percent >= 100 {
+				f.Severity = severe
+			}
+			d.add(f)
+		case ledger.Overage:
+			d.add(finding{Severity: severe, Code: findOverage, Subject: alert.ScopeID,
+				Text: fmt.Sprintf("A budget is exceeded (%s) as of %s.", cmp.Or(alert.Period, ledger.Lifetime), alert.At.Format(time.RFC3339))})
+		case ledger.Unpriced:
+			unpriced++
+		case ledger.Unchecked:
+			unverified++
+		}
+	}
+	if unpriced > 0 {
+		d.add(finding{Severity: notice, Code: findUnpriced, Count: unpriced, Text: "The gateway dispatched requests without a known price."})
+	}
+	if unverified > 0 {
+		d.add(finding{Severity: notice, Code: findUnverified, Count: unverified, Text: "The gateway dispatched requests without verification."})
+	}
+	return nil
 }
 
 // groupRequests joins the failures with the same cause. The newest one is the
