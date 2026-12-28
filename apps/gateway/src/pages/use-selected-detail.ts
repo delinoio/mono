@@ -14,7 +14,7 @@ export function useSelectedDetail<T>(
   const [detail, setDetail] = useState<T | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const requestedId = useRef("");
+  const requestedId = useRef(initialId);
   const sequence = useRef(0);
   const shownData = useRef(data);
 
@@ -43,7 +43,11 @@ export function useSelectedDetail<T>(
     else sequence.current++;
   }
 
-  function selectWithoutFetch(id: string) {
+  // `from` is the selection that the caller saw when it decided to replace it.
+  // A passive effect can run after a newer `load`, because React runs it late;
+  // the newer selection and its fetch must then stay.
+  function selectWithoutFetch(id: string, from: string) {
+    if (requestedId.current !== from) return;
     setSelectedId(id);
     requestedId.current = id;
     sequence.current++;

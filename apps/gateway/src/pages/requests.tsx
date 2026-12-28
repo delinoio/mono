@@ -117,8 +117,8 @@ export function RequestsPage({
 
   useEffect(() => {
     if (directLookup || matches.length === 0 || selectedMatch) return;
-    selectWithoutFetch(String(matches[0].ID ?? ""));
-  }, [directLookup, matches, selectedMatch, selectWithoutFetch]);
+    selectWithoutFetch(String(matches[0].ID ?? ""), selectedId);
+  }, [directLookup, matches, selectedMatch, selectedId, selectWithoutFetch]);
 
   const showSelectedDetail = Boolean(selectedMatch) || directLookup;
   const selectedTrace =
