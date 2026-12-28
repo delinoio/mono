@@ -4,7 +4,7 @@
 
 运行器配置有两种可选的来源：
 
-- **OwnSand 客户机操作系统基础镜像：** 您在设备上安装的镜像。
+- **客户机操作系统的 OwnSand 基础镜像：** 您在设备上安装的镜像。
 - **OwnSand 模板：** 您在沙箱中安装工具后保存的沙箱磁盘。
 
 您为 OwnSand 构建的 Linux 基础镜像仅包含 BusyBox。它足以用于测试开发会话，但无法满足 GitHub Actions 作业或常规构建的需求。请先[提供更完整的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)，例如 Debian 或 Ubuntu 镜像。然后用模板添加所需的工具。
