@@ -38,6 +38,7 @@ import {
   formatSpan,
   labels,
   queueWaitMs,
+  RUNNING_REQUEST_STATES,
   WARM_RUNNER_STATES,
 } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
@@ -152,9 +153,10 @@ export function OverviewPage() {
     : ownSandLink && ownsandDevicesUrl(ownSandLink.ownsandOrganizationId);
 
   const waiting = waitingInQueueOrder(view.requests.values());
-  const running = [...view.requests.values()].filter(
-    (r) => !waiting.includes(r),
-  );
+  const activeCount = view.requests.size - waiting.length;
+  const runningCount = [...view.requests.values()].filter((r) =>
+    RUNNING_REQUEST_STATES.has(r.state),
+  ).length;
   const runnersByState = RUNNER_ORDER.map((state) => ({
     state,
     runners: [...view.runners.values()].filter((r) => r.state === state),
@@ -213,7 +215,7 @@ export function OverviewPage() {
           >
             <StatCard
               label={t("overview.kpi.activeRequests")}
-              value={formatNumber(running.length)}
+              value={formatNumber(activeCount)}
             />
           </button>
           <button
@@ -339,9 +341,9 @@ export function OverviewPage() {
             </table>
           </div>
         )}
-        {view.hasSnapshot && running.length > 0 ? (
+        {view.hasSnapshot && runningCount > 0 ? (
           <p className="muted section-footnote">
-            {plural("overview.queue.running", running.length)}
+            {plural("overview.queue.running", runningCount)}
           </p>
         ) : null}
       </section>
