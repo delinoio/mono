@@ -206,7 +206,13 @@ function KeyList({
     const collidingIds = new Set<string>();
     for (const key of apiKeys) {
       if (key.state !== ApiKeyState.ACTIVE) continue;
-      const nameAndPrefix = JSON.stringify([key.name, key.keyPrefix]);
+      // Compare the rendered name: the row text and the accessible names
+      // collapse runs of whitespace, so names that differ only in interior
+      // spacing look identical.
+      const nameAndPrefix = JSON.stringify([
+        key.name.replace(/\s+/g, " ").trim(),
+        key.keyPrefix,
+      ]);
       const firstId = firstIdByNameAndPrefix.get(nameAndPrefix);
       if (firstId === undefined) {
         firstIdByNameAndPrefix.set(nameAndPrefix, key.apiKeyId);
