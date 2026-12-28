@@ -35,7 +35,7 @@ On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in
 - Registration and rotation show the token, the base64 signing key and the matching `HYBRID` settings once. Show them also when the user closes the form before the reply arrives.
 - Publishing starts from the current policy and sends the version that the editor loaded. A newer version fails the request and keeps the input. Check that the input is one JSON object of at most 2 MiB. The API and the installation validate the rest.
 - Rotation, revocation and publishing need an explicit confirmation.
-- Details show the last reported state, the published policy and the hourly usage. **Load older usage** continues from the oldest returned hour.
+- Details use the most recent known report from the list and detail responses for status and report facts, including while a detail read is loading or has failed. Revocation takes precedence over the reported state. Details also show the published policy and hourly usage from the detail response. **Load older usage** continues from the oldest returned hour.
 
 ## Localization
 
