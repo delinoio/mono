@@ -136,6 +136,7 @@ type Bridge struct {
 	modeConfigOptionID string
 	modeConfigValueID  string
 	modeConfigPending  int
+	modeReplayBaseline modeReplayState
 	modeObservations   []modeObservation
 	modeFromConfig     bool
 	configOptions      []normalize.ConfigOption
@@ -144,14 +145,30 @@ type Bridge struct {
 	readOnlyReady      bool
 }
 
-// modeObservation retains MODE evidence while a set_config_option reply is
-// waiting to be projected. The reply may be applied after later ACP messages.
+// modeReplayState is the effective mode and MODE snapshot before the first
+// outstanding config request. Retaining it lets delayed replies be replayed
+// with notifications in ACP wire order.
+type modeReplayState struct {
+	sequence       acp.Sequence
+	modeID         string
+	modeSequence   acp.Sequence
+	modeFromConfig bool
+	optionID       string
+	optionValueID  string
+	hasOption      bool
+}
+
+// modeObservation retains config snapshots and dedicated updates while any
+// set_config_option reply is outstanding. A reply may arrive after later ACP
+// messages, so the bounded history is replayed in wire order.
 type modeObservation struct {
-	sequence  acp.Sequence
-	modeID    string
-	optionID  string
-	hasOption bool
-	dedicated bool
+	sequence        acp.Sequence
+	modeID          string
+	optionID        string
+	optionValueID   string
+	changedOptionID string
+	hasOption       bool
+	dedicated       bool
 }
 
 // Run runs the bridge until the agent ends, the start fails or the event

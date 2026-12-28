@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
 	byoa "github.com/delinoio/mono/go/byoa/acp"
@@ -218,22 +219,31 @@ func configValue(option normalize.ConfigOption, valueID string) any {
 
 func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any, emitMode bool) error {
 	b.mu.Lock()
-	modeOption, hasModeOption := modeConfigOption(b.configOptions)
-	tracksMode := hasModeOption && modeOption.Option.GetConfigOptionId() == configID
-	if tracksMode {
-		b.modeConfigPending++
+	if b.modeConfigPending == 0 {
+		option, hasOption := modeConfigOption(b.configOptions)
+		baseline := modeReplayState{
+			sequence: b.configSequence, modeID: b.currentModeID,
+			modeSequence: b.modeUpdateSequence, modeFromConfig: b.modeFromConfig,
+			hasOption: hasOption,
+		}
+		if hasOption {
+			baseline.optionID = option.Option.GetConfigOptionId()
+			baseline.optionValueID = option.Option.GetCurrentValueId()
+		}
+		b.modeReplayBaseline = baseline
+		b.modeObservations = nil
 	}
+	b.modeConfigPending++
 	b.mu.Unlock()
-	if tracksMode {
-		defer func() {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			b.modeConfigPending--
-			if b.modeConfigPending == 0 {
-				b.modeObservations = nil
-			}
-		}()
-	}
+	defer func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.modeConfigPending--
+		if b.modeConfigPending == 0 {
+			b.modeObservations = nil
+			b.modeReplayBaseline = modeReplayState{}
+		}
+	}()
 
 	raws, sequence, err := b.currentAgent().SetConfigOption(ctx, configID, value)
 	if err != nil {
@@ -262,26 +272,23 @@ func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, se
 			optionID = option.Option.GetConfigOptionId()
 			modeID = option.Option.GetCurrentValueId()
 		}
-		// Keep snapshots and dedicated updates in arrival order until the
-		// pending MODE reply can replay them from its own config baseline.
-		if sequence > b.configSequence && changedOptionID != optionID {
+		// Retain every snapshot, including removal and replies for other
+		// options. Replay compares each MODE value with the prior wire snapshot.
+		if sequence > b.modeReplayBaseline.sequence {
 			b.modeObservations = append(b.modeObservations, modeObservation{
-				sequence: sequence, modeID: modeID, optionID: optionID, hasOption: ok,
+				sequence: sequence, modeID: modeID, optionID: optionID,
+				optionValueID: modeID, changedOptionID: changedOptionID, hasOption: ok,
 			})
 		}
 	}
 	if sequence <= b.configSequence {
-		// The explicit MODE reply can be applied after later ACP updates.
-		// Replay only effective changes after the reply; repeated snapshots
-		// retain the preceding MODE value and cannot outrank a dedicated update.
-		if b.configReady && len(b.availableModes) > 0 && changedOptionID != "" {
-			if option, ok := modeConfigOption(options); ok && option.Option.GetConfigOptionId() == changedOptionID {
-				modeID := b.replayModeObservationsLocked(sequence, changedOptionID, option.Option.GetCurrentValueId())
-				previousModeID := b.currentModeID
-				b.currentModeID = modeID
-				if b.currentModeID != previousModeID && emitMode {
-					b.emitModeChangedLocked()
-				}
+		// A reply may carry MODE even when it names another option. Replay it
+		// with all later snapshots and dedicated updates from the common baseline.
+		if b.configReady && b.modeConfigPending > 0 {
+			previousModeID := b.currentModeID
+			b.replayPendingModeObservationsLocked()
+			if b.currentModeID != previousModeID && emitMode {
+				b.emitModeChangedLocked()
 			}
 		}
 		return
@@ -302,7 +309,9 @@ func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, se
 	}
 
 	previousModeID := b.currentModeID
-	if len(b.availableModes) == 0 {
+	if b.modeConfigPending > 0 {
+		b.replayPendingModeObservationsLocked()
+	} else if len(b.availableModes) == 0 {
 		b.projectConfigOnlyModeLocked()
 	} else if sequence > b.modeUpdateSequence {
 		previous, hadMode := modeConfigOption(previousOptions)
@@ -322,31 +331,51 @@ func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, se
 	}
 }
 
-func (b *Bridge) replayModeObservationsLocked(replySequence acp.Sequence, optionID, replyModeID string) string {
-	modeID := replyModeID
-	previousConfigModeID := replyModeID
-	hadConfigMode := true
+func (b *Bridge) replayPendingModeObservationsLocked() {
+	baseline := b.modeReplayBaseline
+	modeID := baseline.modeID
+	modeSequence := baseline.modeSequence
+	modeFromConfig := baseline.modeFromConfig
+	previousOptionID := baseline.optionID
+	previousOptionValueID := baseline.optionValueID
+	hadOption := baseline.hasOption
+
+	sort.SliceStable(b.modeObservations, func(i, j int) bool {
+		return b.modeObservations[i].sequence < b.modeObservations[j].sequence
+	})
 	for _, observation := range b.modeObservations {
-		if observation.sequence <= replySequence {
-			continue
-		}
 		if observation.dedicated {
 			modeID = observation.modeID
-			b.modeUpdateSequence = observation.sequence
+			modeSequence = observation.sequence
+			modeFromConfig = false
 			continue
 		}
-		if observation.hasOption && observation.optionID == optionID {
-			if !hadConfigMode || observation.modeID != previousConfigModeID {
-				modeID = observation.modeID
-				b.modeUpdateSequence = observation.sequence
+
+		changed := observation.hasOption && (observation.changedOptionID == observation.optionID ||
+			!hadOption || observation.optionID != previousOptionID || observation.optionValueID != previousOptionValueID)
+		if len(b.availableModes) == 0 {
+			if observation.hasOption {
+				modeID = observation.optionValueID
+				modeFromConfig = true
+			} else if modeFromConfig {
+				modeID = ""
+				modeFromConfig = false
 			}
-			previousConfigModeID = observation.modeID
-			hadConfigMode = true
-		} else {
-			hadConfigMode = false
+			modeSequence = observation.sequence
+		} else if changed && observation.sequence > modeSequence {
+			modeID = observation.optionValueID
+			modeSequence = observation.sequence
+			modeFromConfig = false
 		}
+
+		hadOption = observation.hasOption
+		previousOptionID = observation.optionID
+		previousOptionValueID = observation.optionValueID
 	}
-	return modeID
+
+	b.currentModeID = modeID
+	b.modeUpdateSequence = modeSequence
+	b.modeFromConfig = modeFromConfig
 }
 
 // projectConfigOnlyModeLocked uses the MODE option for an agent without

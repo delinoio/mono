@@ -716,6 +716,106 @@ func TestHybridModeDelayedReplyReplaysWireOrderedModeEvidence(t *testing.T) {
 	}
 }
 
+func TestHybridModeDelayedConfigRepliesMatchWireOrder(t *testing.T) {
+	t.Parallel()
+
+	for _, scenario := range []string{"MODE removal and reintroduction", "non-MODE reply baseline"} {
+		for _, delayed := range []bool{false, true} {
+			name := scenario + "/in-order"
+			if delayed {
+				name = scenario + "/delayed"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				h := newHarness(t)
+				h.agent.modeOption = "bypassPermissions"
+				h.agent.modeValues = []string{"default", "bypassPermissions", "plan"}
+				if scenario == "MODE removal and reintroduction" {
+					h.agent.configReply = func(id json.RawMessage, _ map[string]any) {
+						h.agent.reply(id, configSnapshot(modeOptionWith("bypassPermissions", h.agent.modeValues...)))
+					}
+				} else {
+					h.agent.configReply = func(id json.RawMessage, params map[string]any) {
+						value, _ := params["value"].(string)
+						h.agent.reply(id, configSnapshot(modeOptionWith("default", h.agent.modeValues...), map[string]any{
+							"id": "model", "name": "Model", "category": "model", "currentValue": value,
+							"options": []any{map[string]any{"value": value, "name": "Fixture"}},
+						}))
+					}
+				}
+
+				received := make(chan struct{})
+				release := make(chan struct{})
+				startAgent := h.cfg.StartAgent
+				h.cfg.StartAgent = func(ctx context.Context, launch Launch) (agent.Agent, error) {
+					a, err := startAgent(ctx, launch)
+					return gatedConfigReply{Agent: a, received: received, release: release}, err
+				}
+
+				h.run()
+				idle := h.waitIdle()
+				initialMode := "default"
+				if scenario == "MODE removal and reintroduction" {
+					initialMode = "plan"
+				}
+				accepted := h.waitAccepted(idle+1, h.write(modeInput(initialMode)))
+				if scenario == "non-MODE reply baseline" {
+					accepted = h.waitAccepted(accepted+1, h.write(configInput("model", "opus")))
+				} else {
+					accepted = h.waitAccepted(accepted+1, h.write(configInput("mode", "bypassPermissions")))
+				}
+				if delayed {
+					select {
+					case <-received:
+					case <-time.After(5 * time.Second):
+						t.Fatal("the ACP caller did not receive the config reply")
+					}
+				} else {
+					close(release)
+					accepted = h.waitKind(accepted+1, "config_options")
+				}
+
+				if scenario == "MODE removal and reintroduction" {
+					h.agent.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "default"})
+					dedicated := h.waitKind(accepted+1, "mode_changed")
+					h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{}})
+					removed := h.waitKind(dedicated+1, "config_options")
+					h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOptionWith("bypassPermissions", h.agent.modeValues...)}})
+					h.waitKind(removed+1, "config_options")
+				} else {
+					h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{
+						modeOptionWith("bypassPermissions", h.agent.modeValues...),
+						map[string]any{"id": "model", "name": "Model", "category": "model", "currentValue": "opus", "options": []any{map[string]any{"value": "opus", "name": "Fixture"}}},
+					}})
+					h.waitKind(accepted+1, "config_options")
+				}
+				if delayed {
+					close(release)
+				}
+
+				barrier := h.waitAccepted(accepted+1, h.write(prompt("barrier")))
+				lastMode := ""
+				for _, event := range h.events()[:barrier] {
+					if mode := event.GetModeChanged(); mode != nil {
+						lastMode = mode.GetCurrentModeId()
+					}
+				}
+				if lastMode != "bypassPermissions" {
+					t.Fatalf("effective mode after %s/%v = %q, want bypassPermissions", scenario, delayed, lastMode)
+				}
+
+				accepted = h.waitAccepted(barrier+1, h.write(permissionInput(sandcrewv1.PermissionMode_PERMISSION_MODE_ASK)))
+				h.requireProjectedMode(accepted+1, "default", 3, sandcrewv1.PermissionMode_PERMISSION_MODE_ASK)
+				if _, _, setModes, _, _ := h.agent.snapshot(); !slices.Contains(setModes, "default") {
+					t.Fatalf("set_mode calls after %s/%v = %v, want an asking-mode call", scenario, delayed, setModes)
+				}
+				h.checkLog()
+			})
+		}
+	}
+}
+
 func TestConfigSnapshotsFollowACPArrivalOrder(t *testing.T) {
 	t.Parallel()
 
