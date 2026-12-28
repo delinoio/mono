@@ -441,7 +441,14 @@ function ApiProvider({
           try {
             return await next(request);
           } catch (error) {
-            if (organizationId && blocksProduct(audience, error))
+            if (
+              organizationId &&
+              blocksProduct(
+                audience,
+                `${request.service.typeName}/${request.method.name}`,
+                error,
+              )
+            )
               setDenied(true);
             if (
               error instanceof ConnectError &&

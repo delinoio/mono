@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import { sandflowResource } from "./config.ts";
+import { gatewayResource, sandflowResource } from "./config.ts";
 
-export function blocksProduct(audience: string, error: unknown) {
+export function blocksProduct(
+  audience: string,
+  procedure: string,
+  error: unknown,
+) {
   if (!(error instanceof ConnectError)) return false;
   if (error.code === Code.PermissionDenied) return true;
   if (error.code !== Code.Unavailable) return false;
-  // SandFlow distinguishes directory failures from lost delivery responses.
-  // Keep the start form and its request ID alive for a transport retry.
+  if (error.rawMessage === "organization directory unavailable") return true;
+  // Keep the SandFlow request ID and the Gateway policy draft available for
+  // an explicit retry when their operation loses its response.
   return (
-    audience !== sandflowResource ||
-    error.rawMessage === "organization directory unavailable"
+    audience !== sandflowResource &&
+    !(
+      audience === gatewayResource &&
+      procedure === "delino.gateway.v1.CloudService/PublishPolicy"
+    )
   );
 }
