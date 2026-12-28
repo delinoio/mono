@@ -4,10 +4,10 @@ Una organización de OwnSand necesita vincularse a una cuenta de facturación co
 
 ## Fases
 
-| Fase           | Inicio                                    | Efecto                                                                                                                    |
-| -------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| **Bloqueada**  | De inmediato                              | OwnSand rechaza nuevos sandboxes, instantáneas, plantillas y dispositivos. Los sandboxes en ejecución siguen funcionando. |
-| **Suspendida** | 3 días después de que comience el bloqueo | OwnSand también pausa los sandboxes en ejecución y rechaza los comandos y las transferencias de archivos.                 |
+| Fase           | Inicio                                                                                                   | Efecto                                                                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| **Bloqueada**  | De inmediato                                                                                             | OwnSand rechaza nuevos sandboxes, instantáneas, plantillas y dispositivos. Los sandboxes en ejecución siguen funcionando. |
+| **Suspendida** | 3 días después de que comience el bloqueo, o de inmediato si se vuelve a desvincular en menos de 30 días | OwnSand también pausa los sandboxes en ejecución y rechaza los comandos y las transferencias de archivos.                 |
 
 Esta tabla muestra lo que usted puede hacer en cada fase:
 
@@ -23,6 +23,7 @@ Esta tabla muestra lo que usted puede hacer en cada fase:
 | Cambiar la cuenta de facturación vinculada, transferir o eliminar la organización | Sí        | Sí         |
 
 - Una organización nueva sin cuenta de facturación queda bloqueada desde su creación y se suspende 3 días después.
+- Si se vuelve a desvincular una cuenta de facturación antes de que pasen 30 días desde la última desvinculación, la organización se suspende de inmediato. En los demás casos, una organización al día con sus pagos dispone de 72 horas antes de la suspensión.
 - Si usted desvincula la cuenta de facturación o vincula otra que tampoco tiene crédito, el plazo de 3 días no se reinicia.
 - Un sandbox en pausa conserva su disco. Si tiene un tiempo de vida máximo, el tiempo sigue corriendo y OwnSand elimina el sandbox cuando se agota.
 - OwnSand no elimina las instantáneas exportadas por falta de pago. Su almacenamiento sigue generando costes y aumenta la deuda. Elimine las instantáneas que no necesite.

@@ -98,11 +98,9 @@ func billingMessage(reason ownsandv1.BillingReason, linked bool) string {
 		return "billing blocked: the linked billing account has no active subscription or a balance of 0 or less; manage billing at " + billing.AccountsWebURL
 	case ownsandv1.BillingReason_BILLING_REASON_SUSPENDED:
 		if !linked {
-			// The block can start before an unlink, so the message does not say
-			// that the link was missing for all 3 days.
-			return "billing suspended: the organization has no linked billing account and was blocked for 3 days, so running sandboxes are paused and the data path is blocked; the organization owner can link one in the organization settings; manage billing at " + billing.AccountsWebURL
+			return "billing suspended: the organization has no linked billing account; running sandboxes are paused and the data path is blocked; the organization owner can link one in the organization settings; manage billing at " + billing.AccountsWebURL
 		}
-		return "billing suspended: non-payment continued for 3 days, so running sandboxes are paused and the data path is blocked; manage billing at " + billing.AccountsWebURL
+		return "billing suspended: the organization is suspended for non-payment; running sandboxes are paused and the data path is blocked; manage billing at " + billing.AccountsWebURL
 	}
 	return "billing restriction; manage billing at " + billing.AccountsWebURL
 }

@@ -664,8 +664,9 @@ func TestBillingConditionalUnlink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("conditional unlink of replacement: %v", err)
 	}
-	if got := resp.Msg.GetBilling(); got.GetLinked() || got.GetReason() != ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED {
-		t.Fatalf("status after unlink = %v", got)
+	if got := resp.Msg.GetBilling(); got.GetLinked() || got.GetPhase() != billing.PhaseSuspended || got.GetReason() != ownsandv1.BillingReason_BILLING_REASON_SUSPENDED ||
+		!got.GetSuspendTime().AsTime().Equal(env.Clock.Now()) {
+		t.Fatalf("status after the second unlink = %v", got)
 	}
 	if _, _, ok := fake.Link(org.ID); ok {
 		t.Fatal("Accounts still has the link after the confirmed unlink")

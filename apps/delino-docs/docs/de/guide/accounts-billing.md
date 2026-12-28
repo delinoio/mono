@@ -53,7 +53,7 @@ Wenn für die Organisation die Meldung **Diese Organisation ist gesperrt** angez
 So ändern Sie das Abrechnungskonto für OwnSand:
 
 1. Öffnen Sie in der OwnSand-Konsole **Einstellungen** und dann **Abrechnung und Nutzung**.
-2. Wählen Sie **Verknüpfung mit Abrechnungskonto aufheben** und bestätigen Sie den Vorgang. OwnSand sperrt die Organisation sofort.
+2. Wählen Sie **Verknüpfung mit Abrechnungskonto aufheben** und bestätigen Sie den Vorgang. OwnSand sperrt die Organisation sofort. Wird die Verknüpfung mit einem Abrechnungskonto weniger als 30 Tage nach der letzten Aufhebung erneut aufgehoben, wird die Organisation sofort ausgesetzt. Andernfalls hat eine Organisation mit aktiver Abrechnung 72 Stunden Zeit, bevor sie ausgesetzt wird.
 3. Wählen Sie **Abrechnungskonto verknüpfen** und wählen Sie das neue Abrechnungskonto aus. Wenn es ein aktives Abonnement und Guthaben hat, hebt OwnSand die Sperre auf.
 
 Die Nutzung vor dem Wechsel wird weiterhin über das bisherige Abrechnungskonto abgerechnet.

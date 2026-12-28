@@ -75,7 +75,7 @@ You cannot restore a revoked key.
 
 Under **Settings** → **Members**, the owner can transfer the team to another member. The former owner becomes an organization admin. Check product access after the transfer.
 
-**Warning:** Transferring ownership unlinks the billing account. The organization is blocked until the new owner links a billing account. After 3 days without a link, OwnSand pauses the running sandboxes.
+**Warning:** Transferring ownership unlinks the billing account. The organization is blocked until the new owner links a billing account. Removing another billing link less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension. When OwnSand suspends the organization, it pauses running sandboxes and rejects commands and file transfers.
 
 ### Delete the organization
 

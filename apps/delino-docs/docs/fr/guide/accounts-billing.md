@@ -53,7 +53,7 @@ Pour SandRun, SandFlow et Gateway Cloud, ouvrez **Organisations** dans Delino Ac
 Pour changer le compte de facturation d’OwnSand :
 
 1. Dans la console OwnSand, ouvrez **Paramètres**, puis **Facturation et utilisation**.
-2. Sélectionnez **Dissocier le compte de facturation** et confirmez. OwnSand bloque immédiatement l’organisation.
+2. Sélectionnez **Dissocier le compte de facturation** et confirmez. OwnSand bloque immédiatement l’organisation. Si un compte de facturation est de nouveau dissocié moins de 30 jours après la dernière dissociation, l’organisation est immédiatement suspendue. Dans les autres cas, une organisation à jour de ses paiements dispose de 72 heures avant la suspension.
 3. Sélectionnez **Associer un compte de facturation** et choisissez le nouveau compte de facturation. Si ce compte dispose d’un abonnement actif et de crédit, OwnSand débloque l’organisation.
 
 L’utilisation antérieure au changement reste imputée à l’ancien compte de facturation.

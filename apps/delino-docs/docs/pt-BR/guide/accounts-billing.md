@@ -53,7 +53,7 @@ Para o SandRun, o SandFlow e o Gateway Cloud, abra **Organizações** no Delino 
 Para alterar a conta de faturamento do OwnSand:
 
 1. No console do OwnSand, abra **Configurações** e depois **Faturamento e uso**.
-2. Selecione **Desvincular conta de faturamento** e confirme. O OwnSand bloqueia a organização imediatamente.
+2. Selecione **Desvincular conta de faturamento** e confirme. O OwnSand bloqueia a organização imediatamente. Se uma conta de faturamento for desvinculada antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão.
 3. Selecione **Vincular uma conta de faturamento** e escolha a nova conta de faturamento. Se ela tiver uma assinatura ativa e créditos, o OwnSand remove o bloqueio.
 
 O uso anterior à mudança permanece na conta de faturamento anterior.
