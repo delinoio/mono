@@ -57,18 +57,32 @@ export function createQueryClient(
   });
 }
 
-/** Invalidates every cached query of the given services. */
-export function invalidateServices(
+/**
+ * Invalidates every cached query of the given services. It first cancels the
+ * reads that are still pending with no cached data: invalidation reuses such a
+ * fetch, so a first read that started before the write could return the state
+ * from before it and cache that state as current. The invalidation then starts
+ * a new read for each active query. Reads that already hold data are untouched
+ * here because invalidation already cancels and restarts them.
+ */
+export async function invalidateServices(
   queryClient: QueryClient,
   ...services: DescService[]
 ): Promise<void> {
-  return Promise.all(
-    services.map((schema) =>
-      queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({ schema, cardinality: undefined }),
-      }),
-    ),
-  ).then(() => undefined);
+  await Promise.all(
+    services.map(async (schema) => {
+      const queryKey = createConnectQueryKey({
+        schema,
+        cardinality: undefined,
+      });
+      await queryClient.cancelQueries({
+        queryKey,
+        fetchStatus: "fetching",
+        predicate: (query) => query.state.data === undefined,
+      });
+      await queryClient.invalidateQueries({ queryKey });
+    }),
+  );
 }
 
 /**
