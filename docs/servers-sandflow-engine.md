@@ -53,3 +53,7 @@ Update this contract, the service contract and the console when step kinds, inte
 - [SandRun](servers-sandrun-api-foundation.md)
 - [SandCrew](servers-sandcrew-api-foundation.md)
 - [Repository defaults](repository-defaults.md)
+
+## Execution billing
+
+Count only command and agent responses that finish their logical step successfully. The count belongs to the current turn. Never recount recorded successes, manual resolutions or pending polls. A stale lease cannot commit a charge.

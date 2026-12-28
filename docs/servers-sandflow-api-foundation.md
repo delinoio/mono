@@ -80,3 +80,7 @@ Update the protocol, execution contracts and console together when behavior chan
 - [Repository defaults](repository-defaults.md)
 - [Authentication](repository-auth-contract.md)
 - [Environment](repository-environment-contract.md)
+
+## Execution billing
+
+Map the SandFlow machine client to `sandflow` in Accounts and grant `accounts:report-usage`. Check billing before new manual and event starts, scheduled starts and worker turns in shared directory mode. On blocked, suspended, unlinked or unavailable status, reject starts and defer execution. History and cancellation remain accessible. The worker adds 1,000 micro-USD per newly successful command or agent step in the lease-guarded transaction that saves the run. The API delivers [usage reports](repository-billing-contract.md#usage-delivery), including in API-only mode.

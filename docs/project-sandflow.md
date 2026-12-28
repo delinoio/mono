@@ -41,3 +41,7 @@ Update the affected contracts, bindings and consumers together when identity, di
 - [OwnSand](project-ownsand.md)
 - [SandRun](project-sandrun.md)
 - [SandCrew](project-sandcrew.md)
+
+## Billing
+
+A shared organization pays 1 credit for each successful command or agent step. Controller turns, script replay, waiting for approval, sleeps, events, polling, failed attempts and manual resolutions are free. See [execution billing](servers-sandflow-api-foundation.md#execution-billing).
