@@ -683,6 +683,11 @@ test("asks to confirm member and organization changes in accessible AlertDialogs
       name: "Transfer ownership to user?",
     }),
   ).toBeTruthy();
+  // The server clears the product grants of both members, and only an Owner
+  // has implicit product access, so the former Owner keeps none.
+  expect(
+    within(alertDialog).getByText(/will have no product access until/),
+  ).toBeTruthy();
   fireEvent.click(
     within(alertDialog).getByRole("button", { name: messages.cancel }),
   );
