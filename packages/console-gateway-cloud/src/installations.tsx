@@ -485,11 +485,17 @@ function InstallationDialog({
   );
 }
 
-function Confirm({ children }: { children: ReactNode }) {
+function Confirm({
+  children,
+  disabled,
+}: {
+  children: ReactNode;
+  disabled?: boolean;
+}) {
   return (
     <label className="field-check">
       <span>{children}</span>
-      <input type="checkbox" name="confirm" required />
+      <input type="checkbox" name="confirm" required disabled={disabled} />
     </label>
   );
 }
@@ -509,7 +515,7 @@ function DialogForm({
   disabled?: boolean;
   onSubmit: (form: FormData) => Promise<void>;
   onCancel: () => void;
-  children: ReactNode;
+  children: ReactNode | ((pending: boolean) => ReactNode);
 }) {
   const { t } = useI18n();
   const [pending, setPending] = useState(false);
@@ -531,7 +537,7 @@ function DialogForm({
   return (
     <form autoComplete="off" onSubmit={(event) => void handle(event)}>
       <p className="dialog-help">{help}</p>
-      {children}
+      {typeof children === "function" ? children(pending) : children}
       {pending ? (
         <p className="notice notice-info" role="status">
           {t("dialog.waitingForAResponse")}
@@ -646,25 +652,30 @@ function PublishPolicy({
         onPublish(checkPolicy(String(form.get("policy"))), version)
       }
     >
-      <label>
-        <span>
-          {version === 0n
-            ? t("cloud.policyFirstVersion")
-            : t("cloud.policyReplaces", { version: String(version) })}
-        </span>
-        <textarea
-          name="policy"
-          className="code-input"
-          required
-          rows={14}
-          spellCheck={false}
-          defaultValue={
-            fitsPolicyLimit(formatted) ? formatted : configurationJson
-          }
-          placeholder={`{\n  "<${t("cloud.localWorkspaceId")}>": { … }\n}`}
-        />
-      </label>
-      <Confirm>{t("cloud.publishConfirm")}</Confirm>
+      {(pending) => (
+        <>
+          <label>
+            <span>
+              {version === 0n
+                ? t("cloud.policyFirstVersion")
+                : t("cloud.policyReplaces", { version: String(version) })}
+            </span>
+            <textarea
+              name="policy"
+              className="code-input"
+              required
+              disabled={pending}
+              rows={14}
+              spellCheck={false}
+              defaultValue={
+                fitsPolicyLimit(formatted) ? formatted : configurationJson
+              }
+              placeholder={`{\n  "<${t("cloud.localWorkspaceId")}>": { … }\n}`}
+            />
+          </label>
+          <Confirm disabled={pending}>{t("cloud.publishConfirm")}</Confirm>
+        </>
+      )}
     </DialogForm>
   );
 }

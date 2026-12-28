@@ -240,18 +240,30 @@ test("registration sends only a name of at most 128 UTF-8 bytes", async () => {
   expect(names).toEqual([...accepted, accepted[0]]);
 });
 
-test("publishing replaces the version that the editor shows", async () => {
+test("publication locks the draft until the reply and a failed draft can be edited and retried", async () => {
   const published: unknown[] = [];
+  let sendReply!: () => void;
+  let version = 4n;
   open({
+    listInstallations: () => ({ installations: [installation({ version })] }),
     getInstallation: () => ({
       installation: installation({ version: 5n }),
       configurationJson: '{"w":{"Aliases":{}}}',
     }),
-    publishPolicy: ({ expectedVersion, configurationJson }) => {
-      published.push({ expectedVersion, configurationJson });
-      if (published.length === 1)
+    publishPolicy: async ({
+      installationId,
+      expectedVersion,
+      configurationJson,
+    }) => {
+      published.push({ installationId, expectedVersion, configurationJson });
+      const firstAttempt = published.length === 1;
+      await new Promise<void>((resolve) => {
+        sendReply = resolve;
+      });
+      if (firstAttempt)
         throw new ConnectError("stale", Code.FailedPrecondition);
-      return { version: 6n };
+      version = 6n;
+      return { version };
     },
   });
   fireEvent.click(
@@ -259,8 +271,13 @@ test("publishing replaces the version that the editor shows", async () => {
   );
   const editor =
     await screen.findByLabelText<HTMLTextAreaElement>(/replaces v5/);
+  const confirmation =
+    screen.getByLabelText<HTMLInputElement>(/Replace the policy/);
+  const submit = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Publish policy",
+  });
   expect(editor.value).toBe(JSON.stringify({ w: { Aliases: {} } }, null, 2));
-  fireEvent.click(screen.getByLabelText(/Replace the policy/));
+  fireEvent.click(confirmation);
 
   fireEvent.change(editor, { target: { value: "{" } });
   click("Publish policy");
@@ -269,17 +286,41 @@ test("publishing replaces the version that the editor shows", async () => {
   );
   expect(published).toEqual([]);
 
-  fireEvent.change(editor, { target: { value: '{"w":{}}' } });
+  const draft = '{"w":{}}';
+  fireEvent.change(editor, { target: { value: draft } });
   click("Publish policy");
+  await waitFor(() => expect(published).toHaveLength(1));
+  expect(editor.disabled).toBe(true);
+  expect(confirmation.disabled).toBe(true);
+  expect(submit.disabled).toBe(true);
+  fireEvent.submit(editor.form!);
+  expect(published).toEqual([
+    { installationId: ID, expectedVersion: 5n, configurationJson: draft },
+  ]);
+
+  sendReply();
   await screen.findByText(/The installation changed/);
-  // The rejected input stays available.
-  expect(editor.value).toBe('{"w":{}}');
+  expect(editor.value).toBe(draft);
+  expect(editor.disabled).toBe(false);
+  expect(confirmation.disabled).toBe(false);
+  expect(submit.disabled).toBe(false);
+  const revised = '{"w":{"Aliases":{}},"retry":{}}';
+  fireEvent.change(editor, { target: { value: revised } });
+  expect(published).toHaveLength(1);
+
   click("Publish policy");
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(published).toHaveLength(2));
+  expect(editor.disabled).toBe(true);
+  expect(confirmation.disabled).toBe(true);
   expect(published[1]).toEqual({
+    installationId: ID,
     expectedVersion: 5n,
-    configurationJson: '{"w":{}}',
+    configurationJson: revised,
   });
+  sendReply();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await screen.findByText("v6");
+  expect(published).toHaveLength(2);
 });
 
 test.each([
