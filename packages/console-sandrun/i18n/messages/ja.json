@@ -546,6 +546,7 @@
   "nav.group.configuration": "設定",
   "nav.group.organization": "組織",
   "common.clearFilters": "フィルターをクリア",
+  "language.failed": "言語を読み込めませんでした。もう一度お試しください。",
   "overview.kpi.waiting": "キューで待機中",
   "overview.kpi.activeRequests": "アクティブなリクエスト",
   "overview.queue.viewAll": "すべてのリクエストを表示",

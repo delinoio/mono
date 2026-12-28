@@ -518,3 +518,31 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
 
   return { I18nProvider, useI18n, useLatestTranslate, loadInitialLanguage };
 }
+
+/**
+ * Follows the language of the page that embeds an app. When the catalog of
+ * `hostLang` cannot load, the current language stays and `failed` is true
+ * until `retry` or a later host language succeeds. The caller shows the
+ * failure and keeps its page mounted: a failed download is not a reason to
+ * end the session. See docs/packages-delino-i18n-foundation.md.
+ */
+export function useHostLanguage(
+  { lang, setLanguage }: Pick<I18n<string>, "lang" | "setLanguage">,
+  hostLang: string,
+): { readonly failed: boolean; retry(): Promise<void> } {
+  const [failedLang, setFailedLang] = useState<string>();
+  const retry = useCallback(async () => {
+    try {
+      await setLanguage(hostLang);
+    } catch (error) {
+      console.error("host_language_load_failed", { lang: hostLang, error });
+      setFailedLang(hostLang);
+    }
+  }, [hostLang, setLanguage]);
+  useEffect(() => {
+    // A failure of an earlier attempt must not show while this one loads.
+    setFailedLang(undefined);
+    if (lang !== hostLang) void retry();
+  }, [lang, hostLang, retry]);
+  return { failed: failedLang === hostLang && lang !== hostLang, retry };
+}

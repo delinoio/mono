@@ -234,6 +234,7 @@
   "newSession.noProfile.goToSettings": "Zu den Organisationseinstellungen",
   "newSession.noProfile.member": "Bitten Sie einen Inhaber oder Administrator der Organisation, ein Runner-Profil für SandCrew-Sitzungen freizugeben.",
   "common.done": "Fertig",
+  "language.failed": "Die Sprache konnte nicht geladen werden. Versuchen Sie es erneut.",
   "chat.loadingSession": "Sitzung wird geladen",
   "chat.details.guestOs": "Gastbetriebssystem",
   "chat.details.created": "Erstellt",

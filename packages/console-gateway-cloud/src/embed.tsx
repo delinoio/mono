@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import "@apps/gateway/console.css";
 import { setHost, Workspace } from "@apps/gateway/embed";
+import { useHostLanguage } from "delino-i18n/react";
 import { useEffect, useRef, useState } from "react";
 import { HOSTED_ACTIONS } from "./actions.ts";
 import { ACCOUNTS_URL } from "./config.ts";
 import { LanguageProvider, loadInitialLanguage, useI18n } from "./i18n.tsx";
 import { InstallationsPage } from "./installations.tsx";
+import "./embed.css";
 
 type Props = {
   organizationId: string;
@@ -20,11 +22,30 @@ const session = { ID: "hosted" };
 
 function Pages({ lang, onSignOut, onReset }: Props) {
   const language = useI18n();
-  useEffect(() => {
-    if (language.lang !== lang) void language.setLanguage(lang).catch(onReset);
-  }, [lang, language.lang, language.setLanguage, onReset]);
+  const host = useHostLanguage(language, lang);
+  const failedLabel = language.locales.find(
+    (item) => item.lang === lang,
+  )?.label;
   return (
-    <Workspace session={session} onReset={onReset} onSignOut={onSignOut} />
+    <>
+      {host.failed && (
+        <div className="notice host-language-failed" role="alert">
+          <span>
+            {language.t("common.languageLoadFailed", {
+              language: failedLabel ?? lang,
+            })}
+          </span>
+          <button
+            type="button"
+            className="host-language-retry"
+            onClick={() => void host.retry()}
+          >
+            {language.t("accounts.retry")}
+          </button>
+        </div>
+      )}
+      <Workspace session={session} onReset={onReset} onSignOut={onSignOut} />
+    </>
   );
 }
 

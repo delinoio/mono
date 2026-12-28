@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { useHostLanguage } from "delino-i18n/react";
+import { Banner, BannerVariant } from "delino-ui/banner";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { ToastRegion } from "delino-ui/toast";
 import { useEffect, useMemo, useState } from "react";
 import { AnswerRetryProvider } from "./answer-retry.tsx";
@@ -17,16 +20,33 @@ type Props = Mount & {
   onReset(): void;
 };
 
-function Pages({ lang, onReset }: Props) {
+function Pages({ lang }: Props) {
   const { route } = useRouter();
   const language = useI18n();
-  useEffect(() => {
-    if (language.lang !== lang) void language.setLanguage(lang).catch(onReset);
-  }, [lang, language.lang, language.setLanguage, onReset]);
+  const host = useHostLanguage(language, lang);
   if (!("organizationId" in route))
     return <p role="alert">{language.t("notFound.title")}</p>;
   return (
     <>
+      {host.failed && (
+        <Banner
+          variant={BannerVariant.Danger}
+          role="alert"
+          className="host-language-failed"
+          actions={
+            <Button
+              variant={ButtonVariant.Secondary}
+              size={ButtonSize.Small}
+              pendingAnnouncement={language.t("common.loading")}
+              onClick={host.retry}
+            >
+              {language.t("common.tryAgain")}
+            </Button>
+          }
+        >
+          {language.t("language.failed")}
+        </Banner>
+      )}
       <ToastRegion aria-label={language.t("common.notifications")} />
       <OrgShell organizationId={route.organizationId}>
         <OrgPage route={route} />

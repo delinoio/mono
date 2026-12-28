@@ -546,6 +546,7 @@
   "nav.group.configuration": "Configuración",
   "nav.group.organization": "Organización",
   "common.clearFilters": "Limpiar filtros",
+  "language.failed": "No se pudo cargar el idioma. Inténtelo de nuevo.",
   "overview.kpi.waiting": "En espera en cola",
   "overview.kpi.activeRequests": "Solicitudes activas",
   "overview.queue.viewAll": "Ver todas las solicitudes",

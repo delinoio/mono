@@ -234,6 +234,7 @@
   "newSession.noProfile.goToSettings": "組織設定を開く",
   "newSession.noProfile.member": "組織のオーナーまたは管理者に、SandCrew セッションでのランナープロファイルの使用を許可するよう依頼してください。",
   "common.done": "完了",
+  "language.failed": "言語を読み込めませんでした。もう一度お試しください。",
   "chat.loadingSession": "セッションを読み込み中",
   "chat.details.guestOs": "ゲスト OS",
   "chat.details.created": "作成日時",
