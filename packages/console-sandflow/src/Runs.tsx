@@ -196,7 +196,12 @@ function Start({
   const { t } = useI18n();
   const refresh = useRefresh();
   const start = useMutation(methods.startRun, { onSuccess: refresh });
-  const [event, setEvent] = useState(false);
+  // Keep the event name that the owner chose, not only the choice. The
+  // workflow can change while this form stays mounted, and a choice must not
+  // move to another trigger. A changed or removed event resets to Manual.
+  const [chosen, setChosen] = useState<string>();
+  if (chosen !== undefined && chosen !== eventName) setChosen(undefined);
+  const event = chosen !== undefined;
   const [input, setInput] = useState("{}");
   const tooLarge = exceedsJsonLimit(input);
   const valid = !tooLarge && isJson(input);
@@ -239,7 +244,9 @@ function Start({
             <select
               disabled={start.isPending}
               value={event ? "event" : "manual"}
-              onChange={(e) => setEvent(e.target.value === "event")}
+              onChange={(e) =>
+                setChosen(e.target.value === "event" ? eventName : undefined)
+              }
             >
               <option value="manual">{t("manual")}</option>
               <option value="event">

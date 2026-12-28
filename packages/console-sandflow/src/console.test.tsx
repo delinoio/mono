@@ -2116,3 +2116,61 @@ test("keeps an acknowledged cancellation visible when the following read fails",
   expect(screen.getAllByText(messages.cancelled).length).toBeGreaterThan(0);
   expect(screen.queryByText(messages.waiting)).toBeNull();
 });
+
+test("resets the trigger to Manual when the workflow changes its event", async () => {
+  let workflow = {
+    ...savedWorkflow("one", "Check"),
+    eventName: "publish",
+  };
+  const starts: string[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [workflow] }),
+    listRuns: () => ({ runs: [] }),
+    startRun: (request) => {
+      starts.push(request.eventName);
+      return {};
+    },
+  });
+  await screen.findByText(messages.noRuns);
+  const trigger = () =>
+    screen.getByLabelText(messages.triggers) as HTMLSelectElement;
+  const change = async (eventName: string) => {
+    // Another tab saves a newer revision of the workflow.
+    workflow = create(WorkflowSchema, {
+      ...workflow,
+      eventName,
+      revision: workflow.revision + 1,
+    });
+    const [client] = clients;
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+  };
+  fireEvent.change(trigger(), { target: { value: "event" } });
+  expect(trigger().value).toBe("event");
+  await change("another-event");
+  await waitFor(() =>
+    expect(
+      [...trigger().options].map((option) => option.textContent),
+    ).toContain(messages.eventOption.replace("{name}", "another-event")),
+  );
+  expect(trigger().value).toBe("manual");
+  fireEvent.submit(
+    screen.getByRole("button", { name: messages.start }).closest("form")!,
+  );
+  await waitFor(() => expect(starts).toEqual([""]));
+  // Removing the event and adding one again never restores the choice.
+  fireEvent.change(trigger(), { target: { value: "event" } });
+  await change("");
+  await waitFor(() =>
+    expect(screen.queryByLabelText(messages.triggers)).toBeNull(),
+  );
+  await change("new-event");
+  await waitFor(() => expect(trigger().value).toBe("manual"));
+  // The owner can still choose the event deliberately.
+  fireEvent.change(trigger(), { target: { value: "event" } });
+  fireEvent.submit(
+    screen.getByRole("button", { name: messages.start }).closest("form")!,
+  );
+  await waitFor(() => expect(starts).toEqual(["", "new-event"]));
+});
