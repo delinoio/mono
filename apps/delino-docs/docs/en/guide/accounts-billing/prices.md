@@ -9,7 +9,7 @@ Usage draws from your prepaid balance. 1 USD buys 1,000 credits before tax.
 | Usage             | Price                           | What counts                                                                      |
 | ----------------- | ------------------------------- | -------------------------------------------------------------------------------- |
 | Relay egress      | 90 credits per GiB              | Data that the Delino relay sends to your computer or to a device                 |
-| Snapshot storage  | 30 credits per GiB each month   | Exported snapshots, for as long as they are stored                               |
+| Snapshot storage  | 30 credits per GiB each month   | Exported snapshots, with a 24-hour minimum per export                            |
 | Class A API calls | 4,500 credits per million calls | Calls that start a command, read or write a file, or create or change a resource |
 | Class B API calls | 360 credits per million calls   | Calls that only get or list resources, such as devices and sandboxes             |
 
@@ -39,7 +39,7 @@ Command input is not counted. A small part of the count is protocol data. If you
 
 ### Snapshot storage
 
-OwnSand measures the size of the exported snapshots once in each 5-minute period. After you delete an exported snapshot, the next period does not count it. Storage still counts while an organization is blocked or suspended.
+When an export completes, OwnSand charges for the first 24 hours of storage, starting with the 5-minute period of the export. Deleting the snapshot early does not reduce this charge. For example, a 100 GiB export costs about 99 credits even if you delete it after an hour. After the first 24 hours, OwnSand measures the stored size every 5 minutes until deletion. Storage still counts while an organization is blocked or suspended.
 
 ### API calls
 
