@@ -10,7 +10,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { createI18n } from "./react.tsx";
+import { createI18n, useHostLanguage } from "./react.tsx";
 import {
   interpolate,
   hasOwnKey,
@@ -2010,6 +2010,40 @@ describe("createI18n", () => {
     expect(document.documentElement.lang).toBe("ko");
     expect(persisted).toHaveLength(1);
     expect(persisted[0]![0]).toBe("ko");
+    await act(async () => root.unmount());
+  });
+
+  it("ignores a late failure of a superseded host language", async () => {
+    using _error = rs.spyOn(console, "error").mockImplementation(() => {});
+    const loads = new Map<string, (error: Error) => void>();
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: (lang) =>
+        new Promise<never>((_resolve, reject) => loads.set(lang, reject)),
+    });
+    let failed: boolean | undefined;
+    function Probe({ hostLang }: { hostLang: string }) {
+      failed = useHostLanguage(i18n.useI18n(), hostLang).failed;
+      return null;
+    }
+    container = document.createElement("div");
+    const root = createRoot(container);
+    const render = (hostLang: string) =>
+      act(async () => {
+        root.render(
+          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+            <Probe hostLang={hostLang} />
+          </i18n.I18nProvider>,
+        );
+      });
+    await render("ko");
+    await render("fr");
+    await act(async () => loads.get("fr")!(new TypeError("Failed to fetch")));
+    expect(failed).toBe(true);
+    await act(async () => loads.get("ko")!(new TypeError("Failed to fetch")));
+    expect(failed).toBe(true);
     await act(async () => root.unmount());
   });
 

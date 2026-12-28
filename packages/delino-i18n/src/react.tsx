@@ -531,12 +531,16 @@ export function useHostLanguage(
   hostLang: string,
 ): { readonly failed: boolean; retry(): Promise<void> } {
   const [failedLang, setFailedLang] = useState<string>();
+  // `setLanguage` also rejects a superseded load, and loads can fail in any
+  // order. Only the failure of the latest attempt may be reported.
+  const latestAttempt = useRef(0);
   const retry = useCallback(async () => {
+    const attempt = ++latestAttempt.current;
     try {
       await setLanguage(hostLang);
     } catch (error) {
       console.error("host_language_load_failed", { lang: hostLang, error });
-      setFailedLang(hostLang);
+      if (attempt === latestAttempt.current) setFailedLang(hostLang);
     }
   }, [hostLang, setLanguage]);
   useEffect(() => {
