@@ -7,7 +7,7 @@
   "nav.menuLabel": "Navigation menu",
   "home.featuresHeading": "Features",
   "home.lino.badge": "Personal Assistant",
-  "home.lino.summary": "Lino remembers your notes, links, and files, watches for changes, and shows the evidence for each finding. It runs in a sandbox on your own computer.",
+  "home.lino.summary": "Lino remembers your notes, links, and files, watches for changes, and shows the evidence for each finding. Delino stores what you save, and AI tasks run in a read-only sandbox on your computer.",
   "home.lino.point1": "Save without starting a task",
   "home.lino.point2": "Find from a clue",
   "home.lino.point3": "Evidence-backed briefings",

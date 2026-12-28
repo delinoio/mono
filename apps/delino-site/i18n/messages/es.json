@@ -46,7 +46,7 @@
   "nav.privacy": "Privacidad",
   "nav.about": "Acerca de",
   "home.lino.badge": "Asistente personal",
-  "home.lino.summary": "Lino recuerda sus notas, enlaces y archivos, detecta cambios y muestra las pruebas de cada hallazgo. Se ejecuta en un sandbox en su propio equipo.",
+  "home.lino.summary": "Lino recuerda sus notas, enlaces y archivos, detecta cambios y muestra las pruebas de cada hallazgo. Delino almacena lo que usted guarda y las tareas de IA se ejecutan en un sandbox de solo lectura en su equipo.",
   "home.lino.point1": "Guardar sin iniciar tareas",
   "home.lino.point2": "Encontrar a partir de una pista",
   "home.lino.point3": "Resúmenes respaldados por pruebas",
