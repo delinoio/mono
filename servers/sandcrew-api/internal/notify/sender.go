@@ -15,6 +15,7 @@ import (
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/secrets"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type Reason string
@@ -66,9 +67,54 @@ type subscription struct {
 	Ciphertext          []byte
 }
 
+type deliveryErrorKind string
+
+const (
+	deliveryDecrypt    deliveryErrorKind = "DECRYPT"
+	deliveryKeys       deliveryErrorKind = "KEYS"
+	deliveryRequest    deliveryErrorKind = "REQUEST"
+	deliveryTransport  deliveryErrorKind = "TRANSPORT"
+	deliveryHTTPStatus deliveryErrorKind = "HTTP_STATUS"
+	deliveryDatabase   deliveryErrorKind = "DATABASE"
+	deliveryDeadline   deliveryErrorKind = "DEADLINE"
+)
+
+// A delivery failure carries only fields safe to log. The zero value indicates
+// a successful, pruned or suppressed delivery.
+type deliveryFailure struct {
+	kind       deliveryErrorKind
+	attempts   int
+	httpStatus int
+	sqlstate   string
+}
+
+func (f deliveryFailure) Error() string {
+	return "push delivery failed: " + string(f.kind)
+}
+
+func (f deliveryFailure) log(ctx context.Context, sessionID, subscriptionID string) {
+	fields := []any{"session_id", sessionID, "push_subscription_id", subscriptionID, "error_kind", string(f.kind), "attempts", f.attempts}
+	if f.kind == deliveryHTTPStatus {
+		fields = append(fields, "http_status", f.httpStatus)
+	}
+	if f.sqlstate != "" {
+		fields = append(fields, "sqlstate", f.sqlstate)
+	}
+	slog.WarnContext(ctx, "push_delivery_failed", fields...)
+}
+
+func databaseFailure(attempts int, err error) deliveryFailure {
+	failure := deliveryFailure{kind: deliveryDatabase, attempts: attempts}
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		failure.sqlstate = pg.Code
+	}
+	return failure
+}
+
 // Send reads the owner and label from the session. A deleted session or
-// an active viewer suppresses delivery, including a retry after backoff. Send
-// logs the database errors that drop a notification, so callers do not have to.
+// an active viewer suppresses delivery, including a retry after backoff. Send logs
+// dropped notifications and deliveries, so callers do not have to.
 func (s *Sender) Send(ctx context.Context, session string, reason Reason) error {
 	if s.vapid == nil {
 		return nil
@@ -107,14 +153,27 @@ func (s *Sender) Send(ctx context.Context, session string, reason Reason) error 
 		return dropped(ctx, session, reason, at, err)
 	}
 	var failures []error
-	for _, sub := range subs {
-		if err := s.deliver(ctx, sub, owner, session, payload); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
+	for i, sub := range subs {
+		var failure deliveryFailure
+		if ctx.Err() == nil {
+			failure = s.deliver(ctx, sub, owner, session, payload)
+			if failure.kind == "" {
+				continue
 			}
-			slog.WarnContext(ctx, "push_delivery_failed", "session_id", session, "push_subscription_id", sub.ID)
-			failures = append(failures, err)
 		}
+		if err := ctx.Err(); err != nil {
+			if err == context.DeadlineExceeded {
+				deadline := deliveryFailure{kind: deliveryDeadline, attempts: failure.attempts}
+				deadline.log(ctx, session, sub.ID)
+				deadline.attempts = 0
+				for _, remaining := range subs[i+1:] {
+					deadline.log(ctx, session, remaining.ID)
+				}
+			}
+			return err
+		}
+		failure.log(ctx, session, sub.ID)
+		failures = append(failures, failure)
 	}
 	return errors.Join(failures...)
 }
@@ -125,41 +184,51 @@ func dropped(ctx context.Context, session string, reason Reason, at step, err er
 	slog.WarnContext(ctx, "push_notification_failed", "session_id", session, "reason", string(reason), "step", string(at))
 	return err
 }
-func (s *Sender) deliver(ctx context.Context, sub subscription, owner, session string, payload []byte) error {
+func (s *Sender) deliver(ctx context.Context, sub subscription, owner, session string, payload []byte) deliveryFailure {
 	raw, err := s.keys.Open(secrets.Sealed{KeyID: sub.KeyID, Ciphertext: sub.Ciphertext}, secrets.Binding{OwnerUserID: owner, Kind: secrets.PushSubscription, EntityID: sub.ID})
 	if err != nil {
-		return err
+		return deliveryFailure{kind: deliveryDecrypt}
 	}
 	defer clear(raw)
 	var keys Keys
 	if json.Unmarshal(raw, &keys) != nil {
-		return errKeys
+		return deliveryFailure{kind: deliveryKeys}
 	}
+	var lastFailure deliveryFailure
 	for attempt := 0; attempt < 4; attempt++ {
 		if attempt > 0 {
 			if err := s.sleep(ctx, time.Second<<(attempt-1)); err != nil {
-				return err
+				return lastFailure
 			}
 		}
 		var active bool
 		err = s.db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id=$1 AND owner_user_id=$2)
  AND EXISTS(SELECT 1 FROM push_subscriptions WHERE push_subscription_id=$3 AND user_id=$2 AND endpoint=$4)
  AND NOT EXISTS(SELECT 1 FROM session_viewers WHERE session_id=$1 AND user_id=$2 AND heartbeat_at>=now()-interval '90 seconds')`, session, owner, sub.ID, sub.Endpoint).Scan(&active)
-		if err != nil || !active {
-			return err
-		}
-		status, err := s.post(ctx, sub.Endpoint, keys, payload)
 		if err != nil {
+			return databaseFailure(attempt, err)
+		}
+		if !active {
+			return deliveryFailure{}
+		}
+		status, kind := s.post(ctx, sub.Endpoint, keys, payload)
+		if kind != "" {
+			lastFailure = deliveryFailure{kind: kind, attempts: attempt + 1}
 			continue
 		}
+		attempts := attempt + 1
 		if status == 404 || status == 410 {
 			_, err = s.db.Pool.Exec(ctx, "DELETE FROM push_subscriptions WHERE push_subscription_id=$1 AND user_id=$2 AND endpoint=$3", sub.ID, owner, sub.Endpoint)
-			return err
-		}
-		if status >= 200 && status < 300 {
+		} else if status >= 200 && status < 300 {
 			_, err = s.db.Pool.Exec(ctx, "UPDATE push_subscriptions SET last_success_at=now() WHERE push_subscription_id=$1 AND user_id=$2", sub.ID, owner)
-			return err
+		} else {
+			lastFailure = deliveryFailure{kind: deliveryHTTPStatus, attempts: attempts, httpStatus: status}
+			continue
 		}
+		if err != nil {
+			return databaseFailure(attempts, err)
+		}
+		return deliveryFailure{}
 	}
-	return errors.New("push delivery retries exhausted")
+	return lastFailure
 }

@@ -15,12 +15,12 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -78,8 +78,8 @@ func TestPush(t *testing.T) {
 	}))
 	defer server.Close()
 	s := Sender{vapid: v, client: server.Client()}
-	if status, err := s.post(t.Context(), server.URL+"/push", keys, []byte("message")); status != 201 || err != nil {
-		t.Fatal(status, err)
+	if status, kind := s.post(t.Context(), server.URL+"/push", keys, []byte("message")); status != 201 || kind != "" {
+		t.Fatal(status, kind)
 	}
 	got := <-ch
 	if got.header.Get("TTL") != "86400" || got.header.Get("Content-Encoding") != "aes128gcm" || string(decrypt(t, receiver, auth, got.body)) != "message" {
@@ -287,35 +287,194 @@ func TestDeliveryRecords(t *testing.T) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	receiver, _ := ecdh.P256().GenerateKey(rand.Reader)
 	keys, _ := json.Marshal(Keys{encoding.EncodeToString(receiver.PublicKey().Bytes()), encoding.EncodeToString(make([]byte, 16))})
-	var calls, status atomic.Int32
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		w.WriteHeader(int(status.Load()))
+	var calls atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		call := calls.Add(1)
+		switch r.URL.Path {
+		case "/push-success":
+			w.WriteHeader(http.StatusCreated)
+		default:
+			if call < 4 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			} else {
+				w.WriteHeader(http.StatusForbidden)
+			}
+		}
 	}))
 	defer srv.Close()
+	refused := httptest.NewTLSServer(http.NotFoundHandler())
+	refused.Close()
 	s := New(d, config.Config{VAPID: &config.VAPID{PrivateKey: key}, Keys: ring}, srv.Client())
 	s.sleep = func(context.Context, time.Duration) error { return nil }
 	sub := dbtest.ID(t)
-	sealed := ring.Seal(keys, secrets.Binding{OwnerUserID: "owner", Kind: secrets.PushSubscription, EntityID: sub})
-	if _, err := d.Pool.Exec(t.Context(), "insert into push_subscriptions(push_subscription_id,user_id,endpoint,key_id,ciphertext) values ($1,'owner',$2,$3,$4)", sub, srv.URL+"/push", sealed.KeyID, sealed.Ciphertext); err != nil {
-		t.Fatal(err)
-	}
-	records := captureLogs(t)
+	for _, test := range []struct {
+		name       string
+		sessionID  string
+		endpoint   string
+		keyID      string
+		plaintext  []byte
+		setup      string
+		errorKind  string
+		attempts   int
+		httpStatus int
+		sqlstate   string
+		calls      int32
+	}{
+		{name: "missing session", sessionID: dbtest.ID(t)},
+		{name: "success", endpoint: srv.URL + "/push-success", calls: 1},
+		{name: "last HTTP status", errorKind: "HTTP_STATUS", httpStatus: 403, attempts: 4, calls: 4},
+		{name: "transport", endpoint: refused.URL + "/private-endpoint", errorKind: "TRANSPORT", attempts: 4},
+		{name: "decrypt", keyID: "private-unknown-key", errorKind: "DECRYPT"},
+		{name: "key document", plaintext: []byte("private-invalid-keys"), errorKind: "KEYS"},
+		{name: "key values", plaintext: []byte(`{"p256dh":"private-invalid-key"}`), errorKind: "KEYS", attempts: 4},
+		{name: "request", endpoint: "http://invalid.test/private-endpoint", errorKind: "REQUEST", attempts: 4},
+		{name: "database", endpoint: srv.URL + "/push-success",
+			setup:     "ALTER TABLE push_subscriptions RENAME COLUMN last_success_at TO renamed",
+			errorKind: "DATABASE", sqlstate: "42703", attempts: 1, calls: 1},
+		{name: "viewer suppression",
+			setup: "INSERT INTO session_viewers(instance_id,stream_id,session_id,user_id) SELECT 'fixture',gen_random_uuid(),session_id,owner_user_id FROM sessions"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			exec := func(sql string, args ...any) {
+				t.Helper()
+				if _, err := d.Pool.Exec(t.Context(), sql, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			calls.Store(0)
+			plaintext := test.plaintext
+			if plaintext == nil {
+				plaintext = keys
+			}
+			sealed := ring.Seal(plaintext, secrets.Binding{OwnerUserID: "owner", Kind: secrets.PushSubscription, EntityID: sub})
+			if test.keyID != "" {
+				sealed.KeyID = test.keyID
+			}
+			endpoint := test.endpoint
+			if endpoint == "" {
+				endpoint = srv.URL + "/private-endpoint"
+			}
+			exec("DELETE FROM push_subscriptions")
+			exec("INSERT INTO push_subscriptions(push_subscription_id,user_id,endpoint,key_id,ciphertext) VALUES ($1,'owner',$2,$3,$4)", sub, endpoint, sealed.KeyID, sealed.Ciphertext)
+			if test.setup != "" {
+				exec(test.setup)
+			}
 
-	if err := s.Send(t.Context(), dbtest.ID(t), TurnEnded); err != nil || calls.Load() != 0 || len(records()) != 0 {
-		t.Fatal("missing session", err, calls.Load(), records())
+			records := captureLogs(t)
+			sessionID := test.sessionID
+			if sessionID == "" {
+				sessionID = id
+			}
+			err := s.Send(t.Context(), sessionID, TurnEnded)
+			if calls.Load() != test.calls {
+				t.Fatal("push calls", calls.Load(), "want", test.calls)
+			}
+			got := records()
+			if test.errorKind == "" {
+				if err != nil || len(got) != 0 {
+					t.Fatal("delivery", err, got)
+				}
+				return
+			}
+			if err == nil || len(got) != 1 {
+				t.Fatal("failed delivery", err, got)
+			}
+			delete(got[0], "time")
+			want := map[string]any{
+				"level": "WARN", "msg": "push_delivery_failed", "session_id": id,
+				"push_subscription_id": sub, "error_kind": test.errorKind, "attempts": float64(test.attempts),
+			}
+			if test.httpStatus != 0 {
+				want["http_status"] = float64(test.httpStatus)
+			}
+			if test.sqlstate != "" {
+				want["sqlstate"] = test.sqlstate
+			}
+			if !maps.Equal(got[0], want) {
+				t.Fatal("record", got[0], "want", want)
+			}
+		})
 	}
-	status.Store(201)
-	if err := s.Send(t.Context(), id, TurnEnded); err != nil || calls.Load() != 1 || len(records()) != 0 {
-		t.Fatal("successful delivery", err, calls.Load(), records())
-	}
-	status.Store(500)
-	if err := s.Send(t.Context(), id, TurnEnded); err == nil || calls.Load() != 5 {
-		t.Fatal("failed delivery", err, calls.Load())
-	}
-	got := records()
-	if len(got) != 1 || !slices.Equal(slices.Sorted(maps.Keys(got[0])), []string{"level", "msg", "push_subscription_id", "session_id", "time"}) ||
-		got[0]["msg"] != "push_delivery_failed" || got[0]["session_id"] != id || got[0]["push_subscription_id"] != sub {
-		t.Fatal("records", got)
+}
+
+func TestInterruptedDeliveryRecords(t *testing.T) {
+	d := dbtest.New(t)
+	_, id := dbtest.Session(t, d)
+	ring, _ := secrets.ParseKeys("key:" + encoding.EncodeToString(make([]byte, 32)))
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	receiver, _ := ecdh.P256().GenerateKey(rand.Reader)
+	keys, _ := json.Marshal(Keys{encoding.EncodeToString(receiver.PublicKey().Bytes()), encoding.EncodeToString(make([]byte, 16))})
+	for _, deadline := range []bool{true, false} {
+		name := "shutdown"
+		if deadline {
+			name = "deadline"
+		}
+		t.Run(name, func(t *testing.T) {
+			var ctx context.Context
+			var cancel context.CancelFunc
+			if deadline {
+				ctx, cancel = context.WithTimeout(t.Context(), 3*time.Second)
+			} else {
+				ctx, cancel = context.WithCancel(t.Context())
+			}
+			defer cancel()
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				if !deadline {
+					cancel()
+				}
+				<-r.Context().Done()
+			}))
+			defer srv.Close()
+			s := New(d, config.Config{VAPID: &config.VAPID{PrivateKey: key}, Keys: ring}, srv.Client())
+			subs := map[string]string{}
+			for _, path := range []string{"/first-private-endpoint", "/second-private-endpoint"} {
+				sub := dbtest.ID(t)
+				subs[sub] = path
+				sealed := ring.Seal(keys, secrets.Binding{OwnerUserID: "owner", Kind: secrets.PushSubscription, EntityID: sub})
+				if _, err := d.Pool.Exec(t.Context(), "INSERT INTO push_subscriptions(push_subscription_id,user_id,endpoint,key_id,ciphertext) VALUES ($1,'owner',$2,$3,$4)", sub, srv.URL+path, sealed.KeyID, sealed.Ciphertext); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() {
+				if _, err := d.Pool.Exec(context.Background(), "DELETE FROM push_subscriptions"); err != nil {
+					t.Error(err)
+				}
+			})
+
+			records := captureLogs(t)
+			err := s.Send(ctx, id, TurnEnded)
+			got := records()
+			if !deadline {
+				if !errors.Is(err, context.Canceled) || len(got) != 0 {
+					t.Fatal("shutdown", err, got)
+				}
+				return
+			}
+			if !errors.Is(err, context.DeadlineExceeded) || len(got) != len(subs) {
+				t.Fatal("deadline", err, got)
+			}
+			attempts := map[float64]int{}
+			for _, record := range got {
+				delete(record, "time")
+				sub, _ := record["push_subscription_id"].(string)
+				count, _ := record["attempts"].(float64)
+				if _, ok := subs[sub]; !ok {
+					t.Fatal("unexpected subscription", record)
+				}
+				delete(subs, sub)
+				want := map[string]any{
+					"level": "WARN", "msg": "push_delivery_failed", "session_id": id,
+					"push_subscription_id": sub, "error_kind": "DEADLINE", "attempts": count,
+				}
+				if !maps.Equal(record, want) {
+					t.Fatal("record", record, "want", want)
+				}
+				attempts[count]++
+			}
+			if attempts[0] != 1 || attempts[1] != 1 {
+				t.Fatal("attempts by subscription", attempts)
+			}
+		})
 	}
 }

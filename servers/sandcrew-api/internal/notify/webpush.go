@@ -133,26 +133,29 @@ func pushClient() *http.Client {
 	}}
 	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DialContext: dialer.DialContext, IdleConnTimeout: time.Minute}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
-func (s *Sender) post(ctx context.Context, endpoint string, keys Keys, payload []byte) (int, error) {
+func (s *Sender) post(ctx context.Context, endpoint string, keys Keys, payload []byte) (int, deliveryErrorKind) {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || u.User != nil || strings.Contains(endpoint, "#") {
-		return 0, errors.New("invalid push endpoint")
+		return 0, deliveryRequest
 	}
 	origin, ok := weborigin.Canonical(u)
 	if !ok {
-		return 0, errors.New("invalid push origin")
+		return 0, deliveryRequest
 	}
 	header, err := authorization(s.vapid, origin)
 	if err != nil {
-		return 0, err
+		return 0, deliveryRequest
 	}
 	body, err := encrypt(keys, payload)
+	if errors.Is(err, errKeys) {
+		return 0, deliveryKeys
+	}
 	if err != nil {
-		return 0, err
+		return 0, deliveryRequest
 	}
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(body))
 	if err != nil {
-		return 0, errors.New("invalid push request")
+		return 0, deliveryRequest
 	}
 	req.Header.Set("Authorization", header)
 	req.Header.Set("Content-Encoding", "aes128gcm")
@@ -160,8 +163,8 @@ func (s *Sender) post(ctx context.Context, endpoint string, keys Keys, payload [
 	req.Header.Set("TTL", "86400")
 	res, err := s.client.Do(req)
 	if err != nil {
-		return 0, errors.New("push service unavailable")
+		return 0, deliveryTransport
 	}
 	defer res.Body.Close()
-	return res.StatusCode, nil
+	return res.StatusCode, ""
 }
