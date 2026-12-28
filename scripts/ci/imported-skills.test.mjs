@@ -1259,24 +1259,30 @@ symlinkTest(
   },
 );
 
-// A file name with bytes that are not valid UTF-8. Linux file systems accept
+// A name with bytes that are not valid UTF-8. Linux file systems accept
 // such a name; macOS and Windows reject it, so the tests skip there when the
-// file cannot be created.
-function writeRawName(t, f, relativeDirectory, nameBytes, content = "raw\n") {
-  const directory = join(f.root, relativeDirectory);
-  mkdirSync(directory, { recursive: true });
+// entry cannot be created.
+function createRawEntry(t, directory, nameBytes, create) {
+  const path = Buffer.concat([Buffer.from(`${directory}/`), nameBytes]);
   try {
-    writeFileSync(
-      Buffer.concat([Buffer.from(`${directory}/`), nameBytes]),
-      content,
-    );
+    create(path);
   } catch (error) {
     t.skip(
       `the file system rejects a name that is not valid UTF-8: ${error.code}`,
     );
-    return false;
+    return undefined;
   }
-  return true;
+  return path;
+}
+
+function writeRawName(t, f, relativeDirectory, nameBytes, content = "raw\n") {
+  const directory = join(f.root, relativeDirectory);
+  mkdirSync(directory, { recursive: true });
+  return (
+    createRawEntry(t, directory, nameBytes, (path) =>
+      writeFileSync(path, content),
+    ) !== undefined
+  );
 }
 
 const invalidName = Buffer.concat([Buffer.from("bad-"), Buffer.from([0xff])]);
@@ -1326,24 +1332,60 @@ test("verification continues past an invalid name and checks the other entries",
 
 test("an invalid directory name is reported once and its files are not listed", (t) => {
   const f = fixture(t);
-  const raw = Buffer.concat([
-    Buffer.from(`${join(f.root, SkillsDirectory, "demo")}/`),
+  const raw = createRawEntry(
+    t,
+    join(f.root, SkillsDirectory, "demo"),
     invalidName,
-  ]);
-  try {
-    mkdirSync(raw);
-    writeFileSync(Buffer.concat([raw, Buffer.from("/inner.md")]), "inner\n");
-  } catch (error) {
-    t.skip(
-      `the file system rejects a name that is not valid UTF-8: ${error.code}`,
-    );
+    mkdirSync,
+  );
+  if (raw === undefined) {
     return;
   }
+  writeFileSync(Buffer.concat([raw, Buffer.from("/inner.md")]), "inner\n");
   assert.deepEqual(
     verifyImportedSkills(f.root).map(({ kind, path }) => [kind, path]),
     [[ProblemKind.InvalidFilename, "bad-\\xff"]],
   );
 });
+
+symlinkTest(
+  "symbolic links below invalid directory names are reported",
+  (t) => {
+    const f = fixture(t);
+    const skill = join(f.root, SkillsDirectory, "demo");
+    const raw = createRawEntry(t, skill, invalidName, mkdirSync);
+    if (raw === undefined) {
+      return;
+    }
+    const belowRaw = (name) => Buffer.concat([raw, Buffer.from(`/${name}`)]);
+    const nestedRaw = Buffer.concat([belowRaw("nested/deeper/"), invalidName]);
+    mkdirSync(nestedRaw, { recursive: true });
+    symlinkSync("../rules/one.md", belowRaw("relative"));
+    symlinkSync(join(skill, "rules/one.md"), belowRaw("absolute"));
+    symlinkSync("../../../rules", belowRaw("nested/deeper/directory"));
+    symlinkSync(
+      "../missing",
+      Buffer.concat([nestedRaw, Buffer.from("/dangling")]),
+    );
+    symlinkSync("one.md", join(skill, "rules/control"));
+
+    assert.deepEqual(
+      verifyImportedSkills(f.root).map(({ kind, path }) => [kind, path]),
+      [
+        [ProblemKind.InvalidFilename, "bad-\\xff"],
+        [ProblemKind.InvalidFilename, "bad-\\xff/nested/deeper/bad-\\xff"],
+        [ProblemKind.SymlinkUnsupported, "bad-\\xff/absolute"],
+        [
+          ProblemKind.SymlinkUnsupported,
+          "bad-\\xff/nested/deeper/bad-\\xff/dangling",
+        ],
+        [ProblemKind.SymlinkUnsupported, "bad-\\xff/nested/deeper/directory"],
+        [ProblemKind.SymlinkUnsupported, "bad-\\xff/relative"],
+        [ProblemKind.SymlinkUnsupported, "rules/control"],
+      ],
+    );
+  },
+);
 
 test("an invalid name below a NOTICE directory is reported", (t) => {
   const f = fixture(t);
