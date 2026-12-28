@@ -136,10 +136,9 @@ export type RunnerProfile = Message<"delino.sandrun.v1.RunnerProfile"> & {
   priority: Priority;
 
   /**
-   * Greater than zero and at most 24 hours; at most 5 minutes for an
-   * OPENAI_CODEX integration. Must be whole milliseconds: create and masked
-   * update reject 1.000500s with invalid_argument, and 1.001s meets this
-   * precision rule.
+   * Required. Greater than zero and at most 24 hours.
+   * Must be whole milliseconds: create and masked update reject 1.000500s
+   * with invalid_argument, and 1.001s meets this precision rule.
    *
    * @generated from field: google.protobuf.Duration max_queue_wait = 15;
    */
