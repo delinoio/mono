@@ -1,16 +1,16 @@
 # DeliDev
 
-DeliDev 是一款适用于 [SandCrew](/zh-Hans/guide/sandcrew)、[SandRun](/zh-Hans/guide/sandrun) 和 [OwnSand](/zh-Hans/guide/ownsand) 的桌面应用。您可以使用它回复编程智能体、查看队列中的运行任务或恢复沙箱，无需切换浏览器标签页。任务在您组织的设备上运行。安装 DeliDev 不会将您的计算机添加到设备池。
+DeliDev 是一款桌面应用，可在一处使用 [SandCrew](/zh-Hans/guide/sandcrew)、[SandRun](/zh-Hans/guide/sandrun)、[OwnSand](/zh-Hans/guide/ownsand)、[SandFlow](/zh-Hans/guide/sandflow) 以及 [Delino Accounts](https://accounts.delino.io) 设置。无需切换浏览器标签页，即可回复编程智能体、审批工作流步骤、查看排队中的运行任务或恢复沙箱。云端会话和作业在您组织的设备上运行。[本地智能体](/zh-Hans/guide/delidev/workspace#local-agents)在您自己的计算机上运行。安装 DeliDev 不会将您的计算机添加到设备池。
 
 ## 连接您的账户
 
-1. [安装 DeliDev](/zh-Hans/guide/delidev/installation)，然后选择**登录**。应用会显示一个验证码并打开浏览器。
-2. 核对验证码和账户后再批准请求。返回 DeliDev。如果您取消或拒绝请求，或者请求已过期，请重新发起登录。
-3. 打开**会话**、**运行任务**或**环境**。选择您要在其中工作的组织。每个视图仅列出您有权使用相应产品的组织。
-4. 打开[您的工作区](/zh-Hans/guide/delidev/workspace)。如需管理访问权限或配置产品，请从应用中打开 Delino 控制台。
+1. [安装 DeliDev](/zh-Hans/guide/delidev/installation)，然后选择**使用 Delino 登录**。系统会打开您的浏览器。
+2. 完成登录后返回 DeliDev。如需停止等待，请在应用中选择**取消**。0.3.8 及更早版本还会显示一个验证码。请确认验证码和账户无误后再批准请求。
+3. 在侧边栏中选择组织。所选组织适用于所有视图。侧边栏不会显示您在该组织中无法使用的产品视图。
+4. 打开[您的工作区](/zh-Hans/guide/delidev/workspace)。
 
-退出登录只会结束应用会话，不会结束浏览器会话。DeliDev 仅在内存中保留您的登录状态。退出应用后，下次使用时需要重新登录。如果您使用的版本不支持登录，请在浏览器中使用 [Delino 控制台](https://console.delino.io)。
+退出登录只会结束应用会话，不会结束浏览器会话。桌面应用仅在内存中保留您的登录状态，因此退出应用后需要重新登录。如果您使用的版本不支持登录，请在浏览器中使用 [Delino Console](https://console.delino.io)。
 
 ## 设置偏好
 
-打开**设置**即可选择语言、查看应用版本和更改隐私设置。您可以分别选择是否参与使用情况分析和是否发送错误报告。
+首次启动时，DeliDev 会询问是否可以发送使用情况分析和错误报告。两项都不选也可以继续。打开**设置**即可选择语言和外观、更改这些隐私选项以及查看应用版本。退出登录后仍可使用**设置**。
