@@ -555,7 +555,7 @@ func TestReplaceMovesFile(t *testing.T) {
 	if err := os.WriteFile(dst, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Replace(src, dst, 0); err != nil {
+	if err := ReplaceContext(t.Context(), src, dst, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := readString(t, dst); got != "new" {

@@ -118,8 +118,8 @@ var removeRetrySleep = time.Sleep
 // Workaround: on Windows, DeleteFile fails with ERROR_SHARING_VIOLATION or
 // ERROR_ACCESS_DENIED while another program holds the file open without
 // FILE_SHARE_DELETE, for the same antivirus and indexer reasons as in
-// atomicfile.Replace. The retry applies only to the credential file removal on
-// Windows. Remove it together with the atomicfile.Replace retry.
+// atomicfile.ReplaceContext. The retry applies only to the credential file removal on
+// Windows. Remove it together with the atomicfile.ReplaceContext retry.
 func removeFile(path string) error {
 	return retryTransient(removeRetryTimeout, removeRetrySleep, func() error {
 		err := os.Remove(path)
