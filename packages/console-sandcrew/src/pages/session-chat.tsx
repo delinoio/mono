@@ -33,6 +33,7 @@ import { Textarea } from "delino-ui/textarea";
 import {
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
@@ -335,23 +336,27 @@ function OwnerChat({ session }: { session: Session }) {
         }
       />
       {signInError ? <ErrorNotice error={signInError} /> : null}
-      {transcriptState.stream.status === StreamStatus.Reconnecting ? (
-        <p className="muted" role="status">
-          {t("chat.reconnecting")}
-        </p>
-      ) : null}
-      {transcriptState.stream.status === StreamStatus.Failed ? (
-        <ErrorNotice
-          title={t("chat.liveUpdatesStopped")}
-          error={transcriptState.stream.error}
-          onRetry={transcriptState.stream.retry}
-        />
-      ) : null}
       <TranscriptView
         transcript={transcript}
         loaded={transcriptState.loaded}
         loadError={transcriptState.loadError}
         onRetry={transcriptState.retryLoad}
+        notice={
+          <>
+            {transcriptState.stream.status === StreamStatus.Reconnecting ? (
+              <p className="muted" role="status">
+                {t("chat.reconnecting")}
+              </p>
+            ) : null}
+            {transcriptState.stream.status === StreamStatus.Failed ? (
+              <ErrorNotice
+                title={t("chat.liveUpdatesStopped")}
+                error={transcriptState.stream.error}
+                onRetry={transcriptState.stream.retry}
+              />
+            ) : null}
+          </>
+        }
         composerRef={ended ? undefined : composerRef}
         answer={
           !canConfigure
@@ -542,11 +547,18 @@ export function TranscriptView({
   onRetry,
   composerRef,
   answer,
+  notice,
 }: {
   transcript: Transcript;
   loaded: boolean;
   loadError: unknown;
   onRetry: () => void;
+  /**
+   * Live-update status (reconnecting, stopped with a retry action). It renders
+   * at the end of the transcript, before the end marker, so a reader who
+   * follows new messages sees it instead of finding it far above the viewport.
+   */
+  notice?: ReactNode;
   composerRef?: RefObject<HTMLFormElement | null>;
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
 }) {
@@ -609,14 +621,24 @@ export function TranscriptView({
   }, [followEnd, loaded, transcript]);
   if (loadError !== undefined && !loaded) {
     return (
-      <ErrorNotice
-        title={t("chat.transcript.loadFailed")}
-        error={loadError}
-        onRetry={onRetry}
-      />
+      <>
+        <ErrorNotice
+          title={t("chat.transcript.loadFailed")}
+          error={loadError}
+          onRetry={onRetry}
+        />
+        {notice}
+      </>
     );
   }
-  if (!loaded) return <Loading label={t("chat.transcript.loading")} />;
+  if (!loaded) {
+    return (
+      <>
+        <Loading label={t("chat.transcript.loading")} />
+        {notice}
+      </>
+    );
+  }
   return (
     <section
       ref={chat}
@@ -630,6 +652,7 @@ export function TranscriptView({
           <ChatItemView key={item.key} item={item} actions={{ answer }} />
         ))
       )}
+      {notice}
       <div ref={end} />
     </section>
   );

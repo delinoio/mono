@@ -31,6 +31,7 @@ import {
   deletedRunnerDevSession,
   endCachedDevSession,
 } from "../dev-session-cache.ts";
+import { updateCachedRunner } from "../work-list-cache.ts";
 import { SetupEmpty } from "../components/setup.tsx";
 import {
   RunnerProfileFilter,
@@ -137,6 +138,14 @@ export function RunnersPage() {
   const list = useInfiniteQuery(listOptions);
   const remove = useMutation(WorkService.method.deleteRunner, {
     onSuccess: async (response) => {
+      // Show the confirmed deletion in the cached Runners lists before they
+      // refetch, so a failed read cannot keep the Delete action of the row.
+      await updateCachedRunner(
+        queryClient,
+        transport,
+        organizationId,
+        response.runner,
+      );
       // Hide the dev session of the deleted runner in the cached Dev Sessions
       // lists before they refetch, so a pending or failed read cannot show it
       // as active.

@@ -41,6 +41,7 @@ import { type MessageKey, useI18n, useLatestTranslate } from "../i18n.ts";
 import { usePushSubscriptions, useSessionSecrets } from "../queries.ts";
 import { useRouter } from "../router.tsx";
 import { secretNameError } from "../session-secret.ts";
+import { shouldAutoFocus } from "../viewport.ts";
 import {
   browserLabel,
   type PushEnvironment,
@@ -344,7 +345,7 @@ function SessionSecretsSection() {
             }}
             error={errors.name === undefined ? undefined : t(errors.name)}
             autoComplete="off"
-            autoFocus
+            autoFocus={shouldAutoFocus()}
           />
         )}
         <PasswordInput
@@ -357,7 +358,7 @@ function SessionSecretsSection() {
           }}
           error={errors.value === undefined ? undefined : t(errors.value)}
           autoComplete="off"
-          autoFocus={editing !== null}
+          autoFocus={editing !== null && shouldAutoFocus()}
         />
       </FormDialog>
       <ConfirmDialog

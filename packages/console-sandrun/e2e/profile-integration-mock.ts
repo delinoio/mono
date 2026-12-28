@@ -24,6 +24,10 @@ import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { createQueryClient, PAGE_SIZE } from "../src/api.ts";
 import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 import {
+  API_KEY_DISPLAY_FIXTURE,
+  apiKeyDisplayFixtures,
+} from "./api-key-display-fixture.ts";
+import {
   API_KEY_REVOKE_FIXTURE,
   apiKeyRevokeFixtures,
   withApiKeyCollision,
@@ -86,6 +90,10 @@ import {
   REQUEST_CANCELLATION_FIXTURE,
   requestCancellationFixture,
 } from "./request-cancellation-fixture.ts";
+import {
+  AUDIT_DELEGATED_FIXTURE,
+  delegatedAuditTransport,
+} from "./audit-delegated-fixture.ts";
 import {
   REQUEST_HISTORY_ORDER_FIXTURE,
   requestHistoryOrderFixtures,
@@ -212,6 +220,13 @@ export function createMockQueryClient() {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
+  if (sessionStorage.getItem(API_KEY_DISPLAY_FIXTURE) === "enabled") {
+    return createSettingsMock({
+      ...options,
+      apiKeyFixtures: apiKeyDisplayFixtures(),
+    });
+  }
+
   if (sessionStorage.getItem(API_KEY_REVOKE_FIXTURE) === "enabled") {
     return withApiKeyCollision(
       createSettingsMock({
@@ -462,6 +477,10 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     );
     window.sandrunRequestCancellationFixture = fixture;
     return transport;
+  }
+
+  if (sessionStorage.getItem(AUDIT_DELEGATED_FIXTURE) === "enabled") {
+    return delegatedAuditTransport(createSettingsMock(options));
   }
 
   if (sessionStorage.getItem(REQUEST_HISTORY_ORDER_FIXTURE) === "enabled") {

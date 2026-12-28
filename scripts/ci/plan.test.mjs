@@ -52,6 +52,7 @@ import {
   plan,
   releaseOnlyPackageDirs,
   taskPackageDirs,
+  workspaceGoDependencies,
   workspacePackageDirs,
   workspaceRoots,
 } from "./plan.mjs";
@@ -1948,6 +1949,31 @@ function goImportClosure(entries, { testsOfEntries = false } = {}) {
   }
   return [...directories];
 }
+
+test("the workspace selection covers the Go packages that its jobs read", () => {
+  // `workspace-servers` builds the command of each server package and
+  // cross-compiles the SandCrew bridge, and the Gateway dependency test of
+  // `workspace-packages` lists the imports of the `delino` Gateway CLI.
+  const commands = [
+    "cmds/sandcrew-bridge",
+    "cmds/delino-gateway",
+    ...readWorkspacePackages(root)
+      .filter(({ dir }) => dir.startsWith("servers/"))
+      .map(({ dir }) => `${dir}/cmd/${posix.basename(dir)}`),
+  ];
+  const directories = goImportClosure(commands);
+  for (const directory of directories)
+    assert.ok(isWorkspaceInput(`${directory}/example.go`), directory);
+  for (const directory of workspaceGoDependencies)
+    assert.ok(directories.includes(directory), `${directory} is not imported`);
+  for (const path of [
+    "go/uuidv7/uuidv7_test.go",
+    "go/byoa/claude/claude.go",
+    "go/sandrun/sandruntest/server.go",
+    "cmds/ownsand-agent/main.go",
+  ])
+    assert.equal(isWorkspaceInput(path), false, path);
+});
 
 test("the SandFlow worker test selection covers the Go inputs of those tests", () => {
   const rustWorkflow = readFileSync(

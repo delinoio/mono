@@ -1,6 +1,6 @@
 # Delino Gateway Cloud
 
-Choose **hosted inference** to send requests through Delino with your own provider credentials. Choose **Hybrid** to run inference at your installation and manage policy from Cloud. Both use the same `delino-gateway` command. In this preview you pay the provider directly. Cloud adds no fees.
+Choose **hosted inference** to send requests through Delino with your own provider credentials. Choose **Hybrid** to run inference at your installation and manage policy from Cloud. Both use the same `delino-gateway` command. In this preview you pay the model providers directly. Gateway Cloud also charges 0.1 credit for each successful model request in hosted inference, so link a billing account in [Delino Accounts](https://accounts.delino.io) before you send requests to a provider. Mock requests and Hybrid are not charged.
 
 ## Web console
 

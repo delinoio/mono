@@ -977,11 +977,17 @@ describe("focus after browser Back and Forward", () => {
   const sidebarLink = async (name: string) =>
     within(await sidebar()).getByRole("link", { name });
 
-  /** Opens a sidebar link the way the keyboard does, which focuses it first. */
+  /**
+   * Opens a sidebar link the way the keyboard does, which focuses it first. The
+   * navigation moves the focus to the page heading, so the user then tabs back
+   * to the link, which is the focus that Back or Forward has to deal with.
+   */
   async function follow(name: string) {
     const link = await sidebarLink(name);
     act(() => link.focus());
     await click(link);
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    act(() => link.focus());
   }
 
   async function traverse(direction: "back" | "forward") {
@@ -995,7 +1001,6 @@ describe("focus after browser Back and Forward", () => {
     renderConsole(organizationPath);
     await screen.findByRole("heading", { name: "Organization settings" });
     await follow("Settings");
-    // An in-console navigation keeps the focus on the clicked link.
     expect(document.activeElement).toBe(await sidebarLink("Settings"));
 
     await traverse("back");
@@ -1036,6 +1041,166 @@ describe("focus after browser Back and Forward", () => {
     await traverse("back");
 
     expect(document.activeElement).toBe(account);
+  });
+});
+
+describe("focus after in-console navigation", () => {
+  const sidebar = () =>
+    screen.findByRole("navigation", { name: "Organization" });
+  const sidebarLink = async (name: string) =>
+    within(await sidebar()).getByRole("link", { name });
+  const activeHeading = () => {
+    const active = document.activeElement;
+    return active instanceof HTMLHeadingElement && active.tagName === "H1"
+      ? active.textContent
+      : (active?.tagName ?? null);
+  };
+
+  test("moves the focus from the activated sidebar link to the page heading", async () => {
+    renderConsole(`/orgs/${ACME}/sessions`);
+    await screen.findByRole("heading", { level: 1, name: "Sessions" });
+    const link = await sidebarLink("Organization settings");
+    act(() => link.focus());
+    expect(document.activeElement).toBe(link);
+
+    await click(link);
+
+    await waitFor(() => expect(activeHeading()).toBe("Organization settings"));
+  });
+
+  test("moves the focus from a link in the old page to the new page heading", async () => {
+    // Globex has no session secret, so the form links to the settings.
+    renderConsole(`/orgs/${MOCK_IDS.globex}/sessions/new`);
+    const add = await screen.findByRole("link", {
+      name: "Add one in your settings",
+    });
+    act(() => add.focus());
+
+    await click(add);
+
+    await waitFor(() => expect(activeHeading()).toBe("Settings"));
+  });
+
+  test("keeps a field that the new page focused itself", async () => {
+    renderConsole(`/orgs/${ACME}/sessions`);
+    await screen.findByRole("heading", { level: 1, name: "Sessions" });
+    const link = await sidebarLink("New session");
+    act(() => link.focus());
+
+    await click(link);
+
+    const message = await screen.findByLabelText(/first message/i);
+    await waitFor(() => expect(document.activeElement).toBe(message));
+  });
+
+  test("does not take the focus when the page loads", async () => {
+    renderConsole(`/orgs/${ACME}/sessions`);
+    await screen.findByRole("heading", { level: 1, name: "Sessions" });
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("leaves the focus alone when the user moved it before the heading appeared", async () => {
+    renderConsole(`/orgs/${ACME}/sessions`);
+    await screen.findByRole("heading", { level: 1, name: "Sessions" });
+    const link = await sidebarLink("Organization settings");
+    act(() => link.focus());
+    await click(link);
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Organization settings",
+    });
+    const other = await sidebarLink("Sessions");
+    act(() => other.focus());
+    await settle();
+    expect(document.activeElement).toBe(other);
+  });
+});
+
+describe("navigation to the URL that is already shown", () => {
+  const settingsPath = `/orgs/${ACME}/settings`;
+
+  test("adds no history entry when the active sidebar link is activated again", async () => {
+    renderConsole(`/orgs/${ACME}/sessions`);
+    const nav = await screen.findByRole("navigation", { name: "Organization" });
+    await click(within(nav).getByRole("link", { name: "Settings" }));
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    const length = window.history.length;
+
+    await click(within(nav).getByRole("link", { name: "Settings" }));
+    await click(within(nav).getByRole("link", { name: "Settings" }));
+
+    expect(window.location.pathname).toBe(settingsPath);
+    expect(window.history.length).toBe(length);
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+  });
+
+  test("still adds an entry for another path or another query", async () => {
+    function Buttons() {
+      const { navigate, route } = useRouter();
+      return (
+        <>
+          <p data-testid="route">{route.id}</p>
+          <button type="button" onClick={() => navigate(settingsPath)}>
+            plain
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate(`${settingsPath}?tab=push`)}
+          >
+            query
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate(`${settingsPath}/organization`)}
+          >
+            other
+          </button>
+        </>
+      );
+    }
+    window.history.replaceState(null, "", settingsPath);
+    render(
+      <RouterProvider>
+        <Buttons />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    await click(screen.getByRole("button", { name: "plain" }));
+    expect(window.history.length).toBe(before);
+    await click(screen.getByRole("button", { name: "query" }));
+    expect(window.history.length).toBe(before + 1);
+    expect(window.location.search).toBe("?tab=push");
+    await click(screen.getByRole("button", { name: "query" }));
+    expect(window.history.length).toBe(before + 1);
+    await click(screen.getByRole("button", { name: "other" }));
+    expect(window.history.length).toBe(before + 2);
+  });
+
+  test("compares the mounted form of the path in a mounted console", async () => {
+    const mount = { slug: "acme", organizationId: ACME };
+    function Buttons() {
+      const { navigate } = useRouter();
+      return (
+        <button type="button" onClick={() => navigate(settingsPath)}>
+          settings
+        </button>
+      );
+    }
+    window.history.replaceState(null, "", `/acme/sandcrew/settings`);
+    render(
+      <RouterProvider mount={mount}>
+        <Buttons />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    await click(screen.getByRole("button", { name: "settings" }));
+    expect(window.location.pathname).toBe("/acme/sandcrew/settings");
+    expect(window.history.length).toBe(before);
   });
 });
 
@@ -3629,6 +3794,55 @@ describe("chat view", () => {
     // The session can change between its load and the subscription, and
     // the stream does not replay session changes.
     await waitFor(() => expect(gets()).toBeGreaterThan(1));
+  });
+
+  test("shows a stopped chat stream inside the transcript, before its end", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const transport: Transport = {
+      ...base,
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        // The stream ends with a terminal error after it caught up.
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              yield message;
+              if ((message as WatchSessionResponse).event.case === "caughtUp") {
+                throw new ConnectError("gone", Code.NotFound);
+              }
+            }
+          })(),
+        };
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    const notice = await within(transcript).findByRole("alert");
+    expect(notice.textContent).toContain("Live updates stopped.");
+    // A reader who follows the end of a long chat sees the notice there, so
+    // it follows the last message and precedes the end marker. A second
+    // notice above the transcript would be out of view.
+    expect(
+      screen
+        .getAllByRole("alert")
+        .filter((alert) => alert.textContent?.includes("Live updates stopped")),
+    ).toEqual([notice]);
+    const last = transcript.lastElementChild!;
+    expect(notice.nextElementSibling).toBe(last);
+    expect(last.childElementCount).toBe(0);
+    expect(
+      within(transcript)
+        .getAllByRole("article")
+        .at(-1)!
+        .compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      within(notice).getByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
   });
 
   test("shows every kind of transcript event", async () => {
@@ -7020,6 +7234,44 @@ describe("settings", () => {
     expect(await screen.findByText("Settings saved")).toBeTruthy();
   });
 
+  test("keeps a profile that another admin allowed while the list has unsaved edits", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const otherAdmin = createClient(OrganizationService, base);
+    const { transport, calls } = recording(base);
+    const queryClient = testQueryClient();
+    const allow = (ids: string[]) =>
+      otherAdmin.updateOrganizationSettings({
+        organizationId: ACME,
+        settings: { allowedRunnerProfileIds: ids },
+        updateMask: { paths: ["allowed_runner_profile_ids"] },
+      });
+    await allow([MOCK_IDS.deletedProfile]);
+    renderConsole(`/orgs/${ACME}/settings/organization`, {
+      transport,
+      queryClient,
+    });
+    await click(await screen.findByRole("checkbox", { name: "Linux 4 vCPU" }));
+    await allow([MOCK_IDS.deletedProfile, MOCK_IDS.macosProfile]);
+    await act(async () => invalidateServices(queryClient, OrganizationService));
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.method === "GetOrganizationSettings").length,
+      ).toBeGreaterThan(1),
+    );
+    await click(screen.getByRole("button", { name: "Save settings" }));
+    const update = calls.find((c) => c.method === "UpdateOrganizationSettings")!
+      .input as {
+      updateMask: { paths: string[] };
+      settings: { allowedRunnerProfileIds: string[] };
+    };
+    expect(update.updateMask.paths).toEqual(["allowed_runner_profile_ids"]);
+    expect(update.settings.allowedRunnerProfileIds).toEqual([
+      MOCK_IDS.deletedProfile,
+      MOCK_IDS.macosProfile,
+      MOCK_IDS.linuxProfile,
+    ]);
+  });
+
   test.each([
     ["1", 60n],
     ["1440", 86400n],
@@ -7948,6 +8200,74 @@ describe("transcript scrolling", () => {
     } finally {
       Element.prototype.scrollIntoView = original;
     }
+  });
+});
+
+describe("transcript notice", () => {
+  const exchanges = (count: number) =>
+    buildTranscript(
+      Array.from({ length: count }, (_, index) =>
+        create(TranscriptEventSchema, {
+          sequence: BigInt(index + 1),
+          event: {
+            case: "agentMessageChunk",
+            value: {
+              content: { block: { case: "text", value: `Reply ${index}` } },
+            },
+          },
+        }),
+      ),
+    );
+
+  test("scrolls a notice at the end of a long chat into view with the end marker", () => {
+    const scrolls: Element[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function () {
+      scrolls.push(this);
+    };
+    try {
+      const { container } = render(
+        <TranscriptView
+          transcript={exchanges(64)}
+          loaded
+          loadError={undefined}
+          onRetry={() => {}}
+          notice={<p role="alert">Live updates stopped.</p>}
+        />,
+      );
+      const chat = container.querySelector(".chat")!;
+      const alert = within(chat as HTMLElement).getByRole("alert");
+      // The notice sits between the last message and the end marker that the
+      // view scrolls to, never above the first message.
+      expect(chat.lastElementChild!.previousElementSibling).toBe(alert);
+      expect(scrolls.at(-1)).toBe(chat.lastElementChild);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  test("keeps the notice while the transcript loads or fails to load", () => {
+    const notice = <p role="alert">Live updates stopped.</p>;
+    const { rerender } = render(
+      <TranscriptView
+        transcript={exchanges(0)}
+        loaded={false}
+        loadError={undefined}
+        onRetry={() => {}}
+        notice={notice}
+      />,
+    );
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    rerender(
+      <TranscriptView
+        transcript={exchanges(0)}
+        loaded={false}
+        loadError={new ConnectError("down", Code.Unavailable)}
+        onRetry={() => {}}
+        notice={notice}
+      />,
+    );
+    expect(screen.getAllByRole("alert").length).toBe(2);
   });
 });
 

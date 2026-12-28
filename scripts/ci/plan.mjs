@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { posix } from "node:path";
 import { changedTests } from "./flaky-test.mjs";
 import { ComparisonEvent } from "./comparison.mjs";
 import { emptyTreeSha } from "./empty-comparison.mjs";
@@ -373,6 +374,40 @@ const workspaceExternalInputs = new Set([
   "scripts/ci/server-notices.sh",
 ]);
 
+// Go packages outside the directories that select the workspace jobs anyway,
+// whose non-test sources those jobs read: `workspace-servers` compiles the
+// server binaries and cross-compiles `cmds/sandcrew-bridge` for every release
+// target (no Go job builds or vets linux/arm64), and the Gateway dependency
+// test lists the imports of `cmds/delino-gateway`. The planner test derives
+// this list from the Go imports of those commands.
+export const workspaceGoDependencies = new Set([
+  "cmds/internal/credstore",
+  "cmds/ownsand-agent/internal/releasekeys",
+  "cmds/ownsand-agent/releasemanifest",
+  "go/byoa/acp",
+  "go/byoa/acp/wire",
+  "go/byoa/agent",
+  "go/ownsand",
+  "go/ownsand/datapath",
+  "go/ownsand/relaybinding",
+  "go/ownsand/validate",
+  "go/sandrun",
+  "go/uuidv7",
+  "internal/backoff",
+  "internal/fsutil",
+  "internal/loglevel",
+  "internal/procgroup",
+  "internal/semver",
+]);
+
+function isWorkspaceGoDependency(path) {
+  return (
+    path.endsWith(".go") &&
+    !path.endsWith("_test.go") &&
+    workspaceGoDependencies.has(posix.dirname(path))
+  );
+}
+
 // Any path inside a workspace package (under a workspace root or a single
 // package directory with tasks), or a root input of its tasks, selects the
 // `workspace-packages` and `workspace-servers` jobs. Together they run the
@@ -388,6 +423,7 @@ export function isWorkspaceInput(path) {
     isGatewaySource(path) ||
     path.startsWith("internal/atomicfile/") ||
     path.startsWith("internal/logto/") ||
+    isWorkspaceGoDependency(path) ||
     isPnpmPatchInput(path) ||
     path === workspaceNodeHelper ||
     path === relayDigestVectors ||

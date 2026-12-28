@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useRef, useState, type SubmitEvent } from "react";
+import { asArray, asRecord, BadgeTone } from "./format";
+import { type Values } from "./operations";
+import { t } from "./i18n";
+import { Badge } from "./ui";
+
+enum RouteTarget {
+  Provider = "Provider",
+  Pool = "Pool",
+}
+
+// Zero keeps the limit of the model, which a pool always takes from the catalog.
+const defaultContext: Record<RouteTarget, string> = {
+  [RouteTarget.Provider]: "8192",
+  [RouteTarget.Pool]: "0",
+};
+
+interface RouteDraft {
+  id: number;
+  Target: RouteTarget;
+  Provider: string;
+  Pool: string;
+  Key: string;
+  Model: string;
+  Context: string;
+  Features: string;
+  InputUSD: string;
+  OutputUSD: string;
+  Free: boolean;
+  // Stored route settings that the form does not show.
+  hidden: Values;
+}
+
+function emptyRoute(id: number): RouteDraft {
+  return {
+    id,
+    Target: RouteTarget.Provider,
+    Provider: "",
+    Pool: "",
+    Key: "",
+    Model: "",
+    Context: defaultContext[RouteTarget.Provider],
+    Features: "",
+    InputUSD: "",
+    OutputUSD: "",
+    Free: false,
+    hidden: {},
+  };
+}
+
+function routeDraft(route: Values, id: number): RouteDraft {
+  const {
+    Provider,
+    Pool,
+    Key,
+    Model,
+    Context,
+    Features,
+    InputUSD,
+    OutputUSD,
+    Free,
+    ...hidden
+  } = route;
+  return {
+    id,
+    Target: Pool ? RouteTarget.Pool : RouteTarget.Provider,
+    Provider: String(Provider ?? ""),
+    Pool: String(Pool ?? ""),
+    Key: String(Key ?? ""),
+    Model: String(Model ?? ""),
+    Context: Context != null ? String(Context) : "8192",
+    Features: Array.isArray(Features) ? Features.join(", ") : "",
+    InputUSD: String(InputUSD ?? ""),
+    OutputUSD: String(OutputUSD ?? ""),
+    Free: Boolean(Free),
+    hidden,
+  };
+}
+
+// Price overrides that the form does not show. A free route rejects a nonzero one.
+const hiddenRates = [
+  "CachedUSD",
+  "CacheWriteUSD",
+  "Tiers",
+  "ReasoningUSD",
+  "ImageUSD",
+  "AudioSecondUSD",
+  "VideoSecondUSD",
+];
+
+// The pool selects the account, so its route cannot set these fields.
+const providerFields = [
+  "Provider",
+  "Key",
+  "Version",
+  "Region",
+  "RetentionDays",
+  "KeyPriority",
+  "Weight",
+];
+
+export function AliasRouteBuilder({
+  initial,
+  pending,
+  statusFeedback,
+  validationField,
+  onCancel,
+  onSubmitParams,
+}: {
+  initial?: Record<string, string>;
+  pending: boolean;
+  statusFeedback: React.ReactNode;
+  validationField?: string;
+  onCancel: () => void;
+  onSubmitParams: (params: Values) => void;
+}) {
+  const nextRouteId = useRef(0);
+  const submittedRouteIds = useRef<number[]>([]);
+  const [name, setName] = useState(initial?.Name ?? "");
+  // The alias as stored before this edit. alias.set replaces the whole alias, so
+  // the submission carries every setting that the form does not show.
+  const [stored] = useState(() =>
+    asRecord(initial?.Alias ? JSON.parse(initial.Alias) : {}),
+  );
+  const [routes, setRoutes] = useState<RouteDraft[]>(() => {
+    const drafts = asArray(stored.Routes);
+    return drafts.length
+      ? drafts.map((route) => routeDraft(route, nextRouteId.current++))
+      : [emptyRoute(nextRouteId.current++)];
+  });
+  const [localError, setLocalError] = useState("");
+  const routeField = validationField?.match(/^\/Routes\/(\d+)\/([^/]+)$/);
+  const submittedRouteId = routeField
+    ? submittedRouteIds.current[Number(routeField[1])]
+    : undefined;
+  const validatedRoute = routes.find((route) => route.id === submittedRouteId);
+  const invalidField = routeField?.[2];
+  const hidesRouteError =
+    routeField &&
+    (!validatedRoute ||
+      (invalidField !== undefined &&
+        providerFields.includes(invalidField) &&
+        validatedRoute.Target !== RouteTarget.Provider) ||
+      (invalidField === "Pool" && validatedRoute.Target !== RouteTarget.Pool));
+
+  function updateRoute(index: number, patch: Partial<RouteDraft>) {
+    setRoutes((current) =>
+      current.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+    );
+  }
+
+  function retarget(index: number, route: RouteDraft, Target: RouteTarget) {
+    const untouched = route.Context === defaultContext[route.Target];
+    updateRoute(index, {
+      Target,
+      ...(untouched && { Context: defaultContext[Target] }),
+    });
+  }
+
+  function moveRoute(index: number, delta: number) {
+    setRoutes((current) => {
+      const target = index + delta;
+      if (target < 0 || target >= current.length) return current;
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
+
+  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError("");
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setLocalError(t("aliasForm.checkName"));
+      return;
+    }
+    const built: Values[] = [];
+    for (let i = 0; i < routes.length; i++) {
+      const r = routes[i];
+      const pooled = r.Target === RouteTarget.Pool;
+      const target = r[r.Target].trim();
+      if (!target || !r.Model.trim()) {
+        setLocalError(
+          t("dialog.routeIncomplete", {
+            number: i + 1,
+            target: t(pooled ? "dialog.routePool" : "dialog.routeProvider"),
+          }),
+        );
+        return;
+      }
+      const ctx = Number(r.Context.trim() || defaultContext[r.Target]);
+      if (!Number.isSafeInteger(ctx) || ctx < 0) {
+        setLocalError(t("aliasForm.routeNeedsAWholeNumber", { number: i + 1 }));
+        return;
+      }
+      const entry: Values = {
+        ...r.hidden,
+        [r.Target]: target,
+        Model: r.Model.trim(),
+        Context: ctx,
+      };
+      if (pooled) for (const field of providerFields) delete entry[field];
+      else if (r.Key.trim()) entry.Key = r.Key.trim();
+      if (r.Features.trim()) {
+        const parts = r.Features.split(",").map((s) => s.trim());
+        if (parts.includes("")) {
+          setLocalError(
+            t("aliasForm.removeEmptyEntriesInRoute", { number: i + 1 }),
+          );
+          return;
+        }
+        entry.Features = parts;
+      }
+      if (r.InputUSD.trim()) entry.InputUSD = r.InputUSD.trim();
+      if (r.OutputUSD.trim()) entry.OutputUSD = r.OutputUSD.trim();
+      if (r.Free) {
+        entry.Free = true;
+        for (const rate of hiddenRates) {
+          if (Number(entry[rate] || 0) !== 0) delete entry[rate];
+        }
+      }
+      built.push(entry);
+    }
+    const orphaned = asArray(stored.Rules).find(
+      (rule) => !built.some((entry) => entry.Model === rule.Model),
+    );
+    if (orphaned) {
+      setLocalError(
+        t("aliasForm.routingRulePrefersModelKeep", {
+          name: String(orphaned.Name),
+          model: String(orphaned.Model),
+        }),
+      );
+      return;
+    }
+    submittedRouteIds.current = routes.map((route) => route.id);
+    onSubmitParams({ ...stored, Name: trimmedName, Routes: built });
+  }
+
+  return (
+    <form autoComplete="off" onSubmit={handleSubmit}>
+      <label>
+        <span>{t("aliasForm.aliasName")}</span>
+        <input
+          name="Name"
+          required
+          spellCheck={false}
+          placeholder="coding-primary"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <div className="route-builder-list">
+        {routes.map((route, index) => (
+          <fieldset className="route-builder-card" key={route.id}>
+            <div className="route-builder-head">
+              <div className="row">
+                <Badge
+                  tone={index === 0 ? BadgeTone.Accent : BadgeTone.Neutral}
+                >
+                  {index === 0
+                    ? t("common.n1Primary")
+                    : t("aliasForm.fallback", { number: index + 1 })}
+                </Badge>
+              </div>
+              <div className="row">
+                {index > 0 && (
+                  <button
+                    type="button"
+                    className="ghost small"
+                    onClick={() => moveRoute(index, -1)}
+                  >
+                    {t("aliasForm.moveUp")}
+                  </button>
+                )}
+                {index < routes.length - 1 && (
+                  <button
+                    type="button"
+                    className="ghost small"
+                    onClick={() => moveRoute(index, 1)}
+                  >
+                    {t("aliasForm.moveDown")}
+                  </button>
+                )}
+                {routes.length > 1 && (
+                  <button
+                    type="button"
+                    className="danger-subtle small"
+                    onClick={() =>
+                      setRoutes((curr) => curr.filter((_, i) => i !== index))
+                    }
+                  >
+                    {t("aliasForm.remove")}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="form-grid-2">
+              <label>
+                <span>{t("aliasForm.routeTo")}</span>
+                <select
+                  value={route.Target}
+                  onChange={(e) =>
+                    retarget(index, route, e.target.value as RouteTarget)
+                  }
+                >
+                  <option value={RouteTarget.Provider}>
+                    {t("common.provider")}
+                  </option>
+                  <option value={RouteTarget.Pool}>
+                    {t("aliasForm.accountPool")}
+                  </option>
+                </select>
+              </label>
+              {route.Target === RouteTarget.Pool ? (
+                <label>
+                  <span>{t("aliasForm.poolName")}</span>
+                  <input
+                    required
+                    spellCheck={false}
+                    placeholder="coding-pool"
+                    value={route.Pool}
+                    onChange={(e) =>
+                      updateRoute(index, { Pool: e.target.value })
+                    }
+                  />
+                </label>
+              ) : (
+                <label>
+                  <span>{t("aliasForm.providerName")}</span>
+                  <input
+                    required
+                    spellCheck={false}
+                    placeholder="openai"
+                    value={route.Provider}
+                    onChange={(e) =>
+                      updateRoute(index, { Provider: e.target.value })
+                    }
+                  />
+                </label>
+              )}
+              <label>
+                <span>{t("aliasForm.upstreamModel")}</span>
+                <input
+                  required
+                  spellCheck={false}
+                  placeholder="gpt-5"
+                  value={route.Model}
+                  onChange={(e) =>
+                    updateRoute(index, { Model: e.target.value })
+                  }
+                />
+              </label>
+              {route.Target === RouteTarget.Provider && (
+                <label>
+                  <span>{t("aliasForm.providerKeyNameOptional")}</span>
+                  <input
+                    spellCheck={false}
+                    placeholder="prod-openai"
+                    value={route.Key}
+                    onChange={(e) =>
+                      updateRoute(index, { Key: e.target.value })
+                    }
+                  />
+                </label>
+              )}
+              <label>
+                <span>
+                  {route.Target === RouteTarget.Pool
+                    ? t("aliasForm.contextLimitInTokens0")
+                    : t("aliasForm.contextLimitInTokens")}
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  value={route.Context}
+                  onChange={(e) =>
+                    updateRoute(index, { Context: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                <span>{t("aliasForm.inputUsdPerTokenOptional")}</span>
+                <input
+                  spellCheck={false}
+                  placeholder="0.0000025"
+                  value={route.InputUSD}
+                  onChange={(e) =>
+                    updateRoute(index, { InputUSD: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                <span>{t("aliasForm.outputUsdPerTokenOptional")}</span>
+                <input
+                  spellCheck={false}
+                  placeholder="0.00001"
+                  value={route.OutputUSD}
+                  onChange={(e) =>
+                    updateRoute(index, { OutputUSD: e.target.value })
+                  }
+                />
+              </label>
+            </div>
+            <div className="form-grid-2">
+              <label>
+                <span>{t("aliasForm.featuresCommaSeparatedOptional")}</span>
+                <input
+                  spellCheck={false}
+                  placeholder="tools, vision"
+                  value={route.Features}
+                  onChange={(e) =>
+                    updateRoute(index, { Features: e.target.value })
+                  }
+                />
+              </label>
+              <label className="field-check">
+                <span>{t("aliasForm.thisModelIsFreeOptional")}</span>
+                <input
+                  type="checkbox"
+                  checked={route.Free}
+                  onChange={(e) =>
+                    updateRoute(index, { Free: e.target.checked })
+                  }
+                />
+              </label>
+            </div>
+          </fieldset>
+        ))}
+      </div>
+      <div>
+        <button
+          type="button"
+          className="secondary small"
+          onClick={() =>
+            setRoutes((curr) => [...curr, emptyRoute(nextRouteId.current++)])
+          }
+        >
+          {t("aliasForm.addFallbackRoute")}
+        </button>
+      </div>
+      {localError && (
+        <p className="notice" role="alert">
+          {localError}
+        </p>
+      )}
+      {!hidesRouteError && statusFeedback}
+      <div className="dialog-footer">
+        <button
+          type="button"
+          className="secondary"
+          disabled={pending}
+          onClick={onCancel}
+        >
+          {t("common.cancel")}
+        </button>
+        <button className="primary" disabled={pending}>
+          {t("common.bindAlias")}
+        </button>
+      </div>
+    </form>
+  );
+}

@@ -38,6 +38,7 @@ import {
   canceledDevSession,
   endCachedDevSession,
 } from "../dev-session-cache.ts";
+import { updateCachedRequest } from "../work-list-cache.ts";
 import { SetupEmpty } from "../components/setup.tsx";
 import {
   RunnerProfileFilter,
@@ -201,6 +202,14 @@ export function RequestsPage() {
   });
   const cancel = useMutation(WorkService.method.cancelRequest, {
     onSuccess: async (response) => {
+      // Show the confirmed cancellation in the cached Requests lists before
+      // they refetch, so a failed read cannot keep the Cancel action of the row.
+      await updateCachedRequest(
+        queryClient,
+        transport,
+        organizationId,
+        response.request,
+      );
       // Hide the canceled dev session in the cached Dev Sessions lists before
       // they refetch, so a pending or failed read cannot show it as active.
       await endCachedDevSession(

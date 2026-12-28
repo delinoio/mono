@@ -188,7 +188,14 @@ export function RouterProvider({
         return;
       }
       const target = url.pathname + url.search + url.hash;
-      if (options.replace) {
+      // Opening the URL that is already shown adds no history entry, so Back
+      // still leaves for the preceding distinct page.
+      const showsTarget =
+        target ===
+        window.location.pathname +
+          window.location.search +
+          window.location.hash;
+      if (options.replace || showsTarget) {
         window.history.replaceState(null, "", target);
       } else {
         window.history.pushState(null, "", target);

@@ -43,6 +43,7 @@ import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
 import { updateSessionPages } from "./pages/session-list.tsx";
 import {
   draftFromSettings,
+  mergeDraft,
   settingsUpdate,
   validateDraft,
 } from "./pages/settings-organization.tsx";
@@ -523,6 +524,106 @@ describe("transcript", () => {
       response: expect.objectContaining({ autoApproved: true }),
     });
     expect(isTurnRunning(t)).toBe(true);
+  });
+
+  test("keeps the tool calls of a previous bridge when an ID is reused", () => {
+    const t = buildTranscript(
+      events(
+        {
+          case: "toolCall",
+          value: {
+            toolCallId: "t1",
+            title: "Read file",
+            kind: ToolKind.READ,
+            status: ToolCallStatus.COMPLETED,
+            rawOutput: "old output",
+          },
+        },
+        {
+          case: "turnEnded",
+          value: { stopReason: StopReason.END_TURN },
+        },
+        { case: "hello", value: {} },
+        {
+          case: "toolCall",
+          value: {
+            toolCallId: "t1",
+            title: "Next file",
+            kind: ToolKind.READ,
+            status: ToolCallStatus.PENDING,
+          },
+        },
+        {
+          case: "toolCallUpdate",
+          value: { toolCallId: "t1", status: ToolCallStatus.IN_PROGRESS },
+        },
+      ),
+    );
+    expect(t.items.map((i) => i.kind)).toEqual([
+      ChatItemKind.ToolCall,
+      ChatItemKind.TurnEnded,
+      ChatItemKind.ToolCall,
+    ]);
+    expect(t.items[0]).toMatchObject({
+      title: "Read file",
+      status: ToolCallStatus.COMPLETED,
+      rawOutput: "old output",
+    });
+    expect(t.items[2]).toMatchObject({
+      title: "Next file",
+      status: ToolCallStatus.IN_PROGRESS,
+      rawOutput: "",
+    });
+  });
+
+  test("closes the permission requests of a previous bridge at hello", () => {
+    const t = buildTranscript(
+      events(
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p1", toolCallId: "t1" },
+        },
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p2", toolCallId: "t2" },
+        },
+        {
+          case: "permissionResponse",
+          value: {
+            permissionRequestId: "p2",
+            outcome: PermissionOutcome.SELECTED,
+            optionId: "a",
+          },
+        },
+        { case: "hello", value: {} },
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p3", toolCallId: "t3" },
+        },
+      ),
+    );
+    expect(t.pendingPermissionIds).toEqual(["p3"]);
+    expect(t.items).toHaveLength(3);
+    expect(t.items[0]).toMatchObject({
+      kind: ChatItemKind.Permission,
+      permissionRequestId: "p1",
+      response: expect.objectContaining({
+        permissionRequestId: "p1",
+        outcome: PermissionOutcome.CANCELLED,
+      }),
+    });
+    // An answered request keeps its recorded answer.
+    expect(t.items[1]).toMatchObject({
+      permissionRequestId: "p2",
+      response: expect.objectContaining({
+        outcome: PermissionOutcome.SELECTED,
+        optionId: "a",
+      }),
+    });
+    expect(t.items[2]).toMatchObject({
+      permissionRequestId: "p3",
+      response: undefined,
+    });
   });
 
   describe("activity of a session state", () => {
@@ -1269,6 +1370,58 @@ describe("organization settings", () => {
     ]);
     expect(unlimited?.settings.pausedSessionRetention).toEqual({
       retention: { case: "unlimited", value: true },
+    });
+  });
+
+  describe("merging the allowed runner profiles", () => {
+    const profiles = (...ids: string[]) => ({
+      ...saved,
+      allowedRunnerProfileIds: ids,
+    });
+    const none = { pauseDelay: false, retentionDays: false };
+    const merged = (draft: string[], incoming: string[], base = ["a"]) =>
+      mergeDraft(
+        profiles(...base),
+        profiles(...draft),
+        profiles(...incoming),
+        none,
+      ).allowedRunnerProfileIds;
+
+    test("keeps a profile that another admin added next to a local addition", () => {
+      expect(merged(["a", "b"], ["a", "c"])).toEqual(["a", "c", "b"]);
+    });
+
+    test("follows the incoming list when the local list is unedited", () => {
+      expect(merged(["a"], ["a", "c"])).toEqual(["a", "c"]);
+      expect(merged(["a"], [])).toEqual([]);
+    });
+
+    test("applies a removal by another admin and keeps a local addition", () => {
+      expect(merged(["a", "b", "x"], ["a", "b"], ["a", "b"])).toEqual([
+        "a",
+        "b",
+        "x",
+      ]);
+      expect(merged(["a", "b", "c"], ["a", "c"], ["a", "b", "c"])).toEqual([
+        "a",
+        "c",
+      ]);
+    });
+
+    test("keeps a local removal while another admin adds a profile", () => {
+      expect(merged([], ["a", "c"])).toEqual(["c"]);
+    });
+
+    test("does not duplicate a profile that both sides added", () => {
+      expect(merged(["a", "b"], ["a", "b", "c"])).toEqual(["a", "b", "c"]);
+    });
+
+    test("sends the merged list after the merge", () => {
+      const incoming = profiles("a", "c");
+      const draft = mergeDraft(saved, profiles("a", "b"), incoming, none);
+      expect(
+        settingsUpdate(incoming, draft)?.settings.allowedRunnerProfileIds,
+      ).toEqual(["a", "c", "b"]);
     });
   });
 

@@ -54,6 +54,14 @@ a:where(:not(.dui-button)):focus-visible {
   border-radius: 4px;
 }
 
+/* A link inside running text is underlined at all times, so it is not marked
+   by color alone. The class selector beats the zero-specificity `a:where()`
+   rules above without adding a global `a` rule. */
+.inline-link {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.875em;

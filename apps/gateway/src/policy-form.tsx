@@ -1,0 +1,614 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { asArray, asRecord } from "./format";
+import {
+  execute,
+  friendly,
+  helpOf,
+  type Session,
+  type Values,
+} from "./operations";
+import { t } from "./i18n";
+
+const guidedLimits = [
+  "Budget",
+  "RPM",
+  "Concurrency",
+  "Requests",
+  "Tokens",
+] as const;
+const guidedLists = ["Models", "Providers"] as const;
+type GuidedList = (typeof guidedLists)[number];
+type GuidedField = (typeof guidedLimits)[number] | GuidedList;
+
+/** The objects of a policy that the advanced mode shows as JSON. */
+const policyObjects = ["Limits", "Access"] as const;
+type PolicyObject = (typeof policyObjects)[number];
+const policyObjectLabels = {
+  Limits: "policyForm.limitsJson",
+  Access: "policyForm.accessRulesJson",
+  Guard: "policyForm.contentAndToolRulesJson",
+} as const;
+const policyListLabels = {
+  Models: "policies.allowedModels",
+  Providers: "policies.allowedProviders",
+} as const;
+
+/** The edits of one object of the policy, which both editor modes show. */
+interface ObjectEdit {
+  /** The JSON that replaces the stored object. Without it, that object stays. */
+  json?: string;
+  /** The guided inputs that changed after `json` and apply on top of it. */
+  inputs: Partial<Record<GuidedField, string>>;
+  /** The JSON as typed in the advanced mode, until the guided mode opens. */
+  typed?: string;
+}
+
+/** The edits of the policy form. */
+interface PolicyDraft {
+  Limits: ObjectEdit;
+  Access: ObjectEdit;
+  Guard: string;
+}
+
+function emptyDraft(): PolicyDraft {
+  // A guard pattern can contain the text that it matches, so the form never
+  // shows the stored rules. An empty input keeps them.
+  return { Limits: { inputs: {} }, Access: { inputs: {} }, Guard: "" };
+}
+
+const isList = (field: GuidedField): field is GuidedList =>
+  (guidedLists as readonly string[]).includes(field);
+const objectOf = (field: GuidedField): PolicyObject =>
+  isList(field) ? "Access" : "Limits";
+const prettyJson = (value: unknown) => JSON.stringify(value, null, 2);
+
+/** Checks numeric limits, including amounts inside budget windows. */
+function hasUnsafeLimit(value: unknown): boolean {
+  if (typeof value === "number") return !Number.isSafeInteger(value);
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Object.values(value).some(hasUnsafeLimit)
+  );
+}
+
+function parsePolicyObject(
+  field: keyof typeof policyObjectLabels,
+  json: string,
+): Values {
+  let value: unknown;
+  try {
+    value = JSON.parse(json || "{}");
+  } catch {
+    // Use the same localized guidance for syntax and shape errors.
+  }
+  const record = asRecord(value);
+  const label = t(policyObjectLabels[field]);
+  if (record !== value)
+    throw Error(t("policyForm.enterAJsonObjectFor", { label }));
+  if (field === "Limits" && hasUnsafeLimit(record)) {
+    throw Error(
+      t("policyForm.enterSafeIntegersIn", {
+        label,
+        max: String(Number.MAX_SAFE_INTEGER),
+      }),
+    );
+  }
+  return record;
+}
+
+/** The text of a guided input for a value of its policy object. */
+function inputText(object: Values, field: GuidedField): string {
+  if (isList(field)) return asArray<string>(object[field]).join(", ");
+  // Zero is no limit, which the form shows as an empty input.
+  return object[field] ? String(object[field]) : "";
+}
+
+/** Checks a guided input and returns its value. `undefined` removes it. */
+function inputValue(field: GuidedField, text: string) {
+  const raw = text.trim();
+  if (raw === "") return undefined;
+  if (isList(field)) {
+    const parts = raw.split(",").map((part) => part.trim());
+    if (parts.includes(""))
+      throw Error(
+        t("form.removeEmptyEntriesIn", { label: t(policyListLabels[field]) }),
+      );
+    return parts;
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0)
+    throw Error(t("policyForm.enterAWholeNumberFor", { field }));
+  return value;
+}
+
+/** Applies the edits of one object to its stored value. */
+function editedObject(
+  field: PolicyObject,
+  stored: unknown,
+  edit: ObjectEdit,
+): unknown {
+  const base =
+    edit.json === undefined ? stored : parsePolicyObject(field, edit.json);
+  const inputs = Object.entries(edit.inputs) as [GuidedField, string][];
+  if (!inputs.length) return base;
+  // JSON omits an undefined value, which removes the limit or restriction.
+  return {
+    ...asRecord(base),
+    ...Object.fromEntries(
+      inputs.map(([field, text]) => [field, inputValue(field, text)]),
+    ),
+  };
+}
+
+/** The advanced mode text of an object, without what is being typed. */
+function jsonText(
+  field: PolicyObject,
+  stored: unknown,
+  edit: ObjectEdit,
+): string {
+  if (edit.json !== undefined && !Object.keys(edit.inputs).length)
+    return edit.json;
+  return prettyJson(editedObject(field, asRecord(stored), edit));
+}
+
+/** Makes typed JSON the edit of its object, in place of the earlier edits. */
+function commitTyped(stored: unknown, edit: ObjectEdit): ObjectEdit {
+  const { typed, ...committed } = edit;
+  if (typed === undefined) return committed;
+  const json = typed === prettyJson(asRecord(stored)) ? undefined : typed;
+  return { json, inputs: {} };
+}
+
+/** The message for an input that cannot be applied. */
+function inputError(error: unknown): string {
+  return error instanceof Error ? error.message : friendly(error);
+}
+
+/** Reads the stored record that `policy.set` replaces. */
+async function readPolicy(
+  session: Session,
+  key: string,
+  signal: AbortSignal,
+): Promise<Values> {
+  const { data } = await execute(
+    session,
+    "policy.get",
+    key ? { Key: key } : {},
+    signal,
+  );
+  const reply = asRecord(data);
+  // The workspace policy is the first inherited layer.
+  const stored = key ? reply.Direct : asArray(reply.Inherited)[0];
+  // Without the record, a submission would reset each field that the person
+  // did not change.
+  if (!stored || typeof stored !== "object") {
+    throw Error("policy.get returned no stored policy");
+  }
+  return stored as Values;
+}
+
+/**
+ * Checks the edits and returns how to apply them to the stored record. The open
+ * editor mode does not matter. `policy.set` replaces the whole record, so each
+ * other field keeps its stored value, also a field that the form does not show.
+ */
+function policyChange(
+  draft: PolicyDraft,
+  shown: Values,
+): (stored: Values) => Values {
+  const Guard = draft.Guard.trim()
+    ? parsePolicyObject("Guard", draft.Guard)
+    : undefined;
+  const edits = policyObjects
+    .map(
+      (object) => [object, commitTyped(shown[object], draft[object])] as const,
+    )
+    .filter(
+      ([, edit]) =>
+        edit.json !== undefined || Object.keys(edit.inputs).length > 0,
+    );
+  // Reject a bad input before the stored record is read again.
+  for (const [object, edit] of edits) editedObject(object, shown[object], edit);
+  return (stored) => ({
+    ...stored,
+    ...Object.fromEntries(
+      edits.map(([object, edit]) => [
+        object,
+        editedObject(object, stored[object], edit),
+      ]),
+    ),
+    ...(Guard && { Guard }),
+  });
+}
+
+export function PolicyForm({
+  session,
+  initial,
+  pending,
+  statusFeedback,
+  onCancel,
+  onSubmitParams,
+}: {
+  session: Session;
+  initial?: Record<string, string>;
+  pending: boolean;
+  statusFeedback: React.ReactNode;
+  onCancel: () => void;
+  onSubmitParams: (params: Values) => void;
+}) {
+  const [advanced, setAdvanced] = useState(false);
+  const [keyId, setKeyId] = useState(initial?.["Key?"] ?? "");
+  // The key whose policy the form edits. It follows the input when the person
+  // leaves it, so that a partly typed ID is not requested.
+  const [target, setTarget] = useState(keyId.trim());
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    stored: Values;
+    draft: PolicyDraft;
+  }>();
+  const [loadError, setLoadError] = useState("");
+  const [reading, setReading] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [localError, setLocalError] = useState("");
+  // Why the other editor mode did not open. It shows next to the mode buttons,
+  // because the end of the form can be out of view.
+  const [modeError, setModeError] = useState("");
+  // Cancels the reads of the shown policy when the key changes or the form
+  // closes, so that a late reply changes and submits nothing.
+  const reader = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    reader.current = controller;
+    setLoaded(undefined);
+    setLoadError("");
+    setLocalError("");
+    setModeError("");
+    setReading(false);
+    readPolicy(session, target, controller.signal).then(
+      (stored) => {
+        if (controller.signal.aborted) return;
+        setLoaded({ key: target, stored, draft: emptyDraft() });
+      },
+      (error) => {
+        if (!controller.signal.aborted) setLoadError(friendly(error));
+      },
+    );
+    return () => controller.abort();
+  }, [target]);
+
+  const ready = loaded?.key === target ? loaded : undefined;
+  /** The object below the guided inputs: the stored one or the edited JSON. */
+  function underInputs(object: PolicyObject): Values {
+    if (!ready) return {};
+    // The guided mode opens only while this JSON can be read.
+    const { json } = ready.draft[object];
+    return json === undefined
+      ? asRecord(ready.stored[object])
+      : parsePolicyObject(object, json);
+  }
+
+  // An empty list denies everything, which an empty input cannot show.
+  const listPlaceholder = (name: GuidedList, example: string) => {
+    const list = underInputs("Access")[name];
+    return ready?.draft.Access.inputs[name] === undefined &&
+      Array.isArray(list) &&
+      list.length === 0
+      ? t("keys.grantsNothing")
+      : example;
+  };
+
+  function edit(change: (draft: PolicyDraft) => PolicyDraft) {
+    setLoaded(
+      (current) => current && { ...current, draft: change(current.draft) },
+    );
+  }
+
+  function input(field: GuidedField) {
+    const object = objectOf(field);
+    const under = inputText(underInputs(object), field);
+    return {
+      value: ready?.draft[object].inputs[field] ?? under,
+      onChange: (e: { target: { value: string } }) => {
+        const { value } = e.target;
+        edit((draft) => {
+          const { [field]: _, ...others } = draft[object].inputs;
+          // An input that shows its earlier value again is not a change.
+          const inputs =
+            value === under ? others : { ...others, [field]: value };
+          return { ...draft, [object]: { ...draft[object], inputs } };
+        });
+      },
+    };
+  }
+
+  function jsonInput(object: PolicyObject) {
+    const text = ready
+      ? jsonText(object, ready.stored[object], ready.draft[object])
+      : "";
+    return {
+      value: ready?.draft[object].typed ?? text,
+      onChange: (e: { target: { value: string } }) => {
+        const { value } = e.target;
+        const typed = value === text ? undefined : value;
+        edit((draft) => ({
+          ...draft,
+          [object]: { ...draft[object], typed },
+        }));
+      },
+    };
+  }
+
+  const guardInput = {
+    value: ready?.draft.Guard ?? "",
+    onChange: (e: { target: { value: string } }) => {
+      const { value } = e.target;
+      edit((draft) => ({ ...draft, Guard: value }));
+    },
+  };
+
+  /**
+   * Opens the other editor mode, which shows the edits of this one. An edit that
+   * it cannot show keeps the current mode open.
+   */
+  function switchMode(next: boolean) {
+    if (next === advanced) return;
+    setLocalError("");
+    setModeError("");
+    if (ready) {
+      const draft = { ...ready.draft };
+      try {
+        for (const object of policyObjects) {
+          const stored = ready.stored[object];
+          if (!next) draft[object] = commitTyped(stored, draft[object]);
+          editedObject(object, stored, draft[object]);
+        }
+      } catch (error) {
+        setModeError(inputError(error));
+        return;
+      }
+      edit(() => draft);
+    }
+    setAdvanced(next);
+  }
+
+  async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError("");
+    setModeError("");
+    const key = keyId.trim();
+    // Enter can submit from the key input. Show that policy first.
+    if (key !== target) return setTarget(key);
+    const controller = reader.current;
+    if (!ready || reading || !controller) return;
+    if (!confirmed) {
+      setLocalError(t("policyForm.checkReplaceTheSelectedPolicy"));
+      return;
+    }
+    let change: (stored: Values) => Values;
+    try {
+      change = policyChange(ready.draft, ready.stored);
+    } catch (error) {
+      setLocalError(inputError(error));
+      return;
+    }
+    setReading(true);
+    try {
+      // Read again, so that an unchanged field keeps a value that another
+      // operator stored while the form was open.
+      const stored = await readPolicy(session, key, controller.signal);
+      if (controller.signal.aborted) return;
+      const params = change(stored);
+      // The record of the workspace policy must not name another target.
+      if (key) params.Key = key;
+      else {
+        delete params.Key;
+        delete params.Customer;
+      }
+      onSubmitParams(params);
+    } catch (error) {
+      if (!controller.signal.aborted) setLocalError(friendly(error));
+    } finally {
+      if (!controller.signal.aborted) setReading(false);
+    }
+  }
+
+  return (
+    <form autoComplete="off" onSubmit={handleSubmit}>
+      <p className="dialog-help">{helpOf("policy.set")}</p>
+      <div className="heading">
+        <label className="grow">
+          <span>{t("policyForm.virtualKeyIdOptionalBlank")}</span>
+          <input
+            name="Key?"
+            spellCheck={false}
+            placeholder={t("policyForm.leaveBlankForWorkspaceDefault")}
+            value={keyId}
+            readOnly={pending || reading}
+            onChange={(e) => setKeyId(e.target.value)}
+            onBlur={() => setTarget(keyId.trim())}
+          />
+        </label>
+        <div
+          className="segmented-inline"
+          role="group"
+          aria-label={t("policyForm.policyEditorMode")}
+        >
+          <button
+            type="button"
+            className={!advanced ? "seg-btn seg-btn-active" : "seg-btn"}
+            aria-pressed={!advanced}
+            onClick={() => switchMode(false)}
+          >
+            {t("policyForm.guided")}
+          </button>
+          <button
+            type="button"
+            className={advanced ? "seg-btn seg-btn-active" : "seg-btn"}
+            aria-pressed={advanced}
+            onClick={() => switchMode(true)}
+          >
+            {t("policyForm.advancedJson")}
+          </button>
+        </div>
+      </div>
+      {modeError && (
+        <p className="notice" role="alert">
+          {modeError}
+        </p>
+      )}
+
+      {!ready ? (
+        <p
+          className={loadError ? "notice" : "notice notice-info"}
+          role={loadError ? "alert" : "status"}
+        >
+          {loadError || t("policies.loadingPolicy")}
+        </p>
+      ) : !advanced ? (
+        <>
+          <div className="form-grid-3">
+            <label>
+              <span>{t("policyForm.budgetMicroUsd")}</span>
+              <input
+                type="number"
+                min={0}
+                placeholder={t("common.unlimited")}
+                {...input("Budget")}
+              />
+            </label>
+            <label>
+              <span>{t("common.requestsMinRpm")}</span>
+              <input
+                type="number"
+                min={0}
+                placeholder={t("common.unlimited")}
+                {...input("RPM")}
+              />
+            </label>
+            <label>
+              <span>{t("policyForm.concurrency")}</span>
+              <input
+                type="number"
+                min={0}
+                placeholder={t("common.unlimited")}
+                {...input("Concurrency")}
+              />
+            </label>
+          </div>
+          <div className="form-grid-2">
+            <label>
+              <span>{t("policyForm.requestCapOptional")}</span>
+              <input
+                type="number"
+                min={0}
+                placeholder={t("common.unlimited")}
+                {...input("Requests")}
+              />
+            </label>
+            <label>
+              <span>{t("policyForm.tokenCapOptional")}</span>
+              <input
+                type="number"
+                min={0}
+                placeholder={t("common.unlimited")}
+                {...input("Tokens")}
+              />
+            </label>
+          </div>
+          <div className="form-grid-2">
+            <label>
+              <span>{t("policyForm.allowedModelsCommaSeparatedOptional")}</span>
+              <input
+                spellCheck={false}
+                placeholder={listPlaceholder(
+                  "Models",
+                  "coding-primary, fast-triage",
+                )}
+                {...input("Models")}
+              />
+            </label>
+            <label>
+              <span>
+                {t("policyForm.allowedProvidersCommaSeparatedOptional")}
+              </span>
+              <input
+                spellCheck={false}
+                placeholder={listPlaceholder("Providers", "openai, anthropic")}
+                {...input("Providers")}
+              />
+            </label>
+          </div>
+          <label>
+            <span>{t(policyObjectLabels.Guard)}</span>
+            <textarea
+              className="code-input"
+              spellCheck={false}
+              placeholder={t("policyForm.leaveBlankToKeepTheStoredRules")}
+              {...guardInput}
+            />
+          </label>
+        </>
+      ) : (
+        <>
+          <label>
+            <span>{t(policyObjectLabels.Limits)}</span>
+            <textarea
+              className="code-input"
+              spellCheck={false}
+              {...jsonInput("Limits")}
+            />
+          </label>
+          <label>
+            <span>{t(policyObjectLabels.Access)}</span>
+            <textarea
+              className="code-input"
+              spellCheck={false}
+              {...jsonInput("Access")}
+            />
+          </label>
+          <label>
+            <span>{t(policyObjectLabels.Guard)}</span>
+            <textarea
+              className="code-input"
+              spellCheck={false}
+              placeholder={t("policyForm.leaveBlankToKeepTheStoredRules")}
+              {...guardInput}
+            />
+          </label>
+        </>
+      )}
+
+      <label className="field-check">
+        <span>{t("policyForm.replaceTheSelectedPolicy")}</span>
+        <input
+          type="checkbox"
+          required
+          checked={confirmed}
+          onChange={(e) => setConfirmed(e.target.checked)}
+        />
+      </label>
+      {localError && (
+        <p className="notice" role="alert">
+          {localError}
+        </p>
+      )}
+      {statusFeedback}
+      <div className="dialog-footer">
+        <button
+          type="button"
+          className="secondary"
+          disabled={pending}
+          onClick={onCancel}
+        >
+          {t("common.cancel")}
+        </button>
+        <button className="primary" disabled={pending || reading || !ready}>
+          {t("common.replacePolicy")}
+        </button>
+      </div>
+    </form>
+  );
+}

@@ -1178,6 +1178,42 @@ export function createMockTransport(): Transport {
           contextValues,
         );
       }
+      if (
+        sessionStorage.getItem("ownsand-e2e-billing-account-relinked") ===
+          "true" &&
+        (method.name === "GetBillingStatus" ||
+          method.name === "GetBillingUsage")
+      ) {
+        // Simulates a relink between two reads: the first status still names
+        // the earlier account, while usage and every later status name the
+        // new one.
+        const response = await base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+        const reads = recordToken(
+          `ownsand-e2e-billing-${method.name === "GetBillingStatus" ? "status" : "usage"}-reads`,
+          "",
+        );
+        const relinked =
+          method.name === "GetBillingUsage" || reads > 1
+            ? { billingAccountId: MOCK_IDS.labBillingAccount }
+            : {};
+        return {
+          ...response,
+          message: {
+            ...response.message,
+            ...relinked,
+            ...(method.name === "GetBillingUsage"
+              ? { billingAccountName: "Research lab credits" }
+              : {}),
+          },
+        };
+      }
       if (method.name === "ListLinkableBillingAccounts") {
         const holdKey = "ownsand-e2e-billing-list-initial";
         if (sessionStorage.getItem(holdKey) === "hold") {

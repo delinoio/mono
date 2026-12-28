@@ -30,3 +30,26 @@ describe("responsive navigation", () => {
     expect(sticky?.[1]).toBe(`not all and ${COMPACT_QUERY}`);
   });
 });
+
+describe("inline links", () => {
+  test("underlines links inside running text at rest", () => {
+    // Link and surrounding text differ by color only (about 1.3:1), so an
+    // underline must identify the link without hover.
+    const rule =
+      /:where\(p, \.empty, \.notice\) a:where\(:not\(\.dui-button\)\) \{([^}]*)\}/.exec(
+        css,
+      );
+    expect(rule?.[1]).toMatch(/text-decoration:\s*underline/);
+  });
+
+  test("keeps navigation links plain at rest", () => {
+    const base = /\na:where\(:not\(\.dui-button\)\) \{([^}]*)\}/.exec(css);
+    expect(base?.[1]).toMatch(/text-decoration:\s*none/);
+    // The prose rule must not reach the navigation classes.
+    for (const name of ["brand", "topbar-link", "list-link", "sidenav"]) {
+      expect(css).not.toMatch(
+        new RegExp(`:where\\(p, \\.empty, \\.notice\\)[^{]*\\.${name}\\b`),
+      );
+    }
+  });
+});

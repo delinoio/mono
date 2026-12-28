@@ -14,8 +14,10 @@ import {
   type DeviceCapacity,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useReducer, useState } from "react";
 import { watchQueue } from "sandrun-sdk";
+import { resetWorkLists } from "../api.ts";
 import { SetupGuide } from "../components/setup.tsx";
 import {
   RunnerProfileNotice,
@@ -104,6 +106,7 @@ export function OverviewPage() {
   const { organizationId } = useOrg();
   const { navigate, mount } = useRouter();
   const transport = useTransport();
+  const queryClient = useQueryClient();
   const [view, dispatch] = useReducer(
     applyQueueEvent,
     undefined,
@@ -137,6 +140,25 @@ export function OverviewPage() {
     })();
     return () => abort.abort();
   }, [transport, organizationId, attempt]);
+
+  // The live view and the cached Requests, Runners and Dev Sessions lists are
+  // independent sources. A cached list can hold work that the live view already
+  // shows as ended, and opening it within the stale time would offer Cancel or
+  // Delete for that work. Reset the lists whenever the live view changes, so
+  // that the next visit reads current data and never shows the old rows while
+  // that read is pending. No work list is mounted on this page, so the reset
+  // starts no read here. A view without a completed snapshot holds no live data.
+  useEffect(() => {
+    if (!view.hasSnapshot) return;
+    void resetWorkLists(queryClient, transport, organizationId);
+  }, [
+    view.hasSnapshot,
+    view.requests,
+    view.runners,
+    queryClient,
+    transport,
+    organizationId,
+  ]);
 
   const { query: profiles, profileNames } =
     useWorkRunnerProfiles(organizationId);

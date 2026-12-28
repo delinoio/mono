@@ -20,7 +20,7 @@ import {
   type ListDevSessionsResponse,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   refreshAuditEventsAfterWrite,
   invalidateServices,
@@ -55,6 +55,12 @@ import {
   endCachedDevSession,
   updateCachedDevSession,
 } from "../dev-session-cache.ts";
+import {
+  beginPendingPause,
+  endPendingPause,
+  pendingPauseKey,
+  usePendingPauses,
+} from "../dev-session-pending.ts";
 import { useMembers } from "../members.ts";
 import { canDeleteDevSession, canPauseDevSession } from "../roles.ts";
 import { Link, orgPath, RouteId } from "../router.tsx";
@@ -124,18 +130,15 @@ export function DevSessionsPage() {
         : false,
   });
   const { signInError, startAction } = useActionSignInNotice();
-  // The dev sessions whose pause or resume request has no answer yet.
-  const pendingPauses = useRef(new Set<string>());
-  const [pendingPauseIds, setPendingPauseIds] = useState<ReadonlySet<string>>(
-    new Set(),
-  );
+  // The dev sessions whose pause or resume request has no answer yet. The guard
+  // lives outside the page, so it also holds after a route change remounts it.
+  const pendingPauseIds = usePendingPauses(queryClient);
   const pause = useMutation(DevSessionService.method.pauseDevSession);
   const resume = useMutation(DevSessionService.method.resumeDevSession);
   async function changePause(session: DevSession) {
     const id = session.devSessionId;
-    if (pendingPauses.current.has(id)) return;
-    pendingPauses.current.add(id);
-    setPendingPauseIds(new Set(pendingPauses.current));
+    const key = pendingPauseKey(organizationId, id);
+    if (!beginPendingPause(queryClient, key)) return;
     const result = startAction();
     try {
       const request = { organizationId, devSessionId: id };
@@ -153,8 +156,7 @@ export function DevSessionsPage() {
     } catch (error) {
       result.reportError(error);
     } finally {
-      pendingPauses.current.delete(id);
-      setPendingPauseIds(new Set(pendingPauses.current));
+      endPendingPause(queryClient, key);
     }
     // A rejected action also refreshes the lists, because its usual cause is a
     // state that changed after the list was read.
@@ -392,7 +394,9 @@ export function DevSessionsPage() {
                           <Button
                             variant={ButtonVariant.Secondary}
                             size={ButtonSize.Small}
-                            disabled={pendingPauseIds.has(s.devSessionId)}
+                            disabled={pendingPauseIds.has(
+                              pendingPauseKey(organizationId, s.devSessionId),
+                            )}
                             onClick={() => void changePause(s)}
                           >
                             {s.state === RequestState.PAUSED
@@ -490,7 +494,12 @@ export function DevSessionsPage() {
                                 <Button
                                   variant={ButtonVariant.Secondary}
                                   size={ButtonSize.Small}
-                                  disabled={pendingPauseIds.has(s.devSessionId)}
+                                  disabled={pendingPauseIds.has(
+                                    pendingPauseKey(
+                                      organizationId,
+                                      s.devSessionId,
+                                    ),
+                                  )}
                                   onClick={() => void changePause(s)}
                                 >
                                   {s.state === RequestState.PAUSED
