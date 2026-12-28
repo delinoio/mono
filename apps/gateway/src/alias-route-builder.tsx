@@ -146,6 +146,7 @@ function attemptRanks(drafts: RouteDraft[]): Map<number, number> {
 
 export function AliasRouteBuilder({
   initial,
+  existingNames,
   pending,
   statusFeedback,
   validationField,
@@ -153,6 +154,8 @@ export function AliasRouteBuilder({
   onSubmitParams,
 }: {
   initial?: Record<string, string>;
+  // The names of the aliases that exist. Unknown when the page does not list them.
+  existingNames?: readonly string[];
   pending: boolean;
   statusFeedback: React.ReactNode;
   validationField?: string;
@@ -174,6 +177,8 @@ export function AliasRouteBuilder({
       : [emptyRoute(nextRouteId.current++)];
   });
   const [localError, setLocalError] = useState("");
+  // The name that the operator has seen the replacement warning for.
+  const [warnedName, setWarnedName] = useState("");
   const routeField = validationField?.match(/^\/Routes\/(\d+)\/([^/]+)$/);
   const submittedRouteId = routeField
     ? submittedRouteIds.current[Number(routeField[1])]
@@ -189,6 +194,8 @@ export function AliasRouteBuilder({
       (invalidField === "Pool" && validatedRoute.Target !== RouteTarget.Pool));
 
   const ranks = attemptRanks(routes);
+
+  const confirmsReplacement = warnedName !== "" && warnedName === name.trim();
 
   function updateRoute(index: number, patch: Partial<RouteDraft>) {
     setRoutes((current) =>
@@ -301,6 +308,14 @@ export function AliasRouteBuilder({
           model: String(orphaned.Model),
         }),
       );
+      return;
+    }
+    // alias.set replaces the alias with the submitted name. Another alias with
+    // this name keeps none of its routes or settings, so the operator confirms.
+    const replaces =
+      trimmedName !== initial?.Name && existingNames?.includes(trimmedName);
+    if (replaces && warnedName !== trimmedName) {
+      setWarnedName(trimmedName);
       return;
     }
     submittedRouteIds.current = routes.map((route) => route.id);
@@ -546,6 +561,11 @@ export function AliasRouteBuilder({
           {localError}
         </p>
       )}
+      {confirmsReplacement && (
+        <p className="notice" role="alert">
+          {t("aliasForm.replacesExistingAlias", { name: name.trim() })}
+        </p>
+      )}
       {!hidesRouteError && statusFeedback}
       <div className="dialog-footer">
         <button
@@ -557,7 +577,9 @@ export function AliasRouteBuilder({
           {t("common.cancel")}
         </button>
         <button className="primary" disabled={pending}>
-          {t("common.bindAlias")}
+          {confirmsReplacement
+            ? t("aliasForm.replaceAlias")
+            : t("common.bindAlias")}
         </button>
       </div>
     </form>

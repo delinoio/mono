@@ -509,6 +509,8 @@
   "aliasForm.removeEmptyEntriesInRoute": "ルート{number}の「機能」の空の項目を削除してください。",
   "aliasForm.routingRulePrefersModelKeep": "ルーティングルール{name}はモデル{model}を優先します。そのモデルを使うルートを残してください。",
   "aliasForm.aliasName": "エイリアス名",
+  "aliasForm.replacesExistingAlias": "{name}という名前のエイリアスは既に存在します。バインドすると、そのルートと設定がすべてこのフォームの内容に置き換わります。確認するには「エイリアスを置き換える」を選択するか、名前を変更してください。",
+  "aliasForm.replaceAlias": "エイリアスを置き換える",
   "aliasForm.fallback": "{number} · フォールバック",
   "aliasForm.moveUp": "上へ移動",
   "aliasForm.moveDown": "下へ移動",

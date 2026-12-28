@@ -509,6 +509,8 @@
   "aliasForm.removeEmptyEntriesInRoute": "请移除路由 {number} 的“功能特性”中的空条目。",
   "aliasForm.routingRulePrefersModelKeep": "路由规则 {name} 优先使用模型 {model}。请保留使用该模型的路由。",
   "aliasForm.aliasName": "别名名称",
+  "aliasForm.replacesExistingAlias": "名为 {name} 的别名已存在。绑定会用此表单替换它的所有路由和设置。选择“替换别名”确认，或更改名称。",
+  "aliasForm.replaceAlias": "替换别名",
   "aliasForm.fallback": "{number} · 备用路由",
   "aliasForm.moveUp": "上移",
   "aliasForm.moveDown": "下移",
