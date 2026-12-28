@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
   BillingAccountRole,
+  GetBillingAccountRequestSchema,
   GetBillingAccountResponseSchema,
+  ListBillingAccountsRequestSchema,
+  ListBillingAccountsResponseSchema,
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { waitForDialogExit } from "./dialog-exit.ts";
-import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
+import {
+  API_ORIGIN,
+  captureFixtureRequestBytes,
+  fixtureRequestBytes,
+  seedFixtureSession,
+} from "./fixture-session.ts";
+import {
+  trackFixtureRequests,
+  waitForHandledRequest,
+} from "./request-settlement.ts";
 
 const ACCOUNT_ID = "0193a1b2-0000-7000-8000-000000000001";
 const ACCOUNT_PATH = `/billing/${ACCOUNT_ID}`;
@@ -121,5 +133,250 @@ describe("billing account detail replies", () => {
     await expect(screen.getByRole("link", ACCOUNT_NAME)).toBeVisible();
     await expect(members).toHaveAttribute("aria-current", "page");
     await app.screenshot("refresh-recovered");
+  });
+});
+
+const OTHER_ACCOUNT_ID = "0193a1b2-0000-7000-8000-000000000002";
+const OTHER_ACCOUNT_NAME = "Bravo Systems";
+
+async function interceptSwitcherAccounts(
+  browser: Browser,
+  appOrigin: string,
+  {
+    held = false,
+    failFirst = false,
+    failContinuation = false,
+  }: { held?: boolean; failFirst?: boolean; failContinuation?: boolean },
+) {
+  await seedFixtureSession(browser, appOrigin);
+  await captureFixtureRequestBytes(browser, appOrigin, [
+    "GetBillingAccount",
+    "ListBillingAccounts",
+  ]);
+  let release!: () => void;
+  const responseGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tokens: string[] = [];
+  const billingAccounts = [
+    { billingAccountId: ACCOUNT_ID, name: ACCOUNT_NAME },
+    { billingAccountId: OTHER_ACCOUNT_ID, name: OTHER_ACCOUNT_NAME },
+  ].map((account) => ({ ...account, callerRole: BillingAccountRole.OWNER }));
+  await browser.route(`${API_ORIGIN}/**`, async (route) => {
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "POST",
+      "access-control-allow-headers": "*",
+    };
+    if (route.request.method === "OPTIONS") {
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    let body = new Uint8Array();
+    if (route.request.url.endsWith("/GetBillingAccount")) {
+      const { billingAccountId } = fromBinary(
+        GetBillingAccountRequestSchema,
+        fixtureRequestBytes(route.request),
+      );
+      body = toBinary(
+        GetBillingAccountResponseSchema,
+        create(GetBillingAccountResponseSchema, {
+          billingAccount: billingAccounts.find(
+            (account) => account.billingAccountId === billingAccountId,
+          ),
+        }),
+      );
+    } else if (route.request.url.endsWith("/ListBillingAccounts")) {
+      const { pageToken } = fromBinary(
+        ListBillingAccountsRequestSchema,
+        fixtureRequestBytes(route.request),
+      );
+      const reads = tokens.push(pageToken);
+      if (held && reads === (failFirst || failContinuation ? 2 : 1)) {
+        await responseGate;
+      }
+      if ((failFirst && reads === 1) || (failContinuation && reads === 2)) {
+        await route.fulfill({
+          status: 400,
+          contentType: "application/json",
+          headers,
+          body: JSON.stringify({ code: "invalid_argument" }),
+        });
+        return;
+      }
+      body = toBinary(
+        ListBillingAccountsResponseSchema,
+        create(ListBillingAccountsResponseSchema, {
+          billingAccounts: failContinuation
+            ? pageToken
+              ? billingAccounts.slice(1)
+              : billingAccounts.slice(0, 1)
+            : billingAccounts,
+          nextPageToken: failContinuation && !pageToken ? "next-page" : "",
+        }),
+      );
+    }
+    await route.fulfill({ contentType: "application/proto", headers, body });
+  });
+  return { tokens, reads: () => tokens.length, release };
+}
+
+describe("billing account switcher keyboard focus", () => {
+  for (const width of [375, 1280]) {
+    for (const held of [false, true]) {
+      test(`selects another account on the first open at ${width}px (${held ? "held" : "immediate"})`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        const list = await interceptSwitcherAccounts(browser, app.baseUrl, {
+          held,
+        });
+        await browser.setViewport({ width, height: 844 });
+        await app.open(ACCOUNT_PATH);
+        const trigger = screen.getByRole("button", "Switch billing account");
+        const loading = screen.getByRole(
+          "menuitem",
+          "Loading billing accounts",
+        );
+        const other = screen.getByRole("menuitem", OTHER_ACCOUNT_NAME);
+        await screen.getByRole("link", "Delino Accounts").focus();
+        await browser.keyboard.press("Tab");
+        await expect(trigger).toBeFocused();
+        expect(list.reads()).toBe(0);
+        await browser.keyboard.press("Enter");
+        try {
+          if (held) await expect(loading).toBeFocused();
+        } finally {
+          list.release();
+        }
+        await expect(other).toBeVisible();
+        await browser.keyboard.press(held ? "ArrowDown" : "End");
+        await expect(other).toBeFocused();
+        await app.screenshot(
+          `switcher-first-open-${width}-${held ? "held" : "immediate"}`,
+        );
+        await browser.keyboard.press("Enter");
+        await expect(browser).toHaveURL(
+          `${app.baseUrl}/billing/${OTHER_ACCOUNT_ID}`,
+        );
+        await expect(
+          screen.getByRole("heading", OTHER_ACCOUNT_NAME),
+        ).toBeVisible();
+      });
+    }
+  }
+
+  test("does not move focus after Escape dismisses the loading menu", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await trackFixtureRequests(browser, app.baseUrl);
+    const list = await interceptSwitcherAccounts(browser, app.baseUrl, {
+      held: true,
+    });
+    await app.open(ACCOUNT_PATH);
+    const trigger = screen.getByRole("button", "Switch billing account");
+    const menu = screen.getByRole("menu", "Switch billing account");
+    const language = screen.getByRole("combobox", "Language");
+    await trigger.focus();
+    await browser.keyboard.press("Enter");
+    try {
+      await expect(
+        screen.getByRole("menuitem", "Loading billing accounts"),
+      ).toBeFocused();
+      await browser.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+      await expect(menu).toBeHidden();
+      await browser.keyboard.press("Tab");
+      await expect(language).toBeFocused();
+    } finally {
+      list.release();
+    }
+    await waitForHandledRequest(browser, "ListBillingAccounts");
+    await expect(language).toBeFocused();
+    await expect(menu).toBeHidden();
+    await app.screenshot("switcher-dismissed-after-load");
+    await trigger.focus();
+    await browser.keyboard.press("Enter");
+    await browser.keyboard.press("End");
+    await expect(
+      screen.getByRole("menuitem", OTHER_ACCOUNT_NAME),
+    ).toBeFocused();
+  });
+
+  test("keeps retry and selection reachable by keyboard after a failed first read", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const list = await interceptSwitcherAccounts(browser, app.baseUrl, {
+      held: true,
+      failFirst: true,
+    });
+    await app.open(ACCOUNT_PATH);
+    const trigger = screen.getByRole("button", "Switch billing account");
+    const retry = screen.getByRole("menuitem", "Try again");
+    const menu = screen.getByRole("menu", "Switch billing account");
+    await trigger.focus();
+    await browser.keyboard.press("Enter");
+    try {
+      await expect(retry).toBeVisible();
+      await browser.keyboard.press("End");
+      await expect(retry).toBeFocused();
+      await browser.keyboard.press("Enter");
+      await expect.poll(list.reads).toBe(2);
+      await expect(menu).toBeFocused();
+    } finally {
+      list.release();
+    }
+    const other = screen.getByRole("menuitem", OTHER_ACCOUNT_NAME);
+    await expect(other).toBeVisible();
+    await browser.keyboard.press("End");
+    await expect(other).toBeFocused();
+    await app.screenshot("switcher-retry-selection");
+    await browser.keyboard.press("Enter");
+    await expect(browser).toHaveURL(
+      `${app.baseUrl}/billing/${OTHER_ACCOUNT_ID}`,
+    );
+  });
+
+  test("preserves a focused account while paging and recovers focus after a continuation retry", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const list = await interceptSwitcherAccounts(browser, app.baseUrl, {
+      held: true,
+      failContinuation: true,
+    });
+    await app.open(ACCOUNT_PATH);
+    const trigger = screen.getByRole("button", "Switch billing account");
+    const current = screen.getByRole("menuitem", ACCOUNT_NAME);
+    const retry = screen.getByRole("menuitem", "Try again");
+    await trigger.focus();
+    await browser.keyboard.press("Enter");
+    try {
+      await expect.poll(list.reads).toBe(2);
+      await expect(current).toBeFocused();
+    } finally {
+      list.release();
+    }
+    await expect(retry).toBeVisible();
+    await expect(current).toBeFocused();
+    await browser.keyboard.press("End");
+    await expect(retry).toBeFocused();
+    await browser.keyboard.press("Enter");
+    const other = screen.getByRole("menuitem", OTHER_ACCOUNT_NAME);
+    await expect(other).toBeVisible();
+    expect(list.tokens).toEqual(["", "next-page", "next-page"]);
+    await browser.keyboard.press("End");
+    await expect(other).toBeFocused();
+    await app.screenshot("switcher-continuation-retry-selection");
+    await browser.keyboard.press("Enter");
+    await expect(browser).toHaveURL(
+      `${app.baseUrl}/billing/${OTHER_ACCOUNT_ID}`,
+    );
   });
 });
