@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/sandrun"
 	"github.com/delinoio/mono/go/uuidv7"
@@ -335,7 +336,9 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 	}
 	origin := f.origin()
 	ctx := t.Context()
-	c := client(t, &Service{DB: d})
+	archive := new(archiveFixture)
+	service := &Service{DB: d, Archive: archive}
+	c := client(t, service)
 	w := validDefinition(t)
 	w.Source, w.OrganizationId, w.RunnerProfileId = source, actor.OrganizationID, actor.RunnerProfileID
 	if mode == engine.ModeTypeScript {
@@ -413,6 +416,16 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 				if err := d.Pool.QueryRow(ctx, "SELECT markdown FROM memory WHERE revision=2").Scan(&doc); err != nil || doc != want {
 					t.Fatal("missing memory")
 				}
+			}
+			if err := service.archiveNext(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if (archive.key != "") != (flow.Status == engine.StatusSucceeded) {
+				t.Fatalf("unexpected archive for %s", flow.Status)
+			}
+			got, err := c.GetRun(ctx, request(&v1.GetRunRequest{RunId: flow.ID}))
+			if err != nil || !proto.Equal(got.Msg.Run, e.history()) {
+				t.Fatalf("changed worker history: %v", err)
 			}
 			return flow
 		case engine.StatusWaiting:

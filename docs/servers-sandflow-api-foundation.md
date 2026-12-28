@@ -12,6 +12,12 @@ By default the API starts the sibling `sandflow-worker` executable after migrati
 
 Set `DATABASE_URL`, `LOGTO_ISSUER`, `LOGTO_TOKEN_ENDPOINT`, `LOGTO_M2M_CLIENT_ID` and `LOGTO_M2M_CLIENT_SECRET`. The issuer's `/jwks` path supplies signing keys. `LOGTO_JWKS_URL` overrides it. `CORS_ORIGINS` lists comma-separated browser origins and defaults to `https://console.delino.io`. `SANDRUN_API_URL` and `SANDCREW_API_URL` default to the public service origins. Use the standard telemetry settings. The server applies embedded goose migrations at startup.
 
+### Run archive configuration
+
+Use a private Cloudflare R2 bucket for each environment. Set `R2_ENDPOINT` to the HTTPS S3 account origin, `R2_BUCKET` to the bucket name and `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` to credentials with read and write access to that bucket. Only the API needs these settings. A loopback HTTP endpoint is valid for tests. The API rejects partial settings.
+
+For an existing installation, deploy the archive reader to all API replicas before enabling uploads. With all four settings absent, the API logs a warning and keeps new histories in Postgres. Drain unconfigured replicas when enabling R2. Keep all replicas on the same bucket and configuration after the first upload. Earlier API versions cannot read archived rows. Do not expire objects while the database references them. Restore the bucket with the database.
+
 ### Shared directory
 
 Set `ACCOUNTS_API_URL` to `https://accounts.api.delino.io` to switch the entire service to the Delino organization directory. Before switching, drain the previous workers, configure the SandFlow machine client for `accounts:product-access` and register it as `sandflow` in Accounts. Switch the console, SandRun and SandCrew execution organizations together. Do not mix replicas with different directory settings. When unset, only the standalone API and its original records are available. Neither mode reads or schedules records from the other. The migration does not delete or assign existing records.
@@ -31,14 +37,22 @@ The [Connect contract](protos-sandflow-api-contract.md) defines `WorkflowService
 - ListRunnerProfiles without an organization returns the caller's SandRun organizations. An organization ID selects its Linux dev session profiles. The service forwards the SandRun page token. SandCrew checks eligibility before it creates a session.
 - SaveWorkflow creates a workflow or replaces a specified revision. Choose a TypeScript module or a goal, constraints, an organization, a runner profile and an agent vendor. Unattended delegation needs explicit opt-in. Edits affect future runs. ListWorkflows returns the owner's definitions.
 - StartRun accepts a manual request or an authenticated event matching the workflow's event name. The caller supplies a unique request UUID per delivery. Retrying that delivery returns the original run. An interval from 60 seconds to 365 days enables scheduled runs. A delayed scheduler coalesces missed intervals into one run. Manual starts remain available.
-- ListRuns returns recent summaries. GetRun returns the complete execution history. Intervene targets a run and, where required, a specific step. Retry, manual resolution of paused commands or agents, approval, rejection, event delivery and cancellation follow the engine's state machine. A worker currently advancing a step may briefly prevent an intervention.
+- ListRuns returns recent summaries. GetRun returns the complete execution history. It accepts run UUIDs in any letter case and returns the same history before and after archival. Intervene targets a run and, where required, a specific step. Retry, manual resolution of paused commands or agents, approval, rejection, event delivery and cancellation follow the engine's state machine. A worker currently advancing a step may briefly prevent an intervention.
 - ListMemory returns revisions newest first and supports PostgreSQL full-text search. SaveMemory replaces the current Markdown document at the expected revision. An empty document deletes the revision history and leaves an empty revision marker. Runs pin their starting memory. A successful manager can publish a nonempty replacement for the revision the run started from. Only an owner edit can delete history. Deleting memory does not erase evidence already included in a run.
 
 ListWorkflows, ListRuns and ListMemory return up to 20 entries per page, newest first. Pass the response's `next_page_token` unchanged as `page_token` with the same filters. An empty token ends the list. Workflow names and event names allow 200 UTF-8 bytes. The source allows 128 KiB, constraints 16 KiB and JSON inputs, manual values and Markdown documents 64 KiB each. Search queries allow 512 bytes.
 
 ## Storage
 
-PlanetScale Postgres stores definitions, memory revisions and run histories. New workflow and run IDs use UUID v7. Client delivery UUIDs also support random browser UUIDs. A run stores the exact definition and execution settings needed after restart. Serialized state uses binary columns to preserve JSON values without PostgreSQL numeric conversion. A transaction creates a scheduled run and advances its due time. Workers claim due runs with expiring, fenced leases and save the engine state after each turn. A crash releases a run for recovery when its lease expires. The worker never holds a database transaction across an external call.
+PlanetScale Postgres stores definitions, memory revisions, run summaries and the full state of runs that can still advance. New workflow and run IDs use UUID v7. Client delivery UUIDs also support random browser UUIDs. A run stores the exact definition and execution settings needed after restart. Serialized state uses binary columns to preserve JSON values without PostgreSQL numeric conversion. A transaction creates a scheduled run and advances its due time. Workers claim due runs with expiring, fenced leases and save the engine state after each turn. A crash releases a run for recovery when its lease expires. The worker never holds a database transaction across an external call.
+
+### Completed run histories
+
+The API checks existing and new runs in its directory mode. It archives only succeeded and cancelled runs. Waiting and paused runs stay in Postgres even when they have no wake time. A state change queues them for another check. The API also runs the archive loop in `-api-only` mode.
+
+The API uploads the unchanged execution JSON to `runs/<run_id>/<sha256>.json`. It reads the object back and compares its bytes before it replaces the inline state with the digest and size in one database update. A failed or interrupted attempt keeps the inline state readable. Another replica can retry the same key after one minute. No database transaction spans an R2 request.
+
+`ListRuns` uses only the database summary. `GetRun` and matching `StartRun` retries first check the owner and membership in Postgres. The API reads the archive itself because the execution JSON includes private continuation data. It never returns a signed URL or the raw snapshot. It verifies the size and digest before decoding. Missing, unreadable or corrupt archives return `unavailable`. A delivery retry cannot start a replacement run. Archived runs reject interventions.
 
 ## Security
 
@@ -50,7 +64,7 @@ Log RPC names, request IDs, statuses, worker failures and run IDs through the sh
 
 ## Build and Test
 
-Run `pnpm --filter @servers/sandflow-api dev` to start development. Run `go test ./servers/sandflow-api/...` and `go vet ./servers/sandflow-api/...`. Database integration tests use `SANDFLOW_TEST_DATABASE_URL` and isolated test databases. Build both executables with `pnpm --filter @servers/sandflow-api build`. For cross-language integration tests, also set `SANDFLOW_TEST_WORKER` to the absolute path of the worker binary. The Linux deployment build targets `x86_64-unknown-linux-musl` for the worker and includes its Rust notices.
+Run `pnpm --filter @servers/sandflow-api dev` to start development. Run `go test ./servers/sandflow-api/...` and `go vet ./servers/sandflow-api/...`. Archive tests use a local HTTP fixture and check recovery, owner isolation and delivery retries. Database integration tests use `SANDFLOW_TEST_DATABASE_URL` and isolated test databases. Build both executables with `pnpm --filter @servers/sandflow-api build`. For cross-language integration tests, also set `SANDFLOW_TEST_WORKER` to the absolute path of the worker binary. The Linux deployment build targets `x86_64-unknown-linux-musl` for the worker and includes its Rust notices.
 
 ## Dependencies and Integrations
 

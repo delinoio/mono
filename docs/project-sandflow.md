@@ -26,7 +26,7 @@ Run TypeScript and natural-language workflows with a shared history of steps, at
 
 ## Cross-Domain Invariants
 
-The web console at `https://console.delino.io/{slug}/sandflow` uses `https://sandflow.api.delino.io`. The Go API and Rust worker share durable run state through PostgreSQL. The API authenticates Logto users and persists workflow state independently of the browser. Only public SandCrew and SandRun APIs dispatch work. OwnSand selects a machine within the caller's authorized organization. No device-to-device tunnel is required.
+The web console at `https://console.delino.io/{slug}/sandflow` uses `https://sandflow.api.delino.io`. The Go API and Rust worker share durable run state through PostgreSQL. The API archives completed and cancelled run histories in Cloudflare R2 and keeps summaries in PostgreSQL. The API authenticates Logto users and persists workflow state independently of the browser. Only public SandCrew and SandRun APIs dispatch work. OwnSand selects a machine within the caller's authorized organization. No device-to-device tunnel is required.
 
 TypeScript control flow runs in SJE inside a sandbox. The SDK exposes host operations through async functions. Until SJE supports persistent heap snapshots, recovery replays a pinned program against recorded results. A mismatch must suspend the run before any unmatched operation can execute. A new management session sees only its workflow's memory and current run context. User-authored text cannot expand the caller's rights.
 

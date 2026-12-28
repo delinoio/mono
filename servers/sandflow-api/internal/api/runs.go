@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"connectrpc.com/connect"
@@ -101,27 +102,9 @@ func encode(e execution) ([]byte, []byte, error) {
 	return state, brief, err
 }
 
-// Called with a workflow lock. A retried request returns its original result
-// even if the owner has since changed the event name or disabled the trigger.
+// The caller holds the workflow lock.
 func start(ctx context.Context, tx pgx.Tx, w *v1.Workflow, requestID *string, event, input string, now time.Time) (*v1.Run, error) {
-	fingerprint := sha256.Sum256([]byte(event + "\x00" + input))
-	if requestID != nil {
-		var original, state []byte
-		err := tx.QueryRow(ctx, "SELECT fingerprint,state FROM runs WHERE workflow_id=$1 AND request_id=$2", w.WorkflowId, *requestID).Scan(&original, &state)
-		if err == nil {
-			if !bytes.Equal(original, fingerprint[:]) {
-				return nil, rpcError(connect.CodeAlreadyExists, "request ID used for a different delivery")
-			}
-			var saved execution
-			if err := json.Unmarshal(state, &saved); err != nil {
-				return nil, err
-			}
-			return saved.history(), nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
-		}
-	}
+	fingerprint := deliveryFingerprint(event, input)
 	if event != "" && event != w.EventName {
 		return nil, rpcError(connect.CodeFailedPrecondition, "event does not match the workflow")
 	}
@@ -159,6 +142,10 @@ func start(ctx context.Context, tx pgx.Tx, w *v1.Workflow, requestID *string, ev
 	return e.history(), nil
 }
 
+func deliveryFingerprint(event, input string) [sha256.Size]byte {
+	return sha256.Sum256([]byte(event + "\x00" + input))
+}
+
 func (s *Service) StartRun(ctx context.Context, r *connect.Request[v1.StartRunRequest]) (*connect.Response[v1.StartRunResponse], error) {
 	m := r.Msg
 	request, err := uuid.Parse(m.RequestId)
@@ -166,9 +153,23 @@ func (s *Service) StartRun(ctx context.Context, r *connect.Request[v1.StartRunRe
 		return nil, invalid("invalid request ID, event or JSON input")
 	}
 	var run *v1.Run
+	var previous string
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		w, err := lockWorkflow(ctx, tx, m.WorkflowId)
 		if err != nil {
+			return err
+		}
+		// Check redelivery before applying the current workflow's trigger rules.
+		var original []byte
+		err = tx.QueryRow(ctx, "SELECT run_id::text,fingerprint FROM runs WHERE workflow_id=$1 AND request_id=$2", w.WorkflowId, m.RequestId).Scan(&previous, &original)
+		if err == nil {
+			want := deliveryFingerprint(m.EventName, m.InputJson)
+			if !bytes.Equal(original, want[:]) {
+				return rpcError(connect.CodeAlreadyExists, "request ID used for a different delivery")
+			}
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		run, err = start(ctx, tx, w, &m.RequestId, m.EventName, m.InputJson, time.Now().UTC())
@@ -177,22 +178,57 @@ func (s *Service) StartRun(ctx context.Context, r *connect.Request[v1.StartRunRe
 	if err != nil {
 		return nil, err
 	}
+	if previous != "" {
+		// A history read can contact R2. Release the workflow lock first.
+		run, err = s.getRun(ctx, previous)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return connect.NewResponse(&v1.StartRunResponse{Run: run}), nil
 }
 
 func (s *Service) GetRun(ctx context.Context, r *connect.Request[v1.GetRunRequest]) (*connect.Response[v1.GetRunResponse], error) {
-	if !validID(r.Msg.RunId) {
+	id, err := uuidv7.Parse(r.Msg.RunId)
+	if err != nil {
 		return nil, invalid("invalid run ID")
 	}
-	var state []byte
-	if err := s.DB.Pool.QueryRow(ctx, "SELECT state FROM runs JOIN workflows USING(workflow_id) WHERE owner_id=$1 AND run_id=$2 AND membership_id IS NOT DISTINCT FROM $3::uuid", owner(ctx), r.Msg.RunId, membership(ctx)).Scan(&state); err != nil {
+	run, err := s.getRun(ctx, id.String())
+	if err != nil {
 		return nil, err
+	}
+	return connect.NewResponse(&v1.GetRunResponse{Run: run}), nil
+}
+
+func (s *Service) getRun(ctx context.Context, id string) (*v1.Run, error) {
+	var state, digest []byte
+	var size int
+	var workflow string
+	if err := s.DB.Pool.QueryRow(ctx, `SELECT state,archive_sha256,coalesce(archive_size,0),workflow_id::text
+ FROM runs JOIN workflows USING(workflow_id) WHERE owner_id=$1 AND run_id=$2
+ AND membership_id IS NOT DISTINCT FROM $3::uuid`, owner(ctx), id, membership(ctx)).Scan(&state, &digest, &size, &workflow); err != nil {
+		return nil, err
+	}
+	if state == nil {
+		if s.Archive == nil {
+			return nil, rpcError(connect.CodeUnavailable, "run archive unavailable")
+		}
+		data, err := s.Archive.Get(ctx, archiveKey(id, digest), size)
+		sum := sha256.Sum256(data)
+		if err != nil || len(data) != size || !bytes.Equal(digest, sum[:]) {
+			slog.WarnContext(ctx, "sandflow_archive_read_failed", "run_id", id)
+			return nil, rpcError(connect.CodeUnavailable, "run archive unavailable")
+		}
+		state = data
 	}
 	var e execution
 	if err := json.Unmarshal(state, &e); err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&v1.GetRunResponse{Run: e.history()}), nil
+	if e.Run == nil || e.Run.ID != id || e.Run.WorkflowID != workflow {
+		return nil, errors.New("invalid run identity")
+	}
+	return e.history(), nil
 }
 
 func (s *Service) ListRuns(ctx context.Context, r *connect.Request[v1.ListRunsRequest]) (*connect.Response[v1.ListRunsResponse], error) {
@@ -246,6 +282,9 @@ func (s *Service) Intervene(ctx context.Context, r *connect.Request[v1.Intervene
 		}
 		if leased {
 			return rpcError(connect.CodeAborted, "an execution turn is in progress; try again")
+		}
+		if raw == nil {
+			return rpcError(connect.CodeFailedPrecondition, "operation does not match the current step")
 		}
 		if err := json.Unmarshal(raw, &e); err != nil {
 			return err
