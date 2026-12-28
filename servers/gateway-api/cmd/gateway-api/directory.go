@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/internal/productaccess"
+	"github.com/delinoio/mono/servers/internal/usage"
 )
 
 type accessDirectory interface {
@@ -75,7 +77,15 @@ func (s *server) infer(w http.ResponseWriter, req *http.Request) {
 		if connect.CodeOf(err) == connect.CodePermissionDenied {
 			return false, nil
 		}
-		return current.Membership == owner.Membership, err
+		if err != nil || current.Membership != owner.Membership {
+			return false, err
+		}
+		if s.allowUsage != nil {
+			if err = s.allowUsage(req.Context(), owner.Organization); errors.Is(err, usage.ErrBlocked) {
+				return false, nil
+			}
+		}
+		return err == nil, err
 	})
 }
 

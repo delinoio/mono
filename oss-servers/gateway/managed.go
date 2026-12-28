@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/monitor"
 	"github.com/delinoio/mono/oss-servers/gateway/native"
@@ -40,6 +42,12 @@ func OpenManaged(ctx context.Context, databaseURL string, key []byte, approved f
 	g.approved = approved
 	return &Managed{g}, nil
 }
+
+// InferenceRecorder persists hosted usage in the final settlement transaction.
+type InferenceRecorder func(context.Context, pgx.Tx, string) error
+
+// SetInferenceRecorder must be called before serving requests.
+func (m *Managed) SetInferenceRecorder(record InferenceRecorder) { m.g.recordInference = record }
 
 // UseModelsDev selects the source of the daily models.dev download from the
 // value of MODELS_DEV_URL. Without this call, only the embedded snapshot and

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/delinoio/mono/oss-servers/gateway/hybrid"
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
 	"github.com/delinoio/mono/oss-servers/gateway/ledger"
@@ -30,9 +32,18 @@ func (g *gateway) settle(ctx context.Context, id string, a keys.Access, req rout
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	var recovery time.Time
-	err := g.db.Update(ctx, func(s *state) error {
+	err := g.db.UpdateTx(ctx, func(tx pgx.Tx, s *state) error {
 		if err := g.finishAttempt(s, id, a, req, c, price, quote, result, retention, resource, tags, now); err != nil {
 			return err
+		}
+		if g.recordInference != nil && chargeInference(s.Requests[id], resource) {
+			member, err := s.Identity.KeyMember(a.Owner)
+			if err != nil {
+				return err
+			}
+			if err = g.recordInference(ctx, tx, member.Organization); err != nil {
+				return err
+			}
 		}
 		recovery = time.Time{}
 		for _, prior := range append(slices.Clone(tried), c) {
@@ -364,4 +375,8 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 		t.Status = "reconciled"
 	}
 	return t, nil
+}
+
+func chargeInference(request *trace, resource resources.Request) bool {
+	return request.Status == "completed" && !request.Mock && !request.Shadow && !resource.ReadsBatch() && !resource.UploadsBatchInput()
 }

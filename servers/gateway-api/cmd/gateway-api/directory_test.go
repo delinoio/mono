@@ -11,11 +11,13 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+
 	"github.com/delinoio/mono/oss-servers/gateway"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"github.com/delinoio/mono/servers/internal/productaccess"
+	"github.com/delinoio/mono/servers/internal/usage"
 )
 
 type testDirectory map[string]productaccess.Grant
@@ -114,6 +116,19 @@ func TestDirectoryWorkspaces(t *testing.T) {
 		t.Fatal("service not issued")
 	}
 	call(service.Token, "", workspace, "usage.get", "{}", 0)
+	checked := false
+	api.allowUsage = func(_ context.Context, id string) error {
+		checked = id == org
+		return usage.ErrBlocked
+	}
+	blocked := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	blocked.Header.Set("Authorization", "Bearer "+issued.Token)
+	denied := httptest.NewRecorder()
+	api.infer(denied, blocked)
+	if !checked || denied.Code != http.StatusForbidden {
+		t.Fatalf("billing gate: checked=%v status=%d", checked, denied.Code)
+	}
+	api.allowUsage = nil
 	delete(directory, "alice")
 	call("alice", org, workspace, "usage.get", "{}", connect.CodePermissionDenied)
 	call(service.Token, "", workspace, "usage.get", "{}", connect.CodePermissionDenied)

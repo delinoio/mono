@@ -32,6 +32,7 @@ import (
 )
 
 type gateway struct {
+	recordInference InferenceRecorder
 	// drain ends when the server starts to shut down. It is nil outside serve.
 	drain        context.Context
 	billing      []billingSource
