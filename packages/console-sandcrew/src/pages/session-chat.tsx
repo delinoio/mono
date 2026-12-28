@@ -191,6 +191,10 @@ function OwnerChat({ session }: { session: Session }) {
   const canConfigure =
     !ended && session.permissionMode !== PermissionMode.READ_ONLY;
   const composerRef = useRef<HTMLFormElement>(null);
+  // The ended panel replaces the composer below the transcript. Like the
+  // composer, it hides the end of the transcript unless the transcript keeps
+  // its height as scroll margin.
+  const endedRef = useRef<HTMLElement>(null);
   // Whether the restart field takes focus when the ended panel mounts. Direct
   // entry to an ended session focuses it on fine-pointer desktops. A live
   // ENDED transition keeps the focus and the scroll position of a user who
@@ -378,7 +382,7 @@ function OwnerChat({ session }: { session: Session }) {
             ) : null}
           </>
         }
-        composerRef={ended ? undefined : composerRef}
+        composerRef={ended ? endedRef : composerRef}
         acceptedAnswers={acceptedAnswers}
         answer={
           !canConfigure
@@ -414,6 +418,7 @@ function OwnerChat({ session }: { session: Session }) {
       />
       {ended ? (
         <EndedPanel
+          ref={endedRef}
           session={session}
           transcript={transcript}
           initialText={draft}
@@ -588,7 +593,8 @@ export function TranscriptView({
    * follows new messages sees it instead of finding it far above the viewport.
    */
   notice?: ReactNode;
-  composerRef?: RefObject<HTMLFormElement | null>;
+  /** The composer or the ended panel: its height stays below the followed end of the transcript. */
+  composerRef?: RefObject<HTMLElement | null>;
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
   acceptedAnswers?: ReadonlyMap<string, string>;
 }) {
@@ -834,11 +840,13 @@ function Composer({
 }
 
 function EndedPanel({
+  ref,
   session,
   transcript,
   initialText,
   autoFocus,
 }: {
+  ref: RefObject<HTMLElement | null>;
   session: Session;
   transcript: Transcript;
   /** The unsent composer message of the session that just ended. */
@@ -902,7 +910,7 @@ function EndedPanel({
   };
 
   return (
-    <section className="ended" aria-label={t("chat.ended.label")}>
+    <section ref={ref} className="ended" aria-label={t("chat.ended.label")}>
       <h2>{t("chat.ended.title")}</h2>
       <p>
         {t("chat.ended.reason", {

@@ -6153,6 +6153,35 @@ describe("chat view", () => {
     }
   });
 
+  test("follows the end of an ended transcript above the ended panel", async () => {
+    // happy-dom has no layout: give the ended panel a height and record the
+    // scroll margin that the end marker has when the transcript scrolls to it.
+    const panelHeight = 321;
+    const margins: string[] = [];
+    const originalRect = Element.prototype.getBoundingClientRect;
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.getBoundingClientRect = function () {
+      const rect = originalRect.call(this);
+      return this.classList.contains("ended")
+        ? ({ ...rect.toJSON(), height: panelHeight } as DOMRect)
+        : rect;
+    };
+    Element.prototype.scrollIntoView = function () {
+      if (this instanceof HTMLElement) {
+        margins.push(this.style.scrollMarginBlockEnd);
+      }
+    };
+    try {
+      renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`);
+      await screen.findByRole("region", { name: "Session ended" });
+      await screen.findByText("The notes are in NOTES.md.");
+      expect(margins.at(-1)).toBe(`${panelHeight}px`);
+    } finally {
+      Element.prototype.getBoundingClientRect = originalRect;
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
   test("keeps the unsent composer draft as the restart message when an open chat ends", async () => {
     const deliverEnded = await endOpenChat();
     await type(
