@@ -20,6 +20,7 @@ import {
 import { formatDate } from "../../format.ts";
 import { checkAccountName } from "../../forms.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
+import { initialsOf } from "../../initials.ts";
 import {
   AccountCenterPath,
   useLogtoAccountClient,
@@ -43,13 +44,7 @@ const PHOTO_ERROR_MESSAGES = {
 } as const;
 
 function initialsFor(name: string, fallback: string): string {
-  const source = name.trim() || fallback.trim();
-  if (!source) return "D";
-  const parts = source.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0]![0]}${parts[1]![0]}`.toUpperCase();
-  }
-  return source.slice(0, 2).toUpperCase();
+  return initialsOf(name) || initialsOf(fallback) || "D";
 }
 
 async function readAvatarFile(file: File): Promise<string> {
