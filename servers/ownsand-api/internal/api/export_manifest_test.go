@@ -11,6 +11,9 @@ import (
 	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -85,7 +88,7 @@ func TestExportResultWritesManifestInOneStatement(t *testing.T) {
 			for i := range parts {
 				n := tc.partCount - i
 				hash := sha256.Sum256([]byte(strconv.Itoa(n)))
-				parts[i] = &ownsandv1.SnapshotPart{PartNumber: int32(n), SizeBytes: int64(n) << 20, Sha256: hash[:]}
+				parts[i] = &ownsandv1.SnapshotPart{PartNumber: int32(n), SizeBytes: int64(n), Sha256: hash[:]}
 			}
 			sendExportResult(agent, command, parts)
 
@@ -140,6 +143,75 @@ func TestExportResultWritesManifestInOneStatement(t *testing.T) {
 				t.Fatalf("manifest insert statements = %d, want 1", n)
 			}
 			t.Logf("manifest insert statements = 1, committed rows = %d, state = %s, verification scheduled = %t", i, wantState, verifyAfter != nil)
+		})
+	}
+}
+
+func TestExportResultPartSizeBound(t *testing.T) {
+	t.Parallel()
+	const attemptSize = 10 << 20
+	const firstDaySeconds = int64(24 * time.Hour / time.Second)
+	for _, tc := range []struct {
+		name        string
+		size        int64
+		currentSize int64
+		legacy      bool
+		accepted    bool
+	}{
+		{name: "attempt limit after decrease", size: attemptSize, currentSize: 5 << 20, accepted: true},
+		{name: "over attempt limit after increase", size: attemptSize + 1, currentSize: 15 << 20},
+		{name: "legacy limit", size: config.MaxSnapshotPartSizeBytes, currentSize: attemptSize, legacy: true, accepted: true},
+		{name: "over legacy limit", size: config.MaxSnapshotPartSizeBytes + 1, currentSize: attemptSize, legacy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			env := testenv.New(t, func(o *app.Options) { o.SnapshotPartSizeBytes = attemptSize })
+			org := env.NewOrg("alice")
+			snapshotID, agent := exportingSnapshot(t, env, org)
+			commandID := waitExportCommands(t, agent, 1)[0]
+
+			env.App.Service.SnapshotPartSizeBytes = tc.currentSize
+			if tc.legacy {
+				if _, err := env.DB.Pool.Exec(ctx, "UPDATE snapshots SET export_part_size_bytes = 0 WHERE snapshot_id = $1", snapshotID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			hash := sha256.Sum256([]byte("fixture part"))
+			sendExportResult(agent, commandID, []*ownsandv1.SnapshotPart{{PartNumber: 1, SizeBytes: tc.size, Sha256: hash[:]}})
+
+			wantState := ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED
+			var wantParts int
+			var wantBytes int64
+			if tc.accepted {
+				wantState = ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED
+				wantParts, wantBytes = 1, tc.size
+			}
+			waitExportState(t, org.OwnerClient, org.ID, snapshotID, wantState)
+
+			var parts int
+			var size int64
+			err := env.DB.Pool.QueryRow(ctx, "SELECT count(*), COALESCE(sum(size_bytes), 0)::bigint FROM snapshot_parts WHERE snapshot_id = $1", snapshotID).Scan(&parts, &size)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if parts != wantParts || size != wantBytes {
+				t.Fatalf("stored %d parts with %d bytes, want %d parts with %d bytes", parts, size, wantParts, wantBytes)
+			}
+			if got := persistedUsage(t, env, org.ID)[meterR2]; got != wantBytes*firstDaySeconds {
+				t.Fatalf("first-day storage usage = %d, want %d", got, wantBytes*firstDaySeconds)
+			}
+
+			// Sample the first uncovered window without advancing the live
+			// fixture's clock and triggering its background workers.
+			afterFirstDay := env.Clock.Now().Add(24 * time.Hour)
+			m := billing.New(billing.Options{DB: env.DB, Logger: env.Logger, Now: func() time.Time { return afterFirstDay }})
+			if sampled, err := m.SampleStorage(ctx); !sampled || err != nil {
+				t.Fatalf("storage sample taken = %t, err = %v", sampled, err)
+			}
+			wantTotal := wantBytes * (firstDaySeconds + int64(billing.WindowLength/time.Second))
+			if got := persistedUsage(t, env, org.ID)[meterR2]; got != wantTotal {
+				t.Fatalf("storage usage after sampling = %d, want %d", got, wantTotal)
+			}
 		})
 	}
 }
