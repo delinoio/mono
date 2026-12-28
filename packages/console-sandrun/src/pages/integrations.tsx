@@ -41,12 +41,64 @@ enum IntegrationTab {
   GitHub = "github",
 }
 
-function readIntegrationTab(search: string): IntegrationTab {
-  const value = new URLSearchParams(search).get("tab");
+function parseIntegrationTab(value: string | null): IntegrationTab {
   if (value === IntegrationTab.OwnSand || value === IntegrationTab.GitHub) {
     return value;
   }
   return IntegrationTab.All;
+}
+
+function useIntegrationTab() {
+  const { search, navigate } = useRouter();
+  const tab = parseIntegrationTab(new URLSearchParams(search).get("tab"));
+
+  function selectTab(next: IntegrationTab) {
+    const url = new URL(window.location.href);
+    if (next === IntegrationTab.All) {
+      url.searchParams.delete("tab");
+    } else {
+      url.searchParams.set("tab", next);
+    }
+    navigate(url.pathname + url.search + url.hash, {
+      replace: true,
+      preserveScroll: true,
+    });
+  }
+
+  return { tab, selectTab };
+}
+
+function IntegrationTabPicker({
+  tab,
+  selectTab,
+  ownSandLabel,
+}: {
+  tab: IntegrationTab;
+  selectTab: (tab: IntegrationTab) => void;
+  ownSandLabel: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="tabs-toolbar">
+      <SegmentedControl
+        aria-label={t("integrations.tabs.label")}
+        value={tab}
+        onValueChange={(value) => {
+          if (value) selectTab(parseIntegrationTab(value));
+        }}
+      >
+        <SegmentedControlItem value={IntegrationTab.All}>
+          {t("integrations.tabs.all")}
+        </SegmentedControlItem>
+        <SegmentedControlItem value={IntegrationTab.OwnSand}>
+          {ownSandLabel}
+        </SegmentedControlItem>
+        <SegmentedControlItem value={IntegrationTab.GitHub}>
+          GitHub
+        </SegmentedControlItem>
+      </SegmentedControl>
+    </div>
+  );
 }
 
 /** Route `integrations`: the OwnSand link and GitHub installations. */
@@ -59,18 +111,30 @@ export function IntegrationsPage() {
 function MountedIntegrations({ slug }: { slug: string }) {
   const { role } = useOrg();
   const { t } = useI18n();
+  const { tab, selectTab } = useIntegrationTab();
   const gitHubNotice = useActionSignInNotice();
   return (
     <>
       <PageHeader title={t("integrations.title")} />
-      <section className="section">
-        <h2>{t("overview.devices.title")}</h2>
-        <a href={`/${slug}/ownsand/devices`}>{t("overview.devices.manage")}</a>
-      </section>
-      <GitHubSection
-        admin={can(role, Permission.ManageIntegrations)}
-        notice={gitHubNotice}
+      <IntegrationTabPicker
+        tab={tab}
+        selectTab={selectTab}
+        ownSandLabel={t("overview.devices.title")}
       />
+      {tab === IntegrationTab.All || tab === IntegrationTab.OwnSand ? (
+        <section className="section">
+          <h2>{t("overview.devices.title")}</h2>
+          <a href={`/${slug}/ownsand/devices`}>
+            {t("overview.devices.manage")}
+          </a>
+        </section>
+      ) : null}
+      {tab === IntegrationTab.All || tab === IntegrationTab.GitHub ? (
+        <GitHubSection
+          admin={can(role, Permission.ManageIntegrations)}
+          notice={gitHubNotice}
+        />
+      ) : null}
     </>
   );
 }
@@ -78,24 +142,10 @@ function MountedIntegrations({ slug }: { slug: string }) {
 function ManualIntegrations() {
   const { t, plural } = useI18n();
   const { organizationId, role } = useOrg();
-  const { search, navigate } = useRouter();
   const transport = useTransport();
   const admin = can(role, Permission.ManageIntegrations);
-  const tab = readIntegrationTab(search);
+  const { tab, selectTab } = useIntegrationTab();
   const gitHubNotice = useActionSignInNotice();
-
-  const selectTab = (next: IntegrationTab) => {
-    const url = new URL(window.location.href);
-    if (next === IntegrationTab.All) {
-      url.searchParams.delete("tab");
-    } else {
-      url.searchParams.set("tab", next);
-    }
-    navigate(url.pathname + url.search + url.hash, {
-      replace: true,
-      preserveScroll: true,
-    });
-  };
 
   // Share the exact query keys of the three sections below so the summary
   // strip adds zero extra RPCs.
@@ -251,25 +301,11 @@ function ManualIntegrations() {
           </span>
         </button>
       </div>
-      <div className="tabs-toolbar">
-        <SegmentedControl
-          aria-label={t("integrations.tabs.label")}
-          value={tab}
-          onValueChange={(value) => {
-            if (value) selectTab(value as IntegrationTab);
-          }}
-        >
-          <SegmentedControlItem value={IntegrationTab.All}>
-            {t("integrations.tabs.all")}
-          </SegmentedControlItem>
-          <SegmentedControlItem value={IntegrationTab.OwnSand}>
-            {t("integrations.tabs.ownSand")}
-          </SegmentedControlItem>
-          <SegmentedControlItem value={IntegrationTab.GitHub}>
-            GitHub
-          </SegmentedControlItem>
-        </SegmentedControl>
-      </div>
+      <IntegrationTabPicker
+        tab={tab}
+        selectTab={selectTab}
+        ownSandLabel={t("integrations.tabs.ownSand")}
+      />
       {tab === IntegrationTab.All || tab === IntegrationTab.OwnSand ? (
         <OwnSandLinkSection admin={admin} />
       ) : null}
