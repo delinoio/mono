@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { mergeEvents } from "./transcript.ts";
-import { usePageVisible, useStream } from "./streams.ts";
+import { StreamStatus, usePageVisible, useStream } from "./streams.ts";
 
 /** The page size of ListSessionEvents. */
 export const EVENT_PAGE_SIZE = 500;
@@ -198,6 +198,21 @@ export function useSessionTranscript(
       key: streamKey,
     },
   );
+
+  // A stream that failed with not_found says the session is gone, but the
+  // cached session still shows the old state and its actions. Read the session
+  // again: a lookup that also reports a terminal error replaces the chat with
+  // the error notice, so no action stays available on a session that no longer
+  // exists. A lookup that succeeds keeps the chat, since the stream failure
+  // alone does not prove the loss.
+  const streamNotFound =
+    stream.status === StreamStatus.Failed &&
+    stream.error instanceof ConnectError &&
+    stream.error.code === Code.NotFound;
+  useEffect(() => {
+    if (!streamNotFound) return;
+    void queryClient.invalidateQueries({ queryKey: sessionKey, exact: true });
+  }, [streamNotFound, queryClient, sessionKey]);
 
   return {
     events,
