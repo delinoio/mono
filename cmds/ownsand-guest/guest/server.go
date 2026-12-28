@@ -145,11 +145,14 @@ func New(cfg Config) (*Server, error) {
 	}
 	execs := newExecManager(cfg.Now, cfg.Logger)
 	execs.records = openExecRecords(cfg.StateDir, cfg.Logger)
+	execs.admissions = openExecAdmissions(cfg.StateDir, cfg.Logger)
 	if cfg.execKillGrace > 0 {
 		execs.killGrace = cfg.execKillGrace
 	}
 	// Enforce the timeouts of the commands that an earlier helper left.
 	execs.recoverTimeouts()
+	// Keep the execs of the earlier helper from starting again.
+	execs.adoptAdmissions()
 	return &Server{
 		cfg:    cfg,
 		logger: cfg.Logger,
@@ -359,6 +362,13 @@ func (s *Server) handle(ctx context.Context, out *frameSender, f *ownsandv1.Data
 			return
 		}
 		l, _ := s.execs.start(req)
+		if l == nil {
+			// An earlier helper admitted the exec and may have started the
+			// command, so it never starts again. This is the answer of an
+			// attach to an exec that the helper does not know.
+			s.sendError(out, f, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "exec is unknown or its result is no longer kept"))
+			return
+		}
 		s.streamExec(ctx, out, f, l.Cursor(0, 0))
 	case *ownsandv1.DataFrame_ExecAttachRequest:
 		req := p.ExecAttachRequest

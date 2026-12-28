@@ -67,6 +67,13 @@ type execManager struct {
 	// records keeps the timeouts of running commands for a replacement
 	// helper. Nil on guests without that recovery.
 	records *execRecords
+	// admissions keeps one file per started exec, so that a replacement
+	// helper never starts the same exec_id again. Nil when the helper cannot
+	// keep files (see exec_admission.go).
+	admissions *execAdmissions
+	// adopted holds the keys of the admissions of an earlier helper, with the
+	// time at which the helper forgets each one. Guarded by mu.
+	adopted map[string]time.Time
 	wg      sync.WaitGroup
 	// escalations tracks the pending SIGKILL goroutines, which outlive run.
 	escalations sync.WaitGroup
@@ -115,6 +122,7 @@ func defaultEscalationHooks() escalationHooks {
 func newExecManager(now func() time.Time, logger *slog.Logger) *execManager {
 	return &execManager{
 		execs:     map[string]*execEntry{},
+		adopted:   map[string]time.Time{},
 		now:       now,
 		retention: execlog.Retention,
 		capacity:  execlog.KeptOutputBytes,
@@ -131,12 +139,18 @@ func newExecManager(now func() time.Time, logger *slog.Logger) *execManager {
 
 // start runs req, or returns the log of the exec with the same exec_id when
 // it is known. The device agent guarantees that a repeated exec_id carries
-// the same request.
+// the same request. It returns a nil log, and runs nothing, when an earlier
+// helper admitted the exec_id: that helper may have started the command, and
+// its output is gone.
 func (m *execManager) start(req *ownsandv1.ExecRequest) (*execlog.Log, bool) {
 	m.mu.Lock()
 	if e, ok := m.execs[req.GetExecId()]; ok {
 		m.mu.Unlock()
 		return e.log, false
+	}
+	if _, ok := m.adopted[execAdmissionKey(req.GetExecId())]; ok {
+		m.mu.Unlock()
+		return nil, false
 	}
 	l := execlog.New(req.GetExecId(), m.capacity)
 	m.execs[req.GetExecId()] = &execEntry{log: l}
@@ -144,6 +158,9 @@ func (m *execManager) start(req *ownsandv1.ExecRequest) (*execlog.Log, bool) {
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
+		// The admission reaches the disk before the command can start. A
+		// repeated start request attaches to the entry above meanwhile.
+		m.admissions.record(req.GetExecId())
 		m.run(req, l)
 	}()
 	return l, true
@@ -162,11 +179,19 @@ func (m *execManager) lookup(execID string) (*execlog.Log, bool) {
 // sweep forgets execs that ended more than the retention time ago.
 func (m *execManager) sweep(now time.Time) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	var forgotten []string
 	for id, e := range m.execs {
 		if end := e.log.EndTime(); !end.IsZero() && now.Sub(end) >= m.retention {
 			delete(m.execs, id)
+			forgotten = append(forgotten, execAdmissionKey(id))
 		}
+	}
+	forgotten = append(forgotten, m.expireAdopted(now)...)
+	m.mu.Unlock()
+	// The files go after the lock, so that a stalled disk never blocks a
+	// request.
+	for _, key := range forgotten {
+		m.admissions.forget(key)
 	}
 }
 
