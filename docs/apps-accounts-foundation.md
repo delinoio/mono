@@ -186,4 +186,4 @@ The fake keeps a creation time for each billing account and returns it as `creat
 
 ## Shared product billing
 
-In Organizations, billing account managers can enter a shared organization slug to link or unlink the four hosted services together. Explain the owner requirement and the scope. Display job, step, inference request and file storage quantities in the usage summary and ledger.
+In Organizations, show the directory slug on each shared product link. Billing account managers can use that slug to unlink SandRun, SandFlow and Gateway Cloud together, even without directory access. Linking requires ownership of the organization. Display job, step, inference request and SandFlow run history storage quantities in the usage summary and ledger.

@@ -293,6 +293,8 @@ message LinkedOrganization {
   string organization_name = 3;
   google.protobuf.Timestamp link_time = 4;
   OrganizationBillingStatus status = 5;
+  // Directory slug for shared product links, empty for OwnSand.
+  string organization_slug = 6;
 }
 
 // Usage of one organization and meter that was charged to a billing account

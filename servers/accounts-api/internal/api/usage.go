@@ -694,6 +694,7 @@ func (h *BillingUsageHandler) ListLinkedOrganizations(ctx context.Context, req *
 			Service:          service,
 			OrganizationId:   st.OrganizationID,
 			OrganizationName: st.OrganizationName,
+			OrganizationSlug: st.OrganizationSlug,
 			LinkTime:         timestamppb.New(st.LinkTime),
 			Status:           st.Proto(),
 		})

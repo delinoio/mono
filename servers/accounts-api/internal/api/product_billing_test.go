@@ -130,3 +130,36 @@ func TestProductBillingDuringAccountDeletion(t *testing.T) {
 		wantCode(t, err, connect.CodeFailedPrecondition)
 	}
 }
+
+func TestPayerCanDiscoverUnlinkTarget(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	payer, admin := newPerson(env, "payer"), newPerson(env, "admin")
+	account := createAccount(t, payer, "Payer").BillingAccountId
+	join(t, env, payer, account, admin, roleAdmin)
+	ctx := t.Context()
+	org, err := env.Organizations(admin.ID).CreateOrganization(ctx, connect.NewRequest(&v1.CreateOrganizationRequest{Slug: "studio", Name: "Design"}))
+	wantCode(t, err, 0)
+	_, err = env.BillingUsage(admin.ID).SetProductBilling(ctx, connect.NewRequest(&v1.SetProductBillingRequest{
+		BillingAccountId: account, OrganizationSlug: org.Msg.Organization.Slug, Action: v1.ProductBillingAction_PRODUCT_BILLING_ACTION_LINK,
+	}))
+	wantCode(t, err, 0)
+	client := env.BillingUsage(payer.ID)
+	list := func() []*v1.LinkedOrganization {
+		t.Helper()
+		links, err := client.ListLinkedOrganizations(ctx, connect.NewRequest(&v1.ListLinkedOrganizationsRequest{BillingAccountId: account}))
+		wantCode(t, err, 0)
+		return links.Msg.LinkedOrganizations
+	}
+	links := list()
+	if len(links) != 3 || links[0].OrganizationSlug != "studio" {
+		t.Fatalf("missing slug: %v", links)
+	}
+	_, err = client.SetProductBilling(ctx, connect.NewRequest(&v1.SetProductBillingRequest{
+		BillingAccountId: account, OrganizationSlug: links[0].OrganizationSlug, Action: v1.ProductBillingAction_PRODUCT_BILLING_ACTION_UNLINK,
+	}))
+	wantCode(t, err, 0)
+	if len(list()) != 0 {
+		t.Fatal("payer could not unlink services")
+	}
+}

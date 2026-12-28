@@ -114,6 +114,12 @@ export function OrganizationsSection() {
                         </span>
                         <Badge>{serviceName(org.service, i18n)}</Badge>
                       </div>
+                      {org.organizationSlug && (
+                        <span className="muted">
+                          {t("products.slug")}{" "}
+                          <code>{org.organizationSlug}</code>
+                        </span>
+                      )}
                       <span className="muted">
                         {t("organizations.details", {
                           service: serviceName(org.service, i18n),

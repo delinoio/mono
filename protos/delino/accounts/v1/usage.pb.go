@@ -779,6 +779,8 @@ type LinkedOrganization struct {
 	OrganizationName string                     `protobuf:"bytes,3,opt,name=organization_name,json=organizationName,proto3" json:"organization_name,omitempty"`
 	LinkTime         *timestamppb.Timestamp     `protobuf:"bytes,4,opt,name=link_time,json=linkTime,proto3" json:"link_time,omitempty"`
 	Status           *OrganizationBillingStatus `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
+	// Directory slug for shared product links, empty for OwnSand.
+	OrganizationSlug string `protobuf:"bytes,6,opt,name=organization_slug,json=organizationSlug,proto3" json:"organization_slug,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -846,6 +848,13 @@ func (x *LinkedOrganization) GetStatus() *OrganizationBillingStatus {
 		return x.Status
 	}
 	return nil
+}
+
+func (x *LinkedOrganization) GetOrganizationSlug() string {
+	if x != nil {
+		return x.OrganizationSlug
+	}
+	return ""
 }
 
 // Usage of one organization and meter that was charged to a billing account
@@ -2081,13 +2090,14 @@ const file_delino_accounts_v1_usage_proto_rawDesc = "" +
 	"MeterUsage\x12/\n" +
 	"\x05meter\x18\x01 \x01(\x0e2\x19.delino.accounts.v1.MeterR\x05meter\x12\x1a\n" +
 	"\bquantity\x18\x02 \x01(\x03R\bquantity\x12*\n" +
-	"\x11amount_usd_micros\x18\x03 \x01(\x03R\x0famountUsdMicros\"\xa3\x02\n" +
+	"\x11amount_usd_micros\x18\x03 \x01(\x03R\x0famountUsdMicros\"\xd0\x02\n" +
 	"\x12LinkedOrganization\x127\n" +
 	"\aservice\x18\x01 \x01(\x0e2\x1d.delino.accounts.v1.ServiceIdR\aservice\x12'\n" +
 	"\x0forganization_id\x18\x02 \x01(\tR\x0eorganizationId\x12+\n" +
 	"\x11organization_name\x18\x03 \x01(\tR\x10organizationName\x127\n" +
 	"\tlink_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\blinkTime\x12E\n" +
-	"\x06status\x18\x05 \x01(\v2-.delino.accounts.v1.OrganizationBillingStatusR\x06status\"\xec\x01\n" +
+	"\x06status\x18\x05 \x01(\v2-.delino.accounts.v1.OrganizationBillingStatusR\x06status\x12+\n" +
+	"\x11organization_slug\x18\x06 \x01(\tR\x10organizationSlug\"\xec\x01\n" +
 	"\x0fUsageSummaryRow\x127\n" +
 	"\aservice\x18\x01 \x01(\x0e2\x1d.delino.accounts.v1.ServiceIdR\aservice\x12'\n" +
 	"\x0forganization_id\x18\x02 \x01(\tR\x0eorganizationId\x12/\n" +
