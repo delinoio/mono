@@ -128,15 +128,47 @@ type Bridge struct {
 	// askPending is true while a switch to ASK waits for the agent.
 	// Permission requests then follow ASK, although permissionMode, which the
 	// bridge publishes, is still the previous mode.
-	askPending        bool
-	currentModeID     string
-	availableModes    []acp.Mode
-	sessionModeUpdate acp.Sequence
-	modeFromConfig    bool
-	configOptions     []normalize.ConfigOption
-	configSequence    acp.Sequence
-	configReady       bool
-	readOnlyReady     bool
+	askPending         bool
+	currentModeID      string
+	availableModes     []acp.Mode
+	modeUpdateSequence acp.Sequence
+	modeConfigSequence acp.Sequence
+	modeConfigOptionID string
+	modeConfigValueID  string
+	modeConfigPending  int
+	modeReplayBaseline modeReplayState
+	modeObservations   []modeObservation
+	modeFromConfig     bool
+	configOptions      []normalize.ConfigOption
+	configSequence     acp.Sequence
+	configReady        bool
+	readOnlyReady      bool
+}
+
+// modeReplayState is the effective mode and MODE snapshot before the first
+// outstanding config request. Retaining it lets delayed replies be replayed
+// with notifications in ACP wire order.
+type modeReplayState struct {
+	sequence       acp.Sequence
+	modeID         string
+	modeSequence   acp.Sequence
+	modeFromConfig bool
+	optionID       string
+	optionValueID  string
+	hasOption      bool
+}
+
+// modeObservation retains config snapshots and dedicated updates while any
+// set_config_option reply is outstanding. A reply may arrive after later ACP
+// messages, so the bounded history is replayed in wire order.
+type modeObservation struct {
+	sequence        acp.Sequence
+	modeID          string
+	optionID        string
+	optionValueID   string
+	changedOptionID string
+	hasOption       bool
+	dedicated       bool
 }
 
 // Run runs the bridge until the agent ends, the start fails or the event

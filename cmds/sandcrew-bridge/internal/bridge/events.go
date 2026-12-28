@@ -179,8 +179,17 @@ func (b *Bridge) SessionUpdate(raw json.RawMessage, sequence acp.Sequence) {
 	case update.Event != nil:
 		b.emit(update.Event)
 	case update.CurrentModeID != nil:
+		if b.modeConfigPending > 0 {
+			previousModeID := b.currentModeID
+			b.modeObservations = append(b.modeObservations, modeObservation{sequence: sequence, modeID: *update.CurrentModeID, dedicated: true})
+			b.replayPendingModeObservationsLocked()
+			if b.currentModeID != previousModeID {
+				b.emitModeChangedLocked()
+			}
+			break
+		}
 		b.currentModeID = *update.CurrentModeID
-		b.sessionModeUpdate = sequence
+		b.modeUpdateSequence = sequence
 		b.modeFromConfig = false
 		// Before startup completes, the advertised modes and the permission
 		// mode are not set, and agent_ready is not written yet. The startup
@@ -190,7 +199,7 @@ func (b *Bridge) SessionUpdate(raw json.RawMessage, sequence acp.Sequence) {
 			b.emitModeChangedLocked()
 		}
 	case update.ConfigOptions != nil:
-		b.replaceConfigOptionsLocked(update.ConfigOptions, sequence, true)
+		b.replaceConfigOptionsLocked(update.ConfigOptions, sequence, "", true)
 	}
 	if b.readOnlyReady && b.currentModeID != b.spec.ReadOnlyModeID {
 		// Cancellation closes admission and prevents queued prompts from

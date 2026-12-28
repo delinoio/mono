@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
 	byoa "github.com/delinoio/mono/go/byoa/acp"
@@ -20,14 +21,14 @@ func (b *Bridge) modeOfferedLocked(id string) bool {
 	if slices.ContainsFunc(b.availableModes, func(m acp.Mode) bool { return m.ID == id }) {
 		return true
 	}
-	if option, ok := b.modeConfigOptionLocked(); ok {
+	if option, ok := modeConfigOption(b.configOptions); ok {
 		return slices.ContainsFunc(option.Option.GetValues(), func(v *sandcrewv1.ConfigOptionValue) bool { return v.GetValueId() == id })
 	}
 	return false
 }
 
-func (b *Bridge) modeConfigOptionLocked() (normalize.ConfigOption, bool) {
-	for _, option := range b.configOptions {
+func modeConfigOption(options []normalize.ConfigOption) (normalize.ConfigOption, bool) {
+	for _, option := range options {
 		if option.Option.GetCategory() == sandcrewv1.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODE {
 			return option, true
 		}
@@ -43,11 +44,11 @@ func (b *Bridge) modeConfigOptionLocked() (normalize.ConfigOption, bool) {
 // it there. Without emitMode, the caller publishes mode and permission together.
 func (b *Bridge) setAgentMode(id string, emitMode bool) error {
 	b.mu.Lock()
-	modeOption, hasModeOption := b.modeConfigOptionLocked()
+	modeOption, hasModeOption := modeConfigOption(b.configOptions)
 	dedicated := slices.ContainsFunc(b.availableModes, func(m acp.Mode) bool { return m.ID == id })
 	configOnly := hasModeOption && !dedicated && slices.ContainsFunc(modeOption.Option.GetValues(), func(v *sandcrewv1.ConfigOptionValue) bool { return v.GetValueId() == id })
 	useModes := len(b.availableModes) > 0 && !configOnly
-	lastModeUpdate := b.sessionModeUpdate
+	lastModeUpdate := b.modeUpdateSequence
 	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(b.ctx, callTimeout)
 	defer cancel()
@@ -59,7 +60,7 @@ func (b *Bridge) setAgentMode(id string, emitMode bool) error {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		// An update during the request can report a different effective mode.
-		if b.sessionModeUpdate == lastModeUpdate {
+		if b.modeUpdateSequence == lastModeUpdate {
 			b.currentModeID = id
 			if emitMode {
 				b.emitModeChangedLocked()
@@ -217,6 +218,33 @@ func configValue(option normalize.ConfigOption, valueID string) any {
 }
 
 func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any, emitMode bool) error {
+	b.mu.Lock()
+	if b.modeConfigPending == 0 {
+		option, hasOption := modeConfigOption(b.configOptions)
+		baseline := modeReplayState{
+			sequence: b.configSequence, modeID: b.currentModeID,
+			modeSequence: b.modeUpdateSequence, modeFromConfig: b.modeFromConfig,
+			hasOption: hasOption,
+		}
+		if hasOption {
+			baseline.optionID = option.Option.GetConfigOptionId()
+			baseline.optionValueID = option.Option.GetCurrentValueId()
+		}
+		b.modeReplayBaseline = baseline
+		b.modeObservations = nil
+	}
+	b.modeConfigPending++
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.modeConfigPending--
+		if b.modeConfigPending == 0 {
+			b.modeObservations = nil
+			b.modeReplayBaseline = modeReplayState{}
+		}
+	}()
+
 	raws, sequence, err := b.currentAgent().SetConfigOption(ctx, configID, value)
 	if err != nil {
 		return err
@@ -227,42 +255,139 @@ func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.replaceConfigOptionsLocked(options, sequence, emitMode)
+	b.replaceConfigOptionsLocked(options, sequence, configID, emitMode)
 	return nil
 }
 
 // replaceConfigOptionsLocked accepts snapshots in wire order. A notification
 // can reach the bridge while a caller is still waiting to apply an earlier reply.
-func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, sequence acp.Sequence, emitMode bool) {
+// changedOptionID is the option named in the request, or empty for a snapshot
+// from a notification or session/new.
+func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, sequence acp.Sequence, changedOptionID string, emitMode bool) {
+	if b.modeConfigPending > 0 {
+		option, ok := modeConfigOption(options)
+		optionID := ""
+		modeID := ""
+		if ok {
+			optionID = option.Option.GetConfigOptionId()
+			modeID = option.Option.GetCurrentValueId()
+		}
+		// Retain every snapshot, including removal and replies for other
+		// options. Replay compares each MODE value with the prior wire snapshot.
+		if sequence > b.modeReplayBaseline.sequence {
+			b.modeObservations = append(b.modeObservations, modeObservation{
+				sequence: sequence, modeID: modeID, optionID: optionID,
+				optionValueID: modeID, changedOptionID: changedOptionID, hasOption: ok,
+			})
+		}
+	}
 	if sequence <= b.configSequence {
+		// A reply may carry MODE even when it names another option. Replay it
+		// with all later snapshots and dedicated updates from the common baseline.
+		if b.configReady && b.modeConfigPending > 0 {
+			previousModeID := b.currentModeID
+			b.replayPendingModeObservationsLocked()
+			if b.currentModeID != previousModeID && emitMode {
+				b.emitModeChangedLocked()
+			}
+		}
 		return
 	}
+	previousOptions := b.configOptions
 	b.configSequence = sequence
 	b.configOptions = options
-	if b.configReady {
-		modeChanged := b.projectConfigModeLocked()
-		b.emitConfigOptionsLocked()
-		if modeChanged && emitMode {
-			b.emitModeChangedLocked()
+	if option, ok := modeConfigOption(options); ok && sequence > b.modeConfigSequence {
+		// Keep the last observed MODE value after an option-removal snapshot.
+		// A delayed reply still needs this wire-ordered evidence to decide
+		// whether an intervening reversal superseded it.
+		b.modeConfigSequence = sequence
+		b.modeConfigOptionID = option.Option.GetConfigOptionId()
+		b.modeConfigValueID = option.Option.GetCurrentValueId()
+	}
+	if !b.configReady {
+		return
+	}
+
+	previousModeID := b.currentModeID
+	if b.modeConfigPending > 0 {
+		b.replayPendingModeObservationsLocked()
+	} else if len(b.availableModes) == 0 {
+		b.projectConfigOnlyModeLocked()
+	} else if sequence > b.modeUpdateSequence {
+		previous, hadMode := modeConfigOption(previousOptions)
+		option, hasMode := modeConfigOption(options)
+		// A snapshot can repeat a MODE value that a dedicated mode switch
+		// superseded. Only a changed value or a reply to changing MODE
+		// itself confirms the adapter's effective mode.
+		if hasMode && (option.Option.GetConfigOptionId() == changedOptionID ||
+			!hadMode || option.Option.GetCurrentValueId() != previous.Option.GetCurrentValueId()) {
+			b.currentModeID = option.Option.GetCurrentValueId()
+			b.modeUpdateSequence = sequence
 		}
+	}
+	b.emitConfigOptionsLocked()
+	if b.currentModeID != previousModeID && emitMode {
+		b.emitModeChangedLocked()
 	}
 }
 
-// projectConfigModeLocked uses the MODE option when the agent offers no
-// dedicated session modes. Removing the option clears the mode it supplied.
-func (b *Bridge) projectConfigModeLocked() bool {
-	if len(b.availableModes) > 0 {
-		return false
+func (b *Bridge) replayPendingModeObservationsLocked() {
+	baseline := b.modeReplayBaseline
+	modeID := baseline.modeID
+	modeSequence := baseline.modeSequence
+	modeFromConfig := baseline.modeFromConfig
+	previousOptionID := baseline.optionID
+	previousOptionValueID := baseline.optionValueID
+	hadOption := baseline.hasOption
+
+	sort.SliceStable(b.modeObservations, func(i, j int) bool {
+		return b.modeObservations[i].sequence < b.modeObservations[j].sequence
+	})
+	for _, observation := range b.modeObservations {
+		if observation.dedicated {
+			modeID = observation.modeID
+			modeSequence = observation.sequence
+			modeFromConfig = false
+			continue
+		}
+
+		changed := observation.hasOption && (observation.changedOptionID == observation.optionID ||
+			!hadOption || observation.optionID != previousOptionID || observation.optionValueID != previousOptionValueID)
+		if len(b.availableModes) == 0 {
+			if observation.hasOption {
+				modeID = observation.optionValueID
+				modeFromConfig = true
+			} else if modeFromConfig {
+				modeID = ""
+				modeFromConfig = false
+			}
+			modeSequence = observation.sequence
+		} else if changed && observation.sequence > modeSequence {
+			modeID = observation.optionValueID
+			modeSequence = observation.sequence
+			modeFromConfig = false
+		}
+
+		hadOption = observation.hasOption
+		previousOptionID = observation.optionID
+		previousOptionValueID = observation.optionValueID
 	}
-	previous := b.currentModeID
-	if option, ok := b.modeConfigOptionLocked(); ok {
+
+	b.currentModeID = modeID
+	b.modeUpdateSequence = modeSequence
+	b.modeFromConfig = modeFromConfig
+}
+
+// projectConfigOnlyModeLocked uses the MODE option for an agent without
+// dedicated session modes. Removing the option clears the mode it supplied.
+func (b *Bridge) projectConfigOnlyModeLocked() {
+	if option, ok := modeConfigOption(b.configOptions); ok {
 		b.currentModeID = option.Option.GetCurrentValueId()
 		b.modeFromConfig = true
 	} else if b.modeFromConfig {
 		b.currentModeID = ""
 		b.modeFromConfig = false
 	}
-	return b.currentModeID != previous
 }
 
 // optionOutcome is the result of an option change call.

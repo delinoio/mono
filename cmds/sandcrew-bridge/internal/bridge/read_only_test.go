@@ -16,6 +16,29 @@ func readOnlyMode(_ *harness, start *pb.BridgeStartConfig) {
 	start.PermissionMode = pb.PermissionMode_PERMISSION_MODE_READ_ONLY
 }
 
+func TestReadOnlyStopsAfterConfigModeUpdate(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t, readOnlyMode)
+	h.agent.modeOption = "default"
+	h.agent.modeValues = []string{"plan", "default", "bypassPermissions"}
+	h.run()
+	idle := h.waitIdle()
+
+	// The stale MODE value in an unrelated snapshot does not stop the session.
+	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": h.agent.configOptions()})
+	config := h.waitKind(idle+1, "config_options")
+	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOptionWith("bypassPermissions", h.agent.modeValues...)}})
+	mode := h.requireProjectedMode(config+1, "bypassPermissions", 3, pb.PermissionMode_PERMISSION_MODE_READ_ONLY)
+	failed := h.waitKind(mode+1, "bridge_error")
+	if e := h.events()[failed].GetBridgeError(); e.GetKind() != pb.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR || e.GetMessage() != "the agent left read-only mode" {
+		t.Fatalf("read-only error = %v", e)
+	}
+	h.waitKind(failed+1, "agent_exited")
+	h.wait()
+	h.checkLog()
+}
+
 func TestReadOnlyFirstTurn(t *testing.T) {
 	for _, target := range []string{"plan", "read-only"} {
 		t.Run(target, func(t *testing.T) {
