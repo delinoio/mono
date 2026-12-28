@@ -5,6 +5,7 @@
   "name": "Workflow-Name",
   "nameRequired": "Geben Sie einen Workflow-Namen ein.",
   "nameTooLong": "Der Name ist in UTF-8 länger als 200 Byte. Kürzen Sie ihn und speichern Sie erneut.",
+  "eventNameTooLong": "Der Ereignisname ist in UTF-8 länger als 200 Byte. Kürzen Sie ihn und speichern Sie erneut.",
   "saveUncertain": "Das Ergebnis des Speicherns ist unbekannt. Der Workflow ist möglicherweise bereits vorhanden. Prüfen Sie die Workflow-Liste, bevor Sie erneut speichern.",
   "saveCopy": "Einen weiteren Workflow speichern?",
   "saveCopyConfirm": "Beim vorherigen Speichern wurde dieser Workflow möglicherweise bereits angelegt. Erneutes Speichern kann eine zweite Kopie erzeugen.",

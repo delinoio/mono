@@ -266,6 +266,53 @@ test.each([
   },
 );
 
+test.each([
+  ["한", 66, true],
+  ["한", 67, false],
+  ["a", 200, true],
+  ["a", 201, false],
+])(
+  "limits an event name of %j repeated %i times by UTF-8 bytes",
+  async (character, count, fits) => {
+    const events: string[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      saveWorkflow: ({ workflow }) => {
+        events.push(workflow?.eventName ?? "");
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByText("Linux dev");
+    const eventName = character.repeat(count);
+    enter(messages.name, "Release check");
+    enter(messages.goal, "Check the branch");
+    enter(messages.profile, "linux");
+    enter(messages.eventName, eventName);
+    const input = screen.getByLabelText(messages.eventName) as HTMLInputElement;
+    // The field keeps what the owner typed instead of truncating it.
+    expect(input.value).toBe(eventName);
+    fireEvent.click(screen.getByRole("button", { name: messages.save }));
+    if (fits) {
+      await screen.findByText(/not saved/);
+      expect(events).toEqual([eventName]);
+      expect(screen.queryByText(messages.eventNameTooLong)).toBeNull();
+      expect(input.getAttribute("aria-invalid")).toBeNull();
+    } else {
+      const error = screen.getByText(messages.eventNameTooLong);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(input.getAttribute("aria-describedby")).toBe(error.id);
+      expect(document.activeElement).toBe(input);
+      // The workflow name is valid, so only this field reports a problem.
+      expect(screen.queryByText(messages.nameTooLong)).toBeNull();
+      await act(async () => {});
+      expect(events).toEqual([]);
+    }
+  },
+);
+
 test("brings a blank name or a failed save into view", async () => {
   const revealed: Element[] = [];
   const original = Element.prototype.scrollIntoView;

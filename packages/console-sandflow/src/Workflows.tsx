@@ -34,7 +34,8 @@ import {
 } from "./ui.tsx";
 
 const methods = WorkflowService.method;
-// SaveWorkflow limits a name to 200 UTF-8 bytes, not characters.
+// SaveWorkflow limits a name and an event name to 200 UTF-8 bytes, not
+// characters.
 const nameByteLimit = 200;
 // SaveWorkflow stores nothing when it fails with one of these codes. Any other
 // failure, such as a lost response, can follow a stored workflow.
@@ -345,6 +346,13 @@ function Editor({
       ? t("nameRequired")
       : undefined;
   const nameErrorId = useId();
+  const eventNameTooLong =
+    new TextEncoder().encode(draft.eventName).length > nameByteLimit;
+  // Counts the submissions that the event name stopped.
+  const [eventNameRejections, rejectEventName] = useState(0);
+  const eventNameErrorId = useId();
+  const eventNameField = useRef<HTMLDivElement>(null);
+  const eventNameInput = useRef<HTMLInputElement>(null);
   const profileRequiredId = useId();
   // Save stays disabled without a profile, so the form says why.
   const profileMissing = !draft.runnerProfileId;
@@ -404,6 +412,10 @@ function Editor({
   useEffect(() => {
     if (nameRejections) reveal(nameInput.current, nameField.current);
   }, [nameRejections]);
+  useEffect(() => {
+    if (eventNameRejections)
+      reveal(eventNameInput.current, eventNameField.current);
+  }, [eventNameRejections]);
   // A hidden editor cannot show its message. A save error that arrives there
   // comes into view when the owner returns, and each error does so once.
   const revealedError = useRef<Error>(null);
@@ -422,6 +434,11 @@ function Editor({
           // An error from an earlier attempt does not describe this draft.
           save.reset();
           rejectName((count) => count + 1);
+          return;
+        }
+        if (eventNameTooLong) {
+          save.reset();
+          rejectEventName((count) => count + 1);
           return;
         }
         if (uncertain) setConfirmCopy(true);
@@ -562,15 +579,31 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
               }
             />
           </label>
-          <label>
-            {t("eventName")}
-            <input
-              value={draft.eventName}
-              maxLength={200}
-              placeholder={t("off")}
-              onChange={(e) => update({ eventName: e.target.value })}
-            />
-          </label>
+          <div ref={eventNameField} className="stack compact">
+            <label>
+              {t("eventName")}
+              {/* No maxLength: it counts UTF-16 units and truncates silently. */}
+              <input
+                ref={eventNameInput}
+                value={draft.eventName}
+                placeholder={t("off")}
+                aria-invalid={eventNameTooLong ? true : undefined}
+                aria-describedby={
+                  eventNameTooLong ? eventNameErrorId : undefined
+                }
+                onChange={(e) => update({ eventName: e.target.value })}
+              />
+            </label>
+            {eventNameTooLong && (
+              <small
+                id={eventNameErrorId}
+                className="field-error"
+                role="status"
+              >
+                {t("eventNameTooLong")}
+              </small>
+            )}
+          </div>
         </div>
         <small>{t("triggerHint")}</small>
       </fieldset>

@@ -5,6 +5,7 @@
   "name": "Nome do fluxo",
   "nameRequired": "Insira um nome para o fluxo.",
   "nameTooLong": "O nome excede 200 bytes em UTF-8. Reduza o nome e salve novamente.",
+  "eventNameTooLong": "O nome do evento excede 200 bytes em UTF-8. Reduza o nome e salve novamente.",
   "saveUncertain": "O resultado do salvamento é desconhecido e o fluxo de trabalho pode já existir. Verifique a lista de fluxos de trabalho antes de salvar novamente.",
   "saveCopy": "Salvar outro fluxo de trabalho?",
   "saveCopyConfirm": "O salvamento anterior pode ter criado este fluxo de trabalho. Salvar novamente pode criar uma segunda cópia.",

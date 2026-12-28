@@ -5,6 +5,7 @@
   "name": "工作流名称",
   "nameRequired": "请输入工作流名称。",
   "nameTooLong": "名称超过 200 个 UTF-8 字节。请缩短后重新保存。",
+  "eventNameTooLong": "事件名称超过 200 个 UTF-8 字节。请缩短后重新保存。",
   "saveUncertain": "保存结果未知，因此该工作流可能已经创建。请在再次保存前查看工作流列表。",
   "saveCopy": "要再保存一个工作流吗？",
   "saveCopyConfirm": "之前的保存可能已经创建了该工作流。再次保存可能会创建第二个副本。",
