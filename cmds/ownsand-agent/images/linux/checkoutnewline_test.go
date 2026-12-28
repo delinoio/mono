@@ -57,7 +57,7 @@ func newlineCheckout(t *testing.T) (checkout, scripts string) {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, data, info.Mode().Perm())
+		return writeFixtureScript(target, data, info.Mode().Perm())
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestBuildImageUsesCheckoutNamedWithTrailingNewline(t *testing.T) {
 	t.Parallel()
 	checkout := "checkout\n"
 	b := newImageBuildAt(t, "", checkout)
-	if err := os.WriteFile(filepath.Join(b.dir, "bin", "go"), []byte(stubGoRecordsCwd), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(b.dir, "bin", "go"), []byte(stubGoRecordsCwd), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	b.run("amd64", "STUB_LOG_DIR="+b.logs)
@@ -130,7 +130,7 @@ func TestBuildKernelUsesCheckoutNamedWithTrailingNewline(t *testing.T) {
 	if err := os.Remove(goStub); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(goStub, []byte(stubGoRecordsCwd), 0o755); err != nil {
+	if err := writeFixtureScript(goStub, []byte(stubGoRecordsCwd), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cache := filepath.Join(b.home, "cache")
@@ -153,7 +153,7 @@ func TestBuildRootfsUsesCheckoutNamedWithTrailingNewline(t *testing.T) {
 	if err := os.Mkdir(logs, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(b.dir, "bin", "go"), []byte(stubGoRecordsCwd), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(b.dir, "bin", "go"), []byte(stubGoRecordsCwd), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// An empty GOARCH makes the script ask Go in the checkout.

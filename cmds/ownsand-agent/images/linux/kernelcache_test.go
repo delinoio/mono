@@ -142,7 +142,7 @@ func newFill(t *testing.T) *fill {
 	if err := os.Mkdir(stub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stub, "curl"), []byte(stubCurl), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(stub, "curl"), []byte(stubCurl), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(goodBody)
@@ -317,7 +317,7 @@ func (f *fill) requireNoLeftovers() {
 func writeFailingSHA256Sum(t *testing.T, stub, digest string) {
 	t.Helper()
 	script := "#!/usr/bin/env bash\nprintf '%s  -\\n' '" + digest + "'\nexit 1\n"
-	if err := os.WriteFile(filepath.Join(stub, "sha256sum"), []byte(script), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(stub, "sha256sum"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -543,7 +543,7 @@ func TestInterruptedCachePublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(f.stub, "mv"), []byte(stubSignalMove), 0o755); err != nil {
+			if err := writeFixtureScript(filepath.Join(f.stub, "mv"), []byte(stubSignalMove), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			marker := filepath.Join(f.stub, "move-done")
@@ -655,7 +655,7 @@ func startStageCreationStub(t *testing.T, f *fill, extraEnv []string, extraFiles
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.stub, "mktemp"), []byte(stubStageMktemp), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(f.stub, "mktemp"), []byte(stubStageMktemp), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	warmImageStub(t, filepath.Join(f.stub, "mktemp"))

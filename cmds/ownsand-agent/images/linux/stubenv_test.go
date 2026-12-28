@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -28,6 +29,20 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Exit(m.Run())
+}
+
+// writeFixtureScript is os.WriteFile for a file that a test then executes.
+//
+// Executing a file that any process holds open for writing fails with ETXTBSY
+// ("text file busy"). The write descriptor is close-on-exec, but a fork that
+// a parallel test makes during the write copies it into a child that keeps it
+// until its own exec. os/exec holds syscall.ForkLock for writing across each
+// fork, so holding it for reading across open, write and close keeps every
+// fork of this process out of that interval.
+func writeFixtureScript(path string, data []byte, mode os.FileMode) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, data, mode)
 }
 
 // On macOS the first launch of a new executable script can take several

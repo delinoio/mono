@@ -103,7 +103,7 @@ func newKernelFetch(t *testing.T) *kernelFetch {
 	}
 	dir := t.TempDir()
 	script := filepath.Join(dir, "fetch-kernel.sh")
-	if err := os.WriteFile(script, []byte(strings.Join(lines, "\n")), 0o755); err != nil {
+	if err := writeFixtureScript(script, []byte(strings.Join(lines, "\n")), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	stub := filepath.Join(dir, "bin")
@@ -111,7 +111,7 @@ func newKernelFetch(t *testing.T) *kernelFetch {
 		t.Fatal(err)
 	}
 	for name, content := range map[string]string{"curl": fetchKernelStubCurl, "uname": fetchKernelStubUname} {
-		if err := os.WriteFile(filepath.Join(stub, name), []byte(content), 0o755); err != nil {
+		if err := writeFixtureScript(filepath.Join(stub, name), []byte(content), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -484,7 +484,7 @@ exec sleep 60
 
 func requireInterruptedDownload(t *testing.T, cmd *exec.Cmd, stub string, signal syscall.Signal, status int) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(stub, "curl"), []byte(blockingCurl), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(stub, "curl"), []byte(blockingCurl), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	warmImageStub(t, filepath.Join(stub, "curl"))
@@ -578,7 +578,7 @@ func TestFetchKernelInterruptedDuringStageCreationLeavesNoStage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(k.stub, "mktemp"), []byte(stubStageMktemp), 0o755); err != nil {
+			if err := writeFixtureScript(filepath.Join(k.stub, "mktemp"), []byte(stubStageMktemp), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			warmImageStub(t, filepath.Join(k.stub, "mktemp"))

@@ -35,7 +35,7 @@ case "$2" in
   *) exit 1 ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(root, "chroot"), []byte(chroot), 0o700); err != nil {
+	if err := writeFixtureScript(filepath.Join(root, "chroot"), []byte(chroot), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, result := range []string{"42", "wrong"} {

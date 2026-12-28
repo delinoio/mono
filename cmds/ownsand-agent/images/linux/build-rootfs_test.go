@@ -85,14 +85,14 @@ func newRootfsBuild(t *testing.T) *rootfsBuild {
 		t.Fatal(err)
 	}
 	busybox := filepath.Join(stubs, "busybox")
-	if err := os.WriteFile(busybox, []byte(stubBusybox), 0o755); err != nil {
+	if err := writeFixtureScript(busybox, []byte(stubBusybox), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stubs, "file"), []byte(stubFile), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(stubs, "file"), []byte(stubFile), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	guest := filepath.Join(dir, "guest")
-	if err := os.WriteFile(guest, []byte("guest"), 0o755); err != nil {
+	if err := writeFixtureScript(guest, []byte("guest"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	tmp := filepath.Join(dir, "tmp")
@@ -194,7 +194,7 @@ func TestStandaloneBuildReportsItsOutput(t *testing.T) {
 	t.Parallel()
 	b := newRootfsBuild(t)
 	mkfs := filepath.Join(b.dir, "bin", "mkfs.ext4")
-	if err := os.WriteFile(mkfs, []byte(stubMkfs), 0o755); err != nil {
+	if err := writeFixtureScript(mkfs, []byte(stubMkfs), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	out, err := b.run("STUB_APPLETS=sh", "OWNSAND_ROOTFS_QUIET=")
@@ -332,7 +332,7 @@ func TestRootfsRejectsIncompatibleExecutablesBeforeFormatting(t *testing.T) {
 				t.Fatal(err)
 			}
 			mkfs := filepath.Join(b.dir, "bin", "mkfs.ext4")
-			if err := os.WriteFile(mkfs, []byte("#!/usr/bin/env bash\necho 'unexpected mkfs invocation'\nexit 1\n"), 0o755); err != nil {
+			if err := writeFixtureScript(mkfs, []byte("#!/usr/bin/env bash\necho 'unexpected mkfs invocation'\nexit 1\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			out, err := b.run(stubApplets, tc.env)
@@ -358,7 +358,7 @@ set -eu
 [[ "$GOOS" = linux && "$*" = "env GOARCH" ]]
 printf 'arm64\n'
 `
-	if err := os.WriteFile(filepath.Join(b.dir, "bin", "go"), []byte(goEnv), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(b.dir, "bin", "go"), []byte(goEnv), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	out, err := b.run(stubApplets, "GOARCH=", "STUB_BUSYBOX_FILE_DESCRIPTION="+arm64Executable, "STUB_GUEST_FILE_DESCRIPTION="+arm64Executable)
@@ -392,7 +392,7 @@ printf 'guest' > "$out"
 // script compiles the helper from inside the checkout with the fake go.
 func (b *rootfsBuild) runRelative(extra ...string) (string, string, error) {
 	b.t.Helper()
-	if err := os.WriteFile(filepath.Join(b.dir, "bin", "go"), []byte(fakeGoBuild), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(b.dir, "bin", "go"), []byte(fakeGoBuild), 0o755); err != nil {
 		b.t.Fatal(err)
 	}
 	log := filepath.Join(b.dir, "bin", "go.log")

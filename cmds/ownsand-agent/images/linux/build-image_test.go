@@ -178,7 +178,7 @@ func newImageBuildAt(t *testing.T, name, checkout string) *imageBuild {
 		t.Fatal(err)
 	}
 	script := filepath.Join(scripts, "build-image.sh")
-	if err := os.WriteFile(script, real, 0o755); err != nil {
+	if err := writeFixtureScript(script, real, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// build-image.sh stages the license of the guest helper from the checkout.
@@ -195,7 +195,7 @@ func newImageBuildAt(t *testing.T, name, checkout string) *imageBuild {
 	if err := os.WriteFile(filepath.Join(scripts, "build-worker.sh"), worker, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(scripts, "build-kernel.sh"), []byte(stubKernel), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(scripts, "build-kernel.sh"), []byte(stubKernel), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	lockSource := filepath.Join("publishlock", "main.go")
@@ -218,7 +218,7 @@ func newImageBuildAt(t *testing.T, name, checkout string) *imageBuild {
 		}
 	}
 	for name, body := range map[string]string{"go": stubGo, "docker": withDockerLifecycle(stubDocker)} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+		if err := writeFixtureScript(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -736,12 +736,12 @@ func (b *imageBuild) installRootfsBuilder() {
 		b.t.Fatal(err)
 	}
 	script := filepath.Join(filepath.Dir(b.script), "build-rootfs.sh")
-	if err := os.WriteFile(script, rootfs, 0o755); err != nil {
+	if err := writeFixtureScript(script, rootfs, 0o755); err != nil {
 		b.t.Fatal(err)
 	}
 	bin := filepath.Join(b.dir, "bin")
 	for name, body := range map[string]string{"busybox": stubBusybox, "file": stubFile, "mkfs.ext4": stubMkfs} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+		if err := writeFixtureScript(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			b.t.Fatal(err)
 		}
 	}
@@ -762,7 +762,7 @@ func (b *imageBuild) installKernelBuilder() {
 		filepath.Join(filepath.Dir(b.script), "build-kernel.sh"): kernel,
 		filepath.Join(b.logs, "kernel-docker"):                   []byte(stubKernelDocker),
 	} {
-		if err := os.WriteFile(path, contents, 0o755); err != nil {
+		if err := writeFixtureScript(path, contents, 0o755); err != nil {
 			b.t.Fatal(err)
 		}
 	}
@@ -831,7 +831,7 @@ func TestFullAndStandaloneKernelPublicationsShareLock(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(b.dir, "bin", "mv"), []byte(stubPauseConfigMove), 0o755); err != nil {
+			if err := writeFixtureScript(filepath.Join(b.dir, "bin", "mv"), []byte(stubPauseConfigMove), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			b.env = append(b.env, "STUB_REAL_MV="+realMV, "STUB_FINAL_DIR="+b.out,
@@ -893,7 +893,7 @@ func TestFailedStepsRejectKernelChecksumFailure(t *testing.T) {
 	b := newImageBuild(t)
 	b.installKernelBuilder()
 	b.seedImage("amd64")
-	if err := os.WriteFile(filepath.Join(b.dir, "bin", "shasum"), []byte(stubFailedShasum), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(b.dir, "bin", "shasum"), []byte(stubFailedShasum), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	out, err := b.run("arm64", "OWNSAND_KERNEL_CACHE="+filepath.Join(b.tmp, "cache"))
@@ -1013,7 +1013,7 @@ if [[ "$3" == */out/vmlinux.config ]]; then
 fi
 exec "$STUB_REAL_MV" "$@"
 `
-			if err := os.WriteFile(stubPath, []byte(fault), 0o755); err != nil {
+			if err := writeFixtureScript(stubPath, []byte(fault), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			out, err := b.run("arm64", "STUB_REAL_MV="+realMV)
@@ -1164,7 +1164,7 @@ func startPausedPublisher(t *testing.T, b *imageBuild, blockHelper bool) *paused
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(b.dir, "bin", "cp"), []byte(pausedBackupCopy), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(b.dir, "bin", "cp"), []byte(pausedBackupCopy), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	p := &pausedPublisher{
@@ -1176,10 +1176,10 @@ func startPausedPublisher(t *testing.T, b *imageBuild, blockHelper bool) *paused
 	env := []string{"STUB_PAUSE_BACKUP=" + p.backupPID, "STUB_PAUSE_GATE=" + backupGate, "STUB_REAL_CP=" + realCP}
 	if blockHelper {
 		base := filepath.Join(b.dir, "go-base")
-		if err := os.WriteFile(base, []byte(stubGo), 0o755); err != nil {
+		if err := writeFixtureScript(base, []byte(stubGo), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(b.dir, "bin", "go"), []byte(blockedHelperBuild), 0o755); err != nil {
+		if err := writeFixtureScript(filepath.Join(b.dir, "bin", "go"), []byte(blockedHelperBuild), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		env = append(env, "STUB_BASE_GO="+base, "STUB_BLOCK_HELPER="+p.helperPID, "STUB_BLOCK_HELPER_GATE="+helperGate)
@@ -1302,7 +1302,7 @@ exec "$STUB_REAL_RM" "$@"
 					t.Fatal(err)
 				}
 				b.env = append(b.env, "STUB_REAL_"+strings.ToUpper(tool)+"="+real)
-				if err := os.WriteFile(filepath.Join(b.dir, "bin", tool), []byte(mutator), 0o755); err != nil {
+				if err := writeFixtureScript(filepath.Join(b.dir, "bin", tool), []byte(mutator), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1371,7 +1371,7 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(b.dir, "bin", "mv"), []byte(move), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(b.dir, "bin", "mv"), []byte(move), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

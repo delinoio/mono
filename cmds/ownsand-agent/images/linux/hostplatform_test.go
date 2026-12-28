@@ -135,7 +135,7 @@ func TestBuildKernelFailedHostQueryFailsBeforePublication(t *testing.T) {
 func installFailingHostQuery(t *testing.T, path, body string) {
 	t.Helper()
 	script := stubGoFailingHostQuery + strings.TrimPrefix(body, "#!/usr/bin/env bash\n")
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+	if err := writeFixtureScript(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
