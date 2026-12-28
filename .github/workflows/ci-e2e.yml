@@ -166,7 +166,7 @@ jobs:
             echo "Agent-tagged tests: ${AGENT_TESTS:-not run}"
             echo "Turbo remote cache: ${REMOTE_CACHE}"
             echo "Result: $RESULT"
-            echo 'Scope: development servers in headless Chromium. Production build, Cloudflare Pages, account and release acceptance: not performed.'
+            echo 'Scope: the selected suite group in headless Chromium against development servers. The delino-docs and other groups also build Delino Docs and Delino Site with isolated production Rspress settings and check Markdown discovery, unless the Result line reports a failure or cancellation. Cloudflare Pages deployment, account and release acceptance: not performed.'
           } >> "$GITHUB_STEP_SUMMARY"
   e2e-api:
     name: Browser tests with real APIs
