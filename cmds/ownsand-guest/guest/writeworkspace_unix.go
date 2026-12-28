@@ -5,9 +5,14 @@
 package guest
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
+
+// inspectWriteWorkspaceACL lets tests simulate a failed ACL lookup after the
+// workspace's owner and mode have been verified.
+var inspectWriteWorkspaceACL = verifyWriteReservationACL
 
 func checkWriteWorkspaceAccess(f *os.File) error {
 	info, err := f.Stat()
@@ -18,5 +23,9 @@ func checkWriteWorkspaceAccess(f *os.File) error {
 	if !ok || !info.IsDir() || st.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
 		return errWriteWorkspaceRejected
 	}
-	return verifyWriteReservationACL(int(f.Fd()))
+	err = inspectWriteWorkspaceACL(int(f.Fd()))
+	if errors.Is(err, errUnverifiedStaging) {
+		return errWriteWorkspaceRejected
+	}
+	return err
 }
