@@ -318,7 +318,7 @@ func TestMacOSImageProvisioningCommandFailures(t *testing.T) {
 				})
 			}()
 			if tt.guest.blockOn != "" {
-				if err := waitSeamEntered(tt.guest.blocked, done, commandEntryTimeout); err != nil {
+				if _, err := waitSeamEntered(tt.guest.blocked, done, commandEntryTimeout); err != nil {
 					t.Fatalf("the guest did not become ready and hold %q: %v", tt.guest.blockOn, err)
 				}
 				interrupt()
@@ -371,43 +371,53 @@ func TestMacOSImageProvisioningCommandFailures(t *testing.T) {
 	}
 }
 
+type restoreImageCheckpoint string
+
+const (
+	restoreImageLookup restoreImageCheckpoint = "lookup"
+	restoreImageLoad   restoreImageCheckpoint = "load"
+)
+
 // holdRestoreImageSeams replaces the native restore image calls with fixtures
-// that block until release is closed, and restores them after the test.
-func holdRestoreImageSeams(t *testing.T) (started <-chan struct{}, release chan struct{}) {
+// that report which call started and block until cleanup releases them.
+func holdRestoreImageSeams(t *testing.T) <-chan restoreImageCheckpoint {
 	t.Helper()
-	startedCh := make(chan struct{}, 2)
-	release = make(chan struct{})
+	started := make(chan restoreImageCheckpoint, 2)
+	release := make(chan struct{})
 	origLookup, origLoad := lookupLatestRestoreImageURL, loadRestoreImageFromPath
 	t.Cleanup(func() {
 		close(release)
 		lookupLatestRestoreImageURL, loadRestoreImageFromPath = origLookup, origLoad
 	})
 	lookupLatestRestoreImageURL = func() (string, error) {
-		startedCh <- struct{}{}
+		started <- restoreImageLookup
 		<-release
 		return "", errors.New("native lookup failed after release")
 	}
 	loadRestoreImageFromPath = func(string) (*vz.MacOSRestoreImage, error) {
-		startedCh <- struct{}{}
+		started <- restoreImageLoad
 		<-release
 		return nil, errors.New("native load failed after release")
 	}
-	return startedCh, release
+	return started
 }
 
 func TestDownloadRestoreImageHonorsCancelDuringLookup(t *testing.T) {
 	//nolint:paralleltest // Not parallel: the test replaces package-level native call seams.
-	started, _ := holdRestoreImageSeams(t)
+	started := holdRestoreImageSeams(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	errc := make(chan error, 1)
 	go func() {
 		errc <- downloadRestoreImage(ctx, filepath.Join(t.TempDir(), "restore.ipsw"), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
-	if err := waitSeamEntered(started, errc, seamEntryTimeout); err != nil {
-		cancel()
+	entry, err := waitSeamEntered(started, errc, seamEntryTimeout)
+	cancel()
+	if err != nil {
 		t.Fatalf("downloadRestoreImage: %v", err)
 	}
-	cancel()
+	if entry != restoreImageLookup {
+		t.Fatalf("downloadRestoreImage entered restore image %s, want %s", entry, restoreImageLookup)
+	}
 	select {
 	case err := <-errc:
 		if !errors.Is(err, context.Canceled) {
@@ -420,18 +430,21 @@ func TestDownloadRestoreImageHonorsCancelDuringLookup(t *testing.T) {
 
 func TestBuildAndInstallMacOSHonorsCancelDuringRestoreImageLoad(t *testing.T) {
 	//nolint:paralleltest // Not parallel: the test replaces package-level native call seams.
-	started, _ := holdRestoreImageSeams(t)
+	started := holdRestoreImageSeams(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	build := t.TempDir()
 	errc := make(chan error, 1)
 	go func() {
 		errc <- buildAndInstallMacOS(ctx, t.TempDir(), build, Options{IPSW: filepath.Join(build, "restore.ipsw")}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
-	if err := waitSeamEntered(started, errc, seamEntryTimeout); err != nil {
-		cancel()
+	entry, err := waitSeamEntered(started, errc, seamEntryTimeout)
+	cancel()
+	if err != nil {
 		t.Fatalf("buildAndInstallMacOS: %v", err)
 	}
-	cancel()
+	if entry != restoreImageLoad {
+		t.Fatalf("buildAndInstallMacOS entered restore image %s, want %s", entry, restoreImageLoad)
+	}
 	select {
 	case err := <-errc:
 		if !errors.Is(err, context.Canceled) {
