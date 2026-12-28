@@ -7,8 +7,6 @@ import (
 	"errors"
 	"math"
 	"net/http"
-	"net/http/httptrace"
-	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -30,12 +28,10 @@ func realtime(ctx context.Context, w http.ResponseWriter, r *http.Request, q Req
 		dial, cancel = context.WithTimeout(ctx, t.First)
 		defer cancel()
 	}
-	// The transport can write the handshake on a reused connection and then dial
-	// again, so a later dial error alone does not show that nothing was sent.
-	var sent atomic.Bool
-	trace := &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }}
-	peer, resp, err := websocket.Dial(httptrace.WithClientTrace(dial, trace), req.URL.String(), &websocket.DialOptions{
-		HTTPClient: t.client(), HTTPHeader: req.Header, Subprotocols: []string{"realtime"},
+	clientHTTP := t.client()
+	var trace connectionTrace
+	peer, resp, err := websocket.Dial(trace.withContext(dial), req.URL.String(), &websocket.DialOptions{
+		HTTPClient: clientHTTP, HTTPHeader: req.Header, Subprotocols: []string{"realtime"},
 	})
 	if err != nil {
 		if resp != nil {
@@ -46,7 +42,7 @@ func realtime(ctx context.Context, w http.ResponseWriter, r *http.Request, q Req
 				return refuse(resp)
 			}
 		}
-		if dial.Err() == nil && !sent.Load() && neverConnected(err) {
+		if dial.Err() == nil && trace.neverConnected(clientHTTP, err) {
 			return failure(http.StatusBadGateway, "upstream_failure", true)
 		}
 		return Result{Status: 502, Code: "uncertain", Uncertain: true}

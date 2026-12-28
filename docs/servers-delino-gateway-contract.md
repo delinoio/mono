@@ -18,6 +18,8 @@ Enforce workspace and logical key membership before admission. Reject a request 
 
 Fall back in the same request after a definite provider refusal or outage: 401, 402, 403, 429, 5xx or a failed connection. Never retry 400, 404, 422 or another 4xx, an uncertain outcome or a committed response. After 401, 402, 403 or a 429 with verified evidence of exhaustion or of a model outside the plan, never send the request to the same credential again. Settle and record each attempt. Keep resource and account bindings, grants, reservations and Mock isolation on every fallback.
 
+For HTTP and Realtime, a transport error before the request obtains a connection is a failed connection while the request remains active. This includes a refused proxy connection and a failed TLS handshake.
+
 Provider and credential `RPM` and `TPM` limits count every attempt whose dispatch started, for the one-minute rate window. A fallback keeps the sample and the estimated tokens of such an attempt on its provider and credential, also after a failed connection. Workspace, customer and key rate limits count a request once. A fallback releases every other hold of the earlier attempt, and every hold of an attempt whose dispatch did not start.
 
 After a request queues, poll admission with exponential backoff from 50 milliseconds and jitter, with at most one second between polls. Notice available capacity or an expired queue ticket on the next poll. Cancel the wait immediately on client disconnect or server drain.

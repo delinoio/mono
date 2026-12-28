@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -560,6 +562,12 @@ func TestUnaryFilterFinalization(t *testing.T) {
 	}
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
 func TestConnectionFailureBeforeDispatch(t *testing.T) {
 	r, q := parsed(t, "/v1/chat/completions", `{"model":"code"}`)
 	live := httptest.NewRequest("GET", "/v1/realtime?model=code", nil)
@@ -584,14 +592,36 @@ func TestConnectionFailureBeforeDispatch(t *testing.T) {
 			}
 		}
 	}
-	// A closed listener refuses the connection through the default transport.
+	untrusted := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("the server received a request with an untrusted certificate")
+	}))
+	defer untrusted.Close()
+	// The TCP connection succeeds, but the server never starts TLS.
+	stalled := httptest.NewUnstartedServer(http.NotFoundHandler())
+	defer stalled.Close()
+	stalledClient := &http.Client{Transport: &http.Transport{TLSHandshakeTimeout: 50 * time.Millisecond}}
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
-	for _, res := range dispatch(Target{BaseURL: closed.URL}) {
-		if !res.Retryable || res.Uncertain || res.Committed || res.Status != 502 || res.Code != "upstream_failure" {
-			t.Fatal(res)
-		}
+	proxy, err := url.Parse(closed.URL)
+	if err != nil {
+		t.Fatal(err)
 	}
+	proxied := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
+	for name, target := range map[string]Target{
+		"TLS verification": {BaseURL: untrusted.URL},
+		"TLS timeout":      {BaseURL: "https://" + stalled.Listener.Addr().String(), Client: stalledClient},
+		"refused TCP":      {BaseURL: closed.URL},
+		"refused proxy":    {BaseURL: untrusted.URL, Client: proxied},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, res := range dispatch(target) {
+				if !res.Retryable || res.Uncertain || res.Committed || res.Status != 502 || res.Code != "upstream_failure" {
+					t.Fatal(res)
+				}
+			}
+		})
+	}
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, _, err := w.(http.Hijacker).Hijack()
 		if err != nil {
@@ -601,12 +631,57 @@ func TestConnectionFailureBeforeDispatch(t *testing.T) {
 		conn.Close()
 	}))
 	defer srv.Close()
-	// The server received the request before it closed the connection.
-	for _, res := range dispatch(Target{BaseURL: srv.URL}) {
-		if res.Retryable || !res.Uncertain {
+	// A transport without trace support cannot establish that nothing was sent.
+	untraced := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, io.ErrUnexpectedEOF
+	})}
+	// Also keep the attempt unresolved if the transport acquired a connection
+	// before failing to write headers and encountering a later dial error.
+	redial := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		httptrace.ContextClientTrace(r.Context()).GotConn(httptrace.GotConnInfo{Reused: true})
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	})}
+	for name, target := range map[string]Target{
+		"HTTP/1.1 after request": {BaseURL: srv.URL},
+		"untraced transport":     {BaseURL: srv.URL, Client: untraced},
+		"redial":                 {BaseURL: srv.URL, Client: redial},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, res := range dispatch(target) {
+				if res.Retryable || !res.Uncertain || res.Committed || res.Status != 502 || res.Code != "uncertain" {
+					t.Fatal(res)
+				}
+			}
+		})
+	}
+	t.Run("HTTP/2 after request", func(t *testing.T) {
+		h2 := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.ProtoMajor != 2 {
+				t.Errorf("expected HTTP/2, got %s", r.Proto)
+			}
+			if _, err := io.Copy(io.Discard, r.Body); err != nil {
+				t.Error(err)
+			}
+			panic(http.ErrAbortHandler)
+		}))
+		h2.EnableHTTP2 = true
+		h2.StartTLS()
+		defer h2.Close()
+		res := Dispatch(t.Context(), httptest.NewRecorder(), r, q, Target{BaseURL: h2.URL, Client: h2.Client()})
+		if res.Retryable || !res.Uncertain || res.Committed || res.Status != 502 || res.Code != "uncertain" {
 			t.Fatal(res)
 		}
-	}
+	})
+	t.Run("WebSocket refusal", func(t *testing.T) {
+		refused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer refused.Close()
+		res := Dispatch(t.Context(), httptest.NewRecorder(), live, session, Target{BaseURL: refused.URL})
+		if res.Status != http.StatusServiceUnavailable || !res.Retryable || res.Uncertain {
+			t.Fatal(res)
+		}
+	})
 }
 
 // message_delta can report 1-hour writes as 5-minute writes. The lifetimes of
