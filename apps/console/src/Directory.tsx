@@ -405,6 +405,7 @@ export function Directory({
           topBar={
             <ConsoleTopBar
               minimal
+              languageInTopBar
               showAccountActions={Boolean(onSignOut)}
               onSignOut={onSignOut}
             />

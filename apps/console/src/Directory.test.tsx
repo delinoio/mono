@@ -833,6 +833,51 @@ test("uses compact single-row top bar, navigation drawer, and account drawer at 
   ).toBeTruthy();
 });
 
+test("keeps the language menu in the invitation top bar at <= 900px", async () => {
+  using _matchMedia = rs
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query: string) => ({
+      matches: query === "(max-width: 900px)" || query === "(max-width: 760px)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+
+  window.history.replaceState(null, "", "/invite/inv-123");
+  const transport = createRouterTransport((router) =>
+    router.service(OrganizationService, {
+      ensurePersonalOrganization: () => ({ organization: personal }),
+      listOrganizations: () => ({ organizations: [personal] }),
+    }),
+  );
+  render(
+    <I18nProvider initial={{ lang: "en", messages }}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={client}>
+          <Directory onSignOut={() => {}} />
+        </QueryClientProvider>
+      </TransportProvider>
+    </I18nProvider>,
+  );
+
+  await screen.findByRole("heading", { name: messages.inviteTitle, level: 1 });
+  // The language menu is in the top bar before any drawer opens.
+  expect(
+    screen.getByRole("combobox", { name: messages.language }),
+  ).toBeTruthy();
+
+  // The account drawer keeps the account actions without a second language menu.
+  fireEvent.click(screen.getByRole("button", { name: messages.accountMenu }));
+  await screen.findByRole("button", { name: messages.signOut });
+  expect(
+    screen.getAllByRole("combobox", { name: messages.language }),
+  ).toHaveLength(1);
+});
+
 test("renders stacked member permission cards instead of a matrix table at <= 760px", async () => {
   using _matchMedia = rs
     .spyOn(window, "matchMedia")
