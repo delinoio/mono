@@ -458,6 +458,8 @@
   "models.useCheckProviderOrSync": "Sélectionnez « Synchroniser les modèles » pour importer la liste des modèles d’un fournisseur. « Vérifier le fournisseur » affiche l’état de sa dernière synchronisation.",
   "models.lastSyncFailed": "Dernière synchro en échec",
   "models.synced": "Synchronisé",
+  "models.neverSynced": "Jamais synchronisé",
+  "models.statusCheckFailed": "Échec de la vérification du statut",
   "models.pending": "En attente",
   "models.lastSuccessLastAttempt": "Dernière réussite : {lastSuccess} · Dernière tentative : {lastAttempt}",
   "models.loadingStatus": "Chargement de l’état…",

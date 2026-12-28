@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   within,
 } from "@testing-library/react";
+import { StrictMode } from "react";
 import { Console } from "./console";
 import { rememberSession, type Values } from "./operations";
 
@@ -29,6 +31,7 @@ function openSyncStatus(providers: string[]) {
     failing: new Set<string>(),
     held: new Map<string, (() => void) | null>(),
     requests: [] as string[],
+    statuses: new Map<string, Values>(),
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
@@ -58,14 +61,17 @@ function openSyncStatus(providers: string[]) {
     if (action === "model.status") {
       const { Provider } = JSON.parse(inputJson) as { Provider: string };
       catalog.requests.push(Provider);
+      const status = catalog.statuses.get(Provider);
+      const failing = catalog.failing.has(Provider);
       if (catalog.held.has(Provider)) {
         await new Promise<void>((release) =>
           catalog.held.set(Provider, release),
         );
       }
-      if (catalog.failing.has(Provider)) {
+      if (failing) {
         return Response.json({ code: "internal" }, { status: 500 });
       }
+      if (status) results[action] = status;
     }
     return Response.json({
       resultJson: JSON.stringify(results[action] ?? []),
@@ -73,7 +79,11 @@ function openSyncStatus(providers: string[]) {
   });
   rememberSession(window, { ID: "local" });
   window.history.replaceState(null, "", "#!/models/sync");
-  render(<Console />);
+  render(
+    <StrictMode>
+      <Console />
+    </StrictMode>,
+  );
   return catalog;
 }
 
@@ -106,6 +116,66 @@ test("the first open requests the status of each provider", async () => {
   await settled("alpha");
   await settled("beta");
   expect(catalog.requests).toEqual(["alpha", "beta"]);
+});
+
+test("results and lookup errors settle while another provider is still pending", async () => {
+  const catalog = openSyncStatus(["alpha", "beta", "error", "manual", "stale"]);
+  const zeroTime = "0001-01-01T00:00:00Z";
+  catalog.held.set("beta", null);
+  catalog.failing.add("error");
+  catalog.statuses.set("manual", {
+    LastSuccess: zeroTime,
+    LastAttempt: zeroTime,
+    Failed: false,
+  });
+  catalog.statuses.set("stale", {
+    LastSuccess: "2026-12-01T00:00:00Z",
+    LastAttempt: "2026-12-02T00:00:00Z",
+    Failed: true,
+  });
+
+  await settled("alpha");
+  expect(await row("error").findByText("Status check failed")).toBeTruthy();
+  expect(row("error").getByText(/Request failed\./)).toBeTruthy();
+  expect(await row("manual").findByText("Never synced")).toBeTruthy();
+  expect(
+    row("manual").getByText("Last success: — · Last attempt: —"),
+  ).toBeTruthy();
+  expect(await row("stale").findByText("Last sync failed")).toBeTruthy();
+  expect(row("stale").getByText(/^Last success:/)).toBeTruthy();
+  expect(screen.getAllByText("Synced")).toHaveLength(1);
+  expect(screen.getAllByText("Loading status…")).toHaveLength(1);
+  expect(row("beta").getByText("Pending")).toBeTruthy();
+  expect(row("beta").getByText("Loading status…")).toBeTruthy();
+
+  catalog.held.get("beta")!();
+  await settled("beta");
+  expect(loading()).toBeNull();
+});
+
+test("a stale lookup cannot replace the result for a provider that was removed and re-added", async () => {
+  const catalog = openSyncStatus(["alpha", "beta"]);
+  catalog.held.set("beta", null);
+  catalog.failing.add("beta");
+  await settled("alpha");
+  await expect.poll(() => catalog.held.get("beta")).toBeTruthy();
+  const release = catalog.held.get("beta")!;
+
+  catalog.providers = ["alpha"];
+  refreshWorkspace();
+  await expect.poll(() => screen.queryByText("beta")).toBeNull();
+  expect(screen.getByRole("button", { name: "Refresh status" })).toBeTruthy();
+
+  catalog.held.delete("beta");
+  catalog.failing.delete("beta");
+  catalog.providers = ["alpha", "beta"];
+  refreshWorkspace();
+  await settled("beta");
+
+  await act(async () => release());
+  expect(row("beta").getByText("Synced")).toBeTruthy();
+  expect(row("beta").queryByText("Status check failed")).toBeNull();
+  expect(catalog.requests).toEqual(["alpha", "beta", "beta"]);
 });
 
 test("a provider that a refresh adds gets its status", async () => {
@@ -144,6 +214,7 @@ test("a failed status of an added provider shows the failure", async () => {
   refreshWorkspace();
   await expect.poll(() => screen.queryByText(/Request failed\./)).toBeTruthy();
   expect(row("beta").getByText(/Request failed\./)).toBeTruthy();
+  expect(row("beta").getByText("Status check failed")).toBeTruthy();
   expect(loading()).toBeNull();
 });
 
@@ -175,5 +246,6 @@ test("refresh status requests every provider again", async () => {
     .poll(() => row("alpha").queryByText(/Request failed\./))
     .toBeTruthy();
   await settled("beta");
+  expect(row("alpha").getByText("Status check failed")).toBeTruthy();
   expect(catalog.requests).toEqual(["alpha", "beta"]);
 });
