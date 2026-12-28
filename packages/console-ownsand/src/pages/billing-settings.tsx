@@ -128,10 +128,17 @@ function AccountsLink() {
   );
 }
 
+/**
+ * Whether the status tells the billing association. A response without
+ * `billing` (for example an empty success envelope) says nothing about the
+ * link, so it is as unusable as a terminal error: the page must not claim that
+ * no billing account is linked or offer to link one.
+ */
 function hasUsableBillingStatus(
-  status: { data: unknown; error: unknown } | undefined,
+  status:
+    { data: GetBillingStatusResponse | undefined; error: unknown } | undefined,
 ): boolean {
-  return status?.data !== undefined && !isTerminalError(status.error);
+  return status?.data?.billing !== undefined && !isTerminalError(status.error);
 }
 
 /**
@@ -232,7 +239,11 @@ export function BillingSection() {
   const unlinkOpen = owner && statusUsable && unlinkTarget !== undefined;
   // The cache can report a terminal error before the dialog has rerendered.
   const canSubmit = () =>
-    hasUsableBillingStatus(queryClient.getQueryState(statusOptions.queryKey));
+    hasUsableBillingStatus(
+      queryClient.getQueryState<GetBillingStatusResponse>(
+        statusOptions.queryKey,
+      ),
+    );
   // The cache can also report a link before the dialog has rerendered. A
   // second link request would then fail or replace the link that just landed,
   // so the link dialog reads the latest cached status at submit time.
