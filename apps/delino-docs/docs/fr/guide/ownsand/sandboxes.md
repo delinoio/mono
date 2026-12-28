@@ -130,7 +130,7 @@ delino ownsand sandbox resume <sandbox-id>
 Dans la console, ouvrez le bac à sable et sélectionnez **Mettre en pause** ou **Reprendre**.
 
 - Par défaut, un bac à sable en pause conserve ses vCPU, sa mémoire et son disque. Il ne survit pas à un redémarrage de l’agent ou de l’appareil.
-- Les commandes et les opérations sur les fichiers échouent lorsque le bac à sable est en pause.
+- Les opérations sur les fichiers échouent lorsque le bac à sable est en pause. Une commande que vous lancez avec [`sandbox exec`](/fr/guide/ownsand/commands-and-files#run-a-command) attend la reprise du bac à sable.
 - Lors d’une mise en pause ou d’une reprise, le délai d’attente de la réponse de l’appareil est de 60 secondes au maximum. Après une erreur `unavailable`, vérifiez l’état du bac à sable avant de réessayer, car l’appareil peut encore terminer l’opération.
 
 ### Enregistrer la mémoire sur disque (expérimental)

@@ -130,7 +130,7 @@ delino ownsand sandbox resume <sandbox-id>
 在控制台中，打开沙箱并选择**暂停**或**恢复**。
 
 - 默认情况下，已暂停的沙箱仍会占用其 vCPU、内存和磁盘。代理程序或设备重启后，沙箱将不复存在。
-- 沙箱暂停期间，命令和文件操作都会失败。
+- 沙箱暂停期间，文件操作会失败。使用 [`sandbox exec`](/zh-Hans/guide/ownsand/commands-and-files#run-a-command) 启动的命令会一直等待，直到沙箱恢复。
 - 暂停或恢复时，最多会等待设备响应 60 秒。如果出现 `unavailable` 错误，请在重试前检查沙箱状态，因为设备仍可能完成该操作。
 
 ### 将内存保存到磁盘（实验性功能）

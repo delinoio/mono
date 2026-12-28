@@ -12,6 +12,8 @@ delino ownsand sandbox exec <sandbox-id> -- uname -a
 
 Tudo o que vem após `--` é o programa e seus argumentos. A CLI grava a saída do comando em suas próprias saídas padrão e de erro padrão e termina com o código de saída do comando.
 
+Se o sandbox estiver pausado, o `sandbox exec` não falha. Ele informa isso na saída de erro padrão e espera até que você retome o sandbox. Pressione Ctrl+C para parar de esperar. Um comando que já está em execução quando você pausa o sandbox continua depois que você o retoma, e a CLI pode não mostrar nenhuma mensagem durante a pausa.
+
 O OwnSand não inicia um shell. Para usar pipes, variáveis ou mais de um comando, inicie um shell por conta própria:
 
 ```sh

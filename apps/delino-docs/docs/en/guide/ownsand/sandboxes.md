@@ -130,7 +130,7 @@ delino ownsand sandbox resume <sandbox-id>
 In the console, open the sandbox and select **Pause** or **Resume**.
 
 - By default, a paused sandbox keeps its vCPUs, memory and disk. It does not survive an agent or device restart.
-- Commands and file operations fail while the sandbox is paused.
+- File operations fail while the sandbox is paused. A command that you start with [`sandbox exec`](/guide/ownsand/commands-and-files#run-a-command) waits until the sandbox resumes.
 - Pausing or resuming waits up to 60 seconds for the device. After an `unavailable` error, check the sandbox's state before you try again, because the device may still finish the operation.
 
 ### Save memory to disk (experimental)

@@ -130,7 +130,7 @@ delino ownsand sandbox resume <sandbox-id>
 Öffnen Sie in der Konsole die Sandbox und wählen Sie **Pausieren** oder **Fortsetzen**.
 
 - Standardmäßig behält eine pausierte Sandbox ihre vCPUs, ihren Arbeitsspeicher und ihren Festplattenspeicher. Bei einem Neustart des Agenten oder des Geräts geht sie verloren.
-- Befehle und Dateioperationen schlagen fehl, solange die Sandbox pausiert ist.
+- Dateioperationen schlagen fehl, solange die Sandbox pausiert ist. Ein Befehl, den Sie mit [`sandbox exec`](/de/guide/ownsand/commands-and-files#run-a-command) starten, wartet, bis die Sandbox fortgesetzt wird.
 - Beim Pausieren oder Fortsetzen wartet OwnSand bis zu 60 Sekunden auf das Gerät. Prüfen Sie nach einem `unavailable`-Fehler den Status der Sandbox, bevor Sie es erneut versuchen, da das Gerät den Vorgang möglicherweise noch abschließt.
 
 ### Arbeitsspeicher auf der Festplatte speichern (experimentell)

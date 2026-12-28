@@ -98,7 +98,7 @@ Each command accepts `--help`. Use the full IDs that the CLI and the console sho
 
 Manage team members in [Delino Console](https://console.delino.io) under **Settings** → **Members**. Only the owner can appoint admins or transfer ownership. An admin can remove ordinary members. The owner has admin access to every product. For everyone else, including organization admins, the owner grants access to each product under **Settings** → **Permissions**.
 
-On hosted Delino, manage teams and members in Delino Console. The `member` commands and `org create`, `org transfer` and `org delete` work only with standalone deployments.
+The `member` commands and `org create`, `org transfer` and `org delete` work only with standalone deployments, not on hosted Delino.
 
 | Command                                                   | Access  | Flags                                                  |
 | --------------------------------------------------------- | ------- | ------------------------------------------------------ |

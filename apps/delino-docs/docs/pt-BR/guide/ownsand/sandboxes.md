@@ -130,7 +130,7 @@ delino ownsand sandbox resume <sandbox-id>
 No console, abra o sandbox e selecione **Pausar** ou **Retomar**.
 
 - Por padrão, um sandbox pausado mantém suas vCPUs, memória e disco. Ele não é preservado se o agente ou o dispositivo for reiniciado.
-- Os comandos e as operações com arquivos falham enquanto o sandbox está pausado.
+- As operações com arquivos falham enquanto o sandbox está pausado. Um comando iniciado com [`sandbox exec`](/pt-BR/guide/ownsand/commands-and-files#run-a-command) espera até que o sandbox seja retomado.
 - As operações de pausa e retomada aguardam até 60 segundos pela resposta do dispositivo. Após um erro `unavailable`, verifique o estado do sandbox antes de tentar novamente, pois o dispositivo ainda pode concluir a operação.
 
 ### Salvar a memória em disco (experimental)
