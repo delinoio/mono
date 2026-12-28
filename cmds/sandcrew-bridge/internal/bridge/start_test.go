@@ -83,6 +83,17 @@ func TestDefaultInstallerFiltersSubprocessEnvironment(t *testing.T) { //nolint:p
 	// runtime directory on PATH, so the script uses an absolute mkdir.
 	pinnedVendor, _ := h.cfg.Pins.Vendor(sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE)
 	adapterEntry := filepath.ToSlash(filepath.Join("node_modules", filepath.FromSlash(pinnedVendor.Adapter.Name), filepath.FromSlash(pinnedVendor.Adapter.Entry)))
+	// The installer also needs the native agent package of the target, which
+	// npm installs as an optional dependency of the pinned agent.
+	_, packageLock, err := pins.NpmFiles(pinnedVendor.PackageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	natives, err := pins.NativePackages(packageLock, h.cfg.Target)
+	if err != nil || len(natives) == 0 {
+		t.Fatalf("native packages for %s: %v, %v", h.cfg.Target, natives, err)
+	}
+	nativeDir := path.Join("node_modules", natives[0].Name)
 	script := `#!/bin/sh
 if [ "$1" = --version ]; then
   printf '%s\n' '` + h.cfg.Pins.Runtimes[pins.RuntimeNode].ReportedVersion + `'
@@ -90,6 +101,7 @@ if [ "$1" = --version ]; then
 elif [ "$2" = ci ]; then
   report=$FIXTURE_DIR/install
   /bin/mkdir -p '` + path.Dir(adapterEntry) + `' && : > '` + adapterEntry + `'
+  /bin/mkdir -p '` + nativeDir + `' && printf '{"version":"` + natives[0].Version + `"}' > '` + nativeDir + `/package.json'
 else
   exit 1
 fi

@@ -452,19 +452,28 @@ func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePa
 	if err != nil {
 		return "", installFailed("read the embedded lockfile: %w", err)
 	}
+	natives, err := pins.NativePackages(packageLock, i.Target)
+	if err != nil {
+		return "", installFailed("read the embedded lockfile: %w", err)
+	}
 	lockSum := sha256.Sum256(packageLock)
 	lockDigest := hex.EncodeToString(lockSum[:])
 	final := filepath.Join(i.AgentsDir, spec.PackageDir, spec.Adapter.Version)
 	entry := adapterEntryPath(final, spec)
 	if marker(final) == lockDigest {
 		// The marker alone does not prove that the installation is intact:
-		// the entry script can be deleted or replaced after npm ci. Reuse the
-		// cache only when the entry is still a regular file, so node never
-		// starts on a missing script.
-		if isRegularFile(entry) {
+		// the entry script can be deleted or replaced after npm ci, and a
+		// cache made with an omit-optional preference lacks the native
+		// package of the agent. Reuse the cache only when the entry is still a
+		// regular file and the native package is present at its locked
+		// version, so node never starts on a missing script or agent.
+		if !isRegularFile(entry) {
+			i.Logger.Info("cached adapter entry missing or invalid", "adapter", spec.Adapter.Name, "version", spec.Adapter.Version, "path", entry)
+		} else if missing := missingNativePackage(final, natives); missing != "" {
+			i.Logger.Info("cached adapter has no native agent package", "adapter", spec.Adapter.Name, "version", spec.Adapter.Version, "target", i.Target, "candidates", missing)
+		} else {
 			return final, nil
 		}
-		i.Logger.Info("cached adapter entry missing or invalid", "adapter", spec.Adapter.Name, "version", spec.Adapter.Version, "path", entry)
 	}
 	if err := fsutil.RemoveAll(final); err != nil {
 		return "", installFailed("remove stale %s: %w", final, err)
@@ -493,12 +502,25 @@ func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePa
 				break
 			}
 		}
-		out, err := i.Runner.Run(ctx, final, env, nodePath, npmCli, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error")
+		// --include=optional keeps an inherited omit=optional preference of
+		// npm from dropping the native agent package, which the lockfile marks
+		// optional.
+		out, err := i.Runner.Run(ctx, final, env, nodePath, npmCli, "ci", "--ignore-scripts", "--include=optional", "--no-audit", "--no-fund", "--loglevel=error")
 		if err == nil {
 			// A successful npm ci that leaves no entry script is a broken
 			// installation; do not mark it complete.
 			if !isRegularFile(entry) {
 				return "", installFailed("npm ci of %s %s left no regular adapter entry at %s", spec.Adapter.Name, spec.Adapter.Version, entry)
+			}
+			// npm also exits 0 when it cannot install an optional package, so
+			// the missing native package counts as a failed attempt.
+			if missing := missingNativePackage(final, natives); missing != "" {
+				lastErr = fmt.Errorf("npm ci succeeded but installed none of the native packages for %s: %s", i.Target, missing)
+				i.Logger.Warn("npm ci left no native agent package", "adapter", spec.Adapter.Name, "attempt", attempt, "target", i.Target, "candidates", missing)
+				if ctx.Err() != nil {
+					break
+				}
+				continue
 			}
 			if err := writeMarker(final, lockDigest); err != nil {
 				return "", installFailed("mark %s: %w", final, err)
@@ -520,6 +542,25 @@ func (i *Installer) installAdapter(ctx context.Context, spec pins.Vendor, nodePa
 		lastErr = ctx.Err()
 	}
 	return "", installFailed("npm ci of %s %s: %w", spec.Adapter.Name, spec.Adapter.Version, lastErr)
+}
+
+// missingNativePackage checks the native packages that the lockfile pins for
+// the target of the installation in dir. It returns "" when dir holds at least
+// one of them at its locked version, or when natives is empty because the
+// lockfile has no optional package for the target. Otherwise it returns the
+// candidate names, joined by a comma.
+func missingNativePackage(dir string, natives []pins.NativePackage) string {
+	if len(natives) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(natives))
+	for _, native := range natives {
+		if packageVersion(filepath.Join(dir, "node_modules", filepath.FromSlash(native.Name))) == native.Version {
+			return ""
+		}
+		names = append(names, native.Name+"@"+native.Version)
+	}
+	return strings.Join(names, ",")
 }
 
 func extract(ctx context.Context, format pins.ArchiveFormat, archivePath, dir string) error {
