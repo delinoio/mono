@@ -244,7 +244,7 @@ func TestDroppedNotificationRecords(t *testing.T) {
 			defer cancel()
 			dispatcher := NewDispatcher(ctx, New(d, config.Config{VAPID: &config.VAPID{}}, srv.Client()))
 			if test.setup != nil {
-				dispatcher.Notify(id, TurnEnded)
+				dispatcher.Notify("owner", id, TurnEnded)
 			} else {
 				lock, err := d.Pool.Begin(t.Context())
 				if err != nil {
@@ -254,7 +254,7 @@ func TestDroppedNotificationRecords(t *testing.T) {
 				if _, err := lock.Exec(t.Context(), "LOCK TABLE sessions IN ACCESS EXCLUSIVE MODE"); err != nil {
 					t.Fatal(err)
 				}
-				dispatcher.Notify(id, TurnEnded)
+				dispatcher.Notify("owner", id, TurnEnded)
 				for waiting, deadline := false, time.Now().Add(10*time.Second); !waiting; time.Sleep(10 * time.Millisecond) {
 					if err := lock.QueryRow(t.Context(), "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE relation='sessions'::regclass AND NOT granted)").Scan(&waiting); err != nil || time.Now().After(deadline) {
 						t.Fatal("lookup did not wait for the lock", err)
