@@ -173,6 +173,40 @@ describe("create sandbox recovery after dismissal", () => {
     expect(window.location.pathname).toBe(`${SANDBOXES}/${api.sandboxIds[0]}`);
   });
 
+  test("returns from the reviewed request to the intact draft", async () => {
+    const api = holdCreateReplies();
+    renderConsole(SANDBOXES, { transport: api.transport });
+    await submitAndDismiss("review");
+    await end(api.replies[0], lost());
+
+    const dialog = await openForm();
+    await typeLabels(dialog, "draft=hello");
+    const labels = dialog.getByLabelText<HTMLTextAreaElement>("Labels");
+    await click(dialog, "Review earlier request");
+    expect(labels.value).toBe("team=review");
+    await click(dialog, "Back to draft");
+
+    expect(labels.value).toBe("draft=hello");
+    expect(labels.disabled).toBe(false);
+    expect(dialog.getByText(EARLIER)).toBeTruthy();
+    expect(document.activeElement).toBe(
+      dialog.getByRole("button", { name: "Review earlier request" }),
+    );
+    expect(dialog.queryByRole("button", { name: "Back to draft" })).toBeNull();
+    expect(dialog.getByRole("button", { name: "Create" })).toBeTruthy();
+    expect(api.requests).toHaveLength(1);
+
+    // The saved request stays reviewable, and a replay has no way back while
+    // it is in flight.
+    await click(dialog, "Review earlier request");
+    await click(dialog, "Retry original request");
+    await settle();
+    expect(dialog.queryByRole("button", { name: "Back to draft" })).toBeNull();
+    await end(api.replies[1], lost());
+    await click(dialog, "Back to draft");
+    expect(labels.value).toBe("draft=hello");
+  });
+
   test("keeps the request across pages, only for its organization", async () => {
     const api = holdCreateReplies();
     renderConsole(SANDBOXES, { transport: api.transport });

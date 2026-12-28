@@ -286,6 +286,7 @@
   "sandboxes.createDialog.unconfirmedRetry": "Die Sandbox wurde möglicherweise erstellt. Wiederholen Sie die ursprüngliche Anfrage, um die Sandbox abzurufen.",
   "sandboxes.createDialog.retryNoDevice": "Der letzte Wiederholungsversuch wurde abgelehnt, weil kein Gerät die Sandbox ausführen konnte. Servermeldung: {message}",
   "sandboxes.createDialog.reviewEarlier": "Frühere Anfrage prüfen",
+  "sandboxes.createDialog.backToDraft": "Zurück zum Entwurf",
   "sandboxes.createDialog.earlierUnconfirmed": "Das Ergebnis einer früheren Anfrage ({source}, gesendet am {time}) wurde nicht bestätigt. Die Sandbox wurde möglicherweise erstellt.",
   "sandboxes.createDialog.earlierExpired": "Eine frühere Anfrage ({source}, gesendet am {time}) hat möglicherweise eine Sandbox erstellt, aber die Frist zum Wiederholen ist abgelaufen. Prüfen Sie die Sandbox-Liste, bevor Sie eine weitere Sandbox erstellen.",
   "devices.loading": "Geräte werden geladen",

@@ -269,6 +269,9 @@ export function CreateSandboxDialog({
   // the dialog shows the draft below.
   const [shownKey, setShownKey] = useState<string>();
   const attempt = attempts.find((item) => item.key === shownKey);
+  // The key of an earlier request that the user chose to review. Only that
+  // view offers the way back to the draft.
+  const [reviewedKey, setReviewedKey] = useState<string>();
   const sending = useRef(false);
   const [source, setSource] = useState(`base:${BaseImage.LINUX}`);
   const vcpuDraft = useRef<NumberInputDraft>(null);
@@ -463,22 +466,43 @@ export function CreateSandboxDialog({
   // explanation of the locked view instead of leaving the dialog.
   const explanation = useRef<HTMLDivElement>(null);
   const focusExplanation = useRef(false);
+  // Returning to the draft removes the focused button too, so the focus moves
+  // back to the notice of the reviewed request.
+  const earlierNotices = useRef<HTMLDivElement>(null);
+  const focusEarlierKey = useRef<string>(undefined);
   useEffect(() => {
-    if (!focusExplanation.current) return;
-    focusExplanation.current = false;
-    explanation.current?.focus();
+    if (focusExplanation.current) {
+      focusExplanation.current = false;
+      explanation.current?.focus();
+    }
+    const key = focusEarlierKey.current;
+    if (key === undefined) return;
+    focusEarlierKey.current = undefined;
+    const notice = earlierNotices.current?.querySelector<HTMLElement>(
+      `[data-attempt="${key}"]`,
+    );
+    // An expired request has no review button, so its notice takes the focus.
+    (notice?.querySelector("button") ?? notice)?.focus();
   }, [shownKey]);
   const review = (item: CreateAttempt) => {
     if (createReplayRemainingMs(item) <= 0) {
       store.update(organizationId, item.key, expire);
     }
     focusExplanation.current = true;
+    setReviewedKey(item.key);
     setShownKey(item.key);
+  };
+  // The draft state stayed as it was while the locked view showed the request.
+  const backToDraft = () => {
+    focusEarlierKey.current = shownKey;
+    setReviewedKey(undefined);
+    setShownKey(undefined);
   };
 
   const reset = () => {
     sending.current = false;
     setShownKey(undefined);
+    setReviewedKey(undefined);
     setValidation(undefined);
     setLabelText("");
     // The dialog showed these, so the next opening need not repeat them.
@@ -704,7 +728,7 @@ export function CreateSandboxDialog({
       }}
     >
       {fieldsLocked ? null : (
-        <div className="create-recovery" role="status">
+        <div ref={earlierNotices} className="create-recovery" role="status">
           {earlier.map((item) => {
             const lapsed = hasLapsed(item);
             const values = {
@@ -715,7 +739,12 @@ export function CreateSandboxDialog({
               ),
             };
             return (
-              <div key={item.key} className="notice notice-error">
+              <div
+                key={item.key}
+                className="notice notice-error"
+                data-attempt={item.key}
+                tabIndex={-1}
+              >
                 <p>
                   {lapsed
                     ? t("sandboxes.createDialog.earlierExpired", values)
@@ -957,6 +986,15 @@ export function CreateSandboxDialog({
             </div>
           )}
         </div>
+      ) : null}
+      {recovering && attempt?.key === reviewedKey && !attempt?.replaying ? (
+        <Button
+          type="button"
+          variant={ButtonVariant.Secondary}
+          onClick={backToDraft}
+        >
+          {t("sandboxes.createDialog.backToDraft")}
+        </Button>
       ) : null}
     </FormDialog>
   );

@@ -286,6 +286,7 @@
   "sandboxes.createDialog.unconfirmedRetry": "Le bac à sable a peut-être été créé. Réessayez la requête initiale pour le récupérer.",
   "sandboxes.createDialog.retryNoDevice": "La dernière tentative a été refusée, car aucun appareil ne pouvait exécuter le bac à sable. Message du serveur : {message}",
   "sandboxes.createDialog.reviewEarlier": "Examiner la requête précédente",
+  "sandboxes.createDialog.backToDraft": "Revenir au brouillon",
   "sandboxes.createDialog.earlierUnconfirmed": "Le résultat d’une requête précédente ({source}, envoyée le {time}) n’a pas été confirmé. Le bac à sable a peut-être été créé.",
   "sandboxes.createDialog.earlierExpired": "Une requête précédente ({source}, envoyée le {time}) a peut-être créé un bac à sable, mais le délai pour la réessayer est écoulé. Vérifiez la liste des bacs à sable avant d’en créer un autre.",
   "devices.loading": "Chargement des appareils",
