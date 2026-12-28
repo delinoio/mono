@@ -34,3 +34,41 @@ func TestRestartDiff(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkdownPermissionRequestDiff(t *testing.T) {
+	events := []*pb.TranscriptEvent{
+		{Sequence: 1, Event: &pb.TranscriptEvent_PermissionRequest{PermissionRequest: &pb.PermissionRequest{
+			PermissionRequestId: "req-1",
+			ToolCallId:          "call-1",
+			Options:             []*pb.PermissionOption{{OptionId: "allow", Name: "Allow"}},
+			ToolCall: &pb.ToolCallUpdate{
+				ToolCallId: "call-1",
+				Title:      proto.String("Edit Notes"),
+				Content: &pb.ToolCallContentList{Items: []*pb.ToolCallContent{{
+					Content: &pb.ToolCallContent_Diff{Diff: &pb.Diff{Path: "notes.md", OldText: proto.String("old\n"), NewText: "new\n"}},
+				}}},
+				RawInput: proto.String("secret raw input"),
+			},
+		}}},
+		{Sequence: 2, Event: &pb.TranscriptEvent_ToolCallUpdate{ToolCallUpdate: &pb.ToolCallUpdate{
+			ToolCallId: "call-1",
+			Status:     pb.ToolCallStatus_TOOL_CALL_STATUS_COMPLETED.Enum(),
+		}}},
+	}
+	got := Markdown(events)
+	for _, want := range []string{
+		"Permission requested (req-1) for call-1 Edit Notes\n",
+		"~~~diff\n--- a/notes.md\n+++ b/notes.md\n@@ -1,1 +1,1 @@\n-old\n+new\n~~~\n",
+		"### Tool Edit Notes (COMPLETED)\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "secret raw input") {
+		t.Fatalf("raw input rendered in %q", got)
+	}
+	if strings.Index(got, "~~~diff") > strings.Index(got, "- Allow (allow)") {
+		t.Fatalf("diff must come before the options in %q", got)
+	}
+}
