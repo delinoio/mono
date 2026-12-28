@@ -24,7 +24,7 @@ All products share one GitHub Releases list, and each release is tagged `<name>@
 | ---------------------------------- | ------------------------------------------------------------- |
 | [`apps/`](apps/)                   | Web apps and the DeliDev and Lino desktop and mobile apps     |
 | [`cmds/`](cmds/)                   | Command-line tools, agents and helpers                        |
-| [`crates/`](crates/)               | Rust plugin for BYOA in Tauri apps                            |
+| [`crates/`](crates/)               | Rust crates: the BYOA Tauri plugin and native mobile sign-in  |
 | [`go/`](go/)                       | Public Go packages and SDKs                                   |
 | [`oss-servers/`](oss-servers/)     | Self-hosted Gateway                                           |
 | [`packages/`](packages/)           | Shared libraries and TypeScript SDKs                          |
