@@ -238,6 +238,22 @@ function OwnerChat({ session }: { session: Session }) {
     sessionId,
     pendingPermissionIds,
   ]);
+  // The answers that the API accepted whose request still shows no response
+  // (for example while a paused session resumes). The request stays closed:
+  // another choice would fail because the first accepted answer decides it.
+  // A page reload forgets them.
+  const [acceptedAnswers, setAcceptedAnswers] = useState<
+    ReadonlyMap<string, string>
+  >(() => new Map());
+  useEffect(() => {
+    // Wait for the whole stored history, like the retry store above.
+    if (!historyLoaded) return;
+    setAcceptedAnswers((current) => {
+      const pending = new Set(pendingPermissionIds);
+      const kept = [...current].filter(([id]) => pending.has(id));
+      return kept.length === current.size ? current : new Map(kept);
+    });
+  }, [historyLoaded, pendingPermissionIds]);
   const resume = useMutation(SessionService.method.resumeSession);
   const remove = useMutation(SessionService.method.deleteSession, {
     onSuccess: () => invalidateServices(queryClient, SessionService),
@@ -353,6 +369,7 @@ function OwnerChat({ session }: { session: Session }) {
         loadError={transcriptState.loadError}
         onRetry={transcriptState.retryLoad}
         composerRef={ended ? undefined : composerRef}
+        acceptedAnswers={acceptedAnswers}
         answer={
           !canConfigure
             ? undefined
@@ -376,6 +393,9 @@ function OwnerChat({ session }: { session: Session }) {
                     sessionId,
                     permissionRequestId,
                     optionId,
+                  );
+                  setAcceptedAnswers((current) =>
+                    new Map(current).set(permissionRequestId, optionId),
                   );
                   return reply;
                 });
@@ -542,6 +562,7 @@ export function TranscriptView({
   onRetry,
   composerRef,
   answer,
+  acceptedAnswers,
 }: {
   transcript: Transcript;
   loaded: boolean;
@@ -549,6 +570,7 @@ export function TranscriptView({
   onRetry: () => void;
   composerRef?: RefObject<HTMLFormElement | null>;
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
+  acceptedAnswers?: ReadonlyMap<string, string>;
 }) {
   const { t } = useI18n();
   const end = useRef<HTMLDivElement>(null);
@@ -627,7 +649,11 @@ export function TranscriptView({
         <p className="muted">{t("chat.transcript.empty")}</p>
       ) : (
         transcript.items.map((item) => (
-          <ChatItemView key={item.key} item={item} actions={{ answer }} />
+          <ChatItemView
+            key={item.key}
+            item={item}
+            actions={{ answer, accepted: acceptedAnswers }}
+          />
         ))
       )}
       <div ref={end} />

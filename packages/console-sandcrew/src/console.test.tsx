@@ -3968,6 +3968,46 @@ describe("chat view", () => {
     expect(answers()[1].clientMessageId).toBe(answers()[0].clientMessageId);
   });
 
+  test("keeps a request closed after the API accepted its answer until the agent responds", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    // The transcript shows no response, as while a paused session resumes.
+    const { transport, calls } = recording({
+      ...base,
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              const { event } = message as WatchSessionResponse;
+              if (
+                event.case === "transcriptEvent" &&
+                event.value.event.case === "permissionResponse"
+              ) {
+                continue;
+              }
+              yield message;
+            }
+          })(),
+        };
+      },
+    });
+    renderConsole(chatPath, { transport });
+    const request = await screen.findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    await click(within(request).getByRole("button", { name: "Allow once" }));
+    expect(await within(request).findByText("Answer: Allow once")).toBeTruthy();
+    expect(within(request).queryAllByRole("button")).toEqual([]);
+    expect(await screen.findByText("The command finished.")).toBeTruthy();
+    // The answer is still undecided in the transcript, yet no choice returns.
+    expect(within(request).queryAllByRole("button")).toEqual([]);
+    expect(calls.filter((c) => c.method === "AnswerPermission")).toHaveLength(
+      1,
+    );
+  });
+
   test("offers sign-in when a permission answer is unauthenticated", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const transport: Transport = {
@@ -4046,7 +4086,12 @@ describe("chat view", () => {
         if (newerFails) older.resolve();
         else older.reject(expired);
       });
-      await waitFor(() => expect(allow.getAttribute("aria-busy")).toBeNull());
+      // An accepted answer closes the choices, so its button leaves the page.
+      await waitFor(() =>
+        expect(
+          !allow.isConnected || allow.getAttribute("aria-busy") === null,
+        ).toBe(true),
+      );
       expect(signIn() !== null).toBe(newerFails);
       expect(screen.getByRole("region", { name: "Transcript" })).toBe(
         transcript,

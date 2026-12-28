@@ -37,6 +37,12 @@ import { StateBadge } from "./ui.tsx";
 export interface PermissionActions {
   /** Answers a pending request; unset when the user cannot answer. */
   answer?: (permissionRequestId: string, optionId: string) => Promise<unknown>;
+  /**
+   * The option of each request whose answer the API accepted, by request ID.
+   * The transcript shows the decision only when the agent responds, so a
+   * request in this map stays closed until its response arrives.
+   */
+  accepted?: ReadonlyMap<string, string>;
 }
 
 /** Raw agent JSON, shown as supplied to preserve numeric tokens. */
@@ -279,10 +285,21 @@ function PermissionView({
   actions: PermissionActions;
 }) {
   const { t } = useI18n();
-  const { answer } = actions;
+  const { answer, accepted } = actions;
   const subject = item.toolTitle || t("chat.permission.aToolCall");
   const response = item.response;
   const choices = answerableOptions(item.options);
+  // An accepted answer that the agent has not acted on yet. A second choice
+  // would fail with failed_precondition, so the buttons stay closed.
+  const acceptedId = accepted?.get(item.permissionRequestId);
+  const acceptedOption =
+    acceptedId === undefined
+      ? undefined
+      : {
+          name:
+            item.options.find((o) => o.optionId === acceptedId)?.name ??
+            acceptedId,
+        };
   // Only a selection is an answer. A response with an unspecified or unknown
   // outcome closes the request without saying what was decided, so it shows
   // neither an answer nor approval markers.
@@ -332,7 +349,13 @@ function PermissionView({
           : t("chat.permission.asks", { subject })}
       </p>
       {response === undefined ? (
-        answer === undefined || choices.length === 0 ? (
+        acceptedOption !== undefined ? (
+          <p>
+            {t("chat.permission.answer", {
+              option: acceptedOption.name,
+            })}
+          </p>
+        ) : answer === undefined || choices.length === 0 ? (
           <p className="muted">{t("chat.permission.waiting")}</p>
         ) : (
           <Run.PermissionOptions
