@@ -19,6 +19,8 @@ import (
 
 type message = byoatest.Message
 
+const pipelineScript = "cat a | wc -l\nprintf done"
+
 func TestMain(m *testing.M) {
 	byoatest.Main(m, map[string]func([]string){"codex": appServer})
 }
@@ -129,6 +131,21 @@ func appServer(arguments []string) {
 					"result": message{"content": []message{{"type": "text", "text": "answer"}}}})
 				item("item/completed", message{"type": "contextCompaction", "id": "x"})
 				done("completed", nil)
+			case "approve script", "approve terminal input":
+				command := "/bin/bash -lc '" + pipelineScript + "'"
+				actions := []message{{"type": "read", "command": "cat a", "path": "/a"}}
+				itemCommand, itemActions := command, actions
+				if prompt == "approve terminal input" {
+					itemCommand, itemActions = "python3", nil
+					command, actions = "write_stdin --session-id 1 'hello\n'", nil
+				}
+				item("item/started", message{
+					"type": "commandExecution", "id": "c", "command": itemCommand, "commandActions": itemActions,
+				})
+				stream.Write(message{"id": 90, "method": "item/commandExecution/requestApproval", "params": message{
+					"threadId": "thread", "itemId": "c", "command": command, "commandActions": actions,
+					"availableDecisions": []any{"accept", "decline"},
+				}})
 			case "approve", "subagent", "known subagent":
 				thread := "thread"
 				if prompt != "approve" {
@@ -311,6 +328,33 @@ func TestRunPermission(t *testing.T) {
 				t.Fatal(result.Outcome, result.Err)
 			}
 			result.Expect(t, "started thread new-model", request, "resolved "+test.option, fmt.Sprintf("message answer %q", test.answer))
+		})
+	}
+}
+
+func TestRunCommandApprovalShowsRequestedCommand(t *testing.T) {
+	const options = " [accept:ALLOW_ONCE:Allow once] [decline:REJECT_ONCE:Reject]"
+	for _, test := range []struct {
+		prompt, option, tool, permission string
+	}{
+		{
+			"approve script", "accept",
+			fmt.Sprintf("tool c READ IN_PROGRESS %q paths=/a", pipelineScript),
+			fmt.Sprintf("permission c EXECUTE IN_PROGRESS %q paths=/a", pipelineScript),
+		},
+		{
+			"approve terminal input", "decline",
+			`tool c EXECUTE IN_PROGRESS "python3"`,
+			fmt.Sprintf("permission c EXECUTE IN_PROGRESS %q", "write_stdin --session-id 1 'hello\n'"),
+		},
+	} {
+		t.Run(test.prompt, func(t *testing.T) {
+			result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: test.prompt}, func(string) string { return test.option })
+			if result.Err != nil {
+				t.Fatal(result.Err)
+			}
+			result.Expect(t, "started thread new-model", test.tool, test.permission+options, "resolved "+test.option,
+				fmt.Sprintf("message answer %q", fmt.Sprintf(`{"decision":%q}`, test.option)))
 		})
 	}
 }

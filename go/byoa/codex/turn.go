@@ -91,9 +91,8 @@ type item struct {
 }
 
 type commandAction struct {
-	Type    string `json:"type"`
-	Command string `json:"command"`
-	Path    string `json:"path"`
+	Type string `json:"type"`
+	Path string `json:"path"`
 }
 
 type change struct {
@@ -250,12 +249,8 @@ func resultText(result json.RawMessage) string {
 // fillCommand sets the command and what it does.
 func fillCommand(call *byoav1.ToolCall, command string, actions []commandAction) {
 	call.Kind = byoav1.ToolKind_TOOL_KIND_EXECUTE
-	if len(actions) == 1 && actions[0].Command != "" {
-		// Codex wraps the command in a shell call. The action has the command
-		// that the user knows.
-		command = actions[0].Command
-	}
-	call.Title, call.Command = command, command
+	call.Command = displayCommand(command)
+	call.Title = call.Command
 	only := func(kinds ...string) bool {
 		return len(actions) > 0 && !slices.ContainsFunc(actions, func(action commandAction) bool {
 			return !slices.Contains(kinds, action.Type)
@@ -267,6 +262,7 @@ func fillCommand(call *byoav1.ToolCall, command string, actions []commandAction)
 	case only("read", "search", "listFiles"):
 		call.Kind = byoav1.ToolKind_TOOL_KIND_SEARCH
 	}
+	call.Paths = nil
 	for _, action := range actions {
 		if action.Type != "unknown" && action.Path != "" {
 			call.Paths = append(call.Paths, action.Path)
@@ -313,8 +309,11 @@ func (t *turn) request(message agent.Incoming) {
 	}
 	switch message.Method {
 	case "item/commandExecution/requestApproval":
-		if call.GetCommand() == "" && params.Command != "" {
+		if params.Command != "" {
+			// A terminal input request reuses the ID of the command that opened
+			// the terminal, but the user is deciding on this request's command.
 			fillCommand(call, params.Command, params.CommandActions)
+			call.Kind = byoav1.ToolKind_TOOL_KIND_EXECUTE
 		}
 		t.ask(message.ID, call, params.Reason, commandChoices(params.AvailableDecisions), func(decision any) any {
 			return map[string]any{"decision": decision}
