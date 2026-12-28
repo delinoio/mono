@@ -5,6 +5,8 @@ package ownsandclient_test
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 	"connectrpc.com/connect"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
+	"github.com/delinoio/mono/go/ownsand"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/metrics"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 )
@@ -135,5 +138,39 @@ func TestSDKUnauthorizedAnswerNeedsConnectCode(t *testing.T) {
 				t.Fatalf("log contains the key: %s", logs.String())
 			}
 		})
+	}
+}
+
+type rejectedExecClient struct {
+	ownsandclient.Client
+	err error
+}
+
+func (c rejectedExecClient) Exec(context.Context, string, ownsand.ExecParams) (*ownsand.ExecResult, error) {
+	return nil, c.err
+}
+
+func (c rejectedExecClient) AttachExec(context.Context, string, string, ownsand.AttachParams) (*ownsand.ExecResult, error) {
+	return nil, c.err
+}
+
+func TestInstrumentedExecStillInvalidatesRejectedKey(t *testing.T) {
+	t.Parallel()
+	m, err := metrics.New(sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewManualReader())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wireErr := connect.NewWireError(connect.CodeUnauthenticated, errors.New("invalid API key"))
+	invalidations := 0
+	c := &ownsandclient.Instrumented{
+		Inner: rejectedExecClient{err: wireErr}, Metrics: m, Logger: slog.New(slog.DiscardHandler),
+		OnUnauthenticated: func() { invalidations++ },
+	}
+	if _, err := c.Exec(t.Context(), "sandbox", ownsand.ExecParams{}); err != wireErr || invalidations != 1 {
+		t.Fatalf("Exec returned %v with %d invalidations, want the wire error and one invalidation", err, invalidations)
+	}
+	invalidations = 0
+	if _, err := c.AttachExec(t.Context(), "sandbox", "exec", ownsand.AttachParams{}); err != wireErr || invalidations != 1 {
+		t.Fatalf("AttachExec returned %v with %d invalidations, want the wire error and one invalidation", err, invalidations)
 	}
 }

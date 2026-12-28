@@ -289,8 +289,13 @@ func (s *sdkClient) OpenFileWrite(sandboxID string, p ownsand.FileWriteParams) (
 	return sb.OpenFileWrite(p)
 }
 
+const (
+	rpcReadFile  = "ReadFile"
+	rpcWriteFile = "WriteFile"
+)
+
 // Instrumented records OwnSand metrics and logs. It calls OnUnauthenticated
-// when OwnSand rejects the key with a wire error, so the link layer marks the link INVALID.
+// when an OwnSand wire error indicates that OwnSand rejected the stored key.
 type Instrumented struct {
 	Inner   Client
 	Metrics *metrics.Metrics
@@ -318,6 +323,11 @@ func (c *Instrumented) logAndInvalidate(ctx context.Context, rpc string, start t
 		level = slog.LevelWarn
 	}
 	c.Logger.LogAttrs(ctx, level, "ownsand_call", all...)
+	// Guest file operations can return their own status codes over the wire.
+	// Their errors cannot establish that OwnSand rejected the stored key.
+	if rpc == rpcReadFile || rpc == rpcWriteFile {
+		return
+	}
 	// Only a wire error proves that OwnSand rejected the key. The Connect
 	// client also reports an intermediary's HTTP 401 without a Connect code
 	// as unauthenticated (see unauthorizedTransport for a JSON body); that
@@ -433,7 +443,7 @@ func (c *Instrumented) AttachExec(ctx context.Context, sandboxID, execID string,
 func (c *Instrumented) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileReadParams, w io.Writer) (int64, error) {
 	start := time.Now()
 	n, err := c.Inner.ReadFile(ctx, sandboxID, p, w)
-	c.Observe(ctx, "ReadFile", start, err, slog.String("sandbox_id", sandboxID), slog.String("read_id", p.ReadID))
+	c.Observe(ctx, rpcReadFile, start, err, slog.String("sandbox_id", sandboxID), slog.String("read_id", p.ReadID))
 	return n, err
 }
 
@@ -454,14 +464,14 @@ type instrumentedWrite struct {
 func (w *instrumentedWrite) WriteChunk(ctx context.Context, offset int64, data []byte) (*ownsandv1.WriteFileResponse, error) {
 	start := time.Now()
 	res, err := w.inner.WriteChunk(ctx, offset, data)
-	w.c.Observe(ctx, "WriteFile", start, err, slog.String("sandbox_id", w.sandboxID), slog.String("write_id", w.writeID), slog.Int("size", len(data)))
+	w.c.Observe(ctx, rpcWriteFile, start, err, slog.String("sandbox_id", w.sandboxID), slog.String("write_id", w.writeID), slog.Int("size", len(data)))
 	return res, err
 }
 
 func (w *instrumentedWrite) Finish(ctx context.Context, offset int64, data []byte, sizeBytes int64, mode uint32) (*ownsandv1.WriteFileResponse, error) {
 	start := time.Now()
 	res, err := w.inner.Finish(ctx, offset, data, sizeBytes, mode)
-	w.c.Observe(ctx, "WriteFile", start, err, slog.String("sandbox_id", w.sandboxID), slog.String("write_id", w.writeID), slog.Int("size", len(data)), slog.Bool("finish", true))
+	w.c.Observe(ctx, rpcWriteFile, start, err, slog.String("sandbox_id", w.sandboxID), slog.String("write_id", w.writeID), slog.Int("size", len(data)), slog.Bool("finish", true))
 	return res, err
 }
 
