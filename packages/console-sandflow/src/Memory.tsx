@@ -58,6 +58,14 @@ function withRevision(
   };
 }
 
+// Tells whether a cached listMemory result belongs to a search of the
+// workflow. Query keys omit default input values, so only a search has a query.
+function isSearchOf(key: readonly unknown[], workflowId: string): boolean {
+  const input = (key[1] as { input?: { workflowId?: string; query?: string } })
+    ?.input;
+  return input?.workflowId === workflowId && !!input.query;
+}
+
 export function MemoryPanel({
   workflowId,
   visible = true,
@@ -113,6 +121,18 @@ export function MemoryPanel({
           }),
           (data) => data && withRevision(data, memory),
         );
+      // A deletion removes every earlier revision. Invalidation keeps the
+      // data of an inactive search, which would show the deleted revisions
+      // again when the owner repeats that search before its read finishes.
+      if (memory && !memory.markdown)
+        await client.resetQueries({
+          queryKey: createConnectQueryKey({
+            schema: methods.listMemory,
+            cardinality: "infinite",
+            transport,
+          }),
+          predicate: (query) => isSearchOf(query.queryKey, workflowId),
+        });
       edit(undefined);
       await client.invalidateQueries();
     },

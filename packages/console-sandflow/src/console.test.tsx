@@ -1677,6 +1677,53 @@ test("confirms memory deletion with AlertDialog instead of window.confirm", asyn
   expect(confirmCalled).toBe(false);
 });
 
+test("drops the cached results of earlier searches when the memory is deleted", async () => {
+  let head = { revision: 2, markdown: "Current notes" };
+  let deleted = false;
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: ({ query }) => {
+      // After the deletion, a search read fails like a slow or lost request.
+      if (query && deleted) throw new ConnectError("offline", Code.Unavailable);
+      return {
+        memories: query ? [{ revision: 1, markdown: "Prior content" }] : [head],
+      };
+    },
+    saveMemory: (request) => {
+      deleted = !request.markdown;
+      head = { revision: 3, markdown: request.markdown };
+      return { memory: head };
+    },
+  });
+  await screen.findByDisplayValue("Current notes");
+  const search = (value: string) => {
+    enter(messages.search, value);
+    fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  };
+  search("Prior");
+  await screen.findByText("Prior content", { selector: "pre" });
+  // Clearing the query makes the search inactive but keeps its result cached.
+  enter(messages.search, "");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: messages.delete }));
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: messages.delete,
+      }),
+    );
+  });
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText("Markdown") as HTMLTextAreaElement).value,
+    ).toBe(""),
+  );
+  search("Prior");
+  await screen.findByText(/offline/);
+  expect(screen.queryByText("Prior content")).toBeNull();
+  expect(screen.queryByText(messages.empty)).toBeNull();
+});
+
 test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and MemoryPanel", async () => {
   stubMatchMedia((query) => query.includes("pointer: coarse"));
   mount(<Workflows />, {
