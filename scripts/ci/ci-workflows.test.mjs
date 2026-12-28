@@ -1611,3 +1611,28 @@ test("the browser matrix shards the Console once and includes other apps", () =>
     assert.deepEqual(stdout.trim().split("\n"), expected);
   }
 });
+
+test("each browser test upload is named by workflow attempt", () => {
+  const source = readFileSync(
+    join(root, ".github/workflows/ci-e2e.yml"),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  // A failed-job rerun keeps the run ID, and upload-artifact rejects an
+  // existing name, so a fixed name fails the upload of a passing retry.
+  const uploads = source
+    .split(/^ {6}- name: /mu)
+    .filter((step) => step.startsWith("Upload e2e results\n"));
+  assert.equal(uploads.length, 2);
+  const names = [];
+  for (const step of uploads) {
+    assert.match(step, /^ {8}if: \$\{\{ !cancelled\(\) \}\}$/mu);
+    assert.match(step, /^ {10}include-hidden-files: true$/mu);
+    assert.match(step, /^ {10}if-no-files-found: warn$/mu);
+    assert.match(step, /^ {10}retention-days: 7$/mu);
+    names.push(step.match(/^ {10}name: (.+)$/mu)[1]);
+  }
+  assert.deepEqual(names, [
+    "e2e-results-${{ matrix.suite }}-${{ github.run_attempt }}",
+    "e2e-results-api-${{ github.run_attempt }}",
+  ]);
+});
