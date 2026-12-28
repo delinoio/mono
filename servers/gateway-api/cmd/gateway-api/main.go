@@ -256,7 +256,7 @@ func run(ctx context.Context, c config) error {
 	workerCtx, cancel := context.WithCancel(ctx)
 	if c.billing != nil {
 		api.allowUsage = c.billing.Allow
-		engine.SetInferenceRecorder(func(ctx context.Context, tx pgx.Tx, org string) error { return c.billing.Record(ctx, tx, org, 1, 100) })
+		engine.SetHostedInference(api.infer, api.canStartInference, func(ctx context.Context, tx pgx.Tx, org string) error { return c.billing.Record(ctx, tx, org, 1, 100) })
 		done := make(chan struct{})
 		go func() { defer close(done); _ = c.billing.Run(workerCtx, control.pool) }()
 		defer func() { cancel(); <-done }()

@@ -101,6 +101,16 @@ func TestHostedInferenceRevokedService(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	checks := 0
+	g.allowInference = func(ctx context.Context, org string) (bool, error) {
+		checks++
+		return org == "org", g.db.Update(ctx, func(s *state) error {
+			if len(s.Ledger.Active) != 0 {
+				t.Error("billing lookup retained the reservation")
+			}
+			return nil
+		})
+	}
 	var recorded []string
 	g.recordInference = func(_ context.Context, _ pgx.Tx, organization string) error {
 		recorded = append(recorded, organization)
@@ -109,6 +119,7 @@ func TestHostedInferenceRevokedService(t *testing.T) {
 	for _, want := range []int{http.StatusOK, http.StatusForbidden} {
 		req := httptest.NewRequest("POST", chatEndpoint, strings.NewReader(`{"model":"chat","messages":[]}`))
 		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Idempotency-Key", "chat")
 		w := httptest.NewRecorder()
 		g.infer(w, req)
 		if w.Code != want {
@@ -122,6 +133,9 @@ func TestHostedInferenceRevokedService(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if checks != 1 {
+		t.Fatalf("expected one eligibility check, got %d", checks)
 	}
 	if len(recorded) != 1 || recorded[0] != "org" {
 		t.Fatalf("usage recorded for %v", recorded)

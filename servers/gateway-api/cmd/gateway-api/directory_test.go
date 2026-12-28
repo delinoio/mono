@@ -16,6 +16,7 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
+	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/usage"
 )
@@ -38,7 +39,7 @@ func TestDirectoryWorkspaces(t *testing.T) {
 	const member = "01977670-155b-7000-a000-000000000003"
 	const other = "01977670-155b-7000-a000-000000000004"
 	ctx := t.Context()
-	engine, err := gateway.OpenManaged(ctx, fixture.NewEmptyURL(t), make([]byte, 32), func(string) bool { return false })
+	engine, err := gateway.OpenManaged(ctx, fixture.NewEmptyURL(t), make([]byte, 32), func(url string) bool { return url == "https://provider.example" })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,12 +117,18 @@ func TestDirectoryWorkspaces(t *testing.T) {
 		t.Fatal("service not issued")
 	}
 	call(service.Token, "", workspace, "usage.get", "{}", 0)
+	call("alice", org, workspace, "provider.set", `{"Name":"test","BaseURL":"https://provider.example","RequiresKey":true}`, 0)
+	call("alice", org, workspace, "credential.set", `{"Name":"cred","Provider":"test","Secret":"fixture"}`, 0)
+	call("alice", org, workspace, "alias.set", `{"Name":"chat","Routes":[{"Provider":"test","Model":"model","Key":"cred","Context":4096,"Free":true}]}`, 0)
+	call("alice", org, workspace, "provider.set", `{"Name":"demo","Mock":true}`, 0)
+	call("alice", org, workspace, "alias.set", `{"Name":"mock","Routes":[{"Provider":"demo","Model":"test","Context":4096,"Free":true}]}`, 0)
+	engine.SetHostedInference(api.infer, api.canStartInference, nil)
 	checked := false
 	api.allowUsage = func(_ context.Context, id string) error {
 		checked = id == org
 		return usage.ErrBlocked
 	}
-	blocked := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	blocked := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"chat","messages":[]}`))
 	blocked.Header.Set("Authorization", "Bearer "+issued.Token)
 	denied := httptest.NewRecorder()
 	api.infer(denied, blocked)
@@ -143,7 +150,22 @@ func TestDirectoryWorkspaces(t *testing.T) {
 			t.Errorf("%s %s: billing checked=%v status=%d", op.method, op.path, checked, resp.Code)
 		}
 	}
-	api.allowUsage = nil
+	// Use the Connect handler so Playground receives the network peer.
+	srv := httptest.NewServer(api.handler())
+	defer srv.Close()
+	client := gatewayv1connect.NewManagementServiceClient(srv.Client(), srv.URL)
+	playground := connect.NewRequest(&v1.ExecuteRequest{Workspace: workspace, Action: "playground", InputJson: `{"Confirm":true,"Models":["chat","mock"],"Text":"hi","Token":"` + issued.Token + `"}`})
+	playground.Header().Set("Authorization", "Bearer "+token("bob", "gateway:manage"))
+	playground.Header().Set(productaccess.OrganizationHeader, org)
+	resultCall, err := client.Execute(ctx, playground)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outcomes []struct{ Status int }
+	if err := json.Unmarshal([]byte(resultCall.Msg.ResultJson), &outcomes); err != nil || !checked || len(outcomes) != 2 || outcomes[0].Status != http.StatusForbidden || outcomes[1].Status != http.StatusOK {
+		t.Fatalf("playground results: %v %v", outcomes, err)
+	}
+	call("alice", org, workspace, "usage.get", "{}", 0)
 	delete(directory, "alice")
 	call("alice", org, workspace, "usage.get", "{}", connect.CodePermissionDenied)
 	call(service.Token, "", workspace, "usage.get", "{}", connect.CodePermissionDenied)

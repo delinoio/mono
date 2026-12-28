@@ -331,6 +331,17 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 			phase = ctx
 		}
 		d, err := g.admit(phase, r, op)
+		if errors.Is(err, errCheckBilling) {
+			allowed, checkErr := g.allowInference(phase, op.organization)
+			if checkErr == nil && allowed {
+				// Recheck the live key, policy and route under the lock.
+				continue
+			}
+			err = checkErr
+			if err == nil {
+				err = errDenied
+			}
+		}
 		if err == nil && d.queued {
 			select {
 			case <-phase.Done():

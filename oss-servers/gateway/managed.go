@@ -46,8 +46,14 @@ func OpenManaged(ctx context.Context, databaseURL string, key []byte, approved f
 // InferenceRecorder persists hosted usage in the final settlement transaction.
 type InferenceRecorder func(context.Context, pgx.Tx, string) error
 
-// SetInferenceRecorder must be called before serving requests.
-func (m *Managed) SetInferenceRecorder(record InferenceRecorder) { m.g.recordInference = record }
+// SetHostedInference routes Playground calls through the hosted key checks.
+// Configure it before serving. The billing check runs outside the database
+// transaction, once per new model call, and settlement records its usage.
+func (m *Managed) SetHostedInference(infer http.HandlerFunc, allow func(context.Context, string) (bool, error), record InferenceRecorder) {
+	m.g.playgroundInfer = infer
+	m.g.allowInference = allow
+	m.g.recordInference = record
+}
 
 // UseModelsDev selects the source of the daily models.dev download from the
 // value of MODELS_DEV_URL. Without this call, only the embedded snapshot and

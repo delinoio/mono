@@ -32,6 +32,8 @@ import (
 )
 
 type gateway struct {
+	playgroundInfer http.HandlerFunc
+	allowInference  func(context.Context, string) (bool, error)
 	recordInference InferenceRecorder
 	// drain ends when the server starts to shut down. It is nil outside serve.
 	drain        context.Context

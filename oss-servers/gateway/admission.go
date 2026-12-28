@@ -77,6 +77,8 @@ func (g *gateway) authorize(s *state, r *http.Request, now time.Time) (keys.Acce
 	return a, nil
 }
 
+var errCheckBilling = errors.New("hosted inference requires billing authorization")
+
 func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatch, error) {
 	var d dispatch
 	err := g.db.Update(ctx, func(s *state) error {
@@ -259,14 +261,24 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 				_ = s.Keys.Record(a.Workspace, a.RunID, keys.Event{RequestID: op.id, Kind: "fallback", At: now, Failure: prior.Code, DurationMS: prior.DurationMS})
 			}
 		}
-		if g.recordInference != nil && !c.Mock && !t.Shadow && native.StartsInference(q.Method, q.Path) {
+		if (g.recordInference != nil || g.allowInference != nil) && !c.Mock && !t.Shadow && native.StartsInference(q.Method, q.Path) {
 			// Revoking a service stops future dispatches, but must not prevent
 			// settlement of a call that already reached the provider.
 			member, err := s.Identity.KeyMember(a.Owner)
 			if err != nil {
 				return errDenied
 			}
-			op.organization = member.Organization
+			if op.organization != "" && op.organization != member.Organization {
+				return errDenied
+			}
+			if op.organization == "" {
+				op.organization = member.Organization
+				if g.allowInference != nil {
+					// Roll back the tentative reservation and idempotency claim
+					// before calling the billing service outside the row lock.
+					return errCheckBilling
+				}
+			}
 		}
 		setRoute(c)
 		s.Routing.BeginTrial(c, now)
