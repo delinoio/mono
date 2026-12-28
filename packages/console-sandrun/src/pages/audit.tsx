@@ -10,6 +10,7 @@ import { PAGE_SIZE } from "../api.ts";
 import { refetchUnlessContinuationFailed } from "../complete-list-pagination.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
+  CopyValue,
   Empty,
   ListPagination,
   PageHeader,
@@ -20,6 +21,14 @@ import { enumLabel, formatTime, labels, memberName } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { useMembers } from "../members.ts";
 import { useMobileTableLayout } from "../use-media-query.ts";
+
+/**
+ * The full ID of an audit target with a copy action, so reading or copying it
+ * needs no hover. The kind and ID in the label tell the copy buttons apart.
+ */
+function TargetId({ kind, id }: { kind: string; id: string }) {
+  return <CopyValue label={`${kind} ${id}`} value={id} />;
+}
 
 /** Route `audit`: audit events of the organization, newest first. */
 export function AuditPage() {
@@ -98,11 +107,24 @@ export function AuditPage() {
                         ) : null}
                       </dd>
                     </div>
-                    <div className="data-card-field">
+                    <div
+                      className={
+                        e.targetId !== ""
+                          ? "data-card-field data-card-field-wide"
+                          : "data-card-field"
+                      }
+                    >
                       <dt>{t("audit.column.target")}</dt>
                       <dd>
                         {t(enumLabel(labels.auditTargetKind, e.targetKind))}{" "}
-                        {e.targetId !== "" ? <ShortId id={e.targetId} /> : null}
+                        {e.targetId !== "" ? (
+                          <TargetId
+                            kind={t(
+                              enumLabel(labels.auditTargetKind, e.targetKind),
+                            )}
+                            id={e.targetId}
+                          />
+                        ) : null}
                       </dd>
                     </div>
                     <div className="data-card-field">
@@ -154,7 +176,14 @@ export function AuditPage() {
                       </td>
                       <td className="wrap">
                         {t(enumLabel(labels.auditTargetKind, e.targetKind))}{" "}
-                        {e.targetId !== "" ? <ShortId id={e.targetId} /> : null}
+                        {e.targetId !== "" ? (
+                          <TargetId
+                            kind={t(
+                              enumLabel(labels.auditTargetKind, e.targetKind),
+                            )}
+                            id={e.targetId}
+                          />
+                        ) : null}
                       </td>
                       <td className="wrap">
                         {e.subjectUserId === ""

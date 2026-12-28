@@ -100,7 +100,7 @@ Die CLI verwendet `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` und `DELINO
 - Sie können Teams, Arbeitsbereiche und [Diensttokens](#service-tokens) erstellen. Der Inhaber hat Administratorzugriff auf alle Produkte. Unter **Einstellungen** → **Berechtigungen** gewährt er allen anderen Mitgliedern, auch Administratoren der Organisation, Zugriff auf jedes einzelne Produkt.
 - Folgende Funktionen sind nicht verfügbar: Sicherung und Wiederherstellung, Agentenläufe, geplante Schlüsselrotation, Webhooks, öffentlicher Status, Anbieterabrechnungen und OIDC-Anmeldung.
 - Sie können die gesamte [Arbeitsbereichskonfiguration](/de/guide/gateway/configuration) mit `config.preview`, `config.apply`, `config.history` und `config.rollback` ändern. Jeder darin enthaltene Anbieter muss entweder ein Mock-Anbieter sein oder einen genehmigten Ursprung verwenden und einen Schlüssel erfordern. `config.import` entfernt andere Endpunkte und gibt eine Warnung aus.
-- `Health.ProbeInterval` muss 0 oder mindestens eine Minute betragen. Ohne Prüfungen wird ein [nicht funktionsfähiges Modell](/de/guide/gateway/routing#health) nicht wieder verfügbar.
+- `Health.ProbeInterval` muss 0 oder mindestens eine Minute betragen. Ohne Prüfungen wird ein [nicht funktionsfähiges Modell](/de/guide/gateway/routing#health) erst durch eine spätere Anfrage wieder verfügbar.
 - Eine Überwachungsregel darf keine `Destination` enthalten. Rufen Sie die [aufgezeichneten Warnmeldungen](/de/guide/gateway/monitoring#recorded-alerts) mit `monitor.get` und den Zustand der Anbieter mit `status.get` ab.
 
 Anfragedetails werden 30 Tage lang aufbewahrt. Nutzungsdaten und Audit-Protokolleinträge werden 365 Tage lang aufbewahrt.
@@ -133,7 +133,7 @@ Mit Hybrid verarbeitet Ihre Installation weiterhin alle Anfragen und behält die
 ### Installation verbinden
 
 1. Konfigurieren Sie die Anbieter, die Anbieterschlüssel und die Routen in Ihrer Installation. Speichern Sie die [lokale Verwaltungssitzung](/de/guide/gateway/cli#session) in `DELINO_GATEWAY_TOKEN` und `DELINO_GATEWAY_WORKSPACE` und das Cloud-Token in `DELINO_GATEWAY_CLOUD_TOKEN`.
-2. Registrieren Sie die Installation. Der Name dient Personen zur Identifizierung. Jede Ihrer Installationen benötigt einen eigenen Namen, bis Sie sie widerrufen. Gateway Cloud begrenzt außerdem die Zahl der Installationen pro Konto, einschließlich widerrufener Installationen.
+2. Registrieren Sie die Installation. Der Name dient Personen zur Identifizierung und kann bis zu 128 Byte lang sein. Jede Ihrer Installationen benötigt einen eigenen Namen, bis Sie sie widerrufen. Gateway Cloud begrenzt außerdem die Zahl der Installationen pro Konto, einschließlich widerrufener Installationen.
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"

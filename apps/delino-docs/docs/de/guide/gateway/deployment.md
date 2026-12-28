@@ -106,7 +106,7 @@ Der Zustand der Anbieter hat keinen Einfluss auf diese Ergebnisse. Metriken, Tra
 2. Die Datenbank wird täglich gesichert und Sie haben eine [Wiederherstellung](/de/guide/gateway/backup-upgrade#disaster) getestet.
 3. TLS ist aktiv und `/metrics` ist nicht öffentlich zugänglich.
 4. Der Arbeitsbereich hat ein [Budget](/de/guide/gateway/policies#budgets) und für jeden virtuellen Schlüssel gelten Limits.
-5. [Zustandsprüfungen](/de/guide/gateway/routing#health) sind aktiviert oder Sie haben `Failures` für Anbieter ohne Modellliste festgelegt.
+5. Für Anbieter mit Modellliste sind [Zustandsprüfungen](/de/guide/gateway/routing#health) aktiviert. In Version 0.7.1 und früher haben Sie außerdem `Failures` für die anderen Anbieter festgelegt.
 6. [Warnmeldungen](/de/guide/gateway/monitoring#alerts) zu Budgets und Vorfällen erreichen Ihr Team.
 7. Anwendungen führen bei Anfragen mit ungewissem Ausgang keine automatischen [Wiederholungsversuche](/de/guide/gateway/applications#retries) durch.
 

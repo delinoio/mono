@@ -7,7 +7,7 @@ OwnSand facture quatre types d’utilisation. Cette page présente les tarifs, e
 | Utilisation              | Tarif                              | Éléments comptabilisés                                                                                        |
 | ------------------------ | ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Trafic sortant du relais | 90 crédits par Gio                 | Données que le relais Delino envoie à votre ordinateur ou à un appareil                                       |
-| Stockage des instantanés | 30 crédits par Gio par mois        | Instantanés exportés, pendant toute la durée de leur stockage                                                 |
+| Stockage des instantanés | 30 crédits par Gio par mois        | Instantanés exportés, avec un minimum de 24 heures par exportation                                            |
 | Appels d’API de classe A | 4 500 crédits par million d’appels | Appels qui lancent une commande, lisent ou écrivent un fichier, ou créent ou modifient une ressource          |
 | Appels d’API de classe B | 360 crédits par million d’appels   | Appels qui servent uniquement à récupérer ou à lister des ressources, comme les appareils et les bacs à sable |
 
@@ -37,7 +37,7 @@ L’entrée d’une commande n’est pas comptabilisée. Une petite partie du vo
 
 ### Stockage des instantanés
 
-OwnSand mesure la taille des instantanés exportés une fois par période de 5 minutes. Lorsque vous supprimez un instantané exporté, il n’est plus comptabilisé à partir de la période suivante. Le stockage d’une organisation bloquée ou suspendue reste comptabilisé.
+Une fois l’exportation terminée, OwnSand facture les 24 premières heures de stockage à compter de la période de 5 minutes au cours de laquelle l’exportation a eu lieu. Supprimer l’instantané avant la fin de ces 24 heures ne réduit pas ce montant. Par exemple, l’exportation d’un instantané de 100 Gio coûte environ 99 crédits, même si vous le supprimez au bout d’une heure. Après les 24 premières heures, OwnSand mesure le volume stocké toutes les 5 minutes jusqu’à la suppression de l’instantané. Le stockage reste comptabilisé lorsqu’une organisation est bloquée ou suspendue.
 
 ### Appels d’API
 

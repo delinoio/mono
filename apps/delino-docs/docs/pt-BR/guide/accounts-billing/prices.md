@@ -7,7 +7,7 @@ O OwnSand cobra por quatro tipos de uso. Esta página lista os preços, explica 
 | Uso                         | Preço                                 | O que é contabilizado                                                                     |
 | --------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Tráfego de saída do relay   | 90 créditos por GiB                   | Dados que o relay da Delino envia ao seu computador ou a um dispositivo                   |
-| Armazenamento de snapshots  | 30 créditos por GiB por mês           | Snapshots exportados, pelo tempo em que ficam armazenados                                 |
+| Armazenamento de snapshots  | 30 créditos por GiB por mês           | Snapshots exportados, com um mínimo de 24 horas por exportação                            |
 | Chamadas de API de classe A | 4.500 créditos por milhão de chamadas | Chamadas que iniciam um comando, leem ou gravam um arquivo ou criam ou alteram um recurso |
 | Chamadas de API de classe B | 360 créditos por milhão de chamadas   | Chamadas que apenas consultam ou listam recursos, como dispositivos e sandboxes           |
 
@@ -37,7 +37,7 @@ A entrada dos comandos não é contabilizada. Uma pequena parte do volume contab
 
 ### Armazenamento de snapshots
 
-O OwnSand mede o tamanho dos snapshots exportados uma vez a cada período de 5 minutos. Quando você exclui um snapshot exportado, ele deixa de ser contabilizado no período seguinte. O armazenamento de uma organização bloqueada ou suspensa continua sendo contabilizado.
+Quando uma exportação é concluída, o OwnSand cobra pelas primeiras 24 horas de armazenamento, a partir do intervalo de 5 minutos em que ocorreu a exportação. Excluir o snapshot antes desse prazo não reduz a cobrança. Por exemplo, uma exportação de 100 GiB custa cerca de 99 créditos mesmo que você exclua o snapshot após uma hora. Depois das primeiras 24 horas, o OwnSand mede o tamanho armazenado a cada 5 minutos até a exclusão. O armazenamento continua sendo contabilizado enquanto a organização estiver bloqueada ou suspensa.
 
 ### Chamadas de API
 

@@ -8,8 +8,6 @@
 
 :root {
   color-scheme: light dark;
-  --app-gap: 24px;
-  --dd-sidebar-bg: #f7f8fa;
   --dd-terminal-bg: #191f28;
   --dd-terminal-text: #f2f4f6;
 }
@@ -35,12 +33,10 @@
   --dui-color-danger-subtle: #fdecee;
   --dui-color-danger-border: #f3c4c8;
   --dui-color-focus-ring: #3182f6;
-  --dd-sidebar-bg: #f7f8fa;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --dd-sidebar-bg: #16161b;
     --dd-terminal-bg: #0b0c10;
   }
 }
@@ -66,7 +62,6 @@
   --dui-color-danger-subtle: #38171c;
   --dui-color-danger-border: #6b262e;
   --dui-color-focus-ring: #4593fc;
-  --dd-sidebar-bg: #16161b;
   --dd-terminal-bg: #0b0c10;
 }
 
@@ -180,53 +175,7 @@ code {
   gap: 8px 12px;
 }
 
-.topbar-console-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 36px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--dui-color-text-muted);
-  font: inherit;
-  font-size: 13.5px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background-color 0.15s,
-    color 0.15s;
-}
-
-.topbar-console-btn:hover {
-  background: var(--dui-color-neutral);
-  color: var(--dui-color-text);
-}
-
-.topbar-console-btn:focus-visible {
-  outline: 2px solid var(--dui-color-focus-ring);
-  outline-offset: 2px;
-}
-
 /* Sidebar */
-.sidenav-org {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 0 12px 4px;
-  min-width: 0;
-}
-
-.sidenav-org-name {
-  font-size: 14.5px;
-  font-weight: 700;
-  color: var(--dui-color-text);
-  overflow-wrap: anywhere;
-}
-
 .nav-icon {
   flex: none;
   display: block;
@@ -512,33 +461,6 @@ code {
 .card-divider {
   height: 1px;
   background: var(--dui-color-border-subtle);
-}
-
-.console-link-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 44px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--dui-color-accent-graphic);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  align-self: flex-start;
-}
-
-.console-link-btn:hover {
-  text-decoration: underline;
-}
-
-.console-link-btn:focus-visible {
-  outline: 2px solid var(--dui-color-focus-ring);
-  outline-offset: 2px;
 }
 
 /* Forms */
@@ -839,8 +761,7 @@ code {
   /* Keep finger-friendly 44px touch targets on mobile. */
   .dui-button,
   .dui-select,
-  .dui-sidebar-list a,
-  .topbar-console-btn {
+  .dui-sidebar-list a {
     min-height: 44px;
   }
 
@@ -849,10 +770,6 @@ code {
     min-width: 0;
     max-width: none;
     width: 100%;
-  }
-
-  .sidenav-org {
-    display: none;
   }
 
   .kpi-grid {
@@ -1629,7 +1546,6 @@ code {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .topbar-console-btn,
   .list-link,
   .inbox-card,
   .filter-chip {

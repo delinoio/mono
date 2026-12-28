@@ -45,48 +45,48 @@ Una solicitud grande puede esperar mucho tiempo mientras las solicitudes pequeñ
 
 ## Motivos de finalización de una solicitud
 
-| Motivo de finalización                        | Causa                                                                                              | Qué puede hacer                                                                                                |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| **Completada**                                | El trabajo o la sesión finalizó con normalidad.                                                    | —                                                                                                              |
-| **Cancelada por el origen**                   | GitHub canceló el trabajo antes de que se iniciara.                                                | —                                                                                                              |
-| **Cancelada por un usuario**                  | Un propietario, un administrador o el propietario de la sesión de desarrollo canceló la solicitud. | —                                                                                                              |
-| **Tiempo máximo de espera en cola alcanzado** | Ningún dispositivo tuvo capacidad disponible a tiempo.                                             | Aumente el tiempo máximo de espera en cola o la prioridad, o añada capacidad.                                  |
-| **Ningún dispositivo apto**                   | Ningún dispositivo puede ejecutar el perfil, ni siquiera cuando está inactivo.                     | Compare el sistema invitado, la imagen y los recursos del perfil con los dispositivos y sus límites.           |
-| **Error al iniciar el ejecutor**              | Se produjeron tres errores al intentar iniciar un ejecutor.                                        | Pruebe la imagen. Consulte [Imágenes de ejecutores](/es/guide/sandrun/images).                                 |
-| **Ejecutor perdido**                          | El sandbox finalizó de forma inesperada.                                                           | Compruebe el **Motivo de finalización** del ejecutor. Si se debe a un límite de tiempo, aumente el TTL máximo. |
-| **Perfil eliminado**                          | Alguien eliminó el perfil de ejecutor.                                                             | Vuelva a crear el perfil y reinicie el trabajo.                                                                |
-| **Integración eliminada**                     | Se eliminó o suspendió la instalación de GitHub.                                                   | Vuelva a conectarla y reinicie el trabajo.                                                                     |
-| **Sesión eliminada**                          | Alguien eliminó la sesión de desarrollo o su ejecutor.                                             | —                                                                                                              |
-| **TTL de la sesión agotado**                  | La sesión de desarrollo alcanzó su TTL de inactividad o su TTL máximo.                             | Aumente los límites de tiempo del perfil.                                                                      |
-| **Error de restauración**                     | OwnSand no pudo restaurar la sesión de desarrollo en pausa.                                        | Cree una sesión nueva.                                                                                         |
-| **Miembro eliminado**                         | El propietario de la sesión de desarrollo dejó la organización.                                    | —                                                                                                              |
+| Motivo de finalización                            | Causa                                                                                              | Qué puede hacer                                                                                                |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Completada**                                    | El trabajo o la sesión finalizó con normalidad.                                                    | —                                                                                                              |
+| **Cancelada por el origen**                       | GitHub canceló el trabajo antes de que se iniciara.                                                | —                                                                                                              |
+| **Cancelada por el usuario**                      | Un propietario, un administrador o el propietario de la sesión de desarrollo canceló la solicitud. | —                                                                                                              |
+| **Se alcanzó el tiempo máximo de espera en cola** | Ningún dispositivo tuvo capacidad disponible a tiempo.                                             | Aumente el tiempo máximo de espera en cola o la prioridad, o añada capacidad.                                  |
+| **Ningún dispositivo cumple los requisitos**      | Ningún dispositivo puede ejecutar el perfil, ni siquiera cuando está inactivo.                     | Compare el sistema invitado, la imagen y los recursos del perfil con los dispositivos y sus límites.           |
+| **Error al iniciar el ejecutor**                  | Se produjeron tres errores al intentar iniciar un ejecutor.                                        | Pruebe la imagen. Consulte [Imágenes de ejecutores](/es/guide/sandrun/images).                                 |
+| **Se perdió el ejecutor**                         | El sandbox finalizó de forma inesperada.                                                           | Compruebe el **Motivo de finalización** del ejecutor. Si se debe a un límite de tiempo, aumente el TTL máximo. |
+| **Perfil eliminado**                              | Alguien eliminó el perfil de ejecutor.                                                             | Vuelva a crear el perfil y reinicie el trabajo.                                                                |
+| **Integración eliminada**                         | Se eliminó o suspendió la instalación de GitHub.                                                   | Vuelva a conectarla y reinicie el trabajo.                                                                     |
+| **Sesión eliminada**                              | Alguien eliminó la sesión de desarrollo o su ejecutor.                                             | —                                                                                                              |
+| **TTL de la sesión agotado**                      | La sesión de desarrollo alcanzó su TTL de inactividad o su TTL máximo.                             | Aumente los límites de tiempo del perfil.                                                                      |
+| **Error al restaurar**                            | OwnSand no pudo restaurar la sesión de desarrollo en pausa.                                        | Cree una sesión nueva.                                                                                         |
+| **Miembro eliminado**                             | El propietario de la sesión de desarrollo dejó la organización.                                    | —                                                                                                              |
 
 Cuando un ejecutor no puede iniciarse, SandRun elimina el sandbox y vuelve a colocar la solicitud en su posición anterior en la cola. Tras el tercer intento fallido, la solicitud finaliza.
 
 ## Estados de un ejecutor
 
-| Estado                   | Significado                                                                                                                 |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| **Creando**              | OwnSand está creando el sandbox. SandRun espera un máximo de 30 minutos.                                                    |
-| **Preparando**           | SandRun está instalando el programa del ejecutor o creando el espacio de trabajo de una sesión de desarrollo.               |
-| **Precalentado**         | El ejecutor está listo y no tiene trabajo asignado.                                                                         |
-| **En espera de trabajo** | El programa del ejecutor está conectado y espera su trabajo o sesión.                                                       |
-| **Ocupado**              | El ejecutor está atendiendo una solicitud.                                                                                  |
-| **Eliminando**           | SandRun está eliminando el sandbox. Si el dispositivo está desconectado, SandRun continúa cuando vuelve a estar disponible. |
-| **Eliminado**            | Se ha eliminado el sandbox.                                                                                                 |
-| **Fallido**              | Se produjo un error al iniciar el ejecutor o el sandbox finalizó sin que SandRun lo solicitara.                             |
+| Estado                    | Significado                                                                                                                 |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **Creando**               | OwnSand está creando el sandbox. SandRun espera un máximo de 30 minutos.                                                    |
+| **Preparando**            | SandRun está instalando el programa del ejecutor o creando el espacio de trabajo de una sesión de desarrollo.               |
+| **Precalentado**          | El ejecutor está listo y no tiene trabajo asignado.                                                                         |
+| **A la espera de tareas** | El programa del ejecutor está conectado y espera su trabajo o sesión.                                                       |
+| **Ocupado**               | El ejecutor está atendiendo una solicitud.                                                                                  |
+| **Eliminando**            | SandRun está eliminando el sandbox. Si el dispositivo está desconectado, SandRun continúa cuando vuelve a estar disponible. |
+| **Eliminado**             | Se ha eliminado el sandbox.                                                                                                 |
+| **Fallido**               | Se produjo un error al iniciar el ejecutor o el sandbox finalizó sin que SandRun lo solicitara.                             |
 
 Motivos de finalización de un ejecutor:
 
-| Motivo de finalización             | Causa                                                                                                                                                                                                                                      |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Trabajo finalizado**             | El trabajo o la sesión finalizó.                                                                                                                                                                                                           |
-| **Excedente**                      | El grupo tenía más ejecutores en espera que trabajos en espera, por ejemplo, tras cancelar un flujo de trabajo.                                                                                                                            |
-| **Ejecutor precalentado retirado** | SandRun necesitaba la capacidad de un ejecutor precalentado.                                                                                                                                                                               |
-| **Eliminado por un usuario**       | Un propietario o administrador eliminó el ejecutor, o un usuario eliminó la sesión de desarrollo.                                                                                                                                          |
-| **Error de inicio**                | No se pudo iniciar el sandbox o el programa del ejecutor.                                                                                                                                                                                  |
-| **Sandbox finalizado**             | OwnSand finalizó el sandbox. El texto entre paréntesis indica el motivo de OwnSand: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (el dispositivo ya no tiene el sandbox), `CREATE_FAILED` o `RESTORE_FAILED`. |
-| **Limpieza**                       | SandRun eliminó el ejecutor porque su perfil, integración o solicitud ya no existe.                                                                                                                                                        |
+| Motivo de finalización               | Causa                                                                                                                                                                                                                                      |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Trabajo completado**               | El trabajo o la sesión finalizó.                                                                                                                                                                                                           |
+| **Ejecutor excedente**               | El grupo tenía más ejecutores en espera que trabajos en espera, por ejemplo, tras cancelar un flujo de trabajo.                                                                                                                            |
+| **Ejecutor precalentado recuperado** | SandRun necesitaba la capacidad de un ejecutor precalentado.                                                                                                                                                                               |
+| **Eliminado por el usuario**         | Un propietario o administrador eliminó el ejecutor, o un usuario eliminó la sesión de desarrollo.                                                                                                                                          |
+| **Error de inicio**                  | No se pudo iniciar el sandbox o el programa del ejecutor.                                                                                                                                                                                  |
+| **Sandbox finalizado**               | OwnSand finalizó el sandbox. El texto entre paréntesis indica el motivo de OwnSand: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (el dispositivo ya no tiene el sandbox), `CREATE_FAILED` o `RESTORE_FAILED`. |
+| **Limpieza**                         | SandRun eliminó el ejecutor porque su perfil, integración o solicitud ya no existe.                                                                                                                                                        |
 
 ## Cancelar una solicitud
 

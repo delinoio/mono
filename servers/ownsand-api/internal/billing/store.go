@@ -102,13 +102,42 @@ func insertFlushReceipt(ctx context.Context, tx pgx.Tx, batchID string, now time
 	return tag.RowsAffected() == 1, nil
 }
 
+// ChargeExport runs in the transaction that accepts an export result.
+// The attempt's guarded state change makes this charge idempotent even if
+// a COMMIT reply is lost. Return the first window the sampler can bill.
+func ChargeExport(ctx context.Context, tx pgx.Tx, org string, now time.Time, sizes []int64) (time.Time, error) {
+	const minimum = 24 * time.Hour
+	sealed, err := lockSealStateShared(ctx, tx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	window := WindowStart(now)
+	var bytes int64
+	for _, size := range sizes {
+		bytes = saturatingAdd(bytes, size)
+	}
+	if bytes > 0 {
+		key := counterKey{org: org, meter: ownsandv1.BillingMeter_BILLING_METER_R2_STORAGE, window: window.Unix()}
+		_, err = addCounters(ctx, tx, sealed, map[counterKey]int64{key: storageQuantity(bytes, int64(minimum/time.Second))})
+	}
+	return window.Add(minimum), err
+}
+
+func storageQuantity(bytes, seconds int64) int64 {
+	if bytes > math.MaxInt64/seconds {
+		return math.MaxInt64
+	}
+	return bytes * seconds
+}
+
 // storageCounts returns the R2 storage byte-seconds of every organization
 // with exported snapshots for one window: the part sizes of each snapshot in
 // the export state EXPORTED, times the window length in seconds.
 func storageCounts(ctx context.Context, tx pgx.Tx, window time.Time) (map[counterKey]int64, error) {
 	rows, err := tx.Query(ctx, `SELECT s.organization_id::text, LEAST(sum(p.size_bytes), 9223372036854775807)::bigint
 		FROM snapshots s JOIN snapshot_parts p ON p.snapshot_id = s.snapshot_id
-		WHERE s.export_state = $1 GROUP BY s.organization_id`, exportedState)
+		WHERE s.export_state = $1 AND (s.storage_resume_at IS NULL OR s.storage_resume_at <= $2)
+        GROUP BY s.organization_id`, exportedState, window)
 	if err != nil {
 		return nil, err
 	}
@@ -123,11 +152,7 @@ func storageCounts(ctx context.Context, tx pgx.Tx, window time.Time) (map[counte
 		if stored <= 0 {
 			continue
 		}
-		byteSeconds := int64(math.MaxInt64)
-		if stored <= math.MaxInt64/windowSeconds {
-			byteSeconds = stored * windowSeconds
-		}
-		counts[counterKey{org: org, meter: ownsandv1.BillingMeter_BILLING_METER_R2_STORAGE, window: window.Unix()}] = byteSeconds
+		counts[counterKey{org: org, meter: ownsandv1.BillingMeter_BILLING_METER_R2_STORAGE, window: window.Unix()}] = storageQuantity(stored, windowSeconds)
 	}
 	return counts, rows.Err()
 }

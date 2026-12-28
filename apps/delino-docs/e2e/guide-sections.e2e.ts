@@ -18,6 +18,12 @@ describe("guide sections", () => {
         screen.getByText(conversion, { exact: false }),
       ).toBeVisible();
       await expect(screen.getByText(rate, { exact: true })).toBeVisible();
+      await expect(
+        screen.getByText(
+          prefix ? "처음 24시간의 스토리지 요금" : "first 24 hours of storage",
+          { exact: false },
+        ),
+      ).toBeVisible();
     });
   }
 

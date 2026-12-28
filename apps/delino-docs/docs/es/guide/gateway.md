@@ -53,7 +53,7 @@ Un token de inferencia y un token de administración son distintos. Una clave vi
 - La instalación almacena su estado en una única fila cifrada de la base de datos. Las operaciones de escritura se ejecutan de una en una, y cada una tarda más a medida que crecen los datos conservados. Haga pruebas con su propia carga y sus plazos de conservación de datos antes de usar la puerta de enlace en producción.
 - `GET /v1/models` devuelve la lista de un solo proveedor, no la de sus alias.
 - Los proveedores simulados no admiten conexiones Realtime.
-- Tras tres fallos consecutivos, la puerta de enlace deja de usar un modelo. Solo vuelve a usarlo cuando una comprobación de estado se completa correctamente, y estas comprobaciones están desactivadas de forma predeterminada. Consulte [Estado y recuperación](/es/guide/gateway/routing#health).
+- En la versión 0.7.1 y anteriores, tras tres fallos consecutivos la puerta de enlace solo vuelve a usar un modelo cuando una comprobación de estado se completa correctamente, y estas comprobaciones están desactivadas de forma predeterminada. Consulte [Estado y recuperación](/es/guide/gateway/routing#health).
 - No se garantiza la compatibilidad con versiones anteriores.
 
 ## Encuentre la página para su tarea

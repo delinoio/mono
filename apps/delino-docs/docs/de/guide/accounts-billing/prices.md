@@ -7,7 +7,7 @@ OwnSand berechnet Gebühren für vier Nutzungsarten. Auf dieser Seite finden Sie
 | Nutzungsart                    | Preis                             | Was zählt                                                                                                    |
 | ------------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Ausgehender Relay-Datenverkehr | 90 Credits pro GiB                | Daten, die das Delino-Relay an Ihren Computer oder ein Gerät sendet                                          |
-| Snapshot-Speicher              | 30 Credits pro GiB und Monat      | Exportierte Snapshots für die Dauer ihrer Speicherung                                                        |
+| Snapshot-Speicher              | 30 Credits pro GiB und Monat      | Exportierte Snapshots mit einer Mindestabrechnungsdauer von 24 Stunden pro Export                            |
 | API-Aufrufe der Klasse A       | 4.500 Credits pro Million Aufrufe | Aufrufe, die einen Befehl starten, eine Datei lesen oder schreiben oder eine Ressource erstellen oder ändern |
 | API-Aufrufe der Klasse B       | 360 Credits pro Million Aufrufe   | Aufrufe, die Ressourcen wie Geräte und Sandboxes nur abrufen oder auflisten                                  |
 
@@ -37,7 +37,7 @@ Befehlseingaben werden nicht gezählt. Ein kleiner Teil der gezählten Daten sin
 
 ### Snapshot-Speicher
 
-OwnSand misst die Größe der exportierten Snapshots einmal pro 5-Minuten-Intervall. Wenn Sie einen exportierten Snapshot löschen, wird er im nächsten Intervall nicht mehr gezählt. Der Speicher einer gesperrten oder ausgesetzten Organisation zählt weiterhin.
+Sobald ein Export abgeschlossen ist, berechnet OwnSand die ersten 24 Stunden der Speicherung. Dieser Zeitraum beginnt mit dem 5-Minuten-Intervall, in dem der Export erfolgt. Wenn Sie den Snapshot früher löschen, verringert sich diese Gebühr nicht. Ein Export von 100 GiB kostet beispielsweise etwa 99 Credits, selbst wenn Sie ihn nach einer Stunde löschen. Nach den ersten 24 Stunden misst OwnSand bis zur Löschung alle 5 Minuten die gespeicherte Datenmenge. Die Speicherung wird auch dann weiter abgerechnet, wenn eine Organisation gesperrt oder suspendiert ist.
 
 ### API-Aufrufe
 

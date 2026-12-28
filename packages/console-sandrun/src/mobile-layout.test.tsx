@@ -366,6 +366,20 @@ describe("mobile card layout for wide tables (<= 760px)", () => {
       expect(screen.queryByRole("table", { name: "Audit events" })).toBeNull(),
     );
     const list = screen.getByRole("list", { name: "Audit events" });
-    expect(within(list).getAllByRole("listitem").length).toBeGreaterThan(0);
+    const cards = within(list).getAllByRole("listitem");
+    expect(cards.length).toBeGreaterThan(0);
+
+    // The full target ID is text with its own copy button, not a hover title.
+    const target = within(cards[0]!);
+    expect(target.getByText(MOCK_IDS.queuedDev)).toBeTruthy();
+    const writeText = rstest
+      .spyOn(window.navigator.clipboard, "writeText")
+      .mockResolvedValue(undefined);
+    fireEvent.click(
+      target.getByRole("button", {
+        name: `Copy Dev session ${MOCK_IDS.queuedDev}`,
+      }),
+    );
+    expect(writeText).toHaveBeenCalledWith(MOCK_IDS.queuedDev);
   });
 });

@@ -100,7 +100,7 @@ CLI 执行 `cloud` 命令时不使用 `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEW
 - 您可以创建团队、工作区和[服务令牌](#service-tokens)。 所有者拥有所有产品的管理权限。对于包括组织管理员在内的其他成员，所有者需在**设置** → **权限**中逐个授予产品访问权限。
 - 不支持以下功能：备份和恢复、智能体运行、定期轮换密钥、Webhook、公开状态、提供商对账单和 OIDC 登录。
 - 您可以使用 `config.preview`、`config.apply`、`config.history` 和 `config.rollback` 更改整个[工作区配置](/zh-Hans/guide/gateway/configuration)。其中的每个提供商必须是模拟提供商，或者使用已批准的源并要求使用密钥。`config.import` 会移除其他端点并发出警告。
-- `Health.ProbeInterval` 必须为 0 或至少一分钟。如果不启用探测，[不健康的模型](/zh-Hans/guide/gateway/routing#health)就无法恢复。
+- `Health.ProbeInterval` 必须为 0 或至少一分钟。如果不启用探测，[不健康的模型](/zh-Hans/guide/gateway/routing#health)只能通过之后的请求恢复。
 - 监控规则不能包含 `Destination`。使用 `monitor.get` 查看[已记录的告警](/zh-Hans/guide/gateway/monitoring#recorded-alerts)，使用 `status.get` 查看提供商的健康状态。
 
 请求详情保留 30 天。用量记录和审计条目保留 365 天。
@@ -133,7 +133,7 @@ jq -n --arg scope "$workspace" --arg expires "$expires" \
 ### 连接安装实例
 
 1. 在安装实例中配置提供商、提供商密钥和路由。将[本地管理会话](/zh-Hans/guide/gateway/cli#session)保存在 `DELINO_GATEWAY_TOKEN` 和 `DELINO_GATEWAY_WORKSPACE` 中，将云端令牌保存在 `DELINO_GATEWAY_CLOUD_TOKEN` 中。
-2. 注册该安装实例。名称用于让人识别该实例。在撤销之前，您的每个安装实例都需要有自己的名称。Gateway Cloud 还会限制每个账号的安装实例数量，其中包括已撤销的实例。
+2. 注册该安装实例。名称用于让人识别该实例，最长 128 字节。在撤销之前，您的每个安装实例都需要有自己的名称。Gateway Cloud 还会限制每个账号的安装实例数量，其中包括已撤销的实例。
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"

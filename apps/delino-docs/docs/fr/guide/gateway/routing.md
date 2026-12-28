@@ -221,11 +221,13 @@ Le journal des requêtes affiche chaque tentative avec son statut, sa durée et 
 
 La passerelle enregistre le résultat de chaque tentative réelle pour chaque fournisseur et chaque modèle.
 
-- Après 3 échecs consécutifs (erreurs serveur ou expirations du délai d’attente), le modèle est considéré comme défaillant. La passerelle refuse ses routes avec le motif `provider_unhealthy`.
+- Après 3 échecs consécutifs (erreurs serveur ou expirations du délai d’attente), le modèle est considéré comme défaillant. La passerelle refuse alors ses routes pendant un certain temps avec le motif `provider_unhealthy`.
 - Après le rejet d’une clé de fournisseur ou l’épuisement des ressources d’un compte, la passerelle [bloque la clé](#blocked-keys) pendant un certain temps. Le motif est `key_unavailable`. Ces résultats ne comptent pas comme des échecs du modèle.
 - Si le fournisseur indique son quota restant dans les en-têtes de réponse, la passerelle refuse toute route dont le quota est insuffisant jusqu’à l’heure de réinitialisation. Le motif est `quota_exhausted`. Si la passerelle ne peut pas lire l’heure de réinitialisation, elle ignore le quota au bout d’une minute.
 
-**Seule une sonde de santé réussie permet de rétablir un modèle défaillant.** Il ne se rétablit pas avec le temps et, sans sondes, le modèle reste indisponible. Les sondes sont désactivées par défaut. Activez-les avant d’utiliser un alias en production :
+**Un modèle défaillant est réessayé après un délai d’attente.** Le délai commence au dernier échec et dure une minute, ou la valeur de `Health.KeyCooldown`. Ensuite, une requête essaie le modèle. Si cet essai échoue, le délai suivant est deux fois plus long, jusqu’à 1 heure au maximum. Le modèle redevient sain après `Health.Recoveries` réussites. Tant que toutes les routes capables de traiter une requête attendent ainsi, la passerelle répond avec le statut 429, le code `rate_limit` et `Retry-After`, sans appeler de fournisseur. Dans la version 0.7.1 et les versions antérieures, le temps ne suffit pas à rétablir un modèle ; seule une sonde de santé réussie le rétablit.
+
+Une sonde de santé peut rétablir un modèle avant qu’une requête ait à l’essayer. Les sondes sont désactivées par défaut. Pour les activer :
 
 1. Ajoutez `/v1/models` aux `Operations` du fournisseur. La sonde consulte ce chemin et recherche l’identifiant du modèle dans la liste.
 2. Définissez un intervalle entre les sondes dans la [configuration de l’espace de travail](/fr/guide/gateway/configuration). Les durées sont exprimées en nanosecondes. Cet exemple vérifie chaque modèle toutes les 30 secondes :
@@ -238,9 +240,9 @@ La passerelle enregistre le résultat de chaque tentative réelle pour chaque fo
      KeyCooldown: 60000000000
    ```
 
-Une sonde nécessite une liste de modèles au format OpenAI avec une authentification par jeton Bearer. Elle n’utilise jamais une clé de fournisseur soumise à une restriction `Users` ou `Keys`. Si la politique de l’espace de travail impose des restrictions sur les `CIDRs`, la liste doit contenir `127.0.0.1`, car la sonde utilise cette adresse. Les API natives d’Anthropic et de Gemini ne proposent pas de telle liste. Pour ces fournisseurs, n’ajoutez pas `/v1/models`, car le rejet de la sonde bloquerait la clé. Définissez plutôt `Failures` sur une valeur élevée, par exemple `1000000`.
+Une sonde nécessite une liste de modèles au format OpenAI avec une authentification par jeton Bearer. Elle n’utilise jamais une clé de fournisseur soumise à une restriction `Users` ou `Keys`. Si la politique de l’espace de travail impose des restrictions sur les `CIDRs`, la liste doit contenir `127.0.0.1`, car la sonde utilise cette adresse. Les API natives d’Anthropic et de Gemini ne proposent pas de telle liste. Pour ces fournisseurs, n’ajoutez pas `/v1/models`, car le rejet de la sonde bloquerait la clé.
 
-Si un modèle est déjà défaillant et que vous ne pouvez pas utiliser de sondes, enregistrez le même point de terminaison comme fournisseur sous un nouveau nom, ajoutez sa clé et associez-lui les routes.
+Dans la version 0.7.1 et les versions antérieures, définissez `Failures` sur une valeur élevée, par exemple `1000000`, pour les fournisseurs que vous ne pouvez pas sonder. Si un modèle est déjà défaillant et que vous ne pouvez pas utiliser de sondes, enregistrez le même point de terminaison comme fournisseur sous un nouveau nom, ajoutez sa clé et associez-lui les routes.
 
 ### Clés de fournisseur bloquées {#blocked-keys}
 
