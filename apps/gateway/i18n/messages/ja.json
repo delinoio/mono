@@ -620,7 +620,7 @@
   "policies.s": "{maxWaitSeconds}秒",
   "policyForm.checkReplaceTheSelectedPolicy": "「選択中のポリシーを置き換える」にチェックを入れてください。",
   "policyForm.enterAWholeNumberFor": "{field}には整数を入力してください。",
-  "policyForm.checkTheJsonValues": "JSONの値を確認してください。",
+  "policyForm.enterAJsonObjectFor": "「{label}」に有効なJSONオブジェクトを入力してください。",
   "policyForm.virtualKeyIdOptionalBlank": "仮想キーID (任意。ワークスペースのポリシーの場合は空欄)",
   "policyForm.leaveBlankForWorkspaceDefault": "ワークスペースのデフォルトの場合は空欄",
   "policyForm.policyEditorMode": "ポリシーエディターのモード",

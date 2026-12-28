@@ -620,7 +620,7 @@
   "policies.s": "{maxWaitSeconds} s",
   "policyForm.checkReplaceTheSelectedPolicy": "Marque “Substituir a política selecionada”.",
   "policyForm.enterAWholeNumberFor": "Informe um número inteiro em {field}.",
-  "policyForm.checkTheJsonValues": "Verifique os valores JSON.",
+  "policyForm.enterAJsonObjectFor": "Insira um objeto JSON válido em “{label}”.",
   "policyForm.virtualKeyIdOptionalBlank": "ID da chave virtual (opcional — em branco para a política do espaço de trabalho)",
   "policyForm.leaveBlankForWorkspaceDefault": "Deixe em branco para o padrão do espaço de trabalho",
   "policyForm.policyEditorMode": "Modo do editor de políticas",
