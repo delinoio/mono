@@ -9,6 +9,7 @@ import (
 	"flag"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -161,7 +162,7 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 		go storage.Run(service, database.Pool)
 		go s.MeterArchives(service)
 	}
-	err = consolehttp.Run(service, setting("ADDR", "127.0.0.1:8095"), setting("METRICS_ADDR", ""), consolehttp.NewHandler(origins, s.Handler(auth)), tel.MetricsHandler(nil))
+	err = consolehttp.Run(service, setting("ADDR", "127.0.0.1:8095"), setting("METRICS_ADDR", ""), consolehttp.NewHandler(origins, s.Handler(auth)), newMetricsHandler(tel))
 	stop()
 	if done != nil {
 		if workerErr := <-done; workerErr != nil {
@@ -172,4 +173,8 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 		return errors.New("HTTP listener failed")
 	}
 	return nil
+}
+
+func newMetricsHandler(tel *telemetry.Telemetry) http.Handler {
+	return tel.MetricsHandler(slog.NewLogLogger(tel.Logger.Handler(), slog.LevelError))
 }

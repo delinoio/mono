@@ -2151,6 +2151,71 @@ describe("createSandbox", () => {
     expect(readTimes).toEqual([0, 1000, 2000]);
   });
 
+  test("waitUntilStable() retries transient statuses and lost responses at the poll interval", async () => {
+    const h = setup();
+    const pollMs = 30_000;
+    const readTimes: number[] = [];
+    h.api.unary(SandboxService, "GetSandbox", (_request, call) => {
+      readTimes.push(h.clock.now());
+      if (call.index === 1) throw new ConnectError("down", Code.Unavailable);
+      if (call.index === 2) throw new LostResponse();
+      return {
+        sandbox: {
+          sandboxId: SANDBOX,
+          state:
+            call.index === 0 ? SandboxState.CREATING : SandboxState.RUNNING,
+        },
+      };
+    });
+    const sandbox = h.client.sandbox(SANDBOX);
+    const stable = await h.clock.run(sandbox.waitUntilStable({ pollMs }));
+    expect(stable.state).toBe(SandboxState.RUNNING);
+    expect(sandbox.info).toBe(stable);
+    expect(readTimes).toEqual([0, pollMs, 2 * pollMs, 3 * pollMs]);
+  });
+
+  test.each([
+    [
+      "permission denied",
+      () => {
+        throw new ConnectError("forbidden", Code.PermissionDenied);
+      },
+      "[permission_denied] forbidden",
+    ],
+    ["missing sandbox", () => ({}), "the response carried no sandbox"],
+  ] as const)(
+    "waitUntilStable() stops on %s",
+    async (_name, handler, message) => {
+      const h = setup();
+      h.api.unary(SandboxService, "GetSandbox", handler);
+      const sandbox = h.client.sandbox(SANDBOX);
+      await expect(h.clock.run(sandbox.waitUntilStable())).rejects.toThrow(
+        message,
+      );
+      expect(h.clock.now()).toBe(0);
+      expect(h.api.callsOf("GetSandbox")).toHaveLength(1);
+    },
+  );
+
+  test("waitUntilStable() cancels a pending retry with the caller's reason", async () => {
+    const h = setup();
+    h.api.unary(SandboxService, "GetSandbox", () => {
+      throw new ConnectError("down", Code.Unavailable);
+    });
+    const sandbox = h.client.sandbox(SANDBOX);
+    const controller = new AbortController();
+    const outcome = sandbox
+      .waitUntilStable({ signal: controller.signal })
+      .catch((error) => error);
+    await h.clock.advance(1000);
+    expect(h.api.callsOf("GetSandbox")).toHaveLength(2);
+    const reason = new Error("caller gave up");
+    controller.abort(reason);
+    await h.clock.advance(5000);
+    expect(await outcome).toBe(reason);
+    expect(h.api.callsOf("GetSandbox")).toHaveLength(2);
+  });
+
   test("rejects an unusable poll interval before any request", async () => {
     const h = setup();
     h.api.unary(SandboxService, "CreateSandbox", () => ({
@@ -2265,8 +2330,13 @@ describe("createSandbox", () => {
         .catch((e) => e);
       await nextMacrotask();
       abort.abort(reason);
+      const settled = await Promise.race([
+        outcome,
+        h.clock.advance(5000).then(() => "still polling"),
+      ]);
       release();
-      expect(await outcome).toBe(reason);
+      await h.clock.settle();
+      expect(settled).toBe(reason);
       expect(sandbox.info).toBe(cached);
     });
 

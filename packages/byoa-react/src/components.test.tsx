@@ -302,7 +302,54 @@ async function startRun(byoa: FakeByoa, value = request) {
 
 const status = () => screen.getByRole("status").textContent;
 
+test.each([
+  ["/work/a.ts", "/", "work/a.ts"],
+  ["/work/a.ts", "/work", "a.ts"],
+  ["/work/a.ts", "/work/", "a.ts"],
+  ["C:\\work\\a.ts", "C:\\", "work\\a.ts"],
+  ["/workshop/b.ts", "/work", "/workshop/b.ts"],
+  ["/work/a.ts", "", "/work/a.ts"],
+  ["work/a.ts", "/", "work/a.ts"],
+  ["/", "/", "/"],
+])("displays %s relative to %s as %s", (path, directory, displayed) => {
+  expect(Run.relativePath(path, directory)).toBe(displayed);
+});
+
 describe("RunView", () => {
+  test.each([
+    ["/", "work/a.ts"],
+    ["/work", "a.ts"],
+  ])("shows file paths in a run started from %s", async (directory, path) => {
+    const byoa = new FakeByoa();
+    const { id, container } = await startRun(byoa, {
+      ...request,
+      workingDirectory: directory,
+    });
+    const readCall = {
+      toolCallId: "read",
+      kind: ToolKind.READ,
+      paths: ["/work/a.ts"],
+    };
+    act(() => {
+      byoa.event(id, { case: "toolCall", value: readCall });
+      byoa.event(id, {
+        case: "permissionRequest",
+        value: {
+          permissionRequestId: "1",
+          toolCall: { ...readCall, command: "cat a.ts" },
+        },
+      });
+    });
+    expect(container.querySelector(".byoa-tool-title code")?.textContent).toBe(
+      path,
+    );
+    const permission = screen.getByRole("group", {
+      name: "Codex wants to read files",
+    });
+    expect(permission.querySelector(".byoa-path")?.textContent).toBe(path);
+    expect(container.textContent).not.toContain("/work/a.ts");
+  });
+
   test("shows the output as text", async () => {
     const byoa = new FakeByoa();
     const { id, container } = await startRun(byoa);
