@@ -478,6 +478,14 @@ export function AppSidebar({
     return registerSidebar();
   }, [registerSidebar]);
 
+  // The drawer is only mounted at compact widths, but its open state lives in
+  // the provider. Without this reset, an open drawer would reopen when the
+  // viewport returns to the compact layout after a desktop round trip.
+  const closeNav = nav?.setOpen;
+  useEffect(() => {
+    if (!isCompact) closeNav?.(false);
+  }, [isCompact, closeNav]);
+
   if (isCompact && nav) {
     return (
       <Drawer side="left" open={nav.open} onOpenChange={nav.setOpen}>

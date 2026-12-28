@@ -2,6 +2,7 @@
 import { AccountAppearance } from "@delino/accounts-protos/v1/account_pb";
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
@@ -14,6 +15,7 @@ import {
   createFakeLogtoAccountClient,
   renderApp,
   renderAppWithI18n,
+  settle,
 } from "./testing/render.tsx";
 
 describe("account management pages", () => {
@@ -147,6 +149,72 @@ describe("account management pages", () => {
     ).toBeNull();
   });
 
+  describe("Profile: copy account ID", () => {
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      "clipboard",
+    );
+
+    afterEach(() => {
+      if (clipboardDescriptor === undefined) {
+        Reflect.deleteProperty(navigator, "clipboard");
+      } else {
+        Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      }
+    });
+
+    function stubClipboard(clipboard: unknown) {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: clipboard,
+      });
+    }
+
+    async function clickCopy() {
+      renderApp("/account", { api: createFakeApi() });
+      await screen.findByLabelText("Display name");
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Copy account ID" }),
+        );
+      });
+    }
+
+    test("shows no success toast when the Clipboard API is unavailable", async () => {
+      stubClipboard(undefined);
+      await clickCopy();
+      expect(screen.queryByText("Account ID copied.")).toBeNull();
+    });
+
+    test("shows no success toast when the write is rejected", async () => {
+      const writeText = rs.fn(async () => {
+        throw new DOMException("denied", "NotAllowedError");
+      });
+      stubClipboard({ writeText });
+      await clickCopy();
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText("Account ID copied.")).toBeNull();
+    });
+
+    test("shows the success toast only after the write settles", async () => {
+      let finish: () => void = () => {};
+      const writeText = rs.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      stubClipboard({ writeText });
+      await clickCopy();
+      expect(writeText).toHaveBeenCalledWith(OWNER);
+      expect(screen.queryByText("Account ID copied.")).toBeNull();
+      await act(async () => {
+        finish();
+      });
+      expect(await screen.findByText("Account ID copied.")).toBeTruthy();
+    });
+  });
+
   test("Profile: the Upload photo button opens the picker and the file input is not a tab stop", async () => {
     renderApp("/account");
 
@@ -161,6 +229,51 @@ describe("account management pages", () => {
     });
     fireEvent.click(upload);
     expect(opened).toBe(1);
+  });
+
+  test("Profile: keeps a name typed while the save is pending for the next save", async () => {
+    const api = createFakeApi();
+    let release: () => void = () => {};
+    api.gates.set(
+      "UpdateProfile",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    renderApp("/account", { api });
+
+    const nameInput = (await screen.findByLabelText(
+      "Display name",
+    )) as HTMLInputElement;
+    const usernameInput = screen.getByLabelText("Username") as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: "First" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.calls.some((c) => c.method === "UpdateProfile")).toBe(true);
+    });
+    fireEvent.change(nameInput, { target: { value: "Later" } });
+    expect(nameInput.value).toBe("Later");
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => {
+      expect(api.calls.filter((c) => c.method === "GetProfile")).toHaveLength(
+        2,
+      );
+    });
+    await settle();
+    expect(api.accountProfile.displayName).toBe("First");
+    // The edit made during the request stays; the unchanged field shows the
+    // saved value.
+    expect(nameInput.value).toBe("Later");
+    expect(usernameInput.value).toBe("alexkim");
+
+    api.gates.delete("UpdateProfile");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.accountProfile.displayName).toBe("Later");
+    });
   });
 
   test("Security: renders passkeys as recommended, renames and removes a passkey, and guards last sign-in method", async () => {
@@ -796,5 +909,16 @@ describe("account management pages", () => {
       await screen.findByRole("heading", { name: "Danger zone", level: 1 }),
     ).toBeTruthy();
     expect(window.location.pathname).toBe("/account/danger");
+  });
+
+  test("Sidebar navigation names the personal account sections without billing wording", async () => {
+    renderApp("/account");
+    await screen.findByRole("heading", { name: "Profile", level: 1 });
+
+    const nav = screen.getByRole("navigation", { name: "Account sections" });
+    expect(within(nav).getByRole("link", { name: "Profile" })).toBeTruthy();
+    expect(
+      screen.queryByRole("navigation", { name: "Billing account sections" }),
+    ).toBeNull();
   });
 });

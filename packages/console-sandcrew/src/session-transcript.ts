@@ -13,15 +13,25 @@ import {
   type TranscriptEvent,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create } from "@bufbuild/protobuf";
-import { useQueryClient } from "@tanstack/react-query";
+import { type Query, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { mergeEvents } from "./transcript.ts";
-import { usePageVisible, useStream } from "./streams.ts";
+import { StreamStatus, usePageVisible, useStream } from "./streams.ts";
 
 /** The page size of ListSessionEvents. */
 export const EVENT_PAGE_SIZE = 500;
 
 export type SessionAction = () => Promise<{ session?: Session }>;
+
+/**
+ * The state of the cached session at one moment. A reply to an action applies
+ * only while the cache still matches the snapshot that the action was
+ * attributed to; see runSessionAction.
+ */
+export interface SessionSnapshot {
+  readonly query: Query | undefined;
+  readonly updateCount: number | undefined;
+}
 
 /**
  * The transcript of one session for its owner: it loads the stored events
@@ -121,15 +131,32 @@ export function useSessionTranscript(
     [queryClient, sessionKey],
   );
 
-  async function runSessionAction(action: SessionAction) {
-    const filters = { queryKey: sessionKey, exact: true } as const;
-    const cache = queryClient.getQueryCache();
-    const query = cache.find(filters);
+  function snapshotSession(): SessionSnapshot {
+    const query = queryClient
+      .getQueryCache()
+      .find({ queryKey: sessionKey, exact: true });
     // The query's data update count rises on every cache write: a streamed
     // session, a refetch such as the one after reconnecting, or a direct
     // write. Binding the count to the query object also covers an action that
     // outlives its chat visit.
-    const updateCount = query?.state.dataUpdateCount;
+    return { query, updateCount: query?.state.dataUpdateCount };
+  }
+
+  /**
+   * Runs an action and applies the session in its reply unless the cache
+   * changed since `since`, which defaults to the start of this call. A retry
+   * of a request whose reply was lost passes the snapshot of its first
+   * attempt: the API returns the stored first result for the same request
+   * ID, so the reply describes the session as of that first attempt, and an
+   * update that arrived between the attempts is newer.
+   */
+  async function runSessionAction(
+    action: SessionAction,
+    since: SessionSnapshot = snapshotSession(),
+  ) {
+    const filters = { queryKey: sessionKey, exact: true } as const;
+    const cache = queryClient.getQueryCache();
+    const { query, updateCount } = since;
     const { session } = await action();
     if (!session) return;
 
@@ -199,6 +226,21 @@ export function useSessionTranscript(
     },
   );
 
+  // A stream that failed with not_found says the session is gone, but the
+  // cached session still shows the old state and its actions. Read the session
+  // again: a lookup that also reports a terminal error replaces the chat with
+  // the error notice, so no action stays available on a session that no longer
+  // exists. A lookup that succeeds keeps the chat, since the stream failure
+  // alone does not prove the loss.
+  const streamNotFound =
+    stream.status === StreamStatus.Failed &&
+    stream.error instanceof ConnectError &&
+    stream.error.code === Code.NotFound;
+  useEffect(() => {
+    if (!streamNotFound) return;
+    void queryClient.invalidateQueries({ queryKey: sessionKey, exact: true });
+  }, [streamNotFound, queryClient, sessionKey]);
+
   return {
     events,
     loaded,
@@ -206,6 +248,7 @@ export function useSessionTranscript(
     retryLoad: () => setLoadGeneration((g) => g + 1),
     stream,
     updateSession,
+    snapshotSession,
     runSessionAction,
   };
 }

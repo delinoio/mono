@@ -535,6 +535,11 @@ export interface ConsoleTopBarProps {
   showAccountActions?: boolean;
   onSignOut?: () => void;
   minimal?: boolean;
+  /**
+   * Keeps the language menu in the top bar on compact viewports, beside the
+   * account menu trigger, instead of inside the account drawer.
+   */
+  languageInTopBar?: boolean;
 }
 
 /**
@@ -551,6 +556,7 @@ export function ConsoleTopBar({
   showAccountActions = false,
   onSignOut,
   minimal = false,
+  languageInTopBar = false,
 }: ConsoleTopBarProps) {
   const { t } = useI18n();
   const isCompact = useMediaQuery("(max-width: 900px)");
@@ -845,17 +851,20 @@ export function ConsoleTopBar({
         right={
           <div className="console-topbar-right">
             {isCompact && showAccountActions ? (
-              <Button
-                type="button"
-                variant={ButtonVariant.Secondary}
-                size={ButtonSize.Small}
-                className="console-mobile-account-trigger"
-                aria-label={t("accountMenu")}
-                aria-expanded={accountMenuOpen}
-                onClick={() => setAccountMenuOpen(true)}
-              >
-                <MoreHorizontalIcon />
-              </Button>
+              <>
+                {languageInTopBar ? <LanguageSelect /> : null}
+                <Button
+                  type="button"
+                  variant={ButtonVariant.Secondary}
+                  size={ButtonSize.Small}
+                  className="console-mobile-account-trigger"
+                  aria-label={t("accountMenu")}
+                  aria-expanded={accountMenuOpen}
+                  onClick={() => setAccountMenuOpen(true)}
+                >
+                  <MoreHorizontalIcon />
+                </Button>
+              </>
             ) : (
               <>
                 <LanguageSelect />
@@ -898,7 +907,7 @@ export function ConsoleTopBar({
               </DrawerClose>
             </div>
             <div className="console-account-drawer-body">
-              <LanguageSelect showLabel />
+              {languageInTopBar ? null : <LanguageSelect showLabel />}
               <a
                 href={ACCOUNTS_ORIGIN}
                 className="dui-button console-account-drawer-link"

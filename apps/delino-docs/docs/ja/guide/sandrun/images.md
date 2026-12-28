@@ -89,7 +89,7 @@ SandRun はプロファイルの保存時にテンプレートを確認します
 
 ## イメージを更新する
 
-1. `delino ownsand sandbox create --template <template-id>` で現在のテンプレートからサンドボックスを作成します。
+1. `delino ownsand sandbox create --template <template-id> --idle-ttl 2h --vcpu 2 --memory 4096 --disk 20` で現在のテンプレートからサンドボックスを作成します。`--memory` は MiB、`--disk` は GiB で指定します。
 2. ツールを更新し、新しいスナップショットを保存して、新しいテンプレートを作成します。
 3. ランナープロファイルの **テンプレート ID** を変更します。
 

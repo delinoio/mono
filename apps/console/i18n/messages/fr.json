@@ -97,7 +97,7 @@
   "you": "Vous",
   "leave": "Quitter",
   "confirmLeave": "Quitter {name} ?",
-  "transferDescription": "Vous deviendrez administrateur et {user} deviendra propriétaire de {name}.",
+  "transferDescription": "Vous deviendrez administrateur et {user} deviendra propriétaire de {name}. Le transfert supprime l'accès aux produits de vous deux ; en tant qu'administrateur, vous n'aurez donc accès à aucun produit tant que le nouveau propriétaire ne vous l'aura pas accordé de nouveau.",
   "removeDescription": "{user} perdra l’accès à {name} et à toutes les autorisations de produits dans cette organisation.",
   "leaveDescription": "Vous perdrez l’accès à {name} et à toutes les autorisations de produits dans cette organisation.",
   "deleteDescription": "Supprime définitivement cette organisation et révoque l’accès de tous les membres.",

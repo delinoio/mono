@@ -302,6 +302,27 @@ test("shared launcher rules run the tests of every server launcher", () => {
   );
 });
 
+test("shared server modules outside packages run the tasks of every package", () => {
+  assert.deepEqual(
+    workspaceFilter(["servers/internal/weborigin/weborigin.go"], "b"),
+    [],
+  );
+  assert.deepEqual(
+    workspaceFilter(
+      ["servers/internal/weborigin/weborigin.go", "apps/x/src/a.ts"],
+      "b",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    workspaceFilter(["servers/internal/dbfixture/dbfixture.go"], "b", true),
+    [],
+  );
+  assert.deepEqual(workspaceFilter(["servers/accounts-api/main.go"], "b"), [
+    "--filter=...[b]",
+  ]);
+});
+
 test("shared workspace inputs run the tasks of every package", () => {
   assert.deepEqual(workspaceFilter(["apps/x/src/a.ts", "README.md"], "b"), [
     "--filter=...[b]",

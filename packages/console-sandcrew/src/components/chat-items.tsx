@@ -233,6 +233,33 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
   );
 }
 
+/**
+ * The limits that the control plane applies when it records the options of a
+ * permission request (`maxOptions` and `maxID` of the collector in
+ * servers/sandcrew-api). AnswerPermission rejects every other option ID with
+ * `invalid_argument`.
+ */
+const MAX_ANSWERABLE_OPTIONS = 100;
+const MAX_OPTION_ID_BYTES = 500;
+const utf8 = new TextEncoder();
+
+/**
+ * The options that the API accepts as an answer: the first 100 whose ID is
+ * not empty and has at most 500 UTF-8 bytes, in the order that the agent
+ * offered them. The chat shows no other option, because the API rejects it.
+ */
+export function answerableOptions<T extends { optionId: string }>(
+  options: readonly T[],
+): T[] {
+  const answerable: T[] = [];
+  for (const option of options) {
+    if (answerable.length >= MAX_ANSWERABLE_OPTIONS) break;
+    const bytes = utf8.encode(option.optionId).length;
+    if (bytes > 0 && bytes <= MAX_OPTION_ID_BYTES) answerable.push(option);
+  }
+  return answerable;
+}
+
 // Bridge and BYOA enums evolve independently. An unknown choice never looks like a grant.
 function optionKind(kind: PermissionOptionKind): ByoaOptionKind {
   switch (kind) {
@@ -314,7 +341,7 @@ function PermissionView({
         ) : (
           <Run.PermissionOptions
             className="chat-permission-options"
-            options={item.options.map((option) => ({
+            options={answerableOptions(item.options).map((option) => ({
               id: option.optionId,
               label: option.name,
               kind: optionKind(option.kind),

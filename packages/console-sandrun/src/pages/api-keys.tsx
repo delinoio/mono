@@ -54,6 +54,9 @@ enum ApiKeyFilter {
 
 /** Expiry choices of a new key, in days; 0 means no expiry. */
 export const EXPIRY_DAYS = [30, 90, 365, 0] as const;
+
+/** The expiry selected whenever the create form opens, as a select value. */
+const DEFAULT_EXPIRY = String(EXPIRY_DAYS[1]);
 const DAY_MS = 24 * 3600 * 1000;
 
 /**
@@ -167,7 +170,7 @@ export function ApiKeysPage() {
   });
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [expiry, setExpiry] = useState(String(EXPIRY_DAYS[1]));
+  const [expiry, setExpiry] = useState(DEFAULT_EXPIRY);
   const [nameError, setNameError] = useState<MessageKey>();
   const [secret, setSecret] = useState<string>();
   const [filter, setFilter] = useState<ApiKeyFilter>(ApiKeyFilter.All);
@@ -315,6 +318,7 @@ export function ApiKeysPage() {
           setCreating(open);
           if (!open) {
             setName("");
+            setExpiry(DEFAULT_EXPIRY);
             setNameError(undefined);
           }
         }}
@@ -349,6 +353,7 @@ export function ApiKeysPage() {
           if (!opening.isCurrent()) return;
           setCreating(false);
           setName("");
+          setExpiry(DEFAULT_EXPIRY);
           setSecret(res.secret);
         }}
       >
