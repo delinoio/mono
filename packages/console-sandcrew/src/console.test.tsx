@@ -6194,6 +6194,44 @@ describe("chat view", () => {
     expect(window.location.pathname).toBe(settingsPath);
   });
 
+  test("locks the restart message while the restart is pending and unlocks it after a failure", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { transport } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "RestartSessionFromTranscript") {
+          await held;
+          throw new ConnectError("the service is down", Code.Unavailable);
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`, {
+      transport,
+    });
+    const ended = await screen.findByRole("region", { name: "Session ended" });
+    const field = () =>
+      within(ended).getByRole("textbox", {
+        name: "First message of the new session",
+      }) as HTMLTextAreaElement;
+    await type(field(), "Continue");
+    await click(
+      within(ended).getByRole("button", {
+        name: "Start new session from transcript",
+      }),
+    );
+    await waitFor(() => expect(field().readOnly).toBe(true));
+    expect(field().disabled).toBe(false);
+    expect(field().value).toBe("Continue");
+    await act(async () => release());
+    await waitFor(() => expect(field().readOnly).toBe(false));
+    expect(field().value).toBe("Continue");
+  });
+
   test.each([
     ["omits the session", undefined],
     ["has an empty session id", create(SessionSchema, { sessionId: "" })],

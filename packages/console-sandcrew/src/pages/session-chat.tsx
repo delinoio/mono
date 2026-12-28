@@ -907,6 +907,12 @@ function EndedPanel({
             setError(undefined);
           }}
           error={error === undefined ? undefined : t(error)}
+          // Lock the submitted draft while the restart is pending: a
+          // successful restart navigates to a new session whose composer
+          // starts empty, so an edit made during the wait would be lost.
+          // Read-only, not disabled, keeps the focus on the field when the
+          // restart fails.
+          readOnly={restart.isPending}
           rows={3}
         />
         {restart.error ? <ErrorNotice error={restart.error} /> : null}
