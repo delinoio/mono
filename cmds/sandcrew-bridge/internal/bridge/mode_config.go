@@ -244,11 +244,9 @@ func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, se
 		if b.configReady && len(b.availableModes) > 0 && changedOptionID != "" && sequence > b.modeUpdateSequence {
 			if option, ok := modeConfigOption(options); ok && option.Option.GetConfigOptionId() == changedOptionID {
 				modeID := option.Option.GetCurrentValueId()
-				if latest, hasLatest := modeConfigOption(b.configOptions); b.configSequence > sequence && hasLatest && latest.Option.GetConfigOptionId() == changedOptionID && latest.Option.GetCurrentValueId() != modeID {
-					if b.configSequence > b.modeUpdateSequence {
-						modeID = latest.Option.GetCurrentValueId()
-						sequence = b.configSequence
-					}
+				if b.modeConfigSequence > sequence && b.modeConfigOptionID == changedOptionID && b.modeConfigValueID != modeID {
+					modeID = b.modeConfigValueID
+					sequence = b.modeConfigSequence
 				}
 				previousModeID := b.currentModeID
 				b.currentModeID = modeID
@@ -263,6 +261,14 @@ func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, se
 	previousOptions := b.configOptions
 	b.configSequence = sequence
 	b.configOptions = options
+	if option, ok := modeConfigOption(options); ok && sequence > b.modeConfigSequence {
+		// Keep the last observed MODE value after an option-removal snapshot.
+		// A delayed reply still needs this wire-ordered evidence to decide
+		// whether an intervening reversal superseded it.
+		b.modeConfigSequence = sequence
+		b.modeConfigOptionID = option.Option.GetConfigOptionId()
+		b.modeConfigValueID = option.Option.GetCurrentValueId()
+	}
 	if !b.configReady {
 		return
 	}

@@ -550,7 +550,7 @@ func TestHybridModeReplySurvivesNewerUnchangedSnapshot(t *testing.T) {
 func TestHybridModeReplyDoesNotOverrideLaterConfigReversal(t *testing.T) {
 	t.Parallel()
 
-	for _, order := range []string{"notification before reply", "reply before notification", "notification then dedicated mode"} {
+	for _, order := range []string{"notification before reply", "reply before notification", "notification then dedicated mode", "notification then removal", "notification then removal then dedicated mode"} {
 		t.Run(order, func(t *testing.T) {
 			t.Parallel()
 
@@ -582,13 +582,21 @@ func TestHybridModeReplyDoesNotOverrideLaterConfigReversal(t *testing.T) {
 			update := func() {
 				h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOptionWith("bypassPermissions", h.agent.modeValues...)}})
 			}
-			if order == "notification before reply" || order == "notification then dedicated mode" {
+			if order == "notification before reply" || order == "notification then dedicated mode" || order == "notification then removal" || order == "notification then removal then dedicated mode" {
 				update()
 				snapshot := h.waitKind(accepted+1, "config_options")
 				if got := h.events()[snapshot].GetConfigOptions().GetOptions()[0].GetCurrentValueId(); got != "bypassPermissions" {
 					t.Fatalf("notification MODE value = %q, want bypassPermissions", got)
 				}
 				if order == "notification then dedicated mode" {
+					h.agent.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+					h.requireProjectedMode(snapshot+1, "plan", 3, sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE)
+				}
+				if order == "notification then removal" || order == "notification then removal then dedicated mode" {
+					h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{}})
+					snapshot = h.waitKind(snapshot+1, "config_options")
+				}
+				if order == "notification then removal then dedicated mode" {
 					h.agent.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
 					h.requireProjectedMode(snapshot+1, "plan", 3, sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE)
 				}
@@ -608,7 +616,7 @@ func TestHybridModeReplyDoesNotOverrideLaterConfigReversal(t *testing.T) {
 				}
 			}
 			want := []string{"bypassPermissions"}
-			if order == "notification then dedicated mode" {
+			if order == "notification then dedicated mode" || order == "notification then removal then dedicated mode" {
 				want = []string{"plan"}
 			}
 			if !slices.Equal(projected, want) {

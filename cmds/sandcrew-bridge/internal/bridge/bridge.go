@@ -132,6 +132,9 @@ type Bridge struct {
 	currentModeID      string
 	availableModes     []acp.Mode
 	modeUpdateSequence acp.Sequence
+	modeConfigSequence acp.Sequence
+	modeConfigOptionID string
+	modeConfigValueID  string
 	modeFromConfig     bool
 	configOptions      []normalize.ConfigOption
 	configSequence     acp.Sequence
