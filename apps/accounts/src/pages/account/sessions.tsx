@@ -163,7 +163,7 @@ export function SessionsSection() {
         <ErrorNotice error={query.error} onRetry={() => query.refetch()} />
       ) : data && !data.apiAvailable ? (
         <div className="notice" role="status">
-          <p>{t("account.security.fallbackNotice")}</p>
+          <p>{t("account.sessions.fallbackNotice")}</p>
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}

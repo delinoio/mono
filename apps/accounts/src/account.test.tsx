@@ -326,7 +326,7 @@ describe("account management pages", () => {
 
     expect(
       await screen.findByText(
-        "Manage passkeys, password, and two-factor verification in your Delino sign-in settings.",
+        "Manage signed-in devices and authorized applications in your Delino sign-in settings.",
       ),
     ).toBeTruthy();
     expect(screen.queryByText("No active sessions found.")).toBeNull();
@@ -383,7 +383,7 @@ describe("account management pages", () => {
 
     expect(
       await screen.findByText(
-        "Manage passkeys, password, and two-factor verification in your Delino sign-in settings.",
+        "Manage connected sign-in accounts in your Delino sign-in settings.",
       ),
     ).toBeTruthy();
     expect(screen.queryByText("Not connected")).toBeNull();
