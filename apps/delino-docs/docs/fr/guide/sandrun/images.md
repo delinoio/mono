@@ -89,7 +89,7 @@ Pour faire tourner deux exécuteurs macOS en même temps, utilisez l’image de 
 
 ## Mettre à jour une image
 
-1. Créez un bac à sable à partir du modèle actuel avec `delino ownsand sandbox create --template <template-id>`.
+1. Créez un bac à sable à partir du modèle actuel avec `delino ownsand sandbox create --template <template-id> --idle-ttl 2h --vcpu 2 --memory 4096 --disk 20`. `--memory` s’exprime en MiB et `--disk` en GiB.
 2. Mettez à jour les outils, enregistrez un nouvel instantané et créez un nouveau modèle.
 3. Modifiez le champ **Identifiant du modèle** dans le profil d’exécuteur.
 

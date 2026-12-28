@@ -89,7 +89,7 @@ SandRun 会在您保存配置时检查模板。如果模板不存在或客户机
 
 ## 更新镜像
 
-1. 使用 `delino ownsand sandbox create --template <template-id>` 从当前模板创建沙箱。
+1. 使用 `delino ownsand sandbox create --template <template-id> --idle-ttl 2h --vcpu 2 --memory 4096 --disk 20` 从当前模板创建沙箱。`--memory` 的单位是 MiB，`--disk` 的单位是 GiB。
 2. 更新工具，保存新快照并创建新模板。
 3. 更改运行器配置中的**模板 ID**。
 
