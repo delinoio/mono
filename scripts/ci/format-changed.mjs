@@ -25,10 +25,7 @@ import {
 // only when the guard runs ahead of all imports or the Node.js baseline
 // includes `parseArgs` for every runtime that can reach the guard.
 import * as nodeUtil from "node:util";
-import {
-  createEmptyTreeCommit,
-  EMPTY_TREE_COMMIT_SHA,
-} from "./empty-comparison.mjs";
+import { emptyTreeSha } from "./empty-comparison.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
 const require = createRequire(import.meta.url);
@@ -225,38 +222,13 @@ function nonUtf8RootDiagnosis(start, error, env) {
   return hasInvalidBytes(root) ? new NonUtf8RootError(displayPath(root)) : null;
 }
 
-function revision(cwd, value) {
+function assertCommit(cwd, value) {
   if (!/^[0-9a-f]{40}$/u.test(value ?? "") || /^0+$/u.test(value)) {
     throw new Error(
       "Formatting requires a nonzero 40-character comparison SHA",
     );
   }
-  if (value === EMPTY_TREE_COMMIT_SHA && !commitExists(cwd, value)) {
-    // The `changes` job created this comparison commit in another checkout and
-    // never pushed it, so a job that runs elsewhere (`format`) lacks it. Its
-    // content is fixed, so recreating it yields the same SHA. Only this exact
-    // SHA is recreated; every other missing revision still fails below.
-    if (createEmptyTreeCommit(cwd) !== EMPTY_TREE_COMMIT_SHA) {
-      throw new Error(
-        "The recreated empty comparison commit does not match its fixed SHA",
-      );
-    }
-  }
   git(cwd, ["cat-file", "-e", `${value}^{commit}`]);
-  return value;
-}
-
-// Silent, because a missing object is an expected answer here, not an error.
-function commitExists(cwd, value) {
-  try {
-    execFileSync("git", ["cat-file", "-e", `${value}^{commit}`], {
-      cwd,
-      stdio: "ignore",
-    });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // A tracked path is gone when it is missing, when a parent component was
@@ -608,8 +580,8 @@ function* changedFormatSelection(
   nonUtf8 = NonUtf8Policy.Fail,
   unavailable = UnavailablePathPolicy.Fail,
 ) {
-  revision(cwd, base);
-  revision(cwd, head);
+  if (base !== emptyTreeSha(cwd)) assertCommit(cwd, base);
+  assertCommit(cwd, head);
   const names = gitPaths(cwd, [
     "diff",
     "--name-only",

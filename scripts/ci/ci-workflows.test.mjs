@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { ComparisonEvent } from "./comparison.mjs";
+import { emptyTreeSha } from "./empty-comparison.mjs";
+import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -818,6 +823,81 @@ test("CI workflow checks protobuf schemas in the protos job", () => {
   assert.match(protosJob, /scripts\/protos\.sh check/);
   assert.match(protosJob, /scripts\/protos\.sh breaking "\$COMPARISON_BASE"/);
   assert.match(protosJob, /COMPARISON_BASE: \$\{\{ inputs\.base \}\}/);
+});
+
+test("the protobuf step skips compatibility only for the built-in empty tree", (t) => {
+  const step =
+    /^ {6}- name: Check protobuf schemas and generated Go and TypeScript bindings\n((?: {8}.*\n|\n)*)/m.exec(
+      validationJobs().get("protos"),
+    );
+  assert.ok(step, "protos has no schema and bindings check");
+  const run = /^ {8}run: \|\n((?: {10}.*\n|\n)+)/m.exec(step[1]);
+  assert.ok(run, "protobuf schema and bindings check has no run block");
+  const script = run[1].replace(/^ {10}/gm, "");
+  const cwd = mkdtempSync(join(tmpdir(), "ci-protos-base-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = isolateGitEnvironment({ ...process.env });
+  const git = (...args) =>
+    execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  git(
+    "-c",
+    "user.name=CI fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "-c",
+    "core.hooksPath=.no-hooks",
+    "commit",
+    "--quiet",
+    "--allow-empty",
+    "-m",
+    "base",
+  );
+  const base = git("rev-parse", "HEAD");
+  mkdirSync(join(cwd, "scripts/ci"), { recursive: true });
+  copyFileSync(
+    join(root, "scripts/ci/empty-comparison.mjs"),
+    join(cwd, "scripts/ci/empty-comparison.mjs"),
+  );
+  writeFileSync(
+    join(cwd, "scripts/protos.sh"),
+    '#!/bin/bash\nprintf "%s\\n" "$*"\n',
+    {
+      mode: 0o755,
+    },
+  );
+  const summary = join(cwd, "summary");
+  const cases = [
+    { base, args: `check\nbreaking ${base}\n` },
+    { base: emptyTreeSha(cwd), args: "check\n", skip: true },
+    { base: "a".repeat(40), error: "is not a commit in this checkout" },
+    { base: "HEAD", error: "must be a full commit SHA" },
+    { base: "", error: "must be a full commit SHA" },
+  ];
+  for (const fixture of cases) {
+    writeFileSync(summary, "");
+    const result = spawnSync("bash", ["-c", script], {
+      cwd,
+      encoding: "utf8",
+      env: {
+        ...env,
+        BASH_ENV: "",
+        COMPARISON_BASE: fixture.base,
+        GITHUB_STEP_SUMMARY: summary,
+      },
+    });
+    if (result.error) throw result.error;
+    assert.equal(result.status, fixture.error ? 1 : 0, result.stderr);
+    assert.equal(result.stdout, fixture.args ?? "check\n");
+    if (fixture.error)
+      assert.ok(result.stderr.includes(fixture.error), result.stderr);
+    assert.equal(
+      readFileSync(summary, "utf8"),
+      fixture.skip
+        ? "Protobuf breaking-change check: skipped, empty-tree comparison has no prior schemas\n"
+        : "",
+    );
+  }
 });
 
 // Read-only text check: each Rust check runs in its own job. The formatting
