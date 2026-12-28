@@ -238,12 +238,20 @@ func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any
 func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, sequence acp.Sequence, changedOptionID string, emitMode bool) {
 	if sequence <= b.configSequence {
 		// Config snapshots can arrive after an explicit MODE reply but before
-		// its caller reacquires the lock. Keep the newer options, while still
-		// applying the reply's mode confirmation unless a later mode update won.
+		// its caller reacquires the lock. Preserve the later MODE value when
+		// it reverses the reply, including a value that was unchanged from the
+		// previous option snapshot but differs from the effective dedicated mode.
 		if b.configReady && len(b.availableModes) > 0 && changedOptionID != "" && sequence > b.modeUpdateSequence {
 			if option, ok := modeConfigOption(options); ok && option.Option.GetConfigOptionId() == changedOptionID {
+				modeID := option.Option.GetCurrentValueId()
+				if latest, hasLatest := modeConfigOption(b.configOptions); b.configSequence > sequence && hasLatest && latest.Option.GetConfigOptionId() == changedOptionID && latest.Option.GetCurrentValueId() != modeID {
+					if b.configSequence > b.modeUpdateSequence {
+						modeID = latest.Option.GetCurrentValueId()
+						sequence = b.configSequence
+					}
+				}
 				previousModeID := b.currentModeID
-				b.currentModeID = option.Option.GetCurrentValueId()
+				b.currentModeID = modeID
 				b.modeUpdateSequence = sequence
 				if b.currentModeID != previousModeID && emitMode {
 					b.emitModeChangedLocked()

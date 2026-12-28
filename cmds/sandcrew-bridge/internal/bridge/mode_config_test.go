@@ -547,6 +547,84 @@ func TestHybridModeReplySurvivesNewerUnchangedSnapshot(t *testing.T) {
 	}
 }
 
+func TestHybridModeReplyDoesNotOverrideLaterConfigReversal(t *testing.T) {
+	t.Parallel()
+
+	for _, order := range []string{"notification before reply", "reply before notification", "notification then dedicated mode"} {
+		t.Run(order, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			h.agent.modeOption = "bypassPermissions"
+			h.agent.modeValues = []string{"default", "bypassPermissions"}
+			h.agent.configReply = func(id json.RawMessage, _ map[string]any) {
+				h.agent.reply(id, configSnapshot(modeOptionWith("default", h.agent.modeValues...)))
+			}
+			received := make(chan struct{})
+			release := make(chan struct{})
+			startAgent := h.cfg.StartAgent
+			h.cfg.StartAgent = func(ctx context.Context, launch Launch) (agent.Agent, error) {
+				a, err := startAgent(ctx, launch)
+				return gatedConfigReply{Agent: a, received: received, release: release}, err
+			}
+
+			h.run()
+			idle := h.waitIdle()
+			accepted := h.waitAccepted(idle+1, h.write(modeInput("default")))
+			h.requireProjectedMode(accepted+1, "default", 3, sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE)
+			accepted = h.waitAccepted(accepted+1, h.write(configInput("mode", "default")))
+			select {
+			case <-received:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the ACP caller did not receive the explicit MODE reply")
+			}
+
+			update := func() {
+				h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOptionWith("bypassPermissions", h.agent.modeValues...)}})
+			}
+			if order == "notification before reply" || order == "notification then dedicated mode" {
+				update()
+				snapshot := h.waitKind(accepted+1, "config_options")
+				if got := h.events()[snapshot].GetConfigOptions().GetOptions()[0].GetCurrentValueId(); got != "bypassPermissions" {
+					t.Fatalf("notification MODE value = %q, want bypassPermissions", got)
+				}
+				if order == "notification then dedicated mode" {
+					h.agent.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+					h.requireProjectedMode(snapshot+1, "plan", 3, sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE)
+				}
+				close(release)
+			} else {
+				close(release)
+				replyMode := h.waitKind(accepted+1, "config_options")
+				update()
+				h.requireProjectedMode(replyMode+1, "bypassPermissions", 3, sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE)
+			}
+
+			barrier := h.waitAccepted(accepted+1, h.write(prompt("barrier")))
+			var projected []string
+			for _, event := range h.events()[accepted+1 : barrier] {
+				if mode := event.GetModeChanged(); mode != nil {
+					projected = append(projected, mode.GetCurrentModeId())
+				}
+			}
+			want := []string{"bypassPermissions"}
+			if order == "notification then dedicated mode" {
+				want = []string{"plan"}
+			}
+			if !slices.Equal(projected, want) {
+				t.Fatalf("mode publications in %s = %v, want %v", order, projected, want)
+			}
+
+			accepted = h.waitAccepted(barrier+1, h.write(permissionInput(sandcrewv1.PermissionMode_PERMISSION_MODE_ASK)))
+			h.requireProjectedMode(accepted+1, "default", 3, sandcrewv1.PermissionMode_PERMISSION_MODE_ASK)
+			if _, _, setModes, _, _ := h.agent.snapshot(); !slices.Equal(setModes, []string{"bypassPermissions", "default", "default"}) {
+				t.Fatalf("set_mode calls after ASK = %v, want startup, explicit, and ASK calls", setModes)
+			}
+			h.checkLog()
+		})
+	}
+}
+
 func TestConfigSnapshotsFollowACPArrivalOrder(t *testing.T) {
 	t.Parallel()
 
