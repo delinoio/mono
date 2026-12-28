@@ -20,7 +20,7 @@ import {
   type ListDevSessionsResponse,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import {
   refreshAuditEventsAfterWrite,
   invalidateServices,
@@ -85,6 +85,10 @@ export function DevSessionsPage() {
   const [includeEnded, setIncludeEnded] = useState(false);
   const [deletingId, setDeletingId] = useState<string>();
   const [showQuickStart, setShowQuickStart] = useState(true);
+  const quickStartId = useId();
+  const quickStartTitleId = `${quickStartId}-title`;
+  const quickStartActionId = `${quickStartId}-action`;
+  const quickStartContentId = `${quickStartId}-content`;
   const mobileCards = useMobileTableLayout();
   const { members } = useMembers(organizationId);
   const names = useMemo(
@@ -203,13 +207,11 @@ export function DevSessionsPage() {
       />
       <section
         className="section quickstart-card"
-        aria-labelledby="dev-quickstart-title"
+        aria-labelledby={quickStartTitleId}
       >
         <div className="section-header">
           <div>
-            <h2 id="dev-quickstart-title">
-              {t("devSessions.quickStart.title")}
-            </h2>
+            <h2 id={quickStartTitleId}>{t("devSessions.quickStart.title")}</h2>
             <p className="muted section-description">
               {t("devSessions.quickStart.description")}
             </p>
@@ -217,55 +219,62 @@ export function DevSessionsPage() {
           <Button
             variant={ButtonVariant.Secondary}
             size={ButtonSize.Small}
+            aria-labelledby={`${quickStartActionId} ${quickStartTitleId}`}
+            aria-expanded={showQuickStart}
+            aria-controls={quickStartContentId}
             onClick={() => setShowQuickStart((current) => !current)}
           >
-            {showQuickStart
-              ? t("devSessions.quickStart.hide")
-              : t("devSessions.quickStart.show")}
+            <span id={quickStartActionId}>
+              {showQuickStart
+                ? t("devSessions.quickStart.hide")
+                : t("devSessions.quickStart.show")}
+            </span>
           </Button>
         </div>
-        {showQuickStart ? (
-          <div className="quickstart-body">
-            <div className="quickstart-command">
-              <span className="quickstart-label">
-                {t("devSessions.quickStart.cliLabel")}
-              </span>
-              <CopyValue
-                label={t("devSessions.quickStart.cliLabel")}
-                value="delino sandrun session create <profile-name>"
-              />
+        <div id={quickStartContentId} hidden={!showQuickStart}>
+          {showQuickStart ? (
+            <div className="quickstart-body">
+              <div className="quickstart-command">
+                <span className="quickstart-label">
+                  {t("devSessions.quickStart.cliLabel")}
+                </span>
+                <CopyValue
+                  label={t("devSessions.quickStart.cliLabel")}
+                  value="delino sandrun session create <profile-name>"
+                />
+              </div>
+              <div className="quickstart-command">
+                <span className="quickstart-label">
+                  {t("devSessions.quickStart.mcpLabel")}
+                </span>
+                <CopyValue
+                  label={t("devSessions.quickStart.mcpLabel")}
+                  value="delino sandrun mcp"
+                />
+              </div>
+              <p className="muted quickstart-hint">
+                {rich("devSessions.quickStart.profileHint", {
+                  placeholder: <code>{"<profile-name>"}</code>,
+                  link: (
+                    <Link to={orgPath(RouteId.Profiles, organizationId)}>
+                      {t("devSessions.quickStart.profilesLink")}
+                    </Link>
+                  ),
+                  command: <code>delino sandrun session profiles</code>,
+                })}
+              </p>
+              <p className="muted quickstart-hint">
+                {rich("devSessions.empty.apiKey", {
+                  link: (
+                    <Link to={orgPath(RouteId.ApiKeys, organizationId)}>
+                      {t("apiKeys.createDialog.title")}
+                    </Link>
+                  ),
+                })}
+              </p>
             </div>
-            <div className="quickstart-command">
-              <span className="quickstart-label">
-                {t("devSessions.quickStart.mcpLabel")}
-              </span>
-              <CopyValue
-                label={t("devSessions.quickStart.mcpLabel")}
-                value="delino sandrun mcp"
-              />
-            </div>
-            <p className="muted quickstart-hint">
-              {rich("devSessions.quickStart.profileHint", {
-                placeholder: <code>{"<profile-name>"}</code>,
-                link: (
-                  <Link to={orgPath(RouteId.Profiles, organizationId)}>
-                    {t("devSessions.quickStart.profilesLink")}
-                  </Link>
-                ),
-                command: <code>delino sandrun session profiles</code>,
-              })}
-            </p>
-            <p className="muted quickstart-hint">
-              {rich("devSessions.empty.apiKey", {
-                link: (
-                  <Link to={orgPath(RouteId.ApiKeys, organizationId)}>
-                    {t("apiKeys.createDialog.title")}
-                  </Link>
-                ),
-              })}
-            </p>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </section>
       <div className="filters filters-card">
         <Select

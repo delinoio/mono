@@ -12916,6 +12916,45 @@ describe("localized copy corrections", () => {
 });
 
 describe("dev sessions quick start", () => {
+  test("exposes the disclosure and its content in both states", async () => {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`);
+    const toggle = await screen.findByRole("button", {
+      name: "Hide CLI & MCP quick start",
+      expanded: true,
+    });
+    const contentId = toggle.getAttribute("aria-controls");
+    const content =
+      contentId === null ? null : document.getElementById(contentId);
+    expect(content?.hidden).toBe(false);
+    expect(content?.textContent).toContain("delino sandrun mcp");
+
+    toggle.focus();
+    await click(toggle);
+    expect(
+      screen.getByRole("button", {
+        name: "Show CLI & MCP quick start",
+        expanded: false,
+      }),
+    ).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-controls")).toBe(contentId);
+    expect(content?.isConnected).toBe(true);
+    expect(content?.hidden).toBe(true);
+    expect(
+      screen.queryByRole("link", { name: "View runner profiles" }),
+    ).toBeNull();
+
+    await click(toggle);
+    expect(
+      screen.getByRole("button", {
+        name: "Hide CLI & MCP quick start",
+        expanded: true,
+      }),
+    ).toBe(toggle);
+    expect(content?.hidden).toBe(false);
+    expect(content?.textContent).toContain("delino sandrun mcp");
+  });
+
   test("includes the required profile placeholder and profile selection instructions", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`);
     await screen.findByRole("heading", { name: "Dev sessions", level: 1 });
