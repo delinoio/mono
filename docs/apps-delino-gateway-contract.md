@@ -87,7 +87,9 @@ Keep the navigation and forms in sync with every v1 management action. Offer Hyb
 
 ### Hosted use
 
-The host can supply an organization ID for the `Delino-Organization-Id` header and a callback to close the view after a directory failure. A local installation never sends this header.
+An unavailable management request keeps the console and any open form visible. The error says that the result could not be verified, shows the request ID when available and asks the person to check the connection and current state before retrying. The console leaves another submission to the person.
+
+The host can supply an organization ID for the `Delino-Organization-Id` header and close the view when access to the directory is denied. A local installation never sends this header.
 
 A hosted service can embed the workspace pages from the package entry `./embed` with the stylesheet `./console.css`. It calls `setHost` once before the first render. The host supplies the API origin, a source of access tokens, the permitted management actions, the account settings URL and the Installations page. The [Gateway Cloud API](servers-gateway-api-contract.md) owns the permitted actions. They must include `identity.list` and `usage.get`, which every session needs. The host owns sign-in, sign-out and the recovery screen after an ended session.
 
