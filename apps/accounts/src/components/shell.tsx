@@ -705,7 +705,13 @@ function AccountsSidebar({
     }
   }, [route, billingAccount?.role, billingAccount?.section, lang]);
   return (
-    <AppSidebar aria-label={t("billingAccount.sections")}>
+    <AppSidebar
+      aria-label={t(
+        billingAccount === undefined
+          ? "nav.accountSections"
+          : "billingAccount.sections",
+      )}
+    >
       <AppSidebarGroup>
         <li ref={homeItem}>
           <Link

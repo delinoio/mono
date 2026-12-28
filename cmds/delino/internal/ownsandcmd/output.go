@@ -90,9 +90,11 @@ func displayWidth(s string) int {
 	// keycap tracks a possible keycap sequence: the previous rune was a keycap
 	// base, or a keycap base followed by the presentation selector.
 	keycap := keycapNone
-	// inHangul is true while the open base is a Hangul leading jamo, syllable
-	// or continuation jamo, so that a following vowel or trailing jamo continues
-	// the syllable. Combining marks keep it open.
+	// inHangul is true while the open base is a Hangul leading jamo or syllable,
+	// or a continuation jamo that already continued one, so that a following
+	// vowel or trailing jamo continues the syllable. A lone vowel or trailing
+	// jamo does not open it: each lone jamo takes its own cell. Combining marks
+	// keep it open.
 	inHangul := false
 	// widenable is true when the previous rune is a narrow character with a
 	// registered emoji variation sequence, which U+FE0F makes two cells wide.
@@ -152,7 +154,7 @@ func displayWidth(s string) int {
 			continue
 		}
 		w := 1
-		inHangul = isHangulLeading(r) || isHangulSyllable(r) || isHangulContinuation(r)
+		inHangul = isHangulLeading(r) || isHangulSyllable(r)
 		switch width.LookupRune(r).Kind() {
 		case width.EastAsianWide, width.EastAsianFullwidth:
 			w = 2

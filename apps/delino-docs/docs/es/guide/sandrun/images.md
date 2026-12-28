@@ -89,7 +89,7 @@ Para tener dos ejecutores de macOS en marcha al mismo tiempo, use la imagen base
 
 ## Actualizar una imagen
 
-1. Cree un sandbox a partir de la plantilla actual con `delino ownsand sandbox create --template <template-id>`.
+1. Cree un sandbox a partir de la plantilla actual con `delino ownsand sandbox create --template <template-id> --idle-ttl 2h --vcpu 2 --memory 4096 --disk 20`. `--memory` se indica en MiB y `--disk` en GiB.
 2. Actualice las herramientas, guarde una nueva instantánea y cree una nueva plantilla.
 3. Cambie el **ID de la plantilla** en el perfil de ejecutor.
 

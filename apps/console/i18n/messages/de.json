@@ -97,7 +97,7 @@
   "you": "Sie",
   "leave": "Verlassen",
   "confirmLeave": "{name} verlassen?",
-  "transferDescription": "Sie werden Administrator und {user} wird Inhaber von {name}.",
+  "transferDescription": "Sie werden Administrator und {user} wird Inhaber von {name}. Die Übertragung entfernt den Produktzugriff von Ihnen beiden. Als Administrator haben Sie daher keinen Zugriff auf Produkte, bis der neue Inhaber ihn Ihnen erneut gewährt.",
   "removeDescription": "{user} verliert den Zugriff auf {name} sowie auf alle Produktberechtigungen in dieser Organisation.",
   "leaveDescription": "Sie verlieren den Zugriff auf {name} sowie auf alle Produktberechtigungen in dieser Organisation.",
   "deleteDescription": "Löscht diese Organisation dauerhaft und entzieht allen Mitgliedern den Zugriff.",

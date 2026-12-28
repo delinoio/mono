@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   asArray,
   BadgeTone,
@@ -59,6 +59,16 @@ export function AliasesPage({
     data: unknown;
     id?: string;
   } | null>(null);
+  // The decision belongs to the key, alias and input of its request. Each edit
+  // of them starts a new generation, so a reply of an earlier one is dropped.
+  const simGeneration = useRef(0);
+
+  function editSimulator(change: () => void) {
+    simGeneration.current += 1;
+    setSimResult(null);
+    setSimError("");
+    change();
+  }
 
   const rows = asArray<Values>(data);
   const canManage = canOperate("alias.set", permissions);
@@ -90,10 +100,14 @@ export function AliasesPage({
   ]);
 
   async function runSimulator(method: "simulate" | "estimate") {
+    // An earlier decision never stays beside a request that failed or did not
+    // start.
+    setSimResult(null);
     if (!simKey.trim() || !simModel.trim() || !simText.trim()) {
       setSimError(t("aliases.enterAVirtualKeyId"));
       return;
     }
+    const generation = ++simGeneration.current;
     setSimBusy(true);
     setSimError("");
     try {
@@ -102,9 +116,10 @@ export function AliasesPage({
         Model: simModel.trim(),
         Text: simText,
       });
-      setSimResult({ method, data: res.data, id: res.id });
+      if (generation === simGeneration.current)
+        setSimResult({ method, data: res.data, id: res.id });
     } catch (error) {
-      setSimError(friendly(error));
+      if (generation === simGeneration.current) setSimError(friendly(error));
     } finally {
       setSimBusy(false);
     }
@@ -200,7 +215,7 @@ export function AliasesPage({
                                 type="button"
                                 className="small"
                                 onClick={() => {
-                                  setSimModel(name);
+                                  editSimulator(() => setSimModel(name));
                                   setTab("simulator");
                                 }}
                               >
@@ -349,7 +364,9 @@ export function AliasesPage({
                     spellCheck={false}
                     placeholder="vk_019b…"
                     value={simKey}
-                    onChange={(e) => setSimKey(e.target.value)}
+                    onChange={(e) =>
+                      editSimulator(() => setSimKey(e.target.value))
+                    }
                   />
                 </label>
                 <label>
@@ -359,7 +376,9 @@ export function AliasesPage({
                     spellCheck={false}
                     placeholder="coding-primary"
                     value={simModel}
-                    onChange={(e) => setSimModel(e.target.value)}
+                    onChange={(e) =>
+                      editSimulator(() => setSimModel(e.target.value))
+                    }
                   />
                   <datalist id="alias-options">
                     {rows.map((r) => (
@@ -371,7 +390,9 @@ export function AliasesPage({
                   <span>{t("common.input")}</span>
                   <textarea
                     value={simText}
-                    onChange={(e) => setSimText(e.target.value)}
+                    onChange={(e) =>
+                      editSimulator(() => setSimText(e.target.value))
+                    }
                   />
                 </label>
                 {simError && (

@@ -171,6 +171,13 @@ export function ProfilesPage() {
     setFormOpener(opener);
     setEditing(target);
   };
+  // The delete dialog stays mounted, but its opener leaves the page when the
+  // delete succeeds, so the focus needs the page heading as a fallback.
+  const setDeleteOpener = useOpenerFocus(deleteOpen);
+  const openDelete = (profileId: string, opener: HTMLElement) => {
+    setDeleteOpener(opener);
+    setDeletingId(profileId);
+  };
   const canSubmitProfile = (profile: RunnerProfile) =>
     canManageProfile(
       profile,
@@ -356,7 +363,12 @@ export function ProfilesPage() {
                             <Button
                               variant={ButtonVariant.Danger}
                               size={ButtonSize.Small}
-                              onClick={() => setDeletingId(p.runnerProfileId)}
+                              onClick={(event) =>
+                                openDelete(
+                                  p.runnerProfileId,
+                                  event.currentTarget,
+                                )
+                              }
                             >
                               {t("common.delete")}
                             </Button>
