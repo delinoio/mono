@@ -148,6 +148,9 @@ export function Settings({
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(
     null,
   );
+  // Set when the confirmed request failed. The dialog stays open over the page
+  // banner, so it shows its own error and the person can retry or cancel.
+  const [confirmationFailed, setConfirmationFailed] = useState(false);
   // Set when a refresh made the open confirmation unavailable and closed it.
   const [confirmationClosed, setConfirmationClosed] = useState(false);
   // True from the click on the confirm action until its result is applied. The
@@ -190,6 +193,7 @@ export function Settings({
     if (confirmation === null) return;
     if (confirmationStale) {
       setConfirmation(null);
+      setConfirmationFailed(false);
       setConfirmationClosed(true);
     } else {
       setConfirmationClosed(false);
@@ -303,10 +307,15 @@ export function Settings({
   async function executeConfirmation() {
     // A click can reach the action before the effect closes a stale dialog.
     if (!confirmation || confirmationStale) return;
+    setConfirmationFailed(false);
     setConfirmationExecuting(true);
     try {
       await runConfirmation(confirmation);
       setConfirmation(null);
+    } catch (error) {
+      setConfirmationFailed(true);
+      // Rejecting keeps the dialog open for a retry or a cancellation.
+      throw error;
     } finally {
       setConfirmationExecuting(false);
     }
@@ -1073,7 +1082,10 @@ export function Settings({
       <AlertDialog
         open={confirmation !== null && !confirmationStale}
         onOpenChange={(next) => {
-          if (!next) setConfirmation(null);
+          if (!next) {
+            setConfirmation(null);
+            setConfirmationFailed(false);
+          }
         }}
       >
         <AlertDialogContent>
@@ -1081,6 +1093,11 @@ export function Settings({
           <AlertDialogDescription className="console-confirm-description">
             {confirmDescription}
           </AlertDialogDescription>
+          {confirmationFailed ? (
+            <Banner variant={BannerVariant.Danger} role="alert">
+              {t("failed")}
+            </Banner>
+          ) : null}
           <AlertDialogActions>
             <AlertDialogClose variant={ButtonVariant.Secondary}>
               {t("cancel")}
