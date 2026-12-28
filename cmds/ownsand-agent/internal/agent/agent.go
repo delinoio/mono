@@ -189,7 +189,10 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 	}
 	a.Sandboxes.SetCreateGate(updateGate{a.updater, &a.newWorkPaused})
 	httpClient := snapxfer.NewHTTPClient(30 * time.Minute)
-	a.transfer = &snapxfer.Transfer{HTTP: httpClient, URLs: a, Logger: opts.Logger, TempDir: opts.Store.Path(store.SnapshotsDir)}
+	a.transfer = &snapxfer.Transfer{
+		HTTP: httpClient, URLs: a, Logger: opts.Logger,
+		TempDir: opts.Store.Path(store.SnapshotsDir), FreeDisk: opts.FreeDisk,
+	}
 	if opts.NewDataPath != nil {
 		a.dataPath = opts.NewDataPath(a)
 	} else {
