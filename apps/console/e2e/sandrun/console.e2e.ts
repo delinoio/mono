@@ -5228,6 +5228,95 @@ describe("integrations", () => {
     });
   }
 
+  async function openRunnerGroupFixture({
+    app,
+    browser,
+    screen,
+  }: Pick<WebFixtures & TestFixtures, "app" | "browser" | "screen">) {
+    await mountModule(browser, "sandrun");
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open("/runner-group-fixture.html");
+    return screen
+      .getByRole("list", "GitHub installations")
+      .getByRole("listitem")
+      .filter({ hasText: "acme-robotics · Active" });
+  }
+
+  test("refreshes the runner group list after the server rejects a vanished group", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const installation = await openRunnerGroupFixture({ app, browser, screen });
+    await installation.getByRole("button", "Change runner group").tap();
+    const dialog = screen.getByRole("dialog", "Change the runner group");
+    const group = dialog.getByRole("combobox", "Runner group");
+    const save = dialog.getByRole("button", "Save");
+    await group.tap();
+    await screen.getByRole("option", "sandrun-private · selected").tap();
+
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.setGroups([1n]);
+      return null;
+    });
+    await save.tap();
+
+    await expect(dialog.getByRole("alert")).toContainText(
+      "has no such runner group",
+    );
+    await expect(group).toHaveText("Choose a runner group");
+    await expect(save).toBeDisabled();
+    await app.screenshot("runner-group-rejected-refreshed");
+    await group.tap();
+    await expect(
+      screen.getByRole("option", "sandrun-private · selected"),
+    ).toBeHidden();
+  });
+
+  test("shows another administrator's runner group in an untouched picker", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const installation = await openRunnerGroupFixture({ app, browser, screen });
+    await installation.getByRole("button", "Change runner group").tap();
+    const dialog = screen.getByRole("dialog", "Change the runner group");
+    const group = dialog.getByRole("combobox", "Runner group");
+    await expect(group).toHaveText("Default (default) · all");
+
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.setCurrentGroup(7n);
+      return null;
+    });
+
+    await expect(group).toHaveText("sandrun-private · selected");
+    await expect(dialog.getByRole("button", "Save")).toBeEnabled();
+    await app.screenshot("runner-group-follows-current");
+  });
+
+  test("names the renamed GitHub organization in the unlink confirmation", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const installation = await openRunnerGroupFixture({ app, browser, screen });
+    await installation.getByRole("button", "Unlink").tap();
+    await expect(
+      screen.getByRole("alertdialog", "Unlink acme-robotics?"),
+    ).toBeVisible();
+
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.renameLogin("acme-renamed");
+      return null;
+    });
+
+    await expect(
+      screen.getByRole("alertdialog", "Unlink acme-renamed?"),
+    ).toBeVisible();
+    await app.screenshot("unlink-renamed-login");
+  });
+
   test("a member can read a later page and switch to another organization's list", async ({
     app,
     screen,

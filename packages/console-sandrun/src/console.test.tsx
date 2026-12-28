@@ -60,6 +60,8 @@ import {
 import {
   GitHubInstallOrganizationMismatchSchema,
   GitHubService,
+  type ListGitHubInstallationsResponse,
+  type UnlinkGitHubInstallationRequest,
 } from "@delino/sandrun-protos/v1/github_pb";
 import {
   AcceptInvitationResponseSchema,
@@ -3651,6 +3653,63 @@ describe("integrations", () => {
       }
     },
   );
+
+  test("names the current GitHub login in the unlink confirmation after a rename", async () => {
+    const mock = createMockTransport();
+    let login = "acme-robotics";
+    const unlinks: UnlinkGitHubInstallationRequest[] = [];
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const response = await mock.unary(method, ...args);
+        if (method.name === GitHubService.method.listGitHubInstallations.name) {
+          for (const installation of (
+            response.message as ListGitHubInstallationsResponse
+          ).installations) {
+            if (installation.installationId === MOCK_IDS.installation) {
+              installation.githubAccountLogin = login;
+            }
+          }
+        }
+        if (
+          method.name === GitHubService.method.unlinkGitHubInstallation.name
+        ) {
+          unlinks.push(args[3] as UnlinkGitHubInstallationRequest);
+        }
+        return response;
+      },
+    };
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport,
+    });
+    const installation = (
+      await screen.findByText("acme-robotics · Active")
+    ).closest("li")!;
+    await click(within(installation).getByRole("button", { name: "Unlink" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Unlink acme-robotics?",
+    });
+
+    login = "acme-renamed";
+    await refetch(queryClient);
+
+    const renamed = await screen.findByRole("alertdialog", {
+      name: "Unlink acme-renamed?",
+    });
+    expect(screen.queryByText("Unlink acme-robotics?")).toBeNull();
+    await click(
+      within(renamed).getByRole("button", {
+        name: "Unlink",
+      }),
+    );
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(unlinks).toEqual([
+      expect.objectContaining({
+        organizationId: MOCK_IDS.acme,
+        installationId: MOCK_IDS.installation,
+      }),
+    ]);
+  });
 
   function renderIntegrationPermissionFixture(unlinked = false) {
     const fixture = integrationPermissionFixture(
@@ -10791,6 +10850,99 @@ describe("failed query refreshes", () => {
           githubRunnerGroupId: 1n,
         }),
       ]);
+    });
+
+    test("follows another administrator's change while the picker is untouched", async () => {
+      const mock = createMockTransport();
+      const fixture = runnerGroupFixture(mock);
+      const { client, dialog, save, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      expect(group.textContent).toBe(defaultGroup);
+
+      await createClient(GitHubService, mock).updateGitHubInstallation({
+        organizationId: MOCK_IDS.acme,
+        installationId: MOCK_IDS.installation,
+        githubRunnerGroupId: 7n,
+      });
+      await refetch(client);
+
+      await waitFor(() => expect(group.textContent).toBe(selectedGroup));
+      expect((save as HTMLButtonElement).disabled).toBe(false);
+      await click(save);
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(fixture.updates).toEqual([
+        expect.objectContaining({ githubRunnerGroupId: 7n }),
+      ]);
+    });
+
+    test("keeps an explicit choice when another administrator changes the group", async () => {
+      const mock = createMockTransport();
+      const fixture = runnerGroupFixture(mock);
+      const { client, dialog, save, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      await choose(group, selectedGroup);
+      await choose(group, defaultGroup);
+
+      await createClient(GitHubService, mock).updateGitHubInstallation({
+        organizationId: MOCK_IDS.acme,
+        installationId: MOCK_IDS.installation,
+        githubRunnerGroupId: 7n,
+      });
+      await refetch(client);
+
+      expect(group.textContent).toBe(defaultGroup);
+      await click(save);
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(fixture.updates).toEqual([
+        expect.objectContaining({ githubRunnerGroupId: 1n }),
+      ]);
+    });
+
+    test("refreshes the list and clears a group that the server rejects as missing", async () => {
+      const fixture = runnerGroupFixture(createMockTransport());
+      const { dialog, save, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      await choose(group, selectedGroup);
+
+      // The group vanished in GitHub, but the cached list still offers it.
+      fixture.setGroups([1n]);
+      await click(save);
+
+      expect(
+        await within(dialog).findByText(/has no such runner group/),
+      ).toBeTruthy();
+      await waitFor(() => expect(group.textContent).toBe(prompt));
+      expect((save as HTMLButtonElement).disabled).toBe(true);
+      await click(group);
+      expect(screen.queryByRole("option", { name: selectedGroup })).toBeNull();
+      await click(screen.getByRole("option", { name: defaultGroup }));
+      expect(fixture.updates).toEqual([
+        expect.objectContaining({ githubRunnerGroupId: 7n }),
+      ]);
+      await click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+
+      // Reopening inside the stale time reads the list again.
+      const reopened = within(
+        (
+          await screen.findByRole("list", { name: "GitHub installations" })
+        ).querySelector("li")!,
+      );
+      await click(
+        reopened.getByRole("button", { name: "Change runner group" }),
+      );
+      const next = await screen.findByRole("combobox", {
+        name: "Runner group",
+      });
+      await click(next);
+      expect(screen.queryByRole("option", { name: selectedGroup })).toBeNull();
+      expect(screen.getByRole("option", { name: defaultGroup })).toBeTruthy();
     });
 
     test("rejects a submit that races a cached list without the selected group", async () => {
