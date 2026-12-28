@@ -78,7 +78,7 @@ Die Person wird sofort zum Inhaber und Sie werden zum Administrator. Nur der neu
 
 Nur der Inhaber kann ein Abrechnungskonto löschen. Alle folgenden Bedingungen müssen erfüllt sein:
 
-- Der Kontostand beträgt mindestens 0 Credits.
+- Die Schulden des Kontos betragen weniger als 0,01 USD (10 Credits).
 - Es ist keine Organisation verknüpft. Heben Sie die Verknüpfung für jede Organisation in der OwnSand-Konsole auf: Öffnen Sie **Einstellungen**, dann **Abrechnung & Nutzung** und wählen Sie **Verknüpfung mit Abrechnungskonto aufheben** aus. OwnSand sperrt Organisationen ohne Abrechnungskonto.
 - Keine Aufladung wartet noch auf die Zahlungsbestätigung.
 

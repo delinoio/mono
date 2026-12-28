@@ -46,7 +46,7 @@ La página confirma que Polar ha aceptado la recarga. El crédito aparece en **S
 
 Si la página indica que su banco le pide que confirme el pago, todavía no se ha hecho ningún cargo. Seleccione **Confirmar el pago** y confírmelo en la página de Polar que se abre. Después, el crédito aparece en **Saldo**. El enlace funciona durante una hora. Si deja de funcionar, seleccione **Reintentar recarga** para obtener uno nuevo.
 
-Si se desconoce el resultado del pago, vuelva a abrir **Recargar saldo** y seleccione **Reintentar recarga**. El reintento comprueba la misma recarga y no vuelve a cobrarle. La página ofrece esta opción durante 24 horas y solo mientras usted permanezca en ella. Después, consulte **Facturas** antes de seleccionar **Hacer otra recarga**, porque otra recarga supone un nuevo cargo.
+Si se desconoce el resultado del pago, vuelva a abrir **Recargar saldo** y seleccione **Reintentar recarga**. El reintento comprueba la misma recarga y no vuelve a cobrarle. La página ofrece esta opción durante 24 horas y solo mientras usted permanezca en ella. Después, consulte **Facturas** antes de seleccionar **Hacer otra recarga**, porque otra recarga supone un nuevo cargo. A veces un reintento indica que la recarga ya no se puede reintentar. Ese reintento no ha iniciado ningún cargo, pero consulte **Facturas** antes de hacer otra recarga.
 
 ## Configurar la recarga automática {#automatic-top-up}
 

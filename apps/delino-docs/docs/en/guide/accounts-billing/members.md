@@ -78,7 +78,7 @@ The person becomes the owner immediately, and you become an admin. Only the new 
 
 Only the owner can delete a billing account. All of these conditions must be met:
 
-- The balance is 0 credits or more.
+- The account owes less than $0.01 (10 credits).
 - No organization is linked. Unlink each organization in the OwnSand console: open **Settings**, then **Billing & Usage**, and select **Unlink billing account**. OwnSand blocks an organization that has no billing account.
 - No top-up is waiting for payment confirmation.
 

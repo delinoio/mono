@@ -14,6 +14,8 @@ Seu endereço de e-mail é importante para o faturamento. Os convites para uma c
 
 ## Entrar
 
+Entre no [Delino Console](https://console.delino.io). Sua organização pessoal é criada automaticamente.
+
 Use um destes métodos:
 
 - Seu nome de usuário ou endereço de e-mail e sua senha.
@@ -23,20 +25,18 @@ Use um destes métodos:
 
 A página de login também pode solicitar que você configure um segundo fator de autenticação: um aplicativo autenticador, uma chave de acesso ou códigos de recuperação.
 
-Entre no [Delino Console](https://console.delino.io). Sua organização pessoal é criada automaticamente.
-
 Se você esqueceu sua senha, entre com seu endereço de e-mail e um código. Não é possível redefinir a senha na página de login. Depois de entrar, você pode definir uma nova senha na página **Segurança** do [Delino Accounts](https://accounts.delino.io).
 
 ## Sair
 
-Selecione **Sair** na parte superior da página. Se a página informar que o encerramento da sessão compartilhada não foi iniciado, selecione **Tentar sair novamente**. Até que a saída seja concluída, sua sessão da Delino poderá permanecer ativa no navegador.
+Selecione **Sair** na parte superior da página. No Delino Console, em um celular ou em uma janela estreita, abra primeiro o menu **Conta e idioma**. Se a página informar que o encerramento da sessão compartilhada não foi iniciado, selecione **Tentar sair novamente**. Até que a saída seja concluída, sua sessão da Delino poderá permanecer ativa no navegador.
 
 ## Alterar o idioma
 
-Cada console tem um menu **Idioma** na parte superior da página, disponível antes e depois do login. Os idiomas disponíveis são inglês, coreano, japonês, chinês simplificado, espanhol, francês, alemão e português do Brasil.
+O Delino Console e o Delino Accounts têm um menu **Idioma** na parte superior da página. No Delino Console, em um celular ou em uma janela estreita, o menu fica dentro de **Conta e idioma** depois do login. Os idiomas disponíveis são inglês, coreano, japonês, chinês simplificado, espanhol, francês, alemão e português do Brasil.
 
-- Inicialmente, o console usa o idioma do seu navegador, se estiver disponível. Caso contrário, usa o inglês.
-- O navegador armazena sua seleção separadamente para cada console. Ela não é aplicada a outros navegadores ou dispositivos.
+- Inicialmente, o Delino Console e o Delino Accounts usam o idioma do seu navegador, se estiver disponível. Caso contrário, usam o inglês.
+- O navegador armazena sua seleção separadamente para o Delino Console e para o Delino Accounts. Ela não é aplicada a outros navegadores ou dispositivos.
 - No Delino Accounts, você também pode salvar um idioma na sua conta na página **Preferências**.
 - A página de pagamento da Polar abre no idioma que você usa no Delino Accounts. A Polar não oferece suporte a chinês simplificado, portanto, nesse idioma, a página de pagamento aparece em inglês.
 - Os e-mails sobre convites e faturamento são sempre enviados em inglês. Algumas mensagens de erro do servidor também estão em inglês.

@@ -14,6 +14,8 @@ Votre adresse e-mail est importante pour la facturation. Les invitations à rejo
 
 ## Se connecter
 
+Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement.
+
 Utilisez l’une des méthodes suivantes :
 
 - Votre nom d’utilisateur ou votre adresse e-mail, avec votre mot de passe.
@@ -23,20 +25,18 @@ Utilisez l’une des méthodes suivantes :
 
 La page de connexion peut également vous demander de configurer un second facteur d’authentification : une application d’authentification, une clé d’accès ou des codes de secours.
 
-Connectez-vous à [Delino Console](https://console.delino.io). Votre organisation personnelle est créée automatiquement.
-
 Si vous avez oublié votre mot de passe, connectez-vous avec votre adresse e-mail et un code. La page de connexion ne permet pas de réinitialiser le mot de passe. Après vous être connecté, vous pouvez définir un nouveau mot de passe sur la page **Sécurité** de [Delino Accounts](https://accounts.delino.io).
 
 ## Se déconnecter
 
-Sélectionnez **Se déconnecter** en haut de la page. Si la page indique que la déconnexion partagée n’a pas démarré, sélectionnez **Réessayer de se déconnecter**. Tant que la déconnexion n’a pas abouti, votre session Delino peut rester active dans le navigateur.
+Sélectionnez **Se déconnecter** en haut de la page. Dans Delino Console, sur un téléphone ou une fenêtre étroite, ouvrez d’abord le menu **Compte et langue**. Si la page indique que la déconnexion partagée n’a pas démarré, sélectionnez **Réessayer de se déconnecter**. Tant que la déconnexion n’a pas abouti, votre session Delino peut rester active dans le navigateur.
 
 ## Changer de langue
 
-Chaque console dispose d’un menu **Langue** en haut de la page, accessible avant et après la connexion. Les langues disponibles sont l’anglais, le coréen, le japonais, le chinois simplifié, l’espagnol, le français, l’allemand et le portugais du Brésil.
+Delino Console et Delino Accounts disposent chacun d’un menu **Langue** en haut de la page. Dans Delino Console, sur un téléphone ou une fenêtre étroite, ce menu se trouve dans **Compte et langue** après la connexion. Les langues disponibles sont l’anglais, le coréen, le japonais, le chinois simplifié, l’espagnol, le français, l’allemand et le portugais du Brésil.
 
-- Par défaut, une console utilise la langue de votre navigateur si elle est disponible, et l’anglais dans le cas contraire.
-- Le navigateur enregistre votre choix séparément pour chaque console. Ce choix n’est pas transmis aux autres navigateurs ou appareils.
+- Par défaut, Delino Console et Delino Accounts utilisent la langue de votre navigateur si elle est disponible, et l’anglais dans le cas contraire.
+- Le navigateur enregistre votre choix séparément pour Delino Console et pour Delino Accounts. Ce choix n’est pas transmis aux autres navigateurs ou appareils.
 - Dans Delino Accounts, vous pouvez aussi enregistrer une langue dans votre compte depuis la page **Préférences**.
 - La page de paiement Polar s’ouvre dans la langue que vous utilisez dans Delino Accounts. Polar ne prend pas en charge le chinois simplifié : dans cette langue, la page de paiement s’affiche en anglais.
 - Les e-mails d’invitation et de facturation sont toujours en anglais. Certains messages d’erreur du serveur sont également en anglais.
