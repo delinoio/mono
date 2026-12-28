@@ -991,6 +991,7 @@ export function createFakeApi({
       },
       async updatePreferences(req) {
         record("UpdatePreferences", req);
+        await api.gates.get("UpdatePreferences");
         api.accountPreferences = {
           language: req.language,
           timeZone: req.timeZone,
