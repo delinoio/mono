@@ -14,7 +14,6 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/cmds/ownsand-guest/execlog"
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	"github.com/delinoio/mono/go/ownsand/relaybinding"
@@ -411,17 +410,19 @@ func (h *handler) streamExec(ctx context.Context, op *execOp, stdoutOff, stderrO
 // the exec log. It attaches again from the kept offsets after a guest
 // connection loss.
 //
-// The command starts at most once. The start request is the only request that
-// can start the command, so the next attempt sends it again only when the
-// previous attempt provably delivered nothing: the dial to the guest helper
-// failed (guestclient.DialError), or the sandbox had no guest client. Any
-// other failure after the start request may have been written (an error after
-// a successful send, a lost response, a restarted helper) makes every later
-// attempt an attach. An attach to an exec that the helper does not know ends
-// the exec with a failure and never starts the command.
+// The command starts at most once, because the helper deduplicates the start
+// request by exec ID: a repeated start request attaches to the existing exec
+// from offset zero, and the exec log ignores the bytes that it already holds.
+// So every attempt sends the start request again until the helper has shown
+// that it registered the exec, that is, until a stream delivered any exec
+// event (execOp.guestRegistered). A failure before that point (a failed dial,
+// a failed send, a lost response) cannot tell whether the helper received the
+// request, and an attach would end the exec with NOT_FOUND when it did not.
+// After the helper showed the exec, every later attempt is an attach from the
+// kept offsets. An attach to an exec that the helper does not know ends the
+// exec with a failure and never starts the command.
 func (d *Dispatcher) forwardExec(ctx context.Context, op *execOp, req *ownsandv1.ExecRequest) {
 	logger := d.logger.With("exec_id", req.GetExecId(), "sandbox_id", op.sandboxID)
-	startMaybeSent := false
 	for attempt := 0; ; attempt++ {
 		if op.log.Final() != nil || ctx.Err() != nil {
 			return
@@ -437,8 +438,9 @@ func (d *Dispatcher) forwardExec(ctx context.Context, op *execOp, req *ownsandv1
 		if !ok {
 			continue
 		}
+		registered := op.guestRegistered.Load()
 		var first *ownsandv1.DataFrame
-		if !startMaybeSent {
+		if !registered {
 			first = datapath.MustNewFrame(guestStreamID, op.sandboxID, req)
 		} else {
 			so, se := op.log.Offsets()
@@ -454,16 +456,11 @@ func (d *Dispatcher) forwardExec(ctx context.Context, op *execOp, req *ownsandv1
 			logger.Info("exec ended in the guest")
 			return
 		}
-		var dialErr *guestclient.DialError
-		notDelivered := errors.As(err, &dialErr)
-		if !startMaybeSent && !notDelivered {
-			startMaybeSent = true
-		}
 		if err != nil && ctx.Err() == nil {
-			if notDelivered {
-				logger.Warn("guest connection failed before the request was sent; sending it again", "error", err, "attempt", attempt)
+			if registered {
+				logger.Warn("guest exec stream lost; attaching again", "error", err, "attempt", attempt)
 			} else {
-				logger.Warn("guest exec stream lost; attaching again", "error", err, "attempt", attempt, "start_maybe_sent", startMaybeSent)
+				logger.Warn("guest exec stream lost before the guest showed the exec; sending the start request again", "error", err, "attempt", attempt)
 			}
 		}
 	}
@@ -499,6 +496,11 @@ func (d *Dispatcher) runGuestExec(ctx context.Context, open func(context.Context
 		var final *ownsandv1.ExecEvent
 		switch p := f.GetPayload().(type) {
 		case *ownsandv1.DataFrame_ExecEvent:
+			// Any exec event proves that the helper registered the exec, so
+			// the next attempt attaches instead of sending the start request.
+			if op != nil {
+				op.guestRegistered.Store(true)
+			}
 			if !execlog.IsFinal(p.ExecEvent) {
 				if p.ExecEvent.GetKeepalive() == nil {
 					op.log.Apply(p.ExecEvent, d.now())

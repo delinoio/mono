@@ -17,6 +17,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
@@ -117,6 +118,10 @@ type execOp struct {
 	// is independent of it.
 	ctx    context.Context
 	cancel context.CancelFunc
+	// guestRegistered is set when a guest stream delivered an exec event of
+	// this exec, which shows that the guest helper registered it. Until then
+	// the forwarding sends the start request again after a failed attempt.
+	guestRegistered atomic.Bool
 }
 
 type capacityRejections struct {

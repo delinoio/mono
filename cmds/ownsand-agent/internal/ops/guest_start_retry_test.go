@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+//go:build linux || darwin
+
+package ops_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/ops"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
+	"github.com/delinoio/mono/go/ownsand/datapath"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+)
+
+// silentFirstStreamGuest is an inert GuestService whose first streams end with
+// a retryable error before they report any exec event, as a stream does that
+// fails before the helper received the start request. A later stream reports a
+// clean exit. It keeps the first frame of every stream.
+type silentFirstStreamGuest struct {
+	ownsandv1connect.UnimplementedGuestServiceHandler
+
+	silentStreams int
+
+	mu    sync.Mutex
+	first []*ownsandv1.DataFrame
+}
+
+func (g *silentFirstStreamGuest) firstFrames() []*ownsandv1.DataFrame {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]*ownsandv1.DataFrame(nil), g.first...)
+}
+
+func (g *silentFirstStreamGuest) Serve(_ context.Context, stream *connect.BidiStream[ownsandv1.ServeRequest, ownsandv1.ServeResponse]) error {
+	req, err := stream.Receive()
+	if err != nil {
+		return err
+	}
+	f := req.GetFrame()
+	g.mu.Lock()
+	g.first = append(g.first, proto.Clone(f).(*ownsandv1.DataFrame))
+	attempt := len(g.first)
+	g.mu.Unlock()
+	if attempt <= g.silentStreams {
+		return connect.NewError(connect.CodeUnavailable, errors.New("scripted stream lost before delivery"))
+	}
+	return stream.Send(&ownsandv1.ServeResponse{Frame: datapath.MustNewFrame(f.GetStreamId(), f.GetSandboxId(),
+		&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{
+			Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0},
+		}}})})
+}
+
+// TestExecSendsTheStartRequestAgainUntilTheGuestShowsTheExec checks that a
+// guest stream that fails before the guest reported any exec event, whatever
+// the cause, makes the next attempt send the original start request with the
+// same exec ID, and not an attach: the guest may never have received the
+// request, and an attach to an unknown exec would end the exec with NOT_FOUND.
+func TestExecSendsTheStartRequestAgainUntilTheGuestShowsTheExec(t *testing.T) {
+	const silentStreams = 2
+	guest := &silentFirstStreamGuest{silentStreams: silentStreams}
+	e := newEnvWith(t, envOptions{wrap: func(m *sandboxes.Manager) ops.Sandboxes {
+		return &faultySandboxes{Manager: m, wrap: func(guestclient.Dialer) guestclient.Dialer {
+			// The scripted service replaces the guest helper of the sandbox.
+			return serveScriptedGuest(t, guest)
+		}}
+	}})
+	req := e.execReq("/bin/true")
+	out, frames, _ := e.handle(req, nil)
+	if !out.Finished {
+		t.Fatalf("outcome %+v", out)
+	}
+	requireCleanExit(t, frames)
+
+	first := guest.firstFrames()
+	if len(first) != silentStreams+1 {
+		t.Fatalf("guest saw %d streams, want %d", len(first), silentStreams+1)
+	}
+	for i, f := range first {
+		got := f.GetExecRequest()
+		if got == nil {
+			t.Fatalf("stream %d opened with %v, want the start request and no attach", i, f)
+		}
+		if !proto.Equal(got, req) {
+			t.Fatalf("stream %d start request %v, want the original %v", i, got, req)
+		}
+	}
+}
