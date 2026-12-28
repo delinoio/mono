@@ -1139,6 +1139,40 @@ test("editing an alias keeps the settings that the form does not show", async ()
   });
 });
 
+test("editing an alias keeps a stored feature that contains a comma", async () => {
+  const features = ["foo,bar", "abc"];
+  const { dialog, submit } = await openAliasDialog("Edit", {
+    ...storedAlias,
+    Routes: storedAlias.Routes.map((route) => ({
+      ...route,
+      Features: features,
+    })),
+  });
+  const [primary] = dialog.getAllByLabelText("Upstream model");
+  fireEvent.change(primary, { target: { value: "larger" } });
+  const routes = (await submit())?.Routes as Values[];
+  expect(routes.map((route) => route.Features)).toEqual([features, features]);
+});
+
+test("editing the features text of a route replaces its stored features", async () => {
+  const { dialog, submit } = await openAliasDialog("Edit", {
+    ...storedAlias,
+    Routes: storedAlias.Routes.map((route) => ({
+      ...route,
+      Features: ["foo,bar", "abc"],
+    })),
+  });
+  const [primary] = dialog.getAllByLabelText(
+    "Features, comma-separated (optional)",
+  );
+  fireEvent.change(primary, { target: { value: "foo, bar" } });
+  const routes = (await submit())?.Routes as Values[];
+  expect(routes.map((route) => route.Features)).toEqual([
+    ["foo", "bar"],
+    ["foo,bar", "abc"],
+  ]);
+});
+
 test("hidden route settings move with their route and a free route drops hidden rates", async () => {
   const { dialog, submit } = await openAliasDialog("Edit");
   fireEvent.click(dialog.getByRole("button", { name: "Move down" }));

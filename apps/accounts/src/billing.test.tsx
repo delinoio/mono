@@ -3700,7 +3700,7 @@ describe("failed background refetches", () => {
       ).toBe("/billing");
       expect(
         within(
-          screen.getByRole("navigation", { name: "Billing account sections" }),
+          screen.getByRole("navigation", { name: "Account sections" }),
         ).queryByRole("link", { name: "Settings" }),
       ).toBeNull();
     });

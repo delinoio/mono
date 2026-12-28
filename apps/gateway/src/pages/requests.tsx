@@ -29,6 +29,19 @@ import { useSelectedDetail } from "./use-selected-detail";
    Requests Page (Completely Redesigned + Playground + Shadow)
    ========================================================================== */
 
+/** The model aliases of a comma-separated Playground list, in listed order. */
+function playgroundAliases(value: string): string[] {
+  return value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** A comparable form of the set of aliases in a Playground list. */
+function aliasSet(value: string): string {
+  return [...new Set(playgroundAliases(value))].sort().join(",");
+}
+
 export function RequestsPage({
   requestedTab,
   setTab,
@@ -141,12 +154,17 @@ export function RequestsPage({
     document.getElementById("filter-requests")?.focus();
   }
 
+  function updatePlaygroundModels(value: string) {
+    // The authorization covers the calls to the aliases that were listed when
+    // the operator gave it. A different set of aliases needs a new one. Editing
+    // the spacing, an empty entry or the order keeps the same set.
+    if (aliasSet(value) !== aliasSet(pgModels)) setPgConfirm(false);
+    setPgModels(value);
+  }
+
   async function runPlayground(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    const list = pgModels
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const list = playgroundAliases(pgModels);
     if (!pgToken || list.length === 0 || !pgText.trim()) {
       setPgError(t("requests.provideAVirtualApiKey"));
       return;
@@ -580,7 +598,7 @@ export function RequestsPage({
                       spellCheck={false}
                       placeholder="coding-primary, fast-triage"
                       value={pgModels}
-                      onChange={(e) => setPgModels(e.target.value)}
+                      onChange={(e) => updatePlaygroundModels(e.target.value)}
                     />
                   </label>
                 </div>

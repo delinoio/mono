@@ -97,7 +97,7 @@
   "you": "您",
   "leave": "退出",
   "confirmLeave": "确定要退出 {name} 吗？",
-  "transferDescription": "您将成为管理员，{user} 将成为 {name} 的所有者。",
+  "transferDescription": "您将成为管理员，{user} 将成为 {name} 的所有者。转让后，双方的产品访问权限都会被移除，因此在新所有者重新授予之前，作为管理员的您将无法访问任何产品。",
   "removeDescription": "{user} 将失去对 {name} 以及此组织中所有产品权限的访问。",
   "leaveDescription": "您将失去对 {name} 以及此组织中所有产品权限的访问。",
   "deleteDescription": "永久删除此组织并撤销所有成员的访问权限。",

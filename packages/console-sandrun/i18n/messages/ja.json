@@ -2,6 +2,7 @@
   "common.language": "言語",
   "common.notifications": "通知",
   "common.cancel": "キャンセル",
+  "common.offlineConfirm": "オフラインです。再接続してから確認してください。オフラインの間、この操作は送信されません。",
   "common.done": "完了",
   "common.copy": "コピー",
   "common.copied": "コピーしました",

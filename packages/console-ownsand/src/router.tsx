@@ -237,18 +237,18 @@ export function RouterProvider({
       }
       const to = mountedRoute(url.pathname, mount);
       onNavigate?.(from, to);
-      if (options.replace) {
-        window.history.replaceState(
-          null,
-          "",
-          url.pathname + url.search + url.hash,
-        );
+      const target = url.pathname + url.search + url.hash;
+      // Opening the URL that is already shown adds no history entry, so Back
+      // still leaves for the preceding distinct page.
+      const showsTarget =
+        target ===
+        window.location.pathname +
+          window.location.search +
+          window.location.hash;
+      if (options.replace || showsTarget) {
+        window.history.replaceState(null, "", target);
       } else {
-        window.history.pushState(
-          null,
-          "",
-          url.pathname + url.search + url.hash,
-        );
+        window.history.pushState(null, "", target);
       }
       const samePathname = url.pathname === activeVisit.current.pathname;
       updateVisit(url.pathname, url.search, to);

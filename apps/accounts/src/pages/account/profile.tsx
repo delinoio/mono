@@ -160,7 +160,16 @@ export function ProfileSection() {
         username: trimmedUsername,
         avatarUrl,
       });
-      setDraft({});
+      // Keep what the user changed after the request started. Only a field
+      // that still holds the submitted value goes back to the saved value.
+      setDraft((current) => ({
+        ...current,
+        displayName:
+          current.displayName === displayName ? undefined : current.displayName,
+        username: current.username === username ? undefined : current.username,
+        avatarUrl:
+          current.avatarUrl === avatarUrl ? undefined : current.avatarUrl,
+      }));
       await invalidateServices(queryClient, AccountService);
       toast.success(currentI18n.current.t("account.profile.saved"));
     } catch (error) {
@@ -172,11 +181,16 @@ export function ProfileSection() {
 
   const onCopyAccountId = async () => {
     if (!userId) return;
+    // The Clipboard API is missing outside secure contexts. Optional chaining
+    // on the write would resolve to `undefined` and report a copy that never
+    // happened, so test for the API first.
+    const clipboard = navigator.clipboard as Clipboard | undefined;
+    if (clipboard === undefined) return;
     try {
-      await navigator.clipboard?.writeText(userId);
+      await clipboard.writeText(userId);
       toast.success(t("account.profile.accountIdCopied"));
     } catch {
-      // Clipboard writes may be unavailable in restricted contexts.
+      // Clipboard writes may be rejected in restricted contexts.
     }
   };
 

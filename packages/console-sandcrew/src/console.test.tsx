@@ -13,6 +13,8 @@ import {
 import {
   AgentActivity,
   InputRejectionReason,
+  PermissionOptionKind,
+  PermissionOptionSchema,
   PermissionOutcome,
   StopReason,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
@@ -47,6 +49,7 @@ import {
   type ListSessionsRequest,
   type ListSessionsResponse,
   type Session,
+  type TranscriptEvent,
   type WatchSessionResponse,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create, isMessage } from "@bufbuild/protobuf";
@@ -3845,6 +3848,49 @@ describe("chat view", () => {
     ).toBeTruthy();
   });
 
+  test("replaces the chat with the not-found notice when the stream reports a missing session", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let caughtUp = false;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        // The session is gone once the stream reported it: a metadata read
+        // after that fails like the server does for a deleted session.
+        if (method.name === "GetSession" && caughtUp) {
+          throw new ConnectError("gone", Code.NotFound);
+        }
+        return base.unary(method, ...rest);
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              yield message;
+              if ((message as WatchSessionResponse).event.case === "caughtUp") {
+                caughtUp = true;
+                throw new ConnectError("gone", Code.NotFound);
+              }
+            }
+          })(),
+        };
+      },
+    };
+    renderConsole(chatPath, { transport });
+    expect(
+      await screen.findByText(
+        "This item was not found, or you no longer have access to it. (not_found)",
+      ),
+    ).toBeTruthy();
+    // No permission, Stop, Send or option action stays on the missing session.
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Options" })).toBeNull();
+  });
+
   test("shows every kind of transcript event", async () => {
     renderConsole(chatPath);
     const transcript = await screen.findByRole("region", {
@@ -3957,6 +4003,79 @@ describe("chat view", () => {
       ).toBeNull(),
     );
     expect(await screen.findByText("The command finished.")).toBeTruthy();
+  });
+
+  test("offers only the permission options that the API accepts", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    // The control plane keeps the first 100 option IDs that are nonempty and
+    // at most 500 bytes, and rejects every other answer.
+    const options = [
+      { optionId: "", name: "Empty ID" },
+      { optionId: "x".repeat(501), name: "Long ID" },
+      { optionId: "y".repeat(500), name: "Longest ID" },
+      ...Array.from({ length: 101 }, (_, i) => ({
+        optionId: `option-${i}`,
+        name: `Choice ${i}`,
+      })),
+    ].map((option) =>
+      create(PermissionOptionSchema, {
+        ...option,
+        kind: PermissionOptionKind.ALLOW_ONCE,
+      }),
+    );
+    const widen = (event: TranscriptEvent): TranscriptEvent =>
+      event.event.case === "permissionRequest"
+        ? {
+            ...event,
+            event: {
+              ...event.event,
+              value: { ...event.event.value, options },
+            },
+          }
+        : event;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name !== "ListSessionEvents") return response;
+        const { events } = response.message as ListSessionEventsResponse;
+        return {
+          ...response,
+          message: { ...response.message, events: events.map(widen) },
+        } as never;
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              const { event } = message as WatchSessionResponse;
+              yield event.case === "transcriptEvent"
+                ? { ...message, event: { ...event, value: widen(event.value) } }
+                : message;
+            }
+          })(),
+        } as never;
+      },
+    });
+    renderConsole(chatPath, { transport });
+    const request = await screen.findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    const names = within(request)
+      .getAllByRole("button")
+      .map((button) => button.textContent);
+    // The empty ID and the 501-byte ID are not offered; the 100 accepted
+    // options end with the 98th choice, so the last two choices are dropped.
+    expect(names).toHaveLength(100);
+    expect(names[0]).toBe("Longest ID");
+    expect(names.at(-1)).toBe("Choice 98");
+    await click(within(request).getByRole("button", { name: "Choice 98" }));
+    expect(
+      calls.find((c) => c.method === "AnswerPermission")?.input,
+    ).toMatchObject({ optionId: "option-98" });
   });
 
   test("retries a permission answer under the same client message ID", async () => {
@@ -4516,6 +4635,48 @@ describe("chat view", () => {
     await click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(sent).toHaveLength(3));
     expect(sent[2]!.clientMessageId).not.toBe(sent[0]!.clientMessageId);
+  });
+
+  test("reuses the ID of an earlier failed send after another send fails", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const sent: { clientMessageId: string; text: string }[] = [];
+    // The first two sends reach the server, but their responses are lost.
+    let lost = 2;
+    const transport: Transport = {
+      ...base,
+      async unary(method, signal, timeout, header, input, contextValues) {
+        const response = await base.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+        if (method.name === "SendMessage") {
+          sent.push(input as { clientMessageId: string; text: string });
+          if (lost > 0) {
+            lost -= 1;
+            throw new ConnectError("connection reset", Code.Unavailable);
+          }
+        }
+        return response;
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const message = await screen.findByRole("textbox", { name: "Message" });
+    await type(message, "Prompt A");
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await type(message, "Prompt B");
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.clientMessageId).not.toBe(sent[0]!.clientMessageId);
+    await type(message, "Prompt A");
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]!.text).toBe("Prompt A");
+    expect(sent[2]!.clientMessageId).toBe(sent[0]!.clientMessageId);
   });
 
   test("keeps a draft typed while a message is sending", async () => {
@@ -5451,6 +5612,105 @@ describe("chat view", () => {
     },
   );
 
+  test("keeps a newer session update when a send retry replays the first result", async () => {
+    const base = createMockTransport();
+    const watchUpdate = holdResponse();
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.pausedSession,
+    };
+    const { session: paused } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const resumed: Session = {
+      ...paused!,
+      state: SessionState.RESUME_QUEUED,
+      resumeWaitExpired: false,
+      scheduledDeletionTime: undefined,
+    };
+    const running: Session = { ...resumed, state: SessionState.RUNNING };
+    let current: Session = paused!;
+    const sent: { clientMessageId: string }[] = [];
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        async getSession() {
+          return { session: current };
+        },
+        async sendMessage(request) {
+          sent.push(request);
+          // The first attempt reaches the server, but its reply is lost. The
+          // retry gets the stored first result, as the API replays it.
+          if (sent.length === 1) {
+            throw new ConnectError("connection reset", Code.Unavailable);
+          }
+          return { session: resumed };
+        },
+        async *watchSession(_request, { signal }) {
+          await watchUpdate.promise;
+          if (signal.aborted) return;
+          current = running;
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "session", value: running },
+          });
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+          }
+        },
+      }),
+    );
+    const queryClient = testQueryClient();
+    const transport: Transport = {
+      unary(method, ...args) {
+        return method.name === "SendMessage" || method.name === "GetSession"
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream(method, ...args) {
+        return method.name === "WatchSession"
+          ? fixture.stream(method, ...args)
+          : base.stream(method, ...args);
+      },
+    };
+    const key = createConnectQueryKey({
+      schema: SessionService.method.getSession,
+      input: target,
+      transport,
+      cardinality: "finite",
+    });
+    const state = () =>
+      queryClient.getQueryData<GetSessionResponse>(key)?.session?.state;
+
+    try {
+      renderConsole(`/orgs/${ACME}/sessions/${target.sessionId}`, {
+        transport,
+        queryClient,
+      });
+      const message = await screen.findByRole("textbox", { name: "Message" });
+      await type(message, "Continue");
+      await click(screen.getByRole("button", { name: "Send and resume" }));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      // A stream update marks the session running before the retry.
+      await act(async () => watchUpdate.resolve());
+      await waitFor(() => expect(state()).toBe(SessionState.RUNNING));
+      await click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent[1]!.clientMessageId).toBe(sent[0]!.clientMessageId);
+      await settle();
+      // The replayed first result does not revert the newer state.
+      expect(state()).toBe(SessionState.RUNNING);
+      expect(
+        screen.queryByText(/waiting in the SandRun queue to resume/),
+      ).toBeNull();
+    } finally {
+      watchUpdate.resolve();
+    }
+  });
+
   test.each([
     { kind: "mode", intervening: true },
     { kind: "option", intervening: true },
@@ -6068,8 +6328,17 @@ describe("chat view", () => {
   describe("a delete whose reply is held after the session is gone", () => {
     // The mock removes the session, then holds the reply. A metadata read in
     // between reports not_found and unmounts the chat view.
-    async function startHeldDelete() {
+    async function startHeldDelete({
+      dismissBeforeRemoval = false,
+    }: { dismissBeforeRemoval?: boolean } = {}) {
       const base = createMockTransport({ agentStepMs: 5 });
+      // The live stream reports not_found as soon as the mock removes the
+      // session, which unmounts the chat like the metadata read below. A test
+      // that needs the open dialog after the removal dismisses it before.
+      let openRemoval: () => void = () => {};
+      const removalAllowed = new Promise<void>((resolve) => {
+        openRemoval = resolve;
+      });
       let release: () => void = () => {};
       const held = new Promise<void>((resolve) => {
         release = resolve;
@@ -6084,6 +6353,7 @@ describe("chat view", () => {
           if (method.name !== "DeleteSession") {
             return base.unary(method, ...rest);
           }
+          await removalAllowed;
           const response = await base.unary(method, ...rest);
           removed();
           await held;
@@ -6105,6 +6375,14 @@ describe("chat view", () => {
       await click(
         within(dialog).getByRole("button", { name: "Delete session" }),
       );
+      if (dismissBeforeRemoval) {
+        const open = screen.getByRole("alertdialog");
+        await act(async () => fireEvent.keyDown(open, { key: "Escape" }));
+        await waitFor(() =>
+          expect(screen.queryByRole("alertdialog")).toBeNull(),
+        );
+      }
+      openRemoval();
       await removedOnServer;
       return { calls, queryClient, sessionKey, release };
     }
@@ -6136,10 +6414,9 @@ describe("chat view", () => {
     });
 
     test("keeps the route when the confirmation was dismissed", async () => {
-      const { queryClient, sessionKey, release } = await startHeldDelete();
-      const dialog = screen.getByRole("alertdialog");
-      await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
-      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      const { queryClient, sessionKey, release } = await startHeldDelete({
+        dismissBeforeRemoval: true,
+      });
       await act(async () => release());
       await settle();
       await failMetadataRead(queryClient, sessionKey);

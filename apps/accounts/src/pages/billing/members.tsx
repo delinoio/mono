@@ -52,6 +52,15 @@ function displayName(member: BillingAccountMember): string {
 }
 
 /**
+ * The name as the roster renders it: HTML collapses each run of whitespace to
+ * one space and ignores whitespace at both edges, so names that differ only
+ * there look identical and need the user ID to tell the members apart.
+ */
+function renderedName(member: BillingAccountMember): string {
+  return displayName(member).trim().replace(/\s+/g, " ");
+}
+
+/**
  * The members tab: members and roles, removal, leaving, ownership transfer
  * and email invitations.
  */
@@ -106,11 +115,11 @@ export function MembersSection() {
     canManageMember(role, member.role);
   const nameCounts = new Map<string, number>();
   for (const member of members.items) {
-    const name = displayName(member);
+    const name = renderedName(member);
     nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
   }
   const hasNameCollision = (member: BillingAccountMember) =>
-    (nameCounts.get(displayName(member)) ?? 0) > 1;
+    (nameCounts.get(renderedName(member)) ?? 0) > 1;
   const memberLabel = (member: BillingAccountMember) =>
     member.displayName !== "" && hasNameCollision(member)
       ? `${member.displayName} (${member.userId})`

@@ -192,3 +192,33 @@ test("every tab controls the panel that shows the selected tab", async () => {
   expect(tabStops()).toEqual(["Shadow comparison"]);
   expect(panel.textContent).toContain("Compare shadow traffic");
 });
+
+function playgroundForm() {
+  return {
+    aliases: screen.getByLabelText("Model aliases, comma-separated"),
+    consent: screen.getByRole("checkbox", {
+      name: "I authorize these calls and charges",
+    }) as HTMLInputElement,
+  };
+}
+
+test("the Playground charge consent ends when the aliases change", async () => {
+  openRequests("#!/requests/playground");
+  await screen.findByRole("tab", { name: "Playground", selected: true });
+  const { aliases, consent } = playgroundForm();
+  fireEvent.change(aliases, { target: { value: "alpha, beta" } });
+  fireEvent.click(consent);
+  expect(consent.checked).toBe(true);
+
+  // The same aliases keep the consent, however they are spaced or ordered.
+  fireEvent.change(aliases, { target: { value: "beta,alpha," } });
+  expect(consent.checked).toBe(true);
+
+  fireEvent.change(aliases, { target: { value: "gamma, delta" } });
+  expect(consent.checked).toBe(false);
+
+  // Switching tabs does not bring the consent back.
+  fireEvent.click(tab("Request log"));
+  fireEvent.click(tab("Playground"));
+  expect(playgroundForm().consent.checked).toBe(false);
+});

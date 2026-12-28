@@ -264,6 +264,9 @@ export function PolicyForm({
     reader.current = controller;
     setLoaded(undefined);
     setLoadError("");
+    // The confirmation covers the policy that was shown when it was checked.
+    // A different target needs a new one.
+    setConfirmed(false);
     setLocalError("");
     setModeError("");
     setReading(false);
