@@ -85,9 +85,9 @@ Un sandbox eliminado o fallido tiene uno de los siguientes motivos de finalizaci
 | Consola                          | CLI                    | Causa                                                                   |
 | -------------------------------- | ---------------------- | ----------------------------------------------------------------------- |
 | **Eliminado por el solicitante** | `deleted-by-caller`    | Una persona o un programa lo eliminó                                    |
-| **TTL de inactividad vencido**   | `idle-ttl-expired`     | No hubo actividad durante el período definido por el TTL de inactividad |
-| **TTL máximo vencido**           | `max-ttl-expired`      | Alcanzó su duración máxima                                              |
-| **Dispositivo eliminado**        | `device-removed`       | Se eliminó el dispositivo de la organización                            |
+| **TTL de inactividad agotado**   | `idle-ttl-expired`     | No hubo actividad durante el período definido por el TTL de inactividad |
+| **TTL máximo agotado**           | `max-ttl-expired`      | Alcanzó su duración máxima                                              |
+| **Dispositivo retirado**         | `device-removed`       | Se eliminó el dispositivo de la organización                            |
 | **Organización eliminada**       | `organization-deleted` | Se eliminó la organización                                              |
 | **Error de creación**            | `create-failed`        | El dispositivo no pudo iniciarlo                                        |
 | **Perdido en el dispositivo**    | `lost-on-device`       | El agente o el equipo se reinició, o la máquina virtual se detuvo       |

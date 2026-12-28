@@ -75,7 +75,7 @@ Se nenhum dispositivo atender aos requisitos no momento, mas algum puder atendê
 | **Pausado**     | `SANDBOX_STATE_PAUSED`      | A máquina virtual está parada e sua memória é preservada                                                              |
 | **Em exclusão** | `SANDBOX_STATE_DELETING`    | O dispositivo está excluindo o sandbox                                                                                |
 | **Excluído**    | `SANDBOX_STATE_DELETED`     | O sandbox foi encerrado. Seu disco foi excluído                                                                       |
-| **Com falha**   | `SANDBOX_STATE_FAILED`      | O sandbox não foi iniciado ou o dispositivo o perdeu. Seu disco foi excluído                                          |
+| **Falhou**      | `SANDBOX_STATE_FAILED`      | O sandbox não foi iniciado ou o dispositivo o perdeu. Seu disco foi excluído                                          |
 | **Inacessível** | `SANDBOX_STATE_UNREACHABLE` | O dispositivo está offline. O OwnSand também mostra o último estado conhecido. O sandbox ainda pode estar em execução |
 
 O console e `delino ownsand sandbox list` ocultam os sandboxes excluídos e com falha. Para vê-los, selecione **Mostrar sandboxes encerrados** ou use `--include-ended`. O OwnSand mantém o registro de um sandbox encerrado por 30 dias.

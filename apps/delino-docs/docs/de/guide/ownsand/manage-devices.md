@@ -28,7 +28,7 @@ Die Limits legen fest, wie viele Ressourcen alle Sandboxes auf dem Gerät zusamm
 | ------------------------------ | ----------------------------------------------------------------------------------------------- |
 | **vCPU-Limit**                 | Gesamtzahl der vCPUs. Eine einzelne Sandbox kann nie mehr vCPUs als diesen Wert erhalten        |
 | **Arbeitsspeicherlimit (MiB)** | Gesamter Arbeitsspeicher                                                                        |
-| **Festplattenlimit (GiB)**     | Gesamte Festplattengröße aller Sandboxes                                                        |
+| **Speicherplatzlimit (GiB)**   | Gesamte Festplattengröße aller Sandboxes                                                        |
 | **vCPU-Überbuchung**           | 100 % bis 400 % in Schritten von 25 %. OwnSand kann diesen Prozentsatz des vCPU-Limits zuweisen |
 
 - Wählen Sie die Limits so, dass genügend Arbeitsspeicher und Festplattenspeicher für das Betriebssystem des Geräts verbleiben. OwnSand gleicht Ihre Limits nicht mit der Kapazität des Hosts ab.
@@ -47,32 +47,32 @@ In OwnSand gibt es keinen Schalter zum Deaktivieren eines Geräts. Damit das Ger
 4. Führen Sie die Wartungsarbeiten durch.
 5. Setzen Sie die Limits auf die vorherigen Werte zurück.
 
-**Warnung:** Wenn Sie den Agenten stoppen oder neu starten oder den Computer neu starten, werden alle Sandboxes beendet. Ausgenommen sind pausierte Sandboxes mit einem [vollständig gespeicherten Arbeitsspeicherzustand](/de/guide/ownsand/sandboxes#pause). Verlorene Sandboxes werden als **Fehlgeschlagen** mit dem Grund **Auf dem Gerät verloren gegangen** angezeigt. Snapshots bleiben erhalten.
+**Warnung:** Wenn Sie den Agenten stoppen oder neu starten oder den Computer neu starten, werden alle Sandboxes beendet. Ausgenommen sind pausierte Sandboxes mit einem [vollständig gespeicherten Arbeitsspeicherzustand](/de/guide/ownsand/sandboxes#pause). Verlorene Sandboxes werden als **Fehlgeschlagen** mit dem Grund **Auf dem Gerät verloren** angezeigt. Snapshots bleiben erhalten.
 
 ## Agenten aktualisieren {#updates}
 
 Der Agent kann sich selbst aktualisieren. Er lädt eine signierte Version herunter, prüft die Signatur und den Hashwert und installiert die Version, sobald sich das Gerät im Leerlauf befindet. Eine Sandbox blockiert das Update, es sei denn, sie ist pausiert und ihr Arbeitsspeicherzustand wurde vollständig gespeichert. Auch die Übertragung und Wiederherstellung von Snapshots blockieren die Installation. Anschließend startet der Dienst die neue Version.
 
-Die Richtlinie der Organisation legt fest, welche Version die Geräte erhalten. Der Inhaber oder ein Administrator kann sie unter **Einstellungen**, **Allgemein & Richtlinien**, **Richtlinie für Agentenversionen** ändern:
+Die Richtlinie der Organisation legt fest, welche Version die Geräte erhalten. Der Inhaber oder ein Administrator kann sie unter **Einstellungen**, **Allgemein & Richtlinie**, **Richtlinie für die Agent-Version** ändern:
 
-| Updatemodus                   | Auswirkung                                                                                                                                      |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Standardversion verwenden** | Die Geräte installieren die von OwnSand ausgewählte Standardversion. Dies ist die Standardeinstellung. Eine ältere Version wird nie installiert |
-| **Version festlegen**         | Die Geräte installieren die von Ihnen eingegebene Version, auch wenn sie älter ist                                                              |
-| **Updates aussetzen**         | Die Geräte behalten ihre Version                                                                                                                |
+| Updatemodus                    | Auswirkung                                                                                                                                      |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Standardversion übernehmen** | Die Geräte installieren die von OwnSand ausgewählte Standardversion. Dies ist die Standardeinstellung. Eine ältere Version wird nie installiert |
+| **Version fixieren**           | Die Geräte installieren die von Ihnen eingegebene Version, auch wenn sie älter ist                                                              |
+| **Updates aussetzen**          | Die Geräte behalten ihre Version                                                                                                                |
 
 Die Standardversion kann älter sein als die neueste auf GitHub veröffentlichte Version. Wird eine Version aus Sicherheitsgründen widerrufen, erhalten Geräte mit dieser Version in jedem Modus die Standardversion.
 
 Die Geräteliste zeigt neben der Agentenversion den Updatestatus an:
 
-| Status                                      | Bedeutung                                                                                                 |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| **Aktuell**                                 | Es ist kein Update erforderlich                                                                           |
-| **Download läuft**                          | Der Agent lädt die Version herunter und prüft sie                                                         |
-| **Warten auf Leerlauf**                     | Das Update ist bereit. Der Agent installiert es, sobald sich das Gerät im Leerlauf befindet               |
-| **Installation läuft**                      | Der Agent installiert das Update. Währenddessen erhält das Gerät keine Sandboxes                          |
-| **Update fehlgeschlagen**                   | Der Download, die Prüfung oder die Installation ist fehlgeschlagen. Die Ursache steht im Agentenprotokoll |
-| **Version widerrufen, Warten auf Leerlauf** | Die Version wurde widerrufen. Das Gerät erhält keine neuen Sandboxes, bis das Update installiert ist      |
+| Status                                         | Bedeutung                                                                                                 |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Auf dem neuesten Stand**                     | Es ist kein Update erforderlich                                                                           |
+| **Wird heruntergeladen**                       | Der Agent lädt die Version herunter und prüft sie                                                         |
+| **Wartet auf Leerlauf**                        | Das Update ist bereit. Der Agent installiert es, sobald sich das Gerät im Leerlauf befindet               |
+| **Wird installiert**                           | Der Agent installiert das Update. Währenddessen erhält das Gerät keine Sandboxes                          |
+| **Update fehlgeschlagen**                      | Der Download, die Prüfung oder die Installation ist fehlgeschlagen. Die Ursache steht im Agentenprotokoll |
+| **Version zurückgezogen, wartet auf Leerlauf** | Die Version wurde widerrufen. Das Gerät erhält keine neuen Sandboxes, bis das Update installiert ist      |
 
 Wenn ein Gerät seit mehr als 24 Stunden auf den Leerlauf wartet, weist OwnSand ihm keine neuen Sandboxes mehr zu, bis das Update installiert ist. Sandboxes mit einer maximalen TTL enden nach spätestens 7 Tagen. Eine Sandbox [ohne maximale TTL](/de/guide/ownsand/sandboxes#no-maximum-ttl) kann das Update länger verzögern. Löschen Sie sie, damit der Agent das Update installieren kann.
 

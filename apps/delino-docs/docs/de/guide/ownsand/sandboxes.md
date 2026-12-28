@@ -84,8 +84,8 @@ Bei einer gelöschten oder fehlgeschlagenen Sandbox wird einer der folgenden Gr�
 
 | Konsole                              | CLI                    | Ursache                                                                                       |
 | ------------------------------------ | ---------------------- | --------------------------------------------------------------------------------------------- |
-| **Vom Aufrufer gelöscht**            | `deleted-by-caller`    | Eine Person oder ein Programm hat die Sandbox gelöscht                                        |
-| **Inaktivitäts-TTL abgelaufen**      | `idle-ttl-expired`     | Während der gesamten Inaktivitäts-TTL gab es keine Aktivität                                  |
+| **Durch Aufrufer gelöscht**          | `deleted-by-caller`    | Eine Person oder ein Programm hat die Sandbox gelöscht                                        |
+| **Leerlauf-TTL abgelaufen**          | `idle-ttl-expired`     | Während der gesamten Inaktivitäts-TTL gab es keine Aktivität                                  |
 | **Maximale TTL abgelaufen**          | `max-ttl-expired`      | Die Sandbox hat ihr maximales Alter erreicht                                                  |
 | **Gerät entfernt**                   | `device-removed`       | Das Gerät wurde aus der Organisation entfernt                                                 |
 | **Organisation gelöscht**            | `organization-deleted` | Die Organisation wurde gelöscht                                                               |
@@ -109,7 +109,7 @@ Solange ein Befehl läuft, gilt die Sandbox nicht als inaktiv, selbst wenn der B
 
 ### Sandboxes ohne maximale TTL {#no-maximum-ttl}
 
-Um eine Sandbox ohne maximale Lebensdauer zu erstellen, lassen Sie in der CLI `--max-ttl` weg oder wählen Sie in der Konsole **Keine maximale TTL**. Die Sandbox endet, wenn Sie sie löschen, ihre Inaktivitäts-TTL abläuft, ihr Gerät oder ihre Organisation entfernt wird oder sie fehlschlägt. Die Konsole zeigt für die maximale TTL **Kein Limit** an.
+Um eine Sandbox ohne maximale Lebensdauer zu erstellen, lassen Sie in der CLI `--max-ttl` weg oder wählen Sie in der Konsole **Keine maximale TTL**. Die Sandbox endet, wenn Sie sie löschen, ihre Inaktivitäts-TTL abläuft, ihr Gerät oder ihre Organisation entfernt wird oder sie fehlschlägt. Die Konsole zeigt für die maximale TTL **Unbegrenzt** an.
 
 - Eine Inaktivitäts-TTL ist erforderlich und darf höchstens 7 Tage betragen.
 - Die CLI akzeptiert für `--max-ttl` weder einen leeren Wert noch den Wert null. So hebt eine fehlende Shell-Variable das Limit nicht auf.
