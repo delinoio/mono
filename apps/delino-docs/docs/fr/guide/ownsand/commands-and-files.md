@@ -12,6 +12,8 @@ delino ownsand sandbox exec <sandbox-id> -- uname -a
 
 Tout ce qui suit `--` correspond au programme et à ses arguments. La CLI écrit les sorties de la commande sur sa propre sortie standard et sa propre sortie d’erreur standard, puis se termine avec le code de sortie de la commande.
 
+Si le bac à sable est en pause, `sandbox exec` n’échoue pas. La CLI le signale sur la sortie d’erreur standard et attend que vous repreniez le bac à sable. Appuyez sur Ctrl+C pour ne plus attendre. Une commande déjà en cours au moment de la mise en pause se poursuit après la reprise, et la CLI peut n’afficher aucun message pendant la pause.
+
 OwnSand ne lance pas d’interpréteur de commandes. Pour utiliser des tubes, des variables ou plusieurs commandes, lancez vous-même un interpréteur de commandes :
 
 ```sh

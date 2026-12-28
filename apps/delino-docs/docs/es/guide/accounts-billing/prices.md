@@ -7,7 +7,7 @@ OwnSand cobra por cuatro tipos de uso. En esta página encontrará los precios, 
 | Uso                            | Precio                               | Qué se contabiliza                                                                          |
 | ------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------- |
 | Tráfico saliente del relé      | 90 créditos por GiB                  | Datos que el relé de Delino envía a su equipo o a un dispositivo                            |
-| Almacenamiento de instantáneas | 30 créditos por GiB al mes           | Instantáneas exportadas, durante el tiempo que permanecen almacenadas                       |
+| Almacenamiento de instantáneas | 30 créditos por GiB al mes           | Instantáneas exportadas, con un mínimo de 24 horas por exportación                          |
 | Llamadas a la API de clase A   | 4500 créditos por millón de llamadas | Llamadas que inician un comando, leen o escriben un archivo, o crean o modifican un recurso |
 | Llamadas a la API de clase B   | 360 créditos por millón de llamadas  | Llamadas que solo obtienen o enumeran recursos, como dispositivos y sandboxes               |
 
@@ -37,7 +37,7 @@ La entrada de los comandos no se contabiliza. Una pequeña parte de lo contabili
 
 ### Almacenamiento de instantáneas
 
-OwnSand mide el tamaño de las instantáneas exportadas una vez por cada periodo de 5 minutos. Cuando usted elimina una instantánea exportada, deja de contabilizarse en el siguiente periodo. El almacenamiento de una organización bloqueada o suspendida sigue contabilizándose.
+Cuando se completa una exportación, OwnSand cobra las primeras 24 horas de almacenamiento a partir del intervalo de 5 minutos en el que se realizó la exportación. Eliminar la instantánea antes de que transcurran esas 24 horas no reduce el cargo. Por ejemplo, una exportación de 100 GiB cuesta unos 99 créditos aunque elimine la instantánea al cabo de una hora. Después de las primeras 24 horas, OwnSand mide el tamaño almacenado cada 5 minutos hasta que se elimina la instantánea. El almacenamiento se sigue contabilizando mientras una organización está bloqueada o suspendida.
 
 ### Llamadas a la API
 

@@ -1,6 +1,6 @@
 # Befehlsreferenz
 
-Diese Seite listet die Befehle, Optionen, Exitcodes und Umgebungsvariablen von `byoa` 0.2.3 auf. Informationen zu den gängigen Aufgaben finden Sie unter [Befehlszeile](/de/guide/byoa/command-line).
+Diese Seite listet die Befehle, Optionen, Exitcodes und Umgebungsvariablen von `byoa` 0.2.5 auf. Informationen zu den gängigen Aufgaben finden Sie unter [Befehlszeile](/de/guide/byoa/command-line).
 
 `byoa <command> --help` zeigt die Optionen eines Befehls an. Optionen können vor oder nach den Argumenten stehen. `--flag value` und `--flag=value` sind gleichwertig. Nach `--` wird alles als Argument behandelt.
 
@@ -86,15 +86,13 @@ Stellt einer Anwendung das [Protokoll](/de/guide/byoa/protocol) über stdin und 
 | `--allow-dir <directory>` | Keiner. Es kann keine Ausführung starten. | Erlaubt Ausführungen in diesem Verzeichnis und seinen Unterverzeichnissen. Der Pfad muss absolut sein. Wiederholen Sie die Option für weitere Verzeichnisse. |
 | `--allow-auto-approve`    | Aus                                       | Erlaubt Ausführungen, bei denen der Agent ohne Rückfrage handelt.                                                                                            |
 
-In `byoa` 0.2.3 zeigt `byoa serve --help` `WARN` als Standardwert für `--log-level` an, der tatsächliche Standardwert für `serve` ist jedoch `info`.
-
 ## byoa version
 
 ```sh
 byoa version
 ```
 
-Gibt nur die Version aus, zum Beispiel `0.2.3`. `byoa --version` bewirkt dasselbe.
+Gibt nur die Version aus, zum Beispiel `0.2.5`. `byoa --version` bewirkt dasselbe.
 
 ## Exitcodes {#exit-codes}
 

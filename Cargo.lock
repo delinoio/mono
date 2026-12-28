@@ -1004,6 +1004,7 @@ dependencies = [
 name = "delidev"
 version = "0.3.8"
 dependencies = [
+ "cef-dll-sys",
  "getrandom 0.4.4",
  "gtk4",
  "native-session",

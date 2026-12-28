@@ -3545,6 +3545,40 @@ describe("settings", () => {
     ).toHaveText("Unlimited");
     await app.screenshot("organization-settings");
   });
+
+  test("keeps the keyboard on the restored page after browser Back", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openConsole({ app, screen }, "/acme/sandcrew/settings/organization");
+    const heading = screen.getByRole("heading", {
+      name: "Organization settings",
+    });
+    await expect(heading).toBeVisible();
+    await screen
+      .getByRole("navigation", { name: "Organization" })
+      .getByRole("link", { name: "Settings", exact: true })
+      .press("Enter");
+    await expect(
+      screen.getByRole("heading", { name: "Settings", exact: true }),
+    ).toBeVisible();
+
+    await browser.back();
+    await expect(heading).toBeVisible();
+
+    const focusedHref = () =>
+      browser.evaluate(
+        () => document.activeElement?.getAttribute("href") ?? null,
+      );
+    expect(await focusedHref()).toBe("/acme/sandcrew/settings/organization");
+    await browser.keyboard.press("Enter");
+    await expect(heading).toBeVisible();
+    expect(await browser.url()).toContain(
+      "/acme/sandcrew/settings/organization",
+    );
+    await app.screenshot("organization-settings-after-back");
+  });
 });
 
 describe("session permissions", () => {

@@ -76,22 +76,22 @@ Si aucun appareil ne convient pour le moment, mais que l’un d’eux pourrait c
 | **Suppression en cours** | `SANDBOX_STATE_DELETING`    | L’appareil supprime le bac à sable                                                                                                     |
 | **Supprimé**             | `SANDBOX_STATE_DELETED`     | Le bac à sable a pris fin. Son disque a été supprimé                                                                                   |
 | **Échec**                | `SANDBOX_STATE_FAILED`      | Le bac à sable n’a pas démarré ou l’appareil l’a perdu. Son disque a été supprimé                                                      |
-| **Injoignable**          | `SANDBOX_STATE_UNREACHABLE` | L’appareil est hors ligne. OwnSand affiche également le dernier état connu. Le bac à sable est peut-être toujours en cours d’exécution |
+| **Inaccessible**         | `SANDBOX_STATE_UNREACHABLE` | L’appareil est hors ligne. OwnSand affiche également le dernier état connu. Le bac à sable est peut-être toujours en cours d’exécution |
 
-La console et `delino ownsand sandbox list` masquent les bacs à sable supprimés ou en échec. Pour les voir, sélectionnez **Afficher les bacs à sable terminés** ou utilisez `--include-ended`. OwnSand conserve les informations relatives à un bac à sable terminé pendant 30 jours.
+La console et `delino ownsand sandbox list` masquent les bacs à sable supprimés ou en échec. Pour les voir, sélectionnez **Afficher les bacs à sable arrêtés** ou utilisez `--include-ended`. OwnSand conserve les informations relatives à un bac à sable terminé pendant 30 jours.
 
 La suppression ou l’échec d’un bac à sable s’explique par l’une des raisons suivantes :
 
-| Console                      | CLI                    | Cause                                                                      |
-| ---------------------------- | ---------------------- | -------------------------------------------------------------------------- |
-| **Supprimé par un appelant** | `deleted-by-caller`    | Une personne ou un programme l’a supprimé                                  |
-| **TTL d’inactivité expiré**  | `idle-ttl-expired`     | Aucune activité n’a eu lieu pendant toute la durée du TTL d’inactivité     |
-| **TTL maximal expiré**       | `max-ttl-expired`      | Le bac à sable a atteint sa durée de vie maximale                          |
-| **Appareil retiré**          | `device-removed`       | L’appareil a été retiré de l’organisation                                  |
-| **Organisation supprimée**   | `organization-deleted` | L’organisation a été supprimée                                             |
-| **Échec de la création**     | `create-failed`        | L’appareil n’a pas pu démarrer le bac à sable                              |
-| **Perdu sur l’appareil**     | `lost-on-device`       | L’agent ou l’ordinateur a redémarré, ou la machine virtuelle s’est arrêtée |
-| **Échec de la restauration** | `restore-failed`       | L’état de la mémoire enregistré n’a pas pu être restauré à la reprise      |
+| Console                           | CLI                    | Cause                                                                      |
+| --------------------------------- | ---------------------- | -------------------------------------------------------------------------- |
+| **Suppression par l’appelant**    | `deleted-by-caller`    | Une personne ou un programme l’a supprimé                                  |
+| **Délai d’inactivité expiré**     | `idle-ttl-expired`     | Aucune activité n’a eu lieu pendant toute la durée du TTL d’inactivité     |
+| **Durée de vie maximale écoulée** | `max-ttl-expired`      | Le bac à sable a atteint sa durée de vie maximale                          |
+| **Appareil retiré**               | `device-removed`       | L’appareil a été retiré de l’organisation                                  |
+| **Organisation supprimée**        | `organization-deleted` | L’organisation a été supprimée                                             |
+| **Échec de la création**          | `create-failed`        | L’appareil n’a pas pu démarrer le bac à sable                              |
+| **Perdu sur l’appareil**          | `lost-on-device`       | L’agent ou l’ordinateur a redémarré, ou la machine virtuelle s’est arrêtée |
+| **Échec de la restauration**      | `restore-failed`       | L’état de la mémoire enregistré n’a pas pu être restauré à la reprise      |
 
 `sandbox list` affiche les noms courts du tableau. `sandbox get` et la sortie JSON affichent les noms complets, tels que `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
 
@@ -109,7 +109,7 @@ Tant qu’une commande s’exécute, le bac à sable n’est pas considéré com
 
 ### Bacs à sable sans TTL maximal {#no-maximum-ttl}
 
-Pour créer un bac à sable sans durée de vie maximale, omettez `--max-ttl` dans la CLI ou sélectionnez **Sans TTL maximal** dans la console. Le bac à sable prend fin lorsque vous le supprimez, lorsque son TTL d’inactivité expire, lorsque son appareil est retiré ou son organisation supprimée, ou en cas d’échec. La console affiche **Aucune limite** pour son TTL maximal.
+Pour créer un bac à sable sans durée de vie maximale, omettez `--max-ttl` dans la CLI ou sélectionnez **Aucun TTL maximal** dans la console. Le bac à sable prend fin lorsque vous le supprimez, lorsque son TTL d’inactivité expire, lorsque son appareil est retiré ou son organisation supprimée, ou en cas d’échec. La console affiche **Aucune limite** pour son TTL maximal.
 
 - Un TTL d’inactivité est obligatoire et ne peut pas dépasser 7 jours.
 - La CLI refuse une valeur vide ou nulle pour `--max-ttl`. Ainsi, l’absence d’une variable d’environnement du shell ne supprime pas la limite.
@@ -130,7 +130,7 @@ delino ownsand sandbox resume <sandbox-id>
 Dans la console, ouvrez le bac à sable et sélectionnez **Mettre en pause** ou **Reprendre**.
 
 - Par défaut, un bac à sable en pause conserve ses vCPU, sa mémoire et son disque. Il ne survit pas à un redémarrage de l’agent ou de l’appareil.
-- Les commandes et les opérations sur les fichiers échouent lorsque le bac à sable est en pause.
+- Les opérations sur les fichiers échouent lorsque le bac à sable est en pause. Une commande que vous lancez avec [`sandbox exec`](/fr/guide/ownsand/commands-and-files#run-a-command) attend la reprise du bac à sable.
 - Lors d’une mise en pause ou d’une reprise, le délai d’attente de la réponse de l’appareil est de 60 secondes au maximum. Après une erreur `unavailable`, vérifiez l’état du bac à sable avant de réessayer, car l’appareil peut encore terminer l’opération.
 
 ### Enregistrer la mémoire sur disque (expérimental)

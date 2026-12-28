@@ -157,6 +157,7 @@ Une même référence permet d’exécuter simultanément plusieurs commandes et
 - Un code de sortie différent de 0 est un résultat, pas une erreur.
 - Si `Incomplete` vaut true, une partie de la sortie a été perdue.
 - Si vous annulez le contexte ou si `OnEvent` renvoie une erreur, `Exec` se termine, mais la commande continue de s’exécuter dans le bac à sable. Utilisez `Timeout` pour arrêter une commande.
+- Si le bac à sable est en pause, `Exec` attend qu’il reprenne, que votre contexte se termine ou que le bac à sable s’arrête. Il en va de même pour `AttachExec` avec une commande qui n’est pas terminée. Définissez `OnPaused` pour savoir quand l’attente commence.
 
 Pour reprendre le suivi d’une commande depuis un autre processus, attribuez à `ExecID` un UUID de version 7 que vous conservez. Appelez ensuite `AttachExec` avec cet identifiant et le nombre d’octets que vous avez déjà reçus. L’appareil conserve le résultat et les 8 derniers Mio de chaque flux de sortie pendant 10 minutes après la fin de la commande.
 

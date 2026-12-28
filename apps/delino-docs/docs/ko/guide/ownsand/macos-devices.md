@@ -112,7 +112,7 @@ macOS 샌드박스는 root 권한으로 명령을 실행하며 로그인할 수 
 
 서비스는 Mac이 시동될 때 사용자가 로그인하기 전에 시작됩니다. Mac이 잠자기 모드로 전환되지 않도록 설정하세요. 잠자기 모드에 있는 Mac은 오프라인 상태입니다.
 
-**경고:** 기본적으로 서비스를 중지하거나 다시 시작하면 [일시 중지된 샌드박스](/ko/guide/ownsand/sandboxes#pause)를 포함하여 Mac의 모든 샌드박스가 종료됩니다. 예정된 작업을 시작하기 전에 [기기를 드레이닝하세요](/ko/guide/ownsand/manage-devices#drain).
+**경고:** 기본적으로 서비스를 중지하거나 다시 시작하면 [일시 중지된 샌드박스](/ko/guide/ownsand/sandboxes#pause)를 포함하여 Mac의 모든 샌드박스가 종료됩니다. 예정된 작업을 시작하기 전에 [기기를 비우세요](/ko/guide/ownsand/manage-devices#drain).
 
 ## 제한 사항
 

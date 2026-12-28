@@ -1,6 +1,6 @@
 # 명령어 참조
 
-이 페이지에서는 `byoa` 0.2.3의 명령어, 플래그, 종료 코드 및 환경 변수를 설명합니다. 일반적인 작업은 [명령줄](/ko/guide/byoa/command-line)을 참조하세요.
+이 페이지에서는 `byoa` 0.2.5의 명령어, 플래그, 종료 코드 및 환경 변수를 설명합니다. 일반적인 작업은 [명령줄](/ko/guide/byoa/command-line)을 참조하세요.
 
 `byoa <command> --help`는 해당 명령어의 플래그를 출력합니다. 플래그는 인수 앞이나 뒤에 지정할 수 있습니다. `--flag value`와 `--flag=value`는 동일합니다. `--` 뒤의 모든 항목은 인수로 처리됩니다.
 
@@ -86,15 +86,13 @@ byoa serve --stdio [flags]
 | `--allow-dir <directory>` | 없음. 실행을 시작할 수 없습니다. | 지정한 디렉터리와 그 하위 디렉터리에서 실행을 허용합니다. 경로는 절대 경로여야 합니다. 여러 디렉터리를 지정하려면 플래그를 반복해서 사용하세요. |
 | `--allow-auto-approve`    | 꺼짐                             | 승인을 요청하지 않고 작업하는 실행을 허용합니다.                                                                                                |
 
-`byoa` 0.2.3에서는 `byoa serve --help`에 `--log-level`의 기본값이 `WARN`으로 표시되지만, `serve`의 실제 기본값은 `info`입니다.
-
 ## byoa version
 
 ```sh
 byoa version
 ```
 
-`0.2.3`과 같이 버전만 출력합니다. `byoa --version`도 동일하게 작동합니다.
+`0.2.5`와 같이 버전만 출력합니다. `byoa --version`도 동일하게 작동합니다.
 
 ## 종료 코드 {#exit-codes}
 

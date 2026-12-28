@@ -1358,6 +1358,8 @@ h2 {
 }
 
 @media (pointer: coarse) {
+  .data-card .copy-value .dui-button,
+  .table .copy-value .dui-button,
   .data-card-actions .dui-button,
   .list-actions .dui-button,
   .table-actions .dui-button,
