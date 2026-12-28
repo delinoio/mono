@@ -525,6 +525,56 @@ describe("transcript", () => {
     expect(isTurnRunning(t)).toBe(true);
   });
 
+  test("closes the permission requests of a previous bridge at hello", () => {
+    const t = buildTranscript(
+      events(
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p1", toolCallId: "t1" },
+        },
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p2", toolCallId: "t2" },
+        },
+        {
+          case: "permissionResponse",
+          value: {
+            permissionRequestId: "p2",
+            outcome: PermissionOutcome.SELECTED,
+            optionId: "a",
+          },
+        },
+        { case: "hello", value: {} },
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p3", toolCallId: "t3" },
+        },
+      ),
+    );
+    expect(t.pendingPermissionIds).toEqual(["p3"]);
+    expect(t.items).toHaveLength(3);
+    expect(t.items[0]).toMatchObject({
+      kind: ChatItemKind.Permission,
+      permissionRequestId: "p1",
+      response: expect.objectContaining({
+        permissionRequestId: "p1",
+        outcome: PermissionOutcome.CANCELLED,
+      }),
+    });
+    // An answered request keeps its recorded answer.
+    expect(t.items[1]).toMatchObject({
+      permissionRequestId: "p2",
+      response: expect.objectContaining({
+        outcome: PermissionOutcome.SELECTED,
+        optionId: "a",
+      }),
+    });
+    expect(t.items[2]).toMatchObject({
+      permissionRequestId: "p3",
+      response: undefined,
+    });
+  });
+
   describe("activity of a session state", () => {
     // A value that no generated enum declares, as a newer protocol minor sends it.
     const UNDECLARED = 99 as AgentActivity;

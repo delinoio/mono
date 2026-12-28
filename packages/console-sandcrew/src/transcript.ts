@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+import { create } from "@bufbuild/protobuf";
 import {
   AgentActivity,
   BridgeErrorKind,
   InputRejectionReason,
+  PermissionOutcome,
+  PermissionResponseSchema,
   StopReason,
   ToolCallStatus,
   ToolKind,
@@ -455,10 +458,27 @@ export function buildTranscript(
         });
         break;
       case "hello":
+        // A hello starts a new bridge process. The collector drops the
+        // requests that the previous process left open, so the API rejects an
+        // answer to them: close each one as cancelled instead of leaving its
+        // buttons actionable. A request that follows the hello is not affected.
+        for (const [id, item] of permissions) {
+          if (item.response !== undefined) continue;
+          const next: PermissionItem = {
+            ...item,
+            response: create(PermissionResponseSchema, {
+              permissionRequestId: id,
+              outcome: PermissionOutcome.CANCELLED,
+            }),
+          };
+          items[items.indexOf(item)] = next;
+          permissions.set(id, next);
+        }
+        break;
       case "agentReady":
       case "inputAccepted":
       case undefined:
-        // hello, agent_ready and input_accepted carry no chat content. An unknown case
+        // agent_ready and input_accepted carry no chat content. An unknown case
         // of a newer protocol minor keeps its sequence and shows nothing.
         break;
     }
