@@ -525,6 +525,106 @@ describe("transcript", () => {
     expect(isTurnRunning(t)).toBe(true);
   });
 
+  test("keeps the tool calls of a previous bridge when an ID is reused", () => {
+    const t = buildTranscript(
+      events(
+        {
+          case: "toolCall",
+          value: {
+            toolCallId: "t1",
+            title: "Read file",
+            kind: ToolKind.READ,
+            status: ToolCallStatus.COMPLETED,
+            rawOutput: "old output",
+          },
+        },
+        {
+          case: "turnEnded",
+          value: { stopReason: StopReason.END_TURN },
+        },
+        { case: "hello", value: {} },
+        {
+          case: "toolCall",
+          value: {
+            toolCallId: "t1",
+            title: "Next file",
+            kind: ToolKind.READ,
+            status: ToolCallStatus.PENDING,
+          },
+        },
+        {
+          case: "toolCallUpdate",
+          value: { toolCallId: "t1", status: ToolCallStatus.IN_PROGRESS },
+        },
+      ),
+    );
+    expect(t.items.map((i) => i.kind)).toEqual([
+      ChatItemKind.ToolCall,
+      ChatItemKind.TurnEnded,
+      ChatItemKind.ToolCall,
+    ]);
+    expect(t.items[0]).toMatchObject({
+      title: "Read file",
+      status: ToolCallStatus.COMPLETED,
+      rawOutput: "old output",
+    });
+    expect(t.items[2]).toMatchObject({
+      title: "Next file",
+      status: ToolCallStatus.IN_PROGRESS,
+      rawOutput: "",
+    });
+  });
+
+  test("closes the permission requests of a previous bridge at hello", () => {
+    const t = buildTranscript(
+      events(
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p1", toolCallId: "t1" },
+        },
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p2", toolCallId: "t2" },
+        },
+        {
+          case: "permissionResponse",
+          value: {
+            permissionRequestId: "p2",
+            outcome: PermissionOutcome.SELECTED,
+            optionId: "a",
+          },
+        },
+        { case: "hello", value: {} },
+        {
+          case: "permissionRequest",
+          value: { permissionRequestId: "p3", toolCallId: "t3" },
+        },
+      ),
+    );
+    expect(t.pendingPermissionIds).toEqual(["p3"]);
+    expect(t.items).toHaveLength(3);
+    expect(t.items[0]).toMatchObject({
+      kind: ChatItemKind.Permission,
+      permissionRequestId: "p1",
+      response: expect.objectContaining({
+        permissionRequestId: "p1",
+        outcome: PermissionOutcome.CANCELLED,
+      }),
+    });
+    // An answered request keeps its recorded answer.
+    expect(t.items[1]).toMatchObject({
+      permissionRequestId: "p2",
+      response: expect.objectContaining({
+        outcome: PermissionOutcome.SELECTED,
+        optionId: "a",
+      }),
+    });
+    expect(t.items[2]).toMatchObject({
+      permissionRequestId: "p3",
+      response: undefined,
+    });
+  });
+
   describe("activity of a session state", () => {
     // A value that no generated enum declares, as a newer protocol minor sends it.
     const UNDECLARED = 99 as AgentActivity;
