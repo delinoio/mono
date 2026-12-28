@@ -30,9 +30,13 @@ describe("sandbox restores", () => {
       const create = dialog.getByRole("button", "Create");
       await disk.fill("19");
       await create.tap();
-      await expect(dialog.getByRole("alert")).toContainText(
-        "invalid resources.disk_gib: must be at least the snapshot's disk size",
-      );
+      // The dialog knows the disk of the snapshot, so it blocks the smaller
+      // disk before it sends a request.
+      await expect(
+        dialog.getByText(
+          "Enter at least 20 GiB, the disk size that the selected source needs.",
+        ),
+      ).toBeVisible();
       await app.screenshot(`${kind}-restore-small-disk`);
 
       const device = dialog.getByRole("combobox", "Device");
