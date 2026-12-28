@@ -53,8 +53,38 @@ test("the e2e summary reports the outcome of the Turbo remote cache step", async
         "Agent-tagged tests: included",
         `Turbo remote cache: ${outcome}`,
         "Result: success",
-        "Scope: development servers in headless Chromium. Production build, Cloudflare Pages, account and release acceptance: not performed.",
+        "Scope: the selected suite group in headless Chromium against development servers. The delino-docs and other groups also build Delino Docs and Delino Site with isolated production Rspress settings and check Markdown discovery, unless the Result line reports a failure or cancellation. Cloudflare Pages deployment, account and release acceptance: not performed.",
       ]);
+    });
+  }
+
+  // The scope line describes the selected suites. It must not replace the
+  // job result, so a failed or cancelled job keeps its own Result line.
+  for (const result of ["success", "failure", "cancelled"]) {
+    await t.test(`result ${result}`, (t) => {
+      const dir = mkdtempSync(join(tmpdir(), "e2e-summary-"));
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      const file = join(dir, "summary.md");
+      const run = spawnSync("bash", ["-c", script], {
+        env: {
+          PATH: process.env.PATH,
+          GITHUB_STEP_SUMMARY: file,
+          RESULT: result,
+          COMPARISON_BASE: "base-rev",
+          COMPARISON_HEAD: "head-rev",
+          REMOTE_CACHE: "success",
+        },
+        encoding: "utf8",
+      });
+      assert.equal(run.status, 0, run.stderr);
+      const lines = readFileSync(file, "utf8").trimEnd().split("\n");
+      assert.ok(lines.includes(`Result: ${result}`));
+      const scope = lines.find((line) => line.startsWith("Scope: "));
+      assert.match(scope, /isolated production Rspress settings/u);
+      assert.match(
+        scope,
+        /Cloudflare Pages deployment, account and release acceptance: not performed\.$/u,
+      );
     });
   }
 });

@@ -26,6 +26,7 @@ async function openCatalog(
     { Provider: providers[0], ID: ids[0] },
     { Provider: providers[1], ID: ids[1] },
   ],
+  compareReply: Promise<void> = Promise.resolve(),
 ) {
   const compared: Values[] = [];
   const results: Values = {
@@ -38,7 +39,10 @@ async function openCatalog(
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
-    if (action === "model.compare") compared.push(JSON.parse(inputJson));
+    if (action === "model.compare") {
+      compared.push(JSON.parse(inputJson));
+      await compareReply;
+    }
     return Response.json({
       resultJson: JSON.stringify(results[action] ?? []),
     });
@@ -158,6 +162,29 @@ test("control names tell apart one model of two providers", async () => {
       within(row).getByRole("button", { name: `Inspect m1 from ${provider}` }),
     ).toBeTruthy();
   }
+});
+
+test("a comparison that settles after leaving Models opens nothing", async () => {
+  let reply!: () => void;
+  const compared = await openCatalog(
+    ["a", "b"],
+    ["m1", "m2"],
+    undefined,
+    new Promise<void>((resolve) => {
+      reply = resolve;
+    }),
+  );
+  fireEvent.click(header());
+  fireEvent.click(screen.getByRole("button", { name: "Compare selected (2)" }));
+  await waitFor(() => expect(compared).toHaveLength(1));
+
+  fireEvent.click(screen.getByRole("button", { name: "Aliases" }));
+  await screen.findByRole("heading", { name: "Aliases" });
+  reply();
+  // Let the reply of the comparison settle.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(screen.queryByText("Compare models")).toBeNull();
 });
 
 test("a catalog refresh drops a selected model that the catalog removed", async () => {

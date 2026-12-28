@@ -225,6 +225,78 @@ test.each([true, false])(
 );
 
 test.each([
+  ["const draft = 1;", false],
+  ["export default function workflow() {}", false],
+  ["const x = 1;\nexport default async function workflow() {}", false],
+  ["export default async function workflow() {}", true],
+  ["// Release check\n/* notes */\n  export default async () => {};", true],
+])(
+  "flags a TypeScript module %j without an async default export before saving",
+  async (source, runnable) => {
+    const saved: string[] = [];
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+      saveWorkflow: ({ workflow }) => {
+        saved.push(workflow?.source ?? "");
+        throw new ConnectError("not saved", Code.Unavailable);
+      },
+    });
+    await screen.findByText("Linux dev");
+    enter(messages.mode, String(Mode.TYPESCRIPT));
+    enter(messages.name, "Release check");
+    enter(messages.profile, "linux");
+    fireEvent.change(screen.getByRole("textbox", { name: "TypeScript" }), {
+      target: { value: source },
+    });
+    const save = screen.getByRole("button", {
+      name: messages.save,
+    }) as HTMLButtonElement;
+    if (runnable) {
+      expect(screen.queryByText(messages.entryMissing)).toBeNull();
+      fireEvent.click(save);
+      await screen.findByText(/not saved/);
+      expect(saved).toEqual([source]);
+    } else {
+      const message = screen.getByText(messages.entryMissing);
+      expect(
+        screen
+          .getByRole("textbox", { name: "TypeScript" })
+          .getAttribute("aria-describedby"),
+      ).toBe(message.id);
+      expect(save.disabled).toBe(true);
+      fireEvent.submit(save.closest("form") as HTMLFormElement);
+      expect(saved).toEqual([]);
+    }
+  },
+);
+
+test.each([
+  ["whitespace", " ".repeat(100_000)],
+  ["empty block comments", "/**/".repeat(10_000)],
+  ["line comments", "// note\n".repeat(10_000)],
+])(
+  "flags a TypeScript module with long %s and no default export without freezing",
+  async (_prefix, filler) => {
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [] }),
+      listRunnerProfiles: () => ({
+        profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+      }),
+    });
+    await screen.findByText("Linux dev");
+    enter(messages.mode, String(Mode.TYPESCRIPT));
+    fireEvent.change(screen.getByRole("textbox", { name: "TypeScript" }), {
+      target: { value: `${filler}const draft = 1;` },
+    });
+    expect(screen.getByText(messages.entryMissing)).toBeTruthy();
+  },
+  5_000,
+);
+
+test.each([
   ["한", 66, true],
   ["한", 67, false],
   ["a", 200, true],
@@ -1748,6 +1820,76 @@ test("keeps the memory deletion prompt closed after its document disappears and 
   await refresh();
   await screen.findByDisplayValue("Recreated");
   expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+test("closes the memory deletion prompt when another client saves a newer revision", async () => {
+  let head = { revision: 2, markdown: "Reviewed notes" };
+  const saved: SaveMemoryRequest[] = [];
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [head] }),
+    saveMemory: (request) => {
+      saved.push(request);
+      return {};
+    },
+  });
+  await screen.findByDisplayValue("Reviewed notes");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: messages.delete }));
+  });
+  screen.getByRole("alertdialog", { name: messages.delete });
+  // Another tab saves revision 3 while the prompt is open.
+  head = { revision: 3, markdown: "Unreviewed notes" };
+  await act(async () => {
+    fireEvent(window, new Event("visibilitychange"));
+  });
+  await screen.findByDisplayValue("Unreviewed notes");
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(saved).toHaveLength(0);
+  // A new prompt reviews the newer revision.
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: messages.delete }));
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: messages.delete,
+      }),
+    );
+  });
+  await waitFor(() =>
+    expect(saved).toEqual([
+      expect.objectContaining({ revision: 3, markdown: "" }),
+    ]),
+  );
+});
+
+test("disables the memory deletion while the draft shows an older revision", async () => {
+  let head = { revision: 1, markdown: "Reviewed notes" };
+  const saved: SaveMemoryRequest[] = [];
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [head] }),
+    saveMemory: (request) => {
+      saved.push(request);
+      return {};
+    },
+  });
+  await screen.findByDisplayValue("Reviewed notes");
+  enter("Markdown", "unsaved draft");
+  // Another tab saves revision 2 while the textarea still shows the draft.
+  head = { revision: 2, markdown: "Unreviewed notes" };
+  await act(async () => {
+    fireEvent(window, new Event("visibilitychange"));
+  });
+  await screen.findByText(messages.changed);
+  const remove = screen.getByRole("button", {
+    name: messages.delete,
+  }) as HTMLButtonElement;
+  expect(remove.disabled).toBe(true);
+  // Discarding the draft shows the newer revision and enables a deletion of it.
+  fireEvent.click(screen.getByRole("button", { name: messages.discard }));
+  await screen.findByDisplayValue("Unreviewed notes");
+  await waitFor(() => expect(remove.disabled).toBe(false));
+  expect(saved).toHaveLength(0);
 });
 
 test("does not save a memory document over 64 KiB of UTF-8", async () => {

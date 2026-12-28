@@ -801,6 +801,10 @@ h2[tabindex="-1"]:focus {
   font-variant-numeric: tabular-nums;
 }
 
+.memory-restore-warning {
+  color: var(--dui-color-warning-text);
+}
+
 .inline-form {
   display: flex;
   flex-wrap: wrap;

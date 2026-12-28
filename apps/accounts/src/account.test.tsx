@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { Code, ConnectError } from "@connectrpc/connect";
 import korean from "../i18n/messages/ko.json";
 import { ACCOUNT_ID, ADMIN, createFakeApi, OWNER } from "./testing/fake-api.ts";
 import {
@@ -104,6 +105,28 @@ describe("account management pages", () => {
     await waitFor(() => {
       expect(api.accountProfile.avatarUrl).toMatch(/^data:image\/png;base64,/);
     });
+  });
+
+  test("Profile: keeps the saved values when the confirmation read fails", async () => {
+    const api = createFakeApi();
+    renderApp("/account", { api });
+
+    const nameInput = (await screen.findByLabelText(
+      "Display name",
+    )) as HTMLInputElement;
+    api.failNext.set(
+      "GetProfile",
+      new ConnectError("read failed", Code.Unavailable),
+    );
+    fireEvent.change(nameInput, { target: { value: "New name" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => {
+      expect(api.failNext.has("GetProfile")).toBe(false);
+    });
+    await settle();
+    expect(api.accountProfile.displayName).toBe("New name");
+    expect(nameInput.value).toBe("New name");
   });
 
   test("Profile: visible field errors change language without a new submission and clear on edit", async () => {
@@ -533,6 +556,83 @@ describe("account management pages", () => {
     delete document.documentElement.dataset.theme;
   });
 
+  test("Preferences: keeps a change made while the save is pending for the next save", async () => {
+    const api = createFakeApi();
+    let release: () => void = () => {};
+    api.gates.set(
+      "UpdatePreferences",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await renderAppWithI18n("/account/preferences", { api });
+
+    const productUpdates = await screen.findByRole("switch", {
+      name: "Product updates",
+    });
+    expect(productUpdates.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+    await waitFor(() => {
+      expect(api.calls.some((c) => c.method === "UpdatePreferences")).toBe(
+        true,
+      );
+    });
+    fireEvent.click(productUpdates);
+    expect(productUpdates.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => {
+      expect(
+        api.calls.filter((c) => c.method === "GetPreferences"),
+      ).toHaveLength(2);
+    });
+    await settle();
+    expect(api.accountPreferences.productUpdatesEnabled).toBe(false);
+    // The newer selection stays on screen.
+    expect(productUpdates.getAttribute("aria-checked")).toBe("true");
+
+    api.gates.delete("UpdatePreferences");
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+    await waitFor(() => {
+      expect(api.accountPreferences.productUpdatesEnabled).toBe(true);
+    });
+  });
+
+  test("Preferences: applies the saved appearance when the page was left during the save", async () => {
+    const api = createFakeApi();
+    let release: () => void = () => {};
+    api.gates.set(
+      "UpdatePreferences",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    renderApp("/account/preferences", { api, strict: true });
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Dark" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+    await waitFor(() => {
+      expect(api.calls.some((c) => c.method === "UpdatePreferences")).toBe(
+        true,
+      );
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    await leavePreferences();
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => {
+      expect(window.localStorage.getItem("delino.appearance")).toBe("dark");
+    });
+    expect(api.accountPreferences.appearance).toBe(AccountAppearance.DARK);
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    delete document.documentElement.dataset.theme;
+  });
+
   test("Preferences and data export describe only what they change and contain", async () => {
     renderApp("/account/preferences");
     expect(
@@ -545,6 +645,28 @@ describe("account management pages", () => {
       /^Request your profile, preferences, and billing account memberships/,
     );
     expect(description.textContent).not.toMatch(/session/i);
+  });
+
+  test("Preferences: keeps the saved values when the confirmation read fails", async () => {
+    const api = createFakeApi();
+    await renderAppWithI18n("/account/preferences", { api });
+
+    const productUpdates = await screen.findByRole("switch", {
+      name: "Product updates",
+    });
+    api.failNext.set(
+      "GetPreferences",
+      new ConnectError("read failed", Code.Unavailable),
+    );
+    fireEvent.click(productUpdates);
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+
+    await waitFor(() => {
+      expect(api.failNext.has("GetPreferences")).toBe(false);
+    });
+    await settle();
+    expect(api.accountPreferences.productUpdatesEnabled).toBe(true);
+    expect(productUpdates.getAttribute("aria-checked")).toBe("true");
   });
 
   test("Preferences: applies loaded server appearance and language without requiring save", async () => {

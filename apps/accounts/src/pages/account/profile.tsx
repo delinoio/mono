@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMutation, useQuery } from "@connectrpc/connect-query";
-import { AccountService } from "@delino/accounts-protos/v1/account_pb";
+import {
+  createConnectQueryKey,
+  useMutation,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
+import {
+  AccountService,
+  type GetProfileResponse,
+} from "@delino/accounts-protos/v1/account_pb";
 import { useQueryClient } from "@tanstack/react-query";
 import { Avatar, AvatarSize } from "delino-ui/avatar";
 import { Badge, BadgeVariant } from "delino-ui/badge";
@@ -20,6 +28,7 @@ import {
 import { formatDate } from "../../format.ts";
 import { checkAccountName } from "../../forms.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
+import { initialsOf } from "../../initials.ts";
 import {
   AccountCenterPath,
   useLogtoAccountClient,
@@ -43,13 +52,7 @@ const PHOTO_ERROR_MESSAGES = {
 } as const;
 
 function initialsFor(name: string, fallback: string): string {
-  const source = name.trim() || fallback.trim();
-  if (!source) return "D";
-  const parts = source.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0]![0]}${parts[1]![0]}`.toUpperCase();
-  }
-  return source.slice(0, 2).toUpperCase();
+  return initialsOf(name) || initialsOf(fallback) || "D";
 }
 
 async function readAvatarFile(file: File): Promise<string> {
@@ -76,7 +79,26 @@ export function ProfileSection() {
   const { lang, t } = i18n;
 
   const query = useQuery(AccountService.method.getProfile, {});
-  const update = useMutation(AccountService.method.updateProfile);
+  const transport = useTransport();
+  const update = useMutation(AccountService.method.updateProfile, {
+    // The response holds the confirmed profile. Store it before the page drops
+    // the draft, so a failed confirmation read cannot bring back the values
+    // from before the save.
+    onSuccess: (response) => {
+      queryClient.setQueryData(
+        createConnectQueryKey({
+          schema: AccountService.method.getProfile,
+          transport,
+          input: {},
+          cardinality: "finite",
+        }),
+        (previous: GetProfileResponse | undefined) =>
+          previous === undefined || response.profile === undefined
+            ? previous
+            : { ...previous, profile: response.profile },
+      );
+    },
+  });
 
   const profile = query.data?.profile;
   const [draft, setDraft] = useState<{

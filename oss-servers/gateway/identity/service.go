@@ -54,6 +54,13 @@ func (s *State) createService(actor string, in input, now time.Time) (IssuedServ
 	if w, ok := s.Workspaces[in.Scope]; ok {
 		svc.Scope, svc.Workspace = w.Team, w.ID
 	}
+	// An account ID passes canGrant for its own person (role treats the account
+	// as the owner of its personal scope), but a service of that scope would
+	// match no team, organization or workspace and reach nothing. Personal
+	// scopes stay valid for role.bind, so refuse them only here.
+	if _, personal := s.Accounts[svc.Scope]; personal {
+		return IssuedService{}, schema.New(ErrInvalid, "/Scope", "A service account needs a team, an organization or a workspace as its scope.", "Call identity.list to find the ID of a team, an organization or a workspace.")
+	}
 	if !s.canGrant(actor, svc.Scope, in.Role) {
 		return IssuedService{}, ErrDenied
 	}

@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMutation, useQuery } from "@connectrpc/connect-query";
+import {
+  createConnectQueryKey,
+  useMutation,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
 import {
   AccountAppearance,
   AccountService,
+  type GetPreferencesResponse,
 } from "@delino/accounts-protos/v1/account_pb";
 import { useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
@@ -51,7 +57,26 @@ export function PreferencesSection() {
   const { lang, locales, setLanguage, t } = i18n;
 
   const query = useQuery(AccountService.method.getPreferences, {});
-  const update = useMutation(AccountService.method.updatePreferences);
+  const transport = useTransport();
+  const update = useMutation(AccountService.method.updatePreferences, {
+    // The response holds the confirmed preferences. Store them before the page
+    // drops the draft, so a failed confirmation read cannot bring back the
+    // values from before the save.
+    onSuccess: (response) => {
+      queryClient.setQueryData(
+        createConnectQueryKey({
+          schema: AccountService.method.getPreferences,
+          transport,
+          input: {},
+          cardinality: "finite",
+        }),
+        (previous: GetPreferencesResponse | undefined) =>
+          previous === undefined || response.preferences === undefined
+            ? previous
+            : { ...previous, preferences: response.preferences },
+      );
+    },
+  });
   const saved = query.data?.preferences;
 
   const [draft, setDraft] = useState<{
@@ -61,6 +86,10 @@ export function PreferencesSection() {
     billingNotices?: boolean;
     productUpdates?: boolean;
   }>({});
+  // The draft as of the latest render, for the save that finishes after the
+  // user kept editing.
+  const latestDraft = useRef(draft);
+  latestDraft.current = draft;
   const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState<unknown>();
 
@@ -99,12 +128,14 @@ export function PreferencesSection() {
   }, [saved, draft.appearance, draft.language, currentI18n]);
 
   // Leaving the page discards an unsaved appearance preview.
-  useEffect(
-    () => () => {
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       restoreSavedAppearance();
-    },
-    [],
-  );
+    };
+  }, []);
 
   const selectedLanguage = draft.language ?? (saved?.language || lang);
   const selectedTimeZone = draft.timeZone ?? (saved?.timeZone || "UTC");
@@ -141,11 +172,44 @@ export function PreferencesSection() {
         billingAndAccountNoticesEnabled: billingNotices,
         productUpdatesEnabled: productUpdates,
       });
-      applyAppearance(selectedAppearance);
-      if (selectedLanguage && selectedLanguage !== lang) {
+      // Fields that the user changed after the request started keep their
+      // draft for the next save, and the saved value does not replace them on
+      // screen. After the page is left, no draft stays on screen: leaving
+      // discarded the preview, so the saved value applies.
+      const latest = mountedRef.current ? latestDraft.current : {};
+      if (
+        latest.appearance === undefined ||
+        latest.appearance === selectedAppearance
+      ) {
+        applyAppearance(selectedAppearance);
+      } else {
+        storeSavedAppearance(selectedAppearance);
+      }
+      if (
+        selectedLanguage &&
+        selectedLanguage !== lang &&
+        (latest.language === undefined || latest.language === selectedLanguage)
+      ) {
         await setLanguage(selectedLanguage);
       }
-      setDraft({});
+      setDraft((current) => ({
+        language:
+          current.language === selectedLanguage ? undefined : current.language,
+        timeZone:
+          current.timeZone === selectedTimeZone ? undefined : current.timeZone,
+        appearance:
+          current.appearance === selectedAppearance
+            ? undefined
+            : current.appearance,
+        billingNotices:
+          current.billingNotices === billingNotices
+            ? undefined
+            : current.billingNotices,
+        productUpdates:
+          current.productUpdates === productUpdates
+            ? undefined
+            : current.productUpdates,
+      }));
       await invalidateServices(queryClient, AccountService);
       toast.success(currentI18n.current.t("account.preferences.saved"));
     } catch (error) {

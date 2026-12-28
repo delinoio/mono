@@ -81,6 +81,10 @@ export function ModelsPage({
   const [selected, setSelected] = useState<string[]>([]);
   const [comparing, setComparing] = useState(false);
   const [compareError, setCompareError] = useState("");
+  // Aborts a pending `model.compare` when the operator leaves Models, so that
+  // its reply cannot open the comparison dialog over another page.
+  const compareAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => compareAbort.current?.abort(), []);
 
   // Retirements state
   const [days, setDays] = useState("30");
@@ -138,6 +142,8 @@ export function ModelsPage({
 
   async function runCompare() {
     if (selected.length < 2) return;
+    const controller = new AbortController();
+    compareAbort.current = controller;
     setComparing(true);
     setCompareError("");
     try {
@@ -145,12 +151,18 @@ export function ModelsPage({
         const [Provider, ID] = k.split("\0");
         return { Provider, ID };
       });
-      const result = await execute(session, "model.compare", { Models: pairs });
+      const result = await execute(
+        session,
+        "model.compare",
+        { Models: pairs },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
       open({ method: "model.compare", result });
     } catch (error) {
-      setCompareError(friendly(error));
+      if (!controller.signal.aborted) setCompareError(friendly(error));
     } finally {
-      setComparing(false);
+      if (!controller.signal.aborted) setComparing(false);
     }
   }
 

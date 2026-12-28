@@ -758,6 +758,74 @@ test("asks to confirm member and organization changes in accessible AlertDialogs
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 });
 
+for (const action of [
+  {
+    name: "delete organization",
+    button: "deleteOrganization",
+    method: "deleteOrganization",
+  },
+  {
+    name: "transfer ownership",
+    button: "transfer",
+    method: "transferOrganizationOwnership",
+  },
+  {
+    name: "remove member",
+    button: "remove",
+    method: "removeOrganizationMember",
+  },
+] as const) {
+  test(
+    "explains a failed " +
+      action.name +
+      " inside the open confirmation and allows a retry",
+    async () => {
+      const attempts: unknown[] = [];
+      mount("/studio/settings/members", {
+        listOrganizationMembers: () => ({
+          members: [
+            {
+              userId: "user",
+              membershipId: "new-member",
+              role: OrganizationRole.MEMBER,
+            },
+          ],
+        }),
+        [action.method]: (request: unknown) => {
+          attempts.push(request);
+          if (attempts.length === 1) {
+            throw new ConnectError("unavailable", Code.Unavailable);
+          }
+          return {};
+        },
+      });
+      await screen.findByRole("button", { name: messages.inviteMember });
+
+      fireEvent.click(
+        screen.getByRole("button", { name: messages[action.button] }),
+      );
+      const alertDialog = within(await screen.findByRole("alertdialog"));
+      expect(alertDialog.queryByText(messages.failed)).toBeNull();
+      const confirm = alertDialog.getAllByRole("button").at(-1)!;
+      fireEvent.click(confirm);
+
+      // The explanation is part of the dialog, not only of the page behind it.
+      await waitFor(() =>
+        expect(alertDialog.getByRole("alert").textContent).toBe(
+          messages.failed,
+        ),
+      );
+      expect(attempts).toHaveLength(1);
+      expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+      // Retrying clears the error and, once it succeeds, closes the dialog.
+      fireEvent.click(alertDialog.getAllByRole("button").at(-1)!);
+      await waitFor(() => expect(attempts).toHaveLength(2));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    },
+  );
+}
+
 test("renders standalone invitation acceptance without leaking organization names", async () => {
   using replace = rs
     .spyOn(window.location, "replace")
@@ -1380,4 +1448,145 @@ test("explains at the email field that the inviter is already a member", async (
   expect(screen.queryByText(messages.inviteAlreadyMember)).toBeNull();
   await invite("qa@example.test");
   await waitFor(() => expect(link()).toBeTruthy());
+});
+
+test("closes a transfer confirmation whose target left the roster", async () => {
+  const transfers: unknown[] = [];
+  let roster = [
+    {
+      userId: "alice",
+      membershipId: "alice-member",
+      role: OrganizationRole.MEMBER,
+    },
+    {
+      userId: "cai",
+      membershipId: "cai-member",
+      role: OrganizationRole.MEMBER,
+    },
+  ];
+  mount("/studio/settings/members", {
+    listOrganizationMembers: () => ({ members: roster }),
+    transferOrganizationOwnership: (request) => {
+      transfers.push(request);
+      return {};
+    },
+  });
+  await screen.findByText("cai");
+
+  const transferButtons = screen.getAllByRole("button", {
+    name: messages.transfer,
+  });
+  fireEvent.click(transferButtons[1]);
+  const alertDialog = await screen.findByRole("alertdialog");
+  expect(
+    within(alertDialog).getByRole("heading", {
+      name: "Transfer ownership to cai?",
+    }),
+  ).toBeTruthy();
+
+  // Another client removes the target before the viewer confirms.
+  roster = roster.slice(0, 1);
+  await act(() => client.invalidateQueries({ queryKey: ["directory"] }));
+
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.getByText(messages.confirmationClosed)).toBeTruthy();
+  expect(transfers).toHaveLength(0);
+
+  // A new confirmation clears the explanation.
+  fireEvent.click(screen.getByRole("button", { name: messages.transfer }));
+  await screen.findByRole("alertdialog");
+  expect(screen.queryByText(messages.confirmationClosed)).toBeNull();
+});
+
+test("closes a delete confirmation after the viewer stops owning the organization", async () => {
+  const deleted: unknown[] = [];
+  let viewer: typeof owner = owner;
+  mount("/studio/settings/members", {
+    listOrganizations: () => ({
+      organizations: [personal, { ...team, membership: viewer }],
+    }),
+    listOrganizationMembers: () => ({ members: [owner] }),
+    deleteOrganization: (request) => {
+      deleted.push(request);
+      return {};
+    },
+  });
+  await screen.findByRole("button", { name: messages.deleteOrganization });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.deleteOrganization }),
+  );
+  await screen.findByRole("alertdialog");
+
+  viewer = { ...owner, role: OrganizationRole.MEMBER };
+  await act(() => client.invalidateQueries({ queryKey: ["directory"] }));
+
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(
+    screen.queryByRole("button", { name: messages.deleteOrganization }),
+  ).toBeNull();
+  expect(screen.getByText(messages.confirmationClosed)).toBeTruthy();
+  expect(deleted).toHaveLength(0);
+});
+
+test("does not report a confirmed transfer as a stale confirmation while the directory refreshes", async () => {
+  let transferred = false;
+  let releaseOrganizations: () => void = () => {};
+  const organizationsHeld = new Promise<void>((resolve) => {
+    releaseOrganizations = resolve;
+  });
+  let membersReads = 0;
+  mount("/studio/settings/members", {
+    // The organization directory finishes after the roster, so the roster shows
+    // the new owner while the confirmed action is still waiting for the refresh.
+    listOrganizations: async () => {
+      if (transferred) await organizationsHeld;
+      return { organizations: [personal, team] };
+    },
+    listOrganizationMembers: () => {
+      if (transferred) membersReads += 1;
+      return {
+        members: [
+          {
+            userId: "alice",
+            membershipId: "alice-member",
+            role: transferred
+              ? OrganizationRole.OWNER
+              : OrganizationRole.MEMBER,
+          },
+          {
+            userId: "cai",
+            membershipId: "cai-member",
+            role: OrganizationRole.MEMBER,
+          },
+        ],
+      };
+    },
+    transferOrganizationOwnership: () => {
+      transferred = true;
+      return {};
+    },
+  });
+  await screen.findByText("cai");
+
+  fireEvent.click(
+    screen.getAllByRole("button", { name: messages.transfer })[0],
+  );
+  const alertDialog = await screen.findByRole("alertdialog");
+  fireEvent.click(
+    within(alertDialog).getByRole("button", {
+      name: messages.transfer,
+    }),
+  );
+
+  await waitFor(() => expect(membersReads).toBeGreaterThan(0));
+  // Let the refreshed roster render while the organization refresh is held.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(screen.queryByText(messages.confirmationClosed)).toBeNull();
+
+  releaseOrganizations();
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.queryByText(messages.confirmationClosed)).toBeNull();
 });

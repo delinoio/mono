@@ -77,7 +77,9 @@ export function MemoryPanel({
 }) {
   const { t, lang } = useI18n();
   const [autoFocus] = useState(shouldAutoFocus);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  // The revision that the owner reviewed when the deletion prompt opened. The
+  // confirmation deletes only that revision.
+  const [confirmDelete, setConfirmDelete] = useState<number>();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const tooLong = new TextEncoder().encode(search).length > queryByteLimit;
@@ -103,13 +105,21 @@ export function MemoryPanel({
     revisions.data?.pages
       .flatMap((p) => p.memories)
       .filter((m) => m.markdown) ?? [];
-  // The prompt belongs to the document that it asked about. Cancel it for good
-  // when that document disappears, so a recreated document cannot reopen it.
-  if (confirmDelete && current.data && !latest?.markdown)
-    setConfirmDelete(false);
+  // The prompt belongs to the revision that it asked about. Cancel it for good
+  // when that document disappears or another client saves a newer revision, so
+  // the owner never confirms a deletion of text that they did not review.
+  if (
+    confirmDelete !== undefined &&
+    current.data &&
+    (!latest?.markdown || latest.revision !== confirmDelete)
+  )
+    setConfirmDelete(undefined);
   const text = draft?.markdown ?? latest?.markdown ?? "";
   const revision = draft?.revision ?? latest?.revision ?? 0;
   const tooLarge = new TextEncoder().encode(text).length > documentByteLimit;
+  // The textarea shows a draft of an older revision than the head. The owner has
+  // not reviewed the head, so the draft must go before a deletion can start.
+  const stale = !!draft && revision !== (latest?.revision ?? 0);
   const refresh = useRefresh();
   const client = useQueryClient();
   const transport = useTransport();
@@ -146,8 +156,9 @@ export function MemoryPanel({
     // A conflict means the cached head is stale. Read the newer revision.
     onError: (error) => (error.code === Code.Aborted ? refresh() : undefined),
   });
-  function submit(markdown: string) {
-    if (!save.isPending) save.mutate({ workflowId, revision, markdown });
+  function submit(markdown: string, baseRevision = revision) {
+    if (!save.isPending)
+      save.mutate({ workflowId, revision: baseRevision, markdown });
   }
   function discard() {
     edit(undefined);
@@ -187,9 +198,7 @@ export function MemoryPanel({
               onChange={(e) => edit({ revision, markdown: e.target.value })}
             />
           </label>
-          {draft && revision !== (latest?.revision ?? 0) && (
-            <p role="alert">{t("changed")}</p>
-          )}
+          {stale && <p role="alert">{t("changed")}</p>}
           {tooLarge && <p role="alert">{t("memoryTooLarge")}</p>}
           <div className="row">
             <Button
@@ -210,17 +219,17 @@ export function MemoryPanel({
             {latest?.markdown && (
               <Button
                 variant={ButtonVariant.Danger}
-                disabled={save.isPending}
-                onClick={() => setConfirmDelete(true)}
+                disabled={save.isPending || stale}
+                onClick={() => setConfirmDelete(latest.revision)}
               >
                 {t("delete")}
               </Button>
             )}
           </div>
           <AlertDialog
-            open={confirmDelete}
+            open={confirmDelete !== undefined}
             onOpenChange={(next) => {
-              if (!next) setConfirmDelete(false);
+              if (!next) setConfirmDelete(undefined);
             }}
           >
             <AlertDialogContent>
@@ -237,8 +246,10 @@ export function MemoryPanel({
                   variant={ButtonVariant.Danger}
                   disabled={save.isPending}
                   action={() => {
-                    submit("");
-                    setConfirmDelete(false);
+                    // Send the reviewed revision, not the current head, so the
+                    // server rejects a deletion of a newer revision.
+                    if (confirmDelete !== undefined) submit("", confirmDelete);
+                    setConfirmDelete(undefined);
                   }}
                 >
                   {t("delete")}
