@@ -4,13 +4,14 @@ package db
 
 import (
 	"context"
-	"errors"
 	"net"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/delinoio/mono/servers/internal/dialtrack"
 )
 
 // The injected lookup and dial functions replace the network, so this host
@@ -108,7 +109,7 @@ func TestOpenPoolFailureCancelsStalledLookupAndDial(t *testing.T) {
 				pool, dials, err := openPool(ctx, cfg, "database")
 				if err == nil {
 					pool.Close()
-					dials.abort()
+					dials.Abort()
 					t.Fatal("openPool succeeded against a stalled endpoint")
 				}
 				if elapsed := time.Since(start); elapsed > trackerBound {
@@ -131,10 +132,10 @@ func TestCloseCancelsStalledLookupAndDialOfBothPools(t *testing.T) {
 			t.Run(string(stage)+"/"+params, func(t *testing.T) {
 				t.Parallel()
 				requestEndpoint, sessionEndpoint := newBlockingEndpoint(), newBlockingEndpoint()
-				open := func(endpoint *blockingEndpoint) (*pgxpool.Pool, *dialTracker) {
+				open := func(endpoint *blockingEndpoint) (*pgxpool.Pool, *dialtrack.Tracker) {
 					cfg := trackerTestConfig(t, params)
 					endpoint.install(t, cfg, stage)
-					tracker := trackPoolDials(cfg)
+					tracker := dialtrack.Track(cfg)
 					// NewWithConfig starts the preconnect and does not ping.
 					pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 					if err != nil {
@@ -160,156 +161,5 @@ func TestCloseCancelsStalledLookupAndDialOfBothPools(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestAbortedTrackerRefusesNewLookupAndDial(t *testing.T) {
-	t.Parallel()
-	var innerCalls atomic.Int32
-	cfg := trackerTestConfig(t, "pool_min_conns=0")
-	cfg.ConnConfig.LookupFunc = func(context.Context, string) ([]string, error) {
-		innerCalls.Add(1)
-		return []string{"127.0.0.1"}, nil
-	}
-	cfg.ConnConfig.DialFunc = func(context.Context, string, string) (net.Conn, error) {
-		innerCalls.Add(1)
-		server, client := net.Pipe()
-		t.Cleanup(func() { _ = server.Close() })
-		return client, nil
-	}
-	tracker := trackPoolDials(cfg)
-
-	// Before the abort both functions pass through.
-	if _, err := cfg.ConnConfig.LookupFunc(t.Context(), "db.invalid"); err != nil {
-		t.Fatalf("lookup before abort: %v", err)
-	}
-	conn, err := cfg.ConnConfig.DialFunc(t.Context(), "tcp", "127.0.0.1:5432")
-	if err != nil {
-		t.Fatalf("dial before abort: %v", err)
-	}
-	_ = conn.Close()
-	if got := innerCalls.Load(); got != 2 {
-		t.Fatalf("inner calls before abort = %d, want 2", got)
-	}
-
-	tracker.abort()
-	tracker.abort() // abort is idempotent.
-	if _, err := cfg.ConnConfig.LookupFunc(t.Context(), "db.invalid"); !errors.Is(err, errDialAborted) {
-		t.Fatalf("lookup after abort error = %v, want %v", err, errDialAborted)
-	}
-	if _, err := cfg.ConnConfig.DialFunc(t.Context(), "tcp", "127.0.0.1:5432"); !errors.Is(err, errDialAborted) {
-		t.Fatalf("dial after abort error = %v, want %v", err, errDialAborted)
-	}
-	if got := innerCalls.Load(); got != 2 {
-		t.Fatalf("inner calls after abort = %d, want 2: no new lookup or dial may start", got)
-	}
-}
-
-func TestSocketReturnedDuringConcurrentShutdownIsClosed(t *testing.T) {
-	t.Parallel()
-	cfg := trackerTestConfig(t, "pool_min_conns=0")
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	peer := make(chan net.Conn, 1)
-	// This dial function ignores its context, like a dialer that completes
-	// the connection just as the shutdown starts.
-	cfg.ConnConfig.DialFunc = func(context.Context, string, string) (net.Conn, error) {
-		close(entered)
-		<-release
-		server, client := net.Pipe()
-		peer <- server
-		return client, nil
-	}
-	tracker := trackPoolDials(cfg)
-
-	type result struct {
-		conn net.Conn
-		err  error
-	}
-	done := make(chan result, 1)
-	go func() {
-		conn, err := cfg.ConnConfig.DialFunc(t.Context(), "tcp", "127.0.0.1:5432")
-		done <- result{conn, err}
-	}()
-	<-entered
-	tracker.abort()
-	close(release)
-
-	res := <-done
-	if !errors.Is(res.err, errDialAborted) || res.conn != nil {
-		t.Fatalf("dial = %v, %v, want a nil connection and %v", res.conn, res.err, errDialAborted)
-	}
-	server := <-peer
-	defer func() { _ = server.Close() }()
-	// The tracker closed its end of the socket, so the peer reads EOF.
-	_ = server.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if _, err := server.Read(make([]byte, 1)); err == nil || errors.Is(err, context.DeadlineExceeded) || isTimeout(err) {
-		t.Fatalf("peer read error = %v, want the socket closed", err)
-	}
-}
-
-func isTimeout(err error) bool {
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
-}
-
-func TestTrackedLookupAndDialKeepCallerContext(t *testing.T) {
-	t.Parallel()
-	type ctxKey struct{}
-	var lookupCtx, dialCtx context.Context
-	cfg := trackerTestConfig(t, "pool_min_conns=0")
-	cfg.ConnConfig.LookupFunc = func(ctx context.Context, _ string) ([]string, error) {
-		lookupCtx = ctx
-		return []string{"127.0.0.1"}, nil
-	}
-	cfg.ConnConfig.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {
-		dialCtx = ctx
-		return nil, errors.New("fixture dial failure")
-	}
-	tracker := trackPoolDials(cfg)
-	defer tracker.abort()
-
-	deadline := time.Now().Add(time.Hour)
-	ctx, cancel := context.WithDeadline(context.WithValue(t.Context(), ctxKey{}, "value"), deadline)
-	defer cancel()
-	if _, err := cfg.ConnConfig.LookupFunc(ctx, "db.invalid"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cfg.ConnConfig.DialFunc(ctx, "tcp", "127.0.0.1:5432"); err == nil || errors.Is(err, errDialAborted) {
-		t.Fatalf("dial error = %v, want the dial failure unchanged", err)
-	}
-	for name, got := range map[string]context.Context{"lookup": lookupCtx, "dial": dialCtx} {
-		if d, ok := got.Deadline(); !ok || !d.Equal(deadline) {
-			t.Errorf("%s deadline = %v, %v, want the caller deadline", name, d, ok)
-		}
-		if got.Value(ctxKey{}) != "value" {
-			t.Errorf("%s lost the caller context values", name)
-		}
-	}
-}
-
-func TestTrackedLookupFollowsCallerCancellation(t *testing.T) {
-	t.Parallel()
-	endpoint := newBlockingEndpoint()
-	cfg := trackerTestConfig(t, "pool_min_conns=0")
-	endpoint.install(t, cfg, stallLookup)
-	tracker := trackPoolDials(cfg)
-	defer tracker.abort()
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() {
-		_, err := cfg.ConnConfig.LookupFunc(ctx, "db.invalid")
-		done <- err
-	}()
-	endpoint.waitEntered(t, 1)
-	cancel()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) || errors.Is(err, errDialAborted) {
-			t.Fatalf("lookup error = %v, want the caller cancellation, not the tracker abort", err)
-		}
-	case <-time.After(trackerBound):
-		t.Fatal("lookup did not follow the caller cancellation")
 	}
 }
