@@ -15,6 +15,7 @@ import (
 	v1 "github.com/delinoio/mono/protos/delino/lino/v1"
 	"github.com/delinoio/mono/protos/delino/lino/v1/linov1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
+	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/lino-api/internal/assistant"
 	"github.com/delinoio/mono/servers/lino-api/internal/memory"
 	"github.com/jackc/pgx/v5"
@@ -25,23 +26,33 @@ type validator interface {
 	Validate(context.Context, string) (logtojwt.Token, error)
 }
 
-type ownerKey struct{}
+type requestKey struct{}
 type principal struct {
 	subject   string
 	shareOnly bool
 }
 
-func caller(ctx context.Context) principal { return ctx.Value(ownerKey{}).(principal) }
+type requestState struct {
+	principal
+	releaseDownload func()
+}
+
+func caller(ctx context.Context) *requestState { return ctx.Value(requestKey{}).(*requestState) }
 
 func owner(ctx context.Context) string { return caller(ctx).subject }
 
 type service struct {
-	store    store
-	memories *memory.Store
+	store     store
+	memories  *memory.Store
+	downloads transferSlots
 }
 
 // Handler authorizes the request before decoding an uploaded attachment.
 func Handler(pool *pgxpool.Pool, v validator, shareAppID string) http.Handler {
+	return handler(pool, v, shareAppID, nil)
+}
+
+func handler(pool *pgxpool.Pool, v validator, shareAppID string, now func() time.Time) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -52,7 +63,9 @@ func Handler(pool *pgxpool.Pool, v validator, shareAppID string) http.Handler {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	s := &service{store{pool}, memory.New(pool)}
+	s := &service{store: store{pool}, memories: memory.New(pool)}
+	requests := ratelimit.New(2, 60, now)
+	var uploads transferSlots
 	path, h := linov1connect.NewLinoServiceHandler(s,
 		connect.WithReadMaxBytes(24<<20), // Includes base64 overhead for Connect JSON.
 		connect.WithInterceptors(connect.UnaryInterceptorFunc(mapErrors)))
@@ -64,7 +77,27 @@ func Handler(pool *pgxpool.Pool, v validator, shareAppID string) http.Handler {
 			_ = ew.Write(w, r, err)
 			return
 		}
-		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ownerKey{}, user)))
+		if ok, _ := requests.Allow(user.subject, 1); !ok {
+			writeLimitError(ew, w, r, requestLimit)
+			return
+		}
+		if largeUpload(r) {
+			release := uploads.take(user.subject)
+			if release == nil {
+				writeLimitError(ew, w, r, uploadLimit)
+				return
+			}
+			defer release()
+		}
+		state := &requestState{principal: user}
+		// The RPC may acquire a download slot. Release it after Connect writes
+		// the response, including when the lookup fails or the client cancels.
+		defer func() {
+			if state.releaseDownload != nil {
+				state.releaseDownload()
+			}
+		}()
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestKey{}, state)))
 	})
 	return mux
 }
@@ -103,9 +136,12 @@ func authenticate(ctx context.Context, v validator, h http.Header, shareAppID, p
 func mapErrors(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, r connect.AnyRequest) (connect.AnyResponse, error) {
 		res, err := next(ctx, r)
+		var limit limitKind
 		switch {
 		case err == nil:
 			return res, nil
+		case errors.As(err, &limit):
+			return nil, limit.connectError(ctx)
 		case errors.Is(err, assistant.ErrInvalid), errors.Is(err, memory.ErrInvalid):
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid request"))
 		case errors.Is(err, assistant.ErrNotFound), errors.Is(err, memory.ErrNotFound):
@@ -257,7 +293,18 @@ func (s *service) SaveMemory(ctx context.Context, r *connect.Request[v1.SaveMemo
 }
 
 func (s *service) GetMemory(ctx context.Context, r *connect.Request[v1.GetMemoryRequest]) (*connect.Response[v1.GetMemoryResponse], error) {
-	m, content, err := s.memories.Get(ctx, owner(ctx), r.Msg.MemoryId)
+	state := caller(ctx)
+	size, err := s.memories.ContentSize(ctx, state.subject, r.Msg.MemoryId)
+	if err != nil {
+		return nil, err
+	}
+	if size > largeTransferBytes {
+		state.releaseDownload = s.downloads.take(state.subject)
+		if state.releaseDownload == nil {
+			return nil, downloadLimit
+		}
+	}
+	m, content, err := s.memories.Get(ctx, state.subject, r.Msg.MemoryId)
 	if err != nil {
 		return nil, err
 	}

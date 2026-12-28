@@ -252,6 +252,7 @@ test("a hosted console calls its API with the access token only", async () => {
 test("navigation and routes contain only the pages that the host offers", async () => {
   open("#!/health");
   await screen.findByText("https://api.example/v1");
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
   const nav = screen.getByRole("navigation", { name: "Workspace" });
   expect(
     within(nav)
@@ -273,6 +274,11 @@ test("navigation and routes contain only the pages that the host offers", async 
   fireEvent.click(within(nav).getByRole("button", { name: "Installations" }));
   await screen.findByText("Managed installations");
   expect(window.location.hash).toBe("#!/installations");
+  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  expect(screen.queryByText(/^Updated /)).toBeNull();
+  fireEvent.click(within(nav).getByRole("button", { name: "Overview" }));
+  await screen.findByText("https://api.example/v1");
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
 });
 
 test("Accounts and price reviews need the permission of the host", async () => {

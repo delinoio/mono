@@ -45,6 +45,9 @@ function StatusBadge({ org }: { org: LinkedOrganization }) {
         });
   return (
     <Badge
+      className={
+        reason === undefined ? undefined : "linked-organization-status"
+      }
       variant={
         status === BillingStatus.ALLOWED
           ? BadgeVariant.Success

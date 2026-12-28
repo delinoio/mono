@@ -35,6 +35,7 @@ const reasons: Record<SetupError, MessageKey> = {
   image_failed: "setup.imageFailed",
   impact_changed: "setup.changed",
   unavailable: "common.failed",
+  rate_limited: "common.rateLimited",
   limits: "setup.limitError",
   test_failed: "setup.testFailed",
   unauthenticated: "auth.expired",

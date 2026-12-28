@@ -173,6 +173,7 @@ main[data-status="done"] .notice {
 main[data-status="invalid"] .notice,
 main[data-status="expired"] .notice,
 main[data-status="failed"] .notice,
+main[data-status="rateLimited"] .notice,
 main[data-status="different"] .notice,
 main[data-status="retry"] .notice {
   background: var(--danger-bg);

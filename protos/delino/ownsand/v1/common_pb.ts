@@ -1267,8 +1267,8 @@ export enum BillingReason {
   BLOCKED = 2,
 
   /**
-   * Non-payment continued for 3 days. Running sandboxes are paused, and the
-   * data path is blocked too.
+   * Billing is suspended. Running sandboxes are paused and data-path
+   * requests are rejected.
    *
    * @generated from enum value: BILLING_REASON_SUSPENDED = 3;
    */

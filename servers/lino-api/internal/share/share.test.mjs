@@ -278,7 +278,7 @@ test("user approval binds the account and retries use stable IDs and exact attac
   );
 });
 
-test("the phone page requires review after sign-in and discarding a draft never uploads it", async (t) => {
+test("the phone page keeps its draft through sign-in and save failures and retries with the same IDs", async (t) => {
   const preview = [];
   const schedule = setTimeout;
   t.mock.method(globalThis, "setTimeout", (...args) =>
@@ -317,15 +317,23 @@ test("the phone page requires review after sign-in and discarding a draft never 
   const catalog = await asset("messages.json");
   const tEn = catalog.messages.en;
   const saved = [];
+  const rateLimit = { type: "delino.lino.v1.RateLimitDetail", value: "" };
+  const rejected = (details = []) =>
+    Response.json({ code: "resource_exhausted", details }, { status: 429 });
+  let signInFailure = rejected([rateLimit]);
+  let saveFailure = rejected([rateLimit]);
+  let nextLogin;
+  location.assign = (url) => (nextLogin = url);
   t.mock.method(globalThis, "fetch", async (url, options) => {
     if (url === "./config.json") return Response.json(config);
     if (url === "./messages.json") return Response.json(catalog);
     if (String(url) === config.logtoEndpoint + "/oidc/token")
       return Response.json({ access_token: "temporary" });
     if (url === "/delino.lino.v1.LinoService/GetHome")
-      return Response.json({ userId: "alice" });
+      return signInFailure ?? Response.json({ userId: "alice" });
     assert.equal(url, "/delino.lino.v1.LinoService/SaveMemory");
     saved.push(JSON.parse(options.body));
+    if (saved.length % 2 === 0 && saveFailure) return saveFailure;
     return Response.json({ memory: { memoryId: "saved" } });
   });
   const first = await capture(form());
@@ -340,19 +348,53 @@ test("the phone page requires review after sign-in and discarding a draft never 
   assert.equal(fields.heading.textContent, tEn.canceled);
   const second = await capture(form());
   tab.set("lino.share.draft", second);
-  const url = await authorizationURL(config, second);
+  nextLogin = await authorizationURL(config, second);
   location.hash = "";
-  location.search = "?code=code&state=" + url.searchParams.get("state");
-  await import("./assets/share.js?callback");
-  assert.deepEqual(history, ["/share/", "/share/"]);
+  const callback = (attempt) => {
+    location.search = "?code=code&state=" + nextLogin.searchParams.get("state");
+    return import(`./assets/share.js?callback=${attempt}`);
+  };
+  for (const [attempt, response, message] of [
+    ["typed-sign-in", signInFailure, tEn.rateLimited],
+    ["generic-sign-in", rejected(), tEn.failed],
+  ]) {
+    signInFailure = response;
+    await callback(attempt);
+    assert.equal(fields.message.textContent, message);
+    assert.equal(fields.primary.textContent, tEn.signIn);
+    assert.equal(preview[0], form().get("title"));
+    assert.equal(tab.get("lino.share.draft"), second);
+    assert.equal(saved.length, 0);
+    await fields.primary.onclick();
+  }
+  signInFailure = undefined;
+  await callback("first-save");
   assert.equal(fields.account.textContent, tEn.account + "\nalice");
   assert.equal(fields.primary.textContent, tEn.save);
   assert.equal(saved.length, 0);
+  for (const [attempt, response, message, writes] of [
+    ["typed-save", saveFailure, tEn.rateLimited, 2],
+    ["generic-save", rejected(), tEn.retry, 4],
+  ]) {
+    saveFailure = response;
+    await fields.primary.onclick();
+    assert.equal(fields.message.textContent, message);
+    assert.equal(fields.primary.textContent, tEn.signIn);
+    assert.equal(preview[0], form().get("title"));
+    assert.equal(tab.get("lino.share.draft"), second);
+    assert.equal(saved.length, writes);
+    await fields.primary.onclick();
+    await callback(attempt);
+  }
+  saveFailure = undefined;
   await fields.primary.onclick();
-  assert.equal(saved.length, 2);
+  assert.equal(saved.length, 6);
+  assert.deepEqual(saved.slice(0, 2), saved.slice(2, 4));
+  assert.deepEqual(saved.slice(0, 2), saved.slice(4));
   assert.equal(fields.heading.textContent, tEn.done);
   assert.equal(tab.size, 0);
   assert.equal(preview.length, 0);
+  assert.deepEqual(history, Array(6).fill("/share/"));
 });
 
 test("the redesigned share shell updates status attributes and item classes", async (t) => {

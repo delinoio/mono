@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 import { claim, discard, load, prune } from "./drafts.js";
-import { authorizationURL, forgetFlow, json, signIn } from "./auth.js";
+import {
+  authorizationURL,
+  forgetFlow,
+  json,
+  RateLimitError,
+  signIn,
+} from "./auth.js";
 
 const query = new URLSearchParams(location.search);
 const incoming = location.hash.slice(1);
@@ -125,9 +131,14 @@ primary.onclick = async () => {
       return;
     }
     status = "different";
-  } catch {
+  } catch (error) {
     if (handle !== current) return;
-    status = account ? "retry" : "failed";
+    status =
+      error instanceof RateLimitError
+        ? "rateLimited"
+        : account
+          ? "retry"
+          : "failed";
   }
   account = null;
   render();
@@ -182,9 +193,9 @@ async function start() {
       if (!draft) return;
       if (draft.owner && draft.owner !== result.userId) status = "different";
       else account = result;
-    } catch {
+    } catch (error) {
       if (!draft) return;
-      status = "failed";
+      status = error instanceof RateLimitError ? "rateLimited" : "failed";
     }
   }
   render();

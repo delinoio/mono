@@ -24,6 +24,8 @@ The share client ID and `lino:share` must appear together on a verified user tok
 
 The public GET endpoint `/share/config.json` returns only the tenant origin and public client ID. Static GET and HEAD routes return only the bundled files. The service worker handles incoming shares within `/share/`. A POST that reaches the server gets a 405 response without parsing or storing the draft. An explicit save uses the existing authenticated `SaveMemory` RPC. Never log callback parameters, shared material or request bodies. The page blocks framing and inline scripts and limits network requests to this origin and the configured Logto tenant.
 
+If `GetHome` during sign-in or `SaveMemory` returns `resource_exhausted` with `RateLimitDetail`, keep the pending draft and tell the user to wait, sign in and retry. A save retry keeps the same owner and request IDs, including when some items already saved. Other errors keep their existing messages.
+
 ### Personal API
 
 - `GetHome` reads the conversation, tasks and their histories, briefings, preferences and execution settings. `SendMessage` records a request and wakes the worker. A caller supplies the same UUID v7 request ID for each retry.
@@ -31,6 +33,14 @@ The public GET endpoint `/share/config.json` returns only the tenant origin and 
 - `ConfigureExecution` records a SandRun organization, runner profile and SandCrew vendor. SandCrew authorizes the request for the acting owner when it starts a session. The caller sets up vendor credentials directly with SandCrew.
 - `SaveMemory`, `GetMemory`, `ListMemories`, `UpdateMemory` and `DeleteMemory` manage the owner's private evidence. A save alone requests no action. Update replaces the user note and related IDs while preserving the original. The client removes an unwanted link by omitting its ID.
 - New entities and idempotency keys use UUID v7. Invalid requests, absent records and reused IDs with a different payload return Connect errors. A missed check remains distinct from a successful check that found no change.
+
+### Request limits
+
+After authentication, all RPCs count against 120 requests per minute per Logto subject, with a burst of 60. The app and the share page share the same allowance for the same subject. Unauthenticated and unauthorized calls do not consume it.
+
+The service allows two large uploads and two large downloads per subject, and eight of each across the service. Uploads take a slot before the service reads a body larger than 1 MiB or a body with an unknown length or non-identity HTTP or gRPC encoding. A `GetMemory` download takes a slot if the owner's original exceeds 1 MiB. The service checks ownership and size before fetching the bytes. An absent or unowned item returns `not_found`.
+
+Transfers hold their slots until the handler finishes writing the response or returns on cancellation. These limits apply within the single API process. Requests that exceed a limit receive `resource_exhausted` with `delino.lino.v1.RateLimitDetail` immediately, with no queue or change to stored data.
 
 ## Storage
 
@@ -48,7 +58,7 @@ Only a verified Logto user access token grants access. The subject comes from th
 
 ## Logging
 
-Structured logs record startup, shutdown, migration and worker failures. They omit secrets, user content, file names, prompts, model output, and database and RPC error text that could carry these values.
+Structured logs record startup, shutdown, migration and worker failures. Rate-limit logs identify only the limit kind. Logs omit secrets, user content, file names, prompts, model output, and database and RPC error text that could carry these values.
 
 ## Build and Test
 

@@ -13,4 +13,6 @@ Review the account and the items. Confirm only if both are correct. Otherwise di
 
 If some items fail, retry with the same account. Discarding a draft does not undo successful saves. If the tab closed or the draft expired, check **Memories** first and share only the missing items again.
 
+If Lino reports too many requests, wait a moment before retrying. On the share page, sign in again and retry the save from the same draft. Items already saved will not be duplicated.
+
 If Lino is not a share destination, check that the browser supports sharing to installed web apps. You can also paste the link or add the file in [Chat](/guide/lino/memories). The mobile app can manage tasks and briefings, but only the macOS and Windows apps can set up a computer.

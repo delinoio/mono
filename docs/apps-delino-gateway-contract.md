@@ -107,6 +107,8 @@ With a host, the console sends each request to the host's origin with only a bea
 
 When the host supplies an `organizationId` (embedded mode), the console omits its sticky top bar and renders a non-sticky workspace utility strip with the workspace picker, status indicator and refresh control. On compact viewports (900 px or less), the embedded console replaces the sidebar with a modal slide-in navigation drawer, bridges drawer registration, toggling and open state through the `delino:mobile-nav-register`, `delino:mobile-nav-toggle`, `delino:mobile-nav-state` and `delino:mobile-nav-host-ready` window events, and keeps a local navigation trigger in the utility strip until the host signals readiness through `delino:mobile-nav-host-ready` or cancels `delino:mobile-nav-register`. After that, the host trigger is the only navigation trigger, and closing the drawer without a page change returns focus to the control that had it when the drawer opened.
 
+Once [Installations](apps-delino-gateway-cloud-foundation.md#interfaces-and-contracts) opens, its page supplies the visible refresh control and status for the installation list.
+
 The self-hosted build sets no host. Its pages and same-origin requests stay as this contract describes them.
 
 ## Localization

@@ -12,6 +12,8 @@ You need access to a Lino build to follow these steps. To save a note without in
 
 ## What to do next
 
+If Lino reports too many requests, wait a moment before trying again.
+
 - [Find and edit memories](/guide/lino/memories) and distinguish your notes from an assistant's interpretation.
 - [Share from a phone](/guide/lino/sharing) and recover a partially saved draft.
 - [Set up a computer](/guide/lino/computer) for model turns. Chat only does not supply execution capacity.

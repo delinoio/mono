@@ -53,7 +53,7 @@ For SandRun, SandFlow and Gateway Cloud, open **Organizations** in Delino Accoun
 To change the OwnSand billing account:
 
 1. In the OwnSand console, open **Settings**, then **Billing & Usage**.
-2. Select **Unlink billing account** and confirm. OwnSand blocks the organization immediately.
+2. Select **Unlink billing account** and confirm. OwnSand blocks the organization immediately. Removing another billing link less than 30 days after the last removal suspends the organization immediately. Otherwise, an organization in good standing has 72 hours before suspension.
 3. Select **Link a billing account** and choose the new billing account. If it has an active subscription and credit, OwnSand removes the block.
 
 Usage from before the change stays on the previous billing account.

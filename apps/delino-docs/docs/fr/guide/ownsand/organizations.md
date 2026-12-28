@@ -75,7 +75,7 @@ Vous ne pouvez pas restaurer une clé révoquée.
 
 Sous **Paramètres** → **Membres**, le propriétaire peut transférer l’équipe à un autre membre. L’ancien propriétaire devient administrateur de l’organisation. Vérifiez les accès aux produits après le transfert.
 
-**Avertissement :** Le transfert de la propriété dissocie le compte de facturation. L’organisation reste bloquée jusqu’à ce que le nouveau propriétaire associe un compte de facturation. Si aucun compte n’est associé au bout de 3 jours, OwnSand met en pause les bacs à sable en cours d’exécution.
+**Avertissement :** Le transfert de la propriété dissocie le compte de facturation. L’organisation reste bloquée jusqu’à ce que le nouveau propriétaire associe un compte de facturation. Si un compte de facturation est de nouveau dissocié moins de 30 jours après la dernière dissociation, l’organisation est immédiatement suspendue. Dans les autres cas, une organisation à jour de ses paiements dispose de 72 heures avant la suspension. Lorsqu’OwnSand suspend l’organisation, il met en pause les bacs à sable en cours d’exécution et refuse les commandes et les transferts de fichiers.
 
 ### Supprimer l’organisation
 

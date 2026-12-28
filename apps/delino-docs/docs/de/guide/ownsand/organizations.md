@@ -75,7 +75,7 @@ Sie können einen widerrufenen Schlüssel nicht wiederherstellen.
 
 Unter **Einstellungen** → **Mitglieder** kann der Inhaber das Team an ein anderes Mitglied übertragen. Der bisherige Inhaber wird Administrator der Organisation. Prüfen Sie anschließend die Produktzugriffe.
 
-**Warnung:** Beim Übertragen der Inhaberschaft wird die Verknüpfung mit dem Abrechnungskonto aufgehoben. Die Organisation bleibt gesperrt, bis der neue Inhaber ein Abrechnungskonto verknüpft. Wenn nach 3 Tagen noch keine Verknüpfung besteht, pausiert OwnSand die laufenden Sandboxes.
+**Warnung:** Beim Übertragen der Inhaberschaft wird die Verknüpfung mit dem Abrechnungskonto aufgehoben. Die Organisation bleibt gesperrt, bis der neue Inhaber ein Abrechnungskonto verknüpft. Wird die Verknüpfung mit einem Abrechnungskonto weniger als 30 Tage nach der letzten Aufhebung erneut aufgehoben, wird die Organisation sofort ausgesetzt. Andernfalls hat eine Organisation mit aktiver Abrechnung 72 Stunden Zeit, bevor sie ausgesetzt wird. Setzt OwnSand die Organisation aus, pausiert es laufende Sandboxes und lehnt Befehle und Dateiübertragungen ab.
 
 ### Organisation löschen
 

@@ -13,4 +13,6 @@ Revise la cuenta y los elementos. Confirme solo si ambos son correctos. De lo co
 
 Si no se guardan algunos elementos, vuelva a intentarlo con la misma cuenta. Descartar un borrador no deshace los guardados que se hayan completado correctamente. Si se cerró la pestaña o caducó el borrador, consulte primero **Recuerdos** y vuelva a compartir solo los elementos que falten.
 
+Si Lino indica que hay demasiadas solicitudes, espere un momento antes de volver a intentarlo. En la página para compartir, inicie sesión de nuevo y vuelva a guardar el mismo borrador. Los elementos ya guardados no se duplicarán.
+
 Si Lino no aparece como destino para compartir, compruebe que el navegador permita compartir con aplicaciones web instaladas. También puede pegar el enlace o añadir el archivo en [Chat](/es/guide/lino/memories). La aplicación móvil permite gestionar tareas y resúmenes informativos, pero solo las aplicaciones para macOS y Windows permiten configurar un equipo.

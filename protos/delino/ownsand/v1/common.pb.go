@@ -1413,8 +1413,8 @@ const (
 	// The linked billing account has no active subscription or a balance of
 	// zero or less. Resource creation is blocked.
 	BillingReason_BILLING_REASON_BLOCKED BillingReason = 2
-	// Non-payment continued for 3 days. Running sandboxes are paused, and the
-	// data path is blocked too.
+	// Billing is suspended. Running sandboxes are paused and data-path
+	// requests are rejected.
 	BillingReason_BILLING_REASON_SUSPENDED BillingReason = 3
 )
 

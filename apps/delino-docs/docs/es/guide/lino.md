@@ -12,6 +12,8 @@ Para seguir estos pasos, necesita acceso a una versión de Lino. Si desea guarda
 
 ## Próximos pasos
 
+Si Lino indica que hay demasiadas solicitudes, espere un momento antes de volver a intentarlo.
+
 - [Buscar y editar recuerdos](/es/guide/lino/memories) y distinguir sus notas de la interpretación de un asistente.
 - [Compartir desde un teléfono](/es/guide/lino/sharing) y recuperar un borrador guardado parcialmente.
 - [Configurar un equipo](/es/guide/lino/computer) para los turnos del modelo. El modo Solo chatear no proporciona capacidad de ejecución.

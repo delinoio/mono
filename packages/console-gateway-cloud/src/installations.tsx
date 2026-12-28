@@ -25,7 +25,6 @@ import {
   type ReactNode,
   type SubmitEvent,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -37,7 +36,7 @@ import "./installations.css";
 /** One page of `GetInstallation` holds at most this many usage hours. */
 const USAGE_PAGE = 168;
 
-/** The largest policy that the API accepts, in bytes. */
+/** The largest policy that the API accepts, in UTF-8 bytes. */
 const POLICY_LIMIT = 2 << 20;
 
 /** The longest installation name that the API accepts, in UTF-8 bytes. */
@@ -114,24 +113,20 @@ function useLeaseExpiry(installations: readonly Installation[]) {
 
 export function InstallationsPage({
   apiOrigin,
-  refreshed,
+  refreshDirectory,
 }: {
   apiOrigin: string;
-  /** Changes each time the user refreshes the console. */
-  refreshed: unknown;
+  refreshDirectory: () => void;
 }) {
-  const { t } = useI18n();
-  const { data, error, isPending, refetch } = useQuery(
+  const { lang, t } = useI18n();
+  const { data, dataUpdatedAt, error, fetchStatus, refetch } = useQuery(
     CloudService.method.listInstallations,
   );
   const [dialog, setDialog] = useState<DialogState>();
-  const [shown, setShown] = useState(refreshed);
-  const reload = useEffectEvent(() => {
-    if (shown === refreshed) return;
-    setShown(refreshed);
-    void refetch();
-  });
-  useEffect(() => reload(), [refreshed]);
+  function refresh() {
+    refreshDirectory();
+    void refetch({ cancelRefetch: false });
+  }
 
   const installations = data?.installations ?? [];
   const openDialog =
@@ -146,6 +141,14 @@ export function InstallationsPage({
         }
       : dialog;
   useLeaseExpiry(installations);
+  const refreshing = fetchStatus !== "idle";
+  const stale = Boolean(error && data);
+  const status = refreshing
+    ? t(data ? "access.refreshing" : "cloud.loadingInstallations")
+    : stale
+      ? t("common.stale")
+      : undefined;
+  const updated = data ? new Date(dataUpdatedAt) : undefined;
   return (
     <>
       <div className="page-header">
@@ -154,8 +157,41 @@ export function InstallationsPage({
             {t("page.installations")}
           </h1>
           <p id="description">{t("page.installationsDescription")}</p>
+          {(status || updated) && (
+            <div
+              className={`status-pill installation-refresh-status ${
+                refreshing
+                  ? "status-pill-loading"
+                  : stale
+                    ? "status-pill-stale"
+                    : ""
+              }`}
+              role="status"
+            >
+              <span className="status-dot" aria-hidden="true" />
+              <span>
+                {status}
+                {status && updated && " · "}
+                {updated && (
+                  <time dateTime={updated.toISOString()}>
+                    {t("workspace.updatedAt", {
+                      time: updated.toLocaleTimeString(lang),
+                    })}
+                  </time>
+                )}
+              </span>
+            </div>
+          )}
         </div>
         <div className="page-primary-action">
+          <button
+            type="button"
+            className="secondary"
+            disabled={refreshing}
+            onClick={refresh}
+          >
+            {t("workspace.refresh")}
+          </button>
           <button
             type="button"
             className="primary"
@@ -170,11 +206,7 @@ export function InstallationsPage({
           {errorMessage(error, t)}
         </p>
       )}
-      {isPending ? (
-        <p className="caption" role="status">
-          {t("cloud.loadingInstallations")}
-        </p>
-      ) : installations.length === 0 && !error ? (
+      {data && installations.length === 0 ? (
         <EmptyState
           title={t("cloud.noInstallations")}
           description={t("cloud.noInstallationsHelp")}
@@ -572,10 +604,14 @@ export function checkPolicy(text: string): string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new FormError("cloud.policyNotObject");
   }
-  if (new TextEncoder().encode(text).length > POLICY_LIMIT) {
+  if (!fitsPolicyLimit(text)) {
     throw new FormError("cloud.policyTooLarge");
   }
   return text;
+}
+
+function fitsPolicyLimit(text: string): boolean {
+  return new TextEncoder().encode(text).length <= POLICY_LIMIT;
 }
 
 function PublishPolicy({
@@ -607,7 +643,11 @@ function PublishPolicy({
         {t("cloud.loadingPolicy")}
       </p>
     );
-  const { version } = data.installation;
+  const {
+    installation: { version },
+    configurationJson,
+  } = data;
+  const formatted = formatPolicy(configurationJson);
   return (
     <DialogForm
       submit={t("cloud.publishPolicy")}
@@ -629,7 +669,9 @@ function PublishPolicy({
           required
           rows={14}
           spellCheck={false}
-          defaultValue={formatPolicy(data.configurationJson)}
+          defaultValue={
+            fitsPolicyLimit(formatted) ? formatted : configurationJson
+          }
           placeholder={`{\n  "<${t("cloud.localWorkspaceId")}>": { … }\n}`}
         />
       </label>

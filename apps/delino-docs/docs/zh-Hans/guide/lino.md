@@ -12,6 +12,8 @@ Lino 是一款个人助理。您可以先保存收据，日后根据线索找到
 
 ## 后续操作
 
+如果 Lino 提示请求过多，请稍等片刻再试。
+
 - [查找和编辑记忆](/zh-Hans/guide/lino/memories)，区分您自己的笔记和助理的解读。
 - [从手机分享](/zh-Hans/guide/lino/sharing)，恢复仅保存了部分内容的草稿。
 - [设置计算机](/zh-Hans/guide/lino/computer)以运行模型交互轮次。仅聊天模式不提供执行能力。

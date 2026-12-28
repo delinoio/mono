@@ -34,8 +34,8 @@ const (
 	BillingPhase_BILLING_PHASE_ALLOWED BillingPhase = 1
 	// Non-payment: the control plane rejects resource creation.
 	BillingPhase_BILLING_PHASE_BLOCKED BillingPhase = 2
-	// Non-payment for 3 days: running sandboxes are paused, and the data path
-	// is rejected too.
+	// Running sandboxes are paused and data-path requests are rejected.
+	// Suspension follows 72 hours of non-payment or a repeated unlink.
 	BillingPhase_BILLING_PHASE_SUSPENDED BillingPhase = 3
 )
 
@@ -210,12 +210,11 @@ type OrganizationBilling struct {
 	Reason BillingReason `protobuf:"varint,2,opt,name=reason,proto3,enum=delino.ownsand.v1.BillingReason" json:"reason,omitempty"`
 	// True when the organization is linked to a billing account.
 	Linked bool `protobuf:"varint,3,opt,name=linked,proto3" json:"linked,omitempty"`
-	// Start of the non-payment. Set for BLOCKED and SUSPENDED. For an
-	// organization without a link, the time when the link went missing: its
-	// creation, its unlink or ownership transfer, or the billing launch for an
-	// organization that existed before. When the organization was already in
-	// non-payment at that time, the earlier start is kept, so unlinking or
-	// relinking never restarts the 3-day period.
+	// Start of the block, set for BLOCKED and SUSPENDED. For an organization
+	// without a billing link, this starts at creation, billing launch for a
+	// preexisting organization, or link removal. An earlier non-payment start
+	// is retained. On a repeat unlink within 30 days, the start moves back
+	// as needed to place the suspension deadline at the unlink time.
 	BlockedSince *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=blocked_since,json=blockedSince,proto3" json:"blocked_since,omitempty"`
 	// blocked_since plus 3 days: when a BLOCKED organization becomes
 	// SUSPENDED, or became SUSPENDED. Set for BLOCKED and SUSPENDED.

@@ -75,7 +75,7 @@ Não é possível restaurar uma chave revogada.
 
 Em **Configurações** → **Membros**, o proprietário pode transferir a equipe para outro membro. O antigo proprietário passa a ser administrador da organização. Verifique o acesso aos produtos após a transferência.
 
-**Aviso:** Transferir a propriedade desvincula a conta de faturamento. A organização fica bloqueada até que o novo proprietário vincule uma conta de faturamento. Após 3 dias sem vínculo, o OwnSand pausa os sandboxes em execução.
+**Aviso:** Transferir a propriedade desvincula a conta de faturamento. A organização fica bloqueada até que o novo proprietário vincule uma conta de faturamento. Se uma conta de faturamento for desvinculada antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão. Quando o OwnSand suspende a organização, ele pausa os sandboxes em execução e rejeita comandos e transferências de arquivos.
 
 ### Excluir a organização
 

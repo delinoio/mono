@@ -64,8 +64,11 @@ export default function GatewayCloud(props: Props) {
       actions: HOSTED_ACTIONS,
       accountUrl: ACCOUNTS_URL,
       onDirectoryFailure: () => current.current.onReset(),
-      installations: (refreshed) => (
-        <InstallationsPage apiOrigin={origin} refreshed={refreshed} />
+      installations: (refreshDirectory) => (
+        <InstallationsPage
+          apiOrigin={origin}
+          refreshDirectory={refreshDirectory}
+        />
       ),
     });
     void loadInitialLanguage().then(

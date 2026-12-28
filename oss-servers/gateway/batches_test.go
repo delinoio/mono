@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,7 +18,9 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
+	"github.com/delinoio/mono/oss-servers/gateway/ledger"
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
+	"github.com/jackc/pgx/v5"
 )
 
 const batchOutput = `{"custom_id":"1","response":{"status_code":200,"body":{"usage":{"prompt_tokens":1}}}}` + "\n"
@@ -499,5 +502,50 @@ func TestBatchMediaUsage(t *testing.T) {
 				t.Fatal("settlement", held, used, records)
 			}
 		})
+	}
+}
+
+func TestBatchUnsettleableReportDoesNotWrite(t *testing.T) {
+	t.Parallel()
+	name := newID()
+	g, owner, _ := operationTestInstallation(t, name)
+	ctx := t.Context()
+	const batch, request = "batch_unsettleable", "request_unsettleable"
+	if err := g.db.Update(ctx, func(s *state) error {
+		s.Batches = map[string]metering.Record{batch: {
+			ID: request, Workspace: owner.Workspace,
+			Usage: metering.Usage{Images: 2},
+			Price: metering.Price{InputUSD: "0.000001", OutputUSD: "0.000002", ImageUSD: "0.0001"},
+		}}
+		s.Ledger.Active = map[string]ledger.Reservation{request: {Workspace: owner.Workspace, Uncertain: true}}
+		s.Requests = map[string]*trace{request: {ID: request, Workspace: owner.Workspace, Unsettled: true}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(ctx, os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	payload := func() []byte {
+		t.Helper()
+		var data []byte
+		if err := conn.QueryRow(ctx, "SELECT payload FROM delino_gateway_state WHERE installation=$1", name).Scan(&data); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	before := payload()
+	// The normal HTTP request lifecycle takes separate writes. Exercise the
+	// per-batch settlement boundary to observe only its state rewrites.
+	const report = `{"id":"` + batch + `","status":"completed","request_counts":{"total":2,"completed":1,"failed":1},"usage":{"input_tokens":1000,"output_tokens":500}}`
+	for range 3 {
+		g.settleBatches(ctx, owner.Workspace, []byte(report))
+		g.settleBatches(ctx, owner.Workspace, []byte(`{"data":[`+report+`]}`))
+	}
+	// Every state UPDATE generates fresh ciphertext, even for identical state.
+	if !bytes.Equal(before, payload()) {
+		t.Fatal("settling an incomplete media report rewrote the installation state")
 	}
 }

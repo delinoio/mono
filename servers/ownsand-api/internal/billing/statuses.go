@@ -412,7 +412,7 @@ func (s *Statuses) Advance(ctx context.Context) error {
 		for _, st := range due {
 			next := st
 			next.Phase = PhaseSuspended
-			if err := writeStatus(ctx, tx, next, now); err != nil {
+			if err := writeStatus(ctx, tx, next, now, nil); err != nil {
 				return err
 			}
 			changes = append(changes, Change{OrganizationID: st.OrganizationID, BillingAccountID: st.BillingAccountID, From: PhaseBlocked, To: PhaseSuspended,

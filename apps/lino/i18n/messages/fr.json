@@ -8,6 +8,7 @@
   "common.refresh": "Actualiser",
   "common.retry": "Réessayer",
   "common.failed": "Cette action a échoué. Vérifiez votre connexion et réessayez.",
+  "common.rateLimited": "Trop de requêtes. Patientez un instant et réessayez.",
   "common.stale": "Impossible d’actualiser les résultats. Les derniers résultats disponibles sont affichés.",
   "common.save": "Enregistrer",
   "common.saved": "Enregistré",

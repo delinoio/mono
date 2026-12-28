@@ -167,7 +167,7 @@ func waitForBillingState(parent context.Context, want ownsandv1.SandboxState, re
 // control plane and agent with a fake Delino Accounts: a block rejects
 // resource creation, a suspension pauses the running sandbox and rejects the
 // data path, the recovery resumes it, and an unlink blocks with
-// ACCOUNT_REQUIRED.
+// ACCOUNT_REQUIRED. An unlink after a paying relink suspends immediately.
 func TestBillingBlockSuspendRecover(t *testing.T) {
 	t.Parallel()
 	s := newStack(t)
@@ -261,11 +261,16 @@ func TestBillingBlockSuspendRecover(t *testing.T) {
 		t.Fatalf("CreateEnrollmentToken after the recovery: %v", err)
 	}
 
-	// Unlink: blocked with ACCOUNT_REQUIRED at once.
-	if _, err := billingSvc.UnlinkBillingAccount(ctx, connect.NewRequest(&ownsandv1.UnlinkBillingAccountRequest{OrganizationId: s.orgID})); err != nil {
-		t.Fatalf("UnlinkBillingAccount: %v", err)
+	unlink := func() *ownsandv1.OrganizationBilling {
+		t.Helper()
+		if _, err := billingSvc.UnlinkBillingAccount(ctx, connect.NewRequest(&ownsandv1.UnlinkBillingAccountRequest{OrganizationId: s.orgID})); err != nil {
+			t.Fatalf("UnlinkBillingAccount: %v", err)
+		}
+		return status()
 	}
-	if b := status(); b.GetPhase() != ownsandv1.BillingPhase_BILLING_PHASE_BLOCKED || b.GetReason() != ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED || b.GetLinked() {
+	// First removal gives an allowed organization 72 hours.
+	if b := unlink(); b.GetPhase() != ownsandv1.BillingPhase_BILLING_PHASE_BLOCKED || b.GetReason() != ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED || b.GetLinked() ||
+		b.GetSuspendTime().AsTime().Sub(b.GetBlockedSince().AsTime()) != 72*time.Hour {
 		t.Fatalf("unlinked status = %v", b)
 	}
 	if got := billingReason(t, createToken()); got != ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED {
@@ -274,6 +279,28 @@ func TestBillingBlockSuspendRecover(t *testing.T) {
 	if _, _, linked := s.accounts.Link(s.orgID); linked {
 		t.Fatal("the fake Delino Accounts still has the link")
 	}
+	if b := s.linkBilling(ctx); b.GetPhase() != ownsandv1.BillingPhase_BILLING_PHASE_ALLOWED {
+		t.Fatalf("status after paying relink = %v", b)
+	}
+	before := time.Now().Truncate(time.Microsecond)
+	repeated := unlink()
+	if repeated.GetPhase() != ownsandv1.BillingPhase_BILLING_PHASE_SUSPENDED || repeated.GetLinked() ||
+		repeated.GetSuspendTime().AsTime().Before(before) || repeated.GetSuspendTime().AsTime().After(time.Now()) {
+		t.Fatalf("status after repeat unlink = %v", repeated)
+	}
+	retried := unlink()
+	if !retried.GetSuspendTime().AsTime().Equal(repeated.GetSuspendTime().AsTime()) {
+		t.Fatalf("suspension deadline after retry = %v, before %v", retried.GetSuspendTime(), repeated.GetSuspendTime())
+	}
+	if got := billingReason(t, authorizeExec()); got != ownsandv1.BillingReason_BILLING_REASON_SUSPENDED {
+		t.Fatalf("AuthorizeRelay after repeat unlink reason = %v", got)
+	}
+	waitState(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	if b := s.linkBilling(ctx); b.GetPhase() != ownsandv1.BillingPhase_BILLING_PHASE_ALLOWED {
+		t.Fatalf("status after second paying relink = %v", b)
+	}
+	waitState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+
 	// The log scanner stores the records asynchronously, so wait for them.
 	s.requireAPILogMessages(ctx, t, "billing_sandbox_paused", "billing_sandbox_resumed")
 }

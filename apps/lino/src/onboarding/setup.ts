@@ -15,6 +15,7 @@ import {
   OrganizationService,
   type Organization,
 } from "@delino/ownsand-protos/v1/organization_pb";
+import { isRateLimited } from "../ipc.ts";
 import {
   checkLimits,
   prepareDevice,
@@ -41,6 +42,7 @@ function classify(error: unknown): SetupError {
     return error as SetupError;
   if (error === "enrollment_token_invalid" || error === "missing_token")
     return "enrollment_failed";
+  if (isRateLimited(error)) return "rate_limited";
   if (error instanceof ConnectError) {
     if (error.code === Code.Unauthenticated) return "unauthenticated";
     if (error.code === Code.PermissionDenied) return "permission_denied";

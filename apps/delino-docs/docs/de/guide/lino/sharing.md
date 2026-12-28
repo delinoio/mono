@@ -13,4 +13,6 @@ Bei beiden Methoden gilt eine Größenbeschränkung von 16 MiB pro Datei und 32 
 
 Wenn das Speichern einzelner Elemente fehlschlägt, versuchen Sie es mit demselben Konto erneut. Wenn Sie einen Entwurf verwerfen, bleiben bereits gespeicherte Elemente erhalten. Falls der Tab geschlossen wurde oder der Entwurf abgelaufen ist, sehen Sie zuerst unter **Erinnerungen** nach und teilen Sie nur die fehlenden Elemente erneut.
 
+Wenn Lino meldet, dass zu viele Anfragen eingegangen sind, warten Sie einen Moment und versuchen Sie es erneut. Melden Sie sich auf der Freigabeseite erneut an und speichern Sie denselben Entwurf noch einmal. Bereits gespeicherte Elemente werden nicht doppelt gespeichert.
+
 Wenn Lino nicht als Freigabeziel angezeigt wird, prüfen Sie, ob der Browser das Teilen mit installierten Web-Apps unterstützt. Sie können den Link auch im [Chat](/de/guide/lino/memories) einfügen oder dort die Datei hinzufügen. In der mobilen App können Sie Aufgaben und Briefings verwalten, einen Computer können Sie jedoch nur mit der App für macOS oder Windows einrichten.

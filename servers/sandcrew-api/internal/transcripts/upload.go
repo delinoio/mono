@@ -125,7 +125,12 @@ func (u *ChunkUploader) record(ctx context.Context, session string) (upload, err
 		if err != nil || org == "" {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT sequence,event FROM transcript_tail WHERE session_id=$1 ORDER BY sequence LIMIT $2`, session, FlushEvents)
+		// The collector stores compact JSON without a newline. Count the newline
+		// added below so Postgres stops sending rows at the same chunk boundary.
+		rows, err := tx.Query(ctx, `SELECT sequence,event FROM (
+ SELECT sequence,event,sum(size+1) OVER (ORDER BY sequence)-(size+1) AS preceding_bytes
+ FROM (SELECT sequence,event,size FROM transcript_tail WHERE session_id=$1 ORDER BY sequence LIMIT $2) t
+ ) p WHERE preceding_bytes<$3 ORDER BY sequence`, session, FlushEvents, FlushBytes)
 		if err != nil {
 			return err
 		}
