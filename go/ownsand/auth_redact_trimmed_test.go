@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -173,6 +176,62 @@ func TestRedactingConnRedactsTrimmedForm(t *testing.T) {
 		if !errors.As(err, &ce) || ce.Code() != connect.CodeResourceExhausted || !connect.IsWireError(err) || ce.Meta().Get("X-Test") != "1" {
 			t.Errorf("%s: code, wire flag or metadata lost: %v", name, err)
 		}
+	}
+}
+
+func TestConcurrentCleanStreamReceive(t *testing.T) {
+	t.Parallel()
+	const procedure = "/test.StreamService/Stream"
+	const streams = 8
+	server := httptest.NewServer(connect.NewServerStreamHandler(procedure,
+		func(_ context.Context, _ *connect.Request[emptypb.Empty], stream *connect.ServerStream[emptypb.Empty]) error {
+			return stream.Send(&emptypb.Empty{})
+		},
+	))
+	t.Cleanup(server.Close)
+	for _, tc := range []struct{ name, token string }{
+		{name: "credential", token: testAPIKey},
+		{name: "no credential"},
+		{name: "credential matches EOF message", token: "EOF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &Client{credential: staticCredential(tc.token), logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			rpc := connect.NewClient[emptypb.Empty, emptypb.Empty](server.Client(), server.URL+procedure,
+				connect.WithInterceptors(&authInterceptor{client: client}))
+			var ready, done sync.WaitGroup
+			ready.Add(streams)
+			receiveEOF := make(chan struct{})
+			for range streams {
+				done.Go(func() {
+					stream, err := rpc.CallServerStream(t.Context(), connect.NewRequest(&emptypb.Empty{}))
+					if err != nil {
+						ready.Done()
+						t.Errorf("open stream: %v", err)
+						return
+					}
+					defer stream.Close()
+					conn, err := stream.Conn()
+					if err == nil {
+						err = conn.Receive(&emptypb.Empty{})
+					}
+					ready.Done()
+					if err != nil {
+						t.Errorf("receive first message: %v", err)
+						return
+					}
+					<-receiveEOF
+					err = conn.Receive(&emptypb.Empty{})
+					if !errors.Is(err, io.EOF) {
+						t.Errorf("end of stream: got %v, want EOF", err)
+					} else if tc.token != "" && strings.Contains(err.Error(), tc.token) {
+						t.Error("end of stream contains the fixture credential")
+					}
+				})
+			}
+			ready.Wait()
+			close(receiveEOF)
+			done.Wait()
+		})
 	}
 }
 
@@ -356,6 +415,22 @@ func TestRedactingConnScrubsStructuredErrorFields(t *testing.T) {
 			_ = name
 		}
 	}
+}
+
+func TestRedactingConnScrubsStructuredErrorWrappingEOF(t *testing.T) {
+	t.Parallel()
+	conn := &redactingConn{
+		StreamingClientConn: &stubStream{err: fmt.Errorf("%w: %w", io.EOF, leakyError(t, false))},
+		client:              &Client{logger: slog.New(slog.NewTextHandler(io.Discard, nil))},
+		token:               paddedKey,
+		ctx:                 t.Context(),
+	}
+	err := conn.Receive(nil)
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("wrapped EOF lost: %v", err)
+	}
+	assertNoCredential(t, err)
+	assertSafeStructureKept(t, err, false)
 }
 
 func TestAuthInterceptorScrubsStructuredUnaryErrorFields(t *testing.T) {
