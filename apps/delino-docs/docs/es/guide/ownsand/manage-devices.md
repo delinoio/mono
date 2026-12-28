@@ -6,11 +6,11 @@ El propietario y los [administradores](/es/guide/ownsand/organizations#roles) de
 
 La lista de dispositivos de la consola y `delino ownsand device list` muestran estos estados:
 
-| Estado       | Significado                                                                                            |
-| ------------ | ------------------------------------------------------------------------------------------------------ |
-| En línea     | El agente está conectado. El dispositivo puede recibir sandboxes si sus límites lo permiten            |
-| Sin conexión | El agente no está conectado. Sus sandboxes aparecen como **Inaccesibles** y no recibe nuevos sandboxes |
-| Eliminado    | El dispositivo se eliminó de la organización                                                           |
+| Estado       | Significado                                                                                           |
+| ------------ | ----------------------------------------------------------------------------------------------------- |
+| En línea     | El agente está conectado. El dispositivo puede recibir sandboxes si sus límites lo permiten           |
+| Sin conexión | El agente no está conectado. Sus sandboxes aparecen como **Inaccesible** y no recibe nuevos sandboxes |
+| Eliminado    | El dispositivo se eliminó de la organización                                                          |
 
 OwnSand marca un dispositivo como sin conexión cuando se cierra la conexión o cuando transcurren 45 segundos desde el último mensaje del agente. La página del dispositivo también muestra la capacidad del host, los sistemas operativos invitados que admite y la hora del último contacto.
 
@@ -47,13 +47,13 @@ OwnSand no tiene un interruptor para deshabilitar un dispositivo. Para impedir q
 4. Realice las tareas de mantenimiento.
 5. Restablezca los límites a sus valores anteriores.
 
-**Advertencia:** Si detiene o reinicia el agente, o reinicia el equipo, finalizan todos los sandboxes excepto los que están en pausa y tienen un [estado de memoria completo guardado](/es/guide/ownsand/sandboxes#pause). Los sandboxes perdidos aparecen como **Fallidos** con el motivo **Perdido en el dispositivo**. Las instantáneas se conservan.
+**Advertencia:** Si detiene o reinicia el agente, o reinicia el equipo, finalizan todos los sandboxes excepto los que están en pausa y tienen un [estado de memoria completo guardado](/es/guide/ownsand/sandboxes#pause). Los sandboxes perdidos aparecen como **Con errores** con el motivo **Perdido en el dispositivo**. Las instantáneas se conservan.
 
 ## Actualizar el agente {#updates}
 
 El agente puede actualizarse automáticamente. Descarga una versión firmada, verifica la firma y el hash e instala la versión cuando el dispositivo está inactivo. Un sandbox impide la actualización a menos que esté en pausa y tenga un estado de memoria completo guardado. Las transferencias y restauraciones de instantáneas también impiden la instalación. A continuación, el servicio inicia la nueva versión.
 
-La política de la organización determina qué versión reciben los dispositivos. El propietario o un administrador puede cambiarla en **Configuración**, **General y políticas**, **Política de versiones del agente**:
+La política de la organización determina qué versión reciben los dispositivos. El propietario o un administrador puede cambiarla en **Configuración**, **General y política**, **Política de versión del agente**:
 
 | Modo de actualización                | Efecto                                                                                                                                         |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -65,14 +65,14 @@ La versión predeterminada puede ser anterior a la última versión publicada en
 
 La lista de dispositivos muestra el estado de la actualización junto a la versión del agente:
 
-| Estado                                      | Significado                                                                                                  |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| **Al día**                                  | No se necesita ninguna actualización                                                                         |
-| **Descargando**                             | El agente está descargando y verificando la versión                                                          |
-| **Esperando inactividad**                   | La actualización está lista. El agente la instala cuando el dispositivo está inactivo                        |
-| **Instalando**                              | El agente está instalando la actualización. El dispositivo no recibe sandboxes durante este tiempo           |
-| **Error de actualización**                  | Se produjo un error en la descarga, la verificación o la instalación. El registro del agente indica la causa |
-| **Versión revocada, esperando inactividad** | La versión está revocada. El dispositivo no recibe nuevos sandboxes hasta que se instale la actualización    |
+| Estado                                         | Significado                                                                                                  |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Al día**                                     | No se necesita ninguna actualización                                                                         |
+| **Descargando**                                | El agente está descargando y verificando la versión                                                          |
+| **En espera de inactividad**                   | La actualización está lista. El agente la instala cuando el dispositivo está inactivo                        |
+| **Instalando**                                 | El agente está instalando la actualización. El dispositivo no recibe sandboxes durante este tiempo           |
+| **Error de actualización**                     | Se produjo un error en la descarga, la verificación o la instalación. El registro del agente indica la causa |
+| **Versión revocada, en espera de inactividad** | La versión está revocada. El dispositivo no recibe nuevos sandboxes hasta que se instale la actualización    |
 
 Si un dispositivo lleva más de 24 horas esperando a quedar inactivo, OwnSand no le envía nuevos sandboxes hasta que se instale la actualización. Los sandboxes con un TTL máximo finalizan en un plazo máximo de 7 días. Un sandbox [sin TTL máximo](/es/guide/ownsand/sandboxes#no-maximum-ttl) puede retrasar la actualización durante más tiempo. Elimínelo para que el agente pueda instalar la actualización.
 
@@ -105,7 +105,7 @@ Si usa las [variables de entorno](/es/guide/ownsand/agent#environment-variables)
 Al eliminar un dispositivo:
 
 - se revocan sus credenciales,
-- finalizan sus sandboxes con el motivo **Dispositivo eliminado**,
+- finalizan sus sandboxes con el motivo **Dispositivo retirado**,
 - se eliminan sus instantáneas y las plantillas que las usan. Se conservan las instantáneas exportadas y aquellas de las que otro dispositivo tiene una copia,
 - se indica al agente que elimine todos sus datos locales, incluidas las imágenes base. Si el dispositivo está sin conexión, el agente lo hace si vuelve a conectarse en un plazo de 1 año.
 

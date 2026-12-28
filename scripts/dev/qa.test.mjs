@@ -13,6 +13,27 @@ import { setImmediate } from "node:timers/promises";
 import { createReport, summarize } from "./qa/report.mjs";
 import { parseBashArgs, planScenarios, runScenarios } from "./qa/run.mjs";
 
+import { usageServiceClients } from "./qa/stack.mjs";
+
+test("QA grants reporting only to the clients that own each meter", () => {
+  const roles = ["ownsand", "sandrun", "sandflow", "gateway"];
+  const machines = Object.fromEntries(
+    roles.map((role) => [role, { id: "qa" + role }]),
+  );
+  assert.equal(
+    usageServiceClients(machines),
+    "qaownsand=ownsand,qasandrun=sandrun,qasandflow=sandflow,qagateway=gateway",
+  );
+  const seed = readFileSync(
+    new URL("./qa/identity.sql", import.meta.url),
+    "utf8",
+  );
+  assert.deepEqual(
+    Array.from(seed.matchAll(/\('([a-z]+)','usage'\)/g), (match) => match[1]),
+    roles,
+  );
+});
+
 const journey = { area: "console", scenario: "journey" };
 
 test("Bug Bash defaults to seven workers and Luna with high effort", () => {

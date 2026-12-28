@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/monitor"
 	"github.com/delinoio/mono/oss-servers/gateway/native"
@@ -39,6 +41,18 @@ func OpenManaged(ctx context.Context, databaseURL string, key []byte, approved f
 	}
 	g.approved = approved
 	return &Managed{g}, nil
+}
+
+// InferenceRecorder persists hosted usage in the final settlement transaction.
+type InferenceRecorder func(context.Context, pgx.Tx, string) error
+
+// SetHostedInference routes Playground calls through the hosted key checks.
+// Configure it before serving. The billing check runs outside the database
+// transaction, once per new model call, and settlement records its usage.
+func (m *Managed) SetHostedInference(infer http.HandlerFunc, allow func(context.Context, string) (bool, error), record InferenceRecorder) {
+	m.g.playgroundInfer = infer
+	m.g.allowInference = allow
+	m.g.recordInference = record
 }
 
 // UseModelsDev selects the source of the daily models.dev download from the

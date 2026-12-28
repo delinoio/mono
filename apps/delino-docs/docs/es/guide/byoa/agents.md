@@ -85,7 +85,7 @@ En [Ejecuciones y permisos](/es/guide/byoa/runs) se describe cómo una aplicaci�
 - OpenCode siempre aparece como listo porque dispone de modelos que no requieren iniciar sesión. Añada otros proveedores con `opencode auth login`.
 - En una ejecución con solicitudes de permiso, BYOA establece las reglas generales de permisos de OpenCode. Una acción que usted haya denegado en las reglas generales pasa a requerir una solicitud de permiso. Las reglas específicas de cada agente de OpenCode siguen vigentes.
 - BYOA puede hacer que OpenCode 1 y OpenCode 2 soliciten permiso. Con cualquier otra versión principal, las ejecuciones con solicitudes de permiso fallan por incompatibilidad.
-- Con OpenCode 2, BYOA añade sus reglas a la variable de entorno `OPENCODE_CONFIG_CONTENT`. Si el valor existente no es JSON válido, la ejecución falla. Con OpenCode 1, BYOA sobrescribe la variable `OPENCODE_PERMISSION`.
+- Con OpenCode 2, BYOA añade sus reglas a la variable de entorno `OPENCODE_CONFIG_CONTENT`. Si el valor existente no es JSON válido, la ejecución falla. Con OpenCode 1, `byoa` 0.2.5 y las versiones anteriores sobrescriben la variable `OPENCODE_PERMISSION`. Las versiones posteriores añaden las reglas de BYOA a su valor, cambian `allow` por `ask` en él y hacen que la ejecución falle si el valor no es válido.
 - BYOA no puede distinguir entre un límite de uso y otro tipo de fallo.
 
 ## Condiciones de los proveedores {#vendor-terms}

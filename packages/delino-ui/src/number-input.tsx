@@ -248,9 +248,10 @@ function unparseableIntegerSign(
   const parts = formatter.formatToParts(-12345.6);
   const group = parts.find((part) => part.type === "group")?.value;
   const ungrouped = group ? text.split(group).join("") : text;
-  // `parseNumber` also removes spaces inside a number, so remove them here to
+  // `parseNumber` also removes spaces inside a number, including the no-break
+  // U+00A0 and U+202F that `\s` matches, so remove the same characters here to
   // read the same integer from a draft that only overflows.
-  const compact = ungrouped.replaceAll(" ", "").trim();
+  const compact = ungrouped.replace(/\s/g, "");
   const sign = /^[-\u2212]/.test(compact) ? -1 : 1;
   const unsigned = compact.replace(/^[-+\u2212]/, "");
   return /^\p{Nd}+$/u.test(unsigned) ? sign : null;

@@ -6,7 +6,7 @@ Lino is a personal assistant. Save a receipt today, find it later from a clue, o
 
 You need access to a Lino build to follow these steps. To save a note without installing the desktop app, [share from a supported phone](/guide/lino/sharing).
 
-1. Open Lino, sign in through your browser and confirm the verification code. On desktop, choose **Chat only** to start without installing a device service.
+1. Open Lino and sign in through your browser. Version 0.1.10 and earlier also show a verification code to confirm. On macOS and Windows, choose **Chat only** to start without installing a device service. The Linux app opens Chat directly.
 2. In **Chat**, enter `The blue chair arrived on Tuesday. Keep the box until Friday.` Choose **Save only**.
 3. Open **Memories** and search for `blue box`. Open the result and check the original. No model turn or reminder has started.
 

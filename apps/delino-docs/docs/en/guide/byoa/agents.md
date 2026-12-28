@@ -85,7 +85,7 @@ The agent decides which actions need a permission request. BYOA starts each agen
 - OpenCode always shows as ready, because it has models that need no login. Add other providers with `opencode auth login`.
 - In a run that asks, BYOA sets the general permission rules of OpenCode. An action that you denied in the general rules becomes a permission request. Rules that you set for a single OpenCode agent stay active.
 - BYOA can make OpenCode 1 and OpenCode 2 ask for permission. With any other major version, a run that asks fails as incompatible.
-- With OpenCode 2, BYOA adds its rules to the environment variable `OPENCODE_CONFIG_CONTENT`. If the existing value is not valid JSON, the run fails. With OpenCode 1, BYOA replaces the variable `OPENCODE_PERMISSION`.
+- With OpenCode 2, BYOA adds its rules to the environment variable `OPENCODE_CONFIG_CONTENT`. If the existing value is not valid JSON, the run fails. With OpenCode 1, `byoa` 0.2.5 and earlier replace the variable `OPENCODE_PERMISSION`. Later versions add the BYOA rules to your value, change `allow` in it to `ask`, and fail the run if the value is not valid.
 - BYOA cannot tell a usage limit from other failures.
 
 ## Vendor terms {#vendor-terms}

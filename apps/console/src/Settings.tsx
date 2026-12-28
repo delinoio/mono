@@ -1007,7 +1007,9 @@ export function Settings({
       >
         <AlertDialogContent>
           <AlertDialogTitle>{confirmTitle}</AlertDialogTitle>
-          <AlertDialogDescription>{confirmDescription}</AlertDialogDescription>
+          <AlertDialogDescription className="console-confirm-description">
+            {confirmDescription}
+          </AlertDialogDescription>
           <AlertDialogActions>
             <AlertDialogClose variant={ButtonVariant.Secondary}>
               {t("cancel")}

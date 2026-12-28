@@ -41,9 +41,13 @@ printf '%s' "$backup_password" | jq -Rs '{Password: .}' |
 
 The file contains the archive as Base64 text. It does not contain the password. The provider keys in the archive are also encrypted with the installation key, and a restore never uses them.
 
+An archive can have up to 63 MiB of Base64 text. For a workspace with more data, `backup.create` fails with the code `resource_exhausted` and the message `archive_too_large`. Make a [database backup](#database) instead.
+
 ## Restore a workspace {#restore}
 
 A restore needs the `manage` and `manage_keys` permissions. It has two steps, a preview and a confirmation.
+
+A `backup.restore` request can have up to 64 MiB, which holds every archive that `backup.create` returns. The gateway refuses a larger request with the code `resource_exhausted` and changes nothing.
 
 In the console, open the **Import & Backups** tab and select **Preview restore**. Enter the password and the archive, review the changes and select **Restore backup**.
 

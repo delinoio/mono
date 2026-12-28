@@ -1061,6 +1061,7 @@
   "action.modelReview": "Cambios de precio por revisar",
   "action.modelResolve": "Decidir un cambio de precio",
   "action.modelSet": "Actualizar modelo",
+  "action.modelEditHelp": "Está editando un modelo existente, sin cambiarle el nombre ni añadir otro. El proveedor y el ID del modelo del proveedor lo identifican, por lo que no se pueden cambiar. Para añadir un modelo con otro ID, cierre este formulario y use “+ Actualizar modelo”.",
   "action.usageGet": "Agrupar consumo",
   "action.usageList": "Filtrar consumo",
   "action.billingGet": "Comparar factura",

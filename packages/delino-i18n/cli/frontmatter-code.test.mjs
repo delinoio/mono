@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { localizeLinks } from "./catalog.mjs";
+import { validateDocumentLinks } from "./markdown-translation.mjs";
 
 const front = (lines, eol = "\n") => ["---", ...lines, "---", ""].join(eol);
 
@@ -74,4 +75,55 @@ test("kept routes and body code stay unchanged next to separate backticks", () =
     localizeLinks(source, "ko", "en", preserved),
     `${front(separateValues("/ko/guide", "`"))}${body}`,
   );
+});
+
+// Each row is a written `link` value with a code span and the route it names.
+const codeSpanValues = [
+  ["/a/`b`", "/a/`b`"],
+  ["/a/`b c`", "/a/`b c`"],
+  ['"/a/`b`"', "/a/`b`"],
+  ["'/a/`b`'", "/a/`b`"],
+  ['"/a/`\\"`"', '/a/`"`'],
+];
+
+const codeSpanDocuments = (written) => [
+  front([`link: ${written}`]),
+  front([`link: ${written}`], "\r\n"),
+  front(["link:", `  ${written}`]),
+  front([`actions: [{ link: ${written} }]`]),
+];
+
+test("a code span inside a link value keeps its written spelling", () => {
+  for (const [written] of codeSpanValues) {
+    const localized = written.replace("/a/", "/ko/a/");
+    const expected = codeSpanDocuments(localized);
+    for (const [index, source] of codeSpanDocuments(written).entries())
+      assert.equal(localizeLinks(source, "ko", "en"), expected[index], source);
+  }
+});
+
+test("the route check reads a code span inside a link value", () => {
+  for (const [written, route] of codeSpanValues)
+    for (const source of codeSpanDocuments(written)) {
+      validateDocumentLinks(source, new Set([route]), "p.md");
+      assert.throws(
+        () => validateDocumentLinks(source, new Set(["/a"]), "p.md"),
+        {
+          message: `Unknown document route in p.md: ${written.replace(/^["']|["']$/gu, "")}`,
+        },
+        source,
+      );
+    }
+});
+
+test("a kept route with a code span stays unchanged", () => {
+  const preserved = new Set(["/a/`b`"]);
+  for (const source of codeSpanDocuments("/a/`b`"))
+    assert.equal(localizeLinks(source, "ko", "en", preserved), source);
+});
+
+test("a link key inside a code span is not a field", () => {
+  const source = front(["details: Write `link: /a/b` here"]);
+  assert.equal(localizeLinks(source, "ko", "en"), source);
+  validateDocumentLinks(source, new Set(), "p.md");
 });

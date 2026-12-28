@@ -7890,9 +7890,9 @@ describe("audit", () => {
       "Dev session created",
       "OwnSand link set",
     ]);
-    expect(within(rows[0]!).getByTitle(MOCK_IDS.queuedDev)).toBeTruthy();
-    expect(within(rows[1]!).getByTitle(MOCK_IDS.devSessionOther)).toBeTruthy();
-    expect(within(rows[2]!).getByTitle(MOCK_IDS.ownsandAcmeLink)).toBeTruthy();
+    expect(within(rows[0]!).getByText(MOCK_IDS.queuedDev)).toBeTruthy();
+    expect(within(rows[1]!).getByText(MOCK_IDS.devSessionOther)).toBeTruthy();
+    expect(within(rows[2]!).getByText(MOCK_IDS.ownsandAcmeLink)).toBeTruthy();
   });
 
   test("shows a request cancellation before the seeded audit events", async () => {

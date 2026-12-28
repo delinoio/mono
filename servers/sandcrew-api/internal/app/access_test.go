@@ -276,6 +276,63 @@ func TestAllowList(t *testing.T) {
 	set()
 }
 
+func TestAllowListDistinctLimit(t *testing.T) {
+	e := newEnv(t)
+	const limit = 1000
+	const path = "allowed_runner_profile_ids"
+	ids := make([]string, 0, limit)
+	submitted := make([]string, 0, 2*limit)
+	profiles := make([]*sandrunv1.DevSessionProfile, 0, limit)
+	for range limit {
+		id := dbtest.ID(t)
+		ids = append(ids, id)
+		submitted = append(submitted, strings.ToUpper(id), id)
+		profiles = append(profiles, sandrunfake.Profile(id))
+	}
+	e.fake.SetProfiles(e.org, profiles...)
+	// The order of SandRun's list is independent of the stored settings order.
+	slices.Reverse(ids)
+	slices.Reverse(submitted)
+	saved := e.settings(&pb.OrganizationSettings{AllowedRunnerProfileIds: submitted}, path, path)
+	if !slices.Equal(saved.AllowedRunnerProfileIds, ids) {
+		t.Fatal("update did not retain the canonical IDs in first appearance order")
+	}
+	records := e.logs.records("organization_settings_updated")
+	if len(records) != 1 {
+		t.Fatalf("got %d settings updates, want 1", len(records))
+	}
+	paths, _ := records[0]["paths"].([]any)
+	if len(paths) != 1 || paths[0] != path {
+		t.Fatalf("logged paths %v, want [%s]", paths, path)
+	}
+	get := &pb.GetOrganizationSettingsRequest{OrganizationId: e.org}
+	client := e.as(alice).orgs
+	if stored := call(t, client.GetOrganizationSettings, get).Settings; !slices.Equal(stored.AllowedRunnerProfileIds, ids) {
+		t.Fatal("stored canonical IDs differ from the update")
+	}
+
+	before := len(e.fake.Calls("ListDevSessionProfiles"))
+	for _, tc := range []struct {
+		ids  []string
+		want string
+	}{
+		{append(slices.Clone(ids), dbtest.ID(t), "invalid"), "must have at most 1000 entries"},
+		{append(slices.Clone(ids), "invalid"), "must be a UUID v7"},
+	} {
+		req := &pb.UpdateOrganizationSettingsRequest{OrganizationId: e.org, UpdateMask: mask(path),
+			Settings: &pb.OrganizationSettings{AllowedRunnerProfileIds: tc.ids}}
+		if got := fails(t, connect.CodeInvalidArgument, client.UpdateOrganizationSettings, req); got != "invalid_argument: invalid "+path+": "+tc.want {
+			t.Fatalf("got %q, want %q", got, tc.want)
+		}
+	}
+	if calls := len(e.fake.Calls("ListDevSessionProfiles")) - before; calls != 0 {
+		t.Fatalf("rejected updates made %d profile lookups", calls)
+	}
+	if stored := call(t, client.GetOrganizationSettings, get).Settings; !slices.Equal(stored.AllowedRunnerProfileIds, ids) || !stored.UpdateTime.AsTime().Equal(saved.UpdateTime.AsTime()) {
+		t.Fatal("rejected updates changed the stored settings")
+	}
+}
+
 func TestCredentials(t *testing.T) {
 	e := newEnv(t)
 	set := func(scope pb.CredentialScope, vendor pb.AgentVendor, kind pb.VendorCredentialKind, value string) *pb.SetVendorCredentialRequest {

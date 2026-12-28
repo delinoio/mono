@@ -1,6 +1,6 @@
 # Référence des commandes
 
-Cette page répertorie les commandes, les options, les codes de sortie et les variables d’environnement de `byoa` 0.2.3. Pour les tâches courantes, consultez la page [Ligne de commande](/fr/guide/byoa/command-line).
+Cette page répertorie les commandes, les options, les codes de sortie et les variables d’environnement de `byoa` 0.2.5. Pour les tâches courantes, consultez la page [Ligne de commande](/fr/guide/byoa/command-line).
 
 `byoa <command> --help` affiche les options d’une commande. Les options peuvent précéder ou suivre les arguments. Les syntaxes `--flag value` et `--flag=value` sont équivalentes. Après `--`, tout est considéré comme un argument.
 
@@ -86,15 +86,13 @@ Met le [protocole](/fr/guide/byoa/protocol) à la disposition d’une applicatio
 | `--allow-dir <directory>` | Aucune. Aucune exécution ne peut démarrer. | Autorise les exécutions dans ce répertoire et ses sous-répertoires. Le chemin doit être absolu. Répétez l’option pour ajouter d’autres répertoires. |
 | `--allow-auto-approve`    | Désactivée                                 | Autorise les exécutions sans demande d’autorisation.                                                                                                |
 
-Dans `byoa` 0.2.3, `byoa serve --help` indique `WARN` comme valeur par défaut de `--log-level`, mais la véritable valeur par défaut pour `serve` est `info`.
-
 ## byoa version
 
 ```sh
 byoa version
 ```
 
-Affiche uniquement la version, par exemple `0.2.3`. `byoa --version` fait de même.
+Affiche uniquement la version, par exemple `0.2.5`. `byoa --version` fait de même.
 
 ## Codes de sortie {#exit-codes}
 
@@ -102,7 +100,7 @@ Affiche uniquement la version, par exemple `0.2.3`. `byoa --version` fait de mê
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | La commande a réussi.                                                                                                                                           |
 | 1    | La commande a échoué. Pour `run`, cela inclut le refus d’une demande, l’atteinte d’une limite propre à l’agent et la fin d’un tour après le rejet d’une action. |
-| 2    | Les arguments sont incorrects.                                                                                                                                  |
+| 2    | Les arguments sont incorrects, par exemple un nom d’agent inconnu.                                                                                              |
 | 130  | Vous avez interrompu la commande, par exemple avec Ctrl+C.                                                                                                      |
 
 Le premier appui sur Ctrl+C arrête l’agent, puis `byoa`. Un deuxième appui arrête immédiatement `byoa`.

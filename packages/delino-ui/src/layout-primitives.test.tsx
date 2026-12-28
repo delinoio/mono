@@ -277,6 +277,54 @@ describe("AppShell and suite primitives", () => {
     );
   });
 
+  test("closes the compact AppSidebar drawer on history navigation and returns focus to the trigger", async () => {
+    using _matchMedia = rs
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query: string) => ({
+        matches: query === "(max-width: 900px)",
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }));
+
+    render(
+      <AppShell
+        mobileNavDrawer
+        topBar={<AppTopBar menuLabel="Open menu" closeMenuLabel="Close menu" />}
+        sidebar={
+          <AppSidebar aria-label="Console navigation" closeLabel="Close menu">
+            <AppSidebarGroup label="Products">
+              <li>
+                <a href="/studio/ownsand">OwnSand</a>
+              </li>
+            </AppSidebarGroup>
+          </AppSidebar>
+        }
+      >
+        <p>Main content</p>
+      </AppShell>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Open menu" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    await screen.findByRole("link", { name: "OwnSand" });
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "OwnSand" })).toBeNull(),
+    );
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
   test("keeps AppSidebar inline at <= 900px by default and when topBar is omitted without a shared provider", () => {
     using _matchMedia = rs
       .spyOn(window, "matchMedia")

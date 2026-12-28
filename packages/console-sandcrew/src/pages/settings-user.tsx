@@ -24,7 +24,7 @@ import {
 } from "delino-ui/segmented-control";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { invalidateServices } from "../api.ts";
 import { VendorCredentialSection } from "../components/credentials.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -88,9 +88,28 @@ export function UserSettingsPage({
   /** Tests pass fake browser APIs. */
   pushEnvironment?: PushEnvironment;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { search, navigate } = useRouter();
   const tab = readUserSettingsTab(search);
+  const categoryStrip = useRef<HTMLDivElement>(null);
+
+  // A compact strip scrolls and hides its scrollbar, so a deep link can open
+  // with the selected category outside it. Run again after a language change,
+  // which changes the label widths.
+  useLayoutEffect(() => {
+    const strip = categoryStrip.current;
+    const selected = strip?.querySelector('[aria-checked="true"]');
+    if (!strip || !selected) return;
+    const view = strip.getBoundingClientRect();
+    const item = selected.getBoundingClientRect();
+    // Scroll only the strip, because scrollIntoView would also move the page.
+    // Cover the overflow on the right without passing the item's left edge. A
+    // negative distance brings back an item that is left of the strip.
+    strip.scrollLeft += Math.min(
+      item.left - view.left,
+      Math.max(0, item.right - view.right),
+    );
+  }, [tab, lang]);
 
   const selectTab = (next: UserSettingsTab) => {
     const url = new URL(window.location.href);
@@ -111,7 +130,7 @@ export function UserSettingsPage({
         title={t("nav.settings")}
         description={t("userSettings.description")}
       />
-      <div className="tabs-toolbar">
+      <div className="tabs-toolbar" ref={categoryStrip}>
         <SegmentedControl
           aria-label={t("userSettings.tabs.label")}
           value={tab}

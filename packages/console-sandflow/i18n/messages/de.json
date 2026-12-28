@@ -21,7 +21,7 @@
   "profile": "Linux-Runner-Profil",
   "profileRequired": "Wählen Sie zum Speichern ein Linux-Runner-Profil aus.",
   "vendor": "Agent",
-  "profileHint": "Aktivieren Sie das Profil in SandCrew für Agenten. TypeScript erfordert SJE in der Sandbox.",
+  "profileHint": "Lassen Sie das Profil in SandCrew zu, um Agenten zu verwenden. TypeScript erfordert SJE in der Sandbox.",
   "triggers": "Auslöser",
   "interval": "Intervall in Sekunden (mindestens 60)",
   "eventName": "Startereignis",

@@ -9,7 +9,7 @@ outline: false
 
 从一台由您掌控的机器开始。只需注册一次，即可用它运行 CI 作业、与编程智能体对话或执行定时工作流。您也可以直接使用 Delino Gateway 或 BYOA，无需注册机器。
 
-[打开 Delino 控制台](https://console.delino.io) · [阅读文档](https://docs.delino.io) · [GitHub](https://github.com/delinoio)
+[打开 Delino Console](https://console.delino.io) · [阅读文档](https://docs.delino.io) · [GitHub](https://github.com/delinoio)
 
 ## 产品
 
@@ -45,7 +45,7 @@ outline: false
 
 ### DeliDev
 
-在桌面设备或移动设备上，使用同一款原生应用即可继续 SandCrew 对话、回应权限请求、查看排队中的 SandRun 作业或控制 OwnSand 沙箱。需要使用 Web 界面时，在 Delino 控制台中打开同一组织下的相应产品即可。
+在桌面设备或移动设备上，使用同一款原生应用即可继续 SandCrew 对话、回应权限请求、查看排队中的 SandRun 作业或控制 OwnSand 沙箱。需要使用 Web 界面时，在 Delino Console 中打开同一组织下的相应产品即可。
 
 [下载适用于 Linux、macOS 或 Windows 的 DeliDev](https://github.com/delinoio/mono/releases?q=delidev&expanded=true)
 
@@ -66,7 +66,7 @@ outline: false
 
 ## 各产品如何协同工作
 
-在 [Delino 控制台](https://console.delino.io)中选择一个组织，即可在该组织内切换产品。本页的产品链接默认打开您的个人组织。如需使用团队组织，请先在控制台中选择相应团队，再打开产品。所有者需分别授予各产品的访问权限。
+在 [Delino Console](https://console.delino.io) 中选择一个组织，即可在该组织内切换产品。本页的产品链接默认打开您的个人组织。如需使用团队组织，请先在控制台中选择相应团队，再打开产品。所有者需分别授予各产品的访问权限。
 
 - **Delino Gateway** 可独立使用。使用自托管网关无需 Delino 账户。
 - **OwnSand** 可独立使用，您需要有 Delino 账户、组织、结算账户和至少一台已注册的设备。

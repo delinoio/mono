@@ -27,7 +27,7 @@ Select the product for your task, prepare your account and hardware, and then co
 | SandCrew       | Yes            | Through OwnSand | An allowed SandRun dev session profile and a vendor credential                                         |
 | SandFlow       | Yes            | Through OwnSand | A Linux runner profile, SJE for scripts and SandCrew setup for agent work                              |
 | DeliDev        | Yes            | By product      | A desktop installer and access to the products you use                                                 |
-| Lino           | Yes            | By task         | A Lino build. Computer setup for model turns requires OwnSand billing.                                 |
+| Lino           | Yes            | By task         | A Lino build. Setting up a computer for AI tasks requires OwnSand billing.                             |
 | BYOA           | No             | No              | An installed coding agent. Building an application also requires Rust, Node.js and Tauri 3.            |
 
 A billing account needs a subscription that costs $10 per month. [Accounts and billing](/guide/accounts-billing) describes the billing account, and [Prices and usage](/guide/accounts-billing/prices) lists the prices.
@@ -38,7 +38,7 @@ For self-hosted Gateway or BYOA, go directly to the product guide. For hosted pr
 
 Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically.
 
-After you sign in, the console shows your organizations. See [Delino account](/guide/accounts-billing/account) for the sign-in methods.
+After you sign in, the console opens your personal organization. See [Delino account](/guide/accounts-billing/account) for the sign-in methods.
 
 ## Create or join an organization {#organization}
 

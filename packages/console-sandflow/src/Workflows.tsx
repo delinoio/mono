@@ -17,7 +17,7 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
 } from "delino-ui/alert-dialog";
-import { AppShell, AppSidebar } from "delino-ui/app-shell";
+import { AppShell, AppSidebar, useAppShellNav } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { suiteLink } from "./config.ts";
@@ -59,6 +59,7 @@ export function Workflows({
 }: { organizationId?: string } = {}) {
   const { t } = useI18n();
   const compact = useCompactViewport();
+  const nav = useAppShellNav();
   const list = useInfiniteQuery(
     methods.listWorkflows,
     { pageToken: "" },
@@ -123,7 +124,12 @@ export function Workflows({
                   <h2>{t("workflows")}</h2>
                   <Button
                     variant={ButtonVariant.Secondary}
-                    onClick={() => open()}
+                    onClick={() => {
+                      // The compact drawer closes itself only for choices in
+                      // its list, not for actions in its header.
+                      nav?.setOpen(false);
+                      open();
+                    }}
                   >
                     + {t("new")}
                   </Button>

@@ -1,6 +1,6 @@
 # Command reference
 
-This page lists the commands, flags, exit codes and environment variables of `byoa` 0.2.3. For the usual tasks, see [Command line](/guide/byoa/command-line).
+This page lists the commands, flags, exit codes and environment variables of `byoa` 0.2.5. For the usual tasks, see [Command line](/guide/byoa/command-line).
 
 `byoa <command> --help` prints the flags of a command. Flags can be before or after the arguments. `--flag value` and `--flag=value` mean the same. After `--`, everything is an argument.
 
@@ -86,15 +86,13 @@ Serves the [protocol](/guide/byoa/protocol) to an application on stdin and stdou
 | `--allow-dir <directory>` | None. No run can start. | Allows runs in this directory and its subdirectories. The path must be absolute. Repeat the flag for more directories. |
 | `--allow-auto-approve`    | Off                     | Allows runs that act without asking.                                                                                   |
 
-In `byoa` 0.2.3, `byoa serve --help` shows `WARN` as the default of `--log-level`, but the actual default for `serve` is `info`.
-
 ## byoa version
 
 ```sh
 byoa version
 ```
 
-Prints only the version, for example `0.2.3`. `byoa --version` does the same.
+Prints only the version, for example `0.2.5`. `byoa --version` does the same.
 
 ## Exit codes {#exit-codes}
 
@@ -102,7 +100,7 @@ Prints only the version, for example `0.2.3`. `byoa --version` does the same.
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | The command was successful.                                                                                                           |
 | 1    | The command failed. For `run`, this includes a refused request, the agent's own limit, and a turn that ended after a rejected action. |
-| 2    | The arguments are wrong.                                                                                                              |
+| 2    | The arguments are wrong, for example an unknown agent name.                                                                           |
 | 130  | You stopped the command, for example with Ctrl+C.                                                                                     |
 
 The first Ctrl+C stops the agent and then `byoa`. A second one ends `byoa` immediately.

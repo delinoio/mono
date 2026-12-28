@@ -24,7 +24,7 @@ All products share one GitHub Releases list, and each release is tagged `<name>@
 | ---------------------------------- | ------------------------------------------------------------- |
 | [`apps/`](apps/)                   | Web apps and the DeliDev and Lino desktop and mobile apps     |
 | [`cmds/`](cmds/)                   | Command-line tools, agents and helpers                        |
-| [`crates/`](crates/)               | Rust plugin for BYOA in Tauri apps                            |
+| [`crates/`](crates/)               | Rust crates: the BYOA Tauri plugin and native mobile sign-in  |
 | [`go/`](go/)                       | Public Go packages and SDKs                                   |
 | [`oss-servers/`](oss-servers/)     | Self-hosted Gateway                                           |
 | [`packages/`](packages/)           | Shared libraries and TypeScript SDKs                          |
@@ -58,7 +58,7 @@ Vendored source, imported skills and bundled fonts retain their original license
 ### Requirements
 
 - Node.js 24.8.0 or newer. If you use nvm, run `nvm install` and `nvm use` from the repository root to select the release pinned in `.nvmrc`.
-- pnpm 10.34.5
+- pnpm 10.34.10
 - The Go toolchain that the root `go.mod` selects (Go 1.26.1 or later)
 - Git 2.32 or newer. The tooling tests that `pnpm test` runs isolate their fixture repositories with `GIT_CONFIG_GLOBAL`, which older Git ignores. See [Installation](docs/repository-workflow-contract.md#installation).
 - Git LFS for the Delino site and documentation. If you cloned the repository without Git LFS, install it, then run `git lfs install` and `git lfs pull` from the repository root.

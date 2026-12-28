@@ -44,17 +44,17 @@ As opções `-h`, `--help` e `--version` após um comando apenas exibem a ajuda 
 
 ## Opções
 
-| Opção              | Padrão                                                                     | Significado                                                                                                                 |
-| ------------------ | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `--input <file>`   | `{}`                                                                       | Arquivo com um único objeto JSON de até 32 MiB. `-` lê a entrada padrão. Somente para `rpc`, `cloud rpc` e `cloud publish`. |
-| `--save`           | Desativada                                                                 | Salva o login. Somente para `login` e `cloud login`.                                                                        |
-| `--token`          | Desativada                                                                 | Lê o token de uma conta de serviço da entrada padrão. Somente para `login` e `cloud login`, com `--save`.                   |
-| `--cloud`          | Desativada                                                                 | Usa o Gateway Cloud e o login dele. Somente para `setup`, `account`, `mcp` e `mcp install`.                                 |
-| `--dry-run`        | Desativada                                                                 | Mostra as alterações sem gravar nada. Somente para `init`, `setup`, `mcp install` e `skill install`.                        |
-| `--undo`           | Desativada                                                                 | Restaura o estado anterior. Somente para `setup`, `mcp install` e `skill install`.                                          |
-| `--json`           | Desativada                                                                 | Exibe o resultado e os erros em JSON.                                                                                       |
-| `--url <url>`      | `DELINO_GATEWAY_URL`, o servidor do login salvo ou `http://127.0.0.1:8080` | Endereço do gateway. Para os comandos `cloud` e com `--cloud`, o padrão é `https://gateway.api.delino.io`.                  |
-| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE` ou o espaço de trabalho do login salvo          | Espaço de trabalho da ação. Os comandos `cloud` não usam a variável.                                                        |
+| Opção              | Padrão                                                                     | Significado                                                                                                                                                                                |
+| ------------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--input <file>`   | `{}`                                                                       | Arquivo com um único objeto JSON de até 64 MiB. `-` lê a entrada padrão. Somente para `rpc`, `cloud rpc` e `cloud publish`. O gateway também limita a [requisição](#api) que o transporta. |
+| `--save`           | Desativada                                                                 | Salva o login. Somente para `login` e `cloud login`.                                                                                                                                       |
+| `--token`          | Desativada                                                                 | Lê o token de uma conta de serviço da entrada padrão. Somente para `login` e `cloud login`, com `--save`.                                                                                  |
+| `--cloud`          | Desativada                                                                 | Usa o Gateway Cloud e o login dele. Somente para `setup`, `account`, `mcp` e `mcp install`.                                                                                                |
+| `--dry-run`        | Desativada                                                                 | Mostra as alterações sem gravar nada. Somente para `init`, `setup`, `mcp install` e `skill install`.                                                                                       |
+| `--undo`           | Desativada                                                                 | Restaura o estado anterior. Somente para `setup`, `mcp install` e `skill install`.                                                                                                         |
+| `--json`           | Desativada                                                                 | Exibe o resultado e os erros em JSON.                                                                                                                                                      |
+| `--url <url>`      | `DELINO_GATEWAY_URL`, o servidor do login salvo ou `http://127.0.0.1:8080` | Endereço do gateway. Para os comandos `cloud` e com `--cloud`, o padrão é `https://gateway.api.delino.io`.                                                                                 |
+| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE` ou o espaço de trabalho do login salvo          | Espaço de trabalho da ação. Os comandos `cloud` não usam a variável.                                                                                                                       |
 
 O endereço deve usar HTTPS. HTTP funciona apenas com um endereço IP de loopback, como `127.0.0.1`. O nome `localhost` não é aceito.
 
@@ -262,7 +262,7 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
   -d '{"action":"request.get","workspace":"<workspace-id>","inputJson":"{\"ID\":\"<request-id>\"}"}'
 ```
 
-- `inputJson` é o objeto de entrada como uma string JSON. Uma mensagem pode ter até 16 MiB.
+- `inputJson` é o objeto de entrada como uma string JSON. Uma mensagem pode ter até 16 MiB. Uma mensagem de `backup.restore` pode ter até 64 MiB se não estiver comprimida e vier de um chamador conectado.
 - Uma resposta bem-sucedida contém `requestId` e `resultJson`. Decodifique `resultJson` como JSON.
 - Um erro contém um código do [Connect](https://connectrpc.com/docs/protocol/#error-codes) em `code` e o código do gateway em `message`. O cabeçalho `X-Request-ID` contém o ID da solicitação.
 - Se uma entrada estiver incorreta, os detalhes do erro conterão um texto, o `field` e, muitas vezes, um `hint`.
@@ -274,6 +274,8 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 | `permission_denied`   | `permission_denied`       | A função não permite a ação ou o objeto pertence a outro escopo.                   |
 | `already_exists`      | `conflict`                | O objeto já existe ou seu estado não permite a alteração.                          |
 | `failed_precondition` | `preview_required`        | A confirmação não corresponde ao estado atual.                                     |
+| `resource_exhausted`  | `request_too_large`       | A requisição ultrapassa o limite de tamanho. Nada foi alterado.                    |
+| `resource_exhausted`  | `archive_too_large`       | `backup.create` não consegue retornar um arquivo que caiba nos limites de tamanho. |
 | `not_found`           | `resource_unavailable`    | O objeto não existe.                                                               |
 | `unavailable`         | `provider_unavailable`    | Não foi possível ler a lista de modelos do provedor.                               |
 | `unavailable`         | `state_unavailable`       | O banco de dados não está disponível. É possível que a alteração tenha sido salva. |

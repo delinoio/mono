@@ -2880,6 +2880,66 @@ describe("NumberInput", () => {
         await enterText(input, "1 6 8");
         expect(boundsDraft.current?.valueOutsideBounds()).toBeNull();
       });
+
+      // The SDK parser removes no-break spaces too, whether or not the locale
+      // groups digits with them.
+      describe.each([
+        { name: "U+00A0", separator: "\u00a0" },
+        { name: "U+202F", separator: "\u202f" },
+      ])("grouped by $name", ({ separator }) => {
+        const grouped = (digits: string) =>
+          spaced(digits).replaceAll(" ", separator);
+        const digits310 = grouped("1234567890".repeat(31));
+
+        test.each([
+          {
+            name: "309 nines",
+            text: grouped("9".repeat(309)),
+            outside: Infinity,
+          },
+          {
+            name: "310 digits after a hyphen-minus",
+            text: `-${digits310}`,
+            outside: -Infinity,
+          },
+          {
+            name: "310 digits after U+2212",
+            text: `\u2212${digits310}`,
+            outside: -Infinity,
+          },
+          {
+            name: "308 nines",
+            text: grouped("9".repeat(308)),
+            outside: 1e308,
+          },
+        ])("keeps a pasted draft of $name", async ({ text, outside }) => {
+          const { boundsDraft, input } = renderHours();
+          await enterText(input, text);
+          expect(boundsDraft.current?.valueOutsideBounds()).toBe(outside);
+          await act(async () => {
+            fireEvent.keyDown(input, { key: "Enter" });
+          });
+          expect(input.value).toBe(text);
+          expect(boundsDraft.current?.valueOutsideBounds()).toBe(outside);
+          await act(async () => {
+            fireEvent.blur(input);
+          });
+          expect(input.value).toBe(text);
+          expect(boundsDraft.current?.valueOutsideBounds()).toBe(outside);
+        });
+
+        test("reads a finite integer outside the bounds", async () => {
+          const { boundsDraft, input } = renderHours();
+          await enterText(input, `1${separator}0000`);
+          expect(boundsDraft.current?.valueOutsideBounds()).toBe(10000);
+        });
+
+        test("reads an overflowing fraction as null", async () => {
+          const { boundsDraft, input } = renderHours();
+          await enterText(input, `${grouped("9".repeat(309))}.5`);
+          expect(boundsDraft.current?.valueOutsideBounds()).toBeNull();
+        });
+      });
     },
   );
 

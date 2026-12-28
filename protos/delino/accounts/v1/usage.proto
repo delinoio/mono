@@ -67,6 +67,9 @@ enum BillingStatusReason {
 enum ServiceId {
   SERVICE_ID_UNSPECIFIED = 0;
   SERVICE_ID_OWNSAND = 1;
+  SERVICE_ID_SANDRUN = 2;
+  SERVICE_ID_SANDFLOW = 3;
+  SERVICE_ID_GATEWAY = 4;
 }
 
 // A usage meter. Each value starts with the name of its ServiceId value. The
@@ -84,6 +87,11 @@ enum Meter {
   METER_OWNSAND_CLASS_A_RPC = 3;
   // Class B RPC calls. Quantity unit: calls.
   METER_OWNSAND_CLASS_B_RPC = 4;
+  METER_SANDRUN_CI_JOB = 5;
+  METER_SANDFLOW_STEP = 6;
+  METER_GATEWAY_INFERENCE = 7;
+  // Verified SandFlow run archives. Quantity unit: byte-seconds.
+  METER_SANDFLOW_R2_STORAGE = 8;
 }
 
 // UsageService is the service API for Delino services. Every RPC needs a
@@ -183,6 +191,7 @@ service UsageService {
 // `accounts:billing` and a membership in the named billing account; every
 // member may call it.
 service BillingUsageService {
+  rpc SetProductBilling(SetProductBillingRequest) returns (SetProductBillingResponse);
   // List the organizations that are linked to the billing account now,
   // ordered by link time.
   rpc ListLinkedOrganizations(ListLinkedOrganizationsRequest) returns (ListLinkedOrganizationsResponse);
@@ -284,6 +293,8 @@ message LinkedOrganization {
   string organization_name = 3;
   google.protobuf.Timestamp link_time = 4;
   OrganizationBillingStatus status = 5;
+  // Directory slug for shared product links, empty for OwnSand.
+  string organization_slug = 6;
 }
 
 // Usage of one organization and meter that was charged to a billing account
@@ -450,3 +461,17 @@ message ListUsageSummaryResponse {
   // 9223372036854775807.
   int64 total_amount_usd_micros = 3;
 }
+
+enum ProductBillingAction {
+  PRODUCT_BILLING_ACTION_UNSPECIFIED = 0;
+  PRODUCT_BILLING_ACTION_LINK = 1;
+  PRODUCT_BILLING_ACTION_UNLINK = 2;
+}
+
+message SetProductBillingRequest {
+  string billing_account_id = 1;
+  string organization_slug = 2;
+  ProductBillingAction action = 3;
+}
+
+message SetProductBillingResponse {}

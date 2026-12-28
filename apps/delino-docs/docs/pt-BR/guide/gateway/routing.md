@@ -221,11 +221,13 @@ O log de solicitações mostra cada tentativa com seu status, sua duração e o 
 
 O gateway registra o resultado de cada tentativa real para cada provedor e modelo.
 
-- Após 3 falhas consecutivas (erros do servidor ou tempos limite atingidos), o modelo é considerado não íntegro. O gateway recusa suas rotas com o motivo `provider_unhealthy`.
+- Após 3 falhas consecutivas (erros do servidor ou tempos limite atingidos), o modelo é considerado não íntegro. O gateway então recusa suas rotas por algum tempo com o motivo `provider_unhealthy`.
 - Após a recusa de uma chave de provedor ou o esgotamento dos recursos de uma conta, o gateway [bloqueia a chave](#blocked-keys) por algum tempo. O motivo é `key_unavailable`. Esses resultados não contam como falha do modelo.
 - Se o provedor informar a cota restante nos cabeçalhos da resposta, o gateway recusará uma rota sem cota suficiente até o horário de redefinição. O motivo é `quota_exhausted`. Se o gateway não conseguir ler o horário de redefinição, ignorará a cota após um minuto.
 
-**Um modelo não íntegro só se recupera após uma verificação de integridade bem-sucedida.** Ele não se recupera só com o passar do tempo e, sem verificações, o modelo permanece indisponível. As verificações ficam desativadas por padrão. Ative-as antes de usar um alias em produção:
+**Um modelo não íntegro é testado novamente após um tempo de espera.** A espera começa na última falha e dura um minuto, ou o valor de `Health.KeyCooldown`. Depois, uma solicitação testa o modelo. Se o teste falhar, a próxima espera dura o dobro, até 1 hora no máximo. O modelo volta a ficar íntegro após `Health.Recoveries` sucessos. Enquanto todas as rotas que poderiam atender a uma solicitação estiverem esperando dessa forma, o gateway responde com o status 429, o código `rate_limit` e `Retry-After`, sem chamar nenhum provedor. Na versão 0.7.1 e anteriores, a passagem do tempo não basta para recuperar um modelo; somente uma verificação de integridade bem-sucedida o recupera.
+
+Uma verificação de integridade pode recuperar um modelo antes que uma solicitação precise testá-lo. As verificações ficam desativadas por padrão. Para ativá-las:
 
 1. Adicione `/v1/models` a `Operations` do provedor. A verificação lê esse caminho e procura o ID do modelo na lista.
 2. Defina um intervalo de verificação nas [configurações do espaço de trabalho](/pt-BR/guide/gateway/configuration). As durações são expressas em nanossegundos. Este exemplo verifica cada modelo a cada 30 segundos:
@@ -238,9 +240,9 @@ O gateway registra o resultado de cada tentativa real para cada provedor e model
      KeyCooldown: 60000000000
    ```
 
-Uma verificação exige uma lista de modelos no formato da OpenAI, com autenticação Bearer, e nunca usa uma chave de provedor que tenha uma restrição de `Users` ou `Keys`. Se a política do espaço de trabalho restringir `CIDRs`, a lista deverá conter `127.0.0.1`, pois a verificação usa esse endereço. As APIs nativas da Anthropic e do Gemini não têm uma lista desse tipo. Para esses provedores, não adicione `/v1/models`, porque a recusa da verificação bloquearia a chave. Em vez disso, defina `Failures` com um número alto, por exemplo, `1000000`.
+Uma verificação exige uma lista de modelos no formato da OpenAI, com autenticação Bearer, e nunca usa uma chave de provedor que tenha uma restrição de `Users` ou `Keys`. Se a política do espaço de trabalho restringir `CIDRs`, a lista deverá conter `127.0.0.1`, pois a verificação usa esse endereço. As APIs nativas da Anthropic e do Gemini não têm uma lista desse tipo. Para esses provedores, não adicione `/v1/models`, porque a recusa da verificação bloquearia a chave.
 
-Se um modelo já estiver não íntegro e você não puder usar verificações, registre o mesmo endpoint como um provedor com um novo nome, adicione a chave dele e vincule as rotas a ele.
+Na versão 0.7.1 e anteriores, defina `Failures` com um número alto, por exemplo, `1000000`, nos provedores que você não puder verificar. Se um modelo já estiver não íntegro e você não puder usar verificações, registre o mesmo endpoint como um provedor com um novo nome, adicione a chave dele e vincule as rotas a ele.
 
 ### Chaves de provedor bloqueadas {#blocked-keys}
 

@@ -85,11 +85,18 @@ async fn advance(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
         (i, response, Utc::now())
     }))
     .await;
+    let mut completed = 0_i64;
     for (index, response, ended) in responses {
         claim.execution.run.consume(index, response, ended);
+        let step = &claim.execution.run.steps[index];
+        if matches!(step.kind, Kind::Command | Kind::Agent)
+            && step.status == sandflow_worker::Status::Succeeded
+        {
+            completed += 1;
+        }
     }
     claim.execution.run.schedule(Utc::now());
-    claim.commit(pool).await?;
+    claim.commit(pool, completed).await?;
     Ok(true)
 }
 

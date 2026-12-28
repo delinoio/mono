@@ -21,7 +21,7 @@
   "profile": "Perfil de executor Linux",
   "profileRequired": "Selecione um perfil de executor Linux para salvar.",
   "vendor": "Agente",
-  "profileHint": "Ative o perfil no SandCrew para usar agentes. O TypeScript requer SJE no sandbox.",
+  "profileHint": "Permita o perfil no SandCrew para usar agentes. O TypeScript requer SJE no sandbox.",
   "triggers": "Gatilhos",
   "interval": "Intervalo em segundos (mínimo de 60)",
   "eventName": "Evento de início",

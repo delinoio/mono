@@ -45,7 +45,7 @@ Tous les travaux suivent le même parcours :
 
 ## Coûts
 
-SandRun ne vous facture rien dans cette version. OwnSand applique ses [tarifs d’utilisation](/fr/guide/accounts-billing/prices) habituels aux bacs à sable créés par SandRun. SandRun accède aux bacs à sable via le relais Delino. Les sorties de commandes et les transferts de fichiers des sessions de développement sont donc comptabilisés dans le volume de données du relais.
+SandRun facture 5 crédits par tâche de CI qui démarre sur un exécuteur SandRun. [Associez un compte de facturation](/fr/guide/accounts-billing#set-up-billing) avant d’exécuter des tâches. OwnSand applique ses [tarifs d’utilisation](/fr/guide/accounts-billing/prices) habituels aux bacs à sable créés par SandRun. SandRun accède aux bacs à sable via le relais Delino. Les sorties de commandes et les transferts de fichiers des sessions de développement sont donc comptabilisés dans le volume de données transitant par le relais.
 
 ## Trouver une page
 

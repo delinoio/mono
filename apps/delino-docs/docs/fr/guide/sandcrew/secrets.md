@@ -4,7 +4,7 @@ Un identifiant de fournisseur permet à l’agent d’utiliser un modèle. Les s
 
 ## Choisir un identifiant de fournisseur
 
-Dans l’organisation concernée, ouvrez **Paramètres** → **Vos identifiants de fournisseurs**. Sélectionnez **Définir** pour le fournisseur souhaité, choisissez le type d’identifiant et enregistrez la valeur.
+Dans l’organisation concernée, ouvrez **Paramètres** → **Vos identifiants de fournisseurs**. Sélectionnez **Configurer** pour le fournisseur souhaité, choisissez le type d’identifiant et enregistrez la valeur.
 
 - **Claude Code :** fournissez une clé API ou le jeton obtenu avec `claude setup-token`.
 - **OpenAI Codex :** fournissez une clé API ou choisissez un fichier `auth.json`. Le fichier doit contenir un objet JSON de 64 Kio maximum. Un JSON valide ne garantit pas que le fournisseur acceptera la connexion.

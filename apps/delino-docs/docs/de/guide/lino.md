@@ -6,7 +6,7 @@ Lino ist ein persönlicher Assistent. Speichern Sie heute einen Kassenbon, finde
 
 Für die folgenden Schritte benötigen Sie Zugriff auf eine Version von Lino. Um eine Notiz zu speichern, ohne die Desktop-App zu installieren, [teilen Sie sie über ein unterstütztes Smartphone](/de/guide/lino/sharing).
 
-1. Öffnen Sie Lino, melden Sie sich über Ihren Browser an und bestätigen Sie den Verifizierungscode. Wählen Sie auf dem Desktop **Nur Chat**, um zu beginnen, ohne einen Gerätedienst zu installieren.
+1. Öffnen Sie Lino und melden Sie sich über Ihren Browser an. Version 0.1.10 und ältere Versionen zeigen zusätzlich einen Verifizierungscode an, den Sie bestätigen müssen. Wählen Sie unter macOS und Windows **Nur chatten**, um zu beginnen, ohne einen Gerätedienst zu installieren. Die Linux-App öffnet direkt den Chat.
 2. Geben Sie unter **Chat** den Text `The blue chair arrived on Tuesday. Keep the box until Friday.` ein. Wählen Sie **Nur speichern**.
 3. Öffnen Sie **Erinnerungen** und suchen Sie nach `blue box`. Öffnen Sie das Ergebnis und prüfen Sie das Original. Es wurde weder eine Modellanfrage gestartet noch eine Erinnerung eingerichtet.
 
@@ -14,7 +14,7 @@ Für die folgenden Schritte benötigen Sie Zugriff auf eine Version von Lino. Um
 
 - [Erinnerungen finden und bearbeiten](/de/guide/lino/memories) und Ihre Notizen von der Interpretation eines Assistenten unterscheiden.
 - [Inhalte über ein Smartphone teilen](/de/guide/lino/sharing) und einen teilweise gespeicherten Entwurf wiederherstellen.
-- [Einen Computer einrichten](/de/guide/lino/computer), um Modellanfragen auszuführen. Der Modus „Nur Chat“ stellt keine Ausführungskapazität bereit.
+- [Einen Computer einrichten](/de/guide/lino/computer), um Modellanfragen auszuführen. Der Modus „Nur chatten“ stellt keine Ausführungskapazität bereit.
 - [Eine Bedingung überwachen](/de/guide/lino/tasks), Nachweise prüfen und Hintergrundaktivitäten begrenzen.
 
 Lino kann weder Ihren Desktop steuern noch für Sie eine Nachricht senden oder eine Zahlung vornehmen. Wenn Sie einen Programmieragenten benötigen, der Dateien in einer Sandbox ändern kann, verwenden Sie [SandCrew](/de/guide/sandcrew).

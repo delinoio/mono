@@ -86,26 +86,26 @@ As seguintes regras se aplicam ao documento:
 
 ## Configurações do espaço de trabalho {#settings}
 
-| Configuração                   | Padrão         | Significado                                                                                                                                           |
-| ------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Providers`                    | Nenhum         | [Provedores](/pt-BR/guide/gateway/providers#fields) por nome.                                                                                         |
-| `Aliases`                      | Nenhum         | [Aliases](/pt-BR/guide/gateway/routing#route-fields) por nome.                                                                                        |
-| `Pools`                        | Nenhum         | [Pools de contas próprias](/pt-BR/guide/gateway/account-pools#pool) por nome. Você não pode adicionar nem alterar o pool de outra pessoa.             |
-| `DefaultAlias`                 | Nenhum         | Alias para solicitações [sem modelo](/pt-BR/guide/gateway/inference-api#model).                                                                       |
-| `Policy`                       | Nenhuma        | [Política](/pt-BR/guide/gateway/policies) do espaço de trabalho.                                                                                      |
-| `Keys`, `Customers`            | Nenhuma        | Políticas por ID de chave virtual e por ID de cliente.                                                                                                |
-| `Queue`                        | Desativada     | [Fila](/pt-BR/guide/gateway/policies#queue) para solicitações que excedem o limite de simultaneidade.                                                 |
-| `Health.Failures`              | 3              | Falhas consecutivas que fazem com que um modelo seja considerado [não íntegro](/pt-BR/guide/gateway/routing#health).                                  |
-| `Health.Recoveries`            | 1              | Sucessos consecutivos que fazem com que o modelo volte a ser considerado íntegro.                                                                     |
-| `Health.ProbeInterval`         | 0 (desativado) | Intervalo entre verificações, em nanossegundos.                                                                                                       |
-| `Health.KeyCooldown`           | 1 minuto       | Tempo base de bloqueio de uma [chave de provedor](/pt-BR/guide/gateway/routing#blocked-keys), em nanossegundos.                                       |
-| `TimeoutSeconds`               | 120            | Tempo limite de uma solicitação, incluindo todas as tentativas. Cada rota também tem [seu próprio limite](/pt-BR/guide/gateway/inference-api#limits). |
-| `FirstSeconds`                 | 0 (desativado) | Tempo máximo até a primeira saída de uma tentativa.                                                                                                   |
-| `IdleSeconds`                  | 0 (desativado) | Tempo máximo entre duas saídas de um fluxo.                                                                                                           |
-| `StoreResults`, `CacheSeconds` | Desativado     | [Cache de resultados](#cache).                                                                                                                        |
-| `ResourceSeconds`              | 0 (desativado) | Tempo máximo de acesso a [arquivos, lotes, vídeos e respostas armazenadas](/pt-BR/guide/gateway/inference-api#resources).                             |
-| `ShadowAlias`, `ShadowPercent` | Desativado     | [Tráfego espelhado](#shadow).                                                                                                                         |
-| `AllowUnknownPrice`            | `false`        | Permite rotas sem preço. Os orçamentos não podem contabilizar essas solicitações até que você [as liquide](/pt-BR/guide/gateway/usage#settle).        |
+| Configuração                   | Padrão         | Significado                                                                                                                                                                                 |
+| ------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Providers`                    | Nenhum         | [Provedores](/pt-BR/guide/gateway/providers#fields) por nome.                                                                                                                               |
+| `Aliases`                      | Nenhum         | [Aliases](/pt-BR/guide/gateway/routing#route-fields) por nome.                                                                                                                              |
+| `Pools`                        | Nenhum         | [Pools de contas próprias](/pt-BR/guide/gateway/account-pools#pool) por nome. Você não pode adicionar nem alterar o pool de outra pessoa.                                                   |
+| `DefaultAlias`                 | Nenhum         | Alias para solicitações [sem modelo](/pt-BR/guide/gateway/inference-api#model).                                                                                                             |
+| `Policy`                       | Nenhuma        | [Política](/pt-BR/guide/gateway/policies) do espaço de trabalho.                                                                                                                            |
+| `Keys`, `Customers`            | Nenhuma        | Políticas por ID de chave virtual e por ID de cliente.                                                                                                                                      |
+| `Queue`                        | Desativada     | [Fila](/pt-BR/guide/gateway/policies#queue) para solicitações que excedem o limite de simultaneidade.                                                                                       |
+| `Health.Failures`              | 3              | Falhas consecutivas que fazem com que um modelo seja considerado [não íntegro](/pt-BR/guide/gateway/routing#health).                                                                        |
+| `Health.Recoveries`            | 1              | Sucessos consecutivos que fazem com que o modelo volte a ser considerado íntegro.                                                                                                           |
+| `Health.ProbeInterval`         | 0 (desativado) | Intervalo entre verificações, em nanossegundos.                                                                                                                                             |
+| `Health.KeyCooldown`           | 1 minuto       | Tempo base de bloqueio de uma [chave de provedor](/pt-BR/guide/gateway/routing#blocked-keys) e de espera de um [modelo não íntegro](/pt-BR/guide/gateway/routing#health), em nanossegundos. |
+| `TimeoutSeconds`               | 120            | Tempo limite de uma solicitação, incluindo todas as tentativas. Cada rota também tem [seu próprio limite](/pt-BR/guide/gateway/inference-api#limits).                                       |
+| `FirstSeconds`                 | 0 (desativado) | Tempo máximo até a primeira saída de uma tentativa.                                                                                                                                         |
+| `IdleSeconds`                  | 0 (desativado) | Tempo máximo entre duas saídas de um fluxo.                                                                                                                                                 |
+| `StoreResults`, `CacheSeconds` | Desativado     | [Cache de resultados](#cache).                                                                                                                                                              |
+| `ResourceSeconds`              | 0 (desativado) | Tempo máximo de acesso a [arquivos, lotes, vídeos e respostas armazenadas](/pt-BR/guide/gateway/inference-api#resources).                                                                   |
+| `ShadowAlias`, `ShadowPercent` | Desativado     | [Tráfego espelhado](#shadow).                                                                                                                                                               |
+| `AllowUnknownPrice`            | `false`        | Permite rotas sem preço. Os orçamentos não podem contabilizar essas solicitações até que você [as liquide](/pt-BR/guide/gateway/usage#settle).                                              |
 
 O console e a CLI não oferecem outra forma de definir `DefaultAlias`, `Queue`, `Health`, os limites de tempo, o cache e o tráfego espelhado. Defina essas opções neste documento.
 

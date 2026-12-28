@@ -1,0 +1,433 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useState } from "react";
+import {
+  asArray,
+  BadgeTone,
+  formatCompactTokens,
+  formatPerMillionUSD,
+} from "../format";
+import { canOperate, execute, friendly, type Values } from "../operations";
+import { plural, t } from "../i18n";
+import { ResultContent } from "../result";
+import {
+  Badge,
+  EmptyState,
+  RawJsonDetails,
+  SearchInput,
+  pageTabs,
+  SubTabs,
+} from "../ui";
+import type { PageContext } from "./types";
+
+/* ==========================================================================
+   Aliases Page (Redesigned)
+   ========================================================================== */
+
+/**
+ * The routes of an alias in the order the gateway tries them: by `Priority`,
+ * then `KeyPriority`, then listed order. A weight makes the order random for
+ * each request, so an alias with a weight keeps its listed order.
+ */
+function attemptOrder(routes: Values[]): Values[] {
+  if (routes.some((route) => Number(route.Weight) > 0)) return routes;
+  return [...routes].sort(
+    (a, b) =>
+      Number(a.Priority ?? 0) - Number(b.Priority ?? 0) ||
+      Number(a.KeyPriority ?? 0) - Number(b.KeyPriority ?? 0),
+  );
+}
+
+export function AliasesPage({
+  requestedTab,
+  setTab,
+  session,
+  permissions,
+  data,
+  initialOptions,
+  open,
+}: PageContext) {
+  const [filter, setFilter] = useState("");
+
+  // Inline simulator & estimator state
+  const [simKey, setSimKey] = useState(initialOptions?.keyId ?? "");
+  const [simModel, setSimModel] = useState(initialOptions?.alias ?? "");
+  const [simText, setSimText] = useState(() => t("aliases.sampleInput"));
+  const [simBusy, setSimBusy] = useState(false);
+  const [simError, setSimError] = useState("");
+  const [simResult, setSimResult] = useState<{
+    method: "simulate" | "estimate";
+    data: unknown;
+    id?: string;
+  } | null>(null);
+
+  const rows = asArray<Values>(data);
+  const canManage = canOperate("alias.set", permissions);
+  const canUse = canOperate("simulate", permissions);
+
+  const query = filter.trim().toLowerCase();
+  const matches = rows.filter((row) => {
+    if (!query) return true;
+    const routeText = asArray<Values>(row.Routes)
+      .map(
+        (r) => `${r.Provider || r.Pool || ""} ${r.Model ?? ""} ${r.Key ?? ""}`,
+      )
+      .join(" ");
+    return `${row.Name ?? ""} ${row.Strategy ?? ""} ${routeText}`
+      .toLowerCase()
+      .includes(query);
+  });
+
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    { id: "aliases", label: t("aliases.aliases", { count: rows.length }) },
+    ...(canUse
+      ? [
+          {
+            id: "simulator" as const,
+            label: t("aliases.simulatorAndCostEstimator"),
+          },
+        ]
+      : []),
+  ]);
+
+  async function runSimulator(method: "simulate" | "estimate") {
+    if (!simKey.trim() || !simModel.trim() || !simText.trim()) {
+      setSimError(t("aliases.enterAVirtualKeyId"));
+      return;
+    }
+    setSimBusy(true);
+    setSimError("");
+    try {
+      const res = await execute(session, method, {
+        Key: simKey.trim(),
+        Model: simModel.trim(),
+        Text: simText,
+      });
+      setSimResult({ method, data: res.data, id: res.id });
+    } catch (error) {
+      setSimError(friendly(error));
+    } finally {
+      setSimBusy(false);
+    }
+  }
+
+  function openEditAlias(row: Values) {
+    open({
+      action: "alias.set",
+      initial: { Name: String(row.Name ?? ""), Alias: JSON.stringify(row) },
+    });
+  }
+
+  return (
+    <>
+      <div className="page-header">
+        <div className="page-title-group">
+          <h1 id="title" tabIndex={-1}>
+            {t("aliases.aliasesValue")}
+          </h1>
+          <p id="description">{t("aliases.mapClientModelNamesTo")}</p>
+        </div>
+        {canManage && (
+          <div className="page-primary-action">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => open({ action: "alias.set" })}
+            >
+              {t("common.bindAlias")}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <SubTabs
+        label={t("aliases.aliasesViews")}
+        active={tab}
+        onChange={setTab}
+        tabs={tabs}
+      >
+        {tab === "aliases" ? (
+          rows.length === 0 ? (
+            <EmptyState
+              title={t("common.noRecordsYet")}
+              description={
+                canManage
+                  ? t("aliases.selectBindAliasAboveTo")
+                  : t("aliases.refreshAfterAWorkspaceAdministrator")
+              }
+            />
+          ) : (
+            <>
+              <div className="toolbar-strip">
+                <SearchInput
+                  id="filter-aliases"
+                  label={t("aliases.filterAliases")}
+                  placeholder={t("aliases.filterAliasesPlaceholder")}
+                  value={filter}
+                  onChange={setFilter}
+                />
+                <Badge>{plural("aliases.aliasesCount", matches.length)}</Badge>
+              </div>
+
+              <div className="section-stack">
+                {matches.map((row) => {
+                  const name = String(row.Name ?? "");
+                  const routes = asArray<Values>(row.Routes);
+                  const strategy = row.Strategy
+                    ? String(row.Strategy)
+                    : t("aliases.priorityFailover");
+                  const localOnly = Boolean(row.LocalOnly);
+
+                  return (
+                    <article className="entity-card" key={name}>
+                      <div className="entity-card-head">
+                        <div className="row">
+                          <h2 className="entity-name mono">{name}</h2>
+                          {localOnly ? (
+                            <Badge tone={BadgeTone.Success}>
+                              {t("aliases.localOnly")}
+                            </Badge>
+                          ) : (
+                            <Badge tone={BadgeTone.Accent}>{strategy}</Badge>
+                          )}
+                          <Badge>
+                            {plural("aliases.routesCount", routes.length)}
+                          </Badge>
+                        </div>
+                        <div className="row">
+                          {canUse && (
+                            <>
+                              <button
+                                type="button"
+                                className="small"
+                                onClick={() => {
+                                  setSimModel(name);
+                                  setTab("simulator");
+                                }}
+                              >
+                                {t("aliases.simulate")}
+                              </button>
+                              <button
+                                type="button"
+                                className="small"
+                                onClick={() =>
+                                  open({
+                                    action: "estimate",
+                                    initial: { Model: name },
+                                  })
+                                }
+                              >
+                                {t("aliases.estimate")}
+                              </button>
+                            </>
+                          )}
+                          {canManage && (
+                            <button
+                              type="button"
+                              className="small"
+                              onClick={() => openEditAlias(row)}
+                            >
+                              {t("common.edit")}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="small"
+                            aria-label={t("aliases.inspect", { name })}
+                            onClick={() => open({ row, page: "Aliases" })}
+                          >
+                            {t("common.inspect")}
+                          </button>
+                          {canOperate("alias.delete", permissions) && (
+                            <button
+                              type="button"
+                              className="danger-subtle small"
+                              onClick={() =>
+                                open({
+                                  action: "alias.delete",
+                                  initial: { Name: name },
+                                })
+                              }
+                            >
+                              {t("aliases.delete")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        className="route-chain"
+                        role="list"
+                        aria-label={t("aliases.routesFor", { name })}
+                      >
+                        {attemptOrder(routes).map((route, idx) => {
+                          const weight =
+                            typeof route.Weight === "number" && route.Weight > 0
+                              ? t("aliases.weight", { weight: route.Weight })
+                              : idx === 0
+                                ? t("common.n1Primary")
+                                : t("aliases.fallback", { number: idx + 1 });
+                          const meta = [
+                            route.Pool
+                              ? t("aliases.accountPool")
+                              : route.Key
+                                ? t("aliases.key", { key: String(route.Key) })
+                                : t("aliases.noUpstreamKey"),
+                            route.Context
+                              ? t("aliases.ctx", {
+                                  context: formatCompactTokens(route.Context),
+                                })
+                              : null,
+                            route.Free
+                              ? t("aliases.free")
+                              : route.InputUSD || route.OutputUSD
+                                ? t("aliases.per1m", {
+                                    inputUSD: formatPerMillionUSD(
+                                      route.InputUSD,
+                                    ),
+                                    outputUSD: formatPerMillionUSD(
+                                      route.OutputUSD,
+                                    ),
+                                  })
+                                : null,
+                          ].filter(Boolean);
+
+                          return (
+                            <div
+                              className="route-step-wrap"
+                              key={idx}
+                              role="listitem"
+                            >
+                              {idx > 0 && (
+                                <span
+                                  className="route-arrow"
+                                  aria-hidden="true"
+                                >
+                                  →
+                                </span>
+                              )}
+                              <div className="route-step-box">
+                                <Badge
+                                  tone={
+                                    idx === 0
+                                      ? BadgeTone.Accent
+                                      : BadgeTone.Neutral
+                                  }
+                                >
+                                  {weight}
+                                </Badge>
+                                <div className="cell-stack">
+                                  <span className="cell-strong cell-mono">
+                                    {String(route.Provider || route.Pool || "")}{" "}
+                                    / {String(route.Model ?? "")}
+                                  </span>
+                                  <span className="caption">
+                                    {meta.join(" · ")}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </>
+          )
+        ) : (
+          <div className="split-2">
+            <article className="surface-card">
+              <h2>{t("aliases.simulateRoutingAndEstimateCost")}</h2>
+              <p className="card-subtitle">
+                {t("aliases.inspectRouteSelectionAndEstimated")}
+              </p>
+              <div className="section-stack mt-md">
+                <label>
+                  <span>{t("aliases.virtualKeyId")}</span>
+                  <input
+                    spellCheck={false}
+                    placeholder="vk_019b…"
+                    value={simKey}
+                    onChange={(e) => setSimKey(e.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>{t("aliases.modelAlias")}</span>
+                  <input
+                    list="alias-options"
+                    spellCheck={false}
+                    placeholder="coding-primary"
+                    value={simModel}
+                    onChange={(e) => setSimModel(e.target.value)}
+                  />
+                  <datalist id="alias-options">
+                    {rows.map((r) => (
+                      <option key={String(r.Name)} value={String(r.Name)} />
+                    ))}
+                  </datalist>
+                </label>
+                <label>
+                  <span>{t("common.input")}</span>
+                  <textarea
+                    value={simText}
+                    onChange={(e) => setSimText(e.target.value)}
+                  />
+                </label>
+                {simError && (
+                  <p className="notice" role="alert">
+                    {simError}
+                  </p>
+                )}
+                <div className="row">
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={simBusy}
+                    onClick={() => void runSimulator("simulate")}
+                  >
+                    {simBusy
+                      ? t("aliases.running")
+                      : t("aliases.simulateRouting")}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={simBusy}
+                    onClick={() => void runSimulator("estimate")}
+                  >
+                    {t("common.estimateCost")}
+                  </button>
+                </div>
+              </div>
+            </article>
+
+            <article className="surface-card">
+              <div className="card-header">
+                <h2>{t("aliases.decisionPreview")}</h2>
+                {simResult?.id && (
+                  <Badge mono>
+                    {t("aliases.requestId", { id: simResult.id })}
+                  </Badge>
+                )}
+              </div>
+              {simResult ? (
+                <ResultContent
+                  method={simResult.method}
+                  data={simResult.data}
+                  oneTime={false}
+                />
+              ) : (
+                <EmptyState
+                  title={t("aliases.readyToSimulate")}
+                  description={t("aliases.chooseAVirtualKeyAnd")}
+                />
+              )}
+              {simResult && <RawJsonDetails value={simResult.data} />}
+            </article>
+          </div>
+        )}
+      </SubTabs>
+    </>
+  );
+}

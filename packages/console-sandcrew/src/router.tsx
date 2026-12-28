@@ -140,6 +140,11 @@ interface RouterValue {
     options?: { replace?: boolean; scroll?: boolean },
   ) => void;
   isCurrentVisit: () => boolean;
+  /**
+   * The current visit when browser Back or Forward opened it, and undefined
+   * when an in-console navigation did. The identity changes with each visit.
+   */
+  restoredVisit?: object;
 }
 
 const RouterContext = createContext<RouterValue | undefined>(undefined);
@@ -157,18 +162,19 @@ export function RouterProvider({
 }) {
   const [visit, setVisit] = useState(() => ({
     pathname: window.location.pathname,
+    restored: false,
   }));
   const [search, setSearch] = useState(() => window.location.search);
   const currentVisit = useRef(visit);
-  const updateVisit = useCallback((pathname: string) => {
+  const updateVisit = useCallback((pathname: string, restored = false) => {
     if (pathname === currentVisit.current.pathname) return;
-    const nextVisit = { pathname };
+    const nextVisit = { pathname, restored };
     currentVisit.current = nextVisit;
     setVisit(nextVisit);
   }, []);
   useEffect(() => {
     const onPop = () => {
-      updateVisit(window.location.pathname);
+      updateVisit(window.location.pathname, true);
       setSearch(window.location.search);
     };
     window.addEventListener("popstate", onPop);
@@ -283,6 +289,7 @@ export function RouterProvider({
       window.location.pathname === visit.pathname,
     [visit],
   );
+  const restoredVisit = visit.restored ? visit : undefined;
   const value = useMemo(
     () => ({
       route,
@@ -290,8 +297,9 @@ export function RouterProvider({
       search,
       navigate,
       isCurrentVisit,
+      restoredVisit,
     }),
-    [route, search, navigate, isCurrentVisit, mount],
+    [route, search, navigate, isCurrentVisit, mount, restoredVisit],
   );
   return (
     <RouterContext.Provider value={value}>{children}</RouterContext.Provider>

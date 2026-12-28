@@ -233,6 +233,36 @@ func TestRunEvents(t *testing.T) {
 	)
 }
 
+func TestProcessLogHasVersion(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		create func(string, *slog.Logger) *Driver
+		// reported is the output of `--version`, and logged the expected value.
+		reported, logged string
+	}{
+		{"grok", NewGrok, "9.9.9", "9.9.9"},
+		{"antigravity", NewAntigravity, "9.9.9", "9.9.9"},
+		{"opencode", NewOpenCode, "1.19.0", "1.19.0"},
+		{"unknown version", NewGrok, "development build", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("BYOA_FAKE_VERSION", test.reported)
+			t.Setenv("BYOA_FAKE_ACCOUNT", "user")
+			// The rules of the developer must not fail the run of OpenCode.
+			t.Setenv("OPENCODE_PERMISSION", "")
+			var log byoatest.ProcessLog
+			d := test.create(byoatest.Use(t, "acp"), log.Log())
+			t.Cleanup(d.Close)
+			if result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "work"}, nil); result.Err != nil {
+				t.Fatal(result.Err)
+			}
+			// Close waits for the end of the shared processes.
+			d.Close()
+			log.Expect(t, test.logged)
+		})
+	}
+}
+
 // settingsOf returns the session calls of a run, one on each line.
 func settingsOf(t *testing.T, d *Driver, request agent.RunRequest) string {
 	t.Helper()

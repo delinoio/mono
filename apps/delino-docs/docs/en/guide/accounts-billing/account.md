@@ -14,6 +14,8 @@ Your email address matters for billing. Invitations to a billing account work on
 
 ## Sign in
 
+Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically.
+
 Use one of these methods:
 
 - Your username or email address, with your password.
@@ -23,20 +25,18 @@ Use one of these methods:
 
 The sign-in page can also ask you to set up a second factor: an authenticator app, a passkey or backup codes.
 
-Sign in to [Delino Console](https://console.delino.io). Delino creates your personal organization automatically.
-
 If you forgot your password, sign in with your email address and a code. You cannot reset a password on the sign-in page. After you sign in, you can set a new password on the **Security** page of [Delino Accounts](https://accounts.delino.io).
 
 ## Sign out
 
-Select **Sign out** at the top of the page. If the page says that the shared sign-out did not start, select **Retry sign-out**. Until it succeeds, your Delino session can still be active in the browser.
+Select **Sign out** at the top of the page. In Delino Console on a phone or a narrow window, open the **Account and language** menu first. If the page says that the shared sign-out did not start, select **Retry sign-out**. Until it succeeds, your Delino session can still be active in the browser.
 
 ## Change the language
 
-Each console has a **Language** menu at the top of the page, before and after you sign in. You can choose English, Korean, Japanese, Simplified Chinese, Spanish, French, German or Brazilian Portuguese.
+Delino Console and Delino Accounts each have a **Language** menu at the top of the page. In Delino Console on a phone or a narrow window, the menu is inside **Account and language** after you sign in. You can choose English, Korean, Japanese, Simplified Chinese, Spanish, French, German or Brazilian Portuguese.
 
-- At first, a console uses your browser's language if it is available, and English otherwise.
-- The browser stores your selection separately for each console. The selection does not carry over to another browser or device.
+- At first, Delino Console and Delino Accounts use your browser's language if it is available, and English otherwise.
+- The browser stores your selection separately for Delino Console and for Delino Accounts. The selection does not carry over to another browser or device.
 - In Delino Accounts, you can also save a language with your account on the **Preferences** page.
 - The Polar checkout opens in the language that you use in Delino Accounts. Polar has no Simplified Chinese version, so with that language the checkout is in English.
 - Emails about invitations and billing are always in English. Some error messages from the server are also in English.

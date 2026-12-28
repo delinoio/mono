@@ -363,6 +363,7 @@ test("files that tooling tests read select those tests", async (t) => {
   const workflows = "scripts/ci/ci-workflows.test.mjs";
   const delidevRelease = "scripts/ci/delidev-release.test.mjs";
   const workspaceNode = "scripts/ci/workspace-node.test.mjs";
+  const qaMobile = "scripts/dev/qa-mobile.test.mjs";
   for (const [path, expected] of [
     [
       ".github/workflows/lino-desktop.yml",
@@ -404,6 +405,24 @@ test("files that tooling tests read select those tests", async (t) => {
     ["servers/sandrun-api/scripts/dev.mjs", [workspaceNode]],
     ["oss-servers/gateway/dev/dev.mjs", [workspaceNode]],
     ["apps/delidev/src-tauri/entitlements/helper.plist", [delidevRelease]],
+    ["apps/console/e2e/mobile/delidev.mjs", [qaMobile]],
+    ["apps/console/e2e/mobile/lino.mjs", [qaMobile]],
+    ["apps/console/e2e/scenarios.json", [qaMobile, "scripts/dev/qa.test.mjs"]],
+    [
+      "apps/lino/src-tauri/gen/apple/lino.xcodeproj/project.pbxproj",
+      [qaMobile],
+    ],
+    ...[
+      ".agents/skills/bug-bash/SKILL.md",
+      ".agents/skills/bug-bash/scripts/bash-run.mjs",
+      ".agents/skills/bug-bash/scripts/bash-run.test.mjs",
+    ].map((path) => [
+      path,
+      [
+        ".agents/skills/bug-bash/scripts/bash-run.test.mjs",
+        "scripts/ci/imported-skills.test.mjs",
+      ],
+    ]),
     [
       ".github/workflows/ownsand-linux-image.yml",
       ["scripts/ci/deploy-scripts.test.mjs"],
@@ -1596,6 +1615,7 @@ for (const path of [
   // The launchers import them.
   "servers/internal/devlauncher/env.mjs",
   "servers/internal/devlauncher/group.mjs",
+  "servers/internal/devlauncher/launcher.mjs",
 ]) {
   test(`${path} selects the Go checks and the workspace jobs`, (t) => {
     const f = fixture(t);

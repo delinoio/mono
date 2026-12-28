@@ -101,6 +101,38 @@ describe("isTransientTokenError", () => {
       transient: false,
     },
     {
+      name: "a rate limit code with a 400 response",
+      error: structuredError(
+        "rate_limited",
+        new Response(null, { status: 400 }),
+      ),
+      transient: false,
+    },
+    {
+      name: "a server error code with a 401 response",
+      error: structuredError(
+        "http_error_503",
+        new Response(null, { status: 401 }),
+      ),
+      transient: false,
+    },
+    {
+      name: "a rate limit code with a 429 response",
+      error: structuredError(
+        "rate_limited",
+        new Response(null, { status: 429 }),
+      ),
+      transient: true,
+    },
+    {
+      name: "a server error code with a 503 response",
+      error: structuredError(
+        "http_error_503",
+        new Response(null, { status: 503 }),
+      ),
+      transient: true,
+    },
+    {
       name: "a structured error with a 600 status",
       error: structuredError("custom", { status: 600 }),
       transient: false,

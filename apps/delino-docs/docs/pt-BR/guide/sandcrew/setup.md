@@ -17,6 +17,6 @@ O Delino não cobra uma taxa separada pelo uso do SandCrew. A organização paga
 
 ## Definir limites de inatividade e retenção
 
-Em **Configurações da organização**, defina o tempo de espera até a pausa como um número inteiro de minutos entre 1 e 1.440 (padrão: 10). Defina a retenção de sessões pausadas como um número inteiro de dias entre 1 e 365 (padrão: 30) ou selecione **Ilimitada**. A contagem do tempo de espera começa quando o agente aguarda uma entrada do usuário, não enquanto ele trabalha.
+Em **Configurações da organização**, defina o tempo de espera até a pausa como um número inteiro de minutos entre 1 e 1.440 (padrão: 10). Defina a retenção de sessões pausadas como um número inteiro de dias entre 1 e 365 (padrão: 30) ou selecione **Sem limite**. A contagem do tempo de espera começa quando o agente aguarda uma entrada do usuário, não enquanto ele trabalha.
 
 Reduzir o período de retenção pode encerrar uma pausa em andamento mais cedo. Estender esse período não necessariamente altera a data e a hora de exclusão já exibidas. Consulte a lista de sessões e [salve seu trabalho antes desse prazo](/pt-BR/guide/sandcrew/sessions).

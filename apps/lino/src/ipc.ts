@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { base64Encode } from "@bufbuild/protobuf/wire";
 import { createConnectTransport } from "@connectrpc/connect-web";
-import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createContext, useContext } from "react";
 
@@ -37,11 +37,7 @@ async function shareCommand<T>(sessionId: string, command: string, args = {}) {
 export const native = {
   available: isTauri,
   status: () => invoke<Session>("lino_status"),
-  signIn(showCode: (code: string) => void) {
-    const code = new Channel<string>();
-    code.onmessage = showCode;
-    return invoke<string>("lino_sign_in", { code });
-  },
+  signIn: () => invoke<string>("lino_sign_in"),
   signOut: () => invoke<void>("lino_sign_out"),
   share: (sessionId: string) =>
     shareCommand<{ id: string; items: string[] } | null>(

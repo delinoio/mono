@@ -157,6 +157,7 @@ Un mismo objeto puede ejecutar varios comandos y operaciones con archivos al mis
 - Un código de salida distinto de 0 es un resultado, no un error.
 - Si `Incomplete` es verdadero, se perdió parte de la salida.
 - Si usted cancela el contexto o si `OnEvent` devuelve un error, la llamada a `Exec` finaliza, pero el comando sigue ejecutándose en el sandbox. Use `Timeout` para detener un comando.
+- Si el sandbox está en pausa, `Exec` espera hasta que se reanude, finalice su contexto o termine el sandbox. Lo mismo ocurre con `AttachExec` para un comando que no ha terminado. Defina `OnPaused` para saber cuándo empieza la espera.
 
 Para continuar un comando desde otro proceso, asigne a `ExecID` un UUID de versión 7 y guárdelo. A continuación, llame a `AttachExec` con ese ID y el número de bytes que usted ya tiene. El dispositivo conserva el resultado y los últimos 8 MiB de cada flujo de salida durante 10 minutos después de que termine el comando.
 

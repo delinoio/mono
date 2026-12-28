@@ -2499,8 +2499,7 @@ describe("audit", () => {
         (row) => ({
           action: row.querySelector("td:nth-child(2)")?.textContent ?? null,
           targetId:
-            row.querySelector("td:nth-child(4) code")?.getAttribute("title") ??
-            null,
+            row.querySelector("td:nth-child(4) code")?.textContent ?? null,
         }),
       ),
     );
@@ -2555,6 +2554,61 @@ describe("audit", () => {
     await expect(screen.getByRole("table", "Audit events")).toBeVisible();
     await app.screenshot("audit-single-page-order");
     expect(await auditRows(browser)).toEqual(seededRows);
+  });
+
+  test("reads and copies a full target ID on a narrow screen", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 375, height: 700 });
+    await app.open("/acme/sandrun/audit");
+    const events = screen.getByRole("list", "Audit events");
+    await expect(events).toContainText(MOCK_IDS.queuedDev);
+    // Headless Chromium can deny system clipboard access. Capture the values
+    // at the browser clipboard API to check the Copy action.
+    await browser.evaluate(() => {
+      const copied: string[] = [];
+      Object.assign(window, { auditCopied: copied });
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: async (value: string) => {
+          copied.push(value);
+        },
+      });
+      return null;
+    });
+    const copied = () =>
+      browser.evaluate(
+        () => (window as unknown as { auditCopied: string[] }).auditCopied,
+      );
+    const focused = () =>
+      browser.evaluate(
+        () => document.activeElement?.getAttribute("aria-label") ?? null,
+      );
+
+    const label = `Copy Dev session ${MOCK_IDS.queuedDev}`;
+    for (let step = 0; step < 20 && (await focused()) !== label; step += 1) {
+      await browser.keyboard.press("Tab");
+    }
+    expect(await focused()).toBe(label);
+    await browser.keyboard.press("Enter");
+    await expect.poll(copied).toEqual([MOCK_IDS.queuedDev]);
+
+    await screen
+      .getByRole("button", `Copy Dev session ${MOCK_IDS.devSessionOther}`)
+      .tap();
+    await expect
+      .poll(copied)
+      .toEqual([MOCK_IDS.queuedDev, MOCK_IDS.devSessionOther]);
+    expect(
+      await browser.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+    await app.screenshot("audit-full-target-ids-narrow");
   });
 });
 
@@ -3053,7 +3107,7 @@ describe("Dev Sessions after member removal", () => {
                 ),
               )
                 .find((row) => row.cells[1]?.textContent === "API key revoked")
-                ?.querySelector("code")?.title ?? null,
+                ?.cells[3]?.querySelector("code")?.textContent ?? null,
           ),
         ).toBe(REMOVED_MEMBER_KEY_ID);
         const removal = audit
@@ -3070,7 +3124,7 @@ describe("Dev Sessions after member removal", () => {
               ),
             )
               .find((row) => row.cells[1]?.textContent === "Member removed")
-              ?.cells[3]?.querySelector("code")?.title ?? "",
+              ?.cells[3]?.querySelector("code")?.textContent ?? "",
         );
         expect(isUuidV7(membershipId)).toBe(true);
         await app.screenshot("member-removal-audit");
@@ -4532,7 +4586,9 @@ describe("integrations", () => {
       await expect(removals).toHaveCount(1);
       await expect(
         removals.filter({
-          has: browser.locator(`code[title="${MOCK_IDS.ownsandAcmeLink}"]`),
+          has: browser.locator(
+            `code[aria-label$="${MOCK_IDS.ownsandAcmeLink}"]`,
+          ),
         }),
       ).toBeVisible();
       await app.screenshot("ownsand-link-removal-audit");
@@ -6649,7 +6705,7 @@ describe("API key revocation", () => {
       await expect(revocations).toHaveCount(1);
       await expect(
         revocations.filter({
-          has: browser.locator(`code[title="${apiKeyId}"]`),
+          has: browser.locator(`code[aria-label$="${apiKeyId}"]`),
         }),
       ).toBeVisible();
     });
@@ -6719,7 +6775,7 @@ describe("API key revocation", () => {
     await expect(revocations).toHaveCount(1);
     await expect(
       revocations.filter({
-        has: browser.locator(`code[title="${DISTINCT_KEY_ID}"]`),
+        has: browser.locator(`code[aria-label$="${DISTINCT_KEY_ID}"]`),
       }),
     ).toBeVisible();
   });
@@ -6753,7 +6809,7 @@ describe("API key revocation", () => {
     await expect(revoked).toHaveCount(1);
     await expect(
       revoked.filter({
-        has: browser.locator(`code[title="${MOCK_IDS.apiKey}"]`),
+        has: browser.locator(`code[aria-label$="${MOCK_IDS.apiKey}"]`),
       }),
     ).toBeVisible();
     await app.screenshot("audit-shows-revoked-key");
@@ -6935,11 +6991,7 @@ describe("invitations", () => {
       .getByRole("row")
       .filter({ hasText: "Invitation revoked" });
     await expect(revocations).toHaveCount(1);
-    await expect(
-      browser.locator(
-        `table[aria-label="Audit events"] code[title="${MEMBERSHIP_INVITATION_ID}"]`,
-      ),
-    ).toBeVisible();
+    await expect(revocations).toContainText(MEMBERSHIP_INVITATION_ID);
     await app.screenshot("invitation-revocation-audit");
   });
 

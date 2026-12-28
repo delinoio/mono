@@ -14,6 +14,8 @@ Ihre E-Mail-Adresse ist für die Abrechnung wichtig. Einladungen zu einem Abrech
 
 ## Anmelden
 
+Melden Sie sich bei [Delino Console](https://console.delino.io) an. Ihre persönliche Organisation wird automatisch erstellt.
+
 Verwenden Sie eine der folgenden Methoden:
 
 - Ihren Benutzernamen oder Ihre E-Mail-Adresse zusammen mit Ihrem Passwort.
@@ -23,20 +25,18 @@ Verwenden Sie eine der folgenden Methoden:
 
 Auf der Anmeldeseite werden Sie möglicherweise auch aufgefordert, einen zweiten Faktor einzurichten: eine Authentifizierungs-App, einen Passkey oder Sicherungscodes.
 
-Melden Sie sich bei [Delino Console](https://console.delino.io) an. Ihre persönliche Organisation wird automatisch erstellt.
-
 Wenn Sie Ihr Passwort vergessen haben, melden Sie sich mit Ihrer E-Mail-Adresse und einem Code an. Auf der Anmeldeseite können Sie das Passwort nicht zurücksetzen. Nach der Anmeldung können Sie auf der Seite **Sicherheit** von [Delino Accounts](https://accounts.delino.io) ein neues Passwort festlegen.
 
 ## Abmelden
 
-Wählen Sie oben auf der Seite **Abmelden**. Wenn die Seite meldet, dass die gemeinsame Abmeldung nicht gestartet wurde, wählen Sie **Abmeldung erneut versuchen**. Bis die Abmeldung erfolgreich ist, kann Ihre Delino-Sitzung im Browser weiterhin aktiv sein.
+Wählen Sie oben auf der Seite **Abmelden**. In der Delino Console öffnen Sie auf einem Telefon oder in einem schmalen Fenster zuerst das Menü **Konto und Sprache**. Wenn die Seite meldet, dass die gemeinsame Abmeldung nicht gestartet wurde, wählen Sie **Abmeldung erneut versuchen**. Bis die Abmeldung erfolgreich ist, kann Ihre Delino-Sitzung im Browser weiterhin aktiv sein.
 
 ## Sprache ändern
 
-Jede Konsole hat oben auf der Seite das Menü **Sprache**, vor und nach der Anmeldung. Verfügbar sind Englisch, Koreanisch, Japanisch, vereinfachtes Chinesisch, Spanisch, Französisch, Deutsch und brasilianisches Portugiesisch.
+Delino Console und Delino Accounts haben oben auf der Seite das Menü **Sprache**. In der Delino Console befindet es sich auf einem Telefon oder in einem schmalen Fenster nach der Anmeldung unter **Konto und Sprache**. Verfügbar sind Englisch, Koreanisch, Japanisch, vereinfachtes Chinesisch, Spanisch, Französisch, Deutsch und brasilianisches Portugiesisch.
 
-- Eine Konsole verwendet zunächst die Sprache Ihres Browsers, sofern diese verfügbar ist, andernfalls Englisch.
-- Der Browser speichert Ihre Auswahl für jede Konsole separat. Sie wird nicht auf andere Browser oder Geräte übertragen.
+- Delino Console und Delino Accounts verwenden zunächst die Sprache Ihres Browsers, sofern diese verfügbar ist, andernfalls Englisch.
+- Der Browser speichert Ihre Auswahl für Delino Console und Delino Accounts getrennt. Sie wird nicht auf andere Browser oder Geräte übertragen.
 - In Delino Accounts können Sie auf der Seite **Präferenzen** auch eine Sprache in Ihrem Konto speichern.
 - Der Polar-Checkout öffnet sich in der Sprache, die Sie in Delino Accounts verwenden. Polar unterstützt kein vereinfachtes Chinesisch, daher erscheint der Checkout bei dieser Sprache auf Englisch.
 - E-Mails zu Einladungen und zur Abrechnung sind immer auf Englisch. Einige Fehlermeldungen des Servers sind ebenfalls auf Englisch.

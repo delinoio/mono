@@ -1,0 +1,714 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useEffect, useRef, useState } from "react";
+import {
+  asArray,
+  asRecord,
+  BadgeTone,
+  dateTimeInputValue,
+  formatDateShort,
+  formatDateTime,
+  formatNumber,
+  formatPerMillionUSD,
+  isZeroTime,
+} from "../format";
+import { canOperate, execute, friendly, type Values } from "../operations";
+import { plural, t } from "../i18n";
+import {
+  Badge,
+  EmptyState,
+  FilterPills,
+  SearchInput,
+  pageTabs,
+  SubTabs,
+} from "../ui";
+import { PriceReviewCard } from "./price-review";
+import type { PageContext } from "./types";
+import { ALL_PROVIDERS } from "./provider-filter";
+
+/* ==========================================================================
+   Models Page (Redesigned)
+   ========================================================================== */
+
+export function ModelsPage({
+  requestedTab,
+  setTab,
+  session,
+  permissions,
+  data,
+  open,
+  refresh,
+}: PageContext) {
+  const [filter, setFilter] = useState("");
+  const [providerFilter, setProviderFilter] = useState(ALL_PROVIDERS);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [comparing, setComparing] = useState(false);
+  const [compareError, setCompareError] = useState("");
+
+  // Retirements state
+  const [days, setDays] = useState("30");
+  const [retirements, setRetirements] = useState<Values[] | null>(null);
+  const [retireBusy, setRetireBusy] = useState(false);
+  const [retireError, setRetireError] = useState("");
+  // Numbers each `model.retirements` request. Only the latest one may change the
+  // state above, so that a reply for an earlier window cannot replace it.
+  const retireRequest = useRef(0);
+
+  // Sync status state. A provider has an entry once its request settled and is
+  // pending while a request is in flight.
+  const [syncStatuses, setSyncStatuses] = useState<
+    Record<string, Values | string>
+  >({});
+  const [syncPending, setSyncPending] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const syncBusy = syncPending.size > 0;
+
+  const rows = asArray<Values>(data);
+  const providers = Array.from(
+    new Set(rows.map((r) => String(r.Provider ?? "")).filter(Boolean)),
+  ).sort();
+
+  // The catalog and `model.retirements` also return retirements that already
+  // happened, so count and list only the later ones.
+  const now = Date.now();
+  const soonThreshold = now + 30 * 86_400_000;
+  const retirementTime = (value: unknown) =>
+    isZeroTime(value) ? Number.NaN : new Date(String(value)).getTime();
+  const retiringSoon = rows.filter((r) => {
+    const t = retirementTime(r.RetiresAt);
+    return t > now && t <= soonThreshold;
+  });
+  const upcomingRetirements = retirements?.filter(
+    (item) => retirementTime(asRecord(item.Model ?? item).RetiresAt) > now,
+  );
+
+  function keyOf(row: Values) {
+    return `${String(row.Provider ?? "")}\0${String(row.ID ?? "")}`;
+  }
+
+  function toggleSelect(key: string) {
+    setSelected((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
+    );
+  }
+
+  async function runCompare() {
+    if (selected.length < 2) return;
+    setComparing(true);
+    setCompareError("");
+    try {
+      const pairs = selected.map((k) => {
+        const [Provider, ID] = k.split("\0");
+        return { Provider, ID };
+      });
+      const result = await execute(session, "model.compare", { Models: pairs });
+      open({ method: "model.compare", result });
+    } catch (error) {
+      setCompareError(friendly(error));
+    } finally {
+      setComparing(false);
+    }
+  }
+
+  async function loadRetirements(lookahead = days) {
+    const request = ++retireRequest.current;
+    setRetireBusy(true);
+    setRetireError("");
+    // Rows of an earlier window or provider must not survive a failed request.
+    setRetirements(null);
+    try {
+      const n = Number(lookahead);
+      const input: Values = {
+        Days: Number.isSafeInteger(n) && n >= 0 ? n : 30,
+      };
+      if (providerFilter !== ALL_PROVIDERS) input.Provider = providerFilter;
+      const res = await execute(session, "model.retirements", input);
+      if (request !== retireRequest.current) return;
+      setRetirements(asArray<Values>(res.data));
+    } catch (error) {
+      if (request === retireRequest.current) setRetireError(friendly(error));
+    } finally {
+      if (request === retireRequest.current) setRetireBusy(false);
+    }
+  }
+
+  async function loadSyncStatus(targets = providers) {
+    setSyncPending((prev) => new Set([...prev, ...targets]));
+    const next: Record<string, Values | string> = {};
+    const results = await Promise.allSettled(
+      targets.map((Provider) => execute(session, "model.status", { Provider })),
+    );
+    results.forEach((res, idx) => {
+      const p = targets[idx];
+      if (res.status === "fulfilled") {
+        next[p] = asRecord(res.value.data);
+      } else {
+        next[p] = friendly(res.reason);
+      }
+    });
+    // Merge, because requests for other providers can settle separately.
+    setSyncStatuses((prev) => ({ ...prev, ...next }));
+    setSyncPending(
+      (prev) => new Set([...prev].filter((p) => !targets.includes(p))),
+    );
+  }
+
+  const { tabs, active: tab } = pageTabs(requestedTab, [
+    { id: "catalog", label: t("models.catalog", { count: rows.length }) },
+    {
+      id: "retirements",
+      label: t("models.upcomingRetirements"),
+      badge: retiringSoon.length > 0 ? retiringSoon.length : undefined,
+      badgeTone: BadgeTone.Warning,
+    },
+    { id: "sync", label: t("models.syncStatus") },
+  ]);
+
+  useEffect(() => {
+    // Each visit reads the list again, because the provider filter that
+    // scopes it changes on another tab. A workspace refresh reads it again
+    // too, so that it agrees with the count from the new page data.
+    if (tab === "retirements") void loadRetirements(days);
+  }, [tab, data]);
+
+  // A workspace refresh can add providers while this page stays open.
+  const providerSet = providers.join("\0");
+  useEffect(() => {
+    if (tab !== "sync") return;
+    const missing = providers.filter(
+      (p) => !Object.hasOwn(syncStatuses, p) && !syncPending.has(p),
+    );
+    if (missing.length > 0) void loadSyncStatus(missing);
+  }, [tab, providerSet]);
+
+  const query = filter.trim().toLowerCase();
+  const matches = rows.filter((row) => {
+    if (
+      providerFilter !== ALL_PROVIDERS &&
+      String(row.Provider ?? "") !== providerFilter
+    )
+      return false;
+    if (!query) return true;
+    return `${row.Provider ?? ""} ${row.ID ?? ""} ${asArray(row.Features).join(" ")}`
+      .toLowerCase()
+      .includes(query);
+  });
+
+  const allMatchesSelected =
+    matches.length > 0 && matches.every((r) => selected.includes(keyOf(r)));
+
+  // Rows that a filter hides stay selected, so only the visible rows change.
+  function selectMatches(checked: boolean) {
+    const visible = matches.map(keyOf);
+    setSelected((prev) => {
+      const hidden = prev.filter((key) => !visible.includes(key));
+      return checked ? [...hidden, ...visible] : hidden;
+    });
+  }
+
+  return (
+    <>
+      <div className="page-header">
+        <div className="page-title-group">
+          <h1 id="title" tabIndex={-1}>
+            {t("models.models")}
+          </h1>
+          <p id="description">{t("models.compareModelPricesContextWindows")}</p>
+        </div>
+        <div className="page-primary-action">
+          {canOperate("model.sync", permissions) && (
+            <button
+              type="button"
+              onClick={() => open({ action: "model.sync" })}
+            >
+              {t("models.syncModels")}
+            </button>
+          )}
+          {canOperate("model.set", permissions) && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => open({ action: "model.set" })}
+            >
+              {t("models.updateModel")}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <SubTabs
+        label={t("models.modelsViews")}
+        active={tab}
+        onChange={setTab}
+        tabs={tabs}
+      >
+        {tab === "catalog" && (
+          <>
+            {retiringSoon.length > 0 && (
+              <div className="banner-warning" role="status">
+                <span>
+                  {plural(
+                    "models.modelsAreScheduledToRetireCount",
+                    retiringSoon.length,
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="text-link text-link-warning"
+                  onClick={() => setTab("retirements")}
+                >
+                  {t("models.reviewRetirements")}
+                </button>
+              </div>
+            )}
+
+            <PriceReviewCard
+              session={session}
+              permissions={permissions}
+              data={data}
+              refresh={refresh}
+            />
+
+            {compareError && (
+              <p className="notice" role="alert">
+                {compareError}
+              </p>
+            )}
+
+            {rows.length === 0 ? (
+              <EmptyState
+                title={t("common.noRecordsYet")}
+                description={
+                  canOperate("model.sync", permissions)
+                    ? t("models.selectSyncModelsToImport")
+                    : t("models.refreshAfterAWorkspaceAdministrator")
+                }
+              />
+            ) : (
+              <article className="table-card">
+                <div className="table-toolbar">
+                  <div className="row grow">
+                    <SearchInput
+                      id="filter-models"
+                      label={t("models.filterModels")}
+                      placeholder={t("models.filterModelsPlaceholder")}
+                      value={filter}
+                      onChange={setFilter}
+                    />
+                    <select
+                      aria-label={t("models.filterByProvider")}
+                      className="toolbar-select"
+                      value={providerFilter}
+                      onChange={(e) => setProviderFilter(e.target.value)}
+                    >
+                      <option value={ALL_PROVIDERS}>
+                        {t("common.allProviders")}
+                      </option>
+                      {providers.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="row">
+                    {selected.length > 0 ? (
+                      <>
+                        <Badge tone={BadgeTone.Accent}>
+                          {t("models.selected", { count: selected.length })}
+                        </Badge>
+                        <button
+                          type="button"
+                          className="primary small"
+                          disabled={selected.length < 2 || comparing}
+                          onClick={() => void runCompare()}
+                        >
+                          {comparing
+                            ? t("common.comparing")
+                            : t("models.compareSelected", {
+                                count: selected.length,
+                              })}
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost small"
+                          onClick={() => setSelected([])}
+                        >
+                          {t("models.clear")}
+                        </button>
+                      </>
+                    ) : (
+                      <Badge>
+                        {plural("models.modelsWithCount", matches.length)}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  className="scroll"
+                  tabIndex={0}
+                  role="region"
+                  aria-label={t("models.modelsTable")}
+                >
+                  <table>
+                    <thead>
+                      <tr>
+                        <th className="cell-check">
+                          <input
+                            type="checkbox"
+                            aria-label={t("models.selectAllVisibleModels")}
+                            checked={allMatchesSelected}
+                            onChange={(e) => selectMatches(e.target.checked)}
+                          />
+                        </th>
+                        <th>{t("common.model")}</th>
+                        <th>{t("common.provider")}</th>
+                        <th className="cell-numeric">{t("common.context")}</th>
+                        <th className="cell-numeric">{t("common.input1m")}</th>
+                        <th className="cell-numeric">{t("common.output1m")}</th>
+                        <th>{t("common.freshness")}</th>
+                        <th className="cell-actions">{t("common.actions")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {matches.map((row) => {
+                        const k = keyOf(row);
+                        const checked = selected.includes(k);
+                        const id = String(row.ID ?? "");
+                        const provider = String(row.Provider ?? "");
+                        const features = asArray<string>(row.Features);
+                        const stale = Boolean(row.Stale);
+                        const retires = !isZeroTime(row.RetiresAt);
+
+                        return (
+                          <tr
+                            key={k}
+                            className={checked ? "row-selected" : undefined}
+                          >
+                            <td className="cell-check">
+                              <input
+                                type="checkbox"
+                                aria-label={t("models.selectForComparison", {
+                                  id,
+                                  provider,
+                                })}
+                                checked={checked}
+                                onChange={() => toggleSelect(k)}
+                              />
+                            </td>
+                            <td>
+                              <div className="cell-stack">
+                                <span className="cell-mono cell-strong">
+                                  {id}
+                                </span>
+                                {(features.length > 0 || retires) && (
+                                  <div className="pill-list">
+                                    {features.slice(0, 4).map((f) => (
+                                      <Badge key={f}>{f}</Badge>
+                                    ))}
+                                    {retires && (
+                                      <Badge tone={BadgeTone.Warning}>
+                                        {t("models.retires", {
+                                          retiresAt: formatDateShort(
+                                            row.RetiresAt,
+                                          ),
+                                        })}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                            <td>{provider}</td>
+                            <td className="cell-numeric">
+                              {formatNumber(row.Context)}
+                            </td>
+                            <td className="cell-numeric">
+                              {formatPerMillionUSD(row.InputUSD)}
+                            </td>
+                            <td className="cell-numeric">
+                              {formatPerMillionUSD(row.OutputUSD)}
+                            </td>
+                            <td>
+                              <Badge
+                                tone={
+                                  stale ? BadgeTone.Warning : BadgeTone.Success
+                                }
+                                dot
+                              >
+                                {stale ? t("common.stale") : t("common.fresh")}
+                              </Badge>
+                            </td>
+                            <td className="cell-actions">
+                              <div className="row row-end">
+                                {canOperate("model.set", permissions) && (
+                                  <button
+                                    type="button"
+                                    className="link"
+                                    aria-label={t("models.edit", {
+                                      id,
+                                      provider,
+                                    })}
+                                    onClick={() =>
+                                      open({
+                                        action: "model.set",
+                                        initial: {
+                                          Provider: provider,
+                                          ID: id,
+                                          "InputUSD?": String(
+                                            row.InputUSD ?? "",
+                                          ),
+                                          "OutputUSD?": String(
+                                            row.OutputUSD ?? "",
+                                          ),
+                                          "Context?":
+                                            row.Context != null
+                                              ? String(row.Context)
+                                              : "",
+                                          "Features?": features.join(", "),
+                                          "RetiresAt?": dateTimeInputValue(
+                                            row.RetiresAt,
+                                          ),
+                                          "Replacement?": String(
+                                            row.Replacement ?? "",
+                                          ),
+                                        },
+                                      })
+                                    }
+                                  >
+                                    {t("common.edit")}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="link"
+                                  aria-label={t("models.inspect", {
+                                    id,
+                                    provider,
+                                  })}
+                                  onClick={() => open({ row, page: "Models" })}
+                                >
+                                  {t("common.inspect")}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </article>
+            )}
+          </>
+        )}
+
+        {tab === "retirements" && (
+          <article className="surface-card">
+            <div className="card-header">
+              <div>
+                <h2>{t("models.upcomingRetirements")}</h2>
+                <p className="card-subtitle">
+                  {t("models.checkScheduledModelRetirementsAnd")}
+                </p>
+                {providerFilter !== ALL_PROVIDERS && (
+                  <p className="caption">
+                    {t("models.showingOnlyProvider", {
+                      provider: providerFilter,
+                    })}
+                  </p>
+                )}
+              </div>
+              <div className="row">
+                <FilterPills
+                  label={t("models.retirementWindow")}
+                  value={days}
+                  onChange={(next) => {
+                    setDays(next);
+                    void loadRetirements(next);
+                  }}
+                  options={[
+                    { value: "30", label: t("models.n30Days") },
+                    { value: "90", label: t("models.n90Days") },
+                    { value: "365", label: t("models.n365Days") },
+                  ]}
+                />
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => open({ action: "model.retirements" })}
+                >
+                  {t("models.customWindow")}
+                </button>
+              </div>
+            </div>
+            {retireError && (
+              <p className="notice" role="alert">
+                {retireError}
+              </p>
+            )}
+            {retireBusy ? (
+              <p className="caption" role="status">
+                {t("models.checkingRetirements")}
+              </p>
+            ) : upcomingRetirements && upcomingRetirements.length > 0 ? (
+              <div className="inset-list">
+                {upcomingRetirements.map((item, idx) => {
+                  const model = asRecord(item.Model ?? item);
+                  const aliases = asArray<string>(item.Aliases);
+                  return (
+                    <div className="inset-row" key={idx}>
+                      <div className="cell-stack">
+                        <div className="row">
+                          <span className="cell-mono cell-strong">
+                            {String(model.Provider ?? "")} /{" "}
+                            {String(model.ID ?? "")}
+                          </span>
+                          <Badge tone={BadgeTone.Warning}>
+                            {t("models.retires", {
+                              retiresAt: formatDateShort(model.RetiresAt),
+                            })}
+                          </Badge>
+                        </div>
+                        <span className="caption">
+                          {[
+                            model.Replacement
+                              ? t("routing.replacement", {
+                                  model: String(model.Replacement),
+                                })
+                              : t("routing.noReplacement"),
+                            aliases.length > 0 &&
+                              t("routing.affectedAliases", {
+                                aliases: aliases.join(", "),
+                              }),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : upcomingRetirements && !retireError ? (
+              // Only a successful reply can report that nothing retires.
+              <EmptyState
+                title={t("models.noRetirementsInThisWindow")}
+                description={
+                  providerFilter === ALL_PROVIDERS
+                    ? t("models.noConfiguredModelsAreScheduled", { days })
+                    : t("models.noProviderModelsAreScheduled", {
+                        provider: providerFilter,
+                        days,
+                      })
+                }
+              />
+            ) : null}
+          </article>
+        )}
+
+        {tab === "sync" && (
+          <article className="surface-card">
+            <div className="card-header">
+              <div>
+                <h2>{t("models.catalogSyncStatus")}</h2>
+                <p className="card-subtitle">
+                  {t("models.inspectLastSyncAttemptAnd")}
+                </p>
+              </div>
+              <div className="row">
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => open({ action: "model.status" })}
+                >
+                  {t("models.checkProvider")}
+                </button>
+                {providers.length > 0 && (
+                  <button
+                    type="button"
+                    className="small"
+                    disabled={syncBusy}
+                    onClick={() => void loadSyncStatus()}
+                  >
+                    {syncBusy
+                      ? t("models.checking")
+                      : t("common.refreshStatus")}
+                  </button>
+                )}
+              </div>
+            </div>
+            {providers.length === 0 ? (
+              <EmptyState
+                title={t("models.noSyncedProvidersYet")}
+                description={t("models.useCheckProviderOrSync")}
+              />
+            ) : (
+              <div className="inset-list">
+                {providers.map((provider) => {
+                  const entry = syncStatuses[provider];
+                  const record = typeof entry === "object" ? entry : null;
+                  const failed = Boolean(record?.Failed);
+                  return (
+                    <div className="inset-row" key={provider}>
+                      <div className="cell-stack">
+                        <div className="row">
+                          <span className="cell-strong">{provider}</span>
+                          {record ? (
+                            <Badge
+                              tone={
+                                failed ? BadgeTone.Danger : BadgeTone.Success
+                              }
+                              dot
+                            >
+                              {failed
+                                ? t("models.lastSyncFailed")
+                                : t("models.synced")}
+                            </Badge>
+                          ) : (
+                            <Badge>{t("models.pending")}</Badge>
+                          )}
+                        </div>
+                        <span className="caption">
+                          {typeof entry === "string"
+                            ? entry
+                            : record
+                              ? t("models.lastSuccessLastAttempt", {
+                                  lastSuccess: formatDateTime(
+                                    record.LastSuccess,
+                                  ),
+                                  lastAttempt: formatDateTime(
+                                    record.LastAttempt,
+                                  ),
+                                })
+                              : syncPending.has(provider)
+                                ? t("models.loadingStatus")
+                                : null}
+                        </span>
+                      </div>
+                      {canOperate("model.sync", permissions) && (
+                        <button
+                          type="button"
+                          className="small"
+                          onClick={() =>
+                            open({
+                              action: "model.sync",
+                              initial: { Provider: provider },
+                            })
+                          }
+                        >
+                          {t("models.syncNow")}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </article>
+        )}
+      </SubTabs>
+    </>
+  );
+}

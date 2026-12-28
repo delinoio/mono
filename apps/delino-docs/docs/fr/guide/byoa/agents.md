@@ -85,7 +85,7 @@ La page [Exécutions et autorisations](/fr/guide/byoa/runs) explique comment une
 - OpenCode apparaît toujours comme prêt, car il propose des modèles qui ne nécessitent pas de connexion. Ajoutez d’autres fournisseurs avec `opencode auth login`.
 - Lors d’une exécution avec demandes d’autorisation, BYOA définit les règles générales d’autorisation d’OpenCode. Une action que vous avez interdite dans les règles générales fait alors l’objet d’une demande d’autorisation. Les règles propres à un agent OpenCode restent actives.
 - BYOA peut configurer OpenCode 1 et OpenCode 2 pour qu’ils demandent des autorisations. Avec toute autre version majeure, une exécution avec demandes d’autorisation échoue pour cause d’incompatibilité.
-- Avec OpenCode 2, BYOA ajoute ses règles à la variable d’environnement `OPENCODE_CONFIG_CONTENT`. Si la valeur existante n’est pas au format JSON valide, l’exécution échoue. Avec OpenCode 1, BYOA remplace la variable `OPENCODE_PERMISSION`.
+- Avec OpenCode 2, BYOA ajoute ses règles à la variable d’environnement `OPENCODE_CONFIG_CONTENT`. Si la valeur existante n’est pas au format JSON valide, l’exécution échoue. Avec OpenCode 1, `byoa` 0.2.5 et les versions antérieures remplacent la variable `OPENCODE_PERMISSION`. Les versions suivantes ajoutent les règles de BYOA à votre valeur, y remplacent `allow` par `ask` et font échouer l’exécution si la valeur n’est pas valide.
 - BYOA ne peut pas distinguer une limite d’utilisation d’un autre type d’échec.
 
 ## Conditions des fournisseurs {#vendor-terms}

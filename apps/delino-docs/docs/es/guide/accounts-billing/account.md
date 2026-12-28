@@ -14,6 +14,8 @@ La dirección de correo electrónico es importante para la facturación. Las inv
 
 ## Iniciar sesión
 
+Inicie sesión en [Delino Console](https://console.delino.io). Su organización personal se crea automáticamente.
+
 Use uno de estos métodos:
 
 - Su nombre de usuario o dirección de correo electrónico y su contraseña.
@@ -23,20 +25,18 @@ Use uno de estos métodos:
 
 La página de inicio de sesión también puede pedirle que configure un segundo factor de autenticación: una aplicación de autenticación, una clave de acceso o códigos de respaldo.
 
-Inicie sesión en [Delino Console](https://console.delino.io). Su organización personal se crea automáticamente.
-
 Si ha olvidado su contraseña, inicie sesión con su dirección de correo electrónico y un código. En la página de inicio de sesión no puede restablecer la contraseña. Después de iniciar sesión, puede definir una contraseña nueva en la página **Seguridad** de [Delino Accounts](https://accounts.delino.io).
 
 ## Cerrar sesión
 
-Seleccione **Cerrar sesión** en la parte superior de la página. Si la página indica que no se ha iniciado el cierre de sesión compartido, seleccione **Volver a intentar cerrar sesión**. Hasta que se complete, su sesión de Delino puede seguir activa en el navegador.
+Seleccione **Cerrar sesión** en la parte superior de la página. En Delino Console, desde un teléfono o una ventana estrecha, abra primero el menú **Cuenta e idioma**. Si la página indica que no se ha iniciado el cierre de sesión compartido, seleccione **Volver a intentar cerrar sesión**. Hasta que se complete, su sesión de Delino puede seguir activa en el navegador.
 
 ## Cambiar el idioma
 
-Cada consola tiene un menú **Idioma** en la parte superior de la página, tanto antes como después de iniciar sesión. Los idiomas disponibles son inglés, coreano, japonés, chino simplificado, español, francés, alemán y portugués de Brasil.
+Delino Console y Delino Accounts tienen un menú **Idioma** en la parte superior de la página. En Delino Console, desde un teléfono o una ventana estrecha, el menú está dentro de **Cuenta e idioma** después de iniciar sesión. Los idiomas disponibles son inglés, coreano, japonés, chino simplificado, español, francés, alemán y portugués de Brasil.
 
-- Al principio, cada consola usa el idioma de su navegador si está disponible y, en caso contrario, el inglés.
-- El navegador guarda la selección por separado para cada consola. La selección no se transfiere a otros navegadores ni dispositivos.
+- Al principio, Delino Console y Delino Accounts usan el idioma de su navegador si está disponible y, en caso contrario, el inglés.
+- El navegador guarda la selección por separado para Delino Console y para Delino Accounts. La selección no se transfiere a otros navegadores ni dispositivos.
 - En Delino Accounts también puede guardar un idioma en su cuenta en la página **Preferencias**.
 - La página de pago de Polar se abre en el idioma que usted use en Delino Accounts. Polar no admite el chino simplificado, por lo que en ese idioma la página de pago aparece en inglés.
 - Los correos electrónicos sobre invitaciones y facturación siempre están en inglés. Algunos mensajes de error del servidor también están en inglés.

@@ -53,7 +53,7 @@ Um token de inferência é diferente de um token de gerenciamento. Uma chave vir
 - A instalação armazena seu estado em uma única linha criptografada do banco de dados. As operações de gravação são executadas uma por vez, e cada uma demora mais conforme aumenta o volume de dados retidos. Faça testes com sua própria carga e suas configurações de retenção antes de usar o gateway em produção.
 - `GET /v1/models` retorna a lista de um único provedor, não a lista dos seus aliases.
 - Um provedor simulado não oferece suporte a conexões Realtime.
-- Após três falhas consecutivas, o gateway deixa de usar um modelo. Ele só volta a usar o modelo após uma verificação de integridade bem-sucedida, e essas verificações ficam desativadas por padrão. Consulte [Integridade e recuperação](/pt-BR/guide/gateway/routing#health).
+- Na versão 0.7.1 e anteriores, após três falhas consecutivas, o gateway só volta a usar um modelo depois de uma verificação de integridade bem-sucedida, e essas verificações ficam desativadas por padrão. Consulte [Integridade e recuperação](/pt-BR/guide/gateway/routing#health).
 - Não há garantia de compatibilidade com versões anteriores.
 
 ## Encontre uma página para sua tarefa

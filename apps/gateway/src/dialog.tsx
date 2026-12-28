@@ -17,6 +17,7 @@ import {
 import {
   canOperate,
   changedModel,
+  modelIdentity,
   confirmationAction,
   execute,
   friendly,
@@ -113,9 +114,11 @@ function isWide(view: DialogView) {
 function Input({
   field: [key, label, kind = "text", preset],
   initial,
+  readOnly,
 }: {
   field: Field;
   initial?: string;
+  readOnly?: boolean;
 }) {
   const optional = key.endsWith("?");
   const title = optional ? t("form.optional", { label: t(label) }) : t(label);
@@ -155,6 +158,7 @@ function Input({
       ) : (
         <input
           {...props}
+          readOnly={readOnly}
           type={
             kind === "date" ? "datetime-local" : kind === "list" ? "text" : kind
           }
@@ -1503,10 +1507,14 @@ export function OperationDialog({
   useLayoutEffect(() => {
     setNotice("");
     const target = dialog.current?.querySelector<HTMLElement>(
-      "form input, form select, form textarea, form button.primary, form button.danger, #confirm",
+      "form input:not([readonly]), form select, form textarea, form button.primary, form button.danger, #confirm",
     );
     (target ?? dialog.current?.querySelector("button"))?.focus();
   }, [view]);
+
+  // Only **Edit** of a catalog model prefills model.set.
+  const editsModel =
+    "action" in view && view.action === "model.set" && Boolean(view.initial);
 
   async function perform(method: Method, params: Values) {
     if (active.current) return;
@@ -1660,14 +1668,19 @@ export function OperationDialog({
             />
           ) : (
             <form key={view.action} autoComplete="off" onSubmit={submit}>
-              {helpOf(view.action) && (
-                <p className="dialog-help">{helpOf(view.action)}</p>
+              {editsModel ? (
+                <p className="dialog-help">{t("action.modelEditHelp")}</p>
+              ) : (
+                helpOf(view.action) && (
+                  <p className="dialog-help">{helpOf(view.action)}</p>
+                )
               )}
               {operationFor(view.action).fields.map((field) => (
                 <Input
                   key={field[0]}
                   field={field}
                   initial={view.initial?.[field[0]]}
+                  readOnly={editsModel && modelIdentity.includes(field[0])}
                 />
               ))}
               {statusFeedback}

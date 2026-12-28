@@ -17,10 +17,10 @@ hero:
     alt: Delino 로고
 features:
   - title: Delino Gateway
-    details: 자체 서버 또는 Gateway Cloud 미리보기에서 모델 요청을 라우팅하고 키를 발급하고 예산을 설정하세요.
+    details: 자체 서버 또는 Gateway Cloud 프리뷰에서 모델 요청을 라우팅하고 키를 발급하고 예산을 설정하세요.
     link: /ko/guide/gateway
   - title: OwnSand
-    details: Linux, macOS, Windows 기기를 프라이빗 샌드박스 클라우드로 전환하세요. 기기를 추가하고 샌드박스를 생성하세요.
+    details: Linux, macOS, Windows 기기로 프라이빗 샌드박스 클라우드를 구축하세요. 기기를 추가하고 샌드박스를 생성하세요.
     link: /ko/guide/ownsand
   - title: SandRun
     details: OwnSand 조직의 기기에서 GitHub Actions 작업과 개발 세션을 실행하세요.

@@ -4,7 +4,7 @@ Abra a página de [versões do DeliDev](https://github.com/delinoio/mono/release
 
 ## Escolher um instalador para computador
 
-- **macOS:** Escolha a imagem de disco `arm64` para Macs com chip da Apple ou `x64` para Macs com processador Intel. Abra o arquivo `.dmg`, copie o DeliDev para a pasta Aplicativos e abra a cópia. O arquivo `.app.tar.gz` é destinado a atualizações.
+- **macOS:** Escolha a imagem de disco `arm64` para Macs com chip da Apple ou `x64` para Macs com processador Intel. Abra o arquivo `.dmg`, copie o DeliDev para a pasta Aplicativos e abra a cópia. O arquivo `.app.tar.gz` é destinado a atualizações. O DeliDev requer o macOS 13 ou posterior.
 - **Windows x64:** Execute o instalador cujo nome termina em `setup.exe`. Ele instala o aplicativo para a sua conta de usuário sem exigir privilégios de administrador.
 - **Linux x64:** Abra o arquivo `.deb` ou `.rpm` com o gerenciador de pacotes. Para obter uma cópia independente, baixe o AppImage, marque-o como executável nas propriedades do arquivo e abra-o.
 

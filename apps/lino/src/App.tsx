@@ -47,7 +47,6 @@ export function App() {
   const [session, setSession] = useState<Session>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<MessageKey>();
-  const [code, setCode] = useState("");
   const generation = useRef(0);
   useEffect(() => {
     if (supportsSetup(session?.platform))
@@ -66,15 +65,14 @@ export function App() {
   }, [session?.platform, t]);
 
   async function run(
-    operation: (current: number) => Promise<Session>,
+    operation: () => Promise<Session>,
     failure: MessageKey = "auth.failed",
   ) {
     const current = ++generation.current;
     setBusy(true);
     setError(undefined);
-    setCode("");
     try {
-      const result = await operation(current);
+      const result = await operation();
       if (current === generation.current) setSession(result);
     } catch (e) {
       if (current === generation.current && e !== "sign_in_canceled")
@@ -82,7 +80,6 @@ export function App() {
     } finally {
       if (current === generation.current) {
         setBusy(false);
-        setCode("");
       }
     }
   }
@@ -118,10 +115,8 @@ export function App() {
       return native.status();
     }, "common.failed");
   const signIn = (currentSession: Session) =>
-    run(async (current) => {
-      const sessionId = await native.signIn((next) => {
-        if (current === generation.current) setCode(next);
-      });
+    run(async () => {
+      const sessionId = await native.signIn();
       return { ...currentSession, sessionId };
     });
 
@@ -196,11 +191,8 @@ export function App() {
           </Banner>
         ) : busy ? (
           <div className="lino-auth-pending" role="status">
-            {code ? (
-              <div className="lino-code-box">
-                <p>{t("auth.code")}</p>
-                <strong className="lino-code">{code}</strong>
-              </div>
+            {session ? (
+              <p>{t("auth.continueInBrowser")}</p>
             ) : (
               <Progress label={t("common.loading")} value={null} />
             )}

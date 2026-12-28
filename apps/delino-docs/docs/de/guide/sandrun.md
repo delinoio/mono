@@ -45,7 +45,7 @@ Alle Aufgaben durchlaufen die folgenden Schritte:
 
 ## Kosten
 
-SandRun ist in dieser Version kostenlos. OwnSand berechnet für die von SandRun erstellten Sandboxes die üblichen [Nutzungspreise](/de/guide/accounts-billing/prices). SandRun greift über das Delino-Relay auf die Sandboxes zu. Daher zählen Befehlsausgaben und Dateiübertragungen von Entwicklungssitzungen als Relay-Datenverkehr.
+SandRun berechnet 5 Credits pro CI-Job, der auf einem SandRun-Runner startet. [Verknüpfen Sie ein Abrechnungskonto](/de/guide/accounts-billing#set-up-billing), bevor Sie Jobs ausführen. Für die von SandRun erstellten Sandboxen berechnet OwnSand die üblichen [Nutzungspreise](/de/guide/accounts-billing/prices). SandRun greift über das Delino-Relay auf die Sandboxen zu. Daher zählen Befehlsausgaben und Dateiübertragungen aus Entwicklungssitzungen zum Relay-Datenvolumen.
 
 ## Die passende Seite finden
 

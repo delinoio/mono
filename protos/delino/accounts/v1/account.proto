@@ -153,6 +153,8 @@ message GetAccountDeletionStatusResponse {
   repeated BlockingBillingAccount blocking_billing_accounts = 2;
   // Most recent personal data export request, if any.
   AccountDataExport latest_export = 3;
+  // The personal organization must be unlinked before account deletion.
+  bool personal_billing_linked = 4;
 }
 
 message RequestDataExportRequest {}

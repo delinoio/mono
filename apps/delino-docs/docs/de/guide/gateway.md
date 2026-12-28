@@ -53,7 +53,7 @@ Inferenz- und Verwaltungstokens sind voneinander getrennt. Mit einem virtuellen 
 - Die Installation speichert ihren Zustand in einer einzigen verschlüsselten Datenbankzeile. Schreibvorgänge laufen nacheinander ab, und jeder dauert umso länger, je mehr Daten aufbewahrt werden. Testen Sie das Gateway mit Ihrer eigenen Last und Ihren Aufbewahrungsfristen, bevor Sie es produktiv einsetzen.
 - `GET /v1/models` gibt die Modellliste eines einzelnen Anbieters zurück, nicht die Liste Ihrer Aliasse.
 - Ein Mock-Anbieter unterstützt keine Realtime-Verbindungen.
-- Nach drei aufeinanderfolgenden Fehlern verwendet das Gateway ein Modell nicht mehr. Es verwendet das Modell erst nach einer erfolgreichen Zustandsprüfung wieder, und diese Prüfungen sind standardmäßig deaktiviert. Siehe [Zustand und Wiederherstellung](/de/guide/gateway/routing#health).
+- In Version 0.7.1 und früher verwendet das Gateway ein Modell nach drei aufeinanderfolgenden Fehlern erst nach einer erfolgreichen Zustandsprüfung wieder, und diese Prüfungen sind standardmäßig deaktiviert. Siehe [Zustand und Wiederherstellung](/de/guide/gateway/routing#health).
 - Es gibt keine Garantie für die Kompatibilität mit früheren Versionen.
 
 ## Die passende Seite für Ihre Aufgabe finden

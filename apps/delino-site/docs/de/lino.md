@@ -31,23 +31,25 @@ Aktivieren Sie die optionale Recherche und wählen Sie ein Thema aus, etwa eine 
 
 ### Lino auf dem Smartphone nutzen
 
-Mit den Apps für iOS und Android können Sie chatten, Erinnerungen durchsuchen, Aufgaben verwalten und Briefings lesen. Den Computer, der Aufgaben ausführt, richten Sie über Lino Desktop ein, nicht über Ihr Smartphone.
+Mit den Apps für iOS und Android können Sie chatten, Erinnerungen durchsuchen, Aufgaben verwalten und Briefings lesen. Den Computer, der Aufgaben ausführt, richten Sie über Lino Desktop unter macOS oder Windows ein, nicht über Ihr Smartphone.
 
 Um etwas direkt aus einer anderen App zu speichern, installieren Sie die [Lino-Seite zum Teilen](https://lino.api.delino.io/share/) in einem Browser, der das Teilen von Inhalten mit installierten Web-Apps unterstützt. Teilen Sie einen Link, Text oder Dateien, prüfen Sie dann das Konto und bestätigen Sie, was Sie speichern möchten. Beim Teilen wird niemals automatisch eine Aufgabe gestartet oder ein Link geöffnet.
 
-## Läuft auf Ihrem Computer, ohne ihn zu steuern
+## Arbeitet in einer Sandbox, nicht auf Ihrem Desktop
 
-Lino Desktop ist für macOS und Windows verfügbar. Wenn Sie sich mit Ihrem Delino-Konto anmelden, legen Sie für jeden Computer fest, wie er Sie unterstützen soll: nur zum Chatten, nur zum Ausführen von Hintergrundaufgaben oder für beides.
+Lino Desktop läuft unter macOS, Windows und Linux. Unter macOS und Windows legen Sie für jeden Computer fest, wie er Sie unterstützen soll: nur zum Chatten, nur zum Ausführen von Hintergrundaufgaben oder für beides. Die Linux-App bietet Chat, Erinnerungen, Aufgaben und Briefings, aber keine Computereinrichtung.
 
-- **Sandbox mit reinem Lesezugriff:** Hintergrundaufgaben laufen in einer isolierten Sandbox auf Ihrem Computer und verwenden nur die Dateien und Kontextinformationen, die Sie teilen. Lino kann weder Ihren Desktop steuern noch sich durch Ihre Apps klicken, in Ihrem Namen Nachrichten senden, Zahlungen tätigen oder Änderungen an externen Systemen vornehmen.
+- **Sandbox mit reinem Lesezugriff:** Hintergrundaufgaben laufen in einer isolierten Sandbox auf einem Gerät Ihrer Organisation, etwa Ihrem eigenen Computer, und verwenden nur die Dateien und Kontextinformationen, die Sie teilen. Lino kann weder Ihren Desktop steuern noch sich durch Ihre Apps klicken, in Ihrem Namen Nachrichten senden, Zahlungen tätigen oder Änderungen an externen Systemen vornehmen.
 - **Ruhezeiten und Tageslimits:** Legen Sie Ruhezeiten in Ihrer lokalen Zeitzone fest, bestimmen Sie, wie viele Aufgaben gleichzeitig laufen dürfen, und richten Sie tägliche Budgets für Interaktionsrunden ein. Setzen Sie ein Tageslimit auf null, um die jeweilige Art von Arbeit sofort zu pausieren.
 - **Die Originale gehören Ihnen:** Sie können jederzeit Ihre Notizen bearbeiten, zusammengehörige Erinnerungen miteinander verknüpfen oder deren Verknüpfung aufheben, Originaldateien bis zu einer Größe von 16 MiB herunterladen oder eine Erinnerung samt Originaldatei dauerhaft löschen.
 
 ## Erste Schritte mit Lino
 
+Für die Lino-Apps gibt es noch keinen öffentlichen Download. Um sie zu nutzen, benötigen Sie Zugriff auf eine Version von Lino. Die [Seite zum Teilen](https://lino.api.delino.io/share/) funktioniert bereits im Browser.
+
 1. Erstellen oder verwalten Sie Ihr Konto und Ihr Guthaben in [Delino Accounts](https://accounts.delino.io).
-2. Installieren Sie Lino Desktop auf macOS oder Windows und melden Sie sich über Ihren Browser an.
-3. Wählen Sie **Nur Chat**, um Erinnerungen zu speichern und zu durchsuchen, ohne OwnSand zu installieren. Um Aufgaben auszuführen, wählen Sie **Mein Computer** und folgen Sie den Einrichtungsschritten. Sie benötigen ein aktives Abonnement und ein positives Guthaben in Delino Accounts.
-4. Wählen Sie für Hintergrundaufgaben in der [Delino-Konsole](https://console.delino.io) eine Organisation mit Zugriff auf OwnSand, SandRun und SandCrew aus. Stellen Sie sicher, dass SandRun mit OwnSand verknüpft ist, und verbinden Sie Ihren KI-Anbieter in SandCrew. Ihr Computer kann auch nach dem Schließen von Lino Desktop weiterhin Prüfungen durchführen, solange der OwnSand-Dienst online bleibt.
+2. Installieren Sie Lino Desktop auf macOS, Windows oder Linux und melden Sie sich über Ihren Browser an.
+3. Wählen Sie unter macOS oder Windows **Nur chatten**, um Erinnerungen zu speichern und zu durchsuchen, ohne OwnSand zu installieren. Um Aufgaben auszuführen, wählen Sie **Mein Computer** und folgen Sie den Einrichtungsschritten. Sie benötigen ein aktives Abonnement und ein positives Guthaben in Delino Accounts.
+4. Wählen Sie für Hintergrundaufgaben in [Delino Console](https://console.delino.io) eine Organisation mit Zugriff auf OwnSand, SandRun und SandCrew aus. Stellen Sie sicher, dass SandRun mit OwnSand verknüpft ist, und verbinden Sie Ihren KI-Anbieter in SandCrew. Prüfungen können auch nach dem Schließen von Lino Desktop weiterlaufen, solange ein Gerät dieser Organisation mit dem OwnSand-Dienst online bleibt.
 
 Möchten Sie erfahren, wie Delino mit Ihren Dateien, Geräten und Berechtigungen umgeht? Lesen Sie [Datenschutz und Hardware](/de/privacy) oder erkunden Sie die [Entwicklertools](/de/developers), wenn Sie nach Gateways, Sandboxes und CI-Runnern suchen.

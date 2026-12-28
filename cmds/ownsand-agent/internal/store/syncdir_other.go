@@ -12,6 +12,9 @@ func (s *Store) SyncPendingIdentityDirectories() error { return nil }
 // SyncStateDirectory does nothing outside Linux, for the same reason.
 func (s *Store) SyncStateDirectory() error { return nil }
 
+// SyncDirectory does nothing outside Linux, for the same reason.
+func SyncDirectory(string) error { return nil }
+
 func (s *Store) syncSandboxCleanupDirectory() error { return nil }
 
 func (s *Store) syncSnapshotDirectory(dir string) error { return nil }

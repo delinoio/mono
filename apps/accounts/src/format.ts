@@ -63,6 +63,10 @@ export const labels = {
     [LedgerEntryKind.CHARGEBACK_REVERSAL]: "ledgerKind.chargebackReversal",
   } as const satisfies Record<LedgerEntryKind, MessageKey>),
   meter: withUnknown({
+    [Meter.SANDRUN_CI_JOB]: "meter.job",
+    [Meter.SANDFLOW_STEP]: "meter.step",
+    [Meter.GATEWAY_INFERENCE]: "meter.inference",
+    [Meter.SANDFLOW_R2_STORAGE]: "meter.runStorage",
     [Meter.UNSPECIFIED]: "meter.unknown",
     [Meter.OWNSAND_RELAY_EGRESS]: "meter.relayEgress",
     [Meter.OWNSAND_R2_STORAGE]: "meter.snapshotStorage",
@@ -92,6 +96,9 @@ export const labels = {
  */
 const SERVICE_NAMES = {
   [ServiceId.UNSPECIFIED]: undefined,
+  [ServiceId.SANDRUN]: "SandRun",
+  [ServiceId.SANDFLOW]: "SandFlow",
+  [ServiceId.GATEWAY]: "Gateway Cloud",
   [ServiceId.OWNSAND]: "OwnSand",
 } as const satisfies Record<ServiceId, string | undefined>;
 
@@ -105,6 +112,10 @@ export function serviceName(
 
 /** Plural groups of the units of the meters, for quantities. */
 const METER_UNITS = {
+  [Meter.SANDRUN_CI_JOB]: "quantity.jobs",
+  [Meter.SANDFLOW_STEP]: "quantity.steps",
+  [Meter.GATEWAY_INFERENCE]: "quantity.requests",
+  [Meter.SANDFLOW_R2_STORAGE]: "quantity.byteSeconds",
   [Meter.UNSPECIFIED]: undefined,
   [Meter.OWNSAND_RELAY_EGRESS]: "quantity.bytes",
   [Meter.OWNSAND_R2_STORAGE]: "quantity.byteSeconds",
@@ -117,6 +128,10 @@ const METER_UNITS = {
  * their enum values.
  */
 const METER_IDS: ReadonlyMap<string, Meter> = new Map([
+  ["sandrun.ci_job", Meter.SANDRUN_CI_JOB],
+  ["sandflow.step", Meter.SANDFLOW_STEP],
+  ["gateway.inference", Meter.GATEWAY_INFERENCE],
+  ["sandflow.r2_storage", Meter.SANDFLOW_R2_STORAGE],
   ["ownsand.relay_egress", Meter.OWNSAND_RELAY_EGRESS],
   ["ownsand.r2_storage", Meter.OWNSAND_R2_STORAGE],
   ["ownsand.class_a_rpc", Meter.OWNSAND_CLASS_A_RPC],
@@ -125,6 +140,9 @@ const METER_IDS: ReadonlyMap<string, Meter> = new Map([
 
 /** Stable service identifiers of `LedgerEntry.service`. */
 const SERVICE_IDS: ReadonlyMap<string, ServiceId> = new Map([
+  ["sandrun", ServiceId.SANDRUN],
+  ["sandflow", ServiceId.SANDFLOW],
+  ["gateway", ServiceId.GATEWAY],
   ["ownsand", ServiceId.OWNSAND],
 ]);
 

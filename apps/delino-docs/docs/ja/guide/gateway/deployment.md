@@ -106,7 +106,7 @@ SIGTERM または SIGINT を受信すると、ゲートウェイは新しい接�
 2. データベースを毎日バックアップし、[復元](/ja/guide/gateway/backup-upgrade#disaster)をテスト済みです。
 3. TLS が有効で、`/metrics` が公開されていません。
 4. ワークスペースに[予算](/ja/guide/gateway/policies#budgets)を設定し、各仮想キーに制限を設定しています。
-5. [ヘルスプローブ](/ja/guide/gateway/routing#health)を有効にしているか、モデル一覧がないプロバイダーに `Failures` を設定しています。
+5. モデルリストを持つプロバイダーでは、[ヘルスプローブ](/ja/guide/gateway/routing#health)を有効にしている。バージョン 0.7.1 以前では、その他のプロバイダーに `Failures` も設定している。
 6. 予算とインシデントに関する[アラート](/ja/guide/gateway/monitoring#alerts)がチームに届きます。
 7. アプリケーションが結果が不確かなリクエストを自動で[再試行](/ja/guide/gateway/applications#retries)しません。
 

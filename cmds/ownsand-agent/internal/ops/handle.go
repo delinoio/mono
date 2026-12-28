@@ -672,6 +672,14 @@ func (h *handler) write(ctx context.Context, req *ownsandv1.WriteFileRequest) (O
 	if err := h.checkSandbox(req.GetSandboxId()); err != nil {
 		return Outcome{}, err
 	}
+	// Spellings of one UUID name one write. As in read, the record, the
+	// digest and the guest helper use the lowercase text, so a retry or a
+	// continuation in the other case reaches the same write and staging file.
+	writeID := req.GetWriteId()
+	if id := strings.ToLower(writeID); id != writeID {
+		req = proto.Clone(req).(*ownsandv1.WriteFileRequest)
+		req.WriteId = id
+	}
 	if err := h.checkGrant([]ownsandv1.RelayOperationKind{ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE}, req.GetWriteId()); err != nil {
 		return Outcome{}, err
 	}
@@ -714,6 +722,10 @@ func (h *handler) write(ctx context.Context, req *ownsandv1.WriteFileRequest) (O
 			if finished {
 				h.d.sb.TouchFile(req.GetSandboxId())
 			}
+			// The acknowledgement echoes the text of this request, which the
+			// SDKs compare with what they sent. The guest helper only saw the
+			// lowercase text, and can return a result that it retained.
+			p.FileWriteResult.WriteId = writeID
 			if err := h.send(ctx, p.FileWriteResult); err != nil {
 				return Outcome{}, nil
 			}

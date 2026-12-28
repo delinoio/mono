@@ -38,7 +38,7 @@ Wenn Sie Gateway selbst hosten oder BYOA verwenden, gehen Sie direkt zur jeweili
 
 Melden Sie sich bei [Delino Console](https://console.delino.io) an. Delino erstellt automatisch Ihre persönliche Organisation.
 
-Nach der Anmeldung zeigt die Konsole Ihre Organisationen an. Informationen zu den Anmeldemethoden finden Sie unter [Delino-Konto](/de/guide/accounts-billing/account).
+Nach der Anmeldung öffnet die Konsole Ihre persönliche Organisation. Informationen zu den Anmeldemethoden finden Sie unter [Delino-Konto](/de/guide/accounts-billing/account).
 
 ## Eine Organisation erstellen oder ihr beitreten {#organization}
 

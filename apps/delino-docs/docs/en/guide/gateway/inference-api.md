@@ -85,30 +85,30 @@ An error body uses the format of the API that you called. For OpenAI paths, `err
 }
 ```
 
-| Status          | Code                          | Retryable | Cause                                                                                                |
-| --------------- | ----------------------------- | --------- | ---------------------------------------------------------------------------------------------------- |
-| 400             | `invalid_request`             | No        | Unknown path, field or query parameter, invalid JSON, or no model and no default alias.              |
-| 401             | `authentication`              | No        | The virtual key is missing, unknown, expired or revoked, or the run is wrong or stopped.             |
-| 402             | `budget_exhausted`            | No        | A budget, a request cap or a token cap is used up.                                                   |
-| 403             | `permission_denied`           | No        | A content or tool rule blocked the request, the key owner lost access, or the header is not allowed. |
-| 403             | `policy_denied`               | No        | A content or tool rule blocked the response.                                                         |
-| 404             | `resource_unavailable`        | No        | The file, batch, video or response is unknown, expired or belongs to another key.                    |
-| 409             | `idempotency_conflict`        | No        | The `Idempotency-Key` was used for a different request.                                              |
-| 409             | `unavailable`, `uncertain`    | No        | A request with this `Idempotency-Key` has ended, and its result is not available.                    |
-| 413             | `payload_too_large`           | No        | The request body is larger than 64 MiB.                                                              |
-| 422             | `no_eligible_route`           | No        | No route can serve the request. [Simulate it](/guide/gateway/routing#simulate) to see the reason.    |
-| 429             | `rate_limit`                  | Yes       | A requests-per-minute or tokens-per-minute limit of the gateway or the provider was reached.         |
-| 429             | `capacity`                    | Yes       | All concurrency slots are in use.                                                                    |
-| 429             | `queue_full`, `queue_expired` | Yes       | The queue is full, or the request waited too long.                                                   |
-| 499             | `cancelled`                   | No        | Someone stopped the run, or the client disconnected.                                                 |
-| 502             | `uncertain`                   | No        | The connection to the provider broke. The provider may have done the work.                           |
-| 503             | `price_unknown`               | No        | The route has no price.                                                                              |
-| 503             | `dispatch_unavailable`        | Varies    | The configuration changed during the request, or the provider key could not be read.                 |
-| 503             | `settlement_pending`          | No        | The provider answered, but the gateway could not record the cost.                                    |
-| 503             | `verification_failed`         | Yes       | The gateway cannot use its database, or it is shutting down.                                         |
-| 504             | `timeout`                     | Varies    | A time limit was reached. It is retryable only if the request did not reach the provider.            |
-| Provider status | `credential_exhausted`        | Varies    | The provider account has no balance, quota or subscription.                                          |
-| Provider status | `upstream_failure`            | Varies    | The provider refused the request. It is retryable for statuses from 500 to 599.                      |
+| Status          | Code                          | Retryable | Cause                                                                                                                                                                                          |
+| --------------- | ----------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400             | `invalid_request`             | No        | Unknown path, field or query parameter, invalid JSON, or no model and no default alias.                                                                                                        |
+| 401             | `authentication`              | No        | The virtual key is missing, unknown, expired or revoked, or the run is wrong or stopped.                                                                                                       |
+| 402             | `budget_exhausted`            | No        | A budget, a request cap or a token cap is used up.                                                                                                                                             |
+| 403             | `permission_denied`           | No        | A content or tool rule blocked the request, the key owner lost access, or the header is not allowed.                                                                                           |
+| 403             | `policy_denied`               | No        | A content or tool rule blocked the response.                                                                                                                                                   |
+| 404             | `resource_unavailable`        | No        | The file, batch, video or response is unknown, expired or belongs to another key.                                                                                                              |
+| 409             | `idempotency_conflict`        | No        | The `Idempotency-Key` was used for a different request.                                                                                                                                        |
+| 409             | `unavailable`, `uncertain`    | No        | A request with this `Idempotency-Key` has ended, and its result is not available.                                                                                                              |
+| 413             | `payload_too_large`           | No        | The request body is larger than 64 MiB.                                                                                                                                                        |
+| 422             | `no_eligible_route`           | No        | No route can serve the request. [Simulate it](/guide/gateway/routing#simulate) to see the reason.                                                                                              |
+| 429             | `rate_limit`                  | Yes       | A requests-per-minute or tokens-per-minute limit of the gateway or the provider was reached, or every route is waiting for a limit or for an [unhealthy model](/guide/gateway/routing#health). |
+| 429             | `capacity`                    | Yes       | All concurrency slots are in use.                                                                                                                                                              |
+| 429             | `queue_full`, `queue_expired` | Yes       | The queue is full, or the request waited too long.                                                                                                                                             |
+| 499             | `cancelled`                   | No        | Someone stopped the run, or the client disconnected.                                                                                                                                           |
+| 502             | `uncertain`                   | No        | The connection to the provider broke. The provider may have done the work.                                                                                                                     |
+| 503             | `price_unknown`               | No        | The route has no price.                                                                                                                                                                        |
+| 503             | `dispatch_unavailable`        | Varies    | The configuration changed during the request, or the provider key could not be read.                                                                                                           |
+| 503             | `settlement_pending`          | No        | The provider answered, but the gateway could not record the cost.                                                                                                                              |
+| 503             | `verification_failed`         | Yes       | The gateway cannot use its database, or it is shutting down.                                                                                                                                   |
+| 504             | `timeout`                     | Varies    | A time limit was reached. It is retryable only if the request did not reach the provider.                                                                                                      |
+| Provider status | `credential_exhausted`        | Varies    | The provider account has no balance, quota or subscription.                                                                                                                                    |
+| Provider status | `upstream_failure`            | Varies    | The provider refused the request, or the gateway could not connect to it. It is retryable for statuses from 500 to 599.                                                                        |
 
 After a stream starts, the gateway cannot change the status. If the provider fails after that point, the stream ends without its usual last event.
 

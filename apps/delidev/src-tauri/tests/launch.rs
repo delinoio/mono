@@ -18,6 +18,8 @@ use std::{
 };
 
 const NON_UTF8_ARGV0: &[u8] = b"delidev-\xff";
+/// The CEF distribution that the app was linked with. See `build.rs`.
+const CEF_DIR: &str = env!("DELIDEV_CEF_DIR");
 const RESTART_EVENT: &str = "restarting with a UTF-8 argv[0]";
 const STARTUP_EVENT: &str = "starting delidev";
 
@@ -32,9 +34,17 @@ impl App {
     fn start(name: &str, args: &[&str]) -> Self {
         let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
         std::fs::create_dir_all(&home).unwrap();
+        // Keep the search path that Cargo set for the test, without empty
+        // entries: the loader reads one as the current directory.
+        let inherited = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
+        let inherited =
+            std::env::split_paths(&inherited).filter(|path| !path.as_os_str().is_empty());
+        let library_path =
+            std::env::join_paths(std::iter::once(PathBuf::from(CEF_DIR)).chain(inherited)).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_delidev"))
             .arg0(OsStr::from_bytes(NON_UTF8_ARGV0))
             .args(args)
+            .env("LD_LIBRARY_PATH", library_path)
             .env("HOME", &home)
             .env("XDG_CACHE_HOME", home.join("cache"))
             .env("XDG_CONFIG_HOME", home.join("config"))

@@ -17,6 +17,10 @@ Connectez-vous à [Delino Console](https://console.delino.io) pour choisir une o
 
 Par exemple, accordez à un développeur l’accès à SandCrew pour qu’il puisse utiliser un exécuteur autorisé. L’équipe peut [préparer les appareils et les profils](/fr/guide/sandcrew/setup) dans la même organisation sans partager de clé API OwnSand ni accorder de droits d’administration sur les appareils.
 
+## Ajouter la console à l’écran d’accueil {#home-screen}
+
+Vous pouvez installer Delino Console depuis le menu **Installer** ou **Ajouter à l’écran d’accueil** de votre navigateur. L’icône ouvre la console dans sa propre fenêtre, sur sa page de départ, même si vous l’avez installée depuis la page d’un produit ou un lien d’invitation. Une connexion réseau reste nécessaire et vous vous connectez comme d’habitude.
+
 ## Gérer les membres et la facturation
 
 Un administrateur de l’organisation peut inviter et retirer des membres ordinaires. Le propriétaire peut également modifier les rôles, transférer la propriété, renommer l’équipe ou la supprimer. Si vous êtes propriétaire d’une équipe, transférez-en la propriété avant de la quitter. Vérifiez d’abord les [conséquences sur la facturation d’OwnSand](/fr/guide/ownsand/organizations).

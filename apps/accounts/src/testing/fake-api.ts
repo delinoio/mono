@@ -328,6 +328,7 @@ function seedAccount(): FakeAccount {
         service: ServiceId.OWNSAND,
         organizationId: "org-1",
         organizationName: "Acme sandboxes",
+        organizationSlug: "",
         linkTime: ts(),
         status: create(OrganizationBillingStatusSchema, {
           service: ServiceId.OWNSAND,
@@ -1708,6 +1709,7 @@ export function addLinkedOrganizations(
       service: ServiceId.OWNSAND,
       organizationId: `${prefix.toLowerCase()}-${numbered(n)}`,
       organizationName: `${prefix} ${numbered(n)}`,
+      organizationSlug: "",
       linkTime: ts(new Date(T0.getTime() + n)),
       status: create(OrganizationBillingStatusSchema, {
         service: ServiceId.OWNSAND,

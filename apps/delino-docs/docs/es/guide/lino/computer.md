@@ -1,6 +1,6 @@
 # Configurar un equipo
 
-Use **Mi equipo** en macOS o Windows para ejecutar tareas con o sin chat. Elija la opción de solo chat si no puede ejecutar un sistema Linux invitado o si este equipo ya pertenece a otra organización. Esta opción no afecta al servicio de OwnSand existente ni a sus trabajos.
+Use **Mi equipo** en macOS o Windows para ejecutar tareas con o sin chat. Elija la opción de solo chat si no puede ejecutar un sistema Linux invitado o si este equipo ya pertenece a otra organización. Esta opción no afecta al servicio de OwnSand existente ni a sus trabajos. La aplicación para Linux no tiene **Mi equipo**. Ofrece chat, recuerdos, tareas y resúmenes, pero no puede configurar un equipo.
 
 ## Preparar la organización
 

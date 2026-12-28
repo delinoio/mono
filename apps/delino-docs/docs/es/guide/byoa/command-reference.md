@@ -1,6 +1,6 @@
 # Referencia de comandos
 
-En esta página se enumeran los comandos, las opciones, los códigos de salida y las variables de entorno de `byoa` 0.2.3. Para las tareas habituales, consulte [Línea de comandos](/es/guide/byoa/command-line).
+En esta página se enumeran los comandos, las opciones, los códigos de salida y las variables de entorno de `byoa` 0.2.5. Para las tareas habituales, consulte [Línea de comandos](/es/guide/byoa/command-line).
 
 `byoa <command> --help` muestra las opciones de un comando. Las opciones pueden ir antes o después de los argumentos. `--flag value` y `--flag=value` son equivalentes. Después de `--`, todo se interpreta como argumento.
 
@@ -86,15 +86,13 @@ Ofrece el [protocolo](/es/guide/byoa/protocol) a una aplicación a través de st
 | `--allow-dir <directory>` | Ninguno. No se puede iniciar ninguna ejecución. | Permite ejecuciones en este directorio y sus subdirectorios. La ruta debe ser absoluta. Repita la opción para indicar más directorios. |
 | `--allow-auto-approve`    | Desactivada                                     | Permite ejecuciones en las que el agente actúa sin pedir permiso.                                                                      |
 
-En `byoa` 0.2.3, `byoa serve --help` muestra `WARN` como valor predeterminado de `--log-level`, pero el valor predeterminado real para `serve` es `info`.
-
 ## byoa version
 
 ```sh
 byoa version
 ```
 
-Muestra solo la versión, por ejemplo, `0.2.3`. `byoa --version` hace lo mismo.
+Muestra solo la versión, por ejemplo, `0.2.5`. `byoa --version` hace lo mismo.
 
 ## Códigos de salida {#exit-codes}
 
@@ -102,7 +100,7 @@ Muestra solo la versión, por ejemplo, `0.2.3`. `byoa --version` hace lo mismo.
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0      | El comando se ejecutó correctamente.                                                                                                                          |
 | 1      | El comando falló. En el caso de `run`, esto incluye una solicitud denegada, un límite propio del agente y un turno que terminó tras el rechazo de una acción. |
-| 2      | Los argumentos son incorrectos.                                                                                                                               |
+| 2      | Los argumentos son incorrectos, por ejemplo, un nombre de agente desconocido.                                                                                 |
 | 130    | Usted detuvo el comando, por ejemplo, con Ctrl+C.                                                                                                             |
 
 La primera vez que pulsa Ctrl+C, se detiene el agente y luego `byoa`. Si lo pulsa por segunda vez, `byoa` finaliza de inmediato.

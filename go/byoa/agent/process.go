@@ -64,7 +64,10 @@ const (
 type ProcessOptions struct {
 	Agent      byoav1.Agent
 	Executable Executable
-	Arguments  []string
+	// Version is the version of the executable, for the log. It is empty when
+	// the version is unknown.
+	Version   string
+	Arguments []string
 	// Directory is empty for a process that serves several directories.
 	Directory string
 	// Environment has additional `NAME=value` entries.
@@ -114,7 +117,7 @@ func StartProcess(options ProcessOptions) (*Process, error) {
 	}
 	p := &Process{
 		command: command,
-		log:     options.Log.With("agent", options.Agent.String(), "pid", command.Process.Pid),
+		log:     options.Log.With("agent", options.Agent.String(), "pid", command.Process.Pid, "version", options.Version),
 		output:  output,
 		reader:  bufio.NewReaderSize(output, 64<<10),
 		input:   input,

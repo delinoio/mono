@@ -114,7 +114,7 @@ The project has one hosted server deployable (the control plane on Fly.io in Ash
 ### Repository rules that apply without change
 
 - Account management links to `https://accounts.delino.io`. SandRun builds no profile or account settings pages.
-- SandRun does not charge users in this version. Billing and usage reporting to Delino Accounts are out of scope. A later change that adds charges must use Delino Accounts according to the [billing contract](repository-billing-contract.md).
+- SandRun charges 5 credits per GitHub Actions job started on a SandRun runner in a shared organization. Waiting, idle capacity, dev sessions, cancellations before assignment and failed provisioning are free. OwnSand usage remains separate. See [billing](servers-sandrun-api-foundation.md#job-billing).
 - Logs use `log/slog` in Go. No log record or audit event contains secrets, tokens, credentials, JIT runner configurations, commands that carry them, or runner output. For dev sessions, no log record or audit event contains command arguments, environment values, command output or file contents.
 - SandRun needs no feature flag in this version. It is a new project without existing users or behavior to protect, and the OwnSand vCPU overcommit starts at `100` (no overcommit) on every device. Dev sessions are part of the first version and need no flag for the same reason.
 

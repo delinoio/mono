@@ -5,7 +5,7 @@ Gateway Cloud est une version préliminaire hébergée de Delino Gateway. Deux m
 - **Inférence hébergée :** Delino exploite la passerelle. Vos applications envoient leurs requêtes à `https://gateway.api.delino.io` et vous fournissez vos propres clés de fournisseur.
 - **Hybrid :** votre propre installation traite les requêtes. Vous publiez sa politique dans Gateway Cloud, qui reçoit son état et ses données d’utilisation globales.
 
-Vous payez directement les fournisseurs de modèles. Gateway Cloud ne facture aucuns frais supplémentaires pendant la phase de préversion et ne nécessite aucun compte de facturation.
+Vous payez directement les fournisseurs de modèles. Gateway Cloud facture 0,1 crédit par requête de modèle réussie. [Associez un compte de facturation](/fr/guide/accounts-billing#set-up-billing) avant d’envoyer des requêtes.
 
 Vous avez besoin d’un [compte Delino](/fr/guide/accounts-billing/account).
 
@@ -100,7 +100,7 @@ L’interface en ligne de commande n’utilise ni `DELINO_GATEWAY_WORKSPACE`, ni
 - Vous pouvez créer des équipes, des espaces de travail et des [jetons de service](#service-tokens). Le propriétaire administre tous les produits. Dans **Paramètres** → **Autorisations**, il accorde aux autres membres, y compris aux administrateurs de l’organisation, un accès par produit.
 - Les fonctionnalités suivantes ne sont pas disponibles : sauvegarde et restauration, exécutions d’agents, rotation planifiée des clés, webhooks, page d’état publique, relevés des fournisseurs et connexion OIDC.
 - Vous pouvez modifier l’intégralité de la [configuration de l’espace de travail](/fr/guide/gateway/configuration) avec `config.preview`, `config.apply`, `config.history` et `config.rollback`. Chaque fournisseur de cette configuration doit être un fournisseur simulé ou utiliser une origine approuvée et exiger une clé. `config.import` supprime les autres points de terminaison et signale un avertissement.
-- La valeur de `Health.ProbeInterval` doit être égale à 0 ou correspondre à une durée d’au moins une minute. Sans sondes, un [modèle défaillant](/fr/guide/gateway/routing#health) ne se rétablit pas.
+- La valeur de `Health.ProbeInterval` doit être égale à 0 ou correspondre à une durée d’au moins une minute. Sans sondes, un [modèle défaillant](/fr/guide/gateway/routing#health) ne se rétablit qu’à l’occasion d’une requête ultérieure.
 - Une règle de surveillance ne peut pas comporter de champ `Destination`. Consultez les [alertes enregistrées](/fr/guide/gateway/monitoring#recorded-alerts) avec `monitor.get` et l’état de santé des fournisseurs avec `status.get`.
 
 Les détails des requêtes sont conservés pendant 30 jours. Les relevés d’utilisation et les entrées du journal d’audit sont conservés pendant 365 jours.
@@ -133,7 +133,7 @@ Avec Hybrid, votre installation continue de traiter toutes les requêtes et cons
 ### Connecter une installation
 
 1. Configurez les fournisseurs, les clés de fournisseur et les routes dans votre installation. Conservez les informations de la [session de gestion locale](/fr/guide/gateway/cli#session) dans `DELINO_GATEWAY_TOKEN` et `DELINO_GATEWAY_WORKSPACE`, et le jeton cloud dans `DELINO_GATEWAY_CLOUD_TOKEN`.
-2. Enregistrez l’installation. Le nom permet aux personnes de l’identifier. Chacune de vos installations doit avoir son propre nom jusqu’à sa révocation. Gateway Cloud limite aussi le nombre d’installations par compte, y compris les installations révoquées.
+2. Enregistrez l’installation. Le nom permet aux personnes de l’identifier et peut compter jusqu’à 128 octets. Chacune de vos installations doit avoir son propre nom jusqu’à sa révocation. Gateway Cloud limite aussi le nombre d’installations par compte, y compris les installations révoquées.
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"

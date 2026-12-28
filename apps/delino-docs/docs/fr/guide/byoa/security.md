@@ -58,7 +58,7 @@ Pour supprimer une session, utilisez l’agent.
 
 `byoa` écrit ses journaux uniquement sur stderr. Dans une application Tauri, le plugin transmet les lignes à votre abonné `tracing`.
 
-Le journal contient les identifiants des requêtes, les noms des requêtes et des agents, les codes d’erreur, les durées, les identifiants des processus, les codes de sortie ainsi que le nom et la version de votre application. Il ne contient ni invites, ni réponses, ni commandes, ni chemins, ni noms de compte, ni pages de connexion, ni identifiants de connexion.
+Le journal contient les identifiants des requêtes, les noms des requêtes et des agents, les codes d’erreur, les durées, les identifiants des processus, les codes de sortie, les versions des agents ainsi que le nom et la version de votre application. Il ne contient ni invites, ni réponses, ni commandes, ni chemins, ni noms de compte, ni pages de connexion, ni identifiants de connexion.
 
 `byoa` ignore la sortie stderr de l’agent, car elle peut contenir des invites et des chemins.
 
