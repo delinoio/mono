@@ -71,10 +71,9 @@ type RunnerProfile struct {
 	// UNSPECIFIED on create means the default of the workload kind: HIGH for
 	// GITHUB_JOB, NORMAL otherwise.
 	Priority Priority `protobuf:"varint,14,opt,name=priority,proto3,enum=delino.sandrun.v1.Priority" json:"priority,omitempty"`
-	// Greater than zero and at most 24 hours; at most 5 minutes for an
-	// OPENAI_CODEX integration. Must be whole milliseconds: create and masked
-	// update reject 1.000500s with invalid_argument, and 1.001s meets this
-	// precision rule.
+	// Required. Greater than zero and at most 24 hours.
+	// Must be whole milliseconds: create and masked update reject 1.000500s
+	// with invalid_argument, and 1.001s meets this precision rule.
 	MaxQueueWait *durationpb.Duration `protobuf:"bytes,15,opt,name=max_queue_wait,json=maxQueueWait,proto3" json:"max_queue_wait,omitempty"`
 	// 0 to 10.
 	WarmCount int32 `protobuf:"varint,16,opt,name=warm_count,json=warmCount,proto3" json:"warm_count,omitempty"`
