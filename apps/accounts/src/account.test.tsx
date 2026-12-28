@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { AccountAppearance } from "@delino/accounts-protos/v1/account_pb";
-import { afterEach, describe, expect, test } from "@rstest/core";
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import {
   cleanup,
   fireEvent,
@@ -476,18 +476,20 @@ describe("account management pages", () => {
   });
 
   test("Preferences: restores the saved appearance over an unsaved preview, also when storage is blocked", async () => {
-    const getItem = Storage.prototype.getItem;
-    const setItem = Storage.prototype.setItem;
-    const removeItem = Storage.prototype.removeItem;
     const blocked = () => {
       throw new DOMException("blocked", "SecurityError");
     };
+    // Spy on the instance: happy-dom binds each storage method on first use,
+    // so replacing it on `Storage.prototype` no longer reaches that method.
+    const spies: { mockRestore: () => void }[] = [];
     try {
       for (const storageBlocked of [false, true]) {
         if (storageBlocked) {
-          Storage.prototype.getItem = blocked;
-          Storage.prototype.setItem = blocked;
-          Storage.prototype.removeItem = blocked;
+          for (const method of ["getItem", "setItem", "removeItem"] as const) {
+            spies.push(
+              rs.spyOn(window.localStorage, method).mockImplementation(blocked),
+            );
+          }
         }
         const api = createFakeApi();
         api.accountPreferences = {
@@ -508,9 +510,7 @@ describe("account management pages", () => {
         delete document.documentElement.dataset.theme;
       }
     } finally {
-      Storage.prototype.getItem = getItem;
-      Storage.prototype.setItem = setItem;
-      Storage.prototype.removeItem = removeItem;
+      for (const spy of spies) spy.mockRestore();
     }
   });
 
