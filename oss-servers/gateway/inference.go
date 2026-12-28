@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"reflect"
 	"strings"
@@ -258,6 +259,19 @@ func guardResponse(t *native.Target, id string, stream bool, policies []guard.Po
 	}
 }
 
+const (
+	initialQueuePollDelay = 50 * time.Millisecond
+	maxQueuePollDelay     = time.Second
+)
+
+func queuePollDelay(delay time.Duration) time.Duration {
+	// Jitter across a 20% window to spread state writes. Narrow the window
+	// at the cap so even the longest wait ends within a second.
+	jitter := delay / 10
+	earliest, latest := delay-jitter, min(delay+jitter, maxQueuePollDelay)
+	return earliest + rand.N(latest-earliest)
+}
+
 func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	op := &call{id: newID(), start: time.Now().UTC(), tags: map[string]string{}}
 	ctx, end := monitor.Start(r.Context(), op.id)
@@ -323,6 +337,7 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	var result native.Result
 	attempts := 0
 	var skipped time.Time
+	queueDelay := initialQueuePollDelay
 	for {
 		// A fallback belongs to a request that already reached a provider, so
 		// only the first admission ends when the server drains.
@@ -346,7 +361,8 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-phase.Done():
 				err = phase.Err()
-			case <-time.After(50 * time.Millisecond):
+			case <-time.After(queuePollDelay(queueDelay)):
+				queueDelay = min(2*queueDelay, maxQueuePollDelay)
 				continue
 			}
 		}

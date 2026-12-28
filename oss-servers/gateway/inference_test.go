@@ -29,6 +29,30 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+func TestQueuePollDelay(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		base, earliest, latest time.Duration
+	}{
+		{50 * time.Millisecond, 45 * time.Millisecond, 55 * time.Millisecond},
+		{800 * time.Millisecond, 720 * time.Millisecond, 880 * time.Millisecond},
+		{time.Second, 900 * time.Millisecond, time.Second},
+	} {
+		first := queuePollDelay(tc.base)
+		var varied bool
+		for range 20 {
+			delay := queuePollDelay(tc.base)
+			if delay < tc.earliest || delay > tc.latest {
+				t.Errorf("poll delay for %s = %s, want between %s and %s", tc.base, delay, tc.earliest, tc.latest)
+			}
+			varied = varied || delay != first
+		}
+		if !varied {
+			t.Errorf("poll delay for %s did not vary", tc.base)
+		}
+	}
+}
+
 func TestReplicaDispatch(t *testing.T) {
 	t.Parallel()
 	url := os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL")
