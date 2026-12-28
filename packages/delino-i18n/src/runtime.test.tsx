@@ -1331,6 +1331,65 @@ describe("createI18n", () => {
     await act(async () => root.unmount());
   });
 
+  it("keeps a newer selection of another tab when a slower catalog load finishes", async () => {
+    const persisted: Array<[string, number]> = [];
+    let releaseKorean: (() => void) | undefined;
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async (lang) => {
+        if (lang === "ko") {
+          await new Promise<void>((resolve) => {
+            releaseKorean = resolve;
+          });
+          return korean;
+        }
+        return { greeting: "Bonjour {name}" };
+      },
+      persistEffectiveLanguage: async (lang, generation) => {
+        persisted.push([lang, generation]);
+      },
+    });
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    function Probe() {
+      api = i18n.useI18n();
+      return null;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <Probe />
+        </i18n.I18nProvider>,
+      );
+    });
+
+    let late: Promise<void> | undefined;
+    await act(async () => {
+      late = api!.setLanguage("ko");
+      await Promise.resolve();
+    });
+    // Another tab selects French while the Korean catalog loads.
+    const newer = { lang: "fr", generation: Date.now() + 10_000 };
+    localStorage.setItem("test.language.selection", JSON.stringify(newer));
+    localStorage.setItem("test.language", "fr");
+    await act(async () => {
+      releaseKorean!();
+      await late;
+    });
+
+    expect(
+      JSON.parse(localStorage.getItem("test.language.selection")!),
+    ).toEqual(newer);
+    expect(localStorage.getItem("test.language")).toBe("fr");
+    // The persistence callback gets the newer selection, not Korean.
+    expect(persisted).toEqual([["fr", newer.generation]]);
+    await act(async () => root.unmount());
+  });
+
   it("keeps the latest selection when two tabs write the worker in reverse order", async () => {
     // The worker preference applies a write only when its generation is not
     // older than the stored one, like the IndexedDB preference of an app.
