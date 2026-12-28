@@ -103,7 +103,8 @@ const doctypeDeclaration =
 // `checkCharacters` and `tokenize` apply. Returns false for a value that breaks
 // the rule.
 function validScalar(tag, text) {
-  const value = text.trim();
+  // plistlib matches dates at the start of the text, so keep leading whitespace.
+  const value = tag === "date" ? text.trimEnd() : text.trim();
   switch (tag) {
     case "integer":
       return /^[+-]?\d+$/.test(value);
@@ -276,7 +277,8 @@ function parseValue(state) {
     expectClose(state, tag, "open");
     const value = decodeTokens(textTokens);
     if (!validScalar(tag, value)) {
-      throw new Error(`invalid <${tag}> value ${JSON.stringify(value.trim())}`);
+      const invalidValue = tag === "date" ? value : value.trim();
+      throw new Error(`invalid <${tag}> value ${JSON.stringify(invalidValue)}`);
     }
     return { type: tag, value };
   }

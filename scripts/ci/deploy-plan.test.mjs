@@ -2965,6 +2965,7 @@ test("check accepts a regular pending changeset file", () => {
 
 test("check validates the content of the entitlements plist", async (t) => {
   const key = "<key>com.apple.security.virtualization</key>";
+  const date = "2020-01-01T00:00:00Z";
   const wrap = (body) =>
     `<?xml version="1.0"?>\n<plist version="1.0">${body}</plist>\n`;
   const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
@@ -3046,6 +3047,23 @@ test("check validates the content of the entitlements plist", async (t) => {
       content: wrap(
         `<dict>${key}<true/><key>d</key><date>${day}T00:00:00Z</date></dict>`,
       ),
+    })),
+    {
+      name: "valid whitespace in scalar values",
+      content: wrap(
+        `<dict>${key}<true/><key>d</key><date>${date} \n</date><key>n</key><integer> 5 </integer><key>r</key><real> 1.5 </real><key>b</key><data> Q Q== </data></dict>`,
+      ),
+    },
+    ...[
+      { name: "space", xml: " ", decoded: " " },
+      { name: "newline", xml: "\n", decoded: "\n" },
+      { name: "space character reference", xml: "&#32;", decoded: " " },
+    ].map(({ name, xml, decoded }) => ({
+      name: `invalid date with leading ${name}`,
+      content: wrap(
+        `<dict>${key}<true/><key>d</key><date>${xml}${date}</date></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (invalid <date> value ${JSON.stringify(decoded + date)})`,
     })),
     {
       name: "unquoted attribute",
