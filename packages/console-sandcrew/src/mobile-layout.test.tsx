@@ -340,6 +340,68 @@ describe("mobile autoFocus suppression", () => {
     });
     expect(document.activeElement).toBe(firstMessage);
   });
+
+  test("does not auto-focus the credential dialog value on mobile or coarse pointers", async () => {
+    stubMatchMedia((query) => query === COARSE_OR_COMPACT_QUERY);
+    renderConsoleAt(`/orgs/${MOCK_IDS.acme}/settings`);
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Set the Claude Code credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const value = within(dialog).getByLabelText("API key");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(document.activeElement).not.toBe(value);
+  });
+
+  test("focuses the credential dialog value on fine-pointer desktops", async () => {
+    stubMatchMedia(() => false);
+    renderConsoleAt(`/orgs/${MOCK_IDS.acme}/settings`);
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Set the Claude Code credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const value = within(dialog).getByLabelText("API key");
+    await waitFor(() => expect(document.activeElement).toBe(value));
+  });
+
+  test("does not auto-focus the secret name on mobile or coarse pointers", async () => {
+    stubMatchMedia((query) => query === COARSE_OR_COMPACT_QUERY);
+    renderConsoleAt(`/orgs/${MOCK_IDS.acme}/settings`);
+
+    const add = await screen.findByRole("button", { name: "Add secret" });
+    await waitFor(() =>
+      expect((add as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(add);
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(document.activeElement).not.toBe(name);
+  });
+
+  test("focuses the secret name on fine-pointer desktops", async () => {
+    stubMatchMedia(() => false);
+    renderConsoleAt(`/orgs/${MOCK_IDS.acme}/settings`);
+
+    const add = await screen.findByRole("button", { name: "Add secret" });
+    await waitFor(() =>
+      expect((add as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(add);
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await waitFor(() => expect(document.activeElement).toBe(name));
+  });
 });
 
 describe("TranscriptView visualViewport handling", () => {

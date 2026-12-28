@@ -26,6 +26,7 @@ import {
 } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { useVendorCredentials } from "../queries.ts";
+import { shouldAutoFocus } from "../viewport.ts";
 import { useOrg } from "./shell.tsx";
 import {
   ConfirmDialog,
@@ -445,7 +446,7 @@ function CredentialDialog({
           }}
           error={error === undefined ? undefined : t(error)}
           autoComplete="off"
-          autoFocus
+          autoFocus={shouldAutoFocus()}
         />
       )}
     </FormDialog>
