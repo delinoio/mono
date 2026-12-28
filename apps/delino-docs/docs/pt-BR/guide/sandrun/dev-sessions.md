@@ -124,6 +124,8 @@ O primeiro caminho fica no sistema convidado: um caminho absoluto ou um caminho 
 
 **Aviso:** se o caminho local já existir, o download o substituirá. Um diretório local é substituído por completo, sem mesclar o conteúdo.
 
+Quando você baixa um diretório, o SandRun mantém os arquivos de trabalho e o histórico do Git e remove as configurações e os hooks do Git do sistema convidado. O comando exibe um aviso quando altera um diretório do Git. As URLs dos repositórios remotos e as configurações de rastreamento de branches do sistema convidado são removidas. Você não pode baixar diretamente um caminho de configuração ou de hooks do Git.
+
 Os limites são de 500 MiB por arquivo e 2 GiB no total. Para baixar um volume maior, compacte ou divida os arquivos na sessão.
 
 ## Pausar e retomar a sessão

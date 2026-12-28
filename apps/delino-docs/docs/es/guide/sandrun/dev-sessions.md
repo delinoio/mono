@@ -124,6 +124,8 @@ La primera ruta corresponde al sistema invitado: una ruta absoluta o una ruta de
 
 **Advertencia:** Si la ruta local existe, la descarga la reemplaza. Un directorio local se reemplaza por completo; no se combina con el descargado.
 
+Cuando descarga un directorio, SandRun conserva los archivos de trabajo y el historial de Git y elimina la configuración y los hooks de Git del sistema invitado. El comando muestra una advertencia cuando modifica un directorio de Git. Se eliminan las URL de los repositorios remotos y la configuración de seguimiento de ramas del sistema invitado. No puede descargar directamente una ruta de configuración o de hooks de Git.
+
 Los límites son de 500 MiB por archivo y 2 GiB en total. Para descargar más, comprima o divida los archivos en la sesión.
 
 ## Pausar y reanudar la sesión
