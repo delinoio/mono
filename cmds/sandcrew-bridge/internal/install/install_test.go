@@ -1260,6 +1260,105 @@ func TestPreinstalledAdapterWithAnotherAgentVersion(t *testing.T) {
 	}
 }
 
+// TestPreinstalledLinkedAdapterResolvesTheAgentFromItsRealPath covers a global
+// adapter that is a link to a workspace package. Node.js runs the entry by its
+// real path, so it loads the agent from the workspace, not from the global
+// prefix that the link sits in.
+func TestPreinstalledLinkedAdapterResolvesTheAgentFromItsRealPath(t *testing.T) {
+	if !symlinksSupported(t) {
+		t.Skip("symbolic links are not available")
+	}
+	for _, tc := range []struct {
+		name string
+		// workspaceAgent is the agent version hoisted in the workspace above
+		// the adapter, nestedAgent the version nested in the adapter package.
+		// An empty version leaves the package out.
+		workspaceAgent, nestedAgent string
+		// globalAgent is the version in the global node_modules.
+		globalAgent string
+		wantReuse   bool
+	}{
+		{name: "linked mismatch", workspaceAgent: "0.3.332", globalAgent: "0.3.331"},
+		{name: "linked match", workspaceAgent: "0.3.331", globalAgent: "0.3.332", wantReuse: true},
+		{name: "linked match without a global agent", workspaceAgent: "0.3.331", wantReuse: true},
+		{name: "linked workspace without the agent", globalAgent: "0.3.331"},
+		{name: "linked nested match wins over a hoisted mismatch", workspaceAgent: "0.3.332", nestedAgent: "0.3.331", globalAgent: "0.3.332", wantReuse: true},
+		{name: "linked nested mismatch wins over a hoisted match", workspaceAgent: "0.3.331", nestedAgent: "0.3.330", globalAgent: "0.3.331"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newServer(t, nil, 100)
+			runner := &fakeRunner{version: "v" + testVersion}
+			installer := newInstaller(t, testPins(t, srv.URL+"/node", strings.Repeat("0", 64)), pins.TargetLinuxAMD64, runner)
+			prefix := preinstalledNode(t, installer, "0.113.0", "")
+			globalModules := filepath.Join(prefix, "lib", "node_modules")
+			if tc.globalAgent != "" {
+				writePackage(t, filepath.Join(globalModules, filepath.FromSlash(agentName)), tc.globalAgent)
+			}
+
+			// Replace the global adapter with a link to a workspace package.
+			workspace, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			linked := filepath.Join(globalModules, filepath.FromSlash(adapterName))
+			adapterDir := filepath.Join(workspace, "packages", "adapter")
+			if err := os.MkdirAll(filepath.Dir(adapterDir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(linked, adapterDir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(adapterDir, linked); err != nil {
+				t.Fatal(err)
+			}
+			if tc.workspaceAgent != "" {
+				writePackage(t, filepath.Join(workspace, "node_modules", filepath.FromSlash(agentName)), tc.workspaceAgent)
+			}
+			if tc.nestedAgent != "" {
+				writePackage(t, filepath.Join(adapterDir, "node_modules", filepath.FromSlash(agentName)), tc.nestedAgent)
+			}
+			installer.LookPath = func(string) (string, error) { return filepath.Join(prefix, "bin", "node"), nil }
+
+			result, err := installer.Install(context.Background(), claude)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantRuns := 1
+			if tc.wantReuse {
+				wantRuns = 0
+			}
+			if !result.RuntimePreinstalled || result.AdapterPreinstalled != tc.wantReuse || len(runner.npmRuns) != wantRuns {
+				t.Fatalf("result %+v, %d npm runs; want reuse %v and %d npm runs", result, len(runner.npmRuns), tc.wantReuse, wantRuns)
+			}
+		})
+	}
+}
+
+func TestResolvedVersionSkipsNodeModulesDirectoriesLikeNode(t *testing.T) {
+	t.Parallel()
+
+	// Node.js never appends node_modules to a directory that is already named
+	// node_modules, so a package directly inside it is a sibling, not a match.
+	root := t.TempDir()
+	entry := filepath.Join(root, "node_modules", "adapter", "dist", "index.js")
+	if err := os.MkdirAll(filepath.Dir(entry), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entry, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolvedVersion(entry, agentName); got != "" {
+		t.Fatalf("resolved %q without an agent package", got)
+	}
+	writePackage(t, filepath.Join(root, "node_modules", filepath.FromSlash(agentName)), "1.2.3")
+	if got := resolvedVersion(entry, agentName); got != "1.2.3" {
+		t.Fatalf("resolved %q, want the hoisted copy 1.2.3", got)
+	}
+	if got := resolvedVersion(filepath.Join(root, "missing.js"), agentName); got != "" {
+		t.Fatalf("resolved %q for a missing entry", got)
+	}
+}
+
 func TestPreinstalledRuntimeWithAnotherVersionIsNotUsed(t *testing.T) {
 	archive := nodeTarGz(t, "node-linux")
 	srv := newServer(t, archive, 0)
