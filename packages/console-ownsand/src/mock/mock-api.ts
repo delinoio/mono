@@ -1010,6 +1010,8 @@ export interface MockTransportOptions {
   extraSnapshotIds?: readonly string[];
   /** Give Northwind a ready snapshot for tests that use two organizations. */
   northwindReadySnapshot?: boolean;
+  /** Disk, in GiB, that the seeded Acme snapshot (and its copies) records. */
+  snapshotDiskGib?: number;
   /** Templates to add after the seeded Acme template. */
   extraTemplates?: number;
   /**
@@ -1475,6 +1477,9 @@ export function createMockTransportFactory(
       );
     }
     const seededSnapshot = acmeOrg.snapshots[0]!;
+    if (options.snapshotDiskGib !== undefined) {
+      seededSnapshot.resources!.diskGib = BigInt(options.snapshotDiskGib);
+    }
     const snapshotIds = [
       ...Array.from({ length: options.extraSnapshots ?? 0 }, () => newMockId()),
       ...(options.extraSnapshotIds ?? []),

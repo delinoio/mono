@@ -182,6 +182,7 @@ function sameCheckedValues(a: CheckedValues, b: CheckedValues): boolean {
     Object.is(a.resources.vcpu, b.resources.vcpu) &&
     Object.is(a.resources.memory, b.resources.memory) &&
     Object.is(a.resources.disk, b.resources.disk) &&
+    a.resources.minDisk === b.resources.minDisk &&
     a.labelText === b.labelText
   );
 }
@@ -238,6 +239,25 @@ export function CreateSandboxDialog({
       ),
     [snapshots.rows],
   );
+  // The disk that a snapshot source needs: a sandbox from a snapshot needs at
+  // least the disk of the sandbox that the snapshot came from, and a template
+  // uses the disk of its snapshot. A base image has no minimum, and neither
+  // has a source whose snapshot is not in the list (the control plane still
+  // checks it).
+  const minDiskOf = (value: string): number | undefined => {
+    const [kind, id] = value.split(":", 2);
+    const snapshotId =
+      kind === "template"
+        ? templates.rows.find((template) => template.templateId === id)
+            ?.snapshotId
+        : kind === "snapshot"
+          ? id
+          : undefined;
+    const diskGib = snapshots.rows.find(
+      (snapshot) => snapshot.snapshotId === snapshotId,
+    )?.resources?.diskGib;
+    return diskGib === undefined ? undefined : Number(diskGib);
+  };
   // A replay carries its deadline so that the transport can refuse to send
   // it when preparing the request (for example refreshing the access token)
   // outlasts the idempotency reservation. Initial requests carry none.
@@ -318,6 +338,7 @@ export function CreateSandboxDialog({
       disk: diskDraft.current?.isInvalid()
         ? Number.NaN
         : (diskDraft.current?.valueBelowMin() ?? disk),
+      minDisk: minDiskOf(source),
     },
     labelText,
   });
@@ -383,6 +404,7 @@ export function CreateSandboxDialog({
     labelText,
   };
   const sourceRequest = sourceOf(source);
+  const shownMinDisk = minDiskOf(shown.source);
   const templateIdLabels = collidingTemplateIdLabels(templates.rows);
   const sourceOptions = [
     ...[BaseImage.LINUX, BaseImage.MACOS, BaseImage.WINDOWS].map((image) => ({
@@ -821,6 +843,11 @@ export function CreateSandboxDialog({
           label={t("sandboxes.createDialog.disk")}
           decrementLabel={t("common.decrease")}
           incrementLabel={t("common.increase")}
+          description={
+            shownMinDisk === undefined
+              ? undefined
+              : t("sandboxes.createDialog.diskMinimum", { min: shownMinDisk })
+          }
           value={shown.disk}
           disabled={fieldsLocked}
           onValueChange={setDisk}
