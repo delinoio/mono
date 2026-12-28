@@ -167,11 +167,11 @@ const configured: Values = {
 };
 
 test("one refresh checks readiness once and shows pending checks after usage updates", async () => {
-  const { hold, release, requests, results } = openOverview(
-    new Set(),
-    configured,
-  );
-  expect(await screen.findByText("4 / 6 ready")).toBeTruthy();
+  const { hold, release, requests, results } = openOverview(new Set(), {
+    ...configured,
+    "policy.get": { Inherited: [{ Limits: { RPM: 60 } }] },
+  });
+  expect(await screen.findByText("5 / 6 ready")).toBeTruthy();
   expect(await screen.findByText("1 model healthy")).toBeTruthy();
 
   requests.length = 0;
@@ -179,13 +179,14 @@ test("one refresh checks readiness once and shows pending checks after usage upd
   hold("usage.get");
   hold("provider.list");
   hold("credential.list");
+  hold("policy.get");
   refresh();
   await waitFor(() =>
-    expect(screen.getAllByText("Loading status…")).toHaveLength(3),
+    expect(screen.getAllByText("Loading status…")).toHaveLength(4),
   );
   release("usage.get");
   expect(await screen.findByText("42")).toBeTruthy();
-  expect(screen.getAllByText("Loading status…")).toHaveLength(3);
+  expect(screen.getAllByText("Loading status…")).toHaveLength(4);
   expect(screen.queryByText(/\/ 6 ready/)).toBeNull();
   expect(screen.queryByText("2 configured · 2 mock")).toBeNull();
   expect(screen.queryByText("1 active credential")).toBeNull();
@@ -194,20 +195,128 @@ test("one refresh checks readiness once and shows pending checks after usage upd
 
   release("provider.list");
   expect(await screen.findByText("2 configured · 2 mock")).toBeTruthy();
-  expect(screen.getAllByText("Loading status…")).toHaveLength(2);
+  expect(screen.getAllByText("Loading status…")).toHaveLength(3);
   expect(screen.queryByText(/\/ 6 ready/)).toBeNull();
   release("credential.list");
-  expect(await screen.findByText("5 / 6 ready")).toBeTruthy();
+  expect(await screen.findByText("1 active credential")).toBeTruthy();
+  expect(screen.getAllByText("Loading status…")).toHaveLength(2);
+  expect(screen.queryByText("Effective policy active")).toBeNull();
+  expect(screen.queryByText("Set routing limits")).toBeNull();
+  release("policy.get");
+  expect(await screen.findByText("6 / 6 ready")).toBeTruthy();
+  expect(screen.getByText("Effective policy active")).toBeTruthy();
   expect(screen.queryByText("Loading status…")).toBeNull();
   expect(requests.map(({ action }) => action).sort()).toEqual([
     "alias.list",
     "credential.list",
     "identity.list",
     "key.list",
+    "policy.get",
     "provider.list",
     "status.get",
     "usage.get",
   ]);
+});
+
+test.each([
+  {
+    setting: "a zero retention limit",
+    policy: { Access: { MaxRetentionDays: 0 } },
+  },
+  { setting: "an empty model allowlist", policy: { Access: { Models: [] } } },
+  { setting: "an empty tool allowlist", policy: { Guard: { AllowNames: [] } } },
+  {
+    setting: "a budget window",
+    policy: {
+      Limits: { Windows: [{ Period: "day", Action: "block", Amount: 1 }] },
+    },
+  },
+])(
+  "a workspace policy with $setting marks Policies ready",
+  async ({ policy }) => {
+    openOverview(new Set(), {
+      ...configured,
+      "usage.get": { Requests: 42 },
+      "policy.get": { Inherited: [policy] },
+    });
+    expect(await screen.findByText("6 / 6 ready")).toBeTruthy();
+  },
+);
+
+test.each([
+  { description: "no stored policy", reply: {} },
+  {
+    description: "a default workspace policy",
+    reply: {
+      Inherited: [
+        {
+          Key: "",
+          Customer: "",
+          Limits: { RPM: 0, Budget: 0, Windows: null },
+          Access: { Models: null, MaxRetentionDays: null, LocalOnly: false },
+          Guard: { AllowNames: null, DenyNames: [], Rules: [] },
+        },
+      ],
+      Direct: { Limits: { RPM: 30 } },
+    },
+  },
+])("Overview shows incomplete setup with $description", async ({ reply }) => {
+  openOverview(new Set(), {
+    ...configured,
+    "usage.get": { Requests: 42 },
+    "policy.get": reply,
+  });
+  expect(await screen.findByText("5 / 6 ready")).toBeTruthy();
+  expect(screen.getByText("Set routing limits")).toBeTruthy();
+});
+
+test("a failed first policy check is unknown while the other steps count", async () => {
+  openOverview(new Set(["policy.get"]), {
+    ...configured,
+    "usage.get": { Requests: 42 },
+  });
+  expect(await screen.findByText("5 / 6 ready · 1 unknown")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Policies Status unknown" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe(setupAlert);
+});
+
+test.each([
+  {
+    policy: { Limits: { RPM: 60 } },
+    hint: "Effective policy active",
+    count: 6,
+  },
+  { policy: {}, hint: "Set routing limits", count: 5 },
+])(
+  "a failed policy refresh keeps $hint as the last known result",
+  async ({ policy, hint, count }) => {
+    const failing = new Set<string>();
+    openOverview(failing, {
+      ...configured,
+      "usage.get": { Requests: 42 },
+      "policy.get": { Inherited: [policy] },
+    });
+    await screen.findByText(`${count} / 6 ready`);
+    failing.add("policy.get");
+    refresh();
+    expect(await screen.findByText(`${hint} · not refreshed`)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe(setupAlert);
+    expect(screen.getByText(`${count} / 6 ready`)).toBeTruthy();
+  },
+);
+
+test("Overview does not read the policy of a workspace without view permission", async () => {
+  const { requests } = openOverview(new Set(), {
+    "identity.list": {
+      Actor: "user",
+      Workspaces: [{ ID: "w", Name: "Workspace one" }],
+      Permissions: { w: ["use"] },
+    },
+  });
+  expect(await screen.findByText("0 / 6 ready")).toBeTruthy();
+  expect(requests.some(({ action }) => action === "policy.get")).toBe(false);
 });
 
 test("a workspace switch aborts refresh checks and ignores a late result", async () => {

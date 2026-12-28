@@ -34,6 +34,7 @@ interface ReadinessSummary {
   providers?: Values[];
   credentials?: Values[];
   aliases?: Values[];
+  policyConfigured?: boolean;
   keys?: Values[];
   statuses?: Values[];
 }
@@ -63,6 +64,32 @@ enum ServiceHealth {
   Unknown = "unknown",
 }
 
+function workspacePolicyConfigured(data: unknown): boolean {
+  // The first inherited layer is the stored workspace policy. The reply
+  // includes it even when every field has its default value.
+  const policy = asRecord(asArray(asRecord(data).Inherited)[0]);
+  const limits = asRecord(policy.Limits);
+  const access = asRecord(policy.Access);
+  const guard = asRecord(policy.Guard);
+  return (
+    ["RPM", "TPM", "Concurrency", "Requests", "Tokens", "Budget"].some(
+      (field) => typeof limits[field] === "number" && limits[field] > 0,
+    ) ||
+    asArray(limits.Windows).length > 0 ||
+    // An explicitly empty allowlist still restricts access.
+    ["Providers", "Models", "Regions", "CIDRs"].some((field) =>
+      Array.isArray(access[field]),
+    ) ||
+    typeof access.MaxRetentionDays === "number" ||
+    access.LocalOnly === true ||
+    Array.isArray(guard.AllowNames) ||
+    Array.isArray(guard.AllowTypes) ||
+    ["Rules", "DenyNames", "DenyTypes"].some(
+      (field) => asArray(guard[field]).length > 0,
+    )
+  );
+}
+
 const setupSteps: {
   page: Page;
   fallbackHint: MessageKey;
@@ -79,7 +106,11 @@ const setupSteps: {
     check: "credentials",
   },
   { page: "Aliases", fallbackHint: "overview.hintAliases", check: "aliases" },
-  { page: "Policies", fallbackHint: "overview.hintPolicies" },
+  {
+    page: "Policies",
+    fallbackHint: "overview.hintPolicies",
+    check: "policyConfigured",
+  },
   {
     page: "Virtual keys",
     fallbackHint: "overview.hintVirtualKeys",
@@ -123,10 +154,10 @@ export function OverviewPage({
     if (!readable) return;
     const controller = new AbortController();
     const { signal } = controller;
-    function settle(
-      check: keyof ReadinessSummary,
+    function settle<Check extends keyof ReadinessSummary>(
+      check: Check,
       outcome: ReadOutcome,
-      rows?: Values[],
+      value?: ReadinessSummary[Check],
     ) {
       if (signal.aborted) return;
       setReadiness((previous) => {
@@ -140,7 +171,7 @@ export function OverviewPage({
           summary:
             outcome === ReadOutcome.Failed
               ? current.summary
-              : { ...current.summary, [check]: rows },
+              : { ...current.summary, [check]: value },
           outcomes: {
             ...(current.directory === directory && current.outcomes),
             [check]: outcome,
@@ -153,6 +184,7 @@ export function OverviewPage({
         ["providers", "provider.list", "Providers"],
         ["credentials", "credential.list", "Provider keys"],
         ["aliases", "alias.list", "Aliases"],
+        ["policyConfigured", "policy.get", "Policies"],
         ["keys", "key.list", "Virtual keys"],
         ["statuses", "status.get", "Health"],
       ] as const
@@ -164,7 +196,11 @@ export function OverviewPage({
           settle(
             check,
             ReadOutcome.Succeeded,
-            Array.isArray(data) ? asArray(data) : undefined,
+            check === "policyConfigured"
+              ? workspacePolicyConfigured(data)
+              : Array.isArray(data)
+                ? asArray(data)
+                : undefined,
           ),
         () => settle(check, ReadOutcome.Failed),
       );
@@ -183,7 +219,7 @@ export function OverviewPage({
       return { done: false, pending: true, hint: t("models.loadingStatus") };
     const info = lastKnownStatus(step);
     if (!check || !isFailed(check)) return info;
-    if (!summary[check])
+    if (summary[check] === undefined)
       return { done: false, unknown: true, hint: t("overview.statusUnknown") };
     return {
       ...info,
@@ -226,6 +262,9 @@ export function OverviewPage({
           done: true,
           hint: plural("overview.modelRoutesCount", total),
         };
+    }
+    if (page === "Policies" && readable && summary.policyConfigured) {
+      return { done: true, hint: t("policies.effectivePolicyActive") };
     }
     if (page === "Virtual keys" && summary.keys) {
       const byId = virtualKeysById(summary.keys);
