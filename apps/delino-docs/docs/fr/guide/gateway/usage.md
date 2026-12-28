@@ -39,7 +39,7 @@ La passerelle utilise le tarif en vigueur au moment de l’exécution de la requ
 | `free`      | La route est gratuite.                                                                                                                                          |
 | `unknown`   | Le tarif ou une quantité manque. `Unpriced` comptabilise ces requêtes et leur coût n’est pas inclus dans le total.                                              |
 
-L’estimation repose sur 4 octets par jeton d’entrée et un maximum de 256 jetons de sortie. Elle peut donc être largement inférieure au coût réel d’une réponse longue. Les flux compatibles avec OpenAI ne communiquent le nombre de jetons que si la requête le demande. Envoyez ce champ dans chaque requête de chat en streaming :
+Pour l’entrée, l’estimation utilise le paramètre `BytesPerToken` de la route (4 octets par jeton par défaut). Pour la sortie, elle retient la plus petite valeur entre le paramètre `ExpectedOutput` de la route (256 jetons par défaut) et la limite de sortie de l’opération, que la requête peut définir si l’opération le permet. L’estimation peut être largement inférieure au coût réel d’une réponse longue. Les flux compatibles avec OpenAI ne communiquent le nombre de jetons que si la requête le demande. Envoyez ce champ dans chaque requête de chat en streaming :
 
 ```json
 { "stream": true, "stream_options": { "include_usage": true } }

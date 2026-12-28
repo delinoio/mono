@@ -934,11 +934,24 @@ export interface Result<T = unknown> {
   data: T;
 }
 
+type ManagementErrorReason = MessageKey | { text: string };
+
+function formatManagementError(reason: ManagementErrorReason, id?: string) {
+  const text = typeof reason === "string" ? t(reason) : reason.text;
+  return id ? t("form.reasonWithRequestId", { reason: text, id }) : text;
+}
+
 export class ManagementError extends Error {
-  readonly code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.code = code;
+  constructor(
+    readonly code: string,
+    private readonly reason: ManagementErrorReason,
+    private readonly requestId?: string,
+  ) {
+    super(formatManagementError(reason, requestId));
+  }
+
+  localizedMessage() {
+    return formatManagementError(this.reason, this.requestId);
   }
 }
 
@@ -958,7 +971,7 @@ export function onSessionExpired(listener: ExpiryListener) {
 
 export function friendly(error: unknown) {
   return error instanceof ManagementError
-    ? error.message
+    ? error.localizedMessage()
     : t("form.couldNotVerifyTheResult");
 }
 
@@ -976,7 +989,7 @@ export async function execute<T = unknown>(
   if (host) {
     const token = await host.token();
     if (!token)
-      throw new ManagementError("unauthenticated", t("form.sessionEnded"));
+      throw new ManagementError("unauthenticated", "form.sessionEnded");
     headers.Authorization = "Bearer " + token;
     if (host.organizationId)
       headers["Delino-Organization-Id"] = host.organizationId;
@@ -1015,32 +1028,32 @@ export async function execute<T = unknown>(
     // with fixed text. Never show the untyped message of the response, because
     // it can repeat private content.
     const problem = body.details?.[0]?.debug;
-    const located =
-      problem?.message &&
-      problem.message + (problem.field ? ` (${problem.field})` : "");
+    const located = problem?.message && {
+      text: problem.message + (problem.field ? ` (${problem.field})` : ""),
+    };
     const denied = body.code === "permission_denied";
     if (denied && action === "identity.list") host?.onDirectoryFailure?.();
     const expired = body.code === "unauthenticated";
-    const fallback =
+    const fallback: MessageKey =
       body.code === "unavailable"
-        ? t("form.couldNotVerifyTheResult")
-        : t("form.requestFailedCheckItsStatus");
-    const reason = denied
-      ? located || t("form.accessDeniedAskAWorkspace")
+        ? "form.couldNotVerifyTheResult"
+        : "form.requestFailedCheckItsStatus";
+    const reason: ManagementErrorReason = denied
+      ? located || "form.accessDeniedAskAWorkspace"
       : expired
-        ? t("form.authenticationFailedCheckYourDetails")
+        ? "form.authenticationFailedCheckYourDetails"
         : body.code === "already_exists" && action === "provider.set"
-          ? t("form.thatProviderAlreadyExistsChoose")
+          ? "form.thatProviderAlreadyExistsChoose"
           : body.code === "already_exists" && action === "model.resolve"
-            ? t("form.thisPriceChangedAgainReview")
+            ? "form.thisPriceChangedAgainReview"
             : body.code === "invalid_argument"
-              ? located || t("form.checkYourInputAndTry")
+              ? located || "form.checkYourInputAndTry"
               : (body.code === "already_exists" && located) || fallback;
-    const message = id ? t("form.reasonWithRequestId", { reason, id }) : reason;
+    const error = new ManagementError(body.code || "failed", reason, id);
     if (expired && (host || session.ID || session.Token)) {
-      for (const listener of expiryListeners) listener(session, message);
+      for (const listener of expiryListeners) listener(session, error.message);
     }
-    throw new ManagementError(body.code || "failed", message);
+    throw error;
   }
   return { id, data: JSON.parse(body.resultJson || "null") };
 }

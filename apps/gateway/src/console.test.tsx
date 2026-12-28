@@ -68,7 +68,7 @@ function mockGateway(responses: Values = {}) {
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, workspace, inputJson } = JSON.parse(String(options?.body));
     calls.push({ action, workspace, input: JSON.parse(inputJson) });
-    const result = results[action];
+    const result = await results[action];
     if (result instanceof Response) return result;
     return Response.json({
       requestId: "request-1",
@@ -699,6 +699,46 @@ async function openIssuedToken() {
   await screen.findByText("Copy your token now");
   return screen.getByRole("dialog");
 }
+
+test("a pending key issuance survives native dismissal and refreshes after showing its token", async () => {
+  let resolveIssue!: (response: Response) => void;
+  const issue = new Promise<Response>((resolve) => {
+    resolveIssue = resolve;
+  });
+  const calls = mockGateway({ "key.issue": issue });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/virtual-keys");
+  render(<Console />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Issue virtual key" }),
+  );
+  const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+  const close = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: "Close",
+  });
+  enter("Name", "ci-runner");
+  fireEvent.submit(screen.getByLabelText("Name").closest("form")!);
+  expect(close.disabled).toBe(true);
+  expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(
+    false,
+  );
+  dialog.close();
+  await waitFor(() => expect(dialog.open).toBe(true));
+
+  resolveIssue(
+    Response.json({
+      requestId: "request-1",
+      resultJson: JSON.stringify({ ID: "key-1", Token: "gw-one-time-token" }),
+    }),
+  );
+  await within(dialog).findByText("gw-one-time-token");
+  await waitFor(() =>
+    expect(calls.filter(({ action }) => action === "key.list")).toHaveLength(2),
+  );
+  expect(close.disabled).toBe(false);
+  fireEvent.click(close);
+  await waitFor(() => expect(dialog.isConnected).toBe(false));
+});
 
 test("copy controls report failure instead of success when clipboard is unavailable", async () => {
   mockGateway({

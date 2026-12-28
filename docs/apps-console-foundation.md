@@ -34,7 +34,9 @@ For clients without a slug, resolve `/products/{product}` in the personal organi
 
 The catalog supplies route builders, navigation and lazy entry points. Product modules use these interfaces, not another product's internals. A link from a run to a session uses the organization recorded for that attempt. Keep invitation handoffs, GitHub installation callbacks and push notification targets distinct from sign-in.
 
-On compact viewports (`<= 900px`), the sticky top bar remains a single non-wrapping row with a navigation menu trigger that opens the active Console or embedded product sidebar inside a slide-in left `Drawer`, compact organization and product switchers, and on signed-in pages a bottom drawer for language selection, the Delino Accounts link and sign-out. On signed-out and invitation pages, the language menu stays directly in the top bar. Organization permissions switch from the horizontal matrix table to stacked per-member permission cards at `760px` and below. Role selects show the full role name in every language; the matrix table scrolls horizontally when its columns do not fit. Page text and confirmation dialogs that repeat the organization name wrap it inside their containers, including a name with no spaces.
+On compact viewports (`<= 900px`), the sticky top bar remains a single non-wrapping row with a navigation menu trigger that opens the active Console or embedded product sidebar inside a slide-in left `Drawer`, compact organization and product switchers, and on signed-in pages a bottom drawer for language selection, the Delino Accounts link and sign-out. On signed-out and invitation pages, the language menu stays directly in the top bar. Organization permissions switch from the horizontal matrix table to stacked per-member permission cards at `760px` and below. Role selects show the full role name in every language. When columns do not fit, the focusable matrix region scrolls horizontally while the page and its controls stay within the viewport. Keyboard navigation reaches the role selects in every column. Page text and confirmation dialogs that repeat the organization name wrap it inside their containers, including a name with no spaces.
+
+The close button inside the compact navigation drawer uses the active Console language in the catalog and in embedded products.
 
 A product module follows the Console language with its own catalogs. If a product cannot download its translation, the session, the organization workspace and unsaved input stay as they are, and the product keeps its current language. OwnSand, SandRun, SandCrew and Gateway Cloud show a message with a retry action above the workspace; SandFlow shows an error message. A failed translation download never ends the session.
 
@@ -42,7 +44,7 @@ Listing products does not provision resources. Use the first successful device r
 
 ## Storage
 
-Scope query keys and subscriptions by subject, organization ID and product. Cancel subscriptions and discard old forms, secrets and cached results on identity or organization change. A saved route or product preference does not prove access.
+Scope query keys and subscriptions by subject, organization ID and product. Keep open pages and unsaved input when another tab refreshes the established sign-in for the same user. Discard old forms, secrets and cached results and cancel subscriptions on sign-out, an identity or organization change, or when a change to the saved sign-in leaves the identity uncertain. A saved route or product preference does not prove access.
 
 ## Security
 

@@ -40,6 +40,8 @@ interface ProviderPreset {
   ForwardUserAgent?: boolean;
 }
 
+type PresetSearchResult = { presets: ProviderPreset[] } | { error: unknown };
+
 export function ProvidersPage({
   requestedTab,
   setTab,
@@ -51,25 +53,27 @@ export function ProvidersPage({
   const [filter, setFilter] = useState("");
   const [kind, setKind] = useState<"all" | "real" | "local" | "mock">("all");
   const [presetQuery, setPresetQuery] = useState("");
-  const [presets, setPresets] = useState<ProviderPreset[] | null>(null);
+  const [presetResult, setPresetResult] = useState<PresetSearchResult | null>(
+    null,
+  );
   const [presetBusy, setPresetBusy] = useState(false);
-  const [presetError, setPresetError] = useState("");
 
   const rows = asArray<Values>(data);
   const canManageKeys = canOperate("provider.set", permissions);
+  const presets =
+    presetResult && "presets" in presetResult ? presetResult.presets : null;
 
   async function searchPresets(query = presetQuery) {
     setPresetBusy(true);
-    setPresetError("");
     try {
       const res = await execute(
         session,
         "catalog.search",
         query.trim() ? { Query: query.trim() } : {},
       );
-      setPresets(asArray<ProviderPreset>(res.data));
+      setPresetResult({ presets: asArray<ProviderPreset>(res.data) });
     } catch (error) {
-      setPresetError(friendly(error));
+      setPresetResult({ error });
     } finally {
       setPresetBusy(false);
     }
@@ -84,7 +88,7 @@ export function ProvidersPage({
   ]);
 
   useEffect(() => {
-    if (tab === "presets" && presets === null && !presetBusy) {
+    if (tab === "presets" && presetResult === null && !presetBusy) {
       void searchPresets("");
     }
   }, [tab]);
@@ -374,9 +378,9 @@ export function ProvidersPage({
                   : t("providers.findPresets")}
               </button>
             </form>
-            {presetError && (
+            {!presetBusy && presetResult && "error" in presetResult && (
               <p className="notice" role="alert">
-                {presetError}
+                {friendly(presetResult.error)}
               </p>
             )}
             {presets && presets.length > 0 ? (
@@ -430,8 +434,7 @@ export function ProvidersPage({
             ) : (
               // Only a successful search can report that no presets match.
               presets &&
-              !presetBusy &&
-              !presetError && (
+              !presetBusy && (
                 <p className="caption">
                   {t("providers.noMatchingProviderPresetsFound")}
                 </p>

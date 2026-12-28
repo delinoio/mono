@@ -115,59 +115,65 @@ func requestedLifetime(v any, depth int) cacheLifetime {
 // provider. Unknown durations or attachment contents make the price unknown.
 // A zero output cap means an operation without generated tokens.
 func Estimate(body []byte, maxOutput int64, p Price) Quote {
-	q, _ := estimate(body, maxOutput, p)
-	return q
+	if p.Validate() != nil || maxOutput < 0 {
+		return invalidEstimate()
+	}
+	return Measure(body).quote(maxOutput, p)
 }
 
-// sizes holds the content-free measures from which the estimation settings of
-// a price derive the input tokens.
-type sizes struct {
-	// text and tools are UTF-8 bytes, and ids are token IDs of the input.
-	text, tools, ids int64
-	// The context fields hold the part that one model sequence must hold.
-	contextText, contextIDs int64
-	// lifetime is the longest cache lifetime that the request asks for.
-	lifetime cacheLifetime
+const defaultBytesPerToken = 4
+
+type measurementStatus uint8
+
+const (
+	invalidJSON measurementStatus = iota
+	nonObjectJSON
+	measuredObject
+)
+
+// inputSize holds UTF-8 text bytes and supplied token IDs.
+type inputSize struct{ text, ids int64 }
+
+func (s inputSize) tokens(width int64) int64 {
+	return (s.text+width-1)/width + s.ids
 }
 
-func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
-	q.Incomplete = true
-	if p.Validate() != nil || maxOutput < 0 || !json.Valid(body) {
-		q.Components = []Component{{"request", 0, Unavailable, "Expected a JSON request, valid rates and nonnegative output limit."}}
-		return q, measured
+// Measurement holds content-free quantities for pricing a native request at
+// the settings of each candidate route.
+type Measurement struct {
+	inputSize
+	tools, images, audioMS int64
+	complete               bool
+	status                 measurementStatus
+	lifetime               cacheLifetime
+	batch                  inputSize
+	items                  []inputSize
+}
+
+// Measure reads the native request once, without applying a route's price.
+func Measure(body []byte) (m Measurement) {
+	if !json.Valid(body) {
+		return m
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var request map[string]any
 	if dec.Decode(&request) != nil || request == nil {
-		return q, measured
+		m.status = nonObjectJSON
+		return m
 	}
-	expected := p.ExpectedOutput
-	if expected == 0 {
-		expected = 256
-	}
-	q.Output = min(maxOutput, expected)
-	width := p.BytesPerToken
-	if width == 0 {
-		width = 4
-	}
-	complete := true
-	var text, tools, ids int64
-	// batchText and batchIDs hold the totals of every batch item; itemText
-	// and itemIDs hold the largest item, measured in estimated tokens.
-	var batchText, batchIDs, itemText, itemIDs int64
-	tokens := func(size, idCount int64) int64 { return (size+width-1)/width + idCount }
+	m.status, m.complete = measuredObject, true
 	var scan func(any, int)
 	scan = func(v any, depth int) {
 		if depth > 64 {
-			complete = false
+			m.complete = false
 			return
 		}
 		switch part := v.(type) {
 		case string:
-			text += int64(len(part))
+			m.text += int64(len(part))
 		case json.Number:
-			ids++
+			m.ids++
 		case []any:
 			for _, child := range part {
 				scan(child, depth+1)
@@ -176,18 +182,18 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 			kind, _ := part["type"].(string)
 			switch kind {
 			case "image", "image_url", "input_image", "image_base64":
-				q.Images++
+				m.images++
 				return
 			case "input_audio":
 				audio, _ := part["input_audio"].(map[string]any)
 				if ms, ok := wavDuration(audio); ok {
-					q.AudioMS += ms
+					m.audioMS += ms
 				} else {
-					complete = false
+					m.complete = false
 				}
 				return
 			case "audio", "video", "input_video", "file", "input_file", "document":
-				complete = false
+				m.complete = false
 				return
 			}
 			for k, child := range part {
@@ -199,12 +205,12 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 						mime, _ = media["mime_type"].(string)
 					}
 					if strings.HasPrefix(mime, "image/") {
-						q.Images++
+						m.images++
 					} else {
-						complete = false
+						m.complete = false
 					}
 				case "image_url":
-					q.Images++
+					m.images++
 				case "type":
 					continue
 				default:
@@ -226,42 +232,41 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 			// content and title of each item, not its model or task selectors.
 			list, ok := v.([]any)
 			if !ok {
-				complete = false
+				m.complete = false
 				return
 			}
 			for _, entry := range list {
 				item, ok := entry.(map[string]any)
 				if !ok {
-					complete = false
+					m.complete = false
 					continue
 				}
-				startText, startIDs := text, ids
+				start := m.inputSize
 				for _, name := range itemFields {
 					if child, ok := item[name]; ok {
 						scan(child, 1)
 					}
 				}
-				size, count := text-startText, ids-startIDs
-				batchText, batchIDs = batchText+size, batchIDs+count
-				if tokens(size, count) > tokens(itemText, itemIDs) {
-					itemText, itemIDs = size, count
-				}
+				size := inputSize{text: m.text - start.text, ids: m.ids - start.ids}
+				m.batch.text += size.text
+				m.batch.ids += size.ids
+				m.items = append(m.items, size)
 			}
 		case toolField:
 			raw, err := json.Marshal(v)
 			if err != nil {
-				complete = false
+				m.complete = false
 				return
 			}
-			tools += int64(len(raw))
+			m.tools += int64(len(raw))
 		case imageField:
 			if list, ok := v.([]any); ok {
-				q.Images += int64(len(list))
+				m.images += int64(len(list))
 			} else {
-				q.Images++
+				m.images++
 			}
 		case opaqueField:
-			complete = false
+			m.complete = false
 		}
 	}
 	for _, fields := range []map[string]any{request, nested} {
@@ -269,10 +274,60 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 			count(k, v)
 		}
 	}
+	m.lifetime = requestedLifetime(request, 0)
+	return m
+}
+
+// contextSize keeps the first item with the largest token cost for this
+// width. A batch embedding's context holds the shared input plus one item.
+func (m Measurement) contextSize(width int64) inputSize {
+	var largest inputSize
+	var largestTokens int64
+	for _, size := range m.items {
+		if tokens := size.tokens(width); tokens > largestTokens {
+			largest, largestTokens = size, tokens
+		}
+	}
+	return inputSize{text: m.text - m.batch.text + largest.text, ids: m.ids - m.batch.ids + largest.ids}
+}
+
+func invalidEstimate() Quote {
+	return Quote{
+		Usage:      Usage{Incomplete: true},
+		Components: []Component{{"request", 0, Unavailable, "Expected a JSON request, valid rates and nonnegative output limit."}},
+	}
+}
+
+// Quote applies a candidate route's price and output limit to the measurement.
+func (m Measurement) Quote(maxOutput int64, p Price) Quote {
+	if p.Validate() != nil || maxOutput < 0 {
+		return invalidEstimate()
+	}
+	return m.quote(maxOutput, p)
+}
+
+func (m Measurement) quote(maxOutput int64, p Price) Quote {
+	switch m.status {
+	case invalidJSON:
+		return invalidEstimate()
+	case nonObjectJSON:
+		return Quote{Usage: Usage{Incomplete: true}}
+	}
+	expected := p.ExpectedOutput
+	if expected == 0 {
+		expected = 256
+	}
+	width := p.BytesPerToken
+	if width == 0 {
+		width = defaultBytesPerToken
+	}
+	q := Quote{Usage: Usage{
+		Output: min(maxOutput, expected), Images: m.images, AudioMS: m.audioMS, Incomplete: !m.complete,
+	}}
 	for _, item := range []struct {
 		name string
 		size int64
-	}{{"text", text}, {"tools", tools}} {
+	}{{"text", m.text}, {"tools", m.tools}} {
 		if item.size == 0 {
 			continue
 		}
@@ -280,17 +335,13 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 		q.Input += count
 		q.Components = append(q.Components, Component{item.name, count, Estimated, fmt.Sprintf("Round UTF-8 bytes up at %d bytes per token.", width)})
 	}
-	if ids > 0 {
-		q.Input += ids
-		q.Components = append(q.Components, Component{"token_ids", ids, Exact, "Count supplied token IDs."})
+	if m.ids > 0 {
+		q.Input += m.ids
+		q.Components = append(q.Components, Component{"token_ids", m.ids, Exact, "Count supplied token IDs."})
 	}
-	// The provider embeds each batch item separately, so a context window
-	// applies to the shared fields plus one item, not to the whole batch.
 	q.ContextInput = q.Input
-	measured = sizes{text: text, tools: tools, ids: ids, contextText: text, contextIDs: ids, lifetime: requestedLifetime(request, 0)}
-	if batchText > 0 || batchIDs > 0 {
-		measured.contextText, measured.contextIDs = text-batchText+itemText, ids-batchIDs+itemIDs
-		q.ContextInput = q.Input - tokens(text, ids) + tokens(measured.contextText, measured.contextIDs)
+	if len(m.items) > 0 {
+		q.ContextInput = q.Input - m.inputSize.tokens(width) + m.contextSize(width).tokens(width)
 	}
 	if q.Images > 0 {
 		q.Components = append(q.Components, Component{"images", q.Images, Exact, "Count image parts at the candidate image rate."})
@@ -298,8 +349,7 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 	if q.AudioMS > 0 {
 		q.Components = append(q.Components, Component{"audio_ms", q.AudioMS, Exact, "Count inline PCM samples and round each duration up to milliseconds."})
 	}
-	q.Incomplete = !complete
-	if !complete {
+	if q.Incomplete {
 		q.Components = append(q.Components, Component{"attachment", 0, Unavailable, "Attachment length, content or duration requires native metering."})
 	}
 	if maxOutput > 0 {
@@ -308,9 +358,9 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 	// The request does not tell whether the provider reads or writes its cache.
 	// Reserve for a write of the whole input when that costs more than ordinary
 	// input. A cache read never costs more than this.
-	if q.Input > 0 && p.writesCostMore(q.Input, measured.lifetime) {
+	if q.Input > 0 && p.writesCostMore(q.Input, m.lifetime) {
 		q.CacheWrite = q.Input
-		switch measured.lifetime {
+		switch m.lifetime {
 		case fiveMinutes:
 			q.CacheWrite5m = q.Input
 		case oneHour:
@@ -327,5 +377,5 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 	if !q.Known {
 		q.Components = append(q.Components, Component{"cost", 0, Unavailable, "A rate or quantity is unavailable. Do not treat the estimate as a zero charge."})
 	}
-	return q, measured
+	return q
 }

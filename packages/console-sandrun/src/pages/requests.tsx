@@ -60,6 +60,7 @@ import {
   formatTime,
   labels,
   queueWaitMs,
+  RUNNING_REQUEST_STATES,
   TERMINAL_REQUEST_STATES,
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
@@ -233,13 +234,7 @@ export function RequestsPage() {
         r.state === RequestState.RESUME_QUEUED
       ) {
         queued++;
-      } else if (
-        // A PAUSED request neither waits nor runs, so no card counts it.
-        r.state === RequestState.RUNNING ||
-        r.state === RequestState.STARTING ||
-        r.state === RequestState.PAUSING ||
-        r.state === RequestState.RESUMING
-      ) {
+      } else if (RUNNING_REQUEST_STATES.has(r.state)) {
         running++;
       } else if (
         r.state === RequestState.FAILED ||

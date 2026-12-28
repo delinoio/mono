@@ -49,6 +49,10 @@ import { Directory } from "./Directory.tsx";
 import { useI18n } from "./i18n.ts";
 import type { Installation } from "./installation.ts";
 import { ProductBoundary } from "./ProductBoundary.tsx";
+import {
+  readStoredSessionIdentity,
+  shouldReloadForStorageEvent,
+} from "./session-storage.ts";
 import { ACCOUNTS_ORIGIN, ConsoleTopBar, ExternalArrowIcon } from "./Shell.tsx";
 
 const OwnSand = lazy(() => import("@console/ownsand/embed"));
@@ -229,14 +233,17 @@ function Session({
   const [expired, setExpired] = useState(false);
   const [hidden, setHidden] = useState(false);
   useEffect(() => {
+    const idTokenKey = `logto:${settings.appId}:${PersistKey.IdToken}`;
+    const identity = isAuthenticated
+      ? readStoredSessionIdentity(idTokenKey, settings.appId)
+      : undefined;
     const hide = () => flushSync(() => setHidden(true));
     const restore = (event: PageTransitionEvent) => {
       if (event.persisted) window.location.reload();
     };
     const changed = (event: StorageEvent) => {
       if (
-        event.key === null ||
-        event.key === `logto:${settings.appId}:${PersistKey.IdToken}`
+        shouldReloadForStorageEvent(event, idTokenKey, settings.appId, identity)
       ) {
         hide();
         window.location.reload();
@@ -250,7 +257,7 @@ function Session({
       window.removeEventListener("pageshow", restore);
       window.removeEventListener("storage", changed);
     };
-  }, [settings.appId]);
+  }, [isAuthenticated, settings.appId]);
   const [callback] = useState(() =>
     window.location.pathname === "/callback"
       ? logtoSignInSessionState(

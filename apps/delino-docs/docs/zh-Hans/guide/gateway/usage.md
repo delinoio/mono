@@ -39,7 +39,7 @@ printf '%s\n' '{
 | `free`      | 该路由免费。                                                                |
 | `unknown`   | 缺少价格或用量数据。`Unpriced` 统计此类请求的数量，其费用不计入总额。       |
 
-估算时按每个输入 Token 4 字节、输出 Token 最多 256 个计算，因此对于较长的回答，估算费用可能远低于实际费用。兼容 OpenAI 的流式接口仅在请求明确要求时才会返回 Token 数。请在每个流式聊天请求中发送以下字段：
+估算输入 Token 数量时，使用路由的 `BytesPerToken`（默认每个 Token 4 字节）。估算输出 Token 数量时，取路由的 `ExpectedOutput`（默认 256 个 Token）与操作的输出上限中的较小值。如果操作支持，可以在请求中指定输出上限。对于较长的回答，估算费用可能远低于实际费用。兼容 OpenAI 的流式接口仅在请求明确要求时才会返回 Token 数。请在每个流式聊天请求中发送以下字段：
 
 ```json
 { "stream": true, "stream_options": { "include_usage": true } }

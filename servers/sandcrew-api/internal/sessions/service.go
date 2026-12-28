@@ -62,7 +62,7 @@ type Service struct {
 	Log       *slog.Logger
 	Timing    Timing
 	// Notify sends one Web Push notification without blocking.
-	Notify func(session string, reason notify.Reason)
+	Notify func(ownerID, sessionID string, reason notify.Reason)
 }
 
 // ErrGone reports a session that does not exist any more.
@@ -193,8 +193,8 @@ func (t *Tx) settle(before *Session) {
 // Notify sends a Web Push notification to the owner after the commit.
 func (t *Tx) Notify(reason notify.Reason) {
 	if send := t.svc.Notify; send != nil {
-		id := t.ID
-		t.OnCommit(func() { send(id, reason) })
+		ownerID, sessionID := t.OwnerUserID, t.ID
+		t.OnCommit(func() { send(ownerID, sessionID, reason) })
 	}
 }
 

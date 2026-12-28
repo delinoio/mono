@@ -18,7 +18,11 @@ afterEach(() => {
 });
 
 // Signs in on a Requests view. Each queued shadow comparison reply is used once.
-function openRequests(route: string, shadowReplies: Response[] = []) {
+function openRequests(
+  route: string,
+  shadowReplies: (Response | Promise<Response>)[] = [],
+) {
+  const shadowInputs: Values[] = [];
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -33,8 +37,11 @@ function openRequests(route: string, shadowReplies: Response[] = []) {
     },
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
-    const { action } = JSON.parse(String(options?.body));
-    if (action === "shadow.compare") return shadowReplies.shift()!;
+    const { action, inputJson } = JSON.parse(String(options?.body));
+    if (action === "shadow.compare") {
+      shadowInputs.push(JSON.parse(inputJson));
+      return shadowReplies.shift()!;
+    }
     return Response.json({
       requestId: "request-1",
       resultJson: JSON.stringify(results[action] ?? []),
@@ -43,31 +50,88 @@ function openRequests(route: string, shadowReplies: Response[] = []) {
   rememberSession(window, { ID: "local" });
   window.history.replaceState(null, "", route);
   render(<Console />);
+  return shadowInputs;
 }
 
+function shadowReport(requests: number) {
+  return Response.json({
+    requestId: "request-2",
+    resultJson: JSON.stringify({ Primary: { Requests: requests } }),
+  });
+}
+
+async function openShadowComparison(replies: (Response | Promise<Response>)[]) {
+  const inputs = openRequests("#!/requests/shadow", replies);
+  await screen.findByRole("tab", {
+    name: "Shadow comparison",
+    selected: true,
+  });
+  return inputs;
+}
+
+function submitShadowComparison() {
+  fireEvent.click(
+    screen.getByRole("button", { name: "Compare shadow traffic" }),
+  );
+}
+
+function editShadowBound(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+}
+
+test("a pending shadow report is discarded when its range is edited", async () => {
+  let resolveReport!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    resolveReport = resolve;
+  });
+  const inputs = await openShadowComparison([pending, shadowReport(4)]);
+  const from = "2026-11-01T00:00";
+  const editedFrom = "2026-11-04T00:00";
+  const until = "2026-11-05T00:00";
+
+  editShadowBound("From (optional)", from);
+  editShadowBound("Until (optional)", until);
+  submitShadowComparison();
+  editShadowBound("From (optional)", editedFrom);
+  await act(async () => resolveReport(shadowReport(17)));
+
+  expect(screen.queryByText(/"Requests": 17/)).toBeNull();
+  submitShadowComparison();
+  await screen.findByText(/"Requests": 4/);
+  expect(inputs).toEqual([
+    { From: new Date(from).toISOString(), To: new Date(until).toISOString() },
+    {
+      From: new Date(editedFrom).toISOString(),
+      To: new Date(until).toISOString(),
+    },
+  ]);
+});
+
+test("editing the end of a completed shadow comparison clears its report", async () => {
+  await openShadowComparison([shadowReport(17)]);
+  const until = "2026-11-05T00:00";
+  editShadowBound("Until (optional)", until);
+  submitShadowComparison();
+  await screen.findByText(/"Requests": 17/);
+
+  editShadowBound("Until (optional)", "2026-11-06T00:00");
+  expect(screen.queryByText(/"Requests": 17/)).toBeNull();
+  editShadowBound("Until (optional)", until);
+  expect(screen.queryByText(/"Requests": 17/)).toBeNull();
+});
+
 test("a failed shadow comparison removes the earlier report", async () => {
-  openRequests("#!/requests/shadow", [
-    Response.json({
-      requestId: "request-2",
-      resultJson: JSON.stringify({ Primary: { Requests: 41 } }),
-    }),
+  await openShadowComparison([
+    shadowReport(41),
     Response.json(
       { code: "invalid_argument", message: "invalid" },
       { status: 400 },
     ),
   ]);
-  await screen.findByRole("tab", {
-    name: "Shadow comparison",
-    selected: true,
-  });
-  const submit = () =>
-    fireEvent.click(
-      screen.getByRole("button", { name: "Compare shadow traffic" }),
-    );
 
-  submit();
+  submitShadowComparison();
   await screen.findByText(/"Requests": 41/);
-  submit();
+  submitShadowComparison();
   await screen.findByRole("alert");
   expect(screen.queryByText(/"Requests": 41/)).toBeNull();
 });

@@ -99,6 +99,11 @@ import {
   OVERVIEW_NUMBERS_FIXTURE,
   overviewNumbersFixture,
 } from "./overview-numbers-fixture.ts";
+import {
+  OVERVIEW_RUNNING_FIXTURE,
+  overviewRunningFixture,
+  OverviewRunningScenario,
+} from "./overview-running-fixture.ts";
 import { createMockTransport as createSettingsMock } from "./settings-mock.ts";
 import { DEV_SESSION_PROFILE_RENAME_FRESHNESS_FIXTURE } from "./dev-session-profile-rename-fixture.ts";
 import { GITHUB_UNLINK_FRESHNESS_FIXTURE } from "./github-unlink-fixture.ts";
@@ -553,6 +558,14 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     return overviewNumbersFixture(createSettingsMock(options));
   }
 
+  const runningScenario = sessionStorage.getItem(OVERVIEW_RUNNING_FIXTURE);
+  if (
+    runningScenario === OverviewRunningScenario.Paused ||
+    runningScenario === OverviewRunningScenario.ResumeQueued ||
+    runningScenario === OverviewRunningScenario.Mixed
+  ) {
+    return overviewRunningFixture(createSettingsMock(options), runningScenario);
+  }
   if (sessionStorage.getItem(OWN_SAND_CAPACITY_FIXTURE) === "enabled") {
     const { transport, ...fixture } = ownSandCapacityFixture(
       createSettingsMock(options),

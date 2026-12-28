@@ -34,6 +34,10 @@ func TestConnectAccount(t *testing.T) {
 	}
 	// A person can already use the endpoint under another name.
 	p.must(p.bob, "provider.set", provider{Name: "my-go", BaseURL: "https://opencode.ai/inference/go/openai/", RequiresKey: true})
+	// A prior release could leave an index after removing a provider.
+	if err := p.s.Catalog.Sync(p.ws, "opencode-go-anthropic", []catalog.Update{{ID: "old"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	out := p.must(p.alice, "account.connect", in(nil)).(connectResult)
 	if !reflect.DeepEqual(out.Providers, []connectedProvider{{"my-go", false}, {"opencode-go-anthropic", true}}) || out.Replaced ||
 		out.Account.Owner != p.alice || out.Account.Provider != "my-go" || !slices.Equal(out.Account.Endpoints, []string{"opencode-go-anthropic"}) ||
@@ -45,6 +49,9 @@ func TestConnectAccount(t *testing.T) {
 	}
 	if made := p.s.space(p.ws).Config.Providers["opencode-go-anthropic"]; made.Auth == "" || made.SessionHeader == "" || !made.ForwardUserAgent {
 		t.Fatalf("%+v", made)
+	}
+	if _, ok := p.s.Catalog.Lookup(p.ws, "opencode-go-anthropic", "old"); ok {
+		t.Fatal("a new provider inherited the removed provider's index")
 	}
 	// Another account serves the same alias without a change of the alias.
 	p.alias(route{Pool: "plans", Model: "glm-5.3"})

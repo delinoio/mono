@@ -62,7 +62,7 @@ func (b *Batch) Add(body []byte, maxOutput int64) error {
 	if maxOutput < 0 || maxOutput > maxBatchOutput {
 		return ErrInvalid
 	}
-	q, m := estimate(body, maxOutput, Price{})
+	m := Measure(body)
 	present := func(size int64) int64 { return min(size, 1) }
 	line := InputSizes{
 		TextBytes: m.text, TextLines: present(m.text),
@@ -77,7 +77,7 @@ func (b *Batch) Add(body []byte, maxOutput int64) error {
 		{&b.TextBytes, line.TextBytes}, {&b.TextLines, line.TextLines},
 		{&b.ToolBytes, line.ToolBytes}, {&b.ToolLines, line.ToolLines},
 		{&b.TokenIDs, line.TokenIDs}, {&b.MaxOutput, maxOutput},
-		{&b.Images, q.Images}, {&b.AudioMS, q.AudioMS},
+		{&b.Images, m.images}, {&b.AudioMS, m.audioMS},
 	} {
 		if sum.value < 0 || sum.value > math.MaxInt64-*sum.total {
 			return ErrInvalid
@@ -99,10 +99,12 @@ func (b *Batch) Add(body []byte, maxOutput int64) error {
 	case fiveMinutes:
 		b.FiveMinutes = b.FiveMinutes.plus(line)
 	}
-	b.Incomplete = b.Incomplete || q.Incomplete
-	b.ContextText = max(b.ContextText, m.contextText)
+	b.Incomplete = b.Incomplete || !m.complete
+	// Keep the context dimensions that an estimate with default width uses.
+	context := m.contextSize(defaultBytesPerToken)
+	b.ContextText = max(b.ContextText, context.text)
 	b.ContextTools = max(b.ContextTools, m.tools)
-	b.ContextFixed = max(b.ContextFixed, m.contextIDs+maxOutput)
+	b.ContextFixed = max(b.ContextFixed, context.ids+maxOutput)
 	return nil
 }
 
@@ -121,7 +123,7 @@ func (b Batch) Priced(p Price) bool {
 func (b Batch) Quote(p Price) Quote {
 	width := p.BytesPerToken
 	if width <= 0 {
-		width = 4
+		width = defaultBytesPerToken
 	}
 	expected := p.ExpectedOutput
 	if expected <= 0 {

@@ -1493,6 +1493,17 @@ function needsRefresh(method: Method) {
   );
 }
 
+function canCommit(method: Method, params: Values) {
+  return (
+    needsRefresh(method) &&
+    method !== "playground" &&
+    method !== "config.preview" &&
+    method !== "config.import" &&
+    method !== "backup.create" &&
+    !confirmationAction(method, params)
+  );
+}
+
 function oneTime(method: Method) {
   return [
     "key.issue",
@@ -1531,6 +1542,11 @@ interface Props {
   onReset: (message?: string) => void;
 }
 
+interface PendingOperation {
+  controller: AbortController;
+  blocksDismissal: boolean;
+}
+
 export function OperationDialog({
   view,
   session,
@@ -1542,16 +1558,18 @@ export function OperationDialog({
   onReset,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const active = useRef<AbortController | null>(null);
+  const active = useRef<PendingOperation | null>(null);
   const [notice, setNotice] = useState("");
-  const [pending, setPending] = useState(false);
+  const [pendingOperation, setPendingOperation] =
+    useState<PendingOperation | null>(null);
+  const pending = pendingOperation !== null;
   const confirmation = "result" in view && view.confirmation;
 
   useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
     return () => {
-      active.current?.abort();
+      active.current?.controller.abort();
       node.close();
     };
   }, []);
@@ -1571,8 +1589,9 @@ export function OperationDialog({
   async function perform(method: Method, params: Values) {
     if (active.current) return;
     const controller = new AbortController();
-    active.current = controller;
-    setPending(true);
+    const request = { controller, blocksDismissal: canCommit(method, params) };
+    active.current = request;
+    setPendingOperation(request);
     setNotice("");
     try {
       const result = await execute(session, method, params, controller.signal);
@@ -1599,7 +1618,13 @@ export function OperationDialog({
       else setNotice(friendly(error));
     } finally {
       active.current = null;
-      if (!controller.signal.aborted) setPending(false);
+      if (!controller.signal.aborted) {
+        const node = dialog.current;
+        // The reply can settle after a native dismissal has closed the dialog
+        // but before the browser delivers its close event.
+        if (request.blocksDismissal && node && !node.open) node.showModal();
+        setPendingOperation(null);
+      }
     }
   }
 
@@ -1640,7 +1665,17 @@ export function OperationDialog({
       ref={dialog}
       className={isWide(view) ? "dialog-wide" : undefined}
       aria-labelledby="modal-title"
-      onClose={onClose}
+      onCancel={(event) => {
+        if (active.current?.blocksDismissal) event.preventDefault();
+      }}
+      onClose={(event) => {
+        const node = event.currentTarget;
+        if (node.open) return;
+        // Repeated Escape can bypass a canceled native dismiss. Reopen until
+        // supported browsers consistently respect the cancel event.
+        if (active.current?.blocksDismissal) node.showModal();
+        else onClose();
+      }}
     >
       <div className="dialog-header">
         <h2 id="modal-title">{title(view)}</h2>
@@ -1649,6 +1684,7 @@ export function OperationDialog({
           type="button"
           className="ghost small"
           aria-label={t("dialog.close")}
+          disabled={pendingOperation?.blocksDismissal}
           onClick={() => dialog.current?.close()}
         >
           <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">

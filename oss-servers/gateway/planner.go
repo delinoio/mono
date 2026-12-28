@@ -326,6 +326,8 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		preview.Candidates = candidates
 		return s.Ledger.Preview(preview, now)
 	}
+	var measurement metering.Measurement
+	var measured bool
 	var mock, unpriced bool
 	for i, planned := range routes {
 		r := planned.route
@@ -353,7 +355,13 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 			// The provider charges when a batch runs the file, not for the upload.
 			quote = metering.Quote{Known: true}
 		default:
-			quote = metering.Estimate(body, d.Request.Output, price)
+			// Read the ordinary body on its first quote and reuse the
+			// measurement for every candidate in this plan.
+			if !measured {
+				measurement = metering.Measure(body)
+				measured = true
+			}
+			quote = measurement.Quote(d.Request.Output, price)
 		}
 		if price.Free && !quote.Known {
 			quote.Known = true

@@ -344,6 +344,15 @@ export function MembersSection() {
   );
 }
 
+class InvitationSendUnconfirmed extends Error {
+  readonly email: string;
+
+  constructor(email: string, cause: ConnectError) {
+    super(cause.message, { cause });
+    this.email = email;
+  }
+}
+
 function Invitations() {
   const { billingAccountId } = useBillingAccount();
   const queryClient = useQueryClient();
@@ -482,8 +491,8 @@ function Invitations() {
         description={t("invitations.dialog.description")}
         submitLabel={t("invitations.dialog.submit")}
         errorText={(error) =>
-          error instanceof ConnectError && error.code === Code.Unavailable
-            ? t("invitations.unconfirmed")
+          error instanceof InvitationSendUnconfirmed
+            ? t("invitations.unconfirmed", { email: error.email })
             : undefined
         }
         onSubmit={async () => {
@@ -493,11 +502,21 @@ function Invitations() {
             return formInvalid();
           }
           setInvalidEmail(undefined);
-          await create.mutateAsync({
-            billingAccountId,
-            email: checked.value,
-            role: Number(inviteRole) as BillingAccountRole,
-          });
+          try {
+            await create.mutateAsync({
+              billingAccountId,
+              email: checked.value,
+              role: Number(inviteRole) as BillingAccountRole,
+            });
+          } catch (error) {
+            if (
+              error instanceof ConnectError &&
+              error.code === Code.Unavailable
+            ) {
+              throw new InvitationSendUnconfirmed(checked.value, error);
+            }
+            throw error;
+          }
           // The list refreshes in the mutation's `onSettled` for every
           // request; the close, reset and toast belong to this opening.
           return formSubmitted(() => {
