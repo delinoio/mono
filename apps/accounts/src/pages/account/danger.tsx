@@ -51,13 +51,15 @@ export function DangerSection() {
 
   const status = query.data;
   const blockers = status?.blockingBillingAccounts ?? [];
-  const canDelete = Boolean(status?.canDelete) && blockers.length === 0;
-  // The server refuses deletion for a live billing account that the caller
-  // owns, which the status lists, and for a team organization that the caller
-  // owns, which it does not list. A refusal without a listed account is
-  // therefore team ownership.
+  const personalLinked = status?.personalBillingLinked ?? false;
+  const canDelete =
+    Boolean(status?.canDelete) && blockers.length === 0 && !personalLinked;
+  // Team ownership is the remaining reason when the server lists no other blocker.
   const ownsTeam =
-    status !== undefined && !status.canDelete && blockers.length === 0;
+    status !== undefined &&
+    !status.canDelete &&
+    blockers.length === 0 &&
+    !personalLinked;
   const latestExport = status?.latestExport;
 
   const onRequestExport = async () => {
@@ -206,7 +208,7 @@ export function DangerSection() {
                       </Link>
                     </li>
                   ))
-                ) : ownsTeam ? (
+                ) : ownsTeam || personalLinked ? (
                   <li className="list-row checklist-row-blocked">
                     <div className="list-row-lead">
                       <span
@@ -217,21 +219,27 @@ export function DangerSection() {
                       </span>
                       <div className="list-main">
                         <span className="list-title">
-                          {t("account.danger.teamOwnershipTitle")}
+                          {personalLinked
+                            ? t("account.danger.personalBillingTitle")
+                            : t("account.danger.teamOwnershipTitle")}
                         </span>
                         <span className="muted">
-                          {t("account.danger.teamOwnershipBlocked")}
+                          {personalLinked
+                            ? t("account.danger.personalBillingBlocked")
+                            : t("account.danger.teamOwnershipBlocked")}
                         </span>
                       </div>
                     </div>
-                    <a
-                      href={suiteAppUrls().console}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="service-card-link"
-                    >
-                      {t("account.danger.openConsole")} →
-                    </a>
+                    {ownsTeam && (
+                      <a
+                        href={suiteAppUrls().console}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="service-card-link"
+                      >
+                        {t("account.danger.openConsole")} →
+                      </a>
+                    )}
                   </li>
                 ) : (
                   <li className="list-row">
@@ -308,9 +316,11 @@ export function DangerSection() {
               </Button>
               {!canDelete ? (
                 <span className="muted">
-                  {ownsTeam
-                    ? t("account.danger.resolveTeamBlockerHint")
-                    : t("account.danger.resolveBlockersHint")}
+                  {personalLinked && blockers.length === 0
+                    ? t("account.danger.resolvePersonalBillingHint")
+                    : ownsTeam
+                      ? t("account.danger.resolveTeamBlockerHint")
+                      : t("account.danger.resolveBlockersHint")}
                 </span>
               ) : null}
             </div>

@@ -246,6 +246,7 @@ describe("fake list continuation", () => {
         service: ServiceId.OWNSAND,
         organizationId: "org-earlier",
         organizationName: "Earlier",
+        organizationSlug: "",
         linkTime: timestampFromMs(SEED_MS - DAY_MS),
         status: create(OrganizationBillingStatusSchema, {
           service: ServiceId.OWNSAND,

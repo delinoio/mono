@@ -56,6 +56,7 @@ The project has two deployables. The web app is a static single-page application
 - Deviation from repository defaults: the web app uses Rsbuild instead of Rspress because it is an authenticated application, not a documentation or marketing site. It still deploys to Cloudflare Pages as static output.
 - The API server deploys to [Fly Machines](repository-workflow-contract.md#fly-machines) in Ashburn to isolate it from the OwnSand relay. Its database remains on PlanetScale Postgres. The [API server contract](servers-accounts-api-foundation.md) records the details.
 - Recorded decisions: the payment provider is Polar, the database migration tool is goose, the database backups are the PlanetScale Postgres defaults and email delivery uses Resend ([API server contract](servers-accounts-api-foundation.md)).
+- Organization owners who manage a billing account can link shared products together in Organizations. Billing managers can unlink them.
 - Rollout: no feature flag. Deploy `accounts-api` with the billing APIs before the consuming services start to report usage. Migrations are forward-only.
 
 ## Change Policy

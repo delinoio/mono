@@ -90,6 +90,7 @@ type OrganizationStatus struct {
 	Service             string
 	OrganizationID      string
 	OrganizationName    string
+	OrganizationSlug    string
 	BillingAccountID    string
 	LinkTime            time.Time
 	Status              LinkStatus
@@ -127,11 +128,12 @@ const statusColumns = `l.organization_link_id::text, l.service, l.organization_i
 	l.billing_account_id::text, l.link_time, COALESCE(l.billing_status, ''), COALESCE(l.status_reason, ''),
 	l.blocked_since, l.suspend_time, COALESCE(l.status_sequence, 0), l.last_allowed_sequence`
 
-func scanStatus(row pgx.Row) (OrganizationStatus, error) {
+func scanStatus(row pgx.Row, extra ...any) (OrganizationStatus, error) {
 	var o OrganizationStatus
 	var status, reason string
-	err := row.Scan(&o.LinkID, &o.Service, &o.OrganizationID, &o.OrganizationName, &o.BillingAccountID, &o.LinkTime,
-		&status, &reason, &o.BlockedSince, &o.SuspendTime, &o.Sequence, &o.LastAllowedSequence)
+	dest := []any{&o.LinkID, &o.Service, &o.OrganizationID, &o.OrganizationName, &o.BillingAccountID, &o.LinkTime,
+		&status, &reason, &o.BlockedSince, &o.SuspendTime, &o.Sequence, &o.LastAllowedSequence}
+	err := row.Scan(append(dest, extra...)...)
 	o.Status, o.Reason = LinkStatus(status), StatusReason(reason)
 	return o, err
 }
@@ -966,14 +968,24 @@ func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, aft
 					return err
 				}
 			}
-			rows, err := tx.Query(ctx, `SELECT `+statusColumns+` FROM organization_links l
+			// Only shared links use directory UUIDs. OwnSand organization
+			// identifiers are opaque, even when one happens to look like a UUID.
+			rows, err := tx.Query(ctx, `SELECT `+statusColumns+`, COALESCE(o.slug, '')
+				FROM organization_links l
+				LEFT JOIN organizations o ON o.organization_id = CASE
+					WHEN l.service IN ('sandrun', 'sandflow', 'gateway') THEN l.organization_id::uuid END
 				WHERE l.billing_account_id = $1 AND l.unlink_time IS NULL
 					AND ($2 = false OR (l.link_time, l.organization_link_id) > ($3, $4::uuid))
 				ORDER BY l.link_time, l.organization_link_id LIMIT $5`, accountID, after, afterTime, afterID, limit)
 			if err != nil {
 				return err
 			}
-			statuses, err = collectStatuses(rows)
+			statuses, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizationStatus, error) {
+				var slug string
+				status, err := scanStatus(row, &slug)
+				status.OrganizationSlug = slug
+				return status, err
+			})
 			return err
 		})
 		if err != nil {
