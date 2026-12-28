@@ -1615,6 +1615,7 @@ for (const path of [
   // The launchers import them.
   "servers/internal/devlauncher/env.mjs",
   "servers/internal/devlauncher/group.mjs",
+  "servers/internal/devlauncher/launcher.mjs",
 ]) {
   test(`${path} selects the Go checks and the workspace jobs`, (t) => {
     const f = fixture(t);
