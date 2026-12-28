@@ -274,21 +274,27 @@ func removeAccountOrganizations(ctx context.Context, tx pgx.Tx, user string, now
 	if blocked {
 		return failedPrecondition("transfer or delete owned teams before deleting the account")
 	}
-	var personal string
-	err = tx.QueryRow(ctx, "SELECT organization_id::text FROM organizations WHERE personal_user_id=$1 AND delete_time IS NULL", user).Scan(&personal)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	linked, err := personalBillingLinked(ctx, tx, user)
+	if err != nil {
 		return err
 	}
-	if personal != "" {
-		if err := requireProductsUnlinked(ctx, tx, personal); err != nil {
-			return err
-		}
+	if linked {
+		return failedPrecondition("unlink product billing first")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE organizations SET delete_time=$2 WHERE personal_user_id=$1 AND delete_time IS NULL`, user, now); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `DELETE FROM organization_members WHERE user_id=$1`, user)
 	return err
+}
+
+func personalBillingLinked(ctx context.Context, tx pgx.Tx, user string) (bool, error) {
+	var linked bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM organizations o
+		JOIN organization_links l ON l.organization_id = o.organization_id::text
+		WHERE o.personal_user_id = $1 AND o.delete_time IS NULL
+		AND l.service = ANY($2) AND l.unlink_time IS NULL)`, user, sharedServices).Scan(&linked)
+	return linked, err
 }
 
 func ownsTeam(ctx context.Context, tx pgx.Tx, user string) (bool, error) {

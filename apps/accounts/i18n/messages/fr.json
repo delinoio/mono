@@ -522,5 +522,8 @@
   "quantity.steps.other": "{count} étapes",
   "quantity.requests.one": "{count} requête",
   "quantity.requests.other": "{count} requêtes",
-  "meter.runStorage": "Stockage de l’historique des exécutions"
+  "meter.runStorage": "Stockage de l’historique des exécutions",
+  "account.danger.personalBillingTitle": "Facturation de votre organisation personnelle",
+  "account.danger.personalBillingBlocked": "Dans le compte de facturation, ouvrez la section Organisations et dissociez les services de votre organisation personnelle. Si vous ne pouvez pas gérer la facturation, demandez au propriétaire du compte ou à un administrateur de le faire.",
+  "account.danger.resolvePersonalBillingHint": "Dissociez votre organisation personnelle pour continuer."
 }

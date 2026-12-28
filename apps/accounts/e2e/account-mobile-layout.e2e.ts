@@ -17,7 +17,11 @@ const ACCOUNT_PATH = `/billing/${ACCOUNT_ID}`;
 // A name without break opportunities after its prefix.
 const LONG_NAME = `Billing QA Café – ${"N".repeat(80)}`;
 
-async function intercept(browser: Browser, appOrigin: string) {
+async function intercept(
+  browser: Browser,
+  appOrigin: string,
+  personalBillingLinked = false,
+) {
   await seedFixtureSession(browser, appOrigin);
   const responses: Record<string, Uint8Array> = {
     GetBillingAccount: toBinary(
@@ -34,9 +38,10 @@ async function intercept(browser: Browser, appOrigin: string) {
       GetAccountDeletionStatusResponseSchema,
       create(GetAccountDeletionStatusResponseSchema, {
         canDelete: false,
-        blockingBillingAccounts: [
-          { billingAccountId: ACCOUNT_ID, name: LONG_NAME },
-        ],
+        personalBillingLinked,
+        blockingBillingAccounts: personalBillingLinked
+          ? []
+          : [{ billingAccountId: ACCOUNT_ID, name: LONG_NAME }],
       }),
     ),
     GetPreferences: toBinary(
@@ -96,6 +101,27 @@ describe("narrow account layouts", () => {
       await app.screenshot(`breadcrumb-${section}-320px`);
     });
   }
+
+  test("shows how to unlink personal billing before deletion", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await intercept(browser, app.baseUrl, true);
+    await browser.setViewport({ width: 320, height: 640 });
+    await app.open("/account/danger");
+    await expect(
+      screen.getByText("Personal organization billing"),
+    ).toBeVisible();
+    await expect(
+      screen.getByText("unlink services for your personal organization", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(screen.getByRole("button", "Delete account")).toBeDisabled();
+    await expect(screen.getByText("Team ownership")).toHaveCount(0);
+    await expect.poll(() => pageOverflow(browser)).toBe(0);
+  });
 
   test("keeps the billing ownership blocker inside the deletion checklist", async ({
     app,

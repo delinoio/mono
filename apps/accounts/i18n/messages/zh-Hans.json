@@ -522,5 +522,8 @@
   "quantity.steps.other": "{count} 个步骤",
   "quantity.requests.one": "{count} 次请求",
   "quantity.requests.other": "{count} 次请求",
-  "meter.runStorage": "运行历史记录存储"
+  "meter.runStorage": "运行历史记录存储",
+  "account.danger.personalBillingTitle": "个人组织结算",
+  "account.danger.personalBillingBlocked": "请在结算账户中打开“组织”，解除与您个人组织的服务关联。如果您无法管理结算，请联系账户所有者或管理员代为操作。",
+  "account.danger.resolvePersonalBillingHint": "请解除与您个人组织的关联以继续。"
 }

@@ -84,3 +84,31 @@ func TestSharedProductLinks(t *testing.T) {
 	check(0)
 	wantCode(t, del(), 0)
 }
+
+func TestPersonalProductLinkBlocksDeletion(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner, admin := newPerson(env, "payer"), newPerson(env, "admin")
+	account := createAccount(t, owner, "Payer").BillingAccountId
+	join(t, env, owner, account, admin, roleAdmin)
+	ctx := t.Context()
+	org, err := env.Organizations(admin.ID).EnsurePersonalOrganization(ctx, connect.NewRequest(&v1.EnsurePersonalOrganizationRequest{}))
+	wantCode(t, err, 0)
+	client := env.AccountClient(env.Issuer.UserToken(t, admin.ID))
+	set := func(action v1.ProductBillingAction, linked bool) {
+		t.Helper()
+		_, err := env.BillingUsage(admin.ID).SetProductBilling(ctx, connect.NewRequest(&v1.SetProductBillingRequest{
+			BillingAccountId: account, OrganizationSlug: org.Msg.Organization.Slug, Action: action,
+		}))
+		wantCode(t, err, 0)
+		status, err := client.GetAccountDeletionStatus(ctx, connect.NewRequest(&v1.GetAccountDeletionStatusRequest{}))
+		wantCode(t, err, 0)
+		if status.Msg.CanDelete == linked || status.Msg.PersonalBillingLinked != linked || len(status.Msg.BlockingBillingAccounts) != 0 {
+			t.Fatalf("linked=%t status=%v", linked, status.Msg)
+		}
+	}
+	set(v1.ProductBillingAction_PRODUCT_BILLING_ACTION_LINK, true)
+	_, err = client.DeleteAccount(ctx, connect.NewRequest(&v1.DeleteAccountRequest{}))
+	wantCode(t, err, connect.CodeFailedPrecondition)
+	set(v1.ProductBillingAction_PRODUCT_BILLING_ACTION_UNLINK, false)
+}
