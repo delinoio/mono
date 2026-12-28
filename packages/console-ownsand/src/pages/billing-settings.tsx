@@ -115,7 +115,14 @@ function usageTableName(ts: Timestamp | undefined, text: Text): string {
 
 function AccountsLink() {
   return (
-    <a href={ACCOUNTS_URL} target="_blank" rel="noreferrer">
+    // The link sits in running text, where color alone does not mark it as a
+    // link. The class underlines it without a new global `a` rule.
+    <a
+      className="inline-link"
+      href={ACCOUNTS_URL}
+      target="_blank"
+      rel="noreferrer"
+    >
       {ACCOUNTS_HOST}
     </a>
   );
@@ -269,7 +276,17 @@ export function BillingSection() {
       showsFullError(usage)
     ) {
       usageBody = (
-        <ErrorNotice error={usage.error} onRetry={() => void usage.refetch()} />
+        <ErrorNotice
+          error={usage.error}
+          onRetry={() =>
+            // A mismatch means the cached status names another account than the
+            // usage read. Another read of usage cannot resolve it, so read the
+            // status again: its account ID selects the usage to load.
+            void (usageAccountMismatch
+              ? invalidateServices(queryClient, BillingService)
+              : usage.refetch())
+          }
+        />
       );
     } else {
       const data = usage.data;
@@ -353,7 +370,10 @@ export function BillingSection() {
     );
   }
 
-  const billingPhase = status.data?.billing?.phase;
+  // After a terminal status error, React Query keeps the earlier response in
+  // `status.data`. The body already treats it as unusable, so the badge must not
+  // keep asserting the health of an account that the console can no longer read.
+  const billingPhase = statusUsable ? status.data?.billing?.phase : undefined;
   return (
     <section className="section" aria-labelledby={BILLING_SECTION_TITLE_ID}>
       <div className="section-header">

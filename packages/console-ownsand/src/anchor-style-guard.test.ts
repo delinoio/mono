@@ -113,4 +113,13 @@ describe("global anchor rules", () => {
       "a:where(:not(.dui-button)):focus-visible",
     ]);
   });
+
+  test("leave the inline link underline to a class rule", () => {
+    // A class rule beats the zero-specificity `:where()` rules, so the link in
+    // running text keeps its underline without a hover and without a new
+    // top-level `a` selector.
+    const rule = /(?:^|\n)\.inline-link\s*\{([^}]*)\}/.exec(css);
+    expect(rule).not.toBeNull();
+    expect(rule![1]).toMatch(/text-decoration:\s*underline\s*;/);
+  });
 });
