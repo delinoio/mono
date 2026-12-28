@@ -71,6 +71,28 @@ describe("guide sections", () => {
     });
   }
 
+  for (const { lang } of locales.locales) {
+    test(`quotes the unconfirmed invitation message on ${lang}`, async ({
+      app,
+      screen,
+    }) => {
+      const prefix = lang === locales.sourceLang ? "" : `/${lang}`;
+      await app.open(`${prefix}/guide/accounts-billing/troubleshooting`);
+
+      await expect(
+        screen.getByText(
+          "We could not confirm that the invitation to <email address> was sent.",
+          { exact: false },
+        ),
+      ).toBeVisible();
+      await expect(
+        screen.getByText("Delino Accounts is not available right now.", {
+          exact: false,
+        }),
+      ).toHaveCount(0);
+    });
+  }
+
   for (const { prefix, overview, prices } of [
     { prefix: "", overview: "Overview", prices: "Prices and usage" },
     { prefix: "/ko", overview: "개요", prices: "요금 및 사용량" },
