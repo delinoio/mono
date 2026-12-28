@@ -936,9 +936,11 @@ export interface Result<T = unknown> {
 
 export class ManagementError extends Error {
   readonly code: string;
-  constructor(code: string, message: string) {
+  readonly field?: string;
+  constructor(code: string, message: string, field?: string) {
     super(message);
     this.code = code;
+    this.field = field;
   }
 }
 
@@ -1040,7 +1042,11 @@ export async function execute<T = unknown>(
     if (expired && (host || session.ID || session.Token)) {
       for (const listener of expiryListeners) listener(session, message);
     }
-    throw new ManagementError(body.code || "failed", message);
+    throw new ManagementError(
+      body.code || "failed",
+      message,
+      body.code === "invalid_argument" && located ? problem?.field : undefined,
+    );
   }
   return { id, data: JSON.parse(body.resultJson || "null") };
 }

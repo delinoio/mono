@@ -1093,10 +1093,14 @@ const storedAlias = {
   })),
 };
 
-async function openAliasDialog(action: string, stored: Values = storedAlias) {
+async function openAliasDialog(
+  action: string,
+  stored: Values = storedAlias,
+  save: Values | Response = {},
+) {
   const calls = mockGateway({
     "alias.list": [stored],
-    "alias.set": {},
+    "alias.set": save,
   });
   rememberSession(window, { ID: "local" });
   render(<Console />);
@@ -1266,6 +1270,57 @@ test("a pool route needs the name of a pool", async () => {
   );
   expect(calls.some((call) => call.action === "alias.set")).toBe(false);
 });
+
+test.each([
+  {
+    field: "Provider",
+    message: "This provider does not exist in the workspace.",
+    survivesRetarget: false,
+  },
+  {
+    field: "Model",
+    message: "This model is unavailable.",
+    survivesRetarget: true,
+  },
+])(
+  "alias validation for $field after switching to an account pool",
+  async ({ field, message, survivesRetarget }) => {
+    const { dialog, calls } = await openAliasDialog(
+      "Bind alias",
+      storedAlias,
+      Response.json(
+        {
+          code: "invalid_argument",
+          requestId: "req-invalid-alias",
+          details: [{ debug: { field: `/Routes/0/${field}`, message } }],
+        },
+        { status: 400 },
+      ),
+    );
+    enter("Alias name", "fresh");
+    enter("Provider name", "local");
+    enter("Upstream model", "small");
+    const bind = dialog.getByRole("button", { name: "Bind alias" });
+    fireEvent.click(bind);
+    const serverError = `${message} (/Routes/0/${field}) Request ID req-invalid-alias`;
+    expect((await dialog.findByRole("alert")).textContent).toBe(serverError);
+
+    enter("Route to", "Pool");
+    expect(dialog.queryByLabelText("Provider name")).toBeNull();
+    expect(dialog.queryByText(serverError) !== null).toBe(survivesRetarget);
+    enter("Pool name", "plans");
+    enter("Features, comma-separated (optional)", "a,,b");
+    fireEvent.click(bind);
+
+    expect(
+      dialog.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([
+      "Remove empty entries from Features in route 1.",
+      ...(survivesRetarget ? [serverError] : []),
+    ]);
+    expect(calls.filter((call) => call.action === "alias.set")).toHaveLength(1);
+  },
+);
 
 test("a new alias stores only the entered fields", async () => {
   const { dialog, submit } = await openAliasDialog("Bind alias");

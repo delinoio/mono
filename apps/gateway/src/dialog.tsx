@@ -257,8 +257,10 @@ const hiddenRates = [
   "VideoSecondUSD",
 ];
 
-// The pool selects the account, so its route cannot set these stored fields.
+// The pool selects the account, so its route cannot set these fields.
 const providerFields = [
+  "Provider",
+  "Key",
   "Version",
   "Region",
   "RetentionDays",
@@ -270,12 +272,14 @@ function AliasRouteBuilder({
   initial,
   pending,
   statusFeedback,
+  validationField,
   onCancel,
   onSubmitParams,
 }: {
   initial?: Record<string, string>;
   pending: boolean;
   statusFeedback: React.ReactNode;
+  validationField?: string;
   onCancel: () => void;
   onSubmitParams: (params: Values) => void;
 }) {
@@ -290,6 +294,10 @@ function AliasRouteBuilder({
     return drafts.length ? drafts : [emptyRoute()];
   });
   const [localError, setLocalError] = useState("");
+  const routeField = validationField?.match(/^\/Routes\/(\d+)\/([^/]+)$/);
+  const usesPool =
+    routeField && routes[Number(routeField[1])]?.Target === RouteTarget.Pool;
+  const hidesProviderError = usesPool && providerFields.includes(routeField[2]);
 
   function updateRoute(index: number, patch: Partial<RouteDraft>) {
     setRoutes((current) =>
@@ -591,7 +599,7 @@ function AliasRouteBuilder({
           {localError}
         </p>
       )}
-      {statusFeedback}
+      {!hidesProviderError && statusFeedback}
       <div className="dialog-footer">
         <button
           type="button"
@@ -1559,7 +1567,7 @@ export function OperationDialog({
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const active = useRef<PendingOperation | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<string | ManagementError>("");
   const [pendingOperation, setPendingOperation] =
     useState<PendingOperation | null>(null);
   const pending = pendingOperation !== null;
@@ -1615,7 +1623,8 @@ export function OperationDialog({
       if (controller.signal.aborted) return;
       if (error instanceof ManagementError && error.code === "unauthenticated")
         onReset(friendly(error));
-      else setNotice(friendly(error));
+      else
+        setNotice(error instanceof ManagementError ? error : friendly(error));
     } finally {
       active.current = null;
       if (!controller.signal.aborted) {
@@ -1656,7 +1665,7 @@ export function OperationDialog({
     </p>
   ) : notice ? (
     <p className="notice" role="alert">
-      {notice}
+      {typeof notice === "string" ? notice : notice.message}
     </p>
   ) : null;
 
@@ -1708,6 +1717,9 @@ export function OperationDialog({
               initial={view.initial}
               pending={pending}
               statusFeedback={statusFeedback}
+              validationField={
+                notice instanceof ManagementError ? notice.field : undefined
+              }
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) => void perform("alias.set", params)}
             />
