@@ -2106,6 +2106,43 @@ func (*DeleteMemoryResponse) Descriptor() ([]byte, []int) {
 	return file_delino_lino_v1_lino_proto_rawDescGZIP(), []int{28}
 }
 
+// Identifies a rejection by the request rate or concurrent transfer limits.
+type RateLimitDetail struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RateLimitDetail) Reset() {
+	*x = RateLimitDetail{}
+	mi := &file_delino_lino_v1_lino_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RateLimitDetail) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RateLimitDetail) ProtoMessage() {}
+
+func (x *RateLimitDetail) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_lino_v1_lino_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RateLimitDetail.ProtoReflect.Descriptor instead.
+func (*RateLimitDetail) Descriptor() ([]byte, []int) {
+	return file_delino_lino_v1_lino_proto_rawDescGZIP(), []int{29}
+}
+
 var File_delino_lino_v1_lino_proto protoreflect.FileDescriptor
 
 const file_delino_lino_v1_lino_proto_rawDesc = "" +
@@ -2271,7 +2308,8 @@ const file_delino_lino_v1_lino_proto_rawDesc = "" +
 	"\x06memory\x18\x01 \x01(\v2\x16.delino.lino.v1.MemoryR\x06memory\"2\n" +
 	"\x13DeleteMemoryRequest\x12\x1b\n" +
 	"\tmemory_id\x18\x01 \x01(\tR\bmemoryId\"\x16\n" +
-	"\x14DeleteMemoryResponse*:\n" +
+	"\x14DeleteMemoryResponse\"\x11\n" +
+	"\x0fRateLimitDetail*:\n" +
 	"\x04Role\x12\x14\n" +
 	"\x10ROLE_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tROLE_USER\x10\x01\x12\r\n" +
@@ -2322,7 +2360,7 @@ func file_delino_lino_v1_lino_proto_rawDescGZIP() []byte {
 }
 
 var file_delino_lino_v1_lino_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_delino_lino_v1_lino_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_delino_lino_v1_lino_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_delino_lino_v1_lino_proto_goTypes = []any{
 	(Role)(0),                          // 0: delino.lino.v1.Role
 	(TaskStatus)(0),                    // 1: delino.lino.v1.TaskStatus
@@ -2357,23 +2395,24 @@ var file_delino_lino_v1_lino_proto_goTypes = []any{
 	(*UpdateMemoryResponse)(nil),       // 30: delino.lino.v1.UpdateMemoryResponse
 	(*DeleteMemoryRequest)(nil),        // 31: delino.lino.v1.DeleteMemoryRequest
 	(*DeleteMemoryResponse)(nil),       // 32: delino.lino.v1.DeleteMemoryResponse
-	(*timestamppb.Timestamp)(nil),      // 33: google.protobuf.Timestamp
+	(*RateLimitDetail)(nil),            // 33: delino.lino.v1.RateLimitDetail
+	(*timestamppb.Timestamp)(nil),      // 34: google.protobuf.Timestamp
 }
 var file_delino_lino_v1_lino_proto_depIdxs = []int32{
 	0,  // 0: delino.lino.v1.Message.role:type_name -> delino.lino.v1.Role
-	33, // 1: delino.lino.v1.Message.created_at:type_name -> google.protobuf.Timestamp
-	33, // 2: delino.lino.v1.TaskRecord.at:type_name -> google.protobuf.Timestamp
+	34, // 1: delino.lino.v1.Message.created_at:type_name -> google.protobuf.Timestamp
+	34, // 2: delino.lino.v1.TaskRecord.at:type_name -> google.protobuf.Timestamp
 	1,  // 3: delino.lino.v1.Task.status:type_name -> delino.lino.v1.TaskStatus
-	33, // 4: delino.lino.v1.Task.last_check:type_name -> google.protobuf.Timestamp
-	33, // 5: delino.lino.v1.Task.last_success:type_name -> google.protobuf.Timestamp
-	33, // 6: delino.lino.v1.Task.next_check:type_name -> google.protobuf.Timestamp
-	33, // 7: delino.lino.v1.Task.deadline:type_name -> google.protobuf.Timestamp
-	33, // 8: delino.lino.v1.Task.created_at:type_name -> google.protobuf.Timestamp
+	34, // 4: delino.lino.v1.Task.last_check:type_name -> google.protobuf.Timestamp
+	34, // 5: delino.lino.v1.Task.last_success:type_name -> google.protobuf.Timestamp
+	34, // 6: delino.lino.v1.Task.next_check:type_name -> google.protobuf.Timestamp
+	34, // 7: delino.lino.v1.Task.deadline:type_name -> google.protobuf.Timestamp
+	34, // 8: delino.lino.v1.Task.created_at:type_name -> google.protobuf.Timestamp
 	5,  // 9: delino.lino.v1.Task.history:type_name -> delino.lino.v1.TaskRecord
-	33, // 10: delino.lino.v1.Briefing.created_at:type_name -> google.protobuf.Timestamp
+	34, // 10: delino.lino.v1.Briefing.created_at:type_name -> google.protobuf.Timestamp
 	3,  // 11: delino.lino.v1.Execution.vendor:type_name -> delino.lino.v1.Vendor
-	33, // 12: delino.lino.v1.Memory.created_at:type_name -> google.protobuf.Timestamp
-	33, // 13: delino.lino.v1.Memory.updated_at:type_name -> google.protobuf.Timestamp
+	34, // 12: delino.lino.v1.Memory.created_at:type_name -> google.protobuf.Timestamp
+	34, // 13: delino.lino.v1.Memory.updated_at:type_name -> google.protobuf.Timestamp
 	4,  // 14: delino.lino.v1.GetHomeResponse.messages:type_name -> delino.lino.v1.Message
 	6,  // 15: delino.lino.v1.GetHomeResponse.tasks:type_name -> delino.lino.v1.Task
 	7,  // 16: delino.lino.v1.GetHomeResponse.briefings:type_name -> delino.lino.v1.Briefing
@@ -2430,7 +2469,7 @@ func file_delino_lino_v1_lino_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_lino_v1_lino_proto_rawDesc), len(file_delino_lino_v1_lino_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   29,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

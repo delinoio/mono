@@ -34,6 +34,20 @@ func (m *Evidence) scan(row pgx.Row, extra ...any) error {
 	return err
 }
 
+// ContentSize checks ownership and returns the size without fetching any
+// original bytes. The original is immutable for the life of the memory ID.
+func (s *Store) ContentSize(ctx context.Context, owner, id string) (int64, error) {
+	if !validOwner(owner) || !uuidv7.Valid(id) {
+		return 0, ErrInvalid
+	}
+	var size int64
+	err := s.db.QueryRow(ctx, "SELECT octet_length(content) FROM lino_memories WHERE owner_id=$1 AND memory_id=$2", owner, id).Scan(&size)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return size, err
+}
+
 func (s *Store) Get(ctx context.Context, owner, id string) (Evidence, []byte, error) {
 	if !validOwner(owner) || !uuidv7.Valid(id) {
 		return Evidence{}, nil, ErrInvalid

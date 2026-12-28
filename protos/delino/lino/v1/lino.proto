@@ -232,3 +232,6 @@ message DeleteMemoryRequest {
   string memory_id = 1;
 }
 message DeleteMemoryResponse {}
+
+// Identifies a rejection by the request rate or concurrent transfer limits.
+message RateLimitDetail {}
