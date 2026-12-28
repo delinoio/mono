@@ -6246,6 +6246,30 @@ describe("chat view", () => {
     expect(restartMessage.value).toBe("Late text and more");
   });
 
+  test("keeps a restart message that the user entered again when a send finishes after the chat ended", async () => {
+    const reply = holdResponse();
+    const base = createMockTransport();
+    const deliverEnded = await endOpenChat({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SendMessage") await reply.promise;
+        return base.unary(method, ...rest);
+      },
+    });
+    await type(screen.getByRole("textbox", { name: "Message" }), "Late text");
+    await click(screen.getByRole("button", { name: "Send" }));
+    await deliverEnded();
+    const ended = await screen.findByRole("region", { name: "Session ended" });
+    const restartMessage = within(ended).getByRole("textbox", {
+      name: "First message of the new session",
+    }) as HTMLTextAreaElement;
+    await type(restartMessage, "");
+    await type(restartMessage, "Late text");
+    await act(async () => reply.resolve());
+    await settle(60);
+    expect(restartMessage.value).toBe("Late text");
+  });
+
   test("keeps the transcript focus and scroll position when an open chat ends", async () => {
     const deliverEnded = await endOpenChat();
     const control = document.querySelector<HTMLElement>(

@@ -855,12 +855,17 @@ function EndedPanel({
   const queryClient = useQueryClient();
   const [text, setText] = useState(initialText);
   const [error, setError] = useState<MessageKey>();
+  // Whether the user changed the field since the panel mounted. Equal text
+  // does not prove that the field is untouched: the user can clear the field
+  // and enter the same message again, which then is a new draft.
+  const edited = useRef(false);
   // Clear the field when it still holds the sent draft; an edited field is
   // not that draft any more and stays. A send that finished before this panel
   // mounted already cleared the draft that the panel started from.
   const sentAtMount = useRef(sentDraft);
   useEffect(() => {
     if (sentDraft === undefined || sentDraft === sentAtMount.current) return;
+    if (edited.current) return;
     setText((current) => (current === sentDraft.text ? "" : current));
   }, [sentDraft]);
   // A reply without a session id is not a request error, so the mutation
@@ -928,6 +933,7 @@ function EndedPanel({
           description={t("chat.ended.firstMessageHelp")}
           value={text}
           onValueChange={(v: string) => {
+            edited.current = true;
             setText(v);
             setError(undefined);
           }}
