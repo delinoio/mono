@@ -42,18 +42,16 @@ export function RequestsPage({
   const [statusFilter, setStatusFilter] = useState<
     "all" | "failed" | "unsettled" | "cached"
   >("all");
+  const requestedId = initialOptions?.requestId;
   const {
     selectedId,
-    setSelectedId,
     detail: trace,
     busy: traceBusy,
     error: traceError,
     load: loadTrace,
-  } = useSelectedDetail<Values>(
-    data,
-    initialOptions?.requestId ?? "",
-    async (id) =>
-      asRecord((await execute(session, "request.get", { ID: id })).data),
+    selectWithoutFetch,
+  } = useSelectedDetail<Values>(data, requestedId ?? "", async (id) =>
+    asRecord((await execute(session, "request.get", { ID: id })).data),
   );
 
   // Playground state
@@ -87,13 +85,8 @@ export function RequestsPage({
   ]);
 
   useEffect(() => {
-    if (initialOptions?.requestId) {
-      loadTrace(initialOptions.requestId);
-    } else if (!selectedId && rows.length > 0 && tab === "log") {
-      const firstId = String(rows[0].ID ?? "");
-      if (firstId) setSelectedId(firstId);
-    }
-  }, [initialOptions?.requestId]);
+    if (requestedId) loadTrace(requestedId);
+  }, [requestedId]);
 
   const query = filter.trim().toLowerCase();
   const matches = rows.filter((row) => {
@@ -112,12 +105,36 @@ export function RequestsPage({
       .includes(query);
   });
 
+  const selectedMatch = matches.find(
+    (row) => String(row.ID ?? "") === selectedId,
+  );
+  // Agent run links can open a trace before it appears in the request log.
+  const directLookup =
+    Boolean(requestedId) &&
+    selectedId === requestedId &&
+    !query &&
+    statusFilter === "all";
+
+  useEffect(() => {
+    if (directLookup || matches.length === 0 || selectedMatch) return;
+    selectWithoutFetch(String(matches[0].ID ?? ""));
+  }, [directLookup, matches, selectedMatch, selectWithoutFetch]);
+
+  const showSelectedDetail = Boolean(selectedMatch) || directLookup;
+  const selectedTrace =
+    showSelectedDetail && trace && String(trace.ID ?? "") === selectedId
+      ? trace
+      : null;
   const activeRow =
-    trace ??
-    rows.find((r) => String(r.ID ?? "") === selectedId) ??
-    matches[0] ??
-    null;
+    selectedTrace ?? selectedMatch ?? (directLookup ? null : matches[0]);
+  const showInspector = Boolean(activeRow) || showSelectedDetail;
   const attempts = asArray<Values>(activeRow?.Attempts);
+
+  function resetFilters() {
+    setFilter("");
+    setStatusFilter("all");
+    document.getElementById("filter-requests")?.focus();
+  }
 
   async function runPlayground(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -216,14 +233,14 @@ export function RequestsPage({
         onChange={setTab}
         tabs={tabs}
       >
-        {tab === "log" &&
-          (rows.length === 0 ? (
-            <EmptyState
-              title={t("common.noRecordsYet")}
-              description={t("requests.sendAnInferenceRequestTo")}
-            />
-          ) : (
-            <div className="master-detail">
+        {tab === "log" && (
+          <div className={showInspector ? "master-detail" : undefined}>
+            {rows.length === 0 ? (
+              <EmptyState
+                title={t("common.noRecordsYet")}
+                description={t("requests.sendAnInferenceRequestTo")}
+              />
+            ) : (
               <article className="table-card">
                 <div className="table-toolbar">
                   <SearchInput
@@ -245,101 +262,117 @@ export function RequestsPage({
                     ]}
                   />
                 </div>
-                <div
-                  className="scroll"
-                  tabIndex={0}
-                  role="region"
-                  aria-label={t("requests.requestsTable")}
-                >
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>{t("requests.request")}</th>
-                        <th>{t("requests.route")}</th>
-                        <th>{t("common.status")}</th>
-                        <th className="cell-numeric">
-                          {t("requests.latency")}
-                        </th>
-                        <th className="cell-numeric">{t("requests.cost")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {matches.map((row) => {
-                        const id = String(row.ID ?? "");
-                        const isSelected = id === String(activeRow?.ID ?? "");
-                        const status = String(row.Status ?? "—");
-                        const rowAttempts = asArray(row.Attempts);
-                        const hadFallback = rowAttempts.length > 1;
-                        return (
-                          <tr
-                            key={id}
-                            className={
-                              isSelected
-                                ? "row-clickable row-selected"
-                                : "row-clickable"
-                            }
-                            onClick={() => loadTrace(id)}
-                          >
-                            <td className="cell-mono">
-                              <button
-                                type="button"
-                                className="row-select-btn mono"
-                                aria-label={t("requests.inspect", { id })}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  loadTrace(id);
-                                }}
-                              >
-                                {id}
-                              </button>
-                            </td>
-                            <td className="cell-mono">
-                              {row.Alias
-                                ? `${String(row.Alias)} → ${String(row.Model || row.Provider || "—")}`
-                                : String(row.Model || row.Provider || "—")}
-                            </td>
-                            <td>
-                              <div className="pill-list">
-                                <Badge tone={statusTone(status)}>
-                                  {status}
-                                </Badge>
-                                {hadFallback && (
-                                  <Badge tone={BadgeTone.Warning}>
-                                    {t("requests.fallback")}
+                {matches.length > 0 ? (
+                  <div
+                    className="scroll"
+                    tabIndex={0}
+                    role="region"
+                    aria-label={t("requests.requestsTable")}
+                  >
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>{t("requests.request")}</th>
+                          <th>{t("requests.route")}</th>
+                          <th>{t("common.status")}</th>
+                          <th className="cell-numeric">
+                            {t("requests.latency")}
+                          </th>
+                          <th className="cell-numeric">{t("requests.cost")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {matches.map((row) => {
+                          const id = String(row.ID ?? "");
+                          const isSelected = id === String(activeRow?.ID ?? "");
+                          const status = String(row.Status ?? "—");
+                          const rowAttempts = asArray(row.Attempts);
+                          const hadFallback = rowAttempts.length > 1;
+                          return (
+                            <tr
+                              key={id}
+                              className={
+                                isSelected
+                                  ? "row-clickable row-selected"
+                                  : "row-clickable"
+                              }
+                              onClick={() => loadTrace(id)}
+                            >
+                              <td className="cell-mono">
+                                <button
+                                  type="button"
+                                  className="row-select-btn mono"
+                                  aria-label={t("requests.inspect", { id })}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    loadTrace(id);
+                                  }}
+                                >
+                                  {id}
+                                </button>
+                              </td>
+                              <td className="cell-mono">
+                                {row.Alias
+                                  ? `${String(row.Alias)} → ${String(row.Model || row.Provider || "—")}`
+                                  : String(row.Model || row.Provider || "—")}
+                              </td>
+                              <td>
+                                <div className="pill-list">
+                                  <Badge tone={statusTone(status)}>
+                                    {status}
                                   </Badge>
-                                )}
-                                {Boolean(row.Hit) && (
-                                  <Badge tone={BadgeTone.Accent}>
-                                    {t("requests.cacheHit")}
-                                  </Badge>
-                                )}
-                                {Boolean(row.Unsettled) && (
-                                  <Badge tone={BadgeTone.Warning}>
-                                    {t("requests.unsettled")}
-                                  </Badge>
-                                )}
-                              </div>
-                            </td>
-                            <td className="cell-numeric">
-                              {formatDuration(row.DurationMS)}
-                            </td>
-                            <td className="cell-numeric">
-                              {formatMicroUSD(row.MicroUSD)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                                  {hadFallback && (
+                                    <Badge tone={BadgeTone.Warning}>
+                                      {t("requests.fallback")}
+                                    </Badge>
+                                  )}
+                                  {Boolean(row.Hit) && (
+                                    <Badge tone={BadgeTone.Accent}>
+                                      {t("requests.cacheHit")}
+                                    </Badge>
+                                  )}
+                                  {Boolean(row.Unsettled) && (
+                                    <Badge tone={BadgeTone.Warning}>
+                                      {t("requests.unsettled")}
+                                    </Badge>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="cell-numeric">
+                                {formatDuration(row.DurationMS)}
+                              </td>
+                              <td className="cell-numeric">
+                                {formatMicroUSD(row.MicroUSD)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div role="status">
+                    <EmptyState
+                      title={t("requests.noMatchingRequests")}
+                      description={t("requests.clearSearchAndStatusFilter")}
+                      action={
+                        <button type="button" onClick={resetFilters}>
+                          {t("requests.resetFilters")}
+                        </button>
+                      }
+                    />
+                  </div>
+                )}
               </article>
+            )}
 
+            {showInspector && (
               <article className="surface-card inspector-panel">
-                {traceBusy ? (
+                {showSelectedDetail && traceBusy ? (
                   <p className="caption" role="status">
                     {t("requests.loadingRequestTrace")}
                   </p>
-                ) : traceError ? (
+                ) : showSelectedDetail && traceError ? (
                   <p className="notice" role="alert">
                     {traceError}
                   </p>
@@ -499,8 +532,9 @@ export function RequestsPage({
                   </p>
                 )}
               </article>
-            </div>
-          ))}
+            )}
+          </div>
+        )}
 
         {tab === "playground" && (
           <div className="section-stack">

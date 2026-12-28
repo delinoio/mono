@@ -43,11 +43,28 @@ export function useSelectedDetail<T>(
     else sequence.current++;
   }
 
+  function selectWithoutFetch(id: string) {
+    setSelectedId(id);
+    requestedId.current = id;
+    sequence.current++;
+    setDetail(null);
+    setError("");
+    setBusy(false);
+  }
+
   useEffect(() => {
     if (shownData.current === data) return;
     shownData.current = data;
     if (requestedId.current) void fetchDetail(requestedId.current);
   }, [data]);
 
-  return { selectedId, setSelectedId, detail, busy, error, load };
+  return {
+    selectedId,
+    setSelectedId,
+    detail,
+    busy,
+    error,
+    load,
+    selectWithoutFetch,
+  };
 }
