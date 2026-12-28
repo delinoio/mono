@@ -336,6 +336,12 @@ func (s *state) recordModelList(ws, key string, at time.Time) {
 }
 
 func (j modelSync) current(s *state) bool {
+	// Resetting a provider drops its claim even if the name and URL have been
+	// reused by the time the request completes.
+	schedule := s.Catalog.Schedules[j.workspace][j.provider]
+	if !schedule.LastAttempt.Equal(j.attempt) {
+		return false
+	}
 	sp := s.Spaces[j.workspace]
 	if sp == nil {
 		return false

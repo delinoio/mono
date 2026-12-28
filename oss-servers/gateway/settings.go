@@ -551,7 +551,8 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 		return nil, errDenied
 	}
 	sp := s.space(ws)
-	cfg := sp.Config
+	before := sp.Config
+	cfg := before
 	var target nameInput
 	var result any
 	// The path of the entry that the action changes, inside the settings.
@@ -718,9 +719,7 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 	if action == "credential.revoke" {
 		delete(sp.Credentials, target.Name)
 	}
-	sp.Config = cfg
-	sp.Epoch++
-	s.Privacy.Invalidate(ws)
+	s.commitSettings(ws, before, cfg)
 	g.adoptModels(s, ws)
 	if action == "provider.set" {
 		delete(sp.Cursors, result.(provider).Name)
@@ -729,4 +728,23 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 		result = true
 	}
 	return result, nil
+}
+
+// commitSettings keeps the catalog and the provider registry in the same
+// transaction. Call it after validating the whole settings change.
+func (s *state) commitSettings(ws string, before, cfg settings) {
+	for name, old := range before.Providers {
+		if next, ok := cfg.Providers[name]; !ok || next.BaseURL != old.BaseURL {
+			s.Catalog.ResetProvider(ws, name)
+		}
+	}
+	for name := range cfg.Providers {
+		if _, ok := before.Providers[name]; !ok {
+			s.Catalog.ResetProvider(ws, name)
+		}
+	}
+	sp := s.space(ws)
+	sp.Config = cfg
+	sp.Epoch++
+	s.Privacy.Invalidate(ws)
 }

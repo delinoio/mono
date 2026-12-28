@@ -169,6 +169,36 @@ func (s *State) inventory(workspace, provider string) *Inventory {
 	return s.Workspaces[workspace][provider]
 }
 
+// ResetProvider drops facts and sync state tied to the previous endpoint and
+// retains values that the operator set for this provider name.
+func (s *State) ResetProvider(workspace, provider string) {
+	delete(s.Schedules[workspace], provider)
+	inv := s.Workspaces[workspace][provider]
+	if inv == nil {
+		return
+	}
+	for id, m := range inv.Models {
+		manual := m.layer(Manual)
+		origin := m.Fields["ID"]
+		if len(manual.At) == 0 && origin.Source != Manual {
+			delete(inv.Models, id)
+			continue
+		}
+		if origin.Source != Manual {
+			origin = Origin{Source: Manual}
+		}
+		next := Model{Update: Update{ID: id}, Provider: provider}
+		next = next.resolve(map[Source]Layer{Manual: manual})
+		next.Fields["ID"] = origin
+		inv.Models[id] = next
+	}
+	if len(inv.Models) == 0 {
+		delete(s.Workspaces[workspace], provider)
+		return
+	}
+	inv.Status = SyncStatus{}
+}
+
 func (s *State) Lookup(workspace, provider, id string) (Model, bool) {
 	inv := s.Workspaces[workspace][provider]
 	if inv == nil {

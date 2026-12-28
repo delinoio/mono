@@ -410,6 +410,72 @@ func TestScheduledModelSync(t *testing.T) {
 	})
 }
 
+func TestProviderResetDiscardsInFlightScheduledSync(t *testing.T) {
+	t.Parallel()
+	g, person, _ := operationTestDB(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var requests atomic.Int64
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			close(started)
+			select {
+			case <-release:
+				io.WriteString(w, `{"data":[{"id":"old"}]}`)
+			case <-r.Context().Done():
+			}
+			return
+		}
+		io.WriteString(w, `{"data":[{"id":"current"}]}`)
+	}))
+	t.Cleanup(up.Close)
+	ctx, ws := t.Context(), person.Workspace
+	call := func(action, input string) {
+		t.Helper()
+		g.must(t, func(s *state) {
+			if _, err := g.configure(s, person.Actor, ws, action, json.RawMessage(input), time.Now()); err != nil {
+				t.Fatal(action, err)
+			}
+		})
+	}
+	input := `{"Name":"p","BaseURL":"` + up.URL + `","Operations":["/v1/models"]}`
+	call("provider.set", input)
+	result := make(chan error, 1)
+	go func() {
+		_, err := g.syncProviderModels(ctx)
+		result <- err
+	}()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("scheduled sync ended before requesting the index: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("scheduled sync did not request the index")
+	}
+	call("provider.delete", `{"Name":"p"}`)
+	call("provider.set", input)
+	close(release)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	g.must(t, func(s *state) {
+		if _, ok := s.Catalog.Lookup(ws, "p", "old"); ok {
+			t.Error("committed an index from before the provider reset")
+		}
+		if _, ok := s.Catalog.Schedules[ws]["p"]; ok {
+			t.Error("restored the previous sync schedule")
+		}
+	})
+	if _, err := g.syncProviderModels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	g.must(t, func(s *state) {
+		if _, ok := s.Catalog.Lookup(ws, "p", "current"); !ok {
+			t.Error("missing the new registration's index")
+		}
+	})
+}
+
 // A change during the secret lookup stops the request that the lookup prepared.
 func TestScheduledModelSyncRecheck(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	const installation = "installation"

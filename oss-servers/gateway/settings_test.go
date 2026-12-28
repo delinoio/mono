@@ -5,6 +5,8 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -36,6 +38,131 @@ func settingsCall(t *testing.T, s *state, ws, action string, params any, ok bool
 		t.Fatalf("%s: expected success %t, error %v", action, ok, err)
 	}
 	return result
+}
+
+func TestCatalogFollowsProviderSettings(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"provider.set", "provider.delete", "config.apply", "config.rollback", "backup.restore"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			const ws, name = "w", "peer"
+			before := provider{Name: name, BaseURL: "https://api.openai.com", Operations: []string{"/v1/models"}}
+			after := provider{Name: name, BaseURL: "https://new.example.org", Operations: []string{"/v1/chat/completions"}}
+			s := &state{}
+			call := func(action string, input any) any {
+				t.Helper()
+				return settingsCall(t, s, ws, action, input, true)
+			}
+			preview := func(action string, in map[string]any) {
+				t.Helper()
+				in["Confirmation"] = call(action, in).(config.Preview).Confirmation
+			}
+			configInput := func(p provider) map[string]any {
+				raw, err := json.Marshal(settings{Providers: map[string]provider{name: p}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return map[string]any{"YAML": string(raw)}
+			}
+			call("provider.set", after)
+			var restore map[string]any
+			if action == "backup.restore" {
+				const password = "synthetic backup password"
+				archive := call("backup.create", map[string]string{"Password": password}).(map[string][]byte)["Archive"]
+				restore = map[string]any{"Archive": archive, "Password": password}
+			}
+			initial := configInput(before)
+			preview("config.preview", initial)
+			call("config.apply", initial)
+
+			now := time.Unix(1000, 0).UTC()
+			s.Catalog.Attach(&catalog.Reference{Providers: map[string]catalog.Section{
+				"openai": {RefreshedAt: now, Models: map[string]catalog.Update{"a": {ID: "a", Context: 5000}}},
+			}}, func(string) map[string]catalog.Mapping { return modelsDevMappings(s.space(ws).Config) })
+			if !s.Catalog.Adopt(ws, name, "a") {
+				t.Fatal("old reference was not adopted")
+			}
+			sync := func(updates []catalog.Update, at time.Time) error {
+				return s.Catalog.Sync(ws, name, updates, at)
+			}
+			if err := sync([]catalog.Update{{ID: "a", OutputUSD: "0.000004"}, {ID: "b", InputUSD: "0.000006"}}, now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Catalog.Execute(ws, "model.set", json.RawMessage(`{"Provider":"peer","ID":"a","InputUSD":"0.000001"}`), now); err != nil {
+				t.Fatal(err)
+			}
+			if err := sync([]catalog.Update{{ID: "a", OutputUSD: "0.000040"}}, now.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if err := sync(nil, now.Add(2*time.Second)); !errors.Is(err, catalog.ErrUnavailable) {
+				t.Fatal(err)
+			}
+			job := modelSync{workspace: ws, provider: name}
+			s.claimModelSync(&job, now)
+			old, _ := s.Catalog.Lookup(ws, name, "a")
+			if old.Review == nil || old.ReferenceID != "openai" || old.Context != 5000 || !old.Stale {
+				t.Fatalf("incomplete test catalog: %+v", old)
+			}
+
+			// Updating allowed operations alone keeps the catalog and schedule.
+			inv := s.Catalog.Workspaces[ws][name]
+			previousStatus, previousSchedule := inv.Status, s.Catalog.Schedules[ws][name]
+			sameURL := before
+			sameURL.Operations = after.Operations
+			call("provider.set", sameURL)
+			retained, _ := s.Catalog.Lookup(ws, name, "a")
+			if current := s.Catalog.Workspaces[ws][name]; current == nil || current.Status != previousStatus ||
+				!reflect.DeepEqual(retained, old) || s.Catalog.Schedules[ws][name] != previousSchedule {
+				t.Fatal("same base URL did not preserve the catalog and schedule")
+			}
+			switch action {
+			case "provider.set":
+				call("provider.set", after)
+			case "provider.delete":
+				call("provider.delete", nameInput{Name: name})
+			default:
+				in := restore
+				switch action {
+				case "config.apply":
+					in = configInput(after)
+					preview("config.preview", in)
+				case "config.rollback":
+					in = map[string]any{"Version": 1}
+					preview(action, in)
+				case "backup.restore":
+					preview(action, in)
+				}
+				if current := s.Catalog.Workspaces[ws][name]; current == nil || current.Status != previousStatus {
+					t.Fatal("preview reset the catalog")
+				}
+				call(action, in)
+			}
+			assertReset := func() {
+				t.Helper()
+				model, found := s.Catalog.Lookup(ws, name, "a")
+				if !found || model.InputUSD != "0.000001" || len(model.Fields) != 2 ||
+					model.Fields["ID"].Source != catalog.Manual || model.Fields["InputUSD"] != old.Fields["InputUSD"] ||
+					model.OutputUSD != "" || model.Context != 0 || model.ReferenceID != "" || !model.ReferenceAt.IsZero() ||
+					model.Review != nil || len(model.History) != 0 || len(model.Hidden) != 0 || model.Stale {
+					t.Fatalf("expected only the manual price, got %+v", model)
+				}
+				if _, found := s.Catalog.Lookup(ws, name, "b"); found {
+					t.Fatal("kept the old endpoint's model")
+				}
+				if _, found := s.Catalog.Schedules[ws][name]; found {
+					t.Fatal("kept the old endpoint's schedule")
+				}
+				if status := s.Catalog.Workspaces[ws][name].Status; status != (catalog.SyncStatus{}) {
+					t.Fatalf("kept sync status: %+v", status)
+				}
+			}
+			assertReset()
+			if action == "provider.delete" {
+				call("provider.set", after)
+				assertReset()
+			}
+		})
+	}
 }
 
 func TestProviderPresets(t *testing.T) {

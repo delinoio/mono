@@ -59,9 +59,7 @@ func applyPolicy(s *state, rev hybrid.Revision, now time.Time) error {
 			if reflect.DeepEqual(sp.Config, *cfg) {
 				continue
 			}
-			sp.Config = *cfg
-			sp.Epoch++
-			s.Privacy.Invalidate(ws)
+			s.commitSettings(ws, sp.Config, *cfg)
 		}
 		return nil
 	})
