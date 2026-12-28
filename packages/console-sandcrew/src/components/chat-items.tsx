@@ -249,6 +249,28 @@ function optionKind(kind: PermissionOptionKind): ByoaOptionKind {
   }
 }
 
+// The control plane stores at most 100 options per request, in order, and only
+// those whose ID is nonempty and at most 500 bytes (see
+// servers/sandcrew-api/internal/collector/apply.go). It rejects any other
+// choice with invalid_argument. Keep these limits in sync with that collector;
+// remove this filter when the API reports the stored options to the console.
+const MAX_ANSWERABLE_OPTIONS = 100;
+const MAX_OPTION_ID_BYTES = 500;
+const utf8 = new TextEncoder();
+
+/** The options of a request that the control plane accepts as an answer. */
+export function answerableOptions<T extends { optionId: string }>(
+  options: readonly T[],
+): T[] {
+  const result: T[] = [];
+  for (const option of options) {
+    if (result.length >= MAX_ANSWERABLE_OPTIONS) break;
+    const bytes = utf8.encode(option.optionId).length;
+    if (bytes > 0 && bytes <= MAX_OPTION_ID_BYTES) result.push(option);
+  }
+  return result;
+}
+
 function PermissionView({
   item,
   actions,
@@ -260,6 +282,7 @@ function PermissionView({
   const { answer } = actions;
   const subject = item.toolTitle || t("chat.permission.aToolCall");
   const response = item.response;
+  const choices = answerableOptions(item.options);
   // Only a selection is an answer. A response with an unspecified or unknown
   // outcome closes the request without saying what was decided, so it shows
   // neither an answer nor approval markers.
@@ -309,12 +332,12 @@ function PermissionView({
           : t("chat.permission.asks", { subject })}
       </p>
       {response === undefined ? (
-        answer === undefined ? (
+        answer === undefined || choices.length === 0 ? (
           <p className="muted">{t("chat.permission.waiting")}</p>
         ) : (
           <Run.PermissionOptions
             className="chat-permission-options"
-            options={item.options.map((option) => ({
+            options={choices.map((option) => ({
               id: option.optionId,
               label: option.name,
               kind: optionKind(option.kind),
