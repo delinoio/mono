@@ -500,26 +500,45 @@ export function PoliciesPage({
 }: PageContext) {
   const [scopeMode, setScopeMode] = useState<"workspace" | "key">("workspace");
   const [selectedKey, setSelectedKey] = useState("");
-  const [keysList, setKeysList] = useState<Values[]>([]);
+  const [keyList, setKeyList] = useState<{
+    keys?: Values[];
+    error?: string;
+    loading: boolean;
+  }>({ loading: true });
+  const [keyListRetry, setKeyListRetry] = useState(0);
   const [keyPolicy, setKeyPolicy] = useState<Values | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const canManage = canOperate("policy.set", permissions);
+  const canListKeys =
+    Boolean(session.Workspace) &&
+    permissions.includes("view") &&
+    Boolean(pageDefinition("Virtual keys"));
 
   useEffect(() => {
-    if (!session.Workspace || !permissions.includes("view")) return;
-    if (!pageDefinition("Virtual keys")) return;
+    if (!canListKeys) {
+      setKeyList({ loading: false });
+      return;
+    }
     const controller = new AbortController();
-    execute(session, "key.list", {}, controller.signal)
+    const { signal } = controller;
+    setKeyList(({ keys }) => ({ keys, loading: true }));
+    execute(session, "key.list", {}, signal)
       .then((res) => {
-        if (!controller.signal.aborted) setKeysList(asArray<Values>(res.data));
+        if (!signal.aborted)
+          setKeyList({ keys: asArray<Values>(res.data), loading: false });
       })
-      .catch(() => {
-        // Optional helper dropdown; manual key entry still works.
+      .catch((err: unknown) => {
+        if (!signal.aborted)
+          setKeyList(({ keys }) => ({
+            keys,
+            error: friendly(err),
+            loading: false,
+          }));
       });
     return () => controller.abort();
-  }, [session, permissions]);
+  }, [canListKeys, session, keyListRetry]);
 
   // Only the latest selection may set the panel, the error and the busy state.
   const policyRequest = useRef<AbortController | null>(null);
@@ -696,16 +715,22 @@ export function PoliciesPage({
           {scopeMode === "key" && (
             <select
               aria-label={t("policies.selectVirtualKeyToInspect")}
+              aria-describedby={
+                canListKeys && keyList.error
+                  ? "policy-key-list-error"
+                  : undefined
+              }
               className="toolbar-select"
               value={selectedKey}
               onChange={(e) => void inspectKeyPolicy(e.target.value)}
             >
               <option value="">{t("policies.chooseAVirtualKey")}</option>
-              {keysList.map((k) => (
-                <option key={String(k.ID)} value={String(k.ID)}>
-                  {String(k.Name || k.ID)} ({String(k.ID)})
-                </option>
-              ))}
+              {canListKeys &&
+                keyList.keys?.map((k) => (
+                  <option key={String(k.ID)} value={String(k.ID)}>
+                    {String(k.Name || k.ID)} ({String(k.ID)})
+                  </option>
+                ))}
             </select>
           )}
         </div>
@@ -728,6 +753,27 @@ export function PoliciesPage({
           </button>
         </div>
       </article>
+
+      {canListKeys && keyList.loading && (
+        <p className="caption" role="status">
+          {t("policies.loadingKeyList")}
+        </p>
+      )}
+      {canListKeys && keyList.error && (
+        <div className="notice row">
+          <span id="policy-key-list-error" role="alert">
+            {t("policies.keyListLoadFailed", { reason: keyList.error })}
+            {Boolean(keyList.keys?.length) && ` ${t("policies.keyListStale")}`}
+          </span>
+          <button
+            type="button"
+            className="ghost small"
+            onClick={() => setKeyListRetry((attempt) => attempt + 1)}
+          >
+            {t("policies.retryKeyList")}
+          </button>
+        </div>
+      )}
 
       {error && (
         <p className="notice" role="alert">
