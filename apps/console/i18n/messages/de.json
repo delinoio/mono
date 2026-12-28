@@ -136,5 +136,6 @@
   "signOutFailed": "Abmeldung fehlgeschlagen. Versuchen Sie es erneut.",
   "openMenu": "Navigationsmenü öffnen",
   "closeMenu": "Navigationsmenü schließen",
-  "accountMenu": "Konto und Sprache"
+  "accountMenu": "Konto und Sprache",
+  "confirmationClosed": "Die Mitgliederliste oder Ihre Rolle hat sich geändert, daher wurde die Bestätigung geschlossen. Prüfen Sie die Seite und versuchen Sie es erneut."
 }

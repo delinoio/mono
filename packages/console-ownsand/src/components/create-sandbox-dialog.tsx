@@ -258,6 +258,21 @@ export function CreateSandboxDialog({
     )?.resources?.diskGib;
     return diskGib === undefined ? undefined : Number(diskGib);
   };
+  // The ready snapshots that hold memory state, by source value. A sandbox
+  // restores that state only with the resources and the network mode of the
+  // snapshot, on the device that took it.
+  const memorySnapshots = useMemo(
+    () =>
+      new Map(
+        snapshots.rows
+          .filter(
+            (snapshot) =>
+              snapshot.state === SnapshotState.READY && snapshot.hasMemoryState,
+          )
+          .map((snapshot) => [`snapshot:${snapshot.snapshotId}`, snapshot]),
+      ),
+    [snapshots.rows],
+  );
   // A replay carries its deadline so that the transport can refuse to send
   // it when preparing the request (for example refreshing the access token)
   // outlasts the idempotency reservation. Initial requests carry none.
@@ -433,6 +448,33 @@ export function CreateSandboxDialog({
   const selectedSource = sourceOptions.find(
     (option) => option.value === shown.source,
   );
+  // What a memory snapshot needs, and whether the shown settings meet it. An
+  // unspecified network mode of a snapshot reads as outbound, like the console
+  // shows it elsewhere.
+  const memorySnapshot = memorySnapshots.get(shown.source);
+  const memoryRestore = memorySnapshot && {
+    vcpus: memorySnapshot.resources?.vcpuCount ?? 0,
+    memory: memorySnapshot.resources?.memoryMib ?? 0n,
+    disk: memorySnapshot.resources?.diskGib ?? 0n,
+    network:
+      memorySnapshot.networkMode === NetworkMode.NONE
+        ? NetworkMode.NONE
+        : NetworkMode.OUTBOUND,
+  };
+  const memoryRestoreMismatch =
+    memoryRestore !== undefined &&
+    (shown.vcpu !== memoryRestore.vcpus ||
+      !Number.isSafeInteger(shown.memory) ||
+      BigInt(shown.memory!) !== memoryRestore.memory ||
+      !Number.isSafeInteger(shown.disk) ||
+      BigInt(shown.disk!) !== memoryRestore.disk ||
+      Number(shown.network) !== memoryRestore.network ||
+      // The scheduler restores memory state only on the device that took the
+      // snapshot, and it prefers that device when none is chosen. A snapshot
+      // whose device was removed has an empty device ID and matches no device,
+      // so it always boots cold.
+      memorySnapshot!.deviceId === "" ||
+      (shown.device !== ALL && shown.device !== memorySnapshot!.deviceId));
   // Each option shows the name and the state. Devices with the same text also
   // show their ID.
   const deviceOptionLabels = useMemo(
@@ -787,6 +829,23 @@ export function CreateSandboxDialog({
           ) : null}
         </Select>
       )}
+      {memoryRestore ? (
+        <div className="field-helper" role="status">
+          <p>
+            {t("sandboxes.createDialog.memoryRestoreRequires", {
+              vcpus: memoryRestore.vcpus,
+              memory: memoryRestore.memory.toString(),
+              disk: memoryRestore.disk.toString(),
+              network: enumText(i18n, labels.network, memoryRestore.network),
+            })}
+          </p>
+          {memoryRestoreMismatch ? (
+            <p className="memory-restore-warning">
+              {t("sandboxes.createDialog.memoryRestoreMismatch")}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {templates.boundary.isPending ? null : (
         <QueryBoundary
           query={templates.boundary}
