@@ -12,6 +12,7 @@ import {
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
+  CredentialScope,
   GuestOs,
   PermissionMode,
   ProfileIneligibility,
@@ -210,6 +211,20 @@ export const VENDOR_CREDENTIAL_KINDS: Readonly<
     VendorCredentialKind.CODEX_AUTH_JSON,
   ],
 };
+
+/** Whether the listed credential is a shared Codex file that new sessions cannot use. */
+export function isLegacyOrganizationCredential({
+  scope,
+  kind,
+}: {
+  scope: CredentialScope;
+  kind: VendorCredentialKind;
+}): boolean {
+  return (
+    scope === CredentialScope.ORGANIZATION &&
+    kind === VendorCredentialKind.CODEX_AUTH_JSON
+  );
+}
 
 /** Compares timestamps at nanosecond precision, treating a missing time as the epoch. */
 export function compareTimestamps(

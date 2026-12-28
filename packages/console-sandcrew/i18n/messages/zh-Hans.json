@@ -287,7 +287,7 @@
   "orgSettings.error.pauseDelay": "请输入 {minMinutes} 至 {maxMinutes} 之间的整数分钟数。",
   "orgSettings.error.retentionDays": "请输入 {minDays} 至 {maxDays} 之间的整数天数。",
   "orgSettings.description": "组织的 SandCrew 设置。成员和角色在 Delino Console 中管理，运行器配置在 SandRun 中管理。",
-  "orgSettings.credentialsHelp": "未设置个人凭据的成员，其会话会使用这些凭据。会话沙箱中的代码可以读取该会话的凭据。",
+  "orgSettings.credentialsHelp": "没有个人凭据的成员会在会话中使用这些凭据。共享的 OpenAI Codex 凭据必须是 API 密钥。会话沙箱中的代码可以读取该会话的凭据。",
   "orgSettings.loading": "正在加载组织设置",
   "orgSettings.saved": "设置已保存",
   "orgSettings.profiles": "允许使用的运行器配置",
@@ -377,5 +377,8 @@
   "browser.open": "在浏览器中打开",
   "browser.continue": "在此处继续",
   "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。",
-  "chat.actions": "会话操作"
+  "chat.actions": "会话操作",
+  "credentials.addPersonalCodex": "组织的 Codex auth.json 已不再使用。请添加您自己的 Codex 凭据。",
+  "credentials.legacyOrganizationCodex": "新会话不再使用此凭据。请将其替换为 API 密钥或将其删除。",
+  "credentials.deleteLegacyCodexDescription": "新会话已要求使用其他 Codex 凭据。已启动的会话会保留之前收到的文件。"
 }

@@ -287,7 +287,7 @@
   "orgSettings.error.pauseDelay": "Introduzca un número entero de minutos entre {minMinutes} y {maxMinutes}.",
   "orgSettings.error.retentionDays": "Introduzca un número entero de días entre {minDays} y {maxDays}.",
   "orgSettings.description": "Configuración de SandCrew para la organización. Los miembros y los roles se gestionan en Delino Console, y los perfiles de ejecutor en SandRun.",
-  "orgSettings.credentialsHelp": "Las sesiones de los miembros que no tienen una credencial propia usan estas credenciales. El código que se ejecuta en el sandbox de una sesión puede leer la credencial de esa sesión.",
+  "orgSettings.credentialsHelp": "Los miembros que no tienen una credencial propia usan estas credenciales en sus sesiones. La credencial compartida de OpenAI Codex debe ser una clave de API. El código que se ejecuta en el sandbox de una sesión puede leer la credencial de esa sesión.",
   "orgSettings.loading": "Cargando la configuración de la organización",
   "orgSettings.saved": "Configuración guardada",
   "orgSettings.profiles": "Perfiles de ejecutor permitidos",
@@ -377,5 +377,8 @@
   "browser.open": "Abrir en el navegador",
   "browser.continue": "Continuar aquí",
   "browser.help": "Si la página no se abre, seleccione «Abrir en el navegador» en el menú de la aplicación.",
-  "chat.actions": "Acciones de la sesión"
+  "chat.actions": "Acciones de la sesión",
+  "credentials.addPersonalCodex": "Ya no se usa el archivo auth.json de Codex de la organización. Añada su propia credencial de Codex.",
+  "credentials.legacyOrganizationCodex": "Ya no se usa en las sesiones nuevas. Sustitúyala por una clave de API o elimínela.",
+  "credentials.deleteLegacyCodexDescription": "Las sesiones nuevas ya requieren otra credencial de Codex. Las sesiones que ya se iniciaron conservan el archivo que recibieron."
 }

@@ -25,6 +25,7 @@ import {
   useSessionSecrets,
   useVendorCredentials,
 } from "../queries.ts";
+import { credentialFor } from "../components/credentials.tsx";
 import { canManageOrganization, useOrg } from "../components/shell.tsx";
 import {
   ErrorNotice,
@@ -34,7 +35,12 @@ import {
   QueryBoundary,
   useLeaveOnOrganizationLoss,
 } from "../components/ui.tsx";
-import { profileSummary, VENDORS, vendorName } from "../format.ts";
+import {
+  isLegacyOrganizationCredential,
+  profileSummary,
+  VENDORS,
+  vendorName,
+} from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId, sessionPath, useRouter } from "../router.tsx";
 import { shouldAutoFocus } from "../viewport.ts";
@@ -99,12 +105,24 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
     explicitProfileId === undefined
       ? selectable[0]
       : selectable.find((p) => p.runnerProfileId === explicitProfileId);
-  const hasCredential = (credentials.data ?? []).some(
-    (c) =>
-      c.vendor === vendor &&
-      (c.scope === CredentialScope.ORGANIZATION ||
-        (c.scope === CredentialScope.USER && c.ownerUserId === userId)),
+  const listedCredentials = credentials.data ?? [];
+  const personal = credentialFor(
+    listedCredentials,
+    CredentialScope.USER,
+    vendor,
+    userId,
   );
+  const organization = credentialFor(
+    listedCredentials,
+    CredentialScope.ORGANIZATION,
+    vendor,
+    userId,
+  );
+  const legacyOrganization =
+    organization !== undefined && isLegacyOrganizationCredential(organization);
+  const hasCredential =
+    personal !== undefined ||
+    (organization !== undefined && !legacyOrganization);
   const modelOptions = (options.data?.configOptions ?? []).filter(
     (o) => o.category === ConfigOptionCategory.MODEL,
   );
@@ -332,9 +350,11 @@ function NewSessionForm({ draftKey }: { draftKey: string }) {
                     hasCredential ? null : (
                       <div className="notice notice-warning" role="alert">
                         <p>
-                          {t("newSession.noCredential", {
-                            vendor: vendorName(vendor, t),
-                          })}
+                          {legacyOrganization
+                            ? t("credentials.addPersonalCodex")
+                            : t("newSession.noCredential", {
+                                vendor: vendorName(vendor, t),
+                              })}
                         </p>
                         <Link
                           to={orgPath(RouteId.SettingsUser, organizationId)}

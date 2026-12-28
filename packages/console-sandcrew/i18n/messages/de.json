@@ -287,7 +287,7 @@
   "orgSettings.error.pauseDelay": "Geben Sie eine ganze Zahl von Minuten zwischen {minMinutes} und {maxMinutes} ein.",
   "orgSettings.error.retentionDays": "Geben Sie eine ganze Zahl von Tagen zwischen {minDays} und {maxDays} ein.",
   "orgSettings.description": "SandCrew-Einstellungen der Organisation. Mitglieder und Rollen werden in Delino Console verwaltet, Runner-Profile in SandRun.",
-  "orgSettings.credentialsHelp": "Sitzungen von Mitgliedern ohne eigene Zugangsdaten verwenden diese. Code in der Sandbox einer Sitzung kann die Zugangsdaten dieser Sitzung lesen.",
+  "orgSettings.credentialsHelp": "Mitglieder ohne eigene Zugangsdaten verwenden diese Zugangsdaten in ihren Sitzungen. Für den gemeinsamen Zugriff auf OpenAI Codex ist ein API-Schlüssel erforderlich. Code in der Sandbox einer Sitzung kann die Zugangsdaten dieser Sitzung lesen.",
   "orgSettings.loading": "Organisationseinstellungen werden geladen",
   "orgSettings.saved": "Einstellungen gespeichert",
   "orgSettings.profiles": "Zulässige Runner-Profile",
@@ -377,5 +377,8 @@
   "browser.open": "Im Browser öffnen",
   "browser.continue": "Hier fortfahren",
   "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“.",
-  "chat.actions": "Sitzungsaktionen"
+  "chat.actions": "Sitzungsaktionen",
+  "credentials.addPersonalCodex": "Die Codex-Datei auth.json der Organisation wird nicht mehr verwendet. Fügen Sie Ihre eigenen Codex-Zugangsdaten hinzu.",
+  "credentials.legacyOrganizationCodex": "Werden in neuen Sitzungen nicht mehr verwendet. Ersetzen Sie diese Zugangsdaten durch einen API-Schlüssel oder löschen Sie sie.",
+  "credentials.deleteLegacyCodexDescription": "Für neue Sitzungen sind bereits andere Codex-Zugangsdaten erforderlich. Bereits gestartete Sitzungen behalten die Datei, die sie erhalten haben."
 }

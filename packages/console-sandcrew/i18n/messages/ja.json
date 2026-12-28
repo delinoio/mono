@@ -287,7 +287,7 @@
   "orgSettings.error.pauseDelay": "{minMinutes}～{maxMinutes} の整数を分単位で入力してください。",
   "orgSettings.error.retentionDays": "{minDays}～{maxDays} の整数を日単位で入力してください。",
   "orgSettings.description": "組織の SandCrew 設定です。メンバーとロールは Delino Console で、ランナープロファイルは SandRun で管理します。",
-  "orgSettings.credentialsHelp": "自分の認証情報を持たないメンバーのセッションでは、ここにある認証情報が使われます。セッションのサンドボックス内のコードは、そのセッションの認証情報を読み取れます。",
+  "orgSettings.credentialsHelp": "自分の認証情報を持たないメンバーは、セッションでこれらの認証情報を使用します。OpenAI Codex の共有認証情報には API キーを使用する必要があります。セッションのサンドボックス内で実行されるコードは、そのセッションの認証情報を読み取ることができます。",
   "orgSettings.loading": "組織の設定を読み込み中",
   "orgSettings.saved": "設定を保存しました",
   "orgSettings.profiles": "使用を許可するランナープロファイル",
@@ -377,5 +377,8 @@
   "browser.open": "ブラウザで開く",
   "browser.continue": "ここで続ける",
   "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。",
-  "chat.actions": "セッション操作"
+  "chat.actions": "セッション操作",
+  "credentials.addPersonalCodex": "組織の Codex 用 auth.json は使用されなくなりました。ご自身の Codex 認証情報を追加してください。",
+  "credentials.legacyOrganizationCodex": "新しいセッションでは使用されなくなりました。API キーに置き換えるか、削除してください。",
+  "credentials.deleteLegacyCodexDescription": "新しいセッションでは、すでに別の Codex 認証情報が必要です。開始済みのセッションでは、受け取ったファイルがそのまま保持されます。"
 }
