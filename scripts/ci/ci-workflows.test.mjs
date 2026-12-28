@@ -1460,6 +1460,30 @@ test("the workflow validation summary reports the outcome of actionlint and of z
   }
 });
 
+test("nightly browser groups cover every suite without sharing a runner", () => {
+  const source = readFileSync(
+    join(root, ".github/workflows/nightly-tests.yml"),
+    "utf8",
+  );
+  const runners = [
+    ...source.matchAll(/- suite: browser\n +group: (\S+)\n +batch: (\S+)\n/g),
+  ].map(([, group, batch]) => `${group} ${batch}`);
+  assert.deepEqual(runners, ["console first", "console second", "other all"]);
+  const selection = source.match(/case "\$BROWSER_GROUP" in[\s\S]*?esac/)[0];
+  for (const [group, expected] of [
+    ["console", ["--filter=./apps/console"]],
+    ["other", ["--filter=!./apps/console", "--concurrency=1"]],
+  ]) {
+    const { status, stdout, stderr } = spawnSync(
+      "bash",
+      ["-eu", "-c", `${selection}\nprintf '%s\\n' "\${filters[@]}"`],
+      { env: { ...process.env, BROWSER_GROUP: group }, encoding: "utf8" },
+    );
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(stdout.trim().split("\n"), expected);
+  }
+});
+
 test("the browser matrix shards the Console once and includes other apps", () => {
   const source = readFileSync(
     join(root, ".github/workflows/ci-e2e.yml"),

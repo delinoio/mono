@@ -153,10 +153,18 @@ jobs:
       matrix:
         suite: [tooling, packages, servers]
         include:
+          # The browser suites use one runner each for the two halves of the
+          # Console rounds and one for all other suites. Suites that share a
+          # runner slow each other until browser reads exceed their limits.
           - suite: browser
+            group: console
             batch: first
           - suite: browser
+            group: console
             batch: second
+          - suite: browser
+            group: other
+            batch: all
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -188,6 +196,7 @@ jobs:
         if: matrix.suite == 'browser'
         env:
           NIGHTLY_BATCH: ${{ matrix.batch }}
+          BROWSER_GROUP: ${{ matrix.group }}
           E2E_TELEMETRY_DISABLED: "1"
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
         run: |
@@ -196,4 +205,11 @@ jobs:
             echo "::notice::No model key available. Excluding agent-tagged browser tests."
             args+=(--exclude-tag agent)
           fi
-          bash scripts/ci/repeat-tests.sh pnpm test:e2e:ui --continue --cache=local:,remote: -- "${args[@]}"
+          # One suite at a time, so that each suite has the whole runner, as in
+          # the CI matrix. The exclusion keeps new suites in this group.
+          case "$BROWSER_GROUP" in
+            console) filters=(--filter=./apps/console) ;;
+            other) filters=('--filter=!./apps/console' --concurrency=1) ;;
+            *) echo "::error::Unknown browser group $BROWSER_GROUP"; exit 1 ;;
+          esac
+          bash scripts/ci/repeat-tests.sh pnpm test:e2e:ui "${filters[@]}" --continue --cache=local:,remote: -- "${args[@]}"
