@@ -36,7 +36,7 @@ func (g *gateway) settle(ctx context.Context, id string, a keys.Access, req rout
 		if err := g.finishAttempt(s, id, a, req, c, price, quote, result, retention, resource, tags, now); err != nil {
 			return err
 		}
-		if g.recordInference != nil && chargeInference(s.Requests[id], resource) {
+		if g.recordInference != nil && chargeInference(s.Requests[id], retention) {
 			member, err := s.Identity.KeyMember(a.Owner)
 			if err != nil {
 				return err
@@ -377,6 +377,6 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 	return t, nil
 }
 
-func chargeInference(request *trace, resource resources.Request) bool {
-	return request.Status == "completed" && !request.Mock && !request.Shadow && !resource.ReadsBatch() && !resource.UploadsBatchInput()
+func chargeInference(request *trace, original privacy.Request) bool {
+	return request.Status == "completed" && !request.Mock && !request.Shadow && native.StartsInference(original.Method, original.Path)
 }
