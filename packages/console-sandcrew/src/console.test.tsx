@@ -6342,6 +6342,32 @@ describe("chat view", () => {
     expect(field.value).toBe("Continue");
   });
 
+  test("keeps the restart panel in view when an ended chat follows the end of the transcript", async () => {
+    const panelHeight = 240;
+    const original = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      const rect = original.call(this);
+      return this.classList.contains("ended")
+        ? ({ ...rect.toJSON(), height: panelHeight } as DOMRect)
+        : rect;
+    };
+    try {
+      renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`);
+      const transcript = await screen.findByRole("region", {
+        name: "Transcript",
+      });
+      // The panel sits below the end marker. The marker keeps the panel's
+      // height clear of the viewport bottom, as the composer's height for a
+      // running chat, so the focused restart field is not scrolled away.
+      const marker = transcript.lastElementChild as HTMLElement;
+      await waitFor(() =>
+        expect(marker.style.scrollMarginBlockEnd).toBe(`${panelHeight}px`),
+      );
+    } finally {
+      Element.prototype.getBoundingClientRect = original;
+    }
+  });
+
   test("stays on another page when a restart finishes after the user left", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let release: () => void = () => {};
