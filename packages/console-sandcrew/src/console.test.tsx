@@ -1039,6 +1039,93 @@ describe("focus after browser Back and Forward", () => {
   });
 });
 
+describe("navigation to the URL that is already shown", () => {
+  const settingsPath = `/orgs/${ACME}/settings`;
+
+  test("adds no history entry when the active sidebar link is activated again", async () => {
+    renderConsole(`/orgs/${ACME}/sessions`);
+    const nav = await screen.findByRole("navigation", { name: "Organization" });
+    await click(within(nav).getByRole("link", { name: "Settings" }));
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    const length = window.history.length;
+
+    await click(within(nav).getByRole("link", { name: "Settings" }));
+    await click(within(nav).getByRole("link", { name: "Settings" }));
+
+    expect(window.location.pathname).toBe(settingsPath);
+    expect(window.history.length).toBe(length);
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+  });
+
+  test("still adds an entry for another path or another query", async () => {
+    function Buttons() {
+      const { navigate, route } = useRouter();
+      return (
+        <>
+          <p data-testid="route">{route.id}</p>
+          <button type="button" onClick={() => navigate(settingsPath)}>
+            plain
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate(`${settingsPath}?tab=push`)}
+          >
+            query
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate(`${settingsPath}/organization`)}
+          >
+            other
+          </button>
+        </>
+      );
+    }
+    window.history.replaceState(null, "", settingsPath);
+    render(
+      <RouterProvider>
+        <Buttons />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    await click(screen.getByRole("button", { name: "plain" }));
+    expect(window.history.length).toBe(before);
+    await click(screen.getByRole("button", { name: "query" }));
+    expect(window.history.length).toBe(before + 1);
+    expect(window.location.search).toBe("?tab=push");
+    await click(screen.getByRole("button", { name: "query" }));
+    expect(window.history.length).toBe(before + 1);
+    await click(screen.getByRole("button", { name: "other" }));
+    expect(window.history.length).toBe(before + 2);
+  });
+
+  test("compares the mounted form of the path in a mounted console", async () => {
+    const mount = { slug: "acme", organizationId: ACME };
+    function Buttons() {
+      const { navigate } = useRouter();
+      return (
+        <button type="button" onClick={() => navigate(settingsPath)}>
+          settings
+        </button>
+      );
+    }
+    window.history.replaceState(null, "", `/acme/sandcrew/settings`);
+    render(
+      <RouterProvider mount={mount}>
+        <Buttons />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    await click(screen.getByRole("button", { name: "settings" }));
+    expect(window.location.pathname).toBe("/acme/sandcrew/settings");
+    expect(window.history.length).toBe(before);
+  });
+});
+
 describe("session list", () => {
   test("lists the caller's sessions with states and end reasons", async () => {
     renderConsole(`/orgs/${ACME}/sessions`);
