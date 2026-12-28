@@ -1212,3 +1212,8 @@ h2[tabindex="-1"]:focus {
   gap: 8px 16px;
   font-weight: 600;
 }
+
+/* The embedded page's translation failure notice. See src/embed.tsx. */
+.host-language-failed {
+  margin: 16px 16px 0;
+}

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { useHostLanguage } from "delino-i18n/react";
+import { Banner, BannerVariant } from "delino-ui/banner";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { useEffect, useMemo, useState } from "react";
 import { Console } from "./App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "./auth.tsx";
@@ -18,22 +21,13 @@ type Props = Mount & {
   onReset(): void;
 };
 
-function Pages({
-  installation,
-  slug,
-  organizationId,
-  origin,
-  lang,
-  onReset,
-}: Props) {
+function Pages({ installation, slug, organizationId, origin, lang }: Props) {
   const mount = useMemo(
     () => ({ slug, organizationId }),
     [slug, organizationId],
   );
   const language = useI18n();
-  useEffect(() => {
-    if (language.lang !== lang) void language.setLanguage(lang).catch(onReset);
-  }, [lang, language.lang, language.setLanguage, onReset]);
+  const host = useHostLanguage(language, lang);
   const entry = useMemo(
     () =>
       installation && {
@@ -44,11 +38,36 @@ function Pages({
     [installation],
   );
   return (
-    <Console
-      initialEntry={entry}
-      mount={mount}
-      config={{ apiOrigin: origin, authMode: AuthMode.Logto, logto: undefined }}
-    />
+    <>
+      {host.failed && (
+        <Banner
+          variant={BannerVariant.Danger}
+          role="alert"
+          className="host-language-failed"
+          actions={
+            <Button
+              variant={ButtonVariant.Secondary}
+              size={ButtonSize.Small}
+              pendingAnnouncement={language.t("common.loading")}
+              onClick={host.retry}
+            >
+              {language.t("common.tryAgain")}
+            </Button>
+          }
+        >
+          {language.t("language.failed")}
+        </Banner>
+      )}
+      <Console
+        initialEntry={entry}
+        mount={mount}
+        config={{
+          apiOrigin: origin,
+          authMode: AuthMode.Logto,
+          logto: undefined,
+        }}
+      />
+    </>
   );
 }
 
