@@ -269,7 +269,17 @@ export function BillingSection() {
       showsFullError(usage)
     ) {
       usageBody = (
-        <ErrorNotice error={usage.error} onRetry={() => void usage.refetch()} />
+        <ErrorNotice
+          error={usage.error}
+          onRetry={() =>
+            // A mismatch means the cached status names another account than the
+            // usage read. Another read of usage cannot resolve it, so read the
+            // status again: its account ID selects the usage to load.
+            void (usageAccountMismatch
+              ? invalidateServices(queryClient, BillingService)
+              : usage.refetch())
+          }
+        />
       );
     } else {
       const data = usage.data;
