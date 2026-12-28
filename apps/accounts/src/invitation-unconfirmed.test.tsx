@@ -10,6 +10,7 @@ import {
 import { Code, ConnectError } from "@connectrpc/connect";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import { ACCOUNT_ID, createFakeApi, type FakeApi } from "./testing/fake-api.ts";
+import { createDeferralRegistry } from "./testing/form-submit-deferral.ts";
 import { renderApp, settle } from "./testing/render.tsx";
 
 /**
@@ -19,8 +20,11 @@ import { renderApp, settle } from "./testing/render.tsx";
  */
 
 const EMAIL = "guest@example.com";
-const UNCONFIRMED =
-  "We could not confirm that the invitation was sent. If the address is in the pending list, revoke it before you invite it again.";
+const deferrals = createDeferralRegistry();
+
+function unconfirmedNotice(email: string) {
+  return `We could not confirm that the invitation to ${email} was sent. If the address is in the pending list, revoke that invitation before you invite the address again.`;
+}
 
 function unavailable() {
   return new ConnectError(
@@ -43,13 +47,17 @@ async function openMembers(api: FakeApi) {
   await screen.findByText("No pending invitations");
 }
 
-async function invite() {
-  await click(screen.getByRole("button", { name: "Invite by email" }));
+async function typeEmail(value: string) {
   await act(async () => {
     fireEvent.input(screen.getByRole("textbox", { name: "Email" }), {
-      target: { value: EMAIL },
+      target: { value },
     });
   });
+}
+
+async function invite(email = EMAIL) {
+  await click(screen.getByRole("button", { name: "Invite by email" }));
+  await typeEmail(email);
   await click(screen.getByRole("button", { name: "Send invitation" }));
 }
 
@@ -74,8 +82,10 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  deferrals.releaseAll();
+  await settle();
 });
 
 test("shows a saved invitation after an unconfirmed send and revokes it", async () => {
@@ -85,7 +95,7 @@ test("shows a saved invitation after an unconfirmed send and revokes it", async 
 
   await invite();
 
-  expect(dialogAlert()).toContain(UNCONFIRMED);
+  expect(dialogAlert()).toContain(unconfirmedNotice(EMAIL));
   expect(screen.queryByText(`Invitation sent to ${EMAIL}.`)).toBeNull();
 
   await closeDialog();
@@ -108,12 +118,53 @@ test("shows no invitation when a failed request saved none", async () => {
 
   await invite();
 
-  expect(dialogAlert()).toContain(UNCONFIRMED);
+  expect(dialogAlert()).toContain(unconfirmedNotice(EMAIL));
   await closeDialog();
   expect(screen.getByText("No pending invitations")).toBeTruthy();
   expect(
     screen.queryByRole("list", { name: "Pending invitations" }),
   ).toBeNull();
+});
+
+test("names the submitted address when the draft changes during an unconfirmed send", async () => {
+  const api = createFakeApi();
+  const submitted = "submitted@example.test";
+  const draft = "other-pending@example.test";
+  api.accounts.get(ACCOUNT_ID)!.invitations = [];
+  api.addInvitationToken("token", ACCOUNT_ID, BillingAccountRole.VIEWER, draft);
+  renderApp(`/billing/${ACCOUNT_ID}/members`, { api });
+  await screen.findByText(draft);
+  const held = deferrals.deferNextCall(api, "CreateInvitation");
+  api.nextInvitationFault = unavailable();
+
+  await invite(`\u00a0${submitted}\u00a0`);
+  const send = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Send invitation",
+  });
+  expect(send.disabled).toBe(true);
+  const field = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "Email",
+  });
+  expect(field.disabled).toBe(false);
+  await typeEmail(draft);
+  held.release();
+  await settle();
+
+  expect(dialogAlert()).toBe(unconfirmedNotice(submitted));
+  expect(field.value).toBe(draft);
+  expect(send.disabled).toBe(false);
+  expect(
+    api.calls
+      .filter(({ method }) => method === "CreateInvitation")
+      .map(({ request }) => request.email),
+  ).toEqual([submitted]);
+  expect(screen.queryByText(`Invitation sent to ${submitted}.`)).toBeNull();
+
+  await closeDialog();
+  for (const address of [submitted, draft]) {
+    const row = within(pendingList()).getByText(address).closest("li")!;
+    expect(within(row).getByRole("button", { name: "Revoke" })).toBeTruthy();
+  }
 });
 
 test("shows the pending invitation that rejects a repeated address", async () => {

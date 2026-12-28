@@ -733,6 +733,7 @@ h1[tabindex="-1"]:focus {
 
 .notice p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 /* A notice above loaded content (a failed refetch) keeps a gap to it. */
