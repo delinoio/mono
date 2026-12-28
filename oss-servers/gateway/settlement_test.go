@@ -122,6 +122,66 @@ func TestSettlementGeminiEmbedContentEstimate(t *testing.T) {
 	}
 }
 
+func TestManagementReconciliationEligibility(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name     string
+		price    metering.Price
+		result   native.Result
+		basis    metering.Basis
+		noHold   bool
+		eligible bool
+	}{
+		{name: "provider", result: native.Result{Status: 200, Body: []byte(`{"usage":{"cost":0.000004}}`)}, basis: metering.Reported},
+		{name: "free", price: metering.Price{Free: true}, result: native.Result{Status: 200}, basis: metering.Free},
+		{name: "estimated", price: metering.Price{InputUSD: "0.000001", OutputUSD: "0.000001"}, result: native.Result{Status: 200}, basis: metering.EstimateOnly},
+		{name: "unpriced", result: native.Result{Status: 200}, basis: metering.Unknown, eligible: true},
+		{name: "unpriced with no hold", result: native.Result{Status: 200}, basis: metering.Unknown, noHold: true},
+		{name: "uncertain free", price: metering.Price{Free: true}, result: native.Result{Status: 504, Uncertain: true}, basis: metering.Free, eligible: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newSettlement(t)
+			f.p = test.price
+			if err := f.finish(test.result); err != nil {
+				t.Fatal(err)
+			}
+			if record := f.s.Usage.Records["ws"]["request"]; record.Basis != test.basis {
+				t.Fatalf("basis = %q, want %q", record.Basis, test.basis)
+			}
+			if test.noHold {
+				delete(f.s.Ledger.Active, "request")
+			}
+			for action, input := range map[string]string{
+				"request.get":  `{"ID":"request"}`,
+				"request.list": `{}`,
+				"usage.list":   `{"Provider":"provider"}`,
+			} {
+				out, err := f.g.dispatchManagement(&f.s, "owner", "ws", action, json.RawMessage(input), preparation{}, f.now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if action == "request.get" {
+					out = []any{out}
+				}
+				encoded, err := json.Marshal(out)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var rows []struct {
+					ID                     string
+					ReconciliationEligible *bool
+				}
+				if err := json.Unmarshal(encoded, &rows); err != nil {
+					t.Fatal(err)
+				}
+				if len(rows) != 1 || rows[0].ID != "request" || rows[0].ReconciliationEligible == nil || *rows[0].ReconciliationEligible != test.eligible {
+					t.Fatalf("%s: got %s, want request with eligibility %t", action, encoded, test.eligible)
+				}
+			}
+		})
+	}
+}
+
 func TestSettlementUncertainAndReconcile(t *testing.T) {
 	t.Parallel()
 	for _, test := range []string{"uncertain", "unpriced", "lost", "blocked"} {

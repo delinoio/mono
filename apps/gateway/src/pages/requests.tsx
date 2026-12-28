@@ -129,6 +129,11 @@ export function RequestsPage({
     selectedTrace ?? selectedMatch ?? (directLookup ? null : matches[0]);
   const showInspector = Boolean(activeRow) || showSelectedDetail;
   const attempts = asArray<Values>(activeRow?.Attempts);
+  const settlementId =
+    activeRow?.ReconciliationEligible === true &&
+    typeof activeRow.ID === "string"
+      ? activeRow.ID
+      : "";
 
   function resetFilters() {
     setFilter("");
@@ -492,20 +497,21 @@ export function RequestsPage({
 
                     <div className="card-footer-row">
                       <div className="row">
-                        {canOperate("usage.reconcile", permissions) && (
-                          <button
-                            type="button"
-                            className="small"
-                            onClick={() =>
-                              open({
-                                action: "usage.reconcile",
-                                initial: { ID: String(activeRow.ID ?? "") },
-                              })
-                            }
-                          >
-                            {t("requests.settleCharge")}
-                          </button>
-                        )}
+                        {settlementId &&
+                          canOperate("usage.reconcile", permissions) && (
+                            <button
+                              type="button"
+                              className="small"
+                              onClick={() =>
+                                open({
+                                  action: "usage.reconcile",
+                                  initial: { ID: settlementId },
+                                })
+                              }
+                            >
+                              {t("requests.settleCharge")}
+                            </button>
+                          )}
                         {canOperate("video.cancel", permissions) && (
                           <button
                             type="button"
