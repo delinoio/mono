@@ -432,7 +432,7 @@ func (g *Guest) follow(ctx context.Context, e *Exec, offset int64, send func(*v1
 			offset = e.retained
 			ev = &v1.DevSessionExecEvent{Event: &v1.DevSessionExecEvent_OutputTruncated{OutputTruncated: &v1.DevSessionExecOutputTruncated{StdoutOffset: offset}}}
 		} else if rest := e.stdout[min(offset-e.retained, int64(len(e.stdout))):]; len(rest) > 0 {
-			rest = bytes.Clone(rest[:min(len(rest), 64<<10)])
+			rest = bytes.Clone(rest[:min(len(rest), g.f.stdoutChunkSize)])
 			ev = &v1.DevSessionExecEvent{Event: &v1.DevSessionExecEvent_Stdout{Stdout: &v1.DevSessionExecOutput{Offset: offset, Data: rest}}}
 			offset += int64(len(rest))
 		} else if e.exited != nil {
@@ -469,12 +469,13 @@ func (f *Fake) ReadDevSessionFile(ctx context.Context, r *connect.Request[v1.Rea
 	f.mu.Lock()
 	full, ok := g.files[g.resolve(r.Msg.Path)]
 	data := bytes.Clone(full)
+	chunkSize := int64(f.fileChunkSize)
 	f.mu.Unlock()
 	if !ok {
 		return connect.NewError(connect.CodeNotFound, errors.New("file not found"))
 	}
 	for offset := min(r.Msg.Offset, int64(len(data))); offset < int64(len(data)); {
-		n := min(int64(len(data))-offset, 1<<20)
+		n := min(int64(len(data))-offset, chunkSize)
 		if err := s.Send(&v1.ReadDevSessionFileResponse{Event: &v1.ReadDevSessionFileResponse_Chunk{Chunk: &v1.DevSessionFileChunk{Offset: offset, Data: data[offset : offset+n]}}}); err != nil {
 			return err
 		}

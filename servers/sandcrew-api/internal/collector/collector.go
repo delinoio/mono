@@ -333,7 +333,10 @@ func (c *Collector) recover(ctx context.Context, cur *sessions.Session, cause me
 	}
 	err := sandrun.ReadFile(ctx, c.Svc.SandRun, cur.Dev(), cur.StatePath("events.jsonl"), offset, func(chunk []byte) error {
 		return replay.write(chunk, func(l line) error {
-			p := parse(l)
+			p, _, err := c.ingestLine(ctx, l, metrics.Replay, apply)
+			if err != nil || p == nil {
+				return err
+			}
 			if p.bad {
 				if err := apply(); err != nil {
 					return err
@@ -449,25 +452,65 @@ func (c *Collector) truncated(ctx context.Context, offset int64) error {
 
 const batchEvents = 200
 
+const largeLineBytes = 1 << 20
+
+// One permit covers decoding and storing large lines across all collectors.
+var largeLinePermit = make(chan struct{}, 1)
+
+// ingestLine returns a parsed line for the caller to handle, or nil when a
+// large logged event was stored on its own. The flush closes the previous
+// batch before this collector waits for the permit.
+func (c *Collector) ingestLine(ctx context.Context, l line, source metrics.Source, flush func() error) (*parsed, bool, error) {
+	if len(l.data) <= largeLineBytes {
+		return parse(l), false, nil
+	}
+	if err := flush(); err != nil {
+		return nil, false, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	case largeLinePermit <- struct{}{}:
+	}
+	defer func() { <-largeLinePermit }()
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	p := parse(l)
+	if p.bad || p.stdoutOnly() {
+		// Only diagnostic metadata remains, so unrelated work can run
+		// after the permit is released.
+		return p, false, nil
+	}
+	gap, err := c.store(ctx, []*parsed{p}, source)
+	return nil, gap, err
+}
+
 // stdout applies one output chunk. Lines share a transaction until one of
 // them needs work outside of it.
 func (c *Collector) stdout(ctx context.Context, data []byte) (outcome, error) {
 	var batch []*parsed
 	why := streamRotated
 	errEnd := errors.New("stream end")
+	endOnGap := func(gap bool, err error) error {
+		if err == nil && gap {
+			why, err = streamGap, errEnd
+		}
+		return err
+	}
 	apply := func() error {
 		if len(batch) == 0 {
 			return nil
 		}
 		gap, err := c.store(ctx, batch, metrics.Stream)
 		batch = nil
-		if err == nil && gap {
-			why, err = streamGap, errEnd
-		}
-		return err
+		return endOnGap(gap, err)
 	}
 	err := c.split.write(data, func(l line) error {
-		p := parse(l)
+		p, gap, err := c.ingestLine(ctx, l, metrics.Stream, apply)
+		if p == nil || err != nil {
+			return endOnGap(gap, err)
+		}
 		if !p.bad && !p.stdoutOnly() {
 			batch = append(batch, p)
 			if len(batch) >= batchEvents {

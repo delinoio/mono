@@ -119,6 +119,78 @@ func TestLineLimit(t *testing.T) {
 	}
 }
 
+func TestLargeLinesAcrossCollectors(t *testing.T) {
+	e := newEnv(t).setup()
+	e.fake.SetOutputChunkSize(4 << 20)
+	guests := e.manual()
+	replay, replayGuest := e.idleSession(guests)
+	live, liveGuest := e.idleSession(guests)
+	small, smallGuest := e.idleSession(guests)
+	replayLast, liveLast, smallLast := e.sequence(replay.SessionId), e.sequence(live.SessionId), e.sequence(small.SessionId)
+	e.stop()
+	largeText := strings.Repeat("L", 1<<20)
+	replayed := replayGuest.g.Emit(replayGuest.x, sandrunfake.LogOnly, says(largeText+"r1"), says(largeText+"r2"))
+
+	// Hold the first replay event's insert while other collectors receive data.
+	e.exec(fmt.Sprintf(`CREATE FUNCTION hold_large_replay() RETURNS trigger AS $$
+BEGIN
+  IF NEW.session_id = '%s' AND NEW.sequence = %d THEN
+    PERFORM pg_advisory_xact_lock(8674);
+  END IF;
+  RETURN NEW;
+END; $$ LANGUAGE plpgsql;
+CREATE TRIGGER hold_large_replay BEFORE INSERT ON transcript_tail
+FOR EACH ROW EXECUTE FUNCTION hold_large_replay();`, replay.SessionId, replayLast+1))
+	tx, err := e.db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err := tx.Exec(t.Context(), "SELECT pg_advisory_xact_lock(8674)"); err != nil {
+		t.Fatal(err)
+	}
+	e.start()
+	e.eventually("a blocked replay insert", func() bool {
+		return scalar[bool](e, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory'
+AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND classid=0 AND objid=8674 AND NOT granted)`)
+	})
+	streamed := liveGuest.emit(says("before"), says(largeText+"s1"), says(largeText+"s2"), says("after"))
+	smallGuest.emit(smallGuest.sized(t, 1<<20))
+	e.eventually("the small batch before waiting and the other session's 1 MiB line", func() bool {
+		return e.sequence(live.SessionId) >= liveLast+1 && e.sequence(small.SessionId) == smallLast+1
+	})
+	e.quiet("the live large line stored before the replay permit was released", func() bool {
+		return e.sequence(live.SessionId) != liveLast+1
+	})
+
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.eventually("both streams and their persisted positions", func() bool {
+		return e.sequence(replay.SessionId) == replayLast+2 && e.sequence(live.SessionId) == liveLast+4 &&
+			e.offset(live.SessionId) == int64(streamed.LogEndOffset)
+	})
+	for _, scenario := range []struct {
+		id             string
+		last           int
+		logEnd         uint64
+		expectedSuffix []string
+	}{
+		{replay.SessionId, replayLast, replayed.LogEndOffset, []string{"r1", "r2"}},
+		{live.SessionId, liveLast, streamed.LogEndOffset, []string{"before", "s1", "s2", "after"}},
+	} {
+		if got := scalar[int64](e, "SELECT log_end_offset FROM sessions WHERE session_id=$1", scenario.id); got != int64(scenario.logEnd) {
+			t.Fatalf("log end offset = %d, want %d", got, scenario.logEnd)
+		}
+		for i, event := range e.events(alice, scenario.id)[scenario.last:] {
+			text := event.GetAgentMessageChunk().GetContent().GetText()
+			if !strings.HasSuffix(text, scenario.expectedSuffix[i]) {
+				t.Fatalf("unexpected text at sequence %d", event.Sequence)
+			}
+		}
+	}
+}
+
 // The bounded form of an oversize bridge event is an ordinary event.
 func TestBoundedEvent(t *testing.T) {
 	for _, path := range []string{"STREAM", "REPLAY"} {
