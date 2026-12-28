@@ -153,6 +153,37 @@ const openGeneral = () => openSection("General & Policy");
 
 describe("agent version policy during a refresh", () => {
   test(
+    "focuses the invalid pinned version after each blank save",
+    async () => {
+      const { render, state } = controlPlane();
+      render();
+      await screen.findByRole("radio", { name: DEFAULT }, WAIT);
+      await selectMode(PIN);
+      expect(document.activeElement).not.toBe(input());
+
+      await save();
+      expect(input().getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(input());
+      expect(state.saves).toHaveLength(0);
+
+      // A repeated attempt leaves the state as it is and still moves the focus.
+      saveButton().focus();
+      await save();
+      expect(document.activeElement).toBe(input());
+      expect(state.saves).toHaveLength(0);
+
+      // Typing and a later render keep the focus where the user put it.
+      await editVersion("1.4.2");
+      saveButton().focus();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(document.activeElement).toBe(saveButton());
+    },
+    2 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
     "keeps both edited values, sends them on save and clears the saved draft",
     async () => {
       const { render, refresh, serverChange, state } = controlPlane();
