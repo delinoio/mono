@@ -128,6 +128,40 @@ func TestBatchLinks(t *testing.T) {
 	}
 }
 
+func TestBatchCompletionDeadline(t *testing.T) {
+	var s State
+	file := create(t, &s, alice, File, "a", "raw")
+	submit := prepare(t, &s, alice, "POST", "/v1/batches", fmt.Sprintf(`{"input_file_id":%q}`, file))
+	deadline := now.Add(time.Minute)
+	raw := fmt.Sprintf(`{"id":"batch-1","input_file_id":"raw","expires_at":%d}`, deadline.Unix())
+	row := result(t, &s, alice, submit, "a", raw)
+	if row["expires_at"] != json.Number(fmt.Sprint(deadline.Unix())) {
+		t.Fatal(row)
+	}
+	path := "/v1/batches/" + row["id"].(string)
+	after := deadline.Add(time.Second)
+	s.Purge(after)
+	read, err := s.Prepare(alice, "GET", path, "", nil, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Response(alice, read, "a", []byte(raw), after); err != nil {
+		t.Fatal(err)
+	}
+	for _, stamp := range []string{`"1800000060"`, `1800000060.5`, `9223372036854775808`} {
+		raw := fmt.Sprintf(`{"id":"batch-1","expires_at":%s}`, stamp)
+		if _, err := s.Response(alice, read, "a", []byte(raw), after); err != ErrInvalid {
+			t.Fatal(stamp, err)
+		}
+	}
+	// A later grant without its own deadline cannot extend the stored cap.
+	g := alice
+	g.Expires = time.Time{}
+	if _, err := s.Prepare(g, "GET", path, "", nil, alice.Expires); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+}
+
 func TestResponsesReplayAndCrossAccount(t *testing.T) {
 	var s State
 	q := prepare(t, &s, alice, "POST", "/v1/responses", `{"stream":true}`)

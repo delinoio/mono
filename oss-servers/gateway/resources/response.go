@@ -175,7 +175,11 @@ func (s *stateRewriter) item(g Grant, q Request, account string, data map[string
 		if err != nil {
 			return ErrInvalid
 		}
-		r.Expires = earliest(r.Expires, time.Unix(seconds, 0))
+		// A batch's expires_at is its processing deadline. The batch can
+		// still report results and usage after that deadline.
+		if q.kind != Batch {
+			r.Expires = earliest(r.Expires, time.Unix(seconds, 0))
+		}
 	}
 	if q.kind == Video {
 		status, _ := data["status"].(string)
