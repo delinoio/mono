@@ -596,9 +596,13 @@ const rustInputs = new Set([
 export function isRustInput(path) {
   return (
     rustInputs.has(path) ||
-    // The SandFlow worker builds its RPC types from these schemas.
+    // The SandFlow worker builds its RPC types from these schemas and from
+    // the schemas that they import; plan.test.mjs reads the list in
+    // `worker/build.rs`. It compiles only some of the Accounts schemas.
     /^protos\/delino\/(sandflow|sandrun|sandcrew)\/v1\/.*\.proto$/.test(path) ||
-    path === "protos/delino/accounts/v1/organization.proto" ||
+    /^protos\/delino\/accounts\/v1\/(billing_account|organization|usage)\.proto$/.test(
+      path,
+    ) ||
     path.endsWith(".rs") ||
     /(^|\/)Cargo\.(toml|lock)$/.test(path) ||
     /(^|\/)src-tauri\/|^crates\/tauri-plugin-[^/]+\//.test(path)
