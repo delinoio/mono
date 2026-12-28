@@ -110,6 +110,16 @@ export function AppShellNavProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Browser Back and Forward change the page under the modal drawer, so close
+  // it to make the restored page visible and operable. The product that owns an
+  // externally bridged drawer handles this itself.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const close = () => setOpen(false);
+    window.addEventListener("popstate", close);
+    return () => window.removeEventListener("popstate", close);
+  }, []);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onRegister = (event: Event) => {
