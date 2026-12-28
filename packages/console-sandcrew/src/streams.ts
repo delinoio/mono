@@ -120,15 +120,23 @@ export function useStream(
         };
         armIdleTimer();
         try {
-          await openRef.current(
-            attemptController.signal,
-            () => {
-              attempt = 0;
-              setError(undefined);
-              setStatus(StreamStatus.Live);
-            },
-            armIdleTimer,
-          );
+          try {
+            await openRef.current(
+              attemptController.signal,
+              () => {
+                attempt = 0;
+                setError(undefined);
+                setStatus(StreamStatus.Live);
+              },
+              armIdleTimer,
+            );
+          } finally {
+            // The stream is over. Stop its idle timer before any wait below:
+            // the cleanup cancels a wait without settling it, so no code after
+            // a wait is sure to run.
+            clearTimeout(idleTimer);
+            signal.removeEventListener("abort", abortAttempt);
+          }
           // A callback usually returns quietly when it sees the abort, so the
           // cancelled attempt is not a clean end.
           if (idle) throw new ConnectError("stream idle", Code.Unavailable);
@@ -150,9 +158,6 @@ export function useStream(
           setStatus(StreamStatus.Reconnecting);
           await wait(reconnectDelayMs(attempt));
           attempt++;
-        } finally {
-          clearTimeout(idleTimer);
-          signal.removeEventListener("abort", abortAttempt);
         }
       }
     })();
