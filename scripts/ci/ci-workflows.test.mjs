@@ -1058,6 +1058,7 @@ test("Linux Go jobs test each package once and propagate errors", (t) => {
     assert.deepEqual(result.stdout.trim().split("\n").slice(1), [
       "test",
       "-count=1",
+      "-timeout=15m",
       ...groups[shard].map((path) => prefix + path),
     ]);
   }
