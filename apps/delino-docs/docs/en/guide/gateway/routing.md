@@ -221,11 +221,13 @@ The request log shows each attempt with its status, its duration and the next pr
 
 The gateway records the result of each real attempt per provider and model.
 
-- After 3 consecutive failures (server errors or timeouts), the model is unhealthy. The gateway refuses its routes with the reason `provider_unhealthy`.
+- After 3 consecutive failures (server errors or timeouts), the model is unhealthy. The gateway then refuses its routes with the reason `provider_unhealthy` for a while.
 - After a refused provider key or an exhausted account, the gateway [blocks the key](#blocked-keys) for a while. The reason is `key_unavailable`. These results do not count as model failures.
 - If the provider reports its remaining quota in the response headers, the gateway refuses a route without enough quota until the reset time. The reason is `quota_exhausted`. If the gateway cannot read the reset time, it ignores the quota after one minute.
 
-**An unhealthy model recovers only through a successful health probe.** It does not recover with time alone, and without probes the model stays unavailable. Probes are off by default. Turn them on before you use an alias in production:
+**An unhealthy model gets another try after a cooldown.** The cooldown starts at the last failure and lasts one minute, or the value of `Health.KeyCooldown`. Then one request tries the model. If this trial fails, the next cooldown is twice as long, up to 1 hour. The model is healthy again after `Health.Recoveries` successes. While every route that could serve a request is waiting in this way, the gateway answers with status 429, the code `rate_limit` and `Retry-After`, without calling a provider. In version 0.7.1 and earlier, time alone does not restore a model, and only a successful health probe does.
+
+A health probe can restore a model before a request has to try it. Probes are off by default. To turn them on:
 
 1. Add `/v1/models` to the provider's `Operations`. The probe reads this path and looks for the model ID in the list.
 2. Set a probe interval in the [workspace configuration](/guide/gateway/configuration). Durations are in nanoseconds. This example probes each model every 30 seconds:
@@ -238,9 +240,9 @@ The gateway records the result of each real attempt per provider and model.
      KeyCooldown: 60000000000
    ```
 
-A probe requires a model list in the OpenAI format with bearer authentication, and it never uses a provider key that has a `Users` or `Keys` restriction. If the workspace policy restricts `CIDRs`, the list must contain `127.0.0.1`, because the probe uses this address. The native Anthropic and Gemini APIs do not have such a list. For these providers, do not add `/v1/models`, because the refused probe would block the key. Set `Failures` to a high number instead, for example `1000000`.
+A probe requires a model list in the OpenAI format with bearer authentication, and it never uses a provider key that has a `Users` or `Keys` restriction. If the workspace policy restricts `CIDRs`, the list must contain `127.0.0.1`, because the probe uses this address. The native Anthropic and Gemini APIs do not have such a list. For these providers, do not add `/v1/models`, because the refused probe would block the key.
 
-If a model is already unhealthy and you cannot use probes, register the same endpoint as a provider with a new name, add its key, and bind the routes to it.
+In version 0.7.1 and earlier, set `Failures` to a high number, for example `1000000`, for providers that you cannot probe. If a model is already unhealthy and you cannot use probes, register the same endpoint as a provider with a new name, add its key, and bind the routes to it.
 
 ### Blocked provider keys {#blocked-keys}
 

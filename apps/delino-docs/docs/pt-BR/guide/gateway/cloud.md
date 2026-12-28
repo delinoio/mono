@@ -100,7 +100,7 @@ A CLI não usa `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` nem `DELINO_GA
 - Você pode criar equipes, espaços de trabalho e [tokens de serviço](#service-tokens). O proprietário administra todos os produtos. Em **Configurações** → **Permissões**, ele concede acesso por produto aos demais membros, inclusive aos administradores da organização.
 - Os seguintes recursos não estão disponíveis: backup e restauração, execuções de agentes, rotação programada de chaves, webhooks, status público, extratos de provedores e login via OIDC.
 - Você pode alterar toda a [configuração do espaço de trabalho](/pt-BR/guide/gateway/configuration) com `config.preview`, `config.apply`, `config.history` e `config.rollback`. Cada provedor dessa configuração deve ser simulado ou usar uma origem aprovada e exigir uma chave. O comando `config.import` remove os demais endpoints e emite um aviso.
-- O valor de `Health.ProbeInterval` deve ser 0 ou, no mínimo, um minuto. Sem verificações de integridade, um [modelo não íntegro](/pt-BR/guide/gateway/routing#health) não se recupera.
+- O valor de `Health.ProbeInterval` deve ser 0 ou, no mínimo, um minuto. Sem verificações de integridade, um [modelo não íntegro](/pt-BR/guide/gateway/routing#health) só se recupera por meio de uma solicitação posterior.
 - Uma regra de monitoramento não pode ter um `Destination`. Consulte os [alertas registrados](/pt-BR/guide/gateway/monitoring#recorded-alerts) com `monitor.get` e a integridade dos provedores com `status.get`.
 
 Os detalhes das solicitações são mantidos por 30 dias. Os registros de uso e as entradas de auditoria são mantidos por 365 dias.
@@ -133,7 +133,7 @@ Com o Hybrid, sua instalação continua processando todas as solicitações e ma
 ### Conectar uma instalação
 
 1. Configure os provedores, as chaves dos provedores e as rotas na sua instalação. Mantenha a [sessão de gerenciamento local](/pt-BR/guide/gateway/cli#session) em `DELINO_GATEWAY_TOKEN` e `DELINO_GATEWAY_WORKSPACE` e o token da nuvem em `DELINO_GATEWAY_CLOUD_TOKEN`.
-2. Registre a instalação. O nome serve para as pessoas a identificarem. Cada uma das suas instalações precisa de um nome próprio até que você a revogue. O Gateway Cloud também limita o número de instalações de cada conta, incluindo as revogadas.
+2. Registre a instalação. O nome serve para as pessoas a identificarem e pode ter até 128 bytes. Cada uma das suas instalações precisa de um nome próprio até que você a revogue. O Gateway Cloud também limita o número de instalações de cada conta, incluindo as revogadas.
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"

@@ -221,11 +221,13 @@ El registro de solicitudes muestra cada intento con su estado, su duración y el
 
 La puerta de enlace registra el resultado de cada intento real para cada proveedor y modelo.
 
-- Después de 3 fallos consecutivos (errores del servidor o tiempos de espera agotados), el modelo se considera en mal estado. La puerta de enlace rechaza sus rutas con el motivo `provider_unhealthy`.
+- Después de 3 fallos consecutivos (errores del servidor o tiempos de espera agotados), el modelo se considera en mal estado. La puerta de enlace rechaza entonces sus rutas durante un tiempo con el motivo `provider_unhealthy`.
 - Si se rechaza una clave de proveedor o se agotan los recursos de una cuenta, la puerta de enlace [bloquea la clave](#blocked-keys) durante un tiempo. El motivo es `key_unavailable`. Estos resultados no cuentan como fallos del modelo.
 - Si el proveedor comunica su cuota restante en los encabezados de la respuesta, la puerta de enlace rechaza las rutas sin cuota suficiente hasta el momento del restablecimiento. El motivo es `quota_exhausted`. Si la puerta de enlace no puede leer el momento del restablecimiento, ignora la cuota al cabo de un minuto.
 
-**Un modelo en mal estado solo se recupera cuando se completa correctamente una comprobación de estado.** No se recupera con el paso del tiempo y, sin comprobaciones, el modelo sigue sin estar disponible. Las comprobaciones están desactivadas de forma predeterminada. Actívelas antes de usar un alias en producción:
+**Un modelo en mal estado se vuelve a probar tras un tiempo de espera.** La espera empieza con el último fallo y dura un minuto, o el valor de `Health.KeyCooldown`. Después, una solicitud prueba el modelo. Si la prueba falla, la siguiente espera dura el doble, hasta un máximo de 1 hora. El modelo vuelve a estar en buen estado tras `Health.Recoveries` éxitos. Mientras todas las rutas que podrían atender una solicitud esperan de este modo, la puerta de enlace responde con el estado 429, el código `rate_limit` y `Retry-After`, sin llamar a ningún proveedor. En la versión 0.7.1 y anteriores, el paso del tiempo no basta para recuperar un modelo; solo lo recupera una comprobación de estado correcta.
+
+Una comprobación de estado puede recuperar un modelo antes de que una solicitud tenga que probarlo. Las comprobaciones están desactivadas de forma predeterminada. Para activarlas:
 
 1. Añada `/v1/models` a las `Operations` del proveedor. La comprobación lee esta ruta y busca el ID del modelo en la lista.
 2. Defina un intervalo de comprobación en la [configuración del espacio de trabajo](/es/guide/gateway/configuration). Las duraciones se expresan en nanosegundos. En este ejemplo, se comprueba cada modelo cada 30 segundos:
@@ -238,9 +240,9 @@ La puerta de enlace registra el resultado de cada intento real para cada proveed
      KeyCooldown: 60000000000
    ```
 
-Una comprobación requiere una lista de modelos en el formato de OpenAI, con autenticación de tipo bearer, y nunca usa una clave de proveedor que tenga una restricción de `Users` o `Keys`. Si la política del espacio de trabajo restringe los `CIDRs`, la lista debe incluir `127.0.0.1`, ya que la comprobación usa esta dirección. Las API nativas de Anthropic y Gemini no tienen una lista de este tipo. Para estos proveedores, no añada `/v1/models`, porque el rechazo de la comprobación bloquearía la clave. En su lugar, asigne a `Failures` un número alto, por ejemplo, `1000000`.
+Una comprobación requiere una lista de modelos en el formato de OpenAI, con autenticación de tipo bearer, y nunca usa una clave de proveedor que tenga una restricción de `Users` o `Keys`. Si la política del espacio de trabajo restringe los `CIDRs`, la lista debe incluir `127.0.0.1`, ya que la comprobación usa esta dirección. Las API nativas de Anthropic y Gemini no tienen una lista de este tipo. Para estos proveedores, no añada `/v1/models`, porque el rechazo de la comprobación bloquearía la clave.
 
-Si un modelo ya está en mal estado y usted no puede usar las comprobaciones, registre el mismo endpoint como proveedor con un nombre nuevo, añada su clave y vincule las rutas a ese proveedor.
+En la versión 0.7.1 y anteriores, asigne a `Failures` un número alto, por ejemplo, `1000000`, en los proveedores que no pueda comprobar. Si un modelo ya está en mal estado y usted no puede usar las comprobaciones, registre el mismo endpoint como proveedor con un nombre nuevo, añada su clave y vincule las rutas a ese proveedor.
 
 ### Claves de proveedor bloqueadas {#blocked-keys}
 

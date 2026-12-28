@@ -97,6 +97,8 @@ delino-gateway account connect openrouter --name router --pool plans --oauth \
   --key-limit 20 --key-expiration 30-days
 ```
 
+`--key-limit` 和 `--key-expiration` 只为 OpenRouter 登录设置值。在高于 0.7.3 的版本中，如果密钥来自其他方式，命令会拒绝这两个选项，并且不保存任何内容。
+
 在远程计算机上，请添加 `--no-callback`，然后输入 OpenRouter 显示的代码。
 
 ### 连接多个账号 {#batch}
@@ -115,6 +117,8 @@ go-1=<provider-key>
 ```
 
 请在受保护的位置创建该文件，并在使用后将其删除。
+
+在高于 0.7.3 的版本中，如果中断命令，它不会再发起调用，并将其余每个账号列为 `failed`，代码为 `not_attempted`。
 
 ## 更改账号池 {#pool}
 

@@ -86,26 +86,26 @@ Queue:
 
 ## ワークスペースの設定項目 {#settings}
 
-| 設定項目                       | デフォルト | 意味                                                                                                                               |
-| ------------------------------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `Providers`                    | なし       | 名前別の[プロバイダー](/ja/guide/gateway/providers#fields)。                                                                       |
-| `Aliases`                      | なし       | 名前別の[エイリアス](/ja/guide/gateway/routing#route-fields)。                                                                     |
-| `Pools`                        | なし       | 名前別の[自分のアカウントのプール](/ja/guide/gateway/account-pools#pool)。ほかの人のプールは追加も変更もできません。               |
-| `DefaultAlias`                 | なし       | [モデルが指定されていない](/ja/guide/gateway/inference-api#model)リクエストに使用するエイリアス。                                  |
-| `Policy`                       | なし       | ワークスペースの[ポリシー](/ja/guide/gateway/policies)。                                                                           |
-| `Keys`, `Customers`            | なし       | 仮想キー ID 別および顧客 ID 別のポリシー。                                                                                         |
-| `Queue`                        | オフ       | 同時実行数の上限を超えたリクエストの[キュー](/ja/guide/gateway/policies#queue)。                                                   |
-| `Health.Failures`              | 3          | モデルを[異常](/ja/guide/gateway/routing#health)と判定するまでの連続失敗回数。                                                     |
-| `Health.Recoveries`            | 1          | モデルを再び正常と判定するまでの連続成功回数。                                                                                     |
-| `Health.ProbeInterval`         | 0（オフ）  | プローブの実行間隔（ナノ秒）。                                                                                                     |
-| `Health.KeyCooldown`           | 1 分       | [プロバイダーキーのブロック](/ja/guide/gateway/routing#blocked-keys)の基準時間（ナノ秒）。                                         |
-| `TimeoutSeconds`               | 120        | すべての試行を含むリクエストの制限時間。各ルートにも[独自の制限時間](/ja/guide/gateway/inference-api#limits)があります。           |
-| `FirstSeconds`                 | 0（オフ）  | 各試行の最初の出力までの最大時間。                                                                                                 |
-| `IdleSeconds`                  | 0（オフ）  | ストリームの出力と次の出力の間の最大時間。                                                                                         |
-| `StoreResults`, `CacheSeconds` | オフ       | [結果キャッシュ](#cache)。                                                                                                         |
-| `ResourceSeconds`              | 0（オフ）  | [ファイル、バッチ、動画、保存済みレスポンス](/ja/guide/gateway/inference-api#resources)にアクセスできる最大時間。                  |
-| `ShadowAlias`, `ShadowPercent` | オフ       | [シャドウトラフィック](#shadow)。                                                                                                  |
-| `AllowUnknownPrice`            | `false`    | 料金が設定されていないルートを許可します。これらのリクエストは[精算する](/ja/guide/gateway/usage#settle)まで予算に計上できません。 |
+| 設定項目                       | デフォルト | 意味                                                                                                                                                                       |
+| ------------------------------ | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Providers`                    | なし       | 名前別の[プロバイダー](/ja/guide/gateway/providers#fields)。                                                                                                               |
+| `Aliases`                      | なし       | 名前別の[エイリアス](/ja/guide/gateway/routing#route-fields)。                                                                                                             |
+| `Pools`                        | なし       | 名前別の[自分のアカウントのプール](/ja/guide/gateway/account-pools#pool)。ほかの人のプールは追加も変更もできません。                                                       |
+| `DefaultAlias`                 | なし       | [モデルが指定されていない](/ja/guide/gateway/inference-api#model)リクエストに使用するエイリアス。                                                                          |
+| `Policy`                       | なし       | ワークスペースの[ポリシー](/ja/guide/gateway/policies)。                                                                                                                   |
+| `Keys`, `Customers`            | なし       | 仮想キー ID 別および顧客 ID 別のポリシー。                                                                                                                                 |
+| `Queue`                        | オフ       | 同時実行数の上限を超えたリクエストの[キュー](/ja/guide/gateway/policies#queue)。                                                                                           |
+| `Health.Failures`              | 3          | モデルを[異常](/ja/guide/gateway/routing#health)と判定するまでの連続失敗回数。                                                                                             |
+| `Health.Recoveries`            | 1          | モデルを再び正常と判定するまでの連続成功回数。                                                                                                                             |
+| `Health.ProbeInterval`         | 0（オフ）  | プローブの実行間隔（ナノ秒）。                                                                                                                                             |
+| `Health.KeyCooldown`           | 1 分       | [ブロックされたプロバイダーキー](/ja/guide/gateway/routing#blocked-keys)と[異常状態のモデル](/ja/guide/gateway/routing#health)のクールダウンの基準時間。単位はナノ秒です。 |
+| `TimeoutSeconds`               | 120        | すべての試行を含むリクエストの制限時間。各ルートにも[独自の制限時間](/ja/guide/gateway/inference-api#limits)があります。                                                   |
+| `FirstSeconds`                 | 0（オフ）  | 各試行の最初の出力までの最大時間。                                                                                                                                         |
+| `IdleSeconds`                  | 0（オフ）  | ストリームの出力と次の出力の間の最大時間。                                                                                                                                 |
+| `StoreResults`, `CacheSeconds` | オフ       | [結果キャッシュ](#cache)。                                                                                                                                                 |
+| `ResourceSeconds`              | 0（オフ）  | [ファイル、バッチ、動画、保存済みレスポンス](/ja/guide/gateway/inference-api#resources)にアクセスできる最大時間。                                                          |
+| `ShadowAlias`, `ShadowPercent` | オフ       | [シャドウトラフィック](#shadow)。                                                                                                                                          |
+| `AllowUnknownPrice`            | `false`    | 料金が設定されていないルートを許可します。これらのリクエストは[精算する](/ja/guide/gateway/usage#settle)まで予算に計上できません。                                         |
 
 コンソールにも CLI にも、`DefaultAlias`、`Queue`、`Health`、制限時間、キャッシュ、シャドウトラフィックを設定するほかの方法はありません。このドキュメントで設定してください。
 
