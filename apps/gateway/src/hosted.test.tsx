@@ -78,9 +78,10 @@ beforeEach(() => {
       input: JSON.parse(inputJson),
       init: init!,
     });
-    return Response.json({
-      resultJson: JSON.stringify(results[action] ?? []),
-    });
+    const result = results[action];
+    return result instanceof Response
+      ? result
+      : Response.json({ resultJson: JSON.stringify(result ?? []) });
   });
 });
 
@@ -104,6 +105,47 @@ function open(hash = "") {
   );
   return { onReset, onSignOut };
 }
+
+test.each([
+  {
+    code: "unavailable",
+    status: 503,
+    reason: "Could not verify the result.",
+  },
+  {
+    code: "internal",
+    status: 500,
+    reason: "Request failed. Check its status before retrying.",
+  },
+])(
+  "a hosted team creation failure ($code) keeps the dialog and request ID",
+  async ({ code, status, reason }) => {
+    const onDirectoryFailure = rs.fn();
+    setHost({ ...getHost()!, organizationId: "org-1", onDirectoryFailure });
+    results["team.create"] = Response.json(
+      { code, message: "state_unavailable" },
+      { status, headers: { "X-Request-ID": "team-request-1" } },
+    );
+    const { onReset } = open("#!/access/scopes");
+    fireEvent.click(await screen.findByRole("button", { name: "+ Team" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Create team" }));
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    fireEvent.change(name, { target: { value: "New team" } });
+    const create = dialog.getByRole("button", { name: "Create team" });
+    fireEvent.click(create);
+
+    const alert = await dialog.findByRole("alert");
+    expect(alert.textContent).toContain(reason);
+    expect(alert.textContent).toContain("team-request-1");
+    expect(name).toHaveProperty("value", "New team");
+    expect(create).toHaveProperty("disabled", false);
+    expect(calls.filter(({ action }) => action === "team.create")).toHaveLength(
+      1,
+    );
+    expect(onDirectoryFailure).not.toHaveBeenCalled();
+    expect(onReset).not.toHaveBeenCalled();
+  },
+);
 
 test("a shared console scopes all management calls to its organization", async () => {
   setHost({ ...getHost()!, organizationId: "studio" });

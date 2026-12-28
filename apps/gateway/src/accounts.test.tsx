@@ -347,7 +347,7 @@ test("denied and failed requests stay visible", async () => {
   // A failed refresh keeps the known accounts.
   results["account.usage"] = failed;
   fireEvent.click(button("Refresh"));
-  await screen.findByText(/^Request failed\./);
+  await screen.findByText(/^Could not verify the result\./);
   expect(row("go-1")).toBeTruthy();
   screen.getByText("Stale data. Refresh to check for changes.");
 });
