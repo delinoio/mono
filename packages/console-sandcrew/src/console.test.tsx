@@ -6307,6 +6307,41 @@ describe("chat view", () => {
     }
   });
 
+  test("locks the first message while a restart is pending and unlocks it after a failure", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let fail: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      fail = resolve;
+    });
+    const { transport } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "RestartSessionFromTranscript") {
+          await held;
+          throw new ConnectError("unavailable", Code.Unavailable);
+        }
+        return base.unary(method, ...rest);
+      },
+    });
+    renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`, {
+      transport,
+    });
+    const ended = await screen.findByRole("region", { name: "Session ended" });
+    const field = within(ended).getByRole("textbox", {
+      name: "First message of the new session",
+    }) as HTMLTextAreaElement;
+    await type(field, "Continue");
+    await click(
+      within(ended).getByRole("button", {
+        name: "Start new session from transcript",
+      }),
+    );
+    expect(field.readOnly).toBe(true);
+    await act(async () => fail());
+    await waitFor(() => expect(field.readOnly).toBe(false));
+    expect(field.value).toBe("Continue");
+  });
+
   test("stays on another page when a restart finishes after the user left", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let release: () => void = () => {};

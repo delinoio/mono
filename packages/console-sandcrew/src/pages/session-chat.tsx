@@ -938,6 +938,10 @@ function EndedPanel({
             setError(undefined);
           }}
           error={error === undefined ? undefined : t(error)}
+          // The pending restart carries the submitted text, and a successful
+          // reply leaves this page for the new session. Lock the field so no
+          // edit is accepted and then lost; a failed restart unlocks it.
+          readOnly={restart.isPending}
           rows={3}
         />
         {restart.error ? <ErrorNotice error={restart.error} /> : null}
