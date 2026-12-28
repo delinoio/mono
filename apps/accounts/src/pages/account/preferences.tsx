@@ -103,12 +103,14 @@ export function PreferencesSection() {
   }, [saved, draft.appearance, draft.language, currentI18n]);
 
   // Leaving the page discards an unsaved appearance preview.
-  useEffect(
-    () => () => {
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       restoreSavedAppearance();
-    },
-    [],
-  );
+    };
+  }, []);
 
   const selectedLanguage = draft.language ?? (saved?.language || lang);
   const selectedTimeZone = draft.timeZone ?? (saved?.timeZone || "UTC");
@@ -147,8 +149,9 @@ export function PreferencesSection() {
       });
       // Fields that the user changed after the request started keep their
       // draft for the next save, and the saved value does not replace them on
-      // screen.
-      const latest = latestDraft.current;
+      // screen. After the page is left, no draft stays on screen: leaving
+      // discarded the preview, so the saved value applies.
+      const latest = mountedRef.current ? latestDraft.current : {};
       if (
         latest.appearance === undefined ||
         latest.appearance === selectedAppearance
