@@ -51,6 +51,7 @@
   "input": "Entrée (JSON)",
   "invalidJson": "Saisissez du JSON valide.",
   "inputTooLarge": "L’entrée dépasse 65 536 octets en UTF-8. Raccourcissez-la pour lancer une exécution.",
+  "eventInputTooLarge": "Les données de l’événement dépassent 65 536 octets en UTF-8. Raccourcissez-les pour les envoyer.",
   "start": "Lancer",
   "noRuns": "Aucune exécution pour le moment.",
   "timeline": "Chronologie",

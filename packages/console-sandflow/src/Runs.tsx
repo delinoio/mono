@@ -477,7 +477,8 @@ function StepItem({ node, controls }: { node: Branch; controls: Controls }) {
   const { send, pending, status } = controls;
   const [input, setInput] = useState("");
   const waiting = step.status === Status.WAITING && !terminal(status);
-  const valid = isJson(input);
+  const tooLarge = exceedsJsonLimit(input);
+  const valid = !tooLarge && isJson(input);
   return (
     <article className="step">
       <details open={waiting || step.status === Status.PAUSED}>
@@ -543,7 +544,7 @@ function StepItem({ node, controls }: { node: Branch; controls: Controls }) {
               </div>
               {!valid && input && (
                 <small className="field-error" role="status">
-                  {t("invalidJson")}
+                  {t(tooLarge ? "eventInputTooLarge" : "invalidJson")}
                 </small>
               )}
             </div>

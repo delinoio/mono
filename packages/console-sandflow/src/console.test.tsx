@@ -2174,3 +2174,59 @@ test("resets the trigger to Manual when the workflow changes its event", async (
   );
   await waitFor(() => expect(starts).toEqual(["", "new-event"]));
 });
+
+test("does not deliver event data over 64 KiB of UTF-8", async () => {
+  const actions: InterveneRequest[] = [];
+  mount(<Timeline runId="run" organizationId="org" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "wait",
+            kind: Kind.EVENT,
+            status: Status.WAITING,
+            payloadJson: '{"event":"build"}',
+          },
+        ],
+      },
+    }),
+    intervene: (request) => {
+      actions.push(request);
+      return {};
+    },
+  });
+  const input = await screen.findByLabelText(messages.input);
+  const send = screen.getByRole("button", {
+    name: messages.send,
+  }) as HTMLButtonElement;
+  // The quotes of a JSON string take two of the bytes.
+  for (const value of [`"${"a".repeat(65534)}"`, `"${"é".repeat(32767)}"`]) {
+    enter(messages.input, value);
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(send.disabled).toBe(false);
+    expect(screen.queryByText(messages.eventInputTooLarge)).toBeNull();
+  }
+  for (const value of [`"${"a".repeat(65535)}"`, `"${"é".repeat(32768)}"`]) {
+    enter(messages.input, value);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(send.disabled).toBe(true);
+    screen.getByText(messages.eventInputTooLarge);
+    fireEvent.click(send);
+  }
+  await act(async () => {});
+  expect(actions).toHaveLength(0);
+  // Valid data of an allowed size still goes through.
+  enter(messages.input, '{"ok":true}');
+  fireEvent.click(send);
+  await waitFor(() =>
+    expect(actions).toEqual([
+      expect.objectContaining({
+        action: Action.EVENT,
+        stepId: "wait",
+        valueJson: '{"ok":true}',
+      }),
+    ]),
+  );
+});
