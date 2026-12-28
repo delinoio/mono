@@ -157,6 +157,7 @@ Ein Handle kann mehrere Befehle und Dateioperationen gleichzeitig ausführen.
 - Ein Exitcode ungleich 0 ist ein Ergebnis, kein Fehler.
 - Wenn `Incomplete` wahr ist, ging ein Teil der Ausgabe verloren.
 - Wenn Sie den Kontext abbrechen oder `OnEvent` einen Fehler zurückgibt, endet `Exec`, aber der Befehl läuft in der Sandbox weiter. Verwenden Sie `Timeout`, um einen Befehl zu beenden.
+- Ist die Sandbox pausiert, wartet `Exec`, bis sie fortgesetzt wird, Ihr Kontext endet oder die Sandbox beendet wird. Dasselbe gilt für `AttachExec` bei einem noch nicht beendeten Befehl. Setzen Sie `OnPaused`, um zu erfahren, wann das Warten beginnt.
 
 Um einen Befehl von einem anderen Prozess aus fortzusetzen, setzen Sie `ExecID` auf eine UUID der Version 7 und speichern Sie diese. Rufen Sie dann `AttachExec` mit dieser ID und der Anzahl der bereits empfangenen Bytes auf. Das Gerät speichert das Ergebnis und die letzten 8 MiB jedes Ausgabestreams für 10 Minuten nach Ende des Befehls.
 
