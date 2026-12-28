@@ -126,6 +126,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends pkg-config libgtk-4-dev
           rustup toolchain install "$(tr -d '[:space:]' < rust-toolchain)" --profile minimal
           echo "CEF_PATH=$HOME/.cache/cef" >> "$GITHUB_ENV"
+      - name: Restore the Rust and CEF cache of rust-test
+        if: contains(inputs.flakyRunners, 'rust')
+        # Without the CEF cache, every batch downloads the CEF distribution
+        # from the CEF build server, and a dropped connection fails the job.
+        # Restore only: the rust-test job saves this cache on main, and the
+        # shared key names that job. The paths must stay equal to its paths,
+        # or the cache does not match.
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust-test
+          cache-directories: ~/.cache/cef
+          save-if: false
       - name: Repeat changed tests
         env:
           DELINO_GATEWAY_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
