@@ -6153,6 +6153,55 @@ describe("chat view", () => {
     }
   });
 
+  test("keeps the unsent composer draft as the restart message when an open chat ends", async () => {
+    const deliverEnded = await endOpenChat();
+    await type(
+      screen.getByRole("textbox", { name: "Message" }),
+      "Explain the fix",
+    );
+    await deliverEnded();
+    const ended = await screen.findByRole("region", { name: "Session ended" });
+    expect(
+      (
+        within(ended).getByRole("textbox", {
+          name: "First message of the new session",
+        }) as HTMLTextAreaElement
+      ).value,
+    ).toBe("Explain the fix");
+  });
+
+  test("leaves the restart message empty when an open chat ends without a draft", async () => {
+    const deliverEnded = await endOpenChat();
+    await deliverEnded();
+    const ended = await screen.findByRole("region", { name: "Session ended" });
+    expect(
+      (
+        within(ended).getByRole("textbox", {
+          name: "First message of the new session",
+        }) as HTMLTextAreaElement
+      ).value,
+    ).toBe("");
+  });
+
+  test("does not bring back a sent message as the restart message", async () => {
+    const deliverEnded = await endOpenChat();
+    const composer = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message",
+    });
+    await type(composer, "Explain the fix");
+    await click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(composer.value).toBe(""));
+    await deliverEnded();
+    const ended = await screen.findByRole("region", { name: "Session ended" });
+    expect(
+      (
+        within(ended).getByRole("textbox", {
+          name: "First message of the new session",
+        }) as HTMLTextAreaElement
+      ).value,
+    ).toBe("");
+  });
+
   test("stays on another page when a restart finishes after the user left", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let release: () => void = () => {};

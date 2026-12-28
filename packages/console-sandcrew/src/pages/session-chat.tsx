@@ -206,6 +206,10 @@ function OwnerChat({ session }: { session: Session }) {
       (enteredEnded && shouldAutoFocus()) ||
       (composerRef.current?.contains(document.activeElement) ?? false);
   }
+  // The unsent message of the composer. It lives here, not in the composer, so
+  // the end of the session, which replaces the composer with the ended panel,
+  // keeps it as the start of the restart message.
+  const [draft, setDraft] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   // An expired login fails these actions while the page and its stream stay
@@ -412,6 +416,7 @@ function OwnerChat({ session }: { session: Session }) {
         <EndedPanel
           session={session}
           transcript={transcript}
+          initialText={draft}
           autoFocus={restartFocus.current === true}
         />
       ) : (
@@ -419,6 +424,8 @@ function OwnerChat({ session }: { session: Session }) {
           ref={composerRef}
           session={session}
           transcript={transcript}
+          text={draft}
+          onTextChange={setDraft}
           runSessionAction={runSessionAction}
           runDirectAction={runDirectAction}
         />
@@ -689,12 +696,17 @@ function Composer({
   ref,
   session,
   transcript,
+  text,
+  onTextChange: setText,
   runSessionAction,
   runDirectAction,
 }: {
   ref: RefObject<HTMLFormElement | null>;
   session: Session;
   transcript: Transcript;
+  /** The unsent message; the chat owns it so the ended panel can reuse it. */
+  text: string;
+  onTextChange: (text: string) => void;
   runSessionAction: (
     action: SessionAction,
     options?: SessionActionOptions,
@@ -703,7 +715,6 @@ function Composer({
 }) {
   const { organizationId } = useOrg();
   const { t } = useI18n();
-  const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
   // The ID of every send that did not succeed, by message text. A retry of the
   // same text reuses its ID, so the API deduplicates a message whose response
@@ -825,10 +836,13 @@ function Composer({
 function EndedPanel({
   session,
   transcript,
+  initialText,
   autoFocus,
 }: {
   session: Session;
   transcript: Transcript;
+  /** The unsent composer message of the session that just ended. */
+  initialText: string;
   /** Whether the first-message field takes focus when the panel mounts. */
   autoFocus: boolean;
 }) {
@@ -836,7 +850,7 @@ function EndedPanel({
   const { navigate, isCurrentVisit } = useRouter();
   const { t } = useI18n();
   const queryClient = useQueryClient();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
   const [error, setError] = useState<MessageKey>();
   // A reply without a session id is not a request error, so the mutation
   // has no error to show for it.
