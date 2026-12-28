@@ -577,6 +577,14 @@ func TestPrintTableAlignment(t *testing.T) {
 			want:    "NAME  ROLE\n\ud55c\uae00  owner\n\u1112\u1161\u11ab\u1100\u1173\u11af  owner\nabcd  owner\n",
 		},
 		{
+			// Lone vowel and trailing jamo with no leading jamo or syllable
+			// before them take one cell each, so the next column lines up.
+			name:    "lone Hangul vowel and trailing jamo",
+			headers: []string{"NAME", "ROLE"},
+			rows:    [][]string{{"\u1161\u11a8", "owner"}, {"ab", "owner"}},
+			want:    "NAME  ROLE\n\u1161\u11a8    owner\nab    owner\n",
+		},
+		{
 			name:    "ragged ASCII rows",
 			headers: []string{"ID", "NAME", "ROLE"},
 			rows:    [][]string{{"1", "one", "owner"}, {"22", "two"}, {"333", "three", "admin"}, {"solo"}, {"4444", "four", ""}},
@@ -666,6 +674,11 @@ func TestDisplayWidth(t *testing.T) {
 		{"lone vowel jamo", "\u1161", 1},
 		{"lone trailing jamo", "\u11a8", 1},
 		{"vowel jamo after ASCII", "a\u1161", 2},
+		{"lone vowel then trailing jamo", "\u1161\u11a8", 2},
+		{"two lone trailing jamo", "\u11a8\u11a8", 2},
+		{"two lone vowel jamo", "\u1161\u1161", 2},
+		{"two lone extended jamo", "\ud7b0\ud7b1", 2},
+		{"trailing jamo after ASCII", "a\u1161\u11a8", 3},
 		{"combining mark keeps Hangul open", "\u1100\u0301\u1161", 2},
 		{"jamo after emoji is not continuation", "\U0001f44d\u1161", 3},
 	} {

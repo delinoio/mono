@@ -89,7 +89,7 @@ macOS 러너 두 개를 동시에 실행하려면 기본 이미지를 소스로 
 
 ## 이미지 업데이트
 
-1. `delino ownsand sandbox create --template <template-id>`를 실행해 현재 템플릿으로 샌드박스를 만드세요.
+1. `delino ownsand sandbox create --template <template-id> --idle-ttl 2h --vcpu 2 --memory 4096 --disk 20`를 실행해 현재 템플릿으로 샌드박스를 만드세요. `--memory`는 MiB 단위이고 `--disk`는 GiB 단위입니다.
 2. 도구를 업데이트하고 새 스냅샷을 저장한 다음 새 템플릿을 만드세요.
 3. 러너 프로필에서 **템플릿 ID**를 변경하세요.
 

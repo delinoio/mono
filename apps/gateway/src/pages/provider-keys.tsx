@@ -66,6 +66,14 @@ function keyState(row: Values, now: number): KeyState {
     : KeyState.Active;
 }
 
+/**
+ * The keys that the Gateway can use now: without a cooldown, a failed attempt
+ * or a need to reconnect. Overview counts them like the Provider keys page.
+ */
+export function usableKeyCount(rows: Values[], now: number): number {
+  return rows.filter((row) => keyState(row, now) === KeyState.Active).length;
+}
+
 export function ProviderKeysPage({
   directory,
   permissions,

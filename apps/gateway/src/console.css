@@ -2247,6 +2247,18 @@ strong.value {
 .compact-field {
   flex: 1 1 10rem;
   min-width: 9rem;
+  /* A date and time input has a wide minimum content size, which grows an
+     auto grid track past the flex item. Its end then sits under the next
+     field. Keep the track as wide as the item so that each field stays
+     clickable. Remove this rule when no supported browser sizes the track
+     from the minimum content width of a date and time input. */
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The 14rem width keeps the date, the time and the picker button visible. */
+.compact-field:has(> input[type="datetime-local"]) {
+  flex-basis: 14rem;
+  min-width: 14rem;
 }
 
 .compact-field input,

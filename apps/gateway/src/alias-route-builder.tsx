@@ -25,6 +25,10 @@ interface RouteDraft {
   Model: string;
   Context: string;
   Features: string;
+  // The stored features and the text that the form first showed for them. A
+  // feature can contain a comma, which the comma-separated text cannot tell
+  // from a separator, so an untouched text submits the stored list unchanged.
+  storedFeatures: { text: string; list: string[] };
   InputUSD: string;
   OutputUSD: string;
   Free: boolean;
@@ -42,6 +46,7 @@ function emptyRoute(id: number): RouteDraft {
     Model: "",
     Context: defaultContext[RouteTarget.Provider],
     Features: "",
+    storedFeatures: { text: "", list: [] },
     InputUSD: "",
     OutputUSD: "",
     Free: false,
@@ -62,6 +67,8 @@ function routeDraft(route: Values, id: number): RouteDraft {
     Free,
     ...hidden
   } = route;
+  const features = Array.isArray(Features) ? Features.map(String) : [];
+  const featuresText = features.join(", ");
   return {
     id,
     Target: Pool ? RouteTarget.Pool : RouteTarget.Provider,
@@ -70,7 +77,8 @@ function routeDraft(route: Values, id: number): RouteDraft {
     Key: String(Key ?? ""),
     Model: String(Model ?? ""),
     Context: Context != null ? String(Context) : "8192",
-    Features: Array.isArray(Features) ? Features.join(", ") : "",
+    Features: featuresText,
+    storedFeatures: { text: featuresText, list: features },
     InputUSD: String(InputUSD ?? ""),
     OutputUSD: String(OutputUSD ?? ""),
     Free: Boolean(Free),
@@ -203,7 +211,12 @@ export function AliasRouteBuilder({
       };
       if (pooled) for (const field of providerFields) delete entry[field];
       else if (r.Key.trim()) entry.Key = r.Key.trim();
-      if (r.Features.trim()) {
+      if (
+        r.Features === r.storedFeatures.text &&
+        r.storedFeatures.list.length
+      ) {
+        entry.Features = r.storedFeatures.list;
+      } else if (r.Features.trim()) {
         const parts = r.Features.split(",").map((s) => s.trim());
         if (parts.includes("")) {
           setLocalError(

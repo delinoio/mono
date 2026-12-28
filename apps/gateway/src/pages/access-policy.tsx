@@ -462,6 +462,12 @@ const guardToolLists = [
   { field: "DenyTypes", label: "policies.denyTypes", allowlist: false },
 ] as const;
 
+// Calendar periods from the shortest to the longest. An unknown one comes last.
+function windowOrder(period: string) {
+  const index = ["daily", "weekly", "monthly"].indexOf(period);
+  return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+}
+
 function guardSettings(policy: Values) {
   const guard = asRecord(policy.Guard);
   const settings: { label: string; entries: string[] }[] = [];
@@ -549,13 +555,14 @@ export function PoliciesPage({
   // Only the latest selection may set the panel, the error and the busy state.
   const policyRequest = useRef<AbortController | null>(null);
 
-  async function inspectKeyPolicy(keyId: string) {
+  async function inspectKeyPolicy(keyId: string, reload = false) {
     policyRequest.current?.abort();
     const controller = new AbortController();
     policyRequest.current = controller;
     setSelectedKey(keyId);
-    // Never show the policy of one key under another one.
-    setKeyPolicy(null);
+    // Never show the policy of one key under another one. A reload of the same
+    // key keeps its last policy until the new reply replaces it.
+    if (!reload) setKeyPolicy(null);
     setError("");
     setBusy(Boolean(keyId));
     if (!keyId) return;
@@ -568,11 +575,26 @@ export function PoliciesPage({
       );
       if (!controller.signal.aborted) setKeyPolicy(asRecord(res.data));
     } catch (err) {
-      if (!controller.signal.aborted) setError(friendly(err));
+      if (!controller.signal.aborted) {
+        // After a failed reload, the last policy is no longer known to be
+        // current, so show only the error.
+        setKeyPolicy(null);
+        setError(friendly(err));
+      }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
   }
+
+  // Refresh loads the workspace policy again, which delivers new `data`. The
+  // policy of a selected key comes from its own request, so read it again as
+  // well. Otherwise the key keeps showing limits that changed meanwhile.
+  const shownData = useRef(data);
+  useEffect(() => {
+    if (shownData.current === data) return;
+    shownData.current = data;
+    if (selectedKey) void inspectKeyPolicy(selectedKey, true);
+  }, [data]);
 
   // A selected key has no policy to show until its own reply arrives, and
   // after a failure. The workspace policy must not stand in for it.
@@ -625,10 +647,39 @@ export function PoliciesPage({
   ].filter((layer) => layer.settings.length > 0);
   const priorities = Object.keys(asRecord(queue.Priorities));
 
+  // The Gateway enforces each blocking calendar window of a layer next to the
+  // lifetime Budget, so a workspace with only a daily cap is not unlimited.
+  // A warning window blocks nothing. Show the smallest cap of each period.
+  const windowCaps = new Map<string, number>();
+  for (const layer of [...limitsList, topLimits, directLimits]) {
+    for (const window of asArray<Values>(asRecord(layer).Windows)) {
+      const { Period, Amount, Action } = asRecord(window);
+      if (Action !== "block" || typeof Amount !== "number" || !(Amount >= 0))
+        continue;
+      const period = String(Period);
+      const existing = windowCaps.get(period);
+      if (existing === undefined || Amount < existing)
+        windowCaps.set(period, Amount);
+    }
+  }
+  const windowLabels: Record<string, string> = {
+    daily: t("accounts.windowDaily"),
+    weekly: t("accounts.windowWeekly"),
+    monthly: t("accounts.windowMonthly"),
+  };
+  const budgetParts = [
+    ...(typeof mergedLimits.Budget === "number" && mergedLimits.Budget > 0
+      ? [formatMicroUSD(mergedLimits.Budget)]
+      : []),
+    ...[...windowCaps]
+      .sort(([a], [b]) => windowOrder(a) - windowOrder(b))
+      .map(
+        ([period, amount]) =>
+          `${formatMicroUSD(amount)} ${windowLabels[period] ?? period}`,
+      ),
+  ];
   const budgetDisplay =
-    typeof mergedLimits.Budget === "number" && mergedLimits.Budget > 0
-      ? formatMicroUSD(mergedLimits.Budget)
-      : t("common.unlimited");
+    budgetParts.length > 0 ? budgetParts.join(" · ") : t("common.unlimited");
   const rpmDisplay =
     typeof mergedLimits.RPM === "number" && mergedLimits.RPM > 0
       ? formatNumber(mergedLimits.RPM)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
-import type { FetchStatus } from "@tanstack/react-query";
+import { type FetchStatus, onlineManager } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
@@ -27,6 +27,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useAuth } from "../auth.tsx";
 import { errorMessage } from "../format.ts";
@@ -463,6 +464,9 @@ function useDialogOpening(open: boolean) {
  * button comes first and gets the focus; Escape closes the dialog.
  * Check the opening before redirecting after a successful request. Cache
  * invalidation belongs to the request and runs even after dismissal.
+ * While the browser is offline, the confirm action stays disabled. React
+ * Query would otherwise pause the request, close the dialog and send the
+ * destructive request silently when the network returns.
  */
 export function ConfirmDialog({
   open,
@@ -503,10 +507,15 @@ export function ConfirmDialog({
     setError(undefined);
   }
 
+  const online = useSyncExternalStore(
+    (notify) => onlineManager.subscribe(notify),
+    () => onlineManager.isOnline(),
+    () => true,
+  );
   const dialogOpening = useDialogOpening(open);
   const keyInFlight = pendingKey !== undefined && inFlight.has(pendingKey);
   const confirm = async () => {
-    if (pending || confirmDisabled) return;
+    if (pending || confirmDisabled || !onlineManager.isOnline()) return;
     if (pendingKey !== undefined && inFlightRef.current.has(pendingKey)) return;
     const opening = dialogOpening.begin();
     setPending(true);
@@ -546,11 +555,16 @@ export function ConfirmDialog({
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription>{description}</AlertDialogDescription>
         {error !== undefined ? <ErrorNotice error={error} /> : null}
+        {online ? null : (
+          <div className="notice notice-error" role="alert">
+            <p>{t("common.offlineConfirm")}</p>
+          </div>
+        )}
         <AlertDialogActions>
           <AlertDialogClose>{t("common.cancel")}</AlertDialogClose>
           <Button
             variant={ButtonVariant.Danger}
-            disabled={pending || keyInFlight || confirmDisabled}
+            disabled={pending || keyInFlight || confirmDisabled || !online}
             pendingAnnouncement={t("common.loading")}
             onClick={confirm}
           >

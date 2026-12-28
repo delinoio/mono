@@ -58,6 +58,21 @@ export function access(member: OrganizationMember, product: Product) {
   );
 }
 
+const UUID_TEXT =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Organization IDs are UUIDs, which the API accepts in either letter case
+// (`go/uuidv7`) and returns in lowercase. A link can carry the other case, so
+// compare two UUID texts without regard to case and anything else exactly.
+export function sameOrganizationId(a: string, b: string) {
+  if (a === b) return true;
+  return (
+    UUID_TEXT.test(a) &&
+    UUID_TEXT.test(b) &&
+    a.toLowerCase() === b.toLowerCase()
+  );
+}
+
 export function callbackTarget() {
   const path = sessionStorage.getItem("console.return");
   sessionStorage.removeItem("console.return");
