@@ -305,8 +305,17 @@ export function hostGoPackages(root, patterns, env = process.env) {
   };
 }
 
+// The shared Go modules of the servers. `servers/internal` has no
+// `package.json`, so it is not a workspace package although its path matches
+// the `servers/<name>/` pattern. Only `devlauncher` is covered by the launcher
+// filters of `workspaceFilter`; every other module is a shared input.
+const sharedServerModules = "servers/internal/";
+const launcherModules = "servers/internal/devlauncher/";
+
 // A path inside one workspace package directory.
 function isPackagePath(path) {
+  if (path.startsWith(sharedServerModules) && !path.startsWith(launcherModules))
+    return false;
   return (
     new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||
     workspacePackageDirs.some((dir) => path.startsWith(`${dir}/`))
@@ -332,7 +341,7 @@ export function workspaceFilter(paths, base, e2e = false) {
   }
   // The launcher tests of these servers cover the shared launcher rules. The
   // module is in no package, so a Git range filter selects none of them.
-  if (paths.some((path) => path.startsWith("servers/internal/devlauncher/"))) {
+  if (paths.some((path) => path.startsWith(launcherModules))) {
     for (const server of ["accounts", "ownsand", "sandcrew", "sandrun"])
       filters.push(`--filter=@servers/${server}-api`);
   }

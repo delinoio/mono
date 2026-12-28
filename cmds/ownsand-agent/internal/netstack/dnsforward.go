@@ -31,17 +31,23 @@ import (
 // listeners: they answer the generic record types themselves from the host
 // nameservers and pass every other message to the DNS service unchanged.
 //
-// One sandbox can make the forwarder run only a fixed number of UDP queries
-// and hold only a fixed number of TCP connections at a time, each limit on
-// its own. A UDP query beyond the limit is dropped (the guest resolver
-// retries) and a TCP connection beyond the limit is closed right after it is
-// accepted; neither starts upstream work.
+// The same readers bound the DNS work of one sandbox on every host, also
+// where no nameserver source exists (macOS) and they pass every message on:
+// the DNS service starts a goroutine for each UDP datagram and each TCP
+// connection and gives them no limit. One sandbox can have only a fixed number
+// of UDP queries in flight and a fixed number of TCP connections open at a
+// time, each limit on its own. A UDP query holds its slot until its response
+// is written or dnsQueryTimeout passes; a TCP connection ends dnsConnDeadline
+// after its admission. A UDP query beyond the limit is dropped (the guest
+// resolver retries) and a TCP connection beyond the limit is closed right
+// after it is accepted; neither starts upstream work.
 //
-// WORKAROUND scope: the readers are active only when a nameserver source
-// exists, which production provides on Windows only (hostNameservers).
-// Remove them, and the source, when the pinned gvisor-tap-vsock DNS service
-// accepts an injected nameserver source or reads the Windows DNS
-// configuration itself.
+// WORKAROUND scope: the answers of the generic record types are active only
+// when a nameserver source exists, which production provides on Windows only
+// (hostNameservers). Remove them, and the source, when the pinned
+// gvisor-tap-vsock DNS service accepts an injected nameserver source or reads
+// the Windows DNS configuration itself. The admission limits stay: remove them
+// when the DNS service bounds its own concurrency.
 
 const (
 	// dnsForwardTimeout bounds the whole forwarding of one query over all
@@ -139,10 +145,33 @@ type dnsForwarder struct {
 	limits *flowLimiter
 	// writeTimeout bounds one reply write on a TCP connection.
 	writeTimeout time.Duration
+	// queryTimeout releases the slot of a UDP query without a response.
+	queryTimeout time.Duration
+	// connDeadline ends a TCP connection after its admission.
+	connDeadline time.Duration
+	now          func() time.Time
 
 	mu     sync.Mutex
 	closed bool
 	wg     sync.WaitGroup
+
+	// pending holds the slots of the UDP queries that the DNS service
+	// answers, by guest address and message ID. Each entry is released by
+	// the response, by its expiry or by close; pendingMu guards it.
+	pendingMu sync.Mutex
+	pending   map[pendingKey][]pendingQuery
+}
+
+// pendingKey identifies a query of the DNS service by its sender and message ID.
+type pendingKey struct {
+	addr string
+	id   uint16
+}
+
+// pendingQuery is the slot of one admitted query.
+type pendingQuery struct {
+	release func()
+	expires time.Time
 }
 
 // newDNSForwarder returns a forwarder with the DNS limits of limits, whose
@@ -151,7 +180,98 @@ func newDNSForwarder(ctx context.Context, nameservers func() []string, logger *s
 	limits = limits.withDefaults()
 	slots := newFlowLimiter(logger, flowLimits{maxUDPFlows: limits.maxDNSQueries, maxTCPConns: limits.maxDNSConns}, time.Now)
 	slots.rejectMessage = "gateway DNS forwarder at capacity; rejected work"
-	return &dnsForwarder{ctx: ctx, nameservers: nameservers, logger: logger, limits: slots, writeTimeout: limits.dnsWrite}
+	return &dnsForwarder{ctx: ctx, nameservers: nameservers, logger: logger, limits: slots, writeTimeout: limits.dnsWrite,
+		queryTimeout: limits.dnsQueryTimeout, connDeadline: limits.dnsConnDeadline, now: time.Now,
+		pending: map[pendingKey][]pendingQuery{}}
+}
+
+// forwards reports whether the forwarder answers the generic record types
+// itself, which needs a nameserver source.
+func (f *dnsForwarder) forwards() bool { return f.nameservers != nil }
+
+// admitUDP takes a slot for the datagram of the DNS service from addr and
+// reports whether the datagram is admitted. The slot returns when the DNS
+// service writes the response (respond), after queryTimeout, or on close. A
+// datagram shorter than a DNS header is not a query: the DNS service drops it
+// at once, so it needs no slot.
+func (f *dnsForwarder) admitUDP(msg []byte, addr net.Addr) bool {
+	if len(msg) < dnsHeaderSize {
+		return true
+	}
+	f.expirePending()
+	release, ok := f.limits.acquire(TransportUDP)
+	if !ok {
+		return false
+	}
+	key := pendingKey{addr: addr.String(), id: binary.BigEndian.Uint16(msg[:2])}
+	f.pendingMu.Lock()
+	f.pending[key] = append(f.pending[key], pendingQuery{release: release, expires: f.now().Add(f.queryTimeout)})
+	f.pendingMu.Unlock()
+	return true
+}
+
+// respond returns the slot of the query that the response msg to addr answers.
+func (f *dnsForwarder) respond(msg []byte, addr net.Addr) {
+	f.expirePending()
+	if len(msg) < 2 {
+		return
+	}
+	key := pendingKey{addr: addr.String(), id: binary.BigEndian.Uint16(msg[:2])}
+	f.pendingMu.Lock()
+	queries := f.pending[key]
+	if len(queries) == 0 {
+		f.pendingMu.Unlock()
+		return
+	}
+	first := queries[0]
+	if len(queries) == 1 {
+		delete(f.pending, key)
+	} else {
+		f.pending[key] = queries[1:]
+	}
+	f.pendingMu.Unlock()
+	first.release()
+}
+
+// expirePending returns the slots of the queries that waited longer than
+// queryTimeout. It runs on every datagram in either direction, so no timer or
+// goroutine is needed; the table holds at most the UDP limit.
+func (f *dnsForwarder) expirePending() {
+	now := f.now()
+	var expired []func()
+	f.pendingMu.Lock()
+	for key, queries := range f.pending {
+		kept := queries[:0]
+		for _, q := range queries {
+			if now.Before(q.expires) {
+				kept = append(kept, q)
+			} else {
+				expired = append(expired, q.release)
+			}
+		}
+		if len(kept) == 0 {
+			delete(f.pending, key)
+		} else {
+			f.pending[key] = kept
+		}
+	}
+	f.pendingMu.Unlock()
+	for _, release := range expired {
+		release()
+	}
+}
+
+// releasePending returns every slot of the queries that the DNS service answers.
+func (f *dnsForwarder) releasePending() {
+	f.pendingMu.Lock()
+	pending := f.pending
+	f.pending = map[pendingKey][]pendingQuery{}
+	f.pendingMu.Unlock()
+	for _, queries := range pending {
+		for _, q := range queries {
+			q.release()
+		}
+	}
 }
 
 // run starts the UDP query fn in a goroutine that close waits for, unless
@@ -184,6 +304,7 @@ func (f *dnsForwarder) close() {
 	f.closed = true
 	f.mu.Unlock()
 	f.wg.Wait()
+	f.releasePending()
 }
 
 // answer returns the packed response to q. tcp selects the response size
@@ -390,7 +511,8 @@ func matchesQuery(resp []byte, id uint16, question dnsmessage.Question) bool {
 
 // forwardPacketConn is the UDP listener of the gateway DNS service. It
 // answers the queries of dnsForwarder itself and returns every other
-// datagram to the DNS service.
+// datagram to the DNS service while a slot is free. It returns each slot when
+// the DNS service writes the response.
 type forwardPacketConn struct {
 	net.PacketConn
 	forwarder *dnsForwarder
@@ -402,9 +524,18 @@ func (c *forwardPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 		if err != nil {
 			return n, addr, err
 		}
+		if !c.forwarder.forwards() {
+			if c.forwarder.admitUDP(p[:n], addr) {
+				return n, addr, nil
+			}
+			continue
+		}
 		q, ok := parseForwardedQuery(p[:n])
 		if !ok {
-			return n, addr, nil
+			if c.forwarder.admitUDP(p[:n], addr) {
+				return n, addr, nil
+			}
+			continue
 		}
 		c.forwarder.run(func() {
 			if resp := c.forwarder.answer(q, false); resp != nil {
@@ -412,6 +543,12 @@ func (c *forwardPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 			}
 		})
 	}
+}
+
+// WriteTo sends a response of the DNS service and returns the slot of its query.
+func (c *forwardPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
+	c.forwarder.respond(p, addr)
+	return c.PacketConn.WriteTo(p, addr)
 }
 
 // forwardListener is the TCP listener of the gateway DNS service.
@@ -435,7 +572,10 @@ func (l *forwardListener) Accept() (net.Conn, error) {
 			_ = conn.Close()
 			continue
 		}
-		return &forwardConn{Conn: conn, reader: bufio.NewReader(conn), forwarder: l.forwarder, release: release}, nil
+		fc := &forwardConn{Conn: conn, reader: bufio.NewReader(conn), forwarder: l.forwarder, release: release,
+			deadline: l.forwarder.now().Add(l.forwarder.connDeadline)}
+		_ = conn.SetDeadline(fc.deadline)
+		return fc, nil
 	}
 }
 
@@ -456,7 +596,28 @@ type forwardConn struct {
 	pending []byte
 	// release returns the connection slot.
 	release func()
+	// deadline is the absolute end of the connection. No deadline that the
+	// DNS service sets reaches beyond it.
+	deadline time.Time
 }
+
+// clamp returns t, or the deadline of the connection when t is zero or later.
+// A connection without a deadline leaves t unchanged.
+func (c *forwardConn) clamp(t time.Time) time.Time {
+	if c.deadline.IsZero() {
+		return t
+	}
+	if t.IsZero() || t.After(c.deadline) {
+		return c.deadline
+	}
+	return t
+}
+
+func (c *forwardConn) SetDeadline(t time.Time) error { return c.Conn.SetDeadline(c.clamp(t)) }
+
+func (c *forwardConn) SetReadDeadline(t time.Time) error { return c.Conn.SetReadDeadline(c.clamp(t)) }
+
+func (c *forwardConn) SetWriteDeadline(t time.Time) error { return c.Conn.SetWriteDeadline(c.clamp(t)) }
 
 // Close closes the connection and then returns its slot.
 func (c *forwardConn) Close() error {
@@ -468,7 +629,7 @@ func (c *forwardConn) Close() error {
 // forwarder and of the DNS service alike. A failed write leaves the stream
 // unusable, so it closes the connection.
 func (c *forwardConn) Write(p []byte) (int, error) {
-	_ = c.Conn.SetWriteDeadline(time.Now().Add(c.forwarder.writeTimeout))
+	_ = c.SetWriteDeadline(c.forwarder.now().Add(c.forwarder.writeTimeout))
 	n, err := c.Conn.Write(p)
 	if err != nil {
 		_ = c.Close()
@@ -488,7 +649,7 @@ func (c *forwardConn) Read(p []byte) (int, error) {
 			return 0, err
 		}
 		q, ok := parseForwardedQuery(frame[2:])
-		if !ok {
+		if !c.forwarder.forwards() || !ok {
 			c.pending = frame
 			break
 		}

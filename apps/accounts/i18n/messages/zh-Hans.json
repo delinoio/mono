@@ -270,6 +270,7 @@
   "nav.switchApp": "切换 Delino 应用",
   "nav.delinoApps": "Delino 应用",
   "nav.accountGroup": "账户",
+  "nav.accountSections": "账户栏目",
   "nav.billingAccountGroup": "结算账户",
   "nav.billingAccounts": "结算账户",
   "nav.billingAccountSwitcher": "切换结算账户",

@@ -36,7 +36,11 @@ import ko from "../i18n/messages/ko.json";
 import ptBR from "../i18n/messages/pt-BR.json";
 import zhHans from "../i18n/messages/zh-Hans.json";
 import { App } from "./App.tsx";
-import { callbackTarget, productTarget } from "./catalog.ts";
+import {
+  callbackTarget,
+  productTarget,
+  sameOrganizationId,
+} from "./catalog.ts";
 import { Directory } from "./Directory.tsx";
 import { I18nProvider } from "./i18n.ts";
 import { CreateOrganizationDialog } from "./Shell.tsx";
@@ -656,6 +660,39 @@ for (const [incoming, canonical] of [
   });
 }
 
+test.each([
+  "018f0000-0000-7000-8000-00000000abcd",
+  "018F0000-0000-7000-8000-00000000ABCD",
+])(
+  "opens an organization deep link written as %s in either letter case",
+  async (id) => {
+    using replace = rs
+      .spyOn(window.location, "replace")
+      .mockImplementation(() => {});
+    mount(`/orgs/${id}/sandrun/profiles`, {
+      listOrganizations: () => ({
+        organizations: [
+          personal,
+          { ...team, organizationId: "018f0000-0000-7000-8000-00000000abcd" },
+        ],
+      }),
+    });
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/studio/sandrun/profiles"),
+    );
+  },
+);
+
+test("does not match organization IDs that are not UUIDs without regard to case", () => {
+  expect(sameOrganizationId("Shared", "shared")).toBe(false);
+  expect(
+    sameOrganizationId(
+      "018F0000-0000-7000-8000-00000000ABCD",
+      "018f0000-0000-7000-8000-00000000abcd",
+    ),
+  ).toBe(true);
+});
+
 test("asks to confirm member and organization changes in accessible AlertDialogs", async () => {
   const transfers: unknown[] = [];
   mount("/studio/settings/members", {
@@ -682,6 +719,11 @@ test("asks to confirm member and organization changes in accessible AlertDialogs
     within(alertDialog).getByRole("heading", {
       name: "Transfer ownership to user?",
     }),
+  ).toBeTruthy();
+  // The server clears the product grants of both members, and only an Owner
+  // has implicit product access, so the former Owner keeps none.
+  expect(
+    within(alertDialog).getByText(/will have no product access until/),
   ).toBeTruthy();
   fireEvent.click(
     within(alertDialog).getByRole("button", { name: messages.cancel }),
@@ -831,6 +873,51 @@ test("uses compact single-row top bar, navigation drawer, and account drawer at 
   expect(
     await screen.findByRole("link", { name: messages.permissions }),
   ).toBeTruthy();
+});
+
+test("keeps the language menu in the invitation top bar at <= 900px", async () => {
+  using _matchMedia = rs
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query: string) => ({
+      matches: query === "(max-width: 900px)" || query === "(max-width: 760px)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+
+  window.history.replaceState(null, "", "/invite/inv-123");
+  const transport = createRouterTransport((router) =>
+    router.service(OrganizationService, {
+      ensurePersonalOrganization: () => ({ organization: personal }),
+      listOrganizations: () => ({ organizations: [personal] }),
+    }),
+  );
+  render(
+    <I18nProvider initial={{ lang: "en", messages }}>
+      <TransportProvider transport={transport}>
+        <QueryClientProvider client={client}>
+          <Directory onSignOut={() => {}} />
+        </QueryClientProvider>
+      </TransportProvider>
+    </I18nProvider>,
+  );
+
+  await screen.findByRole("heading", { name: messages.inviteTitle, level: 1 });
+  // The language menu is in the top bar before any drawer opens.
+  expect(
+    screen.getByRole("combobox", { name: messages.language }),
+  ).toBeTruthy();
+
+  // The account drawer keeps the account actions without a second language menu.
+  fireEvent.click(screen.getByRole("button", { name: messages.accountMenu }));
+  await screen.findByRole("button", { name: messages.signOut });
+  expect(
+    screen.getAllByRole("combobox", { name: messages.language }),
+  ).toHaveLength(1);
 });
 
 test("renders stacked member permission cards instead of a matrix table at <= 760px", async () => {

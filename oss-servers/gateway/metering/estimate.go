@@ -222,9 +222,27 @@ func Measure(body []byte) (m Measurement) {
 	// A native Gemini countTokens request can wrap its input in
 	// generateContentRequest. Count those fields like top-level ones.
 	nested, _ := request[wrappedRequestField].(map[string]any)
+	// addItem counts one independent input of a batch with scan and records
+	// its size, so that the context window can hold the largest item alone.
+	addItem := func(scanItem func()) {
+		start := m.inputSize
+		scanItem()
+		size := inputSize{text: m.text - start.text, ids: m.ids - start.ids}
+		m.batch.text += size.text
+		m.batch.ids += size.ids
+		m.items = append(m.items, size)
+	}
 	count := func(k string, v any) {
 		switch requestFields[k] {
 		case inputField:
+			// An embeddings request can carry independent inputs in an input
+			// array, which the context window holds one at a time.
+			if list, ok := v.([]any); ok && k == "input" && independentInputs(list) {
+				for _, entry := range list {
+					addItem(func() { scan(entry, 1) })
+				}
+				return
+			}
 			scan(v, 0)
 		case itemsField:
 			// A native Gemini batchEmbedContents request carries its inputs in
@@ -241,16 +259,13 @@ func Measure(body []byte) (m Measurement) {
 					m.complete = false
 					continue
 				}
-				start := m.inputSize
-				for _, name := range itemFields {
-					if child, ok := item[name]; ok {
-						scan(child, 1)
+				addItem(func() {
+					for _, name := range itemFields {
+						if child, ok := item[name]; ok {
+							scan(child, 1)
+						}
 					}
-				}
-				size := inputSize{text: m.text - start.text, ids: m.ids - start.ids}
-				m.batch.text += size.text
-				m.batch.ids += size.ids
-				m.items = append(m.items, size)
+				})
 			}
 		case toolField:
 			raw, err := json.Marshal(v)
@@ -276,6 +291,37 @@ func Measure(body []byte) (m Measurement) {
 	}
 	m.lifetime = requestedLifetime(request, 0)
 	return m
+}
+
+// independentInputs reports whether an input array is a batch of independent
+// embedding inputs: strings, or token ID arrays. A flat array of token IDs is
+// one sequence, and an array of objects, such as the messages of a response,
+// is one conversation.
+func independentInputs(list []any) bool {
+	if len(list) == 0 {
+		return false
+	}
+	_, text := list[0].(string)
+	for _, entry := range list {
+		switch part := entry.(type) {
+		case string:
+			if !text {
+				return false
+			}
+		case []any:
+			if text {
+				return false
+			}
+			for _, id := range part {
+				if _, ok := id.(json.Number); !ok {
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // contextSize keeps the first item with the largest token cost for this
