@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import {
   asArray,
   asRecord,
@@ -24,6 +24,54 @@ import {
   SubTabs,
 } from "../ui";
 import type { PageContext } from "./types";
+
+function useHealthList(
+  action: "budget.alerts" | "audit.list",
+  { session, data }: Pick<PageContext, "session" | "data">,
+  active: boolean,
+  allowed = true,
+) {
+  const [attempt, setAttempt] = useState(0);
+  const [list, setList] = useState<{
+    rows: Values[] | null;
+    loading: boolean;
+    error: string;
+  }>({ rows: null, loading: true, error: "" });
+
+  // Open lazily and retry an unsuccessful first load on return. Once opened,
+  // the list follows page refreshes even while another tab is selected.
+  const openList = useEffectEvent(() => {
+    if (attempt === 0 || (list.rows === null && list.error)) {
+      setAttempt(attempt + 1);
+    }
+  });
+  useEffect(() => {
+    if (active && allowed) openList();
+  }, [active, allowed]);
+
+  useEffect(() => {
+    if (!allowed || attempt === 0) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setList((previous) => ({ ...previous, loading: true, error: "" }));
+    execute(session, action, {}, signal)
+      .then(({ data }) => {
+        if (signal.aborted) return;
+        setList({ rows: asArray<Values>(data), loading: false, error: "" });
+      })
+      .catch((error) => {
+        if (signal.aborted) return;
+        setList((previous) => ({
+          ...previous,
+          loading: false,
+          error: friendly(error),
+        }));
+      });
+    return () => controller.abort();
+  }, [session, data, action, allowed, attempt]);
+
+  return list;
+}
 
 function BudgetAlertRow({ alert }: { alert: Values }) {
   const kind = String(alert.Kind ?? "");
@@ -67,25 +115,13 @@ function BudgetAlertRow({ alert }: { alert: Values }) {
    Health Page (Completely Redesigned — fixes broken "0/1/2" cards!)
    ========================================================================== */
 
-export function HealthPage({
-  requestedTab,
-  setTab,
-  session,
-  permissions,
-  data,
-  open,
-}: PageContext) {
+export function HealthPage(context: PageContext) {
+  const { requestedTab, setTab, session, permissions, data, open } = context;
   const [monitorData, setMonitorData] = useState<Values | null>(null);
   // The reason of the last failed monitor.get. A later failure keeps the data
   // of an earlier reply.
   const [monitorError, setMonitorError] = useState("");
-  const [budgetAlerts, setBudgetAlerts] = useState<Values[] | null>(null);
-  const [auditLogs, setAuditLogs] = useState<Values[] | null>(null);
   const [auditFilter, setAuditFilter] = useState("");
-  // Each sub-tab keeps the error of its own load, because a load can fail
-  // after the operator has left the sub-tab that started it.
-  const [budgetError, setBudgetError] = useState("");
-  const [auditError, setAuditError] = useState("");
 
   const services = asArray<Values>(data);
   const canManage = canOperate("monitor.configure", permissions);
@@ -116,6 +152,16 @@ export function HealthPage({
       : []),
   ]);
 
+  const {
+    rows: budgetAlerts,
+    loading: budgetLoading,
+    error: budgetError,
+  } = useHealthList("budget.alerts", context, tab === "budgets");
+  const {
+    rows: auditLogs,
+    loading: auditLoading,
+    error: auditError,
+  } = useHealthList("audit.list", context, tab === "audit", canAudit);
   const subError =
     tab === "budgets" ? budgetError : tab === "audit" ? auditError : "";
 
@@ -134,29 +180,6 @@ export function HealthPage({
       });
     return () => controller.abort();
   }, [session, permissions]);
-
-  useEffect(() => {
-    // A return to a sub-tab can start a second load, so a success also clears
-    // the error that an earlier load reported in the meantime.
-    if (tab === "budgets" && budgetAlerts === null) {
-      setBudgetError("");
-      execute(session, "budget.alerts", {})
-        .then((res) => {
-          setBudgetAlerts(asArray<Values>(res.data));
-          setBudgetError("");
-        })
-        .catch((err) => setBudgetError(friendly(err)));
-    }
-    if (tab === "audit" && auditLogs === null && canAudit) {
-      setAuditError("");
-      execute(session, "audit.list", {})
-        .then((res) => {
-          setAuditLogs(asArray<Values>(res.data));
-          setAuditError("");
-        })
-        .catch((err) => setAuditError(friendly(err)));
-    }
-  }, [tab]);
 
   const rules = asArray<Values>(asRecord(monitorData?.Config).Rules);
   const publications = asArray<Values>(asRecord(monitorData?.Config).Publish);
@@ -192,6 +215,7 @@ export function HealthPage({
       .toLowerCase()
       .includes(auditQuery);
   });
+  const auditLoaded = auditLogs !== null && !auditLoading && !auditError;
 
   return (
     <>
@@ -588,20 +612,19 @@ export function HealthPage({
         {tab === "budgets" && (
           <article className="surface-card">
             <h2>{t("monitoring.budgetAlerts")}</h2>
-            {budgetAlerts === null ? (
-              // Only a successful load can report that no alerts exist.
-              !budgetError && (
-                <p className="caption mt-sm" role="status">
-                  {t("monitoring.loadingBudgetAlerts")}
-                </p>
-              )
-            ) : budgetAlerts.length > 0 ? (
+            {budgetLoading && (
+              <p className="caption mt-sm" role="status">
+                {t("monitoring.loadingBudgetAlerts")}
+              </p>
+            )}
+            {budgetAlerts && budgetAlerts.length > 0 && (
               <div className="inset-list mt-md">
                 {budgetAlerts.map((alert, idx) => (
                   <BudgetAlertRow alert={alert} key={idx} />
                 ))}
               </div>
-            ) : (
+            )}
+            {budgetAlerts?.length === 0 && !budgetLoading && !budgetError && (
               <EmptyState
                 title={t("monitoring.noBudgetAlertsTriggered")}
                 description={t(
@@ -622,27 +645,26 @@ export function HealthPage({
                 value={auditFilter}
                 onChange={setAuditFilter}
               />
-              {auditLogs !== null && (
+              {(filteredAudit.length > 0 || auditLoaded) && (
                 <Badge>
                   {plural("monitoring.events", filteredAudit.length)}
                 </Badge>
               )}
             </div>
-            {auditLogs === null ? (
-              // Only a successful load can report that no entries exist.
-              !auditError && (
-                <div className="surface-pad">
-                  <p className="caption" role="status">
-                    {t("monitoring.loadingAuditLog")}
-                  </p>
-                </div>
-              )
-            ) : filteredAudit.length === 0 ? (
+            {auditLoading && (
+              <div className="surface-pad">
+                <p className="caption" role="status">
+                  {t("monitoring.loadingAuditLog")}
+                </p>
+              </div>
+            )}
+            {auditLoaded && filteredAudit.length === 0 && (
               <EmptyState
                 title={t("monitoring.noAuditEntries")}
                 description={t("monitoring.managementActionsInThisWorkspace")}
               />
-            ) : (
+            )}
+            {filteredAudit.length > 0 && (
               <div
                 className="scroll"
                 tabIndex={0}
