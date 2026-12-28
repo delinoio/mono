@@ -376,6 +376,70 @@ test("reopens the editor on the current revision after a save conflict", async (
   await waitFor(() => expect(head.source).toBe("Fresh change"));
 });
 
+test("flags a draft that a newer revision made stale before another save", async () => {
+  let head = create(WorkflowSchema, {
+    workflowId: "one",
+    revision: 1,
+    name: "Check",
+    source: "Check the branch",
+    mode: Mode.GOAL,
+    runnerProfileId: "linux",
+  });
+  let saves = 0;
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [head] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: () => {
+      saves += 1;
+      throw new ConnectError("workflow changed", Code.Aborted);
+    },
+  });
+  const tab = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  await screen.findByRole("heading", { name: "Check" });
+  tab(messages.edit);
+  enter(messages.goal, "Unsaved change");
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  expect(save.disabled).toBe(false);
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+
+  // Another session stores revision 2 while the draft is unsaved.
+  head = create(WorkflowSchema, { ...head, revision: 2, name: "Renamed" });
+  const [client] = clients;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await screen.findByRole("heading", { name: "Renamed" });
+  expect(screen.getByText(messages.saveConflict)).toBeTruthy();
+  expect(save.disabled).toBe(true);
+  fireEvent.submit(save.closest("form") as HTMLFormElement);
+  await act(async () => {});
+  expect(saves).toBe(0);
+  // The draft stays for copying until the owner leaves Edit.
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
+  ).toBe("Unsaved change");
+
+  tab(messages.runs);
+  tab(messages.edit);
+  expect(screen.queryByText(messages.saveConflict)).toBeNull();
+  expect((screen.getByLabelText(messages.name) as HTMLInputElement).value).toBe(
+    "Renamed",
+  );
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
+  ).toBe("Check the branch");
+  expect(
+    (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+});
+
 test.each([Code.Unknown, Code.Unavailable, Code.Internal])(
   "warns before a second create after a save that failed with code %s",
   async (code) => {

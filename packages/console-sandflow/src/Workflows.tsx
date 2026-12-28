@@ -386,7 +386,12 @@ function Editor({
       },
     );
   }
-  const conflicted = save.error?.code === Code.Aborted;
+  // The draft keeps the revision that it started from. A newer stored revision
+  // makes a save fail, so the editor reports the conflict before any save.
+  const stale = Boolean(
+    edits && initial && edits.revision !== initial.revision,
+  );
+  const conflicted = stale || save.error?.code === Code.Aborted;
   // The conflict message names this loss. Leaving a conflicted editor drops its
   // draft, so that the next visit starts from the stored workflow.
   useEffect(() => {
@@ -412,7 +417,7 @@ function Editor({
       className="stack"
       onSubmit={(event) => {
         event.preventDefault();
-        if (save.isPending) return;
+        if (save.isPending || conflicted) return;
         if (nameTooLong || nameBlank) {
           // An error from an earlier attempt does not describe this draft.
           save.reset();
@@ -569,7 +574,7 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         </div>
         <small>{t("triggerHint")}</small>
       </fieldset>
-      {(save.error || uncertain) && (
+      {(save.error || uncertain || conflicted) && (
         <div ref={saveError} className="stack compact" tabIndex={-1}>
           <Problem error={save.error} />
           {conflicted && <p role="alert">{t("saveConflict")}</p>}
@@ -583,7 +588,7 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         <div>
           <Button
             type="submit"
-            disabled={save.isPending || profileMissing}
+            disabled={save.isPending || profileMissing || conflicted}
             aria-describedby={profileMissing ? profileRequiredId : undefined}
           >
             {t("save")}
