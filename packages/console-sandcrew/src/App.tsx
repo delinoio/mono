@@ -25,6 +25,7 @@ import {
 } from "./components/ui.tsx";
 import { AuthMode, type ConsoleConfig } from "./config.ts";
 import { useI18n } from "./i18n.ts";
+import { NewSessionDraftProvider } from "./new-session-draft.tsx";
 import { LogtoCallbackPage, MockCallbackPage } from "./pages/callback.tsx";
 import { OrganizationsPage } from "./pages/organizations.tsx";
 import { SessionChatPage } from "./pages/session-chat.tsx";
@@ -81,10 +82,12 @@ export function Console({
   return (
     <ApiProviders config={config} transport={transport} queryClient={client}>
       <AnswerRetryProvider>
-        <RouterProvider>
-          <Toasts />
-          <Routes config={config} />
-        </RouterProvider>
+        <NewSessionDraftProvider>
+          <RouterProvider>
+            <Toasts />
+            <Routes config={config} />
+          </RouterProvider>
+        </NewSessionDraftProvider>
       </AnswerRetryProvider>
     </ApiProviders>
   );

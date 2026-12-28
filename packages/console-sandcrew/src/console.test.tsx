@@ -2882,6 +2882,264 @@ describe("new-session form", () => {
   );
 });
 
+describe("new-session draft", () => {
+  const newSessionPath = `/orgs/${ACME}/sessions/new`;
+  const messageField = () =>
+    screen.findByRole("textbox", { name: "First message" });
+  const value = (element: HTMLElement) => (element as HTMLInputElement).value;
+  const startButton = () =>
+    screen.getByRole("button", { name: "Start session" }) as HTMLButtonElement;
+
+  /** Changes the route the way the browser history does. */
+  async function visit(path: string) {
+    await act(async () => {
+      window.history.pushState(null, "", path);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await settle();
+  }
+
+  async function back() {
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await settle();
+  }
+
+  test("keeps the draft across the credential setup link", async () => {
+    const { transport, calls } = recording(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    renderConsole(newSessionPath, { transport });
+    await type(await messageField(), "Clone the repository");
+    await type(
+      screen.getByRole("textbox", { name: "Label (optional)" }),
+      "Fix",
+    );
+    await click(screen.getByRole("checkbox", { name: "GITHUB_TOKEN" }));
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "OpenAI Codex",
+    );
+    await click(
+      await screen.findByRole("link", {
+        name: "Add a credential in your settings",
+      }),
+    );
+    expect(window.location.pathname).toBe(`/orgs/${ACME}/settings`);
+    await back();
+
+    expect(window.location.pathname).toBe(newSessionPath);
+    expect(value(await messageField())).toBe("Clone the repository");
+    expect(
+      value(screen.getByRole("textbox", { name: "Label (optional)" })),
+    ).toBe("Fix");
+    expect(
+      screen.getByRole("combobox", { name: "Agent" }).textContent,
+    ).toContain("OpenAI Codex");
+    expect(
+      screen
+        .getByRole("checkbox", { name: "GITHUB_TOKEN" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(calls.some((call) => call.method === "CreateSession")).toBe(false);
+    expect(storedText()).not.toContain("Clone the repository");
+  });
+
+  test("keeps the draft across the secret setup link", async () => {
+    // Globex has no session secret, so the form links to the settings.
+    const { transport, calls } = recording(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    const path = `/orgs/${MOCK_IDS.globex}/sessions/new`;
+    renderConsole(path, { transport });
+    await type(await messageField(), "Clone the repository");
+    await click(
+      await screen.findByRole("link", { name: "Add one in your settings" }),
+    );
+    await back();
+
+    expect(window.location.pathname).toBe(path);
+    expect(value(await messageField())).toBe("Clone the repository");
+    expect(calls.some((call) => call.method === "CreateSession")).toBe(false);
+  });
+
+  test("keeps the runner profile, mode and model", async () => {
+    const { transport, calls } = recording(
+      createMockTransport({ agentStepMs: 5 }),
+    );
+    renderConsole(newSessionPath, { transport });
+    await type(await messageField(), "Build");
+    const chosen: string[] = [];
+    for (const name of ["Runner profile", "Mode", "Model"]) {
+      await click(await screen.findByRole("combobox", { name }));
+      const options = await screen.findAllByRole("option");
+      const last = options[options.length - 1]!;
+      chosen.push(last.textContent ?? "");
+      await click(last);
+    }
+    await click(screen.getByRole("link", { name: "Settings" }));
+    await visit(newSessionPath);
+
+    expect(value(await messageField())).toBe("Build");
+    for (const [index, name] of ["Runner profile", "Mode", "Model"].entries()) {
+      expect(
+        (await screen.findByRole("combobox", { name })).textContent,
+      ).toContain(chosen[index]);
+    }
+    await click(startButton());
+    await waitFor(() =>
+      expect(window.location.pathname).not.toBe(newSessionPath),
+    );
+    const request = calls.find((call) => call.method === "CreateSession")!
+      .input as { modeId: string; configOptions: unknown[] };
+    expect(request.modeId).not.toBe("");
+    expect(request.configOptions).toHaveLength(1);
+  });
+
+  test("keeps a separate draft for each organization", async () => {
+    const globexPath = `/orgs/${MOCK_IDS.globex}/sessions/new`;
+    renderConsole(newSessionPath);
+    await type(await messageField(), "Only for Acme");
+    await visit(globexPath);
+    expect(value(await messageField())).toBe("");
+    await type(await messageField(), "Only for Globex");
+    await visit(newSessionPath);
+    expect(value(await messageField())).toBe("Only for Acme");
+    await visit(globexPath);
+    expect(value(await messageField())).toBe("Only for Globex");
+  });
+
+  test.each([
+    ["another user signs in", { ...auth(), userId: "another-user" }],
+    ["the user signs out", auth(false)],
+  ])("does not show the draft after %s", async (_, next) => {
+    window.history.replaceState(null, "", newSessionPath);
+    const transport = createMockTransport({ agentStepMs: 5 });
+    const queryClient = testQueryClient();
+    const tree = (value: Auth) => (
+      <AuthContextProvider value={value}>
+        <Console
+          config={config}
+          transport={transport}
+          queryClient={queryClient}
+        />
+      </AuthContextProvider>
+    );
+    const view = render(tree(auth()));
+    await type(await messageField(), "Private prompt");
+    await act(async () => view.rerender(tree(next)));
+    await settle();
+    if (!next.isAuthenticated) {
+      await act(async () => view.rerender(tree(auth())));
+    }
+    expect(value(await messageField())).toBe("");
+  });
+
+  test("starts empty after the draft started a session", async () => {
+    renderConsole(newSessionPath);
+    await type(await messageField(), "Build");
+    await click(startButton());
+    await waitFor(() =>
+      expect(window.location.pathname).not.toBe(newSessionPath),
+    );
+    await visit(newSessionPath);
+    expect(value(await messageField())).toBe("");
+  });
+
+  test.each(["succeeds", "fails"])(
+    "does not offer a sent draft again while its creation runs, and after it %s",
+    async (outcome) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const held = holdResponse();
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "CreateSession") await held.promise;
+          return base.unary(method, ...rest);
+        },
+      };
+      renderConsole(newSessionPath, { transport });
+      await type(await messageField(), "Build");
+      await click(startButton());
+      await click(screen.getByRole("link", { name: "Settings" }));
+      await visit(newSessionPath);
+      expect(value(await messageField())).toBe("");
+
+      await act(async () => {
+        if (outcome === "succeeds") held.resolve();
+        else held.reject(new ConnectError("unavailable", Code.Unavailable));
+      });
+      await settle();
+      await click(screen.getByRole("link", { name: "Settings" }));
+      await visit(newSessionPath);
+      expect(value(await messageField())).toBe(
+        outcome === "succeeds" ? "" : "Build",
+      );
+    },
+  );
+
+  test("keeps a newer draft when an earlier creation fails", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const held = holdResponse();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "CreateSession") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(newSessionPath, { transport });
+    await type(await messageField(), "Sent");
+    await click(startButton());
+    await type(await messageField(), "Typed later");
+    await click(screen.getByRole("link", { name: "Settings" }));
+    await act(async () =>
+      held.reject(new ConnectError("unavailable", Code.Unavailable)),
+    );
+    await settle();
+    await visit(newSessionPath);
+    expect(value(await messageField())).toBe("Typed later");
+  });
+
+  test("waits for the secrets before it starts a restored selection", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let held: ReturnType<typeof holdResponse> | undefined;
+    const { transport, calls } = recording({
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") await held?.promise;
+        return base.unary(method, ...rest);
+      },
+    });
+    const queryClient = testQueryClient();
+    renderConsole(newSessionPath, { transport, queryClient });
+    await type(await messageField(), "Build");
+    await click(screen.getByRole("checkbox", { name: "GITHUB_TOKEN" }));
+    await click(screen.getByRole("link", { name: "Settings" }));
+    // A long visit of the settings can drop the cached list.
+    held = holdResponse();
+    await act(async () => {
+      queryClient.removeQueries();
+    });
+    await visit(newSessionPath);
+    await messageField();
+    await settle();
+    expect(startButton().disabled).toBe(true);
+
+    await act(async () => held!.resolve());
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    await click(startButton());
+    await waitFor(() =>
+      expect(window.location.pathname).not.toBe(newSessionPath),
+    );
+    const request = calls.find((call) => call.method === "CreateSession")!
+      .input as { sessionSecretIds: string[] };
+    expect(request.sessionSecretIds).toHaveLength(1);
+  });
+});
+
 describe("session creation retry identity", () => {
   const UUID_V7 =
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

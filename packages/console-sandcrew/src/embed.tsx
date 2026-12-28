@@ -6,6 +6,7 @@ import { OrgPage } from "./App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "./auth.tsx";
 import { OrgShell } from "./components/shell.tsx";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
+import { NewSessionDraftProvider } from "./new-session-draft.tsx";
 import { type Mount, RouterProvider, useRouter } from "./router.tsx";
 import "./index.css";
 
@@ -59,9 +60,11 @@ export default function SandCrew(props: Props) {
         }}
       >
         <AnswerRetryProvider>
-          <RouterProvider mount={mount}>
-            <Pages {...props} />
-          </RouterProvider>
+          <NewSessionDraftProvider>
+            <RouterProvider mount={mount}>
+              <Pages {...props} />
+            </RouterProvider>
+          </NewSessionDraftProvider>
         </AnswerRetryProvider>
       </AuthContextProvider>
     </I18nProvider>
