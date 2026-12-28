@@ -33,7 +33,7 @@ func TestDisputeStopsChargesUntilItsDecision(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
 			f.activate(acct)
-			f.buy(acct, "txn_buy", 1000)
+			f.buyRecorded(acct, "txn_buy", 1000)
 
 			f.wantResult(f.webhookResult(polar.EventDisputeCreated, dispute(polar.DisputeStatusEarlyWarning)), webhookIgnored)
 			if f.balance(acct) != 10*usd {
@@ -74,7 +74,7 @@ func TestDisputeStopsAQueuedAutoTopUp(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	f.activate(acct)
-	f.buy(acct, "txn_buy", 1000)
+	f.buyRecorded(acct, "txn_buy", 1000)
 	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
 	if res := f.deduct(acct, usd); !res.AutoTopUpQueued {
 		t.Fatal("no top-up queued")
@@ -88,6 +88,41 @@ func TestDisputeStopsAQueuedAutoTopUp(t *testing.T) {
 	if err != nil || !st.AutoEnabled || st.ConsecutiveFailures != 0 || len(f.polar.Charges()) != 0 {
 		t.Fatalf("settings = %+v, %v with %d charges", st, err, len(f.polar.Charges()))
 	}
+}
+
+func TestDisputeOfMetadataOnlyPurchaseAllowsCharges(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.activate(acct)
+	f.buy(acct, "txn_buy", 1000)
+	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
+
+	f.wantResult(f.webhookResult(polar.EventDisputeCreated, dispute(polar.DisputeStatusNeedsResponse)), webhookApplied)
+	var open bool
+	if err := f.db.Pool.QueryRow(ctx(), `SELECT open FROM payment_disputes WHERE dispute_id = 'dis_1'`).Scan(&open); err != nil || !open {
+		t.Fatalf("stored dispute open = %t, error = %v", open, err)
+	}
+	if balance := f.balance(acct); balance != 0 {
+		t.Fatalf("balance during the dispute = %d, want 0", balance)
+	}
+
+	if err := f.manualTopUp(acct, topUpKey); err != nil {
+		t.Fatalf("manual top-up during the dispute: %v", err)
+	}
+	wantStatuses(t, "after the manual charge", f.topUpStatuses(acct), "charged")
+	if res := f.deduct(acct, usd); !res.AutoTopUpQueued {
+		t.Fatal("no automatic top-up queued during the dispute")
+	}
+
+	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	wantStatuses(t, "after the claim", f.topUpStatuses(acct), "charged", "charged")
+	if n := len(f.polar.Charges()); n != 2 {
+		t.Fatalf("charges during the dispute = %d, want 2", n)
+	}
+	f.checkInvariant(acct)
 }
 
 // When the bank wants the customer to authenticate the payment, the top-up

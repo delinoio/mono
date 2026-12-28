@@ -43,8 +43,8 @@ func (s *Service) onRefund(ctx context.Context, tx pgx.Tx, observations *TxObser
 }
 
 // onDispute applies a dispute: an open or lost dispute is a chargeback, and a
-// won one restores it. It also records whether the dispute is open, which stops
-// new charges of the billing account.
+// won one restores it. It also records whether the dispute is open. Open
+// disputes of recorded purchases stop new charges of the billing account.
 func (s *Service) onDispute(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev polar.Event, now time.Time) (eventOutcome, error) {
 	var dispute polar.Dispute
 	if err := json.Unmarshal(ev.Data, &dispute); err != nil || dispute.ID == "" {
@@ -71,13 +71,13 @@ func (s *Service) onDispute(ctx context.Context, tx pgx.Tx, observations *TxObse
 	return s.onAdjustment(ctx, tx, observations, ev, adj, now)
 }
 
-// hasOpenDispute reports whether a purchase of the billing account has a
-// dispute that is not decided.
+// hasOpenDispute reports whether a purchase matched to the billing account
+// through a recorded checkout, subscription or top-up has an open dispute.
 func hasOpenDispute(ctx context.Context, q db.Querier, accountID string) (bool, error) {
 	var open bool
 	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_disputes d
 		JOIN credit_grants g ON g.paddle_transaction_id = d.order_id
-		WHERE g.billing_account_id = $1 AND d.open)`, accountID).Scan(&open)
+		WHERE g.billing_account_id = $1 AND g.account_match = $2 AND d.open)`, accountID, grantMatchRecorded).Scan(&open)
 	if err != nil {
 		return false, fmt.Errorf("check open disputes: %w", err)
 	}
