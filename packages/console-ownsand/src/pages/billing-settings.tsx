@@ -115,7 +115,14 @@ function usageTableName(ts: Timestamp | undefined, text: Text): string {
 
 function AccountsLink() {
   return (
-    <a href={ACCOUNTS_URL} target="_blank" rel="noreferrer">
+    // The link sits in running text, where color alone does not mark it as a
+    // link. The class underlines it without a new global `a` rule.
+    <a
+      className="inline-link"
+      href={ACCOUNTS_URL}
+      target="_blank"
+      rel="noreferrer"
+    >
       {ACCOUNTS_HOST}
     </a>
   );
