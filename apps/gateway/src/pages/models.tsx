@@ -122,6 +122,14 @@ export function ModelsPage({
     return `${String(row.Provider ?? "")}\0${String(row.ID ?? "")}`;
   }
 
+  // A catalog refresh can remove a model that is selected. Drop it from the
+  // selection, also while a filter hides it, so a comparison never names a
+  // model that the catalog no longer lists. The state is reset while rendering,
+  // like the provider filter below, so that no render shows the removed model.
+  const listed = new Set(rows.map(keyOf));
+  if (selected.some((key) => !listed.has(key)))
+    setSelected(selected.filter((key) => listed.has(key)));
+
   function toggleSelect(key: string) {
     setSelected((prev) =>
       prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],

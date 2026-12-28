@@ -975,6 +975,7 @@ export function createFakeApi({
       },
       async updateProfile(req) {
         record("UpdateProfile", req);
+        await api.gates.get("UpdateProfile");
         api.accountProfile = {
           ...api.accountProfile,
           userId: api.userId,

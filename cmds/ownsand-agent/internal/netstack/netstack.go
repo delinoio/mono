@@ -115,6 +115,14 @@ const (
 	// connection, so a guest that does not read cannot keep its connection
 	// slot.
 	defaultDNSWriteTimeout = 5 * time.Second
+	// defaultDNSQueryTimeout is how long a UDP query of the DNS service holds
+	// its slot when no response is written.
+	defaultDNSQueryTimeout = 10 * time.Second
+	// defaultDNSConnDeadline ends a gateway DNS TCP connection this long
+	// after its admission, however active it is.
+	defaultDNSConnDeadline = 30 * time.Second
+	// defaultDNSLookupTimeout ends one lookup of the host resolver.
+	defaultDNSLookupTimeout = 5 * time.Second
 )
 
 // flowRejectLogInterval is the minimum time between two rejection log
@@ -184,13 +192,22 @@ type cancelOnClose struct {
 	// closing ends when the network closes.
 	closing  context.Context
 	upstream upstreamResolver
+	// timeout ends each lookup after this long; zero sets no limit.
+	timeout time.Duration
 }
 
 // lookupContext derives the context of one lookup: it ends with the
-// caller's context or when the network closes. The returned function
-// releases the derived context and must be called when the lookup ends.
+// caller's context, after the timeout or when the network closes. The DNS
+// package gives its lookups no deadline, so the timeout bounds the time that
+// a query holds a handler goroutine. The returned function releases the
+// derived context and must be called when the lookup ends.
 func (c cancelOnClose) lookupContext(ctx context.Context) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(ctx)
+	var cancel context.CancelFunc
+	if c.timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, c.timeout)
+	} else {
+		ctx, cancel = context.WithCancel(ctx)
+	}
 	stop := context.AfterFunc(c.closing, cancel)
 	return ctx, func() { stop(); cancel() }
 }
@@ -256,12 +273,18 @@ type flowLimits struct {
 	tcpHalfCloseIdle time.Duration
 	// linkWrite bounds the send of one frame to the guest link.
 	linkWrite time.Duration
-	// maxDNSQueries and maxDNSConns limit the forwarded UDP queries and the
+	// maxDNSQueries and maxDNSConns limit the UDP queries in flight and the
 	// TCP connections of the gateway DNS service, apart from the flows.
 	maxDNSQueries int
 	maxDNSConns   int
 	// dnsWrite bounds one reply write on a gateway DNS TCP connection.
 	dnsWrite time.Duration
+	// dnsQueryTimeout releases the slot of a UDP query that gets no response.
+	dnsQueryTimeout time.Duration
+	// dnsConnDeadline ends a gateway DNS TCP connection after its admission.
+	dnsConnDeadline time.Duration
+	// dnsLookupTimeout ends one lookup of the host resolver.
+	dnsLookupTimeout time.Duration
 }
 
 func (l flowLimits) withDefaults() flowLimits {
@@ -288,6 +311,15 @@ func (l flowLimits) withDefaults() flowLimits {
 	}
 	if l.dnsWrite <= 0 {
 		l.dnsWrite = defaultDNSWriteTimeout
+	}
+	if l.dnsQueryTimeout <= 0 {
+		l.dnsQueryTimeout = defaultDNSQueryTimeout
+	}
+	if l.dnsConnDeadline <= 0 {
+		l.dnsConnDeadline = defaultDNSConnDeadline
+	}
+	if l.dnsLookupTimeout <= 0 {
+		l.dnsLookupTimeout = defaultDNSLookupTimeout
 	}
 	return l
 }
@@ -421,7 +453,8 @@ type Network struct {
 	stack  *stack.Stack
 	sw     *tap.Switch
 	dns    *dns.Server
-	// dnsFwd answers the forwarded record types in front of dns, or is nil.
+	// dnsFwd bounds the DNS work in front of dns and, where a nameserver
+	// source exists, answers the forwarded record types.
 	dnsFwd *dnsForwarder
 	dhcp   *dhcp.Server
 	udpLn  *gonet.UDPConn
@@ -580,18 +613,18 @@ func (n *Network) startServices(gw tcpip.Address, pool *tap.IPPool) error {
 	if upstream == nil {
 		upstream = &net.Resolver{}
 	}
-	var udpConn net.PacketConn = udpLn
-	var tcpListener net.Listener = tcpLn
+	// The forwarder bounds the DNS work of the sandbox on every host. It
+	// answers the generic record types itself only where a nameserver source
+	// exists (Windows); elsewhere it passes every message to the DNS service
+	// and only admits it.
 	nameservers := n.opts.nameservers
 	if nameservers == nil {
 		nameservers = hostNameservers
 	}
-	if nameservers != nil {
-		n.dnsFwd = newDNSForwarder(n.ctx, nameservers, n.logger, n.opts.limits)
-		udpConn = &forwardPacketConn{PacketConn: udpLn, forwarder: n.dnsFwd}
-		tcpListener = &forwardListener{Listener: tcpLn, forwarder: n.dnsFwd}
-	}
-	server, err := dns.NewWithUpstreamResolver(udpConn, tcpListener, nil, cancelOnClose{closing: n.ctx, upstream: upstream})
+	n.dnsFwd = newDNSForwarder(n.ctx, nameservers, n.logger, n.opts.limits)
+	var udpConn net.PacketConn = &forwardPacketConn{PacketConn: udpLn, forwarder: n.dnsFwd}
+	var tcpListener net.Listener = &forwardListener{Listener: tcpLn, forwarder: n.dnsFwd}
+	server, err := dns.NewWithUpstreamResolver(udpConn, tcpListener, nil, cancelOnClose{closing: n.ctx, upstream: upstream, timeout: n.opts.limits.withDefaults().dnsLookupTimeout})
 	if err != nil {
 		return fmt.Errorf("netstack: DNS server: %w", err)
 	}

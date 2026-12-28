@@ -270,6 +270,7 @@
   "nav.switchApp": "Changer d’application Delino",
   "nav.delinoApps": "Applications Delino",
   "nav.accountGroup": "Compte",
+  "nav.accountSections": "Sections du compte",
   "nav.billingAccountGroup": "Compte de facturation",
   "nav.billingAccounts": "Comptes de facturation",
   "nav.billingAccountSwitcher": "Changer de compte de facturation",

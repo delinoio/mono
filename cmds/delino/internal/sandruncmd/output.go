@@ -157,7 +157,7 @@ func displayWidth(text string) int {
 		hasBase, afterJoiner = true, false
 		widenable = w == 1 && isNarrowEmojiBase(r) && !isHangulContinuation(r)
 		keycapBase = isKeycapBase(r)
-		inHangul = isHangulLeading(r) || isHangulSyllable(r) || isHangulContinuation(r)
+		inHangul = isHangulLeading(r) || isHangulSyllable(r)
 	}
 	return cells
 }

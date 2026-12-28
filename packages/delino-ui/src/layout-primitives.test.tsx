@@ -326,6 +326,70 @@ describe("AppShell and suite primitives", () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
+  test("keeps the compact AppSidebar drawer closed after a desktop round trip", async () => {
+    let compact = true;
+    const listeners = new Set<EventListener>();
+    using _matchMedia = rs
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query: string) => ({
+        get matches() {
+          return compact && query === "(max-width: 900px)";
+        },
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: (_type: string, listener: EventListener) => {
+          listeners.add(listener);
+        },
+        removeEventListener: (_type: string, listener: EventListener) => {
+          listeners.delete(listener);
+        },
+        dispatchEvent: () => false,
+      }));
+    const resize = (next: boolean) => {
+      act(() => {
+        compact = next;
+        for (const listener of listeners) listener(new Event("change"));
+      });
+    };
+
+    render(
+      <AppShell
+        mobileNavDrawer
+        topBar={<AppTopBar menuLabel="Open menu" closeMenuLabel="Close menu" />}
+        sidebar={
+          <AppSidebar aria-label="Console navigation" closeLabel="Close menu">
+            <AppSidebarGroup label="Products">
+              <li>
+                <a href="/studio/ownsand">OwnSand</a>
+              </li>
+            </AppSidebarGroup>
+          </AppSidebar>
+        }
+      >
+        <p>Main content</p>
+      </AppShell>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    await screen.findByRole("link", { name: "OwnSand" });
+
+    // The desktop layout replaces the drawer with the inline sidebar.
+    resize(false);
+    expect(screen.getByRole("link", { name: "OwnSand" })).toBeDefined();
+
+    resize(true);
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "OwnSand" })).toBeNull(),
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Open menu" })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
   test("keeps AppSidebar inline at <= 900px by default and when topBar is omitted without a shared provider", () => {
     using _matchMedia = rs
       .spyOn(window, "matchMedia")

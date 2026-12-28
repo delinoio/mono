@@ -2,6 +2,7 @@
   "common.language": "语言",
   "common.notifications": "通知",
   "common.cancel": "取消",
+  "common.offlineConfirm": "您当前处于离线状态。请重新连接后再确认。离线时不会发送此操作。",
   "common.done": "完成",
   "common.copy": "复制",
   "common.copied": "已复制",
