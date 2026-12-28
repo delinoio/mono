@@ -99,8 +99,13 @@ function fixture(
   };
   const requests: LocalRequest[] = [];
   const events: string[] = [];
+  let failStatus = false;
   const local = async (request: LocalRequest) => {
     requests.push(request);
+    if (request.action === "status" && failStatus) {
+      failStatus = false;
+      throw "unavailable";
+    }
     if (request.action === "install") {
       if (
         options.denyFirst &&
@@ -314,6 +319,9 @@ function fixture(
     requests,
     events,
     localState,
+    failNextStatus() {
+      failStatus = true;
+    },
     limits: () => limits,
     allowed: () => allowed,
     request: () => createRequest,
@@ -650,6 +658,105 @@ describe("Lino computer setup", () => {
     expect(again.requests).toEqual([{ action: "status" }]);
     expect(again.events).toEqual([]);
     expect(fixture({ subject: "another" }).snapshot().step).toBe("idle");
+  });
+  it.each(["ready", "vendor", "checking"] as const)(
+    "recovers from failed background status checks in %s without running setup",
+    async (step) => {
+      const f = fixture({
+        registered: "designated",
+        missingVendor: step === "vendor",
+        subject: "refresh-" + step,
+      });
+      await f.actions.start("both");
+      await f.actions.chooseOrganization("designated");
+      const setup = step === "checking" ? f.restart() : f;
+      expect(setup.snapshot().step).toBe(step);
+      f.requests.length = 0;
+      f.events.length = 0;
+
+      f.failNextStatus();
+      await setup.actions.refresh();
+      expect(setup.snapshot()).toMatchObject({
+        step: "error",
+        error: "unavailable",
+        device: undefined,
+      });
+      f.localState.needsRepair = true;
+      await setup.actions.refresh();
+      expect(setup.snapshot()).toMatchObject({
+        step: "error",
+        error: "install_failed",
+      });
+      f.localState.needsRepair = false;
+      await setup.actions.refresh();
+      expect(setup.snapshot()).toMatchObject({
+        step: step === "vendor" ? "vendor" : "ready",
+        error: undefined,
+        device: f.localState,
+      });
+      expect(f.requests).toEqual([
+        { action: "status" },
+        { action: "status" },
+        { action: "status" },
+      ]);
+      expect(f.events).toEqual([]);
+    },
+  );
+  it.each([
+    {
+      reason: "device",
+      changes: { deviceId: "replacement" },
+      step: "conflict",
+    },
+    {
+      reason: "organization",
+      changes: { organizationId: "company" },
+      step: "conflict",
+    },
+    {
+      reason: "pending organization",
+      changes: { pendingOrganizationId: "company" },
+      step: "conflict",
+    },
+    { reason: "support", changes: { supported: false }, step: "unsupported" },
+  ])(
+    "stops polling when a recovery check detects a change in $reason",
+    async ({ changes, step }) => {
+      const f = fixture({ registered: "designated" });
+      await f.actions.start("both");
+      await f.actions.chooseOrganization("designated");
+      f.failNextStatus();
+      await f.actions.refresh();
+      Object.assign(f.localState, changes);
+      await f.actions.refresh();
+      expect(f.snapshot()).toMatchObject({
+        step,
+        mode: "chat",
+        device: undefined,
+        error: undefined,
+      });
+      const count = f.requests.length;
+      await f.actions.refresh();
+      expect(f.requests).toHaveLength(count);
+    },
+  );
+  it("leaves a failed user retry visible after a background status failure", async () => {
+    const f = fixture({ registered: "designated" });
+    await f.actions.start("both");
+    await f.actions.chooseOrganization("designated");
+    f.failNextStatus();
+    await f.actions.refresh();
+    f.localState.newWorkPaused = true;
+    await f.actions.retry();
+    f.localState.newWorkPaused = false;
+    const count = f.requests.length;
+    await f.actions.refresh();
+    expect(f.snapshot()).toMatchObject({
+      step: "error",
+      error: "paused",
+      organizationId: "designated",
+    });
+    expect(f.requests).toHaveLength(count);
   });
   it("maps errors to fixed codes and stops after a session ends", async () => {
     const f = fixture({ expired: true });
