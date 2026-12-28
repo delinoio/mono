@@ -120,6 +120,10 @@ import {
   recordProfileSaves,
 } from "./profile-integration-fixture.ts";
 import {
+  PROFILE_RENAME_REFRESH_FIXTURE,
+  profileRenameRefreshFixture,
+} from "./profile-rename-refresh-fixture.ts";
+import {
   linkedSetupTransport,
   SETUP_GUIDANCE_FIXTURE,
   SetupGitHubRefresh,
@@ -378,6 +382,10 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
         return base.unary(method, ...args);
       },
     };
+  }
+
+  if (sessionStorage.getItem(PROFILE_RENAME_REFRESH_FIXTURE) === "enabled") {
+    return profileRenameRefreshFixture(createSettingsMock(options));
   }
 
   const profileDeletionMode = sessionStorage.getItem(PROFILE_DELETION_FIXTURE);
