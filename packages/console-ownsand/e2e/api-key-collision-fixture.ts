@@ -22,23 +22,36 @@ export function apiKeyCollisionTransport(
   base: Transport,
   {
     secondPrefix = KEY_PREFIX,
+    firstName = "ci-key",
+    secondName = "ci-key",
     beforeContinuation,
     onRevoke,
   }: {
     secondPrefix?: string;
+    firstName?: string;
+    secondName?: string;
     beforeContinuation?: () => Promise<void>;
     onRevoke: (request: RevokeApiKeyRequest) => void;
   },
 ): Transport {
   const metadata = {
     organizationId: MOCK_IDS.acme,
-    name: "ci-key",
     state: ApiKeyState.ACTIVE,
     createTime: { seconds: 1737737600n },
   };
   const keys = [
-    { ...metadata, apiKeyId: FIRST_KEY_ID, keyPrefix: KEY_PREFIX },
-    { ...metadata, apiKeyId: SECOND_KEY_ID, keyPrefix: secondPrefix },
+    {
+      ...metadata,
+      apiKeyId: FIRST_KEY_ID,
+      name: firstName,
+      keyPrefix: KEY_PREFIX,
+    },
+    {
+      ...metadata,
+      apiKeyId: SECOND_KEY_ID,
+      name: secondName,
+      keyPrefix: secondPrefix,
+    },
   ];
   const nextPageToken = "page-2";
   const fixture = createRouterTransport((router) => {

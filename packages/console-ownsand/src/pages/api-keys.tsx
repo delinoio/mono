@@ -107,6 +107,12 @@ export function ApiKeysPage() {
     : admin
       ? selection
       : KeyScope.Personal;
+  // A scope change retires the create dialog of the previous scope. Without
+  // this reset, returning to the old scope would make `creatingScope === scope`
+  // true again and reopen the dialog without a new request.
+  if (creatingScope !== null && creatingScope !== scope) {
+    setCreatingScope(null);
+  }
   const creating = creatingScope === scope;
   const onCreatingChange = (open: boolean) =>
     setCreatingScope(open ? scope : null);
@@ -206,7 +212,13 @@ function KeyList({
     const collidingIds = new Set<string>();
     for (const key of apiKeys) {
       if (key.state !== ApiKeyState.ACTIVE) continue;
-      const nameAndPrefix = JSON.stringify([key.name, key.keyPrefix]);
+      // Compare the rendered name: the row text and the accessible names
+      // collapse runs of whitespace, so names that differ only in interior
+      // spacing look identical.
+      const nameAndPrefix = JSON.stringify([
+        key.name.replace(/\s+/g, " ").trim(),
+        key.keyPrefix,
+      ]);
       const firstId = firstIdByNameAndPrefix.get(nameAndPrefix);
       if (firstId === undefined) {
         firstIdByNameAndPrefix.set(nameAndPrefix, key.apiKeyId);

@@ -681,7 +681,11 @@ export function createMockTransport(): Transport {
   if (sessionStorage.getItem("ownsand-e2e-api-key-collision") === "true") {
     const continuation = "ownsand-e2e-api-key-continuation";
     const hold = sessionStorage.getItem(continuation) === "hold";
+    // Names that differ only by interior whitespace look the same in the UI.
+    const spaced =
+      sessionStorage.getItem("ownsand-e2e-api-key-names") === "whitespace";
     return apiKeyCollisionTransport(mock, {
+      ...(spaced ? { firstName: "Build Corp", secondName: "Build  Corp" } : {}),
       beforeContinuation: hold
         ? async () => {
             if (sessionStorage.getItem(continuation) !== "hold") return;
