@@ -2895,9 +2895,11 @@ for (const [path, operations, selected] of [
 }
 
 // `TestClassifyPublishedTable` of ownsand-api reads the RPC table of the
-// OwnSand protos contract, so a change to that document alone selects the Go
-// checks. Another document stays unselected.
+// OwnSand protos contract, and a test of the `delino` command reads a
+// diagnostic that the OwnSand CLI contract quotes, so a change to either
+// document alone selects the Go checks. Another document stays unselected.
 for (const [path, selected] of [
+  ["docs/cmds-ownsand-cli-foundation.md", true],
   ["docs/protos-ownsand-api-contract.md", true],
   ["docs/protos-accounts-api-contract.md", false],
 ]) {
@@ -2924,6 +2926,25 @@ for (const [path, selected] of [
     });
   }
 }
+
+// The list of documents above is hand-written, so this check derives it from
+// the Go tests that name a document by a relative path.
+test("every document that a Go test names selects the Go checks", () => {
+  const listing = execFileSync("git", ["ls-files", "-z", "--", "*_test.go"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  const documents = new Set();
+  for (const file of listing.split("\0").filter(Boolean)) {
+    const source = readFileSync(join(root, file), "utf8");
+    for (const [, document] of source.matchAll(
+      /"(?:\.\.\/)+(docs\/[^"]+\.mdx?)"/g,
+    ))
+      documents.add(document);
+  }
+  assert.notEqual(documents.size, 0);
+  for (const document of documents) assert.ok(isGoInput(document), document);
+});
 
 const guestLicenseSources = [
   "cmds/ownsand-guest/LICENSE",
