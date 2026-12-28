@@ -20,6 +20,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netpolicy"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
@@ -385,6 +386,45 @@ func TestMemoryStateRestoreFailureNeverBootsCold(t *testing.T) {
 	f.fault("")
 	if _, err := r.RestoreFromMemoryState(context.Background(), f.spec, f.stateDir); !errors.Is(err, vmruntime.ErrIncompleteSavedState) {
 		t.Fatalf("second restore = %v", err)
+	}
+}
+
+// The removal of the completion marker is flushed before the snapshot load
+// resumes the guest, and a failed flush stops the restore before the load.
+func TestMemoryStateRestoreFlushesTheRemovalBeforeTheLoad(t *testing.T) {
+	errFlush := errors.New("flush failed")
+	for _, tc := range []struct {
+		name  string
+		err   error
+		loads int
+	}{{"flushed", nil, 1}, {"failed flush", errFlush, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStateFixture(t)
+			r := f.runtime()
+			if _, err := r.PauseToMemoryState(context.Background(), f.create(r), f.stateDir); err != nil {
+				t.Fatal(err)
+			}
+			flushes := 0
+			t.Cleanup(store.SetSyncDirForTest(func(path string) error {
+				if path != f.stateDir {
+					return nil
+				}
+				flushes++
+				if n := f.count("PUT /snapshot/load"); n != 0 {
+					t.Errorf("snapshot loads before the flush = %d", n)
+				}
+				if _, err := os.Lstat(filepath.Join(path, "state.json")); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("completion marker at the flush: %v, want it removed", err)
+				}
+				return tc.err
+			}))
+			if _, err := r.RestoreFromMemoryState(context.Background(), f.spec, f.stateDir); !errors.Is(err, tc.err) {
+				t.Fatalf("restore = %v, want %v", err, tc.err)
+			}
+			if loads := f.count("PUT /snapshot/load"); flushes != 1 || loads != tc.loads {
+				t.Fatalf("flushes = %d, loads = %d, want 1 and %d", flushes, loads, tc.loads)
+			}
+		})
 	}
 }
 

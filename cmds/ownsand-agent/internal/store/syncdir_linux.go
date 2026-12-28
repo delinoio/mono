@@ -76,6 +76,11 @@ func (s *Store) syncSnapshotDirectory(dir string) error {
 	return nil
 }
 
+// SyncDirectory flushes the entries of a directory outside the Store's own
+// records, with the rules of syncDirectory. Outside Linux it does nothing, like
+// the other directory flushes of this package.
+func SyncDirectory(path string) error { return syncDir(path) }
+
 // syncDirectory flushes the entries of a directory (a file created, renamed
 // or removed in it, or a subdirectory created in it) to stable storage. A
 // file fsync does not do that: after a power loss, a file that was synced
