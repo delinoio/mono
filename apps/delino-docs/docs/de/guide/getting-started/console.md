@@ -17,6 +17,10 @@ Melden Sie sich bei [Delino Console](https://console.delino.io) an, um eine Orga
 
 Gewähren Sie beispielsweise einem Entwickler Zugriff auf SandCrew, damit er einen zugelassenen Runner verwenden kann. Das Team kann in derselben Organisation [die Geräte und Profile vorbereiten](/de/guide/sandcrew/setup), ohne einen OwnSand-API-Schlüssel weiterzugeben oder Berechtigungen zur Geräteverwaltung zu erteilen.
 
+## Konsole zum Home-Bildschirm hinzufügen {#home-screen}
+
+Sie können die Delino Console über das Browsermenü **Installieren** oder **Zum Home-Bildschirm hinzufügen** installieren. Das Symbol öffnet die Konsole in einem eigenen Fenster auf ihrer Startseite, auch wenn Sie sie von einer Produktseite oder einem Einladungslink aus installiert haben. Eine Netzwerkverbindung ist weiterhin erforderlich, und Sie melden sich wie gewohnt an.
+
 ## Mitgliedschaft und Abrechnung verwalten
 
 Ein Administrator der Organisation kann reguläre Mitglieder einladen und entfernen. Der Inhaber kann außerdem Rollen ändern, die Inhaberschaft übertragen, das Team umbenennen oder löschen. Wenn Sie Inhaber eines Teams sind, übertragen Sie die Inhaberschaft, bevor Sie das Team verlassen. Prüfen Sie zunächst die [Auswirkungen auf die OwnSand-Abrechnung](/de/guide/ownsand/organizations).
