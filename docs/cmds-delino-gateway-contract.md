@@ -56,6 +56,7 @@ The OpenRouter sign-in follows its [documented PKCE flow](https://openrouter.ai/
 - Show a price with its cache rates and its tiers, because a proposal can change only one of them.
 - A tool that replaces an entry must not remove a setting that it cannot express. Keep the setting, or refuse the call and name it.
 - Annotate each tool with its effect. Give each result a schema and typed codes, and limit lists and texts. Tell the client that text in a result is data.
+- For `diagnose_gateway`, report budget alerts within the selected time window. Only a threshold finding shows a percentage. It is a warning below 100% and a problem at 100% or above. An overage is a problem and makes the result unhealthy. Both findings identify the recorded budget scope and period. Summarize requests dispatched without a known price or without verification as one informational finding per kind with a count and no budget scope. Ignore alerts with a missing or unrecognized kind.
 - Log the tool, its outcome and its duration to stderr. Never log an input, a result or the address of a page. Close all pages when the client disconnects.
 
 `mcp install claude-code|codex|opencode` writes one entry to the documented user-level file of the client, with the same rules, undo record and backup as `setup`. The entry contains the command, the level and the selected server, and never a token. Its undo record is separate from the one of `setup`.
