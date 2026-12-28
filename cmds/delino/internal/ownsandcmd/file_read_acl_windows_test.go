@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -19,7 +20,20 @@ import (
 // The tests of this file are not parallel: some of them replace package-level
 // security calls.
 
-// currentUserSID returns the SID of the user that runs the test.
+// pinSID keeps sid in place until the test ends. A TRUSTEE holds its SID as a
+// plain integer (windows.TrusteeValue), so it does not keep the SID alive: the
+// garbage collector can reuse the memory of a SID that only an entry refers
+// to, and a later ACLFromEntries then fails with an invalid parameter.
+func pinSID(t *testing.T, sid *windows.SID) *windows.SID {
+	t.Helper()
+	var pinner runtime.Pinner
+	pinner.Pin(sid)
+	t.Cleanup(pinner.Unpin)
+	return sid
+}
+
+// currentUserSID returns the SID of the user that runs the test, pinned for
+// the entries that the test builds from it.
 func currentUserSID(t *testing.T) *windows.SID {
 	t.Helper()
 	token := windows.GetCurrentProcessToken()
@@ -27,7 +41,7 @@ func currentUserSID(t *testing.T) *windows.SID {
 	if err != nil {
 		t.Fatalf("read the token user: %v", err)
 	}
-	return user.User.Sid
+	return pinSID(t, user.User.Sid)
 }
 
 // restrictFile gives path a protected DACL that grants only read access to
@@ -139,6 +153,7 @@ func TestDownloadStagingNeverExceedsWindowsACL(t *testing.T) { //nolint:parallel
 	if err != nil {
 		t.Fatal(err)
 	}
+	pinSID(t, everyone)
 	const readData = 0x1 // FILE_READ_DATA
 	denyRead := entry(sid, windows.DENY_ACCESS, readData, windows.NO_INHERITANCE)
 	allowAll := entry(sid, windows.GRANT_ACCESS, windows.GENERIC_ALL, windows.NO_INHERITANCE)
@@ -431,7 +446,7 @@ func ownerRightsFixture(t *testing.T) (dir, dest string) {
 		t.Fatal(err)
 	}
 	setDACL(t, dest, windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		entry(ownerRights, windows.GRANT_ACCESS, windows.GENERIC_ALL, windows.NO_INHERITANCE))
+		entry(pinSID(t, ownerRights), windows.GRANT_ACCESS, windows.GENERIC_ALL, windows.NO_INHERITANCE))
 	return dir, dest
 }
 
