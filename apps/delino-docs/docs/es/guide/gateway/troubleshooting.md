@@ -22,7 +22,7 @@ Dos herramientas responden a la mayoría de las preguntas sobre una solicitud re
 
 3. **Dirección de escucha:** Es posible que otro proceso esté usando el puerto de `ADDR`.
 4. **Valores de retención:** `REQUEST_TTL`, `USAGE_TTL`, `AUDIT_TTL` e `IDEMPOTENCY_TTL` deben ser positivos, con las unidades `h`, `m` o `s`. `30d` no es válido.
-5. **Ajustes opcionales:** Elimine `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `HYBRID`, `OPENAI_BILLING`, `STOP_ATTEMPTS` y los endpoints de OTLP, y vuelva a añadirlos de uno en uno. El emisor de OIDC debe responder cuando se inicia la puerta de enlace.
+5. **Ajustes opcionales:** Elimine `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `HYBRID`, `PUBLIC_ORIGIN`, `OPENAI_BILLING`, `STOP_ATTEMPTS` y los endpoints de OTLP, y vuelva a añadirlos de uno en uno. El emisor de OIDC debe responder cuando se inicia la puerta de enlace.
 
 | Mensaje                                                                                                  | Causa y solución                                                                                                                                |
 | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |

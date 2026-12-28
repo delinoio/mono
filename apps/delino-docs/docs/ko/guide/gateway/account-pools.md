@@ -2,7 +2,7 @@
 
 풀은 구독 두 개처럼 본인이 소유한 여러 제공업체 계정을 하나로 묶습니다. 별칭 하나로 풀의 모든 계정을 사용할 수 있습니다. 한 계정이 한도에 도달하면 게이트웨이는 풀의 다른 계정으로 계속 처리합니다.
 
-`account` 명령어와 **계정** 페이지를 사용하려면 0.6.0 이상 버전이 필요합니다. 계정 및 풀 작업에는 0.5.0 이상 버전이 필요합니다. 이 기능은 모두 자체 설치 환경과 [Gateway Cloud](/ko/guide/gateway/cloud)에서 모두 작동합니다. Gateway Cloud에서는 `account` 명령어에 `--cloud`를 추가하고, `rpc` 대신 `cloud rpc`를 사용하세요.
+`account` 명령어와 **계정** 페이지를 사용하려면 0.6.0 이상 버전이 필요합니다. 계정 및 풀 작업에는 0.5.0 이상 버전이 필요합니다. 이 기능은 모두 자체 설치 환경과 [Gateway Cloud](/ko/guide/gateway/cloud) 양쪽에서 작동합니다. Gateway Cloud에서는 `account` 명령어에 `--cloud`를 추가하고, `rpc` 대신 `cloud rpc`를 사용하세요.
 
 ## 계정에 관한 규칙 {#rules}
 
@@ -97,6 +97,8 @@ delino-gateway account connect openrouter --name router --pool plans --oauth \
   --key-limit 20 --key-expiration 30-days
 ```
 
+`--key-limit`와 `--key-expiration`은 OpenRouter 로그인에만 값을 설정합니다. 0.7.3보다 높은 버전에서는 다른 방법으로 키를 받으면 명령어가 이 옵션을 거부하고 아무것도 저장하지 않습니다.
+
 원격 컴퓨터에서는 `--no-callback`을 추가하고 OpenRouter에 표시된 코드를 입력하세요.
 
 ### 여러 계정 연결 {#batch}
@@ -115,6 +117,8 @@ go-1=<provider-key>
 ```
 
 파일은 보호된 위치에 만들고, 사용한 후에는 삭제하세요.
+
+0.7.3보다 높은 버전에서는 명령어를 중단하면 더 이상 호출하지 않고, 남은 계정을 각각 `not_attempted` 코드와 함께 `failed`로 표시합니다.
 
 ## 풀 변경 {#pool}
 

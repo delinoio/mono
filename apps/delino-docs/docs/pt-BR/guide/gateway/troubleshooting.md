@@ -22,7 +22,7 @@ Duas ferramentas respondem à maioria das dúvidas sobre uma solicitação recus
 
 3. **Endereço de escuta:** outro processo pode estar usando a porta de `ADDR`.
 4. **Valores de retenção:** `REQUEST_TTL`, `USAGE_TTL`, `AUDIT_TTL` e `IDEMPOTENCY_TTL` devem ser positivos, com as unidades `h`, `m` ou `s`. `30d` não é válido.
-5. **Configurações opcionais:** remova `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `HYBRID`, `OPENAI_BILLING`, `STOP_ATTEMPTS` e os endpoints OTLP e adicione-os novamente um de cada vez. O emissor OIDC deve responder quando o gateway iniciar.
+5. **Configurações opcionais:** remova `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `HYBRID`, `PUBLIC_ORIGIN`, `OPENAI_BILLING`, `STOP_ATTEMPTS` e os endpoints OTLP e adicione-os novamente um de cada vez. O emissor OIDC deve responder quando o gateway iniciar.
 
 | Mensagem                                                                                                 | Causa e solução                                                                                                                         |
 | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |

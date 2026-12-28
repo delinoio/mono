@@ -133,7 +133,7 @@ Avec Hybrid, votre installation continue de traiter toutes les requêtes et cons
 ### Connecter une installation
 
 1. Configurez les fournisseurs, les clés de fournisseur et les routes dans votre installation. Conservez les informations de la [session de gestion locale](/fr/guide/gateway/cli#session) dans `DELINO_GATEWAY_TOKEN` et `DELINO_GATEWAY_WORKSPACE`, et le jeton cloud dans `DELINO_GATEWAY_CLOUD_TOKEN`.
-2. Enregistrez l’installation. Le nom permet aux personnes de l’identifier. Chacune de vos installations doit avoir son propre nom jusqu’à sa révocation. Gateway Cloud limite aussi le nombre d’installations par compte, y compris les installations révoquées.
+2. Enregistrez l’installation. Le nom permet aux personnes de l’identifier et peut compter jusqu’à 128 octets. Chacune de vos installations doit avoir son propre nom jusqu’à sa révocation. Gateway Cloud limite aussi le nombre d’installations par compte, y compris les installations révoquées.
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"

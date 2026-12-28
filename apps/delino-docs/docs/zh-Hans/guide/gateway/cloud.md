@@ -133,7 +133,7 @@ jq -n --arg scope "$workspace" --arg expires "$expires" \
 ### 连接安装实例
 
 1. 在安装实例中配置提供商、提供商密钥和路由。将[本地管理会话](/zh-Hans/guide/gateway/cli#session)保存在 `DELINO_GATEWAY_TOKEN` 和 `DELINO_GATEWAY_WORKSPACE` 中，将云端令牌保存在 `DELINO_GATEWAY_CLOUD_TOKEN` 中。
-2. 注册该安装实例。名称用于让人识别该实例。在撤销之前，您的每个安装实例都需要有自己的名称。Gateway Cloud 还会限制每个账号的安装实例数量，其中包括已撤销的实例。
+2. 注册该安装实例。名称用于让人识别该实例，最长 128 字节。在撤销之前，您的每个安装实例都需要有自己的名称。Gateway Cloud 还会限制每个账号的安装实例数量，其中包括已撤销的实例。
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"
