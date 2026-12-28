@@ -2,6 +2,7 @@
   "common.language": "Sprache",
   "common.notifications": "Benachrichtigungen",
   "common.cancel": "Abbrechen",
+  "common.offlineConfirm": "Sie sind offline. Stellen Sie die Verbindung wieder her, um zu bestätigen. Diese Aktion wird nicht gesendet, solange Sie offline sind.",
   "common.done": "Fertig",
   "common.copy": "Kopieren",
   "common.copied": "Kopiert",
