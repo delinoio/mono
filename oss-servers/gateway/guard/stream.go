@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -102,7 +103,10 @@ func (g *inspector) stream(raw []byte) ([]byte, error) {
 		return nil, ErrPayload
 	}
 	var frames []frame
-	parts := fragments{}
+	parts := fragments{
+		fields: make(map[string][]field),
+		chat:   make(map[string]*chatToolCalls),
+	}
 	for _, event := range events {
 		f, err := parseFrame(event)
 		if err != nil {
@@ -120,7 +124,7 @@ func (g *inspector) stream(raw []byte) ([]byte, error) {
 		}
 		frames = append(frames, f)
 		if obj, ok := f.data.(map[string]any); ok {
-			if err = parts.add(obj); err != nil {
+			if err = parts.add(obj, g.inspectTools); err != nil {
 				return nil, err
 			}
 		} else if f.data != nil {
@@ -157,7 +161,20 @@ type field struct {
 	obj map[string]any
 	key string
 }
-type fragments map[string][]field
+type fragments struct {
+	fields map[string][]field
+	chat   map[string]*chatToolCalls
+}
+
+type chatToolCall struct {
+	group, index, id string
+}
+
+type chatToolCalls struct {
+	indexed   map[string]*chatToolCall
+	indexless []string
+	latest    *chatToolCall
+}
 
 // placeholder names the group of empty tool inputs that stream fragments
 // replace.
@@ -165,7 +182,7 @@ const placeholder = "placeholder"
 
 func (p fragments) collect(group string, obj map[string]any, key string) {
 	if _, ok := obj[key].(string); ok {
-		p[group] = append(p[group], field{obj, key})
+		p.fields[group] = append(p.fields[group], field{obj, key})
 	}
 }
 
@@ -189,10 +206,8 @@ func index(obj map[string]any, key string, fallback int) (string, error) {
 	return strconv.Itoa(int(n)), nil
 }
 
-func (p fragments) add(obj map[string]any) error {
-	// Separate parallel choices, tool calls and output items. A fragment-only
-	// chat delta can contain arguments but no name. Keep its position to
-	// authorize all pieces of the call as a single operation.
+func (p fragments) add(obj map[string]any, inspectTools bool) error {
+	// Separate parallel choices, tool calls and output items.
 	choices, _ := obj["choices"].([]any)
 	for i, v := range choices {
 		choice, _ := v.(map[string]any)
@@ -211,17 +226,10 @@ func (p fragments) add(obj map[string]any) error {
 			p.call(group+"/legacy", fn)
 		}
 		calls, _ := delta["tool_calls"].([]any)
-		for j, c := range calls {
-			call, _ := c.(map[string]any)
-			fn, ok := call["function"].(map[string]any)
-			if !ok {
-				return ErrPayload
-			}
-			n, err := index(call, "index", j)
-			if err != nil {
+		if len(calls) > 0 {
+			if err := p.addChatCalls(group, calls, inspectTools); err != nil {
 				return err
 			}
-			p.call(group+"/"+n, fn)
 		}
 	}
 	// An Anthropic stream starts a tool use block with an empty input and sends
@@ -233,7 +241,7 @@ func (p fragments) add(obj map[string]any) error {
 				return err
 			}
 			group := "message/" + n + "/" + placeholder
-			p[group] = append(p[group], field{block, "input"})
+			p.fields[group] = append(p.fields[group], field{block, "input"})
 		}
 	}
 	// Responses and Anthropic have independent output and content indexes.
@@ -274,6 +282,61 @@ func (p fragments) add(obj map[string]any) error {
 	return nil
 }
 
+func (p fragments) addChatCalls(choice string, calls []any, inspectTools bool) error {
+	state := p.chat[choice]
+	if state == nil {
+		state = &chatToolCalls{indexed: make(map[string]*chatToolCall)}
+		p.chat[choice] = state
+	}
+	for i, v := range calls {
+		call, _ := v.(map[string]any)
+		fn, ok := call["function"].(map[string]any)
+		if !ok {
+			return ErrPayload
+		}
+		id := text(call, "id")
+		current := state.latest
+		if _, indexed := call["index"]; indexed {
+			n, err := index(call, "index", 0)
+			if err != nil {
+				return err
+			}
+			current = state.indexed[n]
+			if current == nil {
+				current = &chatToolCall{group: choice + "/" + n, index: n}
+				state.indexed[n] = current
+			}
+			if inspectTools && current.id != "" && id != "" && current.id != id {
+				return ErrPayload
+			}
+		} else if i > 0 || current == nil || (id != "" && current.id != id) ||
+			(current.index != "" && containsCallIndex(calls[1:], current.index)) {
+			group := choice + "/indexless/" + strconv.Itoa(len(state.indexless))
+			current = &chatToolCall{group: group}
+			state.indexless = append(state.indexless, group)
+		}
+		if id != "" {
+			current.id = id
+		}
+		p.call(current.group, fn)
+		state.latest = current
+	}
+	return nil
+}
+
+// An explicit entry in this frame owns its index. An earlier indexless entry
+// cannot continue that call without joining two entries from the same frame.
+func containsCallIndex(calls []any, want string) bool {
+	for _, v := range calls {
+		call, _ := v.(map[string]any)
+		n, err := index(call, "index", -1)
+		if err == nil && n == want {
+			return true
+		}
+	}
+	return false
+}
+
 // isArguments reports whether a fragment group assembles tool call arguments.
 // Check the field, because Responses argument deltas use the generic key.
 func isArguments(f field) bool {
@@ -293,7 +356,7 @@ func isTranscript(f field) bool {
 }
 
 func (p fragments) call(group string, fn map[string]any) {
-	p[group+"/name"] = append(p[group+"/name"], field{fn, "name"})
+	p.fields[group+"/name"] = append(p.fields[group+"/name"], field{fn, "name"})
 	p.collect(group+"/args", fn, "arguments")
 }
 
@@ -305,7 +368,7 @@ func (p fragments) call(group string, fn map[string]any) {
 // form.
 func (p fragments) check(g *inspector) (func(), error) {
 	var undo []func()
-	for group, fields := range p {
+	for group, fields := range p.fields {
 		if strings.HasSuffix(group, placeholder) {
 			continue
 		}
@@ -324,7 +387,7 @@ func (p fragments) check(g *inspector) (func(), error) {
 		// The assembled arguments replace the empty input of the block start, so
 		// that input is not a document of its own.
 		if message, ok := strings.CutSuffix(group, "partial_json"); ok && all.Len() > 0 {
-			for _, f := range p[message+placeholder] {
+			for _, f := range p.fields[message+placeholder] {
 				input := f.obj[f.key]
 				delete(f.obj, f.key)
 				undo = append(undo, func() { f.obj[f.key] = input })
@@ -379,9 +442,38 @@ func (p fragments) check(g *inspector) (func(), error) {
 			}
 		}
 	}
+	if g.inspectTools {
+		if err := p.checkMergedChatNames(g); err != nil {
+			return nil, err
+		}
+	}
 	return func() {
 		for _, restore := range undo {
 			restore()
 		}
 	}, nil
+}
+
+// Some clients concatenate names without indexes. Apply name denials to that
+// spelling too, until those clients group calls by identity. Allow lists apply
+// only to the actual names checked above.
+func (p fragments) checkMergedChatNames(g *inspector) error {
+	for _, calls := range p.chat {
+		if len(calls.indexless) < 2 {
+			continue
+		}
+		var merged strings.Builder
+		for _, group := range calls.indexless {
+			first := p.fields[group+"/name"][0]
+			merged.WriteString(text(first.obj, first.key))
+		}
+		name := merged.String()
+		for _, policy := range g.policies {
+			if slices.Contains(policy.DenyNames, name) {
+				g.record(Event{Rule: "tool.deny_name", Tool: name, Outcome: "blocked"})
+				return ErrBlocked
+			}
+		}
+	}
+	return nil
 }
