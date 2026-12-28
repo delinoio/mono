@@ -5,6 +5,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"time"
@@ -102,24 +103,38 @@ func (g *gateway) settleBatches(ctx context.Context, ws string, body []byte) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	// Most reads list batches that are already settled. Do not write for them.
+	// Leave reports that cannot settle in the read-only transaction.
 	if err := g.db.View(ctx, func(s *state) error {
-		reports = slices.DeleteFunc(reports, func(r batchReport) bool { _, pending := s.Batches[r.ID]; return !pending })
+		reports = slices.DeleteFunc(reports, func(report batchReport) bool {
+			action, _ := report.settlement(s, ws)
+			return action == batchUnchanged
+		})
 		return nil
 	}); err != nil {
 		slog.Warn("batch settlement pending", "error", err)
 		return
 	}
 	for _, report := range reports {
-		usage, reported := metering.Parse(report.body)
-		// A batch that ran no request has no charge.
-		idle := !reported && report.Counts != nil && report.Counts.Completed != nil && *report.Counts.Completed == 0
 		var settled string
+		var reported bool
 		err := g.db.Update(ctx, func(s *state) error {
+			// Another poll or reconciliation may have closed it since the view.
+			action, rec := report.settlement(s, ws)
+			switch action {
+			case batchUnchanged:
+				return errBatchUnchanged
+			case batchRemove:
+				delete(s.Batches, report.ID)
+				return nil
+			}
+			reported = action == batchDebit
 			var err error
-			settled, err = g.settleBatch(s, ws, report, usage, reported, idle, time.Now().UTC())
+			settled, err = g.settleBatch(s, ws, report.ID, rec, reported, time.Now().UTC())
 			return err
 		})
+		if errors.Is(err, errBatchUnchanged) {
+			continue
+		}
 		if err != nil {
 			slog.Warn("batch settlement pending", "batch", report.ID, "error", err)
 		} else if settled != "" {
@@ -128,57 +143,80 @@ func (g *gateway) settleBatches(ctx context.Context, ws string, body []byte) {
 	}
 }
 
-// settleBatch returns the request that it settled, if any.
-func (g *gateway) settleBatch(s *state, ws string, report batchReport, usage metering.Usage, reported, idle bool, now time.Time) (string, error) {
+type batchSettlementAction int
+
+const (
+	batchUnchanged batchSettlementAction = iota
+	batchRemove
+	batchRelease
+	batchDebit
+)
+
+// A locked update that no longer has work rolls back before encoding the state.
+var errBatchUnchanged = errors.New("batch settlement has no changes")
+
+// settlement decides whether the report can change the state and logs why a
+// report needs reconciliation. The view filters out those reports, so each
+// diagnostic is emitted once per poll.
+func (report batchReport) settlement(s *state, ws string) (batchSettlementAction, metering.Record) {
 	id := report.ID
 	rec, pending := s.Batches[id]
 	if !pending || rec.Workspace != ws {
-		return "", nil
+		return batchUnchanged, metering.Record{}
 	}
 	hold, active := s.Ledger.Active[rec.ID]
-	t := s.Requests[rec.ID]
 	if !active {
 		// An operator already reconciled the request.
-		delete(s.Batches, id)
-		return "", nil
+		return batchRemove, metering.Record{}
 	}
-	if t == nil || !t.Unsettled || !hold.Uncertain {
-		return "", nil
+	if t := s.Requests[rec.ID]; t == nil || !t.Unsettled || !hold.Uncertain {
+		return batchUnchanged, metering.Record{}
 	}
-	billable := reported
-	switch {
-	case reported:
-		if usage.ChargeUSD == "" {
-			// A token summary can omit separately priced input media. The
-			// quantities of the file replace them only when every request ran.
-			// Otherwise nothing tells which media the provider processed.
-			images, audio := metering.ReportsMedia(report.body)
-			missing := !images && rec.Usage.Images > 0 || !audio && rec.Usage.AudioMS > 0
-			if missing && !rec.Price.Free && !report.ranAll() {
-				slog.Warn("partial batch usage omits input media; reconcile the request", "batch", id, "request_id", rec.ID)
-				return "", nil
-			}
-			if !images && report.ranAll() {
-				usage.Images = rec.Usage.Images
-			}
-			if !audio && report.ranAll() {
-				usage.AudioMS = rec.Usage.AudioMS
-			}
+	usage, reported := metering.Parse(report.body)
+	if !reported {
+		// A batch that ran no request has no charge.
+		if report.Counts != nil && report.Counts.Completed != nil && *report.Counts.Completed == 0 {
+			return batchRelease, rec
 		}
-		rec.Usage, rec.Estimated = usage, false
-		if _, known := metering.Cost(rec.Usage, rec.Price); !known {
-			slog.Warn("batch usage cannot be priced; reconcile the request", "batch", id, "request_id", rec.ID)
-			return "", nil
+		slog.Info("batch ended without usage; reconcile the request", "batch", id, "request_id", rec.ID)
+		return batchUnchanged, metering.Record{}
+	}
+	if usage.ChargeUSD == "" {
+		// A token summary can omit separately priced input media. The
+		// quantities of the file replace them only when every request ran.
+		// Otherwise nothing tells which media the provider processed.
+		images, audio := metering.ReportsMedia(report.body)
+		missing := !images && rec.Usage.Images > 0 || !audio && rec.Usage.AudioMS > 0
+		ranAll := report.ranAll()
+		if missing && !rec.Price.Free && !ranAll {
+			slog.Warn("partial batch usage omits input media; reconcile the request", "batch", id, "request_id", rec.ID)
+			return batchUnchanged, metering.Record{}
 		}
+		if !images && ranAll {
+			usage.Images = rec.Usage.Images
+		}
+		if !audio && ranAll {
+			usage.AudioMS = rec.Usage.AudioMS
+		}
+	}
+	rec.Usage, rec.Estimated = usage, false
+	if _, known := metering.Cost(rec.Usage, rec.Price); !known {
+		slog.Warn("batch usage cannot be priced; reconcile the request", "batch", id, "request_id", rec.ID)
+		return batchUnchanged, metering.Record{}
+	}
+	return batchDebit, rec
+}
+
+// settleBatch applies a billable settlement or releases an unused reservation.
+func (g *gateway) settleBatch(s *state, ws, id string, rec metering.Record, billable bool, now time.Time) (string, error) {
+	t := s.Requests[rec.ID]
+	if billable {
 		if err := s.Usage.Record(rec); err != nil {
 			return "", err
 		}
 		rec = s.Usage.Records[ws][rec.ID]
-	case idle:
+	} else {
 		rec = metering.Record{}
-	default:
-		slog.Info("batch ended without usage; reconcile the request", "batch", id, "request_id", rec.ID)
-		return "", nil
 	}
 	if err := g.debit(s, t, rec, billable, now); err != nil {
 		return "", err
