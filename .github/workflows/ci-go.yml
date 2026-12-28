@@ -359,13 +359,17 @@ jobs:
         run: |
           set -euo pipefail
           scripts/protos.sh check
-          # A root push compares against an empty-tree commit that only the
-          # changes job created; it has no schemas to compare.
-          if git cat-file -e "${COMPARISON_BASE}^{commit}" 2>/dev/null; then
-            scripts/protos.sh breaking "$COMPARISON_BASE"
+          empty_tree="$(node --input-type=module -e 'import { emptyTreeSha } from "./scripts/ci/empty-comparison.mjs"; console.log(emptyTreeSha())')"
+          if [[ "${COMPARISON_BASE:-}" == "$empty_tree" ]]; then
+            echo "Protobuf breaking-change check: skipped, empty-tree comparison has no prior schemas" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ ! "${COMPARISON_BASE:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Protobuf comparison base must be a full commit SHA" >&2
+            exit 1
+          elif [[ "$(git cat-file -t "$COMPARISON_BASE" 2>/dev/null)" != commit ]]; then
+            echo "::error::Protobuf comparison base $COMPARISON_BASE is not a commit in this checkout" >&2
+            exit 1
           else
-            echo "Comparison base $COMPARISON_BASE is not in this checkout; breaking-change check skipped."
-            echo "Protobuf breaking-change check: skipped, comparison base not in checkout" >> "$GITHUB_STEP_SUMMARY"
+            scripts/protos.sh breaking "$COMPARISON_BASE"
           fi
       - name: Save Go module and build caches
         # Only main runs save the cache. Pull requests restore the main cache

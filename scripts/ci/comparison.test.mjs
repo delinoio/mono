@@ -8,11 +8,12 @@ import fs, {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import {
@@ -21,7 +22,6 @@ import {
   main,
   resolveComparison,
 } from "./comparison.mjs";
-import { EMPTY_TREE_COMMIT_SHA } from "./empty-comparison.mjs";
 import { tryNamedEntry } from "./fixture-named-entry.mjs";
 import { changedFormatFiles } from "./format-changed.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
@@ -29,6 +29,7 @@ import { plan } from "./plan.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const script = join(root, "scripts/ci/comparison.mjs");
+const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 // The resolver and the planner run git in this process; a developer's Git
 // configuration and the GIT_* variables of an enclosing hook must not reach
@@ -54,14 +55,18 @@ function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), "ci-comparison-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) =>
-    execFileSync("git", args, {
-      cwd,
-      encoding: "utf8",
-      env: isolateGitEnvironment({ ...process.env }),
-    }).trim();
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=CI fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        ...args,
+      ],
+      { cwd, encoding: "utf8", env: isolateGitEnvironment({ ...process.env }) },
+    ).trim();
   git("init", "--quiet", "--initial-branch=main");
-  git("config", "user.name", "CI fixture");
-  git("config", "user.email", "fixture@example.invalid");
   git("config", "core.hooksPath", ".no-hooks");
   const commit = (path, content = `${path}\n`) => {
     mkdirSync(dirname(join(cwd, path)), { recursive: true });
@@ -212,23 +217,23 @@ function rewrittenPushFixture(t, { keepOldTipInOrigin }) {
     rmSync(clones, { recursive: true, force: true });
   });
   const run = (cwd, ...args) =>
-    execFileSync("git", args, {
-      cwd,
-      encoding: "utf8",
-      env: isolateGitEnvironment({ ...process.env }),
-    }).trim();
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=CI fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        ...args,
+      ],
+      { cwd, encoding: "utf8", env: isolateGitEnvironment({ ...process.env }) },
+    ).trim();
   run(origin, "init", "--quiet", "--bare", "--initial-branch=main");
   // Serve unreachable objects by SHA, like a host that retains the old tip.
   run(origin, "config", "uploadpack.allowAnySHA1InWant", "true");
   const work = join(clones, "work");
   run(clones, "clone", "--quiet", origin, "work");
-  for (const [k, v] of [
-    ["user.name", "CI fixture"],
-    ["user.email", "fixture@example.invalid"],
-    ["core.hooksPath", ".no-hooks"],
-  ]) {
-    run(work, "config", k, v);
-  }
+  run(work, "config", "core.hooksPath", ".no-hooks");
   const commit = (path, content) => {
     mkdirSync(dirname(join(work, path)), { recursive: true });
     writeFileSync(join(work, path), content);
@@ -242,8 +247,6 @@ function rewrittenPushFixture(t, { keepOldTipInOrigin }) {
   // The runner clone fetches the branch before the rewrite.
   run(clones, "clone", "--quiet", origin, "runner");
   const runner = join(clones, "runner");
-  run(runner, "config", "user.name", "CI fixture");
-  run(runner, "config", "user.email", "fixture@example.invalid");
   // Rewrite origin, then make a new head and drop the old tip locally.
   run(work, "reset", "--quiet", "--hard", fork);
   commit("docs/guide.md", "guide\n");
@@ -278,7 +281,7 @@ test("a rewritten push whose prior tip is unavailable compares the empty tree", 
     { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: f.before },
     f.runner,
   );
-  assert.equal(f.run(f.runner, "ls-tree", comparison.base), "");
+  assert.equal(comparison.base, emptyTree);
   assert.equal(comparison.requestedBase, f.before);
   assert.equal(comparison.baseSource, BaseSource.UnavailablePrior);
   // Every path of the head counts as changed, so the planner validates all.
@@ -315,193 +318,133 @@ test("a missing base on a manual dispatch keeps failing", (t) => {
   );
 });
 
-test("a push without a prior commit compares a local empty-tree commit", (t) => {
+test("a push without a prior commit compares Git's built-in empty tree", (t) => {
   const f = fixture(t);
   const head = f.commit("cmds/tool/main.go", "package main\n");
   const comparison = resolveComparison(
     { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: "0".repeat(40) },
     f.cwd,
   );
-  assert.equal(comparison.head, head);
-  assert.equal(comparison.requestedBase, "0".repeat(40));
-  assert.equal(comparison.baseSource, BaseSource.EmptyTree);
-  assert.equal(
-    f.git("rev-list", "--parents", "-n", "1", comparison.base),
-    comparison.base,
-  );
-  assert.equal(f.git("ls-tree", comparison.base), "");
-  // The planner accepts the empty-tree commit although it is not an ancestor.
+  assert.deepEqual(comparison, {
+    base: emptyTree,
+    head,
+    requestedBase: "0".repeat(40),
+    baseSource: BaseSource.EmptyTree,
+  });
   assert.equal(plan(f.cwd, comparison.base, comparison.head).go, true);
 });
 
-// A commit encoding other than UTF-8. Git records a non-UTF-8 encoding in an
-// `encoding` header of every commit object that it writes, which changes the
-// SHA.
-const LEGACY_COMMIT_ENCODING = "ISO-8859-1";
-
-// Runs `callback` while the legacy commit encoding is configured through the
-// command-scoped environment configuration (GIT_CONFIG_COUNT and its numbered
-// keys), which every Git child of this process inherits, as a runner that sets
-// `i18n.commitEncoding` for all of its jobs would. The previous environment is
-// restored afterwards.
-function withInheritedLegacyEncoding(callback) {
-  const names = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2"];
-  const saved = names.map((name) => [name, process.env[name]]);
-  // `isolateGitEnvironment(process.env)` above sets the two fixture entries.
-  assert.equal(process.env.GIT_CONFIG_COUNT, "2");
-  process.env.GIT_CONFIG_COUNT = "3";
-  process.env.GIT_CONFIG_KEY_2 = "i18n.commitEncoding";
-  process.env.GIT_CONFIG_VALUE_2 = LEGACY_COMMIT_ENCODING;
-  try {
-    return callback();
-  } finally {
-    for (const [name, value] of saved) {
-      if (value === undefined) {
-        delete process.env[name];
-      } else {
-        process.env[name] = value;
-      }
-    }
-  }
-}
-
-// What a Git child that inherits this process environment reads for the
-// commit encoding in `cwd`.
-const inheritedCommitEncoding = (cwd) =>
-  execFileSync("git", ["config", "--get", "i18n.commitEncoding"], {
-    cwd,
-    encoding: "utf8",
-    env: process.env,
-  }).trim();
-
-test("the empty-tree comparison commit has a fixed SHA in every checkout", (t) => {
-  const first = fixture(t);
-  first.commit("docs/guide.md");
-  // A different identity, signing default and clock must not change the SHA.
-  const second = fixture(t);
-  second.git("config", "user.name", "Someone else");
-  second.git("config", "commit.gpgsign", "true");
-  // A legacy commit encoding in the repository configuration must not either.
-  const third = fixture(t);
-  third.git("config", "i18n.commitEncoding", LEGACY_COMMIT_ENCODING);
-  assert.equal(inheritedCommitEncoding(third.cwd), LEGACY_COMMIT_ENCODING);
-  for (const f of [first, second, third]) {
-    const comparison = resolveComparison(
-      { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: "0".repeat(40) },
-      f.cwd,
-    );
-    assert.equal(comparison.base, EMPTY_TREE_COMMIT_SHA);
-  }
-});
-
-test("the empty-tree comparison commit ignores an inherited legacy commit encoding", (t) => {
+test("the comparison CLI hands off the empty tree across independent checkouts", (t) => {
   const f = fixture(t);
-  f.commit("docs/guide.md");
-  const comparison = withInheritedLegacyEncoding(() => {
-    // The check only means something when the setting reaches the Git child.
-    assert.equal(inheritedCommitEncoding(f.cwd), LEGACY_COMMIT_ENCODING);
-    return resolveComparison(
-      { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: "0".repeat(40) },
-      f.cwd,
-    );
-  });
-  assert.equal(comparison.base, EMPTY_TREE_COMMIT_SHA);
-  assert.doesNotMatch(f.git("cat-file", "-p", comparison.base), /^encoding /mu);
-});
-
-// Some Git wrappers, for example one that signs in a bot account, export their
-// own commit identity and so replace the one that the caller sets.
-test(
-  "the empty-tree comparison commit keeps its SHA under a Git wrapper that sets the identity",
-  { skip: process.platform === "win32" && "the wrapper is a shell script" },
-  (t) => {
-    const f = fixture(t);
-    f.commit("docs/guide.md");
-    const bin = mkdtempSync(join(tmpdir(), "ci-git-wrapper-"));
-    t.after(() => rmSync(bin, { recursive: true, force: true }));
-    const git = execFileSync("sh", ["-c", "command -v git"], {
-      encoding: "utf8",
-    }).trim();
-    const path = process.env.PATH;
-    // The next `git` must not find this wrapper again: a `git` that is itself
-    // a wrapper searches PATH for the one to run.
-    writeFileSync(
-      join(bin, "git"),
-      `#!/bin/sh
-export GIT_AUTHOR_NAME=Wrapper GIT_AUTHOR_EMAIL=wrapper@example.invalid
-export GIT_COMMITTER_NAME=Wrapper GIT_COMMITTER_EMAIL=wrapper@example.invalid
-PATH='${path}' exec '${git}' "$@"
-`,
-      { mode: 0o755 },
-    );
-    process.env.PATH = `${bin}${delimiter}${path}`;
-    t.after(() => {
-      process.env.PATH = path;
-    });
-    const comparison = resolveComparison(
-      { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: "0".repeat(40) },
-      f.cwd,
-    );
-    assert.equal(comparison.base, EMPTY_TREE_COMMIT_SHA);
-  },
-);
-
-test("the formatter recreates the empty-tree comparison commit that a second checkout lacks", (t) => {
-  const f = fixture(t);
-  // The planner side writes the commit under a legacy commit encoding.
-  f.git("config", "i18n.commitEncoding", LEGACY_COMMIT_ENCODING);
-  f.commit("docs/guide.md", "# Guide\n");
+  f.commit(
+    "rstack.config.ts",
+    readFileSync(join(root, "rstack.config.ts"), "utf8"),
+  );
+  const before = f.commit("docs/guide.md", "# Guide\n");
   const head = f.commit("src/app.ts", "export const app = 1;\n");
-  const comparison = resolveComparison(
-    { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: "0".repeat(40) },
-    f.cwd,
-  );
-  // The format job runs in another checkout of the same commit; the local
-  // comparison commit of the changes job was never pushed there.
-  const clone = mkdtempSync(join(tmpdir(), "ci-comparison-clone-"));
-  t.after(() => rmSync(clone, { recursive: true, force: true }));
-  // A `file://` URL uses the transport, which copies only reachable objects; a
-  // plain local path would hardlink the unreachable comparison commit too.
-  execFileSync("git", ["clone", "--quiet", pathToFileURL(f.cwd).href, clone], {
-    env: isolateGitEnvironment({ ...process.env }),
-  });
-  const cloneGit = (...args) =>
+  const clones = mkdtempSync(join(tmpdir(), "ci-comparison-clones-"));
+  t.after(() => rmSync(clones, { recursive: true, force: true }));
+  const planner = join(clones, "planner");
+  const formatter = join(clones, "formatter");
+  const git = (cwd, ...args) =>
     execFileSync("git", args, {
-      cwd: clone,
+      cwd,
       encoding: "utf8",
-      env: isolateGitEnvironment({ ...process.env }),
+      env: cliEnvironment(),
     }).trim();
-  assert.throws(() =>
-    cloneGit("cat-file", "-e", `${comparison.base}^{commit}`),
+  for (const checkout of [planner, formatter]) {
+    git(
+      clones,
+      "clone",
+      "--quiet",
+      "--no-local",
+      pathToFileURL(f.cwd).href,
+      checkout,
+    );
+  }
+  symlinkSync(
+    join(root, "node_modules"),
+    join(formatter, "node_modules"),
+    process.platform === "win32" ? "junction" : "dir",
   );
-  // The formatter side recreates the commit under an inherited legacy commit
-  // encoding too, and still produces the fixed SHA.
-  const formatted = withInheritedLegacyEncoding(() => {
-    assert.equal(inheritedCommitEncoding(clone), LEGACY_COMMIT_ENCODING);
-    // Every formattable path of the head is checked, not only the last commit.
-    return changedFormatFiles(clone, comparison.base, head);
-  });
-  assert.deepEqual(formatted, ["docs/guide.md", "src/app.ts"]);
-  assert.equal(cloneGit("cat-file", "-t", comparison.base), "commit");
-  assert.equal(cloneGit("rev-parse", comparison.base), EMPTY_TREE_COMMIT_SHA);
-  // A regular ancestor comparison keeps its range.
-  assert.deepEqual(changedFormatFiles(clone, f.fork, head), [
-    "docs/guide.md",
-    "src/app.ts",
-  ]);
-  assert.deepEqual(changedFormatFiles(clone, head, head), []);
+  const objectCounts = [planner, formatter].map((cwd) =>
+    git(cwd, "count-objects"),
+  );
+
+  for (const [pushBase, expectedBase, expectedPaths] of [
+    [
+      "0".repeat(40),
+      emptyTree,
+      ["docs/guide.md", "rstack.config.ts", "src/app.ts"],
+    ],
+    [before, before, ["src/app.ts"]],
+  ]) {
+    const output = join(clones, "output");
+    const summary = join(clones, "summary");
+    const env = cliEnvironment({
+      GITHUB_EVENT_NAME: ComparisonEvent.Push,
+      GITHUB_REF: "refs/heads/main",
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: summary,
+      PUSH_BASE: pushBase,
+    });
+    writeFileSync(output, "");
+    writeFileSync(summary, "");
+    execFileSync(process.execPath, [script], { cwd: planner, env });
+    const published = readFileSync(output, "utf8");
+    assert.equal(published, `base=${expectedBase}\nhead=${head}\n`);
+    const { base, head: resolvedHead } = Object.fromEntries(
+      published
+        .trim()
+        .split("\n")
+        .map((line) => line.split("=")),
+    );
+    execFileSync(process.execPath, [join(root, "scripts/ci/plan.mjs")], {
+      cwd: planner,
+      env: { ...env, CI_BASE: base, CI_HEAD: resolvedHead },
+    });
+    assert.match(readFileSync(output, "utf8"), /^format=true$/mu);
+    assert.deepEqual(
+      changedFormatFiles(formatter, base, resolvedHead),
+      expectedPaths,
+    );
+    const logs = execFileSync(
+      process.execPath,
+      [join(root, "scripts/ci/format-changed.mjs")],
+      {
+        cwd: formatter,
+        encoding: "utf8",
+        env: cliEnvironment({
+          CI: "true",
+          TURBO_SCM_BASE: base,
+          TURBO_SCM_HEAD: resolvedHead,
+        }),
+      },
+    );
+    assert.match(
+      logs,
+      new RegExp(
+        `"event":"ci_format_result","status":0,"candidates":${expectedPaths.length}`,
+        "u",
+      ),
+    );
+  }
+  assert.deepEqual(
+    [planner, formatter].map((cwd) => git(cwd, "count-objects")),
+    objectCounts,
+  );
 });
 
 test("the formatter still fails for any other missing base", (t) => {
   const f = fixture(t);
   const head = f.commit("docs/guide.md");
-  // A SHA that is not the fixed empty-tree comparison commit is not recreated.
   assert.throws(() => changedFormatFiles(f.cwd, "a".repeat(40), head));
   assert.throws(() => changedFormatFiles(f.cwd, "0".repeat(40), head));
-  // A tree SHA is not a commit.
+  // The built-in empty tree is the only tree accepted, and only as a base.
   assert.throws(() =>
     changedFormatFiles(f.cwd, f.git("rev-parse", `${head}^{tree}`), head),
   );
+  assert.throws(() => changedFormatFiles(f.cwd, f.fork, emptyTree));
 });
 
 test("the planner accepts no other unrelated base", (t) => {
@@ -509,11 +452,17 @@ test("the planner accepts no other unrelated base", (t) => {
   const head = f.commit("docs/guide.md");
   // A parentless commit of a nonempty tree.
   const tree = f.git("rev-parse", `${head}^{tree}`);
-  const unrelated = f.git("commit-tree", tree, "-m", "unrelated");
-  assert.throws(
-    () => plan(f.cwd, unrelated, head),
-    /is not an ancestor of head/u,
-  );
+  for (const unrelated of [
+    f.git("commit-tree", tree, "-m", "unrelated"),
+    f.git("commit-tree", emptyTree, "-m", "unrelated empty commit"),
+  ]) {
+    assert.throws(
+      () => plan(f.cwd, unrelated, head),
+      /is not an ancestor of head/u,
+    );
+  }
+  assert.throws(() => plan(f.cwd, tree, head));
+  assert.throws(() => plan(f.cwd, f.fork, emptyTree));
 });
 
 test("a push rejects an invalid or unknown prior commit", (t) => {
