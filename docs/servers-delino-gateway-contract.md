@@ -232,4 +232,4 @@ Update this contract and affected consumers when interfaces, persistence or perm
 
 ## Hosted settlement hook
 
-Only a managed installation can register a successful inference callback before serving traffic. It runs once in the final settlement transaction with the verified key owner's directory organization. It must use the supplied transaction without external calls. The standalone command has no callback and no Delino charges.
+Only a managed installation can register a successful inference callback before serving traffic. It runs once in the final settlement transaction with the verified key owner's directory organization captured at admission. Revoking or expiring a service after dispatch does not change the attribution of a request already in flight. It must use the supplied transaction without external calls. The standalone command has no callback and no Delino charges.

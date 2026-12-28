@@ -3,7 +3,17 @@
 package gateway
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/delinoio/mono/oss-servers/gateway/identity"
+	"github.com/delinoio/mono/oss-servers/gateway/keys"
 
 	"github.com/delinoio/mono/oss-servers/gateway/privacy"
 )
@@ -46,5 +56,74 @@ func TestHostedInferenceOperations(t *testing.T) {
 		if chargeInference(&trace{Status: "completed"}, privacy.Request{Method: tc.method, Path: tc.path}) != tc.charge {
 			t.Errorf("%s %s: want charge=%v", tc.method, tc.path, tc.charge)
 		}
+	}
+}
+
+func TestHostedInferenceRevokedService(t *testing.T) {
+	t.Parallel()
+	g, _, _ := operationTestDB(t)
+	ctx := t.Context()
+	var token, service string
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if err := g.db.Update(ctx, func(s *state) error {
+			_, err := s.Identity.Execute("admin", "service.revoke", []byte(`{"ID":"`+service+`"}`), time.Now())
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2}}`))
+	}))
+	defer provider.Close()
+	if err := g.db.Update(ctx, func(s *state) error {
+		now := time.Now()
+		s.Identity = identity.State{}
+		if _, err := s.Identity.DirectoryActor(identity.DirectoryMember{Subject: "alice", Membership: "admin", Organization: "org", Role: identity.Admin}); err != nil {
+			return err
+		}
+		s.Identity.Teams["team"] = identity.Team{ID: "team", Organization: "org"}
+		s.Identity.Workspaces["ws"] = identity.Workspace{ID: "ws", Team: "team"}
+		v, err := s.Identity.Execute("admin", "service.create", []byte(`{"Name":"agent","Scope":"ws","Role":"member","Permissions":["use"]}`), now)
+		if err != nil {
+			return err
+		}
+		service = v.(identity.IssuedService).ID
+		v, err = s.Keys.Execute(service, "ws", "key.issue", []byte("{}"), now)
+		if err != nil {
+			return err
+		}
+		token = v.(keys.Issued).Token
+		if _, err = g.configure(s, "admin", "ws", "provider.set", []byte(`{"Name":"test","Operations":["/v1/chat/completions"],"BaseURL":"`+provider.URL+`"}`), now); err != nil {
+			return err
+		}
+		_, err = g.configure(s, "admin", "ws", "alias.set", []byte(`{"Name":"chat","Routes":[{"Provider":"test","Model":"test","Context":4096,"Free":true}]}`), now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var recorded []string
+	g.recordInference = func(_ context.Context, _ pgx.Tx, organization string) error {
+		recorded = append(recorded, organization)
+		return nil
+	}
+	for _, want := range []int{http.StatusOK, http.StatusForbidden} {
+		req := httptest.NewRequest("POST", chatEndpoint, strings.NewReader(`{"model":"chat","messages":[]}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		g.infer(w, req)
+		if w.Code != want {
+			t.Fatalf("got %d, want %d", w.Code, want)
+		}
+	}
+	if err := g.db.View(ctx, func(s *state) error {
+		if len(s.Usage.Records["ws"]) != 1 || len(s.Ledger.Active) != 0 {
+			t.Error("provider settlement did not commit")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(recorded) != 1 || recorded[0] != "org" {
+		t.Fatalf("usage recorded for %v", recorded)
 	}
 }

@@ -28,25 +28,21 @@ import (
 // A disconnected client cannot cancel the accounting transaction. The original
 // durable reservation remains in force if the database fails during settlement.
 // It returns the soonest time at which a tried route ends its provider limit.
-func (g *gateway) settle(ctx context.Context, id string, a keys.Access, req routing.Request, c routing.Candidate, price metering.Price, quote metering.Quote, result native.Result, retention privacy.Request, resource resources.Request, tags map[string]string, now time.Time, tried ...routing.Candidate) (time.Time, error) {
+func (g *gateway) settle(ctx context.Context, op *call, a keys.Access, req routing.Request, c routing.Candidate, price metering.Price, quote metering.Quote, result native.Result, resource resources.Request, now time.Time) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	var recovery time.Time
 	err := g.db.UpdateTx(ctx, func(tx pgx.Tx, s *state) error {
-		if err := g.finishAttempt(s, id, a, req, c, price, quote, result, retention, resource, tags, now); err != nil {
+		if err := g.finishAttempt(s, op.id, a, req, c, price, quote, result, op.retention, resource, op.tags, now); err != nil {
 			return err
 		}
-		if g.recordInference != nil && chargeInference(s.Requests[id], retention) {
-			member, err := s.Identity.KeyMember(a.Owner)
-			if err != nil {
-				return err
-			}
-			if err = g.recordInference(ctx, tx, member.Organization); err != nil {
+		if g.recordInference != nil && chargeInference(s.Requests[op.id], op.retention) {
+			if err := g.recordInference(ctx, tx, op.organization); err != nil {
 				return err
 			}
 		}
 		recovery = time.Time{}
-		for _, prior := range append(slices.Clone(tried), c) {
+		for _, prior := range append(slices.Clone(op.tried), c) {
 			// A marker for a refused credential names no route.
 			if prior.Model != "" {
 				recovery = routing.Sooner(recovery, s.Routing.RecoveryFor(req, prior, 0, now))

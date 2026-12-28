@@ -364,7 +364,7 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 		op.exclude(d.candidate, result)
 	}
 	d := last
-	recovery, err := g.settle(ctx, op.id, d.access, d.decision.Request, d.candidate, d.decision.Prices[d.index], d.decision.Quotes[d.index], result, op.retention, d.resource, op.tags, time.Now().UTC(), op.tried...)
+	recovery, err := g.settle(ctx, op, d.access, d.decision.Request, d.candidate, d.decision.Prices[d.index], d.decision.Quotes[d.index], result, d.resource, time.Now().UTC())
 	if err != nil {
 		slog.Error("settlement pending", "request_id", op.id)
 		if !result.Committed {

@@ -27,6 +27,7 @@ import (
 // call is transient. Only the trace and keyed fingerprints enter the database.
 type call struct {
 	id              string
+	organization    string
 	start, deadline time.Time
 	original        native.Request
 	tried           []routing.Candidate
@@ -257,6 +258,15 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 			if a.RunID != "" {
 				_ = s.Keys.Record(a.Workspace, a.RunID, keys.Event{RequestID: op.id, Kind: "fallback", At: now, Failure: prior.Code, DurationMS: prior.DurationMS})
 			}
+		}
+		if g.recordInference != nil && !c.Mock && !t.Shadow && native.StartsInference(q.Method, q.Path) {
+			// Revoking a service stops future dispatches, but must not prevent
+			// settlement of a call that already reached the provider.
+			member, err := s.Identity.KeyMember(a.Owner)
+			if err != nil {
+				return errDenied
+			}
+			op.organization = member.Organization
 		}
 		setRoute(c)
 		s.Routing.BeginTrial(c, now)
