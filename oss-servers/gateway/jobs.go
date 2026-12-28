@@ -104,6 +104,7 @@ func (g *gateway) sweep(s *state, now time.Time) error {
 	for id, t := range s.Requests {
 		if t.At.Before(before) && !protected(id) {
 			delete(s.Requests, id)
+			delete(s.Attribution, id)
 		}
 	}
 	s.Keys.PurgeBefore(before, protected)

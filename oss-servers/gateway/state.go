@@ -75,6 +75,10 @@ type state struct {
 	Audit              []audit
 	// Batches attributes the usage that a running batch will report.
 	Batches map[string]metering.Record `json:",omitempty"`
+	// Attribution keeps, for each dispatched request that has not settled, the
+	// facts that usage.reconcile needs to rebuild its usage record after a
+	// crash. It is not part of the trace, which management replies return.
+	Attribution map[string]attribution `json:",omitempty"`
 	// Refusals holds the totals of refused management calls by action and outcome.
 	Refusals map[string]map[string]refusalCount `json:",omitempty"`
 }
@@ -94,6 +98,11 @@ type trace struct {
 	Estimated, Maximum, MicroUSD, Tokens, DurationMS, FirstMS      int64
 	TokensPerSecond                                                float64
 	Mock, Shadow, Hit, Unsettled                                   bool
+}
+type attribution struct {
+	Customer string
+	Tags     map[string]string
+	Price    metering.Price
 }
 type attempt struct {
 	Provider, Key, Model, Reason, Code, Next string

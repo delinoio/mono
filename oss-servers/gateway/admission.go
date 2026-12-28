@@ -287,6 +287,11 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 			reason = "session"
 		}
 		t.Attempts = append(t.Attempts, attempt{Provider: c.Provider, Key: c.Key, Model: c.Model, At: now, Reason: reason, Pool: c.Pool})
+		// A fallback replaces the price with that of the route it dispatches to.
+		if s.Attribution == nil {
+			s.Attribution = map[string]attribution{}
+		}
+		s.Attribution[op.id] = attributionOf(op.tags, dec.Prices[d.index])
 		return nil
 	})
 	return d, err
