@@ -241,9 +241,10 @@ export function Workflows({
               <h1>{t("newWorkflow")}</h1>
               <Editor
                 saved={created}
-                // Keep this editor and its messages if a later read finds the
-                // workflow that it sent.
-                sending={() => setCreating(true)}
+                // Keep this editor, its draft and its messages if a later read
+                // finds a workflow. The first edit and a send both start a draft
+                // that only the owner may replace.
+                drafting={() => setCreating(true)}
                 organizationId={organizationId}
               />
             </>
@@ -292,7 +293,7 @@ const sample = `export default async function workflow(input: unknown) {
 function Editor({
   initial,
   saved,
-  sending,
+  drafting,
   organizationId,
   visible = true,
 }: {
@@ -300,7 +301,7 @@ function Editor({
   organizationId?: string;
   visible?: boolean;
   saved(workflow: Workflow): void;
-  sending?(): void;
+  drafting?(): void;
 }) {
   const { t } = useI18n();
   const refresh = useRefresh();
@@ -318,7 +319,10 @@ function Editor({
   const draft = edits ?? initial ?? blank;
   // The source of the other authoring mode, after the owner switched modes.
   const [alternative, setAlternative] = useState<string>();
-  const update = (change: Partial<Workflow>) => edit({ ...draft, ...change });
+  const update = (change: Partial<Workflow>) => {
+    drafting?.();
+    edit({ ...draft, ...change });
+  };
   function revert() {
     edit(undefined);
     setAlternative(undefined);
@@ -359,7 +363,7 @@ function Editor({
     },
   });
   function send() {
-    sending?.();
+    drafting?.();
     save.mutate(
       {
         workflow: {

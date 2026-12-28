@@ -1182,6 +1182,51 @@ test("uses AppSidebar and replaces the run sidebar with a Run selector on compac
   await screen.findByText("result of run-older-1234");
 });
 
+test("keeps a draft typed into the empty library when a refresh finds a workflow", async () => {
+  let stored: Workflow[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: stored }),
+    listRunnerProfiles: () => ({ profiles: [] }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  enter(messages.name, "Typed draft");
+  enter(messages.goal, "Check the branch");
+  // Another tab creates the first workflow while this draft is unsaved.
+  stored = [savedWorkflow("other", "Workflow 1")];
+  const [client] = clients;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await screen.findByRole("button", { name: /Workflow 1/ });
+  expect(
+    screen.getByRole("heading", { name: messages.newWorkflow }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Workflow 1" })).toBeNull();
+  expect((screen.getByLabelText(messages.name) as HTMLInputElement).value).toBe(
+    "Typed draft",
+  );
+  expect(
+    (screen.getByLabelText(messages.goal) as HTMLTextAreaElement).value,
+  ).toBe("Check the branch");
+});
+
+test("shows the first workflow after a refresh when the empty library has no draft", async () => {
+  let stored: Workflow[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: stored }),
+    listRunnerProfiles: () => ({ profiles: [] }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByRole("heading", { name: messages.newWorkflow });
+  stored = [savedWorkflow("other", "Workflow 1")];
+  const [client] = clients;
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await screen.findByRole("heading", { name: "Workflow 1" });
+});
+
 test("closes the compact navigation drawer for New and for a workflow", async () => {
   stubMatchMedia((query) => query === "(max-width: 900px)");
   mount(
