@@ -128,12 +128,17 @@ function deferred<T>() {
 // - `response` also holds the first StartSubscription response;
 // - `hosted` leaves the app for the checkout page, like the real app.
 const checkoutMode = params.get("checkout");
+const hostedCheckoutUrl = params.get("checkout-url");
 const openedCheckouts: string[] = [];
 const openedLocales: string[] = [];
 let failNextOpen = false;
 const checkout: Checkout | undefined =
   checkoutMode === "hosted"
-    ? hostedCheckout
+    ? {
+        open(url, locale) {
+          hostedCheckout.open(hostedCheckoutUrl ?? url, locale);
+        },
+      }
     : {
         open(url, locale) {
           if (failNextOpen) {

@@ -13,6 +13,22 @@ describe("checkoutPage", () => {
     expect(checkoutPage(url, locale)).toBe(`${url}?locale=${expected}`);
   });
 
+  test("opens checkout on browsers without URL.parse", () => {
+    const parse = Object.getOwnPropertyDescriptor(URL, "parse");
+    Object.defineProperty(URL, "parse", {
+      configurable: true,
+      value: undefined,
+    });
+    try {
+      expect(checkoutPage(`${url}?theme=dark`, "pt-BR")).toBe(
+        `${url}?theme=dark&locale=pt`,
+      );
+    } finally {
+      if (parse === undefined) Reflect.deleteProperty(URL, "parse");
+      else Object.defineProperty(URL, "parse", parse);
+    }
+  });
+
   test("keeps the query of the address", () => {
     expect(checkoutPage(`${url}?theme=dark`, "en")).toBe(
       `${url}?theme=dark&locale=en`,
@@ -23,7 +39,7 @@ describe("checkoutPage", () => {
     "rejects %j without naming it",
     (address) => {
       expect(() => checkoutPage(address, "en")).toThrow(
-        "The checkout address is not valid",
+        /^The checkout address is not valid$/,
       );
     },
   );
