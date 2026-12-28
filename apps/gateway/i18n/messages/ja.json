@@ -1061,6 +1061,7 @@
   "action.modelReview": "確認が必要な価格変更",
   "action.modelResolve": "価格変更の判断",
   "action.modelSet": "モデルを更新",
+  "action.modelEditHelp": "既存のモデルを編集しています。名前の変更や新しいモデルの追加ではありません。プロバイダーとアップストリームモデルIDはこのモデルを識別するため、変更できません。別のIDのモデルを追加するには、このフォームを閉じて「+ モデルを更新」を使用してください。",
   "action.usageGet": "使用状況をグループ化",
   "action.usageList": "使用状況を絞り込み",
   "action.billingGet": "請求明細を比較",

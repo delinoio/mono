@@ -1061,6 +1061,7 @@
   "action.modelReview": "검토할 가격 변경",
   "action.modelResolve": "가격 변경 결정",
   "action.modelSet": "모델 업데이트",
+  "action.modelEditHelp": "기존 모델을 수정합니다. 이름 변경이나 새 모델 추가가 아닙니다. 제공업체와 업스트림 모델 ID는 이 모델을 식별하므로 변경할 수 없습니다. 다른 ID의 모델을 추가하려면 이 양식을 닫고 “+ 모델 업데이트”를 사용해 주세요.",
   "action.usageGet": "사용량 그룹화",
   "action.usageList": "사용량 필터",
   "action.billingGet": "명세서 대조",

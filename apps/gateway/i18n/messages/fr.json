@@ -1061,6 +1061,7 @@
   "action.modelReview": "Changements de prix à examiner",
   "action.modelResolve": "Décider d’un changement de prix",
   "action.modelSet": "Mettre à jour un modèle",
+  "action.modelEditHelp": "Vous modifiez un modèle existant, sans le renommer ni en ajouter un. Le fournisseur et l’ID du modèle en amont l’identifient et ne peuvent donc pas changer. Pour ajouter un modèle avec un autre ID, fermez ce formulaire et utilisez « + Mettre à jour un modèle ».",
   "action.usageGet": "Grouper l’utilisation",
   "action.usageList": "Filtrer l’utilisation",
   "action.billingGet": "Comparer le relevé",
