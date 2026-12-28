@@ -26,12 +26,12 @@ func workerEvent(line []byte) bool {
 	}
 	message, _ := event.Fields["message"].(string)
 	switch message {
-	case "sandflow_worker_started", "sandflow_worker_failed", "sandflow_worker_stopped", "sandflow_attempt_failed", "sandflow_session_cleanup_failed", "sandflow_run_advanced":
+	case "sandflow_worker_started", "sandflow_worker_failed", "sandflow_worker_stopped", "sandflow_attempt_failed", "sandflow_attempt_pending", "sandflow_session_cleanup_failed", "sandflow_run_advanced":
 	default:
 		return false
 	}
 	var args []any
-	for _, key := range []string{"run_id", "step_id", "attempt_id", "scheduler", "status", "kind", "operation"} {
+	for _, key := range []string{"run_id", "step_id", "attempt_id", "scheduler", "status", "kind", "operation", "code"} {
 		if v, ok := event.Fields[key]; ok {
 			args = append(args, key, v)
 		}

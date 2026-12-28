@@ -19,6 +19,9 @@ A workflow owner selects a SandRun organization and a Linux dev session profile.
 - A command or SJE evaluation gets a disposable SandRun dev session. Persist the session identity before dispatch. Once the session is running, record a new UUID v7 for the exec before starting it. A continuation attaches to the same exec and resumes at the saved byte offsets. A five-second stream poll can yield without an exit. Reattach after rotation or an interrupted stream. More than three consecutive early interruptions without output, a missing result or a gap in output fails the attempt. The adapter does not issue a replacement command. A lost session creation response can leave an empty session until its idle deadline because the public creation RPC has no idempotency key.
 - TypeScript uses the [workflow SDK](packages-sandflow-sdk.md) replay protocol. Upload the generated module as a private file in the guest and run SJE with a 30-second guest timeout. The adapter limits SJE output to 4 MiB and command and agent output to 512 KiB each. Commands accept an argument array. A nonzero exit, signal, timeout or start failure preserves available output and fails the attempt. A terminal stream error, output gap or overflow preserves the stdout and stderr prefix up to the shared command limit. An unknown exit code is `null`. Record the result before deleting the disposable session.
 - A queue wait or an unfinished turn is pending. A failure pauses the run unless the owner explicitly configured retries. Retrying after an unknown outcome can repeat external effects. Callers must make those effects idempotent.
+- `CreateSession`, `SendMessage`, `GetSession`, `ListSessionEvents` and `GetDevSession` remain pending after transport errors, timeouts or the Connect codes `unavailable`, `deadline_exceeded`, `resource_exhausted` and `aborted`. The worker polls again after two seconds with the same attempt ID, request identity and saved cursor. These polls do not use the step's retry budget.
+- `CreateDevSession` stays pending only after an explicit server `resource_exhausted` rejection. The worker repeats a rate-limited exec start or attach in the same mode with the same exec ID without using the early-interruption budget. Once a start stream has delivered events, subsequent polls attach. A rate-limited script upload resumes with the same write ID and the last acknowledged byte offset before starting the script.
+- Permission denials, missing resources, malformed or oversized responses, transcript gaps and unsuccessful turns fail the attempt. The client enforces its 8 MiB response message limit separately from the server's `resource_exhausted` status.
 
 ## Storage
 
@@ -30,7 +33,7 @@ Use the Logto client credentials grant for each target resource with its own sco
 
 ## Logging
 
-Use structured logs with attempt ID, operation and status. Omit command arguments, prompts, transcripts, output, memory, raw upstream errors and credentials.
+Use structured logs with attempt ID, operation and status. Log transient failures with a fixed error code. Omit command arguments, prompts, transcripts, output, memory, raw upstream errors and credentials.
 
 ## Build and Test
 

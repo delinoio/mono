@@ -6,11 +6,11 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use sandflow_worker::{Execution, Json, Kind, Response, Step, encode, replay};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
 use crate::{
-    rpc::{Call, EXISTS, INTERRUPTED, Service},
+    rpc::{AttemptResult, Call, Code, Error, Retry, RpcResult, Service},
     sand::*,
 };
 
@@ -27,11 +27,21 @@ struct State {
     attach: bool,
     #[serde(default)]
     interruptions: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    upload: Option<Upload>,
     stdout: Option<String>,
     stderr: Option<String>,
     finished: bool,
     output: Option<Json>,
     error: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Upload {
+    #[serde(rename = "ID")]
+    id: String,
+    offset: usize,
 }
 
 struct Session<'a> {
@@ -44,6 +54,7 @@ struct Output {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     limit: usize,
+    received_event: bool,
 }
 
 impl Output {
@@ -65,41 +76,58 @@ impl Output {
         }
         Ok(())
     }
+
+    fn save(&self, x: &mut State) {
+        if self.stdout.len() + self.stderr.len() > 3 << 20 {
+            // Re-read a large journal from zero rather than overflow the 5
+            // MiB state limit.
+            x.stdout = None;
+            x.stderr = None;
+        } else {
+            x.stdout = Some(STANDARD.encode(&self.stdout));
+            x.stderr = Some(STANDARD.encode(&self.stderr));
+        }
+    }
 }
 
 impl Session<'_> {
-    async fn upload(&self, program: &[u8]) -> Call<()> {
-        let id = Uuid::now_v7().to_string();
-        let mut offset = 0;
-        for chunk in program.chunks(1 << 20) {
-            let end = offset + chunk.len();
+    async fn upload(
+        &self,
+        program: &[u8],
+        upload: &mut Upload,
+        deadline: Instant,
+    ) -> RpcResult<()> {
+        let remaining = program.get(upload.offset..).ok_or(Error::Local(INVALID))?;
+        for chunk in remaining.chunks(1 << 20) {
+            let end = upload.offset + chunk.len();
             let last = end == program.len();
             let ack = self
                 .client
-                .call::<WriteDevSessionFileResponse>(
+                .before::<WriteDevSessionFileResponse>(
+                    deadline,
                     self.owner,
                     "WriteDevSessionFile",
                     WriteDevSessionFileRequest {
                         organization_id: self.org.clone(),
                         dev_session_id: self.id.clone(),
-                        write_id: id.clone(),
+                        write_id: upload.id.clone(),
                         path: PATH.into(),
-                        offset: offset as i64,
+                        offset: upload.offset as i64,
                         data: chunk.to_vec(),
                         mode: 0o600,
                         r#final: last,
                     },
                 )
                 .await?;
-            if ack.write_id != id
-                || ack.offset != offset as i64
+            if ack.write_id != upload.id
+                || ack.offset != upload.offset as i64
                 || ack.length != chunk.len() as i64
                 || ack.finished != last
                 || (last && ack.size_bytes != end as i64)
             {
-                return Err("Invalid module upload acknowledgement.");
+                return Err(Error::Local("Invalid module upload acknowledgement."));
             }
-            offset = end;
+            upload.offset = end;
         }
         Ok(())
     }
@@ -110,7 +138,7 @@ impl Session<'_> {
         command: Vec<String>,
         script: bool,
         out: &mut Output,
-    ) -> Call<DevSessionExecExited> {
+    ) -> RpcResult<DevSessionExecExited> {
         let mut stream = if x.attach {
             self.client
                 .stream(
@@ -150,37 +178,59 @@ impl Session<'_> {
                 stream
                     .next::<AttachDevSessionExecResponse>()
                     .await?
-                    .and_then(|r| r.event)
+                    .ok_or(Error::Interrupted)?
+                    .event
             } else {
                 stream
                     .next::<ExecDevSessionResponse>()
                     .await?
-                    .and_then(|r| r.event)
+                    .ok_or(Error::Interrupted)?
+                    .event
             };
-            match event.and_then(|v| v.event) {
-                None => return Err(INTERRUPTED),
-                Some(Event::Started(s)) if s.exec_id != x.exec_id => return Err(INVALID),
-                Some(Event::Keepalive(_) | Event::Started(_)) => {}
-                Some(Event::Stdout(chunk)) => out.append(true, chunk)?,
-                Some(Event::Stderr(chunk)) => out.append(false, chunk)?,
-                Some(Event::OutputTruncated(_)) => return Err(INCOMPLETE),
-                Some(Event::Exited(exit)) => return Ok(exit),
-                Some(Event::Failed(_) | Event::SandboxEnded(_)) => {
-                    return Err("The command did not exit normally.");
+            out.received_event = true;
+            match event.and_then(|v| v.event).ok_or(Error::Invalid)? {
+                Event::Started(s) if s.exec_id != x.exec_id => return Err(Error::Local(INVALID)),
+                Event::Keepalive(_) | Event::Started(_) => {}
+                Event::Stdout(chunk) => out.append(true, chunk).map_err(Error::Local)?,
+                Event::Stderr(chunk) => out.append(false, chunk).map_err(Error::Local)?,
+                Event::OutputTruncated(_) => return Err(Error::Local(INCOMPLETE)),
+                Event::Exited(exit) => return Ok(exit),
+                Event::Failed(_) | Event::SandboxEnded(_) => {
+                    return Err(Error::Local("The command did not exit normally."));
                 }
             }
         }
     }
 
-    async fn poll(&self, e: &Execution, step: &Step, x: &mut State) -> Call<bool> {
+    async fn poll(
+        &self,
+        e: &Execution,
+        step: &Step,
+        x: &mut State,
+        deadline: Instant,
+    ) -> Call<bool> {
         let script = step.kind == Kind::Script;
+        let attempt_id = &step.latest().id;
         let command = if script {
             if !x.attach {
                 let program = replay::program(&e.run).ok_or(
                     "Cannot prepare the SJE module. Check the async default export and replay \
                      history.",
                 )?;
-                self.upload(program.as_bytes()).await?;
+                // OwnSand ages write IDs from creation, so allocate one when
+                // the sandbox is ready to upload and retain it across polls.
+                let upload = x.upload.get_or_insert_with(|| Upload {
+                    id: Uuid::now_v7().to_string(),
+                    offset: 0,
+                });
+                match self.upload(program.as_bytes(), upload, deadline).await {
+                    Ok(()) => {}
+                    Err(error @ Error::Wire(Code::ResourceExhausted)) => {
+                        error.log_pending(attempt_id, "WriteDevSessionFile");
+                        return Ok(false);
+                    }
+                    Err(error) => return Err(error.message()),
+                }
             }
             vec!["/usr/local/bin/sje".into(), "run".into(), PATH.into()]
         } else {
@@ -204,45 +254,64 @@ impl Session<'_> {
             stdout: decode(&x.stdout)?,
             stderr: decode(&x.stderr)?,
             limit: if script { 4 << 20 } else { 512 << 10 },
+            received_event: false,
         };
+        let operation = if x.attach {
+            "AttachDevSessionExec"
+        } else {
+            "ExecDevSession"
+        };
+        let now = Instant::now();
+        if deadline <= now {
+            return Ok(false);
+        }
         let previous = out.stdout.len() + out.stderr.len();
-        let result = timeout(
-            Duration::from_secs(5),
+        let result = timeout_at(
+            deadline.min(now + Duration::from_secs(5)),
             self.stream(x, command, script, &mut out),
         )
         .await;
+        if let Ok(Err(error @ Error::Wire(Code::ResourceExhausted))) = result {
+            error.log_pending(attempt_id, operation);
+            // An explicit rejection can keep start mode. Once the stream
+            // delivers events, resume only by attaching to that same exec.
+            if out.received_event {
+                x.attach = true;
+                out.save(x);
+            }
+            return Ok(false);
+        }
         // An open stream can legitimately run for many polls. Bound only
         // repeated early disconnects with no progress.
         let result = match result {
-            Ok(Err(INTERRUPTED)) if out.stdout.len() + out.stderr.len() == previous => {
-                x.interruptions = x.interruptions.saturating_add(1);
+            Ok(Err(error)) if error.interrupted() => {
+                if out.stdout.len() + out.stderr.len() == previous {
+                    x.interruptions = x.interruptions.saturating_add(1);
+                } else {
+                    x.interruptions = 0;
+                }
                 if x.interruptions > 3 {
-                    Err(
+                    Err(Error::Local(
                         "SandRun could not confirm the command result. Check its effects before \
                          retrying.",
-                    )
+                    ))
                 } else {
-                    Err(INTERRUPTED)
+                    error.log_pending(attempt_id, operation);
+                    Err(Error::Interrupted)
                 }
             }
             other => {
                 x.interruptions = 0;
-                other.unwrap_or(Err(INTERRUPTED))
+                other.unwrap_or(Err(Error::Interrupted))
             }
         };
-        if matches!(result, Err(INTERRUPTED)) || (!x.attach && matches!(result, Err(EXISTS))) {
+        if matches!(result, Err(Error::Interrupted))
+            || (!x.attach && matches!(result, Err(Error::Wire(Code::AlreadyExists))))
+        {
             // After rotation or an ambiguous start, only attach to the saved
             // ID.
             x.attach = true;
-            if out.stdout.len() + out.stderr.len() > 3 << 20 {
-                // Re-read a large journal from zero rather than overflow the 5
-                // MiB state limit.
-                x.stdout = None;
-                x.stderr = None;
-            } else {
-                x.stdout = Some(STANDARD.encode(out.stdout));
-                x.stderr = Some(STANDARD.encode(out.stderr));
-            }
+            out.save(x);
             return Ok(false);
         }
         let code = match &result {
@@ -257,7 +326,7 @@ impl Session<'_> {
                 json!({"stdout":String::from_utf8_lossy(&out.stdout),"stderr":String::from_utf8_lossy(&out.stderr),"exitCode":code}),
             ));
         }
-        if result?.timed_out {
+        if result.map_err(Error::message)?.timed_out {
             return Err("The command exceeded its time limit.");
         }
         if code.is_none() {
@@ -275,11 +344,17 @@ impl Session<'_> {
     }
 }
 
-pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) -> Call<Response> {
+pub async fn execute(
+    client: &Service,
+    owner: &str,
+    e: &Execution,
+    step: &Step,
+    deadline: Instant,
+) -> AttemptResult<Response> {
     let a = step.latest();
     let mut x = if let Some(raw) = &a.state {
         if a.session_id.is_empty() {
-            return Err(INVALID);
+            return Err(INVALID.into());
         }
         serde_json::from_str::<State>(raw.get()).map_err(|_| INVALID)?
     } else {
@@ -289,7 +364,8 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
     let profile = e.runner_profile_id.to_lowercase();
     if x.finished {
         // Cleanup cannot change an already recorded result, even on timeout.
-        let delete = client.call::<DeleteDevSessionResponse>(
+        let delete = client.before::<DeleteDevSessionResponse>(
+            deadline.min(Instant::now() + Duration::from_secs(10)),
             owner,
             "DeleteDevSession",
             DeleteDevSessionRequest {
@@ -297,7 +373,7 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
                 dev_session_id: a.session_id.clone(),
             },
         );
-        if !matches!(timeout(Duration::from_secs(10), delete).await, Ok(Ok(_))) {
+        if delete.await.is_err() {
             tracing::warn!(attempt_id = a.id, "sandflow_session_cleanup_failed");
         }
         return Ok(Response {
@@ -308,7 +384,8 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
     }
     let dev = if a.session_id.is_empty() {
         client
-            .call::<CreateDevSessionResponse>(
+            .poll::<CreateDevSessionResponse>(
+                deadline,
                 owner,
                 "CreateDevSession",
                 CreateDevSessionRequest {
@@ -316,18 +393,21 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
                     runner_profile_id: profile.clone(),
                     label: format!("SandFlow {}", a.id),
                 },
+                Retry::ResourceRejected,
             )
             .await?
             .dev_session
     } else {
         client
-            .call::<GetDevSessionResponse>(
+            .poll::<GetDevSessionResponse>(
+                deadline,
                 owner,
                 "GetDevSession",
                 GetDevSessionRequest {
                     organization_id: org.clone(),
                     dev_session_id: a.session_id.clone(),
                 },
+                Retry::Safe,
             )
             .await?
             .dev_session
@@ -339,7 +419,7 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
         || dev.organization_id != org
         || dev.runner_profile_id != profile
     {
-        return Err("SandRun returned an unexpected dev session.");
+        return Err("SandRun returned an unexpected dev session.".into());
     }
     match dev.state() {
         RequestState::Queued
@@ -358,7 +438,7 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
                 id: dev.dev_session_id.clone(),
             };
             let result = if dev.guest_os() == GuestOs::Linux {
-                session.poll(e, step, &mut x).await
+                session.poll(e, step, &mut x, deadline).await
             } else {
                 Err("SandFlow requires a Linux dev session.")
             };
@@ -371,7 +451,7 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
                 }
             }
         }
-        _ => return Err("SandRun session ended before the operation completed."),
+        _ => return Err("SandRun session ended before the operation completed.".into()),
     }
     Ok(Response {
         session_id: dev.dev_session_id,
@@ -392,6 +472,7 @@ mod tests {
             stdout: b"abc".to_vec(),
             stderr: vec![],
             limit: 5,
+            received_event: false,
         };
         let chunk = |offset, data: &[u8]| DevSessionExecOutput {
             offset,

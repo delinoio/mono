@@ -131,6 +131,42 @@ type fixture struct {
 	member                              string
 	failureOutput                       string
 	exit                                int64
+	faults                              *workerFaults
+	transcript                          func(*crew.ListSessionEventsResponse)
+	workerText                          string
+}
+
+type workerFaults struct {
+	mu           sync.Mutex
+	requests     map[string][]proto.Message
+	injected     map[string]int
+	restartAfter string
+	reject       func(string, proto.Message, int) error
+}
+
+func (f *fixture) request(method string, message proto.Message) error {
+	if f.faults == nil {
+		return nil
+	}
+	faults := f.faults
+	faults.mu.Lock()
+	defer faults.mu.Unlock()
+	if faults.requests == nil {
+		faults.requests = make(map[string][]proto.Message)
+		faults.injected = make(map[string]int)
+	}
+	faults.requests[method] = append(faults.requests[method], proto.Clone(message))
+	if err := faults.reject(method, message, len(faults.requests[method])); err != nil {
+		faults.injected[method]++
+		return err
+	}
+	return nil
+}
+
+func (f *workerFaults) restartReady() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.injected[f.restartAfter] > 0
 }
 
 func (f *fixture) origin() string {
@@ -190,6 +226,9 @@ func (f *fixture) session() *crew.Session {
 }
 
 func (f *fixture) CreateSession(_ context.Context, r *connect.Request[crew.CreateSessionRequest]) (*connect.Response[crew.CreateSessionResponse], error) {
+	if err := f.request("CreateSession", r.Msg); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if (r.Msg.GetPermissionMode() == crew.PermissionMode_PERMISSION_MODE_READ_ONLY) == f.worker || len(r.Msg.GetSessionSecretIds()) != 0 {
@@ -204,6 +243,9 @@ func (f *fixture) CreateSession(_ context.Context, r *connect.Request[crew.Creat
 }
 
 func (f *fixture) SendMessage(_ context.Context, r *connect.Request[crew.SendMessageRequest]) (*connect.Response[crew.SendMessageResponse], error) {
+	if err := f.request("SendMessage", r.Msg); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.Msg.GetSessionId() != "manager" {
@@ -214,7 +256,10 @@ func (f *fixture) SendMessage(_ context.Context, r *connect.Request[crew.SendMes
 	return connect.NewResponse(&crew.SendMessageResponse{Session: f.session()}), nil
 }
 
-func (f *fixture) GetSession(context.Context, *connect.Request[crew.GetSessionRequest]) (*connect.Response[crew.GetSessionResponse], error) {
+func (f *fixture) GetSession(_ context.Context, r *connect.Request[crew.GetSessionRequest]) (*connect.Response[crew.GetSessionResponse], error) {
+	if err := f.request("GetSession", r.Msg); err != nil {
+		return nil, err
+	}
 	return connect.NewResponse(&crew.GetSessionResponse{Session: f.session()}), nil
 }
 
@@ -223,6 +268,9 @@ func chunk(s string) *crew.ContentChunk {
 }
 
 func (f *fixture) ListSessionEvents(_ context.Context, r *connect.Request[crew.ListSessionEventsRequest]) (*connect.Response[crew.ListSessionEventsResponse], error) {
+	if err := f.request("ListSessionEvents", r.Msg); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	after := r.Msg.GetAfterSequence()
@@ -230,6 +278,9 @@ func (f *fixture) ListSessionEvents(_ context.Context, r *connect.Request[crew.L
 	output := `{"steps":[{"name":"Test","kind":"command","payload":{"command":["echo","$HOME"]}}]}`
 	if f.worker {
 		output = "worker evidence"
+		if f.workerText != "" {
+			output = f.workerText
+		}
 	}
 	if turn == 1 {
 		output = `{"done":true,"output":"verified","memory":"new note"}`
@@ -237,16 +288,23 @@ func (f *fixture) ListSessionEvents(_ context.Context, r *connect.Request[crew.L
 	if after != uint64(turn*4) && after != uint64(turn*4)+2 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("incorrect cursor"))
 	}
+	page := &crew.ListSessionEventsResponse{}
 	if after%4 == 0 {
-		return connect.NewResponse(&crew.ListSessionEventsResponse{Events: []*crew.TranscriptEvent{
+		page.Events = []*crew.TranscriptEvent{
 			{Sequence: after + 1, Event: &crew.TranscriptEvent_UserMessageChunk{UserMessageChunk: chunk(f.prompts[turn])}},
 			{Sequence: after + 2, Event: &crew.TranscriptEvent_AgentMessageChunk{AgentMessageChunk: chunk(output[:4])}},
-		}, NextSequence: after + 2}), nil
+		}
+		page.NextSequence = after + 2
+	} else {
+		page.Events = []*crew.TranscriptEvent{
+			{Sequence: after + 1, Event: &crew.TranscriptEvent_AgentMessageChunk{AgentMessageChunk: chunk(output[4:])}},
+			{Sequence: after + 2, Event: &crew.TranscriptEvent_TurnEnded{TurnEnded: &crew.TurnEnded{StopReason: crew.StopReason_STOP_REASON_END_TURN}}},
+		}
 	}
-	return connect.NewResponse(&crew.ListSessionEventsResponse{Events: []*crew.TranscriptEvent{
-		{Sequence: after + 1, Event: &crew.TranscriptEvent_AgentMessageChunk{AgentMessageChunk: chunk(output[4:])}},
-		{Sequence: after + 2, Event: &crew.TranscriptEvent_TurnEnded{TurnEnded: &crew.TurnEnded{StopReason: crew.StopReason_STOP_REASON_END_TURN}}},
-	}}), nil
+	if f.transcript != nil {
+		f.transcript(page)
+	}
+	return connect.NewResponse(page), nil
 }
 
 func devSession() *run.DevSession {
@@ -258,6 +316,9 @@ func devSession() *run.DevSession {
 }
 
 func (f *fixture) CreateDevSession(_ context.Context, r *connect.Request[run.CreateDevSessionRequest]) (*connect.Response[run.CreateDevSessionResponse], error) {
+	if err := f.request("CreateDevSession", r.Msg); err != nil {
+		return nil, err
+	}
 	if r.Msg.GetOrganizationId() != actor.OrganizationID || r.Msg.GetRunnerProfileId() != actor.RunnerProfileID {
 		f.t.Error("mismatched execution authority")
 	}
@@ -266,7 +327,10 @@ func (f *fixture) CreateDevSession(_ context.Context, r *connect.Request[run.Cre
 	return connect.NewResponse(&run.CreateDevSessionResponse{DevSession: s}), nil
 }
 
-func (f *fixture) GetDevSession(context.Context, *connect.Request[run.GetDevSessionRequest]) (*connect.Response[run.GetDevSessionResponse], error) {
+func (f *fixture) GetDevSession(_ context.Context, r *connect.Request[run.GetDevSessionRequest]) (*connect.Response[run.GetDevSessionResponse], error) {
+	if err := f.request("GetDevSession", r.Msg); err != nil {
+		return nil, err
+	}
 	return connect.NewResponse(&run.GetDevSessionResponse{DevSession: devSession()}), nil
 }
 
@@ -278,6 +342,9 @@ func (f *fixture) DeleteDevSession(context.Context, *connect.Request[run.DeleteD
 }
 
 func (f *fixture) WriteDevSessionFile(_ context.Context, r *connect.Request[run.WriteDevSessionFileRequest]) (*connect.Response[run.WriteDevSessionFileResponse], error) {
+	if err := f.request("WriteDevSessionFile", r.Msg); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	m := r.Msg
@@ -292,6 +359,9 @@ func (f *fixture) WriteDevSessionFile(_ context.Context, r *connect.Request[run.
 }
 
 func (f *fixture) ExecDevSession(_ context.Context, r *connect.Request[run.ExecDevSessionRequest], s *connect.ServerStream[run.ExecDevSessionResponse]) error {
+	if err := f.request("ExecDevSession", r.Msg); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.starts++
@@ -327,6 +397,9 @@ func (f *fixture) ExecDevSession(_ context.Context, r *connect.Request[run.ExecD
 }
 
 func (f *fixture) AttachDevSessionExec(_ context.Context, r *connect.Request[run.AttachDevSessionExecRequest], s *connect.ServerStream[run.AttachDevSessionExecResponse]) error {
+	if err := f.request("AttachDevSessionExec", r.Msg); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.Msg.ExecId != f.execID || f.duplicate && r.Msg.StdoutOffset != 0 || !f.duplicate && r.Msg.StdoutOffset == 0 {
@@ -412,7 +485,7 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 	}
 	stop := startWorker()
 	restarted := false
-	for deadline := time.Now().Add(45 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); {
 		time.Sleep(50 * time.Millisecond)
 		var data []byte
 		if err := d.Pool.QueryRow(ctx, "SELECT state FROM runs WHERE lease_id IS NULL").Scan(&data); err != nil {
@@ -471,11 +544,15 @@ func drive(t *testing.T, f *fixture, mode engine.Mode, source string) *engine.Ru
 					t.Error("ran before approval")
 				}
 				f.mu.Unlock()
-				_, err := c.Intervene(ctx, request(&v1.InterveneRequest{RunId: flow.ID, StepId: flow.Steps[len(flow.Steps)-1].ID, Action: v1.Action_ACTION_APPROVE}))
+				approval := request(&v1.InterveneRequest{RunId: flow.ID, StepId: flow.Steps[len(flow.Steps)-1].ID, Action: v1.Action_ACTION_APPROVE})
+				if f.member != "" {
+					approval.Header().Set(productaccess.OrganizationHeader, actor.OrganizationID)
+				}
+				_, err := c.Intervene(ctx, approval)
 				if err != nil {
 					t.Fatal(err)
 				}
-			} else if !restarted {
+			} else if !restarted && (f.faults == nil || f.faults.restartAfter == "" || f.faults.restartReady()) {
 				stop()
 				startWorker()
 				restarted = true
@@ -581,5 +658,152 @@ func TestWorkerCollectsAgentOutputAcrossPages(t *testing.T) {
 	flow := drive(t, f, engine.ModeTypeScript, `export default async function workflow(){await agent("Review","do the work");return "checked"}`)
 	if flow.Status != engine.StatusSucceeded || len(flow.Steps) != 3 || string(flow.Steps[1].Result) != `{"sessionId":"manager","text":"worker evidence"}` {
 		t.Fatalf("missing transcript evidence: %s %s", flow.Status, flow.Error)
+	}
+}
+
+func TestWorkerKeepsTransientAttemptsPending(t *testing.T) {
+	t.Parallel()
+	faults := &workerFaults{
+		restartAfter: "ListSessionEvents",
+		reject: func(method string, _ proto.Message, call int) error {
+			code := connect.CodeResourceExhausted
+			switch method {
+			case "CreateSession", "CreateDevSession", "ExecDevSession":
+				if call != 1 {
+					return nil
+				}
+			case "GetSession":
+				if call == 1 {
+					panic(http.ErrAbortHandler) // Drop the transport before sending headers.
+				}
+				return nil
+			case "ListSessionEvents":
+				if call != 2 {
+					return nil
+				}
+			case "GetDevSession":
+				if call != 4 { // Poll an admitted exec before its first attach.
+					return nil
+				}
+				code = connect.CodeUnavailable
+			case "AttachDevSessionExec":
+				if call > 4 {
+					return nil
+				}
+			case "SendMessage":
+				if call != 1 {
+					return nil
+				}
+				code = connect.CodeAborted
+			default:
+				return nil
+			}
+			return connect.NewError(code, errors.New("private transient details"))
+		},
+	}
+	f := &fixture{t: t, faults: faults, member: id(t)}
+	flow := drive(t, f, engine.ModeGoal, "Collect evidence")
+	if flow.Status != engine.StatusSucceeded || string(flow.Output) != `"verified"` {
+		t.Fatalf("workflow failed after a transient error: %s: %s", flow.Status, flow.Error)
+	}
+	for _, step := range flow.Steps {
+		if len(step.Attempts) != 1 {
+			t.Fatalf("replaced the attempt for %s", step.Name)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.prompts) != 2 || f.starts != 1 || f.deleted != 1 {
+		t.Fatal("transient errors duplicated admissions or skipped cleanup")
+	}
+	faults.mu.Lock()
+	defer faults.mu.Unlock()
+	for _, method := range []string{"CreateSession", "CreateDevSession", "ExecDevSession", "SendMessage"} {
+		calls := faults.requests[method]
+		if len(calls) != 2 || !proto.Equal(calls[0], calls[1]) {
+			t.Errorf("%s retry changed the request or number of calls", method)
+		}
+	}
+	pages := faults.requests["ListSessionEvents"]
+	if len(pages) != 5 || pages[1].(*crew.ListSessionEventsRequest).AfterSequence != 2 || !proto.Equal(pages[1], pages[2]) {
+		t.Error("event poll lost its saved cursor")
+	}
+	attaches := faults.requests["AttachDevSessionExec"]
+	if len(attaches) != 5 {
+		t.Fatalf("attach made %d calls; want 5", len(attaches))
+	}
+	for _, attach := range attaches {
+		m := attach.(*run.AttachDevSessionExecRequest)
+		if m.ExecId != f.execID || m.DevSessionId != "dev" || m.StdoutOffset != 5 || m.StderrOffset != 0 {
+			t.Error("attach retry changed the session, exec or offsets")
+		}
+	}
+}
+
+func TestWorkerResumesRateLimitedModuleUpload(t *testing.T) {
+	t.Parallel()
+	faults := &workerFaults{
+		restartAfter: "WriteDevSessionFile",
+		reject: func(method string, message proto.Message, call int) error {
+			if method == "WriteDevSessionFile" && call == 3 && message.(*run.WriteDevSessionFileRequest).Offset > 0 ||
+				method == "ExecDevSession" && call == 2 {
+				return connect.NewError(connect.CodeResourceExhausted, errors.New("private transient details"))
+			}
+			return nil
+		},
+	}
+	// Escaped backslashes from the previous agent result make replay span multiple file chunks.
+	f := &fixture{t: t, faults: faults, script: true, worker: true, workerText: strings.Repeat(`\`, 370<<10)}
+	flow := drive(t, f, engine.ModeTypeScript, `export default async function workflow(){await agent("Review","do the work");return "checked"}`)
+	if flow.Status != engine.StatusSucceeded || len(flow.Steps) != 3 || len(flow.Steps[2].Attempts) != 1 {
+		t.Fatalf("workflow failed after a rate-limited upload: %s: %s", flow.Status, flow.Error)
+	}
+	faults.mu.Lock()
+	defer faults.mu.Unlock()
+	writes := faults.requests["WriteDevSessionFile"]
+	if len(writes) != 4 || !proto.Equal(writes[2], writes[3]) {
+		t.Fatalf("module retry rewrote acknowledged bytes or changed the request: %d writes", len(writes))
+	}
+	first, resumed := writes[1].(*run.WriteDevSessionFileRequest), writes[3].(*run.WriteDevSessionFileRequest)
+	if first.Offset != 0 || !resumed.Final || resumed.Offset != int64(len(first.Data)) || first.WriteId != resumed.WriteId {
+		t.Error("module upload lost its write ID or offset")
+	}
+}
+
+func TestWorkerStopsOnPermanentPollErrors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, method string
+		code         connect.Code
+		transcript   func(*crew.ListSessionEventsResponse)
+	}{
+		{name: "permission denied", method: "GetSession", code: connect.CodePermissionDenied},
+		{name: "not found", method: "GetSession", code: connect.CodeNotFound},
+		{name: "ambiguous create", method: "CreateDevSession", code: connect.CodeUnavailable},
+		{name: "oversized page", method: "ListSessionEvents", transcript: func(page *crew.ListSessionEventsResponse) {
+			page.Events[1].Event = &crew.TranscriptEvent_AgentMessageChunk{AgentMessageChunk: chunk(strings.Repeat("x", 8<<20))}
+		}},
+		{name: "transcript gap", method: "ListSessionEvents", transcript: func(page *crew.ListSessionEventsResponse) {
+			page.Events[1].Sequence++
+		}},
+		{name: "failed turn", method: "ListSessionEvents", transcript: func(page *crew.ListSessionEventsResponse) {
+			page.Events[1].Event = &crew.TranscriptEvent_TurnEnded{TurnEnded: &crew.TurnEnded{StopReason: crew.StopReason_STOP_REASON_UNSPECIFIED}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			faults := &workerFaults{reject: func(method string, _ proto.Message, _ int) error {
+				if method == tc.method && tc.code != 0 {
+					return connect.NewError(tc.code, errors.New("private failure details"))
+				}
+				return nil
+			}}
+			flow := drive(t, &fixture{t: t, faults: faults, transcript: tc.transcript}, engine.ModeGoal, "Collect evidence")
+			faults.mu.Lock()
+			defer faults.mu.Unlock()
+			if flow.Status != engine.StatusPaused || flow.Error == "" || strings.Contains(flow.Error, "private failure details") || len(faults.requests[tc.method]) != 1 {
+				t.Fatalf("expected one terminal %s failure: %s %s", tc.method, flow.Status, flow.Error)
+			}
+		})
 	}
 }
