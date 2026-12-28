@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -94,12 +95,13 @@ type message struct {
 
 	RequestID string `json:"request_id"`
 	Request   struct {
-		Subtype     string            `json:"subtype"`
-		ToolName    string            `json:"tool_name"`
-		Input       json.RawMessage   `json:"input"`
-		ToolUseID   string            `json:"tool_use_id"`
-		Reason      string            `json:"decision_reason"`
-		Suggestions []json.RawMessage `json:"permission_suggestions"`
+		Subtype                 string            `json:"subtype"`
+		ToolName                string            `json:"tool_name"`
+		Input                   json.RawMessage   `json:"input"`
+		ToolUseID               string            `json:"tool_use_id"`
+		Reason                  string            `json:"decision_reason"`
+		Suggestions             []json.RawMessage `json:"permission_suggestions"`
+		SuppressAlwaysAllowRule bool              `json:"suppress_always_allow_rule"`
 	} `json:"request"`
 
 	RateLimit struct {
@@ -350,6 +352,49 @@ func toolCall(id, name string, raw json.RawMessage) *byoav1.ToolCall {
 	return call
 }
 
+// permissionToolCall describes inputs that the user needs before approving an action.
+func permissionToolCall(id, name string, raw json.RawMessage, reason string) (*byoav1.ToolCall, string) {
+	call := toolCall(id, name, raw)
+	call.Status = byoav1.ToolCallStatus_TOOL_CALL_STATUS_PENDING
+	var details []string
+	switch name {
+	case "NotebookEdit":
+		var input struct {
+			NewSource string `json:"new_source"`
+			EditMode  string `json:"edit_mode"`
+			CellID    string `json:"cell_id"`
+		}
+		_ = json.Unmarshal(raw, &input)
+		if diff := agent.AddedFileDiff(input.NewSource); diff != "" {
+			call.Diffs = []*byoav1.FileDiff{{Path: call.GetTitle(), UnifiedDiff: diff}}
+		}
+		if input.EditMode != "" {
+			details = append(details, fmt.Sprintf("Notebook edit mode: %q.", input.EditMode))
+		}
+		if input.CellID != "" {
+			details = append(details, fmt.Sprintf("Cell ID: %q.", input.CellID))
+		}
+	case "Edit":
+		var input struct {
+			ReplaceAll bool `json:"replace_all"`
+		}
+		_ = json.Unmarshal(raw, &input)
+		if input.ReplaceAll {
+			details = append(details, "Replaces all occurrences.")
+		}
+	case "Bash", "PowerShell", "Read", "Write", "Glob", "Grep", "WebFetch", "WebSearch", "Task", "Agent":
+	default:
+		var compact bytes.Buffer
+		if json.Compact(&compact, raw) == nil {
+			call.Title = name + " " + compact.String()
+		}
+	}
+	if reason != "" {
+		details = append(details, reason)
+	}
+	return call, strings.Join(details, " ")
+}
+
 const (
 	optionAllow  = "allow"
 	optionAlways = "always"
@@ -364,16 +409,19 @@ func (r *run) control(m message) {
 		}})
 		return
 	}
-	call := toolCall(m.Request.ToolUseID, m.Request.ToolName, m.Request.Input)
-	call.Status = byoav1.ToolCallStatus_TOOL_CALL_STATUS_PENDING
-	request := &byoav1.PermissionRequest{ToolCall: call, Reason: m.Request.Reason, Options: []*byoav1.PermissionOption{
+	call, reason := permissionToolCall(m.Request.ToolUseID, m.Request.ToolName, m.Request.Input, m.Request.Reason)
+	request := &byoav1.PermissionRequest{ToolCall: call, Reason: reason, Options: []*byoav1.PermissionOption{
 		{OptionId: optionAllow, Label: "Allow once", Kind: byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE},
 	}}
-	updates, label := runUpdates(m.Request.Suggestions)
-	if len(updates) > 0 {
-		request.Options = append(request.Options, &byoav1.PermissionOption{
-			OptionId: optionAlways, Label: label, Kind: byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ALWAYS,
-		})
+	var updates []map[string]any
+	if !m.Request.SuppressAlwaysAllowRule {
+		var label string
+		updates, label = runUpdates(m.Request.Suggestions)
+		if len(updates) > 0 {
+			request.Options = append(request.Options, &byoav1.PermissionOption{
+				OptionId: optionAlways, Label: label, Kind: byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ALWAYS,
+			})
+		}
 	}
 	request.Options = append(request.Options, &byoav1.PermissionOption{
 		OptionId: optionReject, Label: "Reject", Kind: byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE,
@@ -406,8 +454,9 @@ func (r *run) control(m message) {
 // and their label. The suggestions can name the settings files of the user.
 // BYOA keeps them in the process, so that an application never changes these
 // files.
-func runUpdates(suggestions []json.RawMessage) (updates []map[string]any, label string) {
-	label = "Always allow this action in this run"
+func runUpdates(suggestions []json.RawMessage) ([]map[string]any, string) {
+	var updates []map[string]any
+	var grants []string
 	for _, raw := range suggestions {
 		var suggestion map[string]any
 		if json.Unmarshal(raw, &suggestion) != nil {
@@ -418,21 +467,68 @@ func runUpdates(suggestions []json.RawMessage) (updates []map[string]any, label 
 			if suggestion["behavior"] != "allow" {
 				continue
 			}
+			rules, ok := suggestion["rules"].([]any)
+			if !ok {
+				return nil, ""
+			}
+			for _, rule := range rules {
+				description := describeRule(rule)
+				if description == "" {
+					return nil, ""
+				}
+				grants = append(grants, description)
+			}
 		case "addDirectories":
+			directories, ok := suggestion["directories"].([]any)
+			if !ok {
+				return nil, ""
+			}
+			for _, entry := range directories {
+				directory, _ := entry.(string)
+				if directory == "" {
+					return nil, ""
+				}
+				grants = append(grants, "access to directory "+strconv.Quote(directory))
+			}
 		case "setMode":
 			// A command suggests a rule and the edit mode. Take the mode only
 			// when it is the only suggestion, which is the case for an edit.
 			if suggestion["mode"] != "acceptEdits" || len(suggestions) != 1 {
 				continue
 			}
-			label = "Allow all edits in this run"
+			suggestion["destination"] = "session"
+			return []map[string]any{suggestion}, "Allow all edits in this run"
 		default:
 			continue
 		}
 		suggestion["destination"] = "session"
 		updates = append(updates, suggestion)
 	}
+	if len(grants) == 0 {
+		return nil, ""
+	}
+	label := "Always allow " + strings.Join(grants, "; ") + " in this run"
+	if len(label) > agent.MaximumPermissionOptionLabel {
+		return nil, ""
+	}
 	return updates, label
+}
+
+func describeRule(value any) string {
+	rule, _ := value.(map[string]any)
+	tool, _ := rule["toolName"].(string)
+	if tool == "" {
+		return ""
+	}
+	content, exists := rule["ruleContent"]
+	if !exists || content == "" {
+		return "all " + tool + " actions"
+	}
+	pattern, ok := content.(string)
+	if !ok {
+		return ""
+	}
+	return tool + "(" + strconv.Quote(pattern) + ")"
 }
 
 func (r *run) result(m message) (byoav1.RunOutcome, error) {
