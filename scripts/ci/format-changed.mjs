@@ -630,6 +630,24 @@ function* changedFormatSelection(
   // `head`. Both have no blob to format, so they are exempted before the
   // non-UTF-8 check below, as `stagedFormatFiles` does.
   const exempt = recordedNonFormattablePaths(cwd);
+  // The index does not record an untracked symbolic link, but the snapshot
+  // commit does, with the symlink mode, and CI exempts it once it is added.
+  // Exempt it here too, or the explicit comparison fails on its worktree type.
+  if (untracked && !local) {
+    for (const name of gitPaths(cwd, [
+      "ls-files",
+      "--others",
+      "--exclude-standard",
+      "-z",
+    ])) {
+      if (!isFormattableExtension(name) || hasInvalidBytes(name)) continue;
+      try {
+        if (lstatSync(resolve(cwd, name)).isSymbolicLink()) exempt.add(name);
+      } catch (error) {
+        if (!goneCodes.has(error.code)) throw error;
+      }
+    }
+  }
   const selected = [];
   for (const name of new Set(names)) {
     if (!name || !isFormattableExtension(name) || !present.has(name)) continue;

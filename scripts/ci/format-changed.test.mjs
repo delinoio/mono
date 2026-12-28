@@ -1130,6 +1130,32 @@ test("explicit comparison reads an untracked file only when asked to", (t) => {
   );
 });
 
+test("explicit comparison with untracked files exempts an untracked symbolic link", (t) => {
+  const f = fixture(t);
+  const base = f.base;
+  f.write("target.ts", "const target = 1;\n");
+  symlinkSync("target.ts", join(f.cwd, "alias.ts"));
+  // The snapshot commit of `pnpm check:changed` records the link with the
+  // symlink mode, so it is not a formatting candidate once it is added.
+  const head = f.commit();
+  f.git("checkout", "--quiet", "--detach", base);
+  f.write("target.ts", "const target = 1;\n");
+  symlinkSync("target.ts", join(f.cwd, "alias.ts"));
+  assert.ok(f.git("status", "--porcelain").includes("?? alias.ts"));
+  assert.deepEqual(
+    changedFormatFiles(
+      f.cwd,
+      base,
+      head,
+      false,
+      NonUtf8Policy.Fail,
+      UnavailablePathPolicy.Fail,
+      true,
+    ),
+    ["target.ts"],
+  );
+});
+
 test("explicit comparison silently skips a range-deleted non-UTF-8 path re-created untracked", (t) => {
   const raw = latin1Name(".ts");
   const f = rawNameFixture(t, [[raw]]);
