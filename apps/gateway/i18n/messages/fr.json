@@ -679,6 +679,7 @@
   "usage.groupBy": "Grouper par",
   "usage.loading": "Chargement…",
   "usage.apply": "Appliquer",
+  "usage.filtersUnapplied": "Les modifications des filtres ne sont pas encore appliquées à ces résultats.",
   "usage.advanced": "Avancé",
   "usage.totalSpend": "Dépenses totales",
   "usage.usdSettledAndEstimated": "USD · Clôturé et estimé",

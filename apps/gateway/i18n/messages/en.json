@@ -679,6 +679,7 @@
   "usage.groupBy": "Group by",
   "usage.loading": "Loading…",
   "usage.apply": "Apply",
+  "usage.filtersUnapplied": "The filter changes are not applied to these results.",
   "usage.advanced": "Advanced",
   "usage.totalSpend": "Total spend",
   "usage.usdSettledAndEstimated": "USD · Settled & estimated",

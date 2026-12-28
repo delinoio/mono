@@ -679,6 +679,7 @@
   "usage.groupBy": "分组依据",
   "usage.loading": "正在加载…",
   "usage.apply": "应用",
+  "usage.filtersUnapplied": "筛选条件的更改尚未应用到这些结果。",
   "usage.advanced": "高级",
   "usage.totalSpend": "总支出",
   "usage.usdSettledAndEstimated": "USD · 已结算和估算",

@@ -679,6 +679,7 @@
   "usage.groupBy": "그룹 기준",
   "usage.loading": "불러오는 중…",
   "usage.apply": "적용",
+  "usage.filtersUnapplied": "필터 변경 사항이 이 결과에 아직 적용되지 않았습니다.",
   "usage.advanced": "고급",
   "usage.totalSpend": "총지출",
   "usage.usdSettledAndEstimated": "USD · 정산 및 추정",

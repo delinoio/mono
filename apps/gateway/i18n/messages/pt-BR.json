@@ -679,6 +679,7 @@
   "usage.groupBy": "Agrupar por",
   "usage.loading": "Carregando…",
   "usage.apply": "Aplicar",
+  "usage.filtersUnapplied": "As alterações nos filtros ainda não foram aplicadas a estes resultados.",
   "usage.advanced": "Avançado",
   "usage.totalSpend": "Gasto total",
   "usage.usdSettledAndEstimated": "USD · Liquidado e estimado",
