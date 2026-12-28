@@ -605,14 +605,11 @@ func TestSuspendDueLogsCommittedProgressWhenALaterAccountFails(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- f.s.SuspendDue(sweepCtx, SuspendFilter{Service: "ownsand"}) }()
 
-	// The first account is committed before the sweep blocks on the second.
-	deadline := time.Now().Add(30 * time.Second)
-	for f.countStatus(StatusSuspended) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the sweep did not suspend the first account")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	// Cancel only when the sweep waits for the second account. It then has the
+	// reply to the commit of the first one. The committed status alone does not
+	// show that: a cancellation before the reply arrives ends the sweep before
+	// it counts that account.
+	f.waitForLockWaiters(1)
 	cancel()
 	var sweepErr error
 	select {
