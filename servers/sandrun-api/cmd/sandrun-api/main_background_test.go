@@ -53,12 +53,10 @@ func (l *startupListener) checkClosedWithoutServing(t *testing.T) {
 	if closes := l.closes.Load(); closes != 1 {
 		t.Errorf("listener %s Close calls = %d, want 1", l.Addr(), closes)
 	}
-	dialer := net.Dialer{Timeout: listenerProbeTimeout}
-	refused, err := probeTCPRefusal(l.Addr().String(), dialer.Dial)
-	if err != nil {
+	if closed, err := listenerClosed(l.Listener); err != nil {
 		t.Error(err)
-	} else if !refused {
-		t.Errorf("listener %s still accepts connections", l.Addr())
+	} else if !closed {
+		t.Errorf("listener %s is open", l.Addr())
 	}
 }
 
@@ -265,11 +263,10 @@ func TestRunServersShutdown(t *testing.T) {
 			} else if strings.Contains(logs.String(), "metrics_server_failed") || strings.Count(logs.String(), "server_shutdown_completed") != 1 {
 				t.Fatalf("want one server_shutdown_completed and no metrics failure on a clean shutdown: %s", &logs)
 			}
-			dialer := net.Dialer{Timeout: listenerProbeTimeout}
-			if refused, err := probeTCPRefusal(public.Addr().String(), dialer.Dial); err != nil {
+			if closed, err := listenerClosed(public); err != nil {
 				t.Fatal(err)
-			} else if !refused {
-				t.Fatal("public listener still accepts connections after shutdown")
+			} else if !closed {
+				t.Fatal("public listener is open after shutdown")
 			}
 		})
 	}
