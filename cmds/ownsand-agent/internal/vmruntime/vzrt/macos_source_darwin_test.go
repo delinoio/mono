@@ -7,6 +7,7 @@ package vzrt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,24 +22,80 @@ import (
 )
 
 func TestMacOSBaseImageGenerationWithNativeCopies(t *testing.T) {
-	testMacOSBaseImageGeneration(t, copyFile)
+	testWithMacOSNativeCopies(t, testMacOSBaseImageGeneration)
 }
 
 func TestMacOSBaseImageRecoversLinkedStorageWithNativeCopies(t *testing.T) {
-	testMacOSBaseImageRejectsLinkedStorage(t, func(ctx context.Context, src, dst string) error {
-		clone := func(src, dst string, flags int) error {
-			err := unix.Clonefile(src, dst, flags)
-			t.Logf("clonefile %s: %v", filepath.Base(src), err)
-			return err
-		}
-		if err := copyFileWithClone(ctx, src, dst, clone); err != nil {
-			return err
-		}
-		if filepath.Base(dst) == diskFile {
-			return growFile(dst, 2<<30)
-		}
-		return nil
+	testWithMacOSNativeCopies(t, func(t *testing.T, copySource func(context.Context, string, string) error) {
+		testMacOSBaseImageRejectsLinkedStorage(t, func(ctx context.Context, src, dst string) error {
+			if err := copySource(ctx, src, dst); err != nil {
+				return err
+			}
+			if filepath.Base(dst) != diskFile {
+				return nil
+			}
+			const grownSize = 2 << 30
+			if err := growFile(dst, grownSize); err != nil {
+				return err
+			}
+			disk, err := os.Stat(dst)
+			if err != nil {
+				return err
+			}
+			if disk.Size() != grownSize {
+				return fmt.Errorf("grown sandbox disk size = %d, want %d", disk.Size(), grownSize)
+			}
+			return nil
+		})
 	})
+}
+
+func testWithMacOSNativeCopies(t *testing.T, test func(*testing.T, func(context.Context, string, string) error)) {
+	t.Helper()
+	for _, tc := range []struct {
+		name  string
+		clone func(string, string, int) error
+	}{
+		{name: "clonefile", clone: unix.Clonefile},
+		{name: "stream", clone: func(string, string, int) error { return unix.ENOTSUP }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clone := func(src, dst string, flags int) error {
+				err := tc.clone(src, dst, flags)
+				t.Logf("clonefile %s: %v", filepath.Base(src), err)
+				return err
+			}
+			test(t, func(ctx context.Context, src, dst string) error {
+				return copyMacOSNativeFixture(ctx, src, dst, clone)
+			})
+		})
+	}
+}
+
+// Copy only the disk marker through the native helper so a failed clone
+// streams two bytes, not the sparse disk's GiB of logical capacity. Restore
+// the destination's sparse length after copying to preserve the size checks.
+func copyMacOSNativeFixture(ctx context.Context, src, dst string, clone func(string, string, int) error) error {
+	if filepath.Base(src) != images.MacOSDisk {
+		return copyFileWithClone(ctx, src, dst, clone)
+	}
+	disk, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(dst), ".disk-marker-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	marker := filepath.Join(dir, images.MacOSDisk)
+	if err := copyMacOSMarker(ctx, src, marker); err != nil {
+		return err
+	}
+	if err := copyFileWithClone(ctx, marker, dst, clone); err != nil {
+		return err
+	}
+	return os.Truncate(dst, disk.Size())
 }
 
 func TestMacOSRuntimeRejectsLinkedBaseStorage(t *testing.T) {
