@@ -28,6 +28,7 @@ import {
   virtualKeyStatus,
   VirtualKeyStatus,
 } from "../virtual-key-lifecycle";
+import { usableKeyCount } from "./provider-keys";
 import type { PageContext } from "./types";
 
 interface ReadinessSummary {
@@ -248,11 +249,13 @@ export function OverviewPage({
       }
     }
     if (page === "Provider keys" && summary.credentials) {
-      const total = summary.credentials.length;
-      if (total > 0)
+      // A key that failed its last attempt, cools down or needs to reconnect
+      // is not active, as on Provider keys.
+      const active = usableKeyCount(summary.credentials, Date.now());
+      if (active > 0)
         return {
           done: true,
-          hint: plural("overview.activeCredentialsCount", total),
+          hint: plural("overview.activeCredentialsCount", active),
         };
     }
     if (page === "Aliases" && summary.aliases) {

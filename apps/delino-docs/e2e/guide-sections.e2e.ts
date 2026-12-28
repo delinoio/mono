@@ -6,6 +6,33 @@ import locales from "../i18n/locales.json" with { type: "json" };
 const sidebar = ".rp-doc-layout__sidebar";
 
 describe("guide sections", () => {
+  for (const { lang } of locales.locales) {
+    test(`limits the low-balance email to automatic top-up off on ${lang}`, async ({
+      app,
+      screen,
+    }) => {
+      const prefix = lang === locales.sourceLang ? "" : `/${lang}`;
+      await app.open(`${prefix}/guide/accounts-billing/credit`);
+
+      // Each text is the start of the sentence about the email. It names the
+      // automatic top-up setting as the condition, in the page language.
+      const condition: Record<string, string> = {
+        en: "While automatic top-up is off, you get one email",
+        de: "Solange die automatische Aufladung deaktiviert ist, erhalten Sie",
+        es: "Mientras la recarga automática esté desactivada, usted recibe",
+        fr: "Tant que la recharge automatique est désactivée, vous recevez",
+        ja: "自動チャージがオフの間は、残高がしきい値を下回るたびに",
+        ko: "자동 충전이 꺼져 있는 동안에는 잔액이 기준 금액 아래로",
+        "pt-BR":
+          "Enquanto a recarga automática estiver desativada, você recebe",
+        "zh-Hans": "仅在自动充值关闭时，每次余额降至阈值以下",
+      };
+      await expect(
+        screen.getByText(condition[lang], { exact: false }),
+      ).toBeVisible();
+    });
+  }
+
   for (const [prefix, conversion, rate] of [
     ["", "1 USD buys 1,000 credits", "90 credits per GiB"],
     ["/ko", "1 USD당 1,000크레딧", "GiB당 90크레딧"],
@@ -68,6 +95,28 @@ describe("guide sections", () => {
       ]) {
         await expect(screen.getByText(path, { exact: true })).toBeVisible();
       }
+    });
+  }
+
+  for (const { lang } of locales.locales) {
+    test(`quotes the unconfirmed invitation message on ${lang}`, async ({
+      app,
+      screen,
+    }) => {
+      const prefix = lang === locales.sourceLang ? "" : `/${lang}`;
+      await app.open(`${prefix}/guide/accounts-billing/troubleshooting`);
+
+      await expect(
+        screen.getByText(
+          "We could not confirm that the invitation to <email address> was sent.",
+          { exact: false },
+        ),
+      ).toBeVisible();
+      await expect(
+        screen.getByText("Delino Accounts is not available right now.", {
+          exact: false,
+        }),
+      ).toHaveCount(0);
     });
   }
 

@@ -413,7 +413,7 @@ func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID str
 	// (handleSignedURLRequest takes FOR SHARE), so final_sweep_after is
 	// computed after the last URL that can exist for the prefix was signed
 	// and is never earlier than its expiry.
-	if err := s.startCleanupJobTx(ctx, tx, orgID, organizationKeyPrefix+orgID+"/"); err != nil {
+	if err := s.startCleanupJobTx(ctx, tx, orgID, organizationKeyPrefix+orgID+"/", ""); err != nil {
 		return nil, nil, err
 	}
 	// Keep the stamp last: it waits for the event delivery lock and reads
@@ -425,11 +425,44 @@ func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID str
 	return devices, failures, nil
 }
 
-// startCleanupJobTx records an R2 clean-up job for prefix.
-func (s *Service) startCleanupJobTx(ctx context.Context, q pgx.Tx, orgID, prefix string) error {
+// latestUploadExpiryTx returns the latest expiry of the signed upload URLs of
+// the snapshot, or of every snapshot of the organization when snapshotID is
+// empty, and the zero time when none was issued. The record of a deleted
+// snapshot stays until the clean-up worker prunes it (pruneUploadExpiries).
+func latestUploadExpiryTx(ctx context.Context, q pgx.Tx, orgID, snapshotID string) (time.Time, error) {
+	var snapshot *string
+	if snapshotID != "" {
+		snapshot = &snapshotID
+	}
+	var latest *time.Time
+	if err := q.QueryRow(ctx, `SELECT max(expire_time) FROM snapshot_upload_expiries
+		WHERE organization_id = $1 AND ($2::text IS NULL OR snapshot_id::text = $2)`, orgID, snapshot).Scan(&latest); err != nil {
+		return time.Time{}, err
+	}
+	if latest == nil {
+		return time.Time{}, nil
+	}
+	return *latest, nil
+}
+
+// startCleanupJobTx records an R2 clean-up job for prefix. The job's final
+// sweep waits for the later of the signed URL lifetime from now and the
+// latest upload URL expiry that the signer recorded for scope. The recorded
+// expiry comes from the signer's clock, so a clock that stepped back between
+// signing and this call cannot make the final sweep precede an expiry.
+func (s *Service) startCleanupJobTx(ctx context.Context, q pgx.Tx, orgID, prefix, snapshotID string) error {
 	now := s.now()
-	_, err := q.Exec(ctx, `INSERT INTO r2_cleanup_jobs (job_id, organization_id, prefix, create_time, final_sweep_after, next_attempt_time)
-		VALUES ($1, $2, $3, $4, $5, $4)`, newID(), orgID, prefix, now, now.Add(signedURLLifetime))
+	finalSweep := now.Add(signedURLLifetime)
+	issued, err := latestUploadExpiryTx(ctx, q, orgID, snapshotID)
+	if err != nil {
+		return err
+	}
+	if issued.After(finalSweep) {
+		s.Logger.Info("cleanup_final_sweep_follows_issued_expiry", "organization_id", orgID, "prefix", prefix, "final_sweep_after", issued)
+		finalSweep = issued
+	}
+	_, err = q.Exec(ctx, `INSERT INTO r2_cleanup_jobs (job_id, organization_id, prefix, create_time, final_sweep_after, next_attempt_time)
+		VALUES ($1, $2, $3, $4, $5, $4)`, newID(), orgID, prefix, now, finalSweep)
 	return err
 }
 

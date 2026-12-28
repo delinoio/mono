@@ -156,6 +156,25 @@ func TestEstimate(t *testing.T) {
 	if got := Estimate([]byte(`{"requests":[{"content":{"parts":[{"text":"abc"}]}},{"content":{"parts":[{"text":"abcdef"}]}},{"content":{"parts":[{"text":"ab"}]}}]}`), 0, Price{InputUSD: "0.000001", BytesPerToken: 2}); got.Input != 6 || got.ContextInput != 3 {
 		t.Fatalf("%+v", got)
 	}
+	// A context window holds one input of an embeddings array, while the whole
+	// array is billed. A flat token ID array or a list of messages is one sequence.
+	for _, test := range []struct {
+		name, body          string
+		input, contextInput int64
+	}{
+		{"token ID arrays", `{"input":[[1,2,3,4],[5,6,7,8]]}`, 8, 4},
+		{"strings", `{"input":["abcdefgh","abcd","abcdef"]}`, 9, 4},
+		{"one string", `{"input":"abcdefgh"}`, 4, 4},
+		{"one string in an array", `{"input":["abcdefgh"]}`, 4, 4},
+		{"flat token IDs", `{"input":[1,2,3,4]}`, 4, 4},
+		{"messages", `{"input":[{"role":"user","content":"abcdefgh"},{"role":"user","content":"abcd"}]}`, 10, 10},
+		{"mixed array", `{"input":["abcd",[1,2]]}`, 4, 4},
+	} {
+		got := Estimate([]byte(test.body), 0, Price{InputUSD: "0.000001", BytesPerToken: 2})
+		if !got.Known || got.Input != test.input || got.ContextInput != test.contextInput {
+			t.Fatalf("%s: %+v", test.name, got)
+		}
+	}
 	// A native Gemini countTokens request counts the same wrapped in
 	// generateContentRequest as flat.
 	for _, fields := range []string{

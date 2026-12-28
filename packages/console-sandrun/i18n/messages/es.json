@@ -2,6 +2,7 @@
   "common.language": "Idioma",
   "common.notifications": "Notificaciones",
   "common.cancel": "Cancelar",
+  "common.offlineConfirm": "Está sin conexión. Vuelva a conectarse para confirmar. Esta acción no se envía mientras esté sin conexión.",
   "common.done": "Listo",
   "common.copy": "Copiar",
   "common.copied": "Copiado",

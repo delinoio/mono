@@ -22,6 +22,10 @@ afterEach(() => {
 async function openCatalog(
   providers = ["a", "b"],
   ids = ["m1", "m2"],
+  catalog: Values[] = [
+    { Provider: providers[0], ID: ids[0] },
+    { Provider: providers[1], ID: ids[1] },
+  ],
   compareReply: Promise<void> = Promise.resolve(),
 ) {
   const compared: Values[] = [];
@@ -31,10 +35,7 @@ async function openCatalog(
       Workspaces: [{ ID: "w", Name: "Workspace one" }],
       Permissions: { w: ["view"] },
     },
-    "model.list": [
-      { Provider: providers[0], ID: ids[0] },
-      { Provider: providers[1], ID: ids[1] },
-    ],
+    "model.list": catalog,
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
@@ -168,6 +169,7 @@ test("a comparison that settles after leaving Models opens nothing", async () =>
   const compared = await openCatalog(
     ["a", "b"],
     ["m1", "m2"],
+    undefined,
     new Promise<void>((resolve) => {
       reply = resolve;
     }),
@@ -183,4 +185,30 @@ test("a comparison that settles after leaving Models opens nothing", async () =>
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(document.querySelector("dialog")).toBeNull();
   expect(screen.queryByText("Compare models")).toBeNull();
+});
+
+test("a catalog refresh drops a selected model that the catalog removed", async () => {
+  const catalog = [
+    { Provider: "a", ID: "m1" },
+    { Provider: "b", ID: "m2" },
+    { Provider: "c", ID: "m3" },
+  ];
+  const compared = await openCatalog(["a", "b"], ["m1", "m2"], catalog);
+  fireEvent.click(box("Select m1 from a for comparison"));
+  fireEvent.click(box("Select m2 from b for comparison"));
+  selected(2);
+  // A filter hides m2, which the refresh keeps, and m1 is gone for good.
+  filterProvider("c");
+  catalog.shift();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => selected(1));
+
+  fireEvent.click(box("Select m3 from c for comparison"));
+  selected(2);
+  fireEvent.click(screen.getByRole("button", { name: "Compare selected (2)" }));
+  await waitFor(() => expect(compared).toHaveLength(1));
+  expect(compared[0].Models).toEqual([
+    { Provider: "b", ID: "m2" },
+    { Provider: "c", ID: "m3" },
+  ]);
 });

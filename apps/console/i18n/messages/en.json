@@ -97,7 +97,7 @@
   "you": "You",
   "leave": "Leave",
   "confirmLeave": "Leave {name}?",
-  "transferDescription": "You will become an Admin and {user} will become the Owner of {name}.",
+  "transferDescription": "You will become an Admin and {user} will become the Owner of {name}. Transferring removes the product access of both of you, so as an Admin you will have no product access until the new Owner grants it again.",
   "removeDescription": "{user} will lose access to {name} and all product grants in this organization.",
   "leaveDescription": "You will lose access to {name} and all product grants in this organization.",
   "deleteDescription": "Permanently deletes this organization and removes every member’s access.",

@@ -97,7 +97,7 @@
   "you": "나",
   "leave": "나가기",
   "confirmLeave": "{name} 조직에서 나가시겠습니까?",
-  "transferDescription": "본인은 관리자가 되고 {user}이(가) {name}의 소유자가 됩니다.",
+  "transferDescription": "본인은 관리자가 되고 {user}이(가) {name}의 소유자가 됩니다. 소유권을 이전하면 두 분의 제품 접근 권한이 모두 제거되므로, 새 소유자가 다시 부여하기 전까지 관리자인 본인은 어떤 제품에도 접근할 수 없습니다.",
   "removeDescription": "{user}은(는) {name}에 접근할 수 없게 되고 이 조직의 모든 제품 권한을 잃습니다.",
   "leaveDescription": "{name}에 접근할 수 없게 되고 이 조직의 모든 제품 권한을 잃습니다.",
   "deleteDescription": "이 조직을 영구적으로 삭제하고 모든 멤버의 접근 권한을 회수합니다.",

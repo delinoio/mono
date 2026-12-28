@@ -70,6 +70,10 @@ async function openKeyScope() {
       });
       if (id) await waitFor(() => expect(waiting.has(id)).toBe(true));
     },
+    async refresh(id: string) {
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      await waitFor(() => expect(waiting.has(id)).toBe(true));
+    },
     async settle(id: string, value: unknown) {
       waiting.get(id)!(value);
       waiting.delete(id);
@@ -130,6 +134,31 @@ test("a selected key shows its policy, and a failure shows only the error", asyn
 
   await keys.select("key-b");
   await keys.settle("key-b", new Error("failed"));
+  expect(screen.getByRole("alert").textContent).toContain("Request failed.");
+  expect(screen.queryByText("model-a")).toBeNull();
+  expect(busy()).toBe(false);
+});
+
+test("refresh reads the policy of the selected key again", async () => {
+  const keys = await openKeyScope();
+  await keys.select("key-a");
+  await keys.settle("key-a", policy("model-a"));
+  expect(screen.getByText("model-a")).toBeTruthy();
+
+  await keys.refresh("key-a");
+  await keys.settle("key-a", policy("model-a2"));
+  expect(screen.getByText("model-a2")).toBeTruthy();
+  expect(screen.queryByText("model-a")).toBeNull();
+  expect(busy()).toBe(false);
+});
+
+test("a failed refresh does not leave the earlier key policy as current", async () => {
+  const keys = await openKeyScope();
+  await keys.select("key-a");
+  await keys.settle("key-a", policy("model-a"));
+
+  await keys.refresh("key-a");
+  await keys.settle("key-a", new Error("failed"));
   expect(screen.getByRole("alert").textContent).toContain("Request failed.");
   expect(screen.queryByText("model-a")).toBeNull();
   expect(busy()).toBe(false);

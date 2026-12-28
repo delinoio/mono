@@ -149,3 +149,45 @@ test.each([
     expect(row("Request cap")).toBe(requests);
   },
 );
+
+const daily = { Period: "daily", Amount: 2_000_000, Action: "block" };
+
+test.each([
+  {
+    name: "a lifetime budget",
+    Limits: [{ Budget: 5_000_000 }],
+    budget: "$5.00",
+  },
+  {
+    name: "a blocking daily budget without a lifetime budget",
+    Limits: [{ Windows: [daily] }],
+    budget: "$2.00 Daily",
+  },
+  {
+    name: "a warning window that blocks nothing",
+    Limits: [{ Windows: [{ ...daily, Action: "warn" }] }],
+    budget: "Unlimited",
+  },
+  {
+    name: "a lifetime budget and calendar windows of two layers",
+    Limits: [
+      { Budget: 9_000_000, Windows: [{ ...daily, Amount: 3_000_000 }] },
+      {
+        Windows: [
+          { Period: "monthly", Amount: 40_000_000, Action: "block" },
+          daily,
+        ],
+      },
+    ],
+    budget: "$9.00 · $2.00 Daily · $40.00 Monthly",
+  },
+])(
+  "both scopes show $name in the effective budget",
+  async ({ Limits, budget }) => {
+    await openPolicies(null, null, Limits);
+    expect(row("Budget")).toBe(budget);
+
+    await selectKey();
+    expect(row("Budget")).toBe(budget);
+  },
+);
