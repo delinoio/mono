@@ -1019,9 +1019,12 @@ export async function execute<T = unknown>(
       problem?.message &&
       problem.message + (problem.field ? ` (${problem.field})` : "");
     const denied = body.code === "permission_denied";
-    if (body.code === "unavailable" || (denied && action === "identity.list"))
-      host?.onDirectoryFailure?.();
+    if (denied && action === "identity.list") host?.onDirectoryFailure?.();
     const expired = body.code === "unauthenticated";
+    const fallback =
+      body.code === "unavailable"
+        ? t("form.couldNotVerifyTheResult")
+        : t("form.requestFailedCheckItsStatus");
     const reason = denied
       ? located || t("form.accessDeniedAskAWorkspace")
       : expired
@@ -1032,8 +1035,7 @@ export async function execute<T = unknown>(
             ? t("form.thisPriceChangedAgainReview")
             : body.code === "invalid_argument"
               ? located || t("form.checkYourInputAndTry")
-              : (body.code === "already_exists" && located) ||
-                t("form.requestFailedCheckItsStatus");
+              : (body.code === "already_exists" && located) || fallback;
     const message = id ? t("form.reasonWithRequestId", { reason, id }) : reason;
     if (expired && (host || session.ID || session.Token)) {
       for (const listener of expiryListeners) listener(session, message);

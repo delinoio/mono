@@ -57,9 +57,9 @@ func partCount(size, partSize int64) int64 {
 	return max(n, 1)
 }
 
-// LocalError wraps a failure of the local filesystem during an import, such
+// LocalError wraps a failure of the local filesystem during a transfer, such
 // as a full disk or a failed write of the temporary archive. It is distinct
-// from a download or verification failure of a part. Its text holds local
+// from a network or verification failure of a part. Its text holds local
 // paths only, never a signed URL.
 type LocalError struct {
 	Err error
@@ -105,12 +105,15 @@ type Transfer struct {
 	Logger *slog.Logger
 	// TempDir holds the packed tar stream during a transfer.
 	TempDir string
+	// FreeDisk measures available bytes on the state volume for export. A
+	// missing or failed measurement lets packing handle disk errors.
+	FreeDisk func() (int64, error)
 
 	// afterExtract runs in tests after Import extracted the staging
 	// directory and before the final cancellation check and the rename.
 	afterExtract func()
-	// archiveWriter wraps the temporary archive for the part downloads in
-	// tests, so that they can fail its writes. It is nil in production.
+	// archiveWriter wraps the temporary archive in tests so that they can
+	// fail its writes. It is nil in production.
 	archiveWriter func(*os.File) io.Writer
 	// afterHash runs in tests after Export hashed part p and before it asks
 	// for the upload URL of that part. It is nil in production.
@@ -146,13 +149,31 @@ func (t *Transfer) Export(ctx context.Context, snapshotID, contentDir string, pa
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
+	if t.FreeDisk != nil {
+		free, err := t.FreeDisk()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, 0, ctxErr
+		}
+		if err == nil {
+			if err := checkExportSpace(ctx, contentDir, free); err != nil {
+				return nil, 0, err
+			}
+		}
+	}
 	tmp, err := os.CreateTemp(t.TempDir, ".export-"+snapshotID+"-*.tar")
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, localFSError(err)
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
-	if err := fsutil.WriteTarContext(ctx, tmp, contentDir); err != nil {
+	var archive io.Writer = tmp
+	if t.archiveWriter != nil {
+		archive = t.archiveWriter(tmp)
+	}
+	if err := fsutil.WriteTarContext(ctx, archive, contentDir); err != nil {
+		if isFilesystemError(err) {
+			err = localFSError(err)
+		}
 		return nil, 0, fmt.Errorf("snapxfer: pack snapshot: %w", err)
 	}
 	size, err := tmp.Seek(0, io.SeekEnd)

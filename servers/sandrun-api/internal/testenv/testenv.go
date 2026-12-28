@@ -227,9 +227,10 @@ func WithQueryTracer(t testing.TB, tracer pgx.QueryTracer) Option {
 // GenerousLimits returns limits that tests do not hit unless they test them.
 func GenerousLimits(now func() time.Time) api.Limits {
 	return api.Limits{
-		PerPrefix: ratelimit.New(1000, 1000, now),
-		PerUser:   ratelimit.New(1000, 1000, now),
-		PerClient: ratelimit.New(1000, 1000, now),
+		PerPrefix:    ratelimit.New(1000, 1000, now),
+		PerUser:      ratelimit.New(1000, 1000, now),
+		PerClient:    ratelimit.New(1000, 1000, now),
+		PerDelegated: ratelimit.New(1000, 1000, now),
 	}
 }
 

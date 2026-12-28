@@ -16,6 +16,11 @@ import { type FormEvent, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { useCreationRequestIds } from "../creation-request.ts";
 import {
+  AGENT_DEFAULT,
+  newSessionDraftKey,
+  useNewSessionDraft,
+} from "../new-session-draft.tsx";
+import {
   useRunnerProfiles,
   useSessionSecrets,
   useVendorCredentials,
@@ -37,11 +42,16 @@ import { shouldAutoFocus } from "../viewport.ts";
 /** The longest session label. */
 export const LABEL_LIMIT = 100;
 
-/** The select value for "use the agent's default". */
-const AGENT_DEFAULT = "";
-
 /** Route `SESSION_NEW`: the new-session form. */
 export function SessionNewPage() {
+  const { organizationId, userId } = useOrg();
+  const draftKey = newSessionDraftKey(organizationId, userId);
+  // Each organization and user has its own form, so no field, error or request
+  // ID carries over to another one.
+  return <NewSessionForm key={draftKey} draftKey={draftKey} />;
+}
+
+function NewSessionForm({ draftKey }: { draftKey: string }) {
   const { organizationId, role, userId } = useOrg();
   const { navigate, isCurrentVisit } = useRouter();
   const i18n = useI18n();
@@ -55,15 +65,16 @@ export function SessionNewPage() {
   useLeaveOnOrganizationLoss(credentials.error);
   useLeaveOnOrganizationLoss(secrets.error);
 
-  const [vendor, setVendor] = useState(AgentVendor.CLAUDE_CODE);
-  const [explicitProfileId, setExplicitProfileId] = useState<string>();
-  const [message, setMessage] = useState("");
-  const [label, setLabel] = useState("");
-  const [secretIds, setSecretIds] = useState<ReadonlySet<string>>(new Set());
-  const [modeId, setModeId] = useState(AGENT_DEFAULT);
-  const [optionValues, setOptionValues] = useState(
-    () => new Map<string, string>(),
-  );
+  const { draft, setDraft, beginCreation } = useNewSessionDraft(draftKey);
+  const {
+    vendor,
+    explicitProfileId,
+    message,
+    label,
+    secretIds,
+    modeId,
+    optionValues,
+  } = draft;
   const [errors, setErrors] = useState<{
     message?: MessageKey;
     label?: MessageKey;
@@ -113,9 +124,11 @@ export function SessionNewPage() {
   // React Query keeps the last successful response during a failed refresh.
   // Clear removed choices so they stay cleared if the agent offers them again.
   if (options.data !== undefined) {
-    if (selectedModeId !== modeId) setModeId(selectedModeId);
+    if (selectedModeId !== modeId) {
+      setDraft((d) => ({ ...d, modeId: selectedModeId }));
+    }
     if (selectedOptionValues.size !== optionValues.size) {
-      setOptionValues(selectedOptionValues);
+      setDraft((d) => ({ ...d, optionValues: selectedOptionValues }));
     }
   }
 
@@ -130,12 +143,17 @@ export function SessionNewPage() {
     secrets.data !== undefined &&
     selectedSecretIds.length !== secretIds.size
   ) {
-    setSecretIds(new Set(selectedSecretIds));
+    setDraft((d) => ({ ...d, secretIds: new Set(selectedSecretIds) }));
   }
+  // A restored choice is checked against these reads. A session that starts
+  // before they answer would drop the choice without a sign.
+  const restoring =
+    (secretIds.size > 0 && secrets.data === undefined) ||
+    (options.isPending && (modeId !== AGENT_DEFAULT || optionValues.size > 0));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (create.isPending || selectedProfile === undefined) return;
+    if (create.isPending || restoring || selectedProfile === undefined) return;
     const text = message.trim();
     const trimmedLabel = label.trim();
     const nextErrors: typeof errors = {};
@@ -167,21 +185,24 @@ export function SessionNewPage() {
         }),
       ),
     };
+    const creation = beginCreation();
     try {
       const res = await create.mutateAsync({
         ...request,
         clientRequestId: requestIds.idFor(request),
       });
-      if (!stillHere()) return;
       const sessionId = res.session?.sessionId;
       if (sessionId === undefined || sessionId === "") {
         // Keep the form and its draft; the user can try again.
-        setIncompleteReply(true);
+        creation.failed();
+        if (stillHere()) setIncompleteReply(true);
         return;
       }
-      navigate(sessionPath(organizationId, sessionId));
+      creation.created();
+      if (stillHere()) navigate(sessionPath(organizationId, sessionId));
     } catch {
       // The form shows the mutation error.
+      creation.failed();
     }
   };
 
@@ -214,7 +235,7 @@ export function SessionNewPage() {
                   description={t("newSession.firstMessageHelp")}
                   value={message}
                   onValueChange={(v: string) => {
-                    setMessage(v);
+                    setDraft((d) => ({ ...d, message: v }));
                     setErrors((e) => ({ ...e, message: undefined }));
                   }}
                   error={
@@ -229,7 +250,7 @@ export function SessionNewPage() {
                   description={t("newSession.labelHelp")}
                   value={label}
                   onValueChange={(v: string) => {
-                    setLabel(v);
+                    setDraft((d) => ({ ...d, label: v }));
                     setErrors((e) => ({ ...e, label: undefined }));
                   }}
                   error={
@@ -247,9 +268,12 @@ export function SessionNewPage() {
                     value={String(vendor)}
                     onValueChange={(v) => {
                       if (v === null) return;
-                      setVendor(Number(v) as AgentVendor);
-                      setModeId(AGENT_DEFAULT);
-                      setOptionValues(new Map());
+                      setDraft((d) => ({
+                        ...d,
+                        vendor: Number(v) as AgentVendor,
+                        modeId: AGENT_DEFAULT,
+                        optionValues: new Map(),
+                      }));
                     }}
                   >
                     {VENDORS.map((v) => (
@@ -272,15 +296,19 @@ export function SessionNewPage() {
                         : undefined
                     }
                     onValueChange={(v) => {
-                      if (v !== null) setExplicitProfileId(v);
+                      if (v !== null) {
+                        setDraft((d) => ({ ...d, explicitProfileId: v }));
+                      }
                     }}
                     onOpenChange={(open, details) => {
                       if (!open && details.reason === "item-press") {
                         // Selecting the displayed default does not change the value.
-                        setExplicitProfileId(
-                          (current) =>
-                            current ?? selectedProfile?.runnerProfileId,
-                        );
+                        setDraft((d) => ({
+                          ...d,
+                          explicitProfileId:
+                            d.explicitProfileId ??
+                            selectedProfile?.runnerProfileId,
+                        }));
                       }
                     }}
                   >
@@ -335,7 +363,12 @@ export function SessionNewPage() {
                       <Select
                         label={t("newSession.mode")}
                         value={selectedModeId}
-                        onValueChange={(v) => setModeId(v ?? AGENT_DEFAULT)}
+                        onValueChange={(v) =>
+                          setDraft((d) => ({
+                            ...d,
+                            modeId: v ?? AGENT_DEFAULT,
+                          }))
+                        }
                       >
                         <SelectOption value={AGENT_DEFAULT}>
                           {t("chat.agentDefaultMode")}
@@ -356,14 +389,14 @@ export function SessionNewPage() {
                           AGENT_DEFAULT
                         }
                         onValueChange={(v) =>
-                          setOptionValues((current) => {
-                            const next = new Map(current);
+                          setDraft((d) => {
+                            const next = new Map(d.optionValues);
                             if (v === null || v === AGENT_DEFAULT) {
                               next.delete(o.configOptionId);
                             } else {
                               next.set(o.configOptionId, v);
                             }
-                            return next;
+                            return { ...d, optionValues: next };
                           })
                         }
                       >
@@ -404,14 +437,14 @@ export function SessionNewPage() {
                               label={s.name}
                               checked={secretIds.has(s.sessionSecretId)}
                               onCheckedChange={(checked) =>
-                                setSecretIds((current) => {
-                                  const next = new Set(current);
+                                setDraft((d) => {
+                                  const next = new Set(d.secretIds);
                                   if (checked === true) {
                                     next.add(s.sessionSecretId);
                                   } else {
                                     next.delete(s.sessionSecretId);
                                   }
-                                  return next;
+                                  return { ...d, secretIds: next };
                                 })
                               }
                             />
@@ -429,6 +462,7 @@ export function SessionNewPage() {
                   type="submit"
                   disabled={
                     create.isPending ||
+                    restoring ||
                     !hasCredential ||
                     selectedProfile === undefined
                   }

@@ -124,6 +124,8 @@ Der erste Pfad befindet sich auf dem Gastsystem: ein absoluter Pfad oder ein Pfa
 
 **Warnung:** Wenn der lokale Pfad bereits existiert, wird er beim Herunterladen ersetzt. Ein lokales Verzeichnis wird vollständig ersetzt, die Inhalte werden nicht zusammengeführt.
 
+Wenn Sie ein Verzeichnis herunterladen, behält SandRun die Arbeitsdateien und den Git-Verlauf bei und entfernt die Git-Einstellungen und Hooks des Gastsystems. Der Befehl gibt eine Warnung aus, wenn er ein Git-Verzeichnis ändert. Remote-URLs und Einstellungen zur Branch-Nachverfolgung des Gastsystems werden entfernt. Eine Git-Konfigurationsdatei oder einen Hooks-Pfad können Sie nicht direkt herunterladen.
+
 Die Limits liegen bei 500 MiB pro Datei und 2 GiB insgesamt. Um mehr herunterzuladen, komprimieren Sie die Dateien in der Sitzung oder teilen Sie sie dort auf.
 
 ## Sitzung pausieren und fortsetzen

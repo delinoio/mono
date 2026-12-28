@@ -3,11 +3,12 @@
 use sandflow_worker::{Execution, Kind, Response, Step, encode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::time::Instant;
 
 use crate::{
     crew::*,
     flow,
-    rpc::{Call, Service},
+    rpc::{AttemptResult, Retry, Service},
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -25,7 +26,13 @@ fn text(chunk: ContentChunk) -> String {
     }
 }
 
-pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) -> Call<Response> {
+pub async fn execute(
+    client: &Service,
+    owner: &str,
+    e: &Execution,
+    step: &Step,
+    deadline: Instant,
+) -> AttemptResult<Response> {
     let r = &e.run;
     let a = step.latest();
     let manager = step.kind == Kind::Manager;
@@ -41,7 +48,7 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
             .prompt
     };
     if prompt.trim().is_empty() {
-        return Err("A SandCrew step needs a prompt.");
+        return Err("A SandCrew step needs a prompt.".into());
     }
     let id = if a.session_id.is_empty() && manager {
         &r.manager_session_id
@@ -51,7 +58,7 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
     let vendor = match flow::Vendor::try_from(e.vendor) {
         Ok(flow::Vendor::ClaudeCode) => AgentVendor::ClaudeCode,
         Ok(flow::Vendor::OpenaiCodex) => AgentVendor::OpenaiCodex,
-        _ => return Err("Invalid agent vendor."),
+        _ => return Err("Invalid agent vendor.".into()),
     } as i32;
     let org = e.organization_id.to_lowercase();
     let profile = e.runner_profile_id.to_lowercase();
@@ -59,17 +66,19 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
     let mut turn = Turn::default();
     let session = if let Some(saved) = &a.state {
         if id.is_empty() {
-            return Err(invalid);
+            return Err(invalid.into());
         }
         turn = serde_json::from_str(saved.get()).map_err(|_| invalid)?;
         client
-            .call::<GetSessionResponse>(
+            .poll::<GetSessionResponse>(
+                deadline,
                 owner,
                 "GetSession",
                 GetSessionRequest {
                     organization_id: org.clone(),
                     session_id: id.clone(),
                 },
+                Retry::Safe,
             )
             .await?
             .session
@@ -77,10 +86,11 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
         turn = serde_json::from_str(r.manager_state.as_ref().ok_or(invalid)?.get())
             .map_err(|_| invalid)?;
         if !manager || turn.cursor == 0 {
-            return Err(invalid);
+            return Err(invalid.into());
         }
         client
-            .call::<SendMessageResponse>(
+            .poll::<SendMessageResponse>(
+                deadline,
                 owner,
                 "SendMessage",
                 SendMessageRequest {
@@ -89,13 +99,15 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
                     client_message_id: a.id.clone(),
                     text: prompt.clone(),
                 },
+                Retry::Safe,
             )
             .await?
             .session
     } else {
         let role = if manager { "orchestrator" } else { "agent" };
         client
-            .call::<CreateSessionResponse>(
+            .poll::<CreateSessionResponse>(
+                deadline,
                 owner,
                 "CreateSession",
                 CreateSessionRequest {
@@ -112,6 +124,7 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
                     },
                     ..Default::default()
                 },
+                Retry::Safe,
             )
             .await?
             .session
@@ -125,7 +138,7 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
         || session.vendor != vendor
         || (manager && session.permission_mode() != PermissionMode::ReadOnly)
     {
-        return Err("SandCrew returned an unexpected session or permission mode.");
+        return Err("SandCrew returned an unexpected session or permission mode.".into());
     }
     let mut res = Response {
         session_id: session.session_id.clone(),
@@ -134,7 +147,8 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
     };
     if a.state.is_some() {
         let page = client
-            .call::<ListSessionEventsResponse>(
+            .poll::<ListSessionEventsResponse>(
+                deadline,
                 owner,
                 "ListSessionEvents",
                 ListSessionEventsRequest {
@@ -143,31 +157,32 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
                     after_sequence: turn.cursor,
                     page_size: 100,
                 },
+                Retry::Safe,
             )
             .await?;
         use transcript_event::Event;
         for event in page.events {
             if turn.cursor.checked_add(1) != Some(event.sequence) {
-                return Err("Incomplete SandCrew transcript.");
+                return Err("Incomplete SandCrew transcript.".into());
             }
             turn.cursor = event.sequence;
             match event.event {
-                Some(Event::InputRejected(_)) => return Err("SandCrew rejected an input."),
+                Some(Event::InputRejected(_)) => return Err("SandCrew rejected an input.".into()),
                 Some(Event::UserMessageChunk(chunk)) if !turn.started => {
                     if text(chunk) != prompt {
-                        return Err("SandCrew received another prompt before this turn.");
+                        return Err("SandCrew received another prompt before this turn.".into());
                     }
                     turn.started = true;
                 }
                 Some(Event::AgentMessageChunk(chunk)) if turn.started => {
                     turn.text.push_str(&text(chunk));
                     if turn.text.len() > 512 << 10 {
-                        return Err("SandCrew response exceeded 512 KiB.");
+                        return Err("SandCrew response exceeded 512 KiB.".into());
                     }
                 }
                 Some(Event::TurnEnded(end)) => {
                     if !turn.started || end.stop_reason() != StopReason::EndTurn {
-                        return Err("SandCrew stopped before completing this turn.");
+                        return Err("SandCrew stopped before completing this turn.".into());
                     }
                     res.output = Some(if manager {
                         serde_json::from_str(turn.text.trim())
@@ -187,7 +202,7 @@ pub async fn execute(client: &Service, owner: &str, e: &Execution, step: &Step) 
         if page.next_sequence == 0
             && (session.state() == SessionState::Ended || session.resume_wait_expired)
         {
-            return Err("SandCrew ended before the turn completed.");
+            return Err("SandCrew ended before the turn completed.".into());
         }
     }
     res.pending = true;

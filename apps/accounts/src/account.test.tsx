@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { AccountAppearance } from "@delino/accounts-protos/v1/account_pb";
-import { afterEach, describe, expect, test } from "@rstest/core";
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import {
   cleanup,
   fireEvent,
@@ -453,6 +453,109 @@ describe("account management pages", () => {
     expect(api.calls.some((call) => call.method === "UpdatePreferences")).toBe(
       false,
     );
+  });
+
+  const leavePreferences = async () => {
+    fireEvent.click(screen.getByRole("link", { name: "Profile" }));
+    await screen.findByRole("heading", { name: "Profile", level: 1 });
+  };
+
+  test("Preferences: discards an unsaved appearance preview when leaving the page", async () => {
+    const api = createFakeApi();
+    renderApp("/account/preferences", { api, strict: true });
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    // A reload now must show the saved appearance.
+    expect(window.localStorage.getItem("delino.appearance")).toBeNull();
+
+    await leavePreferences();
+
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(window.localStorage.getItem("delino.appearance")).toBeNull();
+  });
+
+  test("Preferences: restores the saved appearance over an unsaved preview, also when storage is blocked", async () => {
+    const blocked = () => {
+      throw new DOMException("blocked", "SecurityError");
+    };
+    // Spy on the instance: happy-dom binds each storage method on first use,
+    // so replacing it on `Storage.prototype` no longer reaches that method.
+    const spies: { mockRestore: () => void }[] = [];
+    try {
+      for (const storageBlocked of [false, true]) {
+        if (storageBlocked) {
+          for (const method of ["getItem", "setItem", "removeItem"] as const) {
+            spies.push(
+              rs.spyOn(window.localStorage, method).mockImplementation(blocked),
+            );
+          }
+        }
+        const api = createFakeApi();
+        api.accountPreferences = {
+          ...api.accountPreferences,
+          appearance: AccountAppearance.DARK,
+        };
+        renderApp("/account/preferences", { api });
+        await waitFor(() => {
+          expect(document.documentElement.dataset.theme).toBe("dark");
+        });
+
+        fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+        expect(document.documentElement.dataset.theme).toBe("light");
+        await leavePreferences();
+
+        expect(document.documentElement.dataset.theme).toBe("dark");
+        cleanup();
+        delete document.documentElement.dataset.theme;
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  test("Preferences: keeps a saved appearance after leaving the page when storage writes fail", async () => {
+    // A full quota rejects writes while reads still return the older value.
+    window.localStorage.setItem("delino.appearance", "light");
+    const setItem = rs
+      .spyOn(window.localStorage, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+    try {
+      const api = createFakeApi();
+      api.accountPreferences = {
+        ...api.accountPreferences,
+        appearance: AccountAppearance.DARK,
+      };
+      renderApp("/account/preferences", { api });
+      await waitFor(() => {
+        expect(document.documentElement.dataset.theme).toBe("dark");
+      });
+
+      await leavePreferences();
+
+      expect(window.localStorage.getItem("delino.appearance")).toBe("light");
+      expect(document.documentElement.dataset.theme).toBe("dark");
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  test("Preferences: keeps an explicitly saved appearance after leaving the page", async () => {
+    const api = createFakeApi();
+    renderApp("/account/preferences", { api });
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Dark" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+    await waitFor(() => {
+      expect(window.localStorage.getItem("delino.appearance")).toBe("dark");
+    });
+    await leavePreferences();
+
+    expect(api.accountPreferences.appearance).toBe(AccountAppearance.DARK);
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(window.localStorage.getItem("delino.appearance")).toBe("dark");
   });
 
   test("Danger zone: blocks deletion while owning a billing account, exports data, and deletes once blockers clear", async () => {

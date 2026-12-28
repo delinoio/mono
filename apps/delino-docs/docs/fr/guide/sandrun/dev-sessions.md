@@ -124,6 +124,8 @@ Le premier chemin se trouve sur le système invité : il peut s’agir d’un ch
 
 **Avertissement :** si le chemin local existe, le téléchargement le remplace. Un répertoire local est entièrement remplacé, sans fusion.
 
+Lorsque vous téléchargez un répertoire, SandRun conserve les fichiers de travail et l’historique Git, mais supprime les paramètres et les hooks Git du système invité. La commande affiche un avertissement lorsqu’elle modifie un répertoire Git. Les URL des dépôts distants et les paramètres de suivi des branches du système invité sont supprimés. Vous ne pouvez pas télécharger directement un chemin de configuration ou de hooks Git.
+
 Les limites sont de 500 Mio par fichier et de 2 Gio au total. Pour télécharger davantage de données, compressez ou fractionnez les fichiers dans la session.
 
 ## Mettre la session en pause et la reprendre

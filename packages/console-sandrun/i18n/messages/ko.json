@@ -546,6 +546,7 @@
   "nav.group.configuration": "구성",
   "nav.group.organization": "조직",
   "common.clearFilters": "필터 초기화",
+  "language.failed": "언어를 불러오지 못했습니다. 다시 시도하세요.",
   "overview.kpi.waiting": "대기열에서 대기 중",
   "overview.kpi.activeRequests": "활성 요청",
   "overview.queue.viewAll": "모든 요청 보기",

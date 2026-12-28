@@ -1143,3 +1143,8 @@ h2 {
     padding: 16px;
   }
 }
+
+/* The embedded page's translation failure notice. See src/embed.tsx. */
+.host-language-failed {
+  margin: 16px 16px 0;
+}

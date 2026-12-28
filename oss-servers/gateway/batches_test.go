@@ -353,6 +353,47 @@ func TestBatchUsage(t *testing.T) {
 	}
 }
 
+func TestBatchUsageAfterCompletionDeadline(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		status string
+		counts string
+	}{
+		{"completed", `{"total":1,"completed":1,"failed":0}`},
+		{"expired", `{"total":2,"completed":1,"failed":0}`},
+	} {
+		t.Run(test.status, func(t *testing.T) {
+			t.Parallel()
+			f := newBatchFixture(t)
+			w := f.create(f.id(f.upload(batchLines("granted-model", "granted-model"))))
+			batch := f.id(w)
+			request := w.Header().Get("X-Request-ID")
+			if held, used := f.balance(); held <= 0 || used != 0 {
+				t.Fatal("pending batch", held, used)
+			}
+			deadline := strconv.FormatInt(time.Now().Add(-time.Minute).Unix(), 10)
+			f.vendor.set("batch_up1", `"status":`+strconv.Quote(test.status)+`,"expires_at":`+deadline+
+				`,"request_counts":`+test.counts+`,"usage":{"input_tokens":1000,"output_tokens":500}`)
+			w = f.send("GET", "/v1/batches/"+batch, "", nil)
+			if f.id(w) != batch || !strings.Contains(w.Body.String(), `"status":`+strconv.Quote(test.status)) {
+				t.Fatal(w.Body)
+			}
+			w = f.send("GET", "/v1/batches", "", nil)
+			var list struct{ Data []struct{ ID string } }
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Data) != 1 || list.Data[0].ID != batch {
+				t.Fatal(w.Code, w.Body)
+			}
+			records := f.records()
+			if len(records) != 1 || records[0].ID != request || records[0].Usage.Input != 1000 || records[0].Usage.Output != 500 {
+				t.Fatal("settled usage", records)
+			}
+			if held, used := f.balance(); held != 0 || used != 2000 {
+				t.Fatal("settled batch", held, used)
+			}
+		})
+	}
+}
+
 func TestBatchEndWithoutUsage(t *testing.T) {
 	t.Parallel()
 	f := newBatchFixture(t)

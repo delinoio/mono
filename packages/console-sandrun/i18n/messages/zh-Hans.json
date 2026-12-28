@@ -546,6 +546,7 @@
   "nav.group.configuration": "配置",
   "nav.group.organization": "组织",
   "common.clearFilters": "清除筛选",
+  "language.failed": "无法加载所选语言。请重试。",
   "overview.kpi.waiting": "队列等待中",
   "overview.kpi.activeRequests": "活动请求",
   "overview.queue.viewAll": "查看所有请求",

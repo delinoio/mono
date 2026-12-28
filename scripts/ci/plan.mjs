@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { changedTests } from "./flaky-test.mjs";
 import { ComparisonEvent } from "./comparison.mjs";
+import { emptyTreeSha } from "./empty-comparison.mjs";
 import {
   changedFormatFiles,
   NonUtf8Policy,
@@ -716,13 +717,11 @@ export function isLicenseInput(path) {
 
 // A two-dot diff from a base that is not an ancestor of the head also lists the
 // reverse of every change that only the base contains, so the selectors would
-// run checks for changes that the head never made. `scripts/ci/comparison.mjs`
-// resolves an ancestor base for every event; this check fails closed if a
-// comparison from anywhere else breaks that rule. The only accepted base that
-// is not an ancestor is a parentless commit of the empty tree: the local
-// comparison commit of a push without a prior commit, whose diff lists every
-// path of the head and nothing else.
+// run checks for changes that the head never made. Git's built-in empty
+// tree is the sole exception. Its diff lists every path of the head when
+// a push has no usable prior tip.
 function assertAncestorComparison(root, base, head) {
+  if (base === emptyTreeSha(root)) return;
   try {
     execFileSync("git", ["merge-base", "--is-ancestor", base, head], {
       cwd: root,
@@ -732,18 +731,6 @@ function assertAncestorComparison(root, base, head) {
   } catch (error) {
     if (error.status !== 1) throw error;
   }
-  const git = (...args) =>
-    execFileSync("git", args, {
-      cwd: root,
-      encoding: "utf8",
-      input: "",
-    }).trim();
-  const [, ...parents] = git("rev-list", "--parents", "-n", "1", base).split(
-    " ",
-  );
-  const emptyTree = git("hash-object", "-t", "tree", "--stdin");
-  if (parents.length === 0 && git("rev-parse", `${base}^{tree}`) === emptyTree)
-    return;
   throw new Error(
     `Comparison base ${base} is not an ancestor of head ${head}; ` +
       "a two-dot diff would also select the reverse of the base's own changes",

@@ -54,7 +54,7 @@ func realtime(ctx context.Context, w http.ResponseWriter, r *http.Request, q Req
 	defer peer.CloseNow()
 	client, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"realtime"}})
 	if err != nil {
-		return Result{Status: 400, Code: "invalid_upgrade", Committed: true}
+		return Result{Status: http.StatusBadRequest, Code: "invalid_upgrade", Committed: true, ClientRejected: true}
 	}
 	defer client.CloseNow()
 	peer.SetReadLimit(16 << 20)

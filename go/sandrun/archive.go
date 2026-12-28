@@ -113,6 +113,8 @@ type extractStats struct {
 	files    int
 	bytes    int64
 	warnings []string
+	// sharedFiles records actual hard links for the installed byte count.
+	sharedFiles map[string][]*archiveSharedFile
 }
 
 type archiveExtractor struct {
@@ -301,6 +303,10 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 						return st, fmt.Errorf("sandrun: the archive entry %s is a hard link to the symbolic link %s, which the destination filesystem cannot link: %w", filepath.ToSlash(name), filepath.ToSlash(target), err)
 					}
 					if err := e.copyFile(ctx, root, st, target, name); err != nil {
+						return st, err
+					}
+				} else if !targetIsSymlink {
+					if err := st.rememberSharedFile(root, target, name); err != nil {
 						return st, err
 					}
 				}
@@ -921,6 +927,14 @@ type localResolution struct {
 
 // resolveLocalPath resolves rel as resolvesInside describes.
 func resolveLocalPath(dir, rel string) (localResolution, error) {
+	return resolveArchivePath(rel, func(name string) (fs.FileInfo, error) {
+		return os.Lstat(filepath.Join(dir, name))
+	}, func(name string) (string, error) {
+		return os.Readlink(filepath.Join(dir, name))
+	})
+}
+
+func resolveArchivePath(rel string, lstat func(string) (fs.FileInfo, error), readlink func(string) (string, error)) (localResolution, error) {
 	pending := splitPath(rel)
 	var cur []string
 	missing := false
@@ -942,8 +956,8 @@ func resolveLocalPath(dir, rel string) (localResolution, error) {
 		if missing {
 			continue
 		}
-		full := filepath.Join(append([]string{dir}, cur...)...)
-		info, err := os.Lstat(full)
+		name := filepath.Join(cur...)
+		info, err := lstat(name)
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			missing = true
 			continue
@@ -957,7 +971,7 @@ func resolveLocalPath(dir, rel string) (localResolution, error) {
 		if hops++; hops > maxLinkHops {
 			return localResolution{}, nil
 		}
-		target, err := os.Readlink(full)
+		target, err := readlink(name)
 		if err != nil {
 			return localResolution{}, err
 		}

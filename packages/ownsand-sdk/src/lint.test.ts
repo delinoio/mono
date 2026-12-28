@@ -178,6 +178,28 @@ describe("ownsand-sdk lint console calls", () => {
 });
 
 describe("ownsand-sdk lint module extensions", () => {
+  test("checks console calls and server imports inside JSX expressions", () => {
+    const result = lint({
+      "a.tsx":
+        'export const a = <div>{console.log("x")}{import("../../../servers/x")}</div>;\n',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(
+      "a.tsx: missing the Apache-2.0 SPDX header\n" +
+        "a.tsx: the SDK must not log through console\n" +
+        "a.tsx: the SDK must not import from servers/\n",
+    );
+  });
+
+  test("accepts valid TSX and ordinary test files", () => {
+    const result = lint({
+      "a.tsx": `${header}\nexport const a = <div>console.log("text")</div>;\n`,
+      "b.test.ts": `${header}\nconsole.log("x");\n`,
+    });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+  });
+
   test.each([".mts", ".cts", ".d.mts", ".d.cts"])(
     "checks %s sources like .ts sources",
     (extension) => {
@@ -210,7 +232,7 @@ describe("ownsand-sdk lint module extensions", () => {
     },
   );
 
-  test.each([".test.mts", ".test.cts"])(
+  test.each([".test.mts", ".test.cts", ".test.tsx"])(
     "rejects %s files, which Rstest does not run",
     (extension) => {
       const name = join("nested", `a${extension}`);

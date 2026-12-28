@@ -4,6 +4,8 @@ package collector
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"math"
 	"runtime"
 	"strings"
@@ -15,6 +17,36 @@ import (
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/metrics"
 )
+
+func TestLargeLineWaitCancellation(t *testing.T) {
+	largeLinePermit <- struct{}{}
+	defer func() { <-largeLinePermit }()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	flushed, done := make(chan struct{}), make(chan error, 1)
+	data := []byte(strings.Repeat(" ", largeLineBytes) + `{"credentialUpdate":{}}` + "\n")
+	go func() {
+		_, _, err := (&Collector{}).ingestLine(ctx, line{size: int64(len(data)), data: data}, metrics.Stream, func() error {
+			close(flushed)
+			return nil
+		})
+		done <- err
+	}()
+	select {
+	case <-flushed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the collector did not flush before waiting")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the collector did not stop waiting")
+	}
+}
 
 func TestSplitter(t *testing.T) {
 	type got struct {

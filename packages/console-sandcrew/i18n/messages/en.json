@@ -237,6 +237,7 @@
   "newSession.noProfile.goToSettings": "Go to the organization settings",
   "newSession.noProfile.member": "Ask an organization owner or admin to allow a runner profile for SandCrew sessions.",
   "common.done": "Done",
+  "language.failed": "The language could not be loaded. Try again.",
   "chat.loadingSession": "Loading the session",
   "chat.details.guestOs": "Guest OS",
   "chat.details.created": "Created",

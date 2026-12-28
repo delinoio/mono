@@ -23,9 +23,15 @@ const POLAR_LOCALES: Readonly<Record<string, string>> = { "pt-BR": "pt" };
  * HTTPS, without the address in the message, because it lets everyone pay.
  */
 export function checkoutPage(url: string, locale: string): string {
-  const page = URL.parse(url);
-  if (page?.protocol !== "https:") {
-    throw new Error("The checkout address is not valid");
+  const invalidAddress = "The checkout address is not valid";
+  let page: URL;
+  try {
+    page = new URL(url);
+  } catch {
+    throw new Error(invalidAddress);
+  }
+  if (page.protocol !== "https:") {
+    throw new Error(invalidAddress);
   }
   page.searchParams.set("locale", POLAR_LOCALES[locale] ?? locale);
   return page.href;

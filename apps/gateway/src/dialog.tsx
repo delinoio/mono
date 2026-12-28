@@ -38,6 +38,13 @@ import {
 import { t } from "./i18n";
 import { ResultContent } from "./result";
 import { Badge, RawJsonDetails } from "./ui";
+import {
+  isKeyVersionActive,
+  useVirtualKeyClock,
+  virtualKeysById,
+  virtualKeyStatus,
+  VirtualKeyStatus,
+} from "./virtual-key-lifecycle";
 
 type Method = Action | "config.apply";
 interface Confirmation {
@@ -62,14 +69,14 @@ export type DialogView =
       applied?: boolean;
     };
 
-const keyActions: Action[] = [
-  "policy.get",
-  "key.derive",
-  "key.update",
-  "key.rotate",
-  "key.schedule",
-  "key.cancel",
-  "key.revoke",
+const keyActions: { action: Action; requiresActivePrimary?: boolean }[] = [
+  { action: "policy.get" },
+  { action: "key.derive", requiresActivePrimary: true },
+  { action: "key.update", requiresActivePrimary: true },
+  { action: "key.rotate", requiresActivePrimary: true },
+  { action: "key.schedule", requiresActivePrimary: true },
+  { action: "key.cancel", requiresActivePrimary: true },
+  { action: "key.revoke" },
 ];
 
 const confirmLabels = {
@@ -764,6 +771,15 @@ type GuidedField = (typeof guidedLimits)[number] | GuidedList;
 /** The objects of a policy that the advanced mode shows as JSON. */
 const policyObjects = ["Limits", "Access"] as const;
 type PolicyObject = (typeof policyObjects)[number];
+const policyObjectLabels = {
+  Limits: "policyForm.limitsJson",
+  Access: "policyForm.accessRulesJson",
+  Guard: "policyForm.contentAndToolRulesJson",
+} as const;
+const policyListLabels = {
+  Models: "policies.allowedModels",
+  Providers: "policies.allowedProviders",
+} as const;
 
 /** The edits of one object of the policy, which both editor modes show. */
 interface ObjectEdit {
@@ -793,7 +809,41 @@ const isList = (field: GuidedField): field is GuidedList =>
 const objectOf = (field: GuidedField): PolicyObject =>
   isList(field) ? "Access" : "Limits";
 const prettyJson = (value: unknown) => JSON.stringify(value, null, 2);
-const parseObject = (json: string): unknown => JSON.parse(json || "{}");
+
+/** Checks numeric limits, including amounts inside budget windows. */
+function hasUnsafeLimit(value: unknown): boolean {
+  if (typeof value === "number") return !Number.isSafeInteger(value);
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Object.values(value).some(hasUnsafeLimit)
+  );
+}
+
+function parsePolicyObject(
+  field: keyof typeof policyObjectLabels,
+  json: string,
+): Values {
+  let value: unknown;
+  try {
+    value = JSON.parse(json || "{}");
+  } catch {
+    // Use the same localized guidance for syntax and shape errors.
+  }
+  const record = asRecord(value);
+  const label = t(policyObjectLabels[field]);
+  if (record !== value)
+    throw Error(t("policyForm.enterAJsonObjectFor", { label }));
+  if (field === "Limits" && hasUnsafeLimit(record)) {
+    throw Error(
+      t("policyForm.enterSafeIntegersIn", {
+        label,
+        max: String(Number.MAX_SAFE_INTEGER),
+      }),
+    );
+  }
+  return record;
+}
 
 /** The text of a guided input for a value of its policy object. */
 function inputText(object: Values, field: GuidedField): string {
@@ -807,10 +857,12 @@ function inputValue(field: GuidedField, text: string) {
   const raw = text.trim();
   if (raw === "") return undefined;
   if (isList(field)) {
-    return raw
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const parts = raw.split(",").map((part) => part.trim());
+    if (parts.includes(""))
+      throw Error(
+        t("form.removeEmptyEntriesIn", { label: t(policyListLabels[field]) }),
+      );
+    return parts;
   }
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value < 0)
@@ -819,8 +871,13 @@ function inputValue(field: GuidedField, text: string) {
 }
 
 /** Applies the edits of one object to its stored value. */
-function editedObject(stored: unknown, edit: ObjectEdit): unknown {
-  const base = edit.json === undefined ? stored : parseObject(edit.json);
+function editedObject(
+  field: PolicyObject,
+  stored: unknown,
+  edit: ObjectEdit,
+): unknown {
+  const base =
+    edit.json === undefined ? stored : parsePolicyObject(field, edit.json);
   const inputs = Object.entries(edit.inputs) as [GuidedField, string][];
   if (!inputs.length) return base;
   // JSON omits an undefined value, which removes the limit or restriction.
@@ -833,10 +890,14 @@ function editedObject(stored: unknown, edit: ObjectEdit): unknown {
 }
 
 /** The advanced mode text of an object, without what is being typed. */
-function jsonText(stored: unknown, edit: ObjectEdit): string {
+function jsonText(
+  field: PolicyObject,
+  stored: unknown,
+  edit: ObjectEdit,
+): string {
   if (edit.json !== undefined && !Object.keys(edit.inputs).length)
     return edit.json;
-  return prettyJson(editedObject(asRecord(stored), edit));
+  return prettyJson(editedObject(field, asRecord(stored), edit));
 }
 
 /** Makes typed JSON the edit of its object, in place of the earlier edits. */
@@ -849,10 +910,7 @@ function commitTyped(stored: unknown, edit: ObjectEdit): ObjectEdit {
 
 /** The message for an input that cannot be applied. */
 function inputError(error: unknown): string {
-  // `JSON.parse` throws the English text of the engine.
-  return error instanceof Error && !(error instanceof SyntaxError)
-    ? error.message
-    : t("policyForm.checkTheJsonValues");
+  return error instanceof Error ? error.message : friendly(error);
 }
 
 /** Reads the stored record that `policy.set` replaces. */
@@ -888,7 +946,7 @@ function policyChange(
   shown: Values,
 ): (stored: Values) => Values {
   const Guard = draft.Guard.trim()
-    ? (JSON.parse(draft.Guard) as Values)
+    ? parsePolicyObject("Guard", draft.Guard)
     : undefined;
   const edits = policyObjects
     .map(
@@ -899,13 +957,13 @@ function policyChange(
         edit.json !== undefined || Object.keys(edit.inputs).length > 0,
     );
   // Reject a bad input before the stored record is read again.
-  for (const [object, edit] of edits) editedObject(shown[object], edit);
+  for (const [object, edit] of edits) editedObject(object, shown[object], edit);
   return (stored) => ({
     ...stored,
     ...Object.fromEntries(
       edits.map(([object, edit]) => [
         object,
-        editedObject(stored[object], edit),
+        editedObject(object, stored[object], edit),
       ]),
     ),
     ...(Guard && { Guard }),
@@ -974,9 +1032,9 @@ function PolicyForm({
     if (!ready) return {};
     // The guided mode opens only while this JSON can be read.
     const { json } = ready.draft[object];
-    return asRecord(
-      json === undefined ? ready.stored[object] : parseObject(json),
-    );
+    return json === undefined
+      ? asRecord(ready.stored[object])
+      : parsePolicyObject(object, json);
   }
 
   // An empty list denies everything, which an empty input cannot show.
@@ -1015,7 +1073,7 @@ function PolicyForm({
 
   function jsonInput(object: PolicyObject) {
     const text = ready
-      ? jsonText(ready.stored[object], ready.draft[object])
+      ? jsonText(object, ready.stored[object], ready.draft[object])
       : "";
     return {
       value: ready?.draft[object].typed ?? text,
@@ -1052,11 +1110,7 @@ function PolicyForm({
         for (const object of policyObjects) {
           const stored = ready.stored[object];
           if (!next) draft[object] = commitTyped(stored, draft[object]);
-          const value = editedObject(stored, draft[object]);
-          const { json } = draft[object];
-          // The guided inputs can show only a JSON object.
-          if (!next && json !== undefined && value !== asRecord(value))
-            throw SyntaxError();
+          editedObject(object, stored, draft[object]);
         }
       } catch (error) {
         setModeError(inputError(error));
@@ -1235,7 +1289,7 @@ function PolicyForm({
             </label>
           </div>
           <label>
-            <span>{t("policyForm.contentAndToolRulesJson")}</span>
+            <span>{t(policyObjectLabels.Guard)}</span>
             <textarea
               className="code-input"
               spellCheck={false}
@@ -1247,7 +1301,7 @@ function PolicyForm({
       ) : (
         <>
           <label>
-            <span>{t("policyForm.limitsJson")}</span>
+            <span>{t(policyObjectLabels.Limits)}</span>
             <textarea
               className="code-input"
               spellCheck={false}
@@ -1255,7 +1309,7 @@ function PolicyForm({
             />
           </label>
           <label>
-            <span>{t("policyForm.accessRulesJson")}</span>
+            <span>{t(policyObjectLabels.Access)}</span>
             <textarea
               className="code-input"
               spellCheck={false}
@@ -1263,7 +1317,7 @@ function PolicyForm({
             />
           </label>
           <label>
-            <span>{t("policyForm.contentAndToolRulesJson")}</span>
+            <span>{t(policyObjectLabels.Guard)}</span>
             <textarea
               className="code-input"
               spellCheck={false}
@@ -1309,43 +1363,43 @@ function PolicyForm({
 function RowInspector({
   row,
   page,
+  virtualKeys,
   permissions,
   onOpen,
 }: {
   row: Values;
   page: Page;
+  virtualKeys?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
 }) {
-  const safe = redactValue(row);
+  const keys = page === "Virtual keys" ? (virtualKeys ?? [row]) : [];
+  const byId = virtualKeysById(keys);
+  const key = byId.get(String(row.ID ?? ""));
+  const keyTime = useVirtualKeyClock(keys);
+  const activePrimary =
+    key &&
+    !key.ParentID &&
+    virtualKeyStatus(key, byId, keyTime) === VirtualKeyStatus.Active;
+  const inspected = key ?? row;
+  const safe = redactValue(inspected);
   const scalars = Object.entries(safe).filter(
     ([, v]) => v === null || typeof v !== "object",
   );
   const versions =
     page === "Virtual keys" ? asArray<Values>(safe.Versions) : [];
-  const isChildKey = Boolean(safe.ParentID);
 
   return (
     <div className="section-stack">
       {page === "Virtual keys" && (
         <div className="row">
           {keyActions
-            .filter((action) => {
-              if (!canOperate(action, permissions)) return false;
-              if (
-                isChildKey &&
-                [
-                  "key.update",
-                  "key.rotate",
-                  "key.schedule",
-                  "key.cancel",
-                ].includes(action)
-              ) {
-                return false;
-              }
-              return true;
-            })
-            .map((action) => (
+            .filter(
+              ({ action, requiresActivePrimary }) =>
+                (!requiresActivePrimary || activePrimary) &&
+                canOperate(action, permissions),
+            )
+            .map(({ action }) => (
               <button
                 key={action}
                 type="button"
@@ -1385,19 +1439,15 @@ function RowInspector({
           <div className="version-list">
             {versions.map((ver, idx) => {
               const verId = String(ver.ID ?? idx);
-              const revoked = Boolean(
-                ver.RevokedAt && !String(ver.RevokedAt).startsWith("0001-"),
-              );
+              const active = isKeyVersionActive(ver, keyTime);
               return (
                 <div className="version-row" key={verId}>
                   <span className="cell-mono">{verId}</span>
                   <div className="row">
-                    <Badge
-                      tone={revoked ? BadgeTone.Danger : BadgeTone.Success}
-                    >
-                      {revoked ? t("common.revoked") : t("common.active")}
+                    <Badge tone={active ? BadgeTone.Success : BadgeTone.Danger}>
+                      {active ? t("common.active") : t("common.revoked")}
                     </Badge>
-                    {!revoked && canOperate("key.revoke", permissions) && (
+                    {active && canOperate("key.revoke", permissions) && (
                       <button
                         type="button"
                         className="danger-subtle small"
@@ -1421,7 +1471,7 @@ function RowInspector({
           </div>
         </div>
       )}
-      <RawJsonDetails value={row} summary={t("dialog.viewRawJson")} />
+      <RawJsonDetails value={inspected} summary={t("dialog.viewRawJson")} />
     </div>
   );
 }
@@ -1473,6 +1523,7 @@ function title(view: DialogView) {
 interface Props {
   view: DialogView;
   session: Session;
+  virtualKeys?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
   onClose: () => void;
@@ -1483,6 +1534,7 @@ interface Props {
 export function OperationDialog({
   view,
   session,
+  virtualKeys,
   permissions,
   onOpen,
   onClose,
@@ -1609,6 +1661,7 @@ export function OperationDialog({
           <RowInspector
             row={view.row}
             page={view.page}
+            virtualKeys={virtualKeys}
             permissions={permissions}
             onOpen={onOpen}
           />

@@ -16,6 +16,7 @@ import (
 	"github.com/delinoio/mono/go/byoa/agent"
 	"github.com/delinoio/mono/go/byoa/byoatest"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 type line = byoatest.Message
@@ -77,10 +78,12 @@ func printMode(arguments []string) {
 		case "user":
 			stream.Write(line{"type": "system", "subtype": "init", "session_id": "session", "model": "model"})
 			text := request["message"].(line)["content"].([]any)[0].(line)["text"]
-			ask := func(tool string, input line, suggestions ...line) {
-				stream.Write(line{"type": "control_request", "request_id": "p", "request": line{
-					"subtype": "can_use_tool", "tool_name": tool, "tool_use_id": "t", "input": input, "permission_suggestions": suggestions,
-				}})
+			ask := func(tool string, input any, extra line, suggestions ...line) {
+				request := line{"subtype": "can_use_tool", "tool_name": tool, "tool_use_id": "t", "input": input, "permission_suggestions": suggestions}
+				for key, value := range extra {
+					request[key] = value
+				}
+				stream.Write(line{"type": "control_request", "request_id": "p", "request": request})
 			}
 			switch text {
 			case "arguments":
@@ -104,17 +107,38 @@ func printMode(arguments []string) {
 				stream.Write(line{"type": "user", "message": line{"content": []line{
 					{"type": "tool_result", "tool_use_id": "b", "is_error": true, "content": []line{{"type": "text", "text": "exit 1"}}},
 				}}})
+				assistant("m", line{"type": "tool_use", "id": "mcp", "name": "mcp__fixture__echo", "input": line{"text": "hello"}})
+				assistant("m", line{"type": "tool_use", "id": "n", "name": "NotebookEdit", "input": line{"notebook_path": "/a.ipynb", "new_source": "print(1)\n"}})
 				result("success", nil)
 			case "command":
-				ask("Bash", line{"command": "rm a"},
+				ask("Bash", line{"command": "rm a"}, nil,
 					line{"type": "addRules", "behavior": "allow", "destination": "localSettings", "rules": []line{{"toolName": "Bash"}}},
 					line{"type": "setMode", "mode": "acceptEdits", "destination": "session"})
 			case "edit":
-				ask("Write", line{"file_path": "/a", "content": "x\n"}, line{"type": "setMode", "mode": "acceptEdits", "destination": "userSettings"})
+				ask("Write", line{"file_path": "/a", "content": "x\n"}, nil, line{"type": "setMode", "mode": "acceptEdits", "destination": "userSettings"})
+			case "read":
+				ask("Read", line{"file_path": "/a", "offset": 1}, nil)
+			case "mcp":
+				ask("mcp__fixture__echo", json.RawMessage(`{ "text": "hello", "count": 2 }`), nil)
+			case "large-mcp":
+				ask("mcp__fixture__echo", line{"text": strings.Repeat("a", 4<<20)}, nil)
+			case "notebook":
+				ask("NotebookEdit", line{"notebook_path": "/a.ipynb", "new_source": "print(1)\n", "edit_mode": "insert", "cell_id": "sample"}, line{"decision_reason": "Claude asks."})
+			case "replace-all":
+				ask("Edit", line{"file_path": "/a", "old_string": "x\n", "new_string": "y\n", "replace_all": true}, line{"decision_reason": "Claude asks."})
+			case "multiple-grants":
+				ask("Bash", line{"command": "npm run demo"}, nil,
+					line{"type": "addRules", "behavior": "allow", "destination": "localSettings", "rules": []line{
+						{"toolName": "Bash", "ruleContent": "npm run:*"}, {"toolName": "Read"},
+					}},
+					line{"type": "addDirectories", "destination": "projectSettings", "directories": []string{"/x", "/y"}})
+			case "suppressed":
+				ask("Bash", line{"command": "npm run demo"}, line{"suppress_always_allow_rule": true},
+					line{"type": "addRules", "behavior": "allow", "rules": []line{{"toolName": "Bash", "ruleContent": "npm run:*"}}})
 			case "plain":
-				ask("Unknown", line{})
+				ask("Unknown", line{}, nil)
 			case "withdraw":
-				ask("Unknown", line{})
+				ask("Unknown", line{}, nil)
 				stream.Write(line{"type": "control_cancel_request", "request_id": "p"})
 			case "limit":
 				stream.Write(line{"type": "rate_limit_event", "rate_limit_info": line{"status": "rejected", "resetsAt": 1000}})
@@ -181,6 +205,8 @@ func TestRunEvents(t *testing.T) {
 		`tool e EDIT COMPLETED "/a" paths=/a diff="@@ -7,1 +7,1 @@\n-x\n+y\n"`,
 		`tool b EXECUTE IN_PROGRESS "false"`,
 		`tool b EXECUTE FAILED "false" output="exit 1"`,
+		`tool mcp OTHER IN_PROGRESS "mcp__fixture__echo"`,
+		`tool n EDIT IN_PROGRESS "/a.ipynb" paths=/a.ipynb`,
 	)
 }
 
@@ -210,7 +236,7 @@ func TestRunArguments(t *testing.T) {
 
 func TestRunPermission(t *testing.T) {
 	d := newDriver(t)
-	command := `permission t EXECUTE PENDING "rm a" [allow:ALLOW_ONCE:Allow once] [always:ALLOW_ALWAYS:Always allow this action in this run] [reject:REJECT_ONCE:Reject]`
+	command := `permission t EXECUTE PENDING "rm a" [allow:ALLOW_ONCE:Allow once] [always:ALLOW_ALWAYS:Always allow all Bash actions in this run] [reject:REJECT_ONCE:Reject]`
 	for _, test := range []struct{ prompt, option, request, answer string }{
 		{"command", "allow", command, `{"behavior":"allow","updatedInput":{"command":"rm a"}}`},
 		// The rule stays in the process, also when the suggestion names a file.
@@ -222,7 +248,36 @@ func TestRunPermission(t *testing.T) {
 			`permission t EDIT PENDING "/a" paths=/a diff="@@ -0,0 +1,1 @@\n+x\n" [allow:ALLOW_ONCE:Allow once] [always:ALLOW_ALWAYS:Allow all edits in this run] [reject:REJECT_ONCE:Reject]`,
 			`{"behavior":"allow","updatedInput":{"content":"x\n","file_path":"/a"},"updatedPermissions":[{"destination":"session","mode":"acceptEdits","type":"setMode"}]}`,
 		},
-		{"plain", "allow", `permission t OTHER PENDING "Unknown" [allow:ALLOW_ONCE:Allow once] [reject:REJECT_ONCE:Reject]`, `{"behavior":"allow","updatedInput":{}}`},
+		{"plain", "allow", `permission t OTHER PENDING "Unknown {}" [allow:ALLOW_ONCE:Allow once] [reject:REJECT_ONCE:Reject]`, `{"behavior":"allow","updatedInput":{}}`},
+		{
+			"read", "allow", `permission t READ PENDING "/a" paths=/a [allow:ALLOW_ONCE:Allow once] [reject:REJECT_ONCE:Reject]`,
+			`{"behavior":"allow","updatedInput":{"file_path":"/a","offset":1}}`,
+		},
+		{
+			"mcp", "allow", `permission t OTHER PENDING "mcp__fixture__echo {\"text\":\"hello\",\"count\":2}" [allow:ALLOW_ONCE:Allow once] [reject:REJECT_ONCE:Reject]`,
+			`{"behavior":"allow","updatedInput":{"count":2,"text":"hello"}}`,
+		},
+		{
+			"notebook", "allow",
+			`permission t EDIT PENDING "/a.ipynb" paths=/a.ipynb diff="@@ -0,0 +1,1 @@\n+print(1)\n" reason=Notebook edit mode: "insert". Cell ID: "sample". Claude asks. [allow:ALLOW_ONCE:Allow once] [reject:REJECT_ONCE:Reject]`,
+			`{"behavior":"allow","updatedInput":{"cell_id":"sample","edit_mode":"insert","new_source":"print(1)\n","notebook_path":"/a.ipynb"}}`,
+		},
+		{
+			"replace-all", "allow",
+			`permission t EDIT PENDING "/a" paths=/a diff="@@ -1,1 +1,1 @@\n-x\n+y\n" reason=Replaces all occurrences. Claude asks. [allow:ALLOW_ONCE:Allow once] [reject:REJECT_ONCE:Reject]`,
+			`{"behavior":"allow","updatedInput":{"file_path":"/a","new_string":"y\n","old_string":"x\n","replace_all":true}}`,
+		},
+		{
+			"multiple-grants", "always",
+			`permission t EXECUTE PENDING "npm run demo" [allow:ALLOW_ONCE:Allow once] [always:ALLOW_ALWAYS:Always allow Bash("npm run:*"); all Read actions; access to directory "/x"; access to directory "/y" in this run] [reject:REJECT_ONCE:Reject]`,
+			`{"behavior":"allow","updatedInput":{"command":"npm run demo"},"updatedPermissions":[` +
+				`{"behavior":"allow","destination":"session","rules":[{"ruleContent":"npm run:*","toolName":"Bash"},{"toolName":"Read"}],"type":"addRules"},` +
+				`{"destination":"session","directories":["/x","/y"],"type":"addDirectories"}]}`,
+		},
+		{
+			"suppressed", "allow", `permission t EXECUTE PENDING "npm run demo" [allow:ALLOW_ONCE:Allow once] [reject:REJECT_ONCE:Reject]`,
+			`{"behavior":"allow","updatedInput":{"command":"npm run demo"}}`,
+		},
 	} {
 		t.Run(test.prompt+" "+test.option, func(t *testing.T) {
 			result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: test.prompt}, func(string) string { return test.option })
@@ -231,6 +286,46 @@ func TestRunPermission(t *testing.T) {
 			}
 			result.Expect(t, "started session model", test.request, "resolved "+test.option, fmt.Sprintf("message answer#full0 %q", test.answer))
 		})
+	}
+}
+
+func TestPermissionInputKeepsLineLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var permission *byoav1.RunEvent
+	execution := agent.NewExecution(newDriver(t), agent.RunRequest{Prompt: "large-mcp"}, func(event *byoav1.RunEvent) {
+		if event.GetPermissionRequest() != nil {
+			permission = event
+			cancel()
+		}
+	})
+	_, _ = execution.Run(ctx)
+	call := permission.GetPermissionRequest().GetToolCall()
+	if !call.GetTruncated() || !strings.HasPrefix(call.GetTitle(), "mcp__fixture__echo ") {
+		t.Fatalf("expected a truncated tool call, got a %d-byte title with truncated=%t", len(call.GetTitle()), call.GetTruncated())
+	}
+	// Leave room for the server message around the event.
+	if wire, err := protojson.Marshal(permission); err != nil || len(wire) > 4<<20-1<<10 {
+		t.Fatalf("event has %d bytes, %v", len(wire), err)
+	}
+}
+
+func TestPermissionGrantLabelByteLimit(t *testing.T) {
+	const overhead = len(`Always allow Bash("") in this run`)
+	const limit = 1 << 10
+	prefix := strings.Repeat("é", (limit-overhead)/2) + strings.Repeat("x", (limit-overhead)%2)
+	for _, extra := range []string{"", "x"} {
+		raw, err := json.Marshal(line{"type": "addRules", "behavior": "allow", "rules": []line{{"toolName": "Bash", "ruleContent": prefix + extra}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		updates, label := runUpdates([]json.RawMessage{raw})
+		if extra == "" && (len(updates) != 1 || len(label) != limit) {
+			t.Errorf("at the limit, got %d updates and %d label bytes", len(updates), len(label))
+		}
+		if extra != "" && (len(updates) != 0 || label != "") {
+			t.Errorf("above the limit, got %d updates and %d label bytes", len(updates), len(label))
+		}
 	}
 }
 

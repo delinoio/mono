@@ -234,6 +234,7 @@
   "newSession.noProfile.goToSettings": "조직 설정으로 이동",
   "newSession.noProfile.member": "조직 소유자 또는 관리자에게 SandCrew 세션에 사용할 러너 프로필을 허용해 달라고 요청하세요.",
   "common.done": "완료",
+  "language.failed": "언어를 불러오지 못했습니다. 다시 시도하세요.",
   "chat.loadingSession": "세션을 불러오는 중",
   "chat.details.guestOs": "게스트 OS",
   "chat.details.created": "생성 시간",

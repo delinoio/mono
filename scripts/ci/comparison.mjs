@@ -5,9 +5,8 @@
 // check all read that comparison, and the planner and the formatter list its
 // changed paths with a two-dot `git diff base head`. A two-dot diff from a
 // base that is not an ancestor of the head also lists the reverse of every
-// change that only the base contains, so every event resolves a base that is
-// an ancestor of the head: the planner then selects checks for the changes
-// that the head adds and nothing else.
+// change that only the base contains, so the base is either an ancestor of
+// the head or Git's built-in empty tree when a push has no usable prior tip.
 import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
@@ -18,7 +17,7 @@ import {
   openSync,
   unlinkSync,
 } from "node:fs";
-import { createEmptyTreeCommit } from "./empty-comparison.mjs";
+import { emptyTreeSha } from "./empty-comparison.mjs";
 import { repositoryRoot } from "./format-changed.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
@@ -37,11 +36,9 @@ export const BaseSource = Object.freeze({
   MergeParent: "merge-parent",
   // The merge base of the requested base and the checkout.
   MergeBase: "merge-base",
-  // A local commit of the empty tree, for a push without a prior commit. Its
-  // SHA is fixed (`scripts/ci/empty-comparison.mjs`), so the formatter
-  // recreates it in a checkout that lacks it.
+  // Git's built-in empty tree, for a push without a prior commit.
   EmptyTree: "empty-tree",
-  // The same empty-tree commit, for a push whose prior commit is missing from
+  // The same empty tree, for a push whose prior commit is missing from
   // the checkout and cannot be fetched (a force push that GitHub no longer
   // serves the old tip for). The comparison is conservative: every path of the
   // head counts as changed, so the planner selects every check.
@@ -65,10 +62,9 @@ const PUBLICATION_VARIABLES = Object.freeze([
   "GITHUB_STEP_SUMMARY",
 ]);
 
-// Every Git call gets an empty standard input, so `hash-object --stdin` hashes
-// the empty tree and no call can wait for the runner's input. Standard error is
-// piped, so the thrown error carries Git's diagnostic and the CLI prints one
-// error record instead of a bare `fatal:` line followed by the record.
+// Every Git call gets an empty standard input so it cannot wait for the
+// runner's input. Standard error is piped so the CLI can include Git's
+// diagnostic in its error record.
 const git = (cwd, ...args) =>
   execFileSync("git", args, {
     cwd,
@@ -126,12 +122,6 @@ function mergeBase(cwd, base, head) {
   }
 }
 
-// A push without a prior commit (the first push of the branch) compares
-// against a local commit of the empty tree (`createEmptyTreeCommit`), so every
-// path of the head is changed. The commit is never pushed; the formatter
-// recreates it by its fixed SHA, and the protos job skips its breaking-change
-// check because its checkout does not contain the commit.
-
 // Returns { base, head, requestedBase, baseSource }. `head` is always the
 // checkout, the revision that the jobs validate. Without `cwd`, Git inherits
 // the OS working directory, so a checkout whose path is not valid UTF-8 is
@@ -174,7 +164,7 @@ export function resolveComparison(env, cwd) {
       const before = env.PUSH_BASE ?? "";
       if (before === FIRST_PUSH_BASE) {
         return {
-          base: createEmptyTreeCommit(root),
+          base: emptyTreeSha(root),
           head,
           requestedBase: before,
           baseSource: BaseSource.EmptyTree,
@@ -191,7 +181,7 @@ export function resolveComparison(env, cwd) {
         // Validate everything rather than fail the run: the prior tip of a
         // rewritten branch is not always retrievable.
         return {
-          base: createEmptyTreeCommit(root),
+          base: emptyTreeSha(root),
           head,
           requestedBase,
           baseSource: BaseSource.UnavailablePrior,

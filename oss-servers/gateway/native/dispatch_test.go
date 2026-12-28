@@ -336,6 +336,47 @@ func TestRealtimeUpstreamNormalClose(t *testing.T) {
 	}
 }
 
+func TestRealtimeRejectedClientUpgrade(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.CloseNow()
+		if _, _, err := c.Read(r.Context()); err == nil {
+			t.Error("client frame reached upstream after the upgrade failed")
+		}
+	}))
+	defer upstream.Close()
+
+	for _, tc := range []struct {
+		name, connection, origin string
+		status                   int
+	}{
+		{name: "missing connection", status: http.StatusUpgradeRequired},
+		{name: "foreign origin", connection: "Upgrade", origin: "https://untrusted.example", status: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/v1/realtime?model=alias", nil)
+			req.Header.Set("Upgrade", "websocket")
+			req.Header.Set("Sec-WebSocket-Version", "13")
+			req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+			req.Header.Set("Connection", tc.connection)
+			req.Header.Set("Origin", tc.origin)
+			q, err := Parse(req, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			res := Dispatch(t.Context(), w, req, q, Target{BaseURL: upstream.URL, Model: "actual", Total: 3 * time.Second})
+			if w.Code != tc.status || res.Code != "invalid_upgrade" || !res.ClientRejected || !res.Committed || res.Uncertain || res.Retryable {
+				t.Fatal(w.Code, res)
+			}
+		})
+	}
+}
+
 // A deadline of an established session does not establish that the provider
 // stopped generating or charging, so the outcome must stay unresolved.
 func TestRealtimeTimeoutAfterFramesIsUncertain(t *testing.T) {

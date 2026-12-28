@@ -461,6 +461,66 @@ func TestSettlementStreamWithoutUsage(t *testing.T) {
 	}
 }
 
+func TestRealtimeSettlement(t *testing.T) {
+	t.Parallel()
+	closed := native.Result{Status: http.StatusSwitchingProtocols, Committed: true}
+	for _, tc := range []struct {
+		name, status string
+		result       native.Result
+		free, mock   bool
+		held, hosted bool
+	}{
+		{name: "priced", status: "completed", result: closed, held: true, hosted: true},
+		{name: "free", status: "completed", result: closed, free: true, hosted: true},
+		{name: "client upgrade rejected", status: "failed", result: native.Result{Status: 400, Code: "invalid_upgrade", Committed: true, ClientRejected: true}},
+		{name: "abnormal close", status: "uncertain", result: native.Result{Status: 502, Code: "uncertain", Committed: true, Uncertain: true}, held: true},
+		{name: "timeout", status: "uncertain", result: native.Result{Status: 504, Code: "timeout", Committed: true, Uncertain: true}, held: true},
+		{name: "policy denied", status: "uncertain", result: native.Result{Status: 403, Code: "policy_denied", Committed: true}, held: true},
+		{name: "mock unsupported", status: "failed", result: native.Result{Status: 400, Code: "unsupported_mock_realtime"}, mock: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSettlement(t)
+			f.retention.Method, f.retention.Path, f.retention.Idempotency = http.MethodGet, "/v1/realtime", ""
+			f.s.Privacy = privacy.State{}
+			tr := f.s.Requests["request"]
+			tr.Mock = tc.mock
+			if tc.free {
+				f.p = metering.Price{Free: true}
+			}
+			if err := f.finish(tc.result); err != nil {
+				t.Fatal(err)
+			}
+			a := f.s.Ledger.Accounts["ws"]
+			hold, active := f.s.Ledger.Active["request"]
+			if tr.Status != tc.status || tr.Unsettled != tc.held || active != tc.held || a.Running != 0 || a.Used != 0 {
+				t.Fatal(tr, a, hold)
+			}
+			if got := chargeInference(tr, f.retention); got != tc.hosted {
+				t.Fatalf("hosted charge = %v, want %v", got, tc.hosted)
+			}
+			usage, recorded := f.s.Usage.Records["ws"]["request"]
+			if !tc.held {
+				if a.Reserved != 0 || recorded != tc.free {
+					t.Fatal(a, usage)
+				}
+				return
+			}
+			if !hold.Uncertain || a.Reserved != 5 || a.PendingTokens != 3 || usage.Basis != metering.Unknown || usage.MicroUSD != 0 {
+				t.Fatal(hold, a, usage)
+			}
+			if tc.status == "completed" {
+				input := json.RawMessage(`{"ID":"request","ChargeUSD":"0.000009","Input":4,"Output":2}`)
+				if _, err := f.g.reconcile(&f.s, "ws", input, f.now); err != nil {
+					t.Fatal(err)
+				}
+				if tr.Unsettled || tr.Status != "completed" || a.Reserved != 0 || a.Used != 9 || a.Tokens != 6 || f.s.Usage.Records["ws"]["request"].Basis != metering.Reported {
+					t.Fatal(tr, a)
+				}
+			}
+		})
+	}
+}
+
 // A restart after dispatch leaves no usage record. The record that
 // usage.reconcile rebuilds must keep what a normal settlement records.
 func TestReconcileRebuildsAttributionPostgres(t *testing.T) {

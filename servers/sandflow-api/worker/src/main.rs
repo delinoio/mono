@@ -27,11 +27,11 @@ use std::{sync::Arc, time::Duration};
 
 use chrono::Utc;
 use futures_util::future::join_all;
-use sandflow_worker::{Kind, Response};
+use sandflow_worker::Kind;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::{
     task::JoinSet,
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout_at},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -44,7 +44,7 @@ fn setting(key: &str, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.into())
 }
 
-async fn advance(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
+async fn advance(pool: &PgPool, clients: &rpc::Clients, turn_deadline: Instant) -> Result<bool> {
     let Some(mut claim) = store::claim(pool, clients.directory.is_some()).await? else {
         return Ok(false);
     };
@@ -58,9 +58,14 @@ async fn advance(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
     let due = claim.execution.run.prepare(Utc::now())?;
     let owner = &claim.owner;
     let e = &claim.execution;
+    // Leave time to persist ambiguous RPC outcomes before the worker drops
+    // the turn. Cancelling a dev-session creation at the turn deadline would
+    // otherwise leave the original attempt eligible for another creation.
+    let deadline =
+        (Instant::now() + Duration::from_secs(40)).min(turn_deadline - Duration::from_secs(5));
     let responses = join_all(due.into_iter().map(|i| async move {
         let step = &e.run.steps[i];
-        let call = async {
+        let response = async {
             if owner.trim().is_empty()
                 || owner.trim() != owner
                 || owner.contains([',', '\r', '\n'])
@@ -68,20 +73,20 @@ async fn advance(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
                     .iter()
                     .any(|id| !uuid::Uuid::parse_str(id).is_ok_and(|v| v.get_version_num() == 7))
             {
-                return Err("Invalid workflow identity or runner profile.");
+                return Err("Invalid workflow identity or runner profile.".into());
             }
             match step.kind {
-                Kind::Manager | Kind::Agent => agent::execute(&clients.crew, owner, e, step).await,
-                Kind::Script | Kind::Command => {
-                    sandbox::execute(&clients.run, owner, e, step).await
+                Kind::Manager | Kind::Agent => {
+                    agent::execute(&clients.crew, owner, e, step, deadline).await
                 }
-                _ => Err("Unknown operation."),
+                Kind::Script | Kind::Command => {
+                    sandbox::execute(&clients.run, owner, e, step, deadline).await
+                }
+                _ => Err("Unknown operation.".into()),
             }
-        };
-        let response = timeout(Duration::from_secs(40), call)
-            .await
-            .unwrap_or(Err("Execution service timeout."))
-            .unwrap_or_else(Response::failed);
+        }
+        .await
+        .unwrap_or_else(|error| error.response(step.latest()));
         (i, response, Utc::now())
     }))
     .await;
@@ -102,14 +107,15 @@ async fn advance(pool: &PgPool, clients: &rpc::Clients) -> Result<bool> {
 
 async fn worker(pool: PgPool, clients: Arc<rpc::Clients>, scheduler: bool) {
     loop {
+        let deadline = Instant::now() + Duration::from_secs(50);
         let turn = async {
             if scheduler {
                 store::trigger(&pool, &clients).await
             } else {
-                advance(&pool, &clients).await
+                advance(&pool, &clients, deadline).await
             }
         };
-        match timeout(Duration::from_secs(50), turn).await {
+        match timeout_at(deadline, turn).await {
             Ok(Ok(true)) => continue,
             Ok(Ok(false)) => {}
             _ => tracing::warn!(scheduler, "sandflow_worker_failed"),

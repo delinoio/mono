@@ -16,6 +16,7 @@ function key(name: string, status?: string, extra: Values = {}): Values {
   return {
     ID: name,
     Name: name,
+    Versions: [{ ID: "v1" }],
     Rotation: status ? { Status: status, At: early } : null,
     ...extra,
   };

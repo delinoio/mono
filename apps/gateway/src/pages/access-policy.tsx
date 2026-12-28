@@ -30,6 +30,12 @@ import {
   RawJsonDetails,
   SearchInput,
 } from "../ui";
+import {
+  useVirtualKeyClock,
+  virtualKeysById,
+  virtualKeyStatus,
+  VirtualKeyStatus,
+} from "../virtual-key-lifecycle";
 import type { PageContext } from "./types";
 
 /* ==========================================================================
@@ -57,22 +63,19 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
   >("all");
   const rows = asArray<Values>(data);
   const canIssue = canOperate("key.issue", permissions);
-  const now = Date.now();
-
-  function classify(row: Values) {
-    const revoked = !isZeroTime(row.RevokedAt);
-    const expired =
-      !isZeroTime(row.ExpiresAt) &&
-      new Date(String(row.ExpiresAt)).getTime() <= now;
-    const ephemeral = Boolean(row.ParentID);
-    const active = !revoked && !expired;
-    return { revoked, expired, ephemeral, active };
-  }
-
-  const activeRows = rows.filter((r) => classify(r).active);
+  const now = useVirtualKeyClock(rows);
+  const byId = virtualKeysById(rows);
+  const statuses = new Map(
+    rows.map((row) => [row, virtualKeyStatus(row, byId, now)]),
+  );
+  const activeRows = rows.filter(
+    (r) => statuses.get(r) === VirtualKeyStatus.Active,
+  );
   const primaryActive = activeRows.filter((r) => !r.ParentID).length;
   const ephemeralActive = activeRows.filter((r) => Boolean(r.ParentID)).length;
-  const revokedCount = rows.filter((r) => classify(r).revoked).length;
+  const revokedCount = rows.filter(
+    (r) => statuses.get(r) === VirtualKeyStatus.Revoked,
+  ).length;
   const scheduledRotations = rows.filter((r) =>
     isRotationPending(asRecord(r.Rotation)),
   );
@@ -84,8 +87,6 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
     .sort((a, b) => Date.parse(String(a)) - Date.parse(String(b)))[0];
 
   // Keep ephemeral child keys grouped right beneath their parent key.
-  const byId = new Map<string, Values>();
-  for (const row of rows) byId.set(String(row.ID ?? ""), row);
   const ordered: Values[] = [];
   const childrenByParent = new Map<string, Values[]>();
   const roots: Values[] = [];
@@ -108,10 +109,12 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
 
   const query = filter.trim().toLowerCase();
   const matches = ordered.filter((row) => {
-    const state = classify(row);
-    if (statusFilter === "active" && !state.active) return false;
-    if (statusFilter === "ephemeral" && !state.ephemeral) return false;
-    if (statusFilter === "revoked" && !state.revoked) return false;
+    const status = statuses.get(row);
+    if (statusFilter === "active" && status !== VirtualKeyStatus.Active)
+      return false;
+    if (statusFilter === "ephemeral" && !row.ParentID) return false;
+    if (statusFilter === "revoked" && status !== VirtualKeyStatus.Revoked)
+      return false;
     if (!query) return true;
     return `${row.Name ?? ""} ${row.ID ?? ""} ${row.Owner ?? ""} ${row.ParentID ?? ""} ${row.RunID ?? ""}`
       .toLowerCase()
@@ -221,7 +224,11 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                 {matches.map((row) => {
                   const id = String(row.ID ?? "");
                   const name = String(row.Name || id);
-                  const state = classify(row);
+                  const status = statuses.get(row);
+                  const active = status === VirtualKeyStatus.Active;
+                  const revoked = status === VirtualKeyStatus.Revoked;
+                  const expired = status === VirtualKeyStatus.Expired;
+                  const ephemeral = Boolean(row.ParentID);
                   const models = asArray<string>(row.Models);
                   const providers = asArray<string>(row.Providers);
                   const grants = [...models, ...providers];
@@ -259,23 +266,21 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                       <td>
                         <div
                           className={
-                            state.ephemeral
-                              ? "cell-stack cell-indent"
-                              : "cell-stack"
+                            ephemeral ? "cell-stack cell-indent" : "cell-stack"
                           }
                         >
                           <div className="row">
                             <span className="cell-strong">
-                              {state.ephemeral ? `↳ ${name}` : name}
+                              {ephemeral ? `↳ ${name}` : name}
                             </span>
-                            {state.ephemeral && (
+                            {ephemeral && (
                               <Badge tone={BadgeTone.Accent}>
                                 {t("keys.ephemeral")}
                               </Badge>
                             )}
                           </div>
                           <span className="caption cell-mono">
-                            {state.ephemeral
+                            {ephemeral
                               ? [
                                   t("keys.parent", {
                                     name: String(
@@ -306,22 +311,24 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                       <td>
                         <Badge
                           tone={
-                            state.revoked
+                            revoked
                               ? BadgeTone.Danger
-                              : state.expired
-                                ? BadgeTone.Warning
-                                : BadgeTone.Success
+                              : active
+                                ? BadgeTone.Success
+                                : BadgeTone.Warning
                           }
                         >
-                          {state.revoked
+                          {revoked
                             ? t("common.revoked")
-                            : state.expired
+                            : expired
                               ? t("keys.expired")
-                              : t("common.active")}
+                              : active
+                                ? t("common.active")
+                                : t("keys.parentUnavailable")}
                         </Badge>
                       </td>
                       <td>
-                        {state.revoked ? (
+                        {revoked ? (
                           <span className="caption">—</span>
                         ) : grantsNothing ? (
                           <Badge tone={BadgeTone.Warning}>
@@ -341,22 +348,22 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                         )}
                       </td>
                       <td className="tabular">
-                        {state.revoked || limitParts.length === 0 ? (
+                        {revoked || limitParts.length === 0 ? (
                           <span className="caption">
-                            {state.revoked ? "—" : t("keys.workspaceDefaults")}
+                            {revoked ? "—" : t("keys.workspaceDefaults")}
                           </span>
                         ) : (
                           limitParts.join(" · ")
                         )}
                       </td>
                       <td>
-                        {state.revoked ? (
+                        {!isZeroTime(row.RevokedAt) ? (
                           <span className="caption">
                             {t("keys.revoked", {
                               revokedAt: formatDateShort(row.RevokedAt),
                             })}
                           </span>
-                        ) : hasScheduledRotation ? (
+                        ) : !revoked && hasScheduledRotation ? (
                           <Badge tone={BadgeTone.Accent}>
                             {t("keys.scheduled", {
                               at: formatDateTime(rotation.At),
@@ -376,8 +383,8 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                       </td>
                       <td className="cell-actions">
                         <div className="row row-end">
-                          {state.active &&
-                            !state.ephemeral &&
+                          {active &&
+                            !ephemeral &&
                             canOperate("key.rotate", permissions) && (
                               <button
                                 type="button"
@@ -392,8 +399,8 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                                 {t("common.rotate")}
                               </button>
                             )}
-                          {state.active &&
-                            !state.ephemeral &&
+                          {active &&
+                            !ephemeral &&
                             canOperate("key.update", permissions) && (
                               <button
                                 type="button"
@@ -416,21 +423,20 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                           >
                             {t("common.inspect")}
                           </button>
-                          {state.active &&
-                            canOperate("key.revoke", permissions) && (
-                              <button
-                                type="button"
-                                className="danger-subtle small"
-                                onClick={() =>
-                                  open({
-                                    action: "key.revoke",
-                                    initial: { KeyID: id },
-                                  })
-                                }
-                              >
-                                {t("common.revoke")}
-                              </button>
-                            )}
+                          {active && canOperate("key.revoke", permissions) && (
+                            <button
+                              type="button"
+                              className="danger-subtle small"
+                              onClick={() =>
+                                open({
+                                  action: "key.revoke",
+                                  initial: { KeyID: id },
+                                })
+                              }
+                            >
+                              {t("common.revoke")}
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -500,26 +506,45 @@ export function PoliciesPage({
 }: PageContext) {
   const [scopeMode, setScopeMode] = useState<"workspace" | "key">("workspace");
   const [selectedKey, setSelectedKey] = useState("");
-  const [keysList, setKeysList] = useState<Values[]>([]);
+  const [keyList, setKeyList] = useState<{
+    keys?: Values[];
+    error?: string;
+    loading: boolean;
+  }>({ loading: true });
+  const [keyListRetry, setKeyListRetry] = useState(0);
   const [keyPolicy, setKeyPolicy] = useState<Values | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const canManage = canOperate("policy.set", permissions);
+  const canListKeys =
+    Boolean(session.Workspace) &&
+    permissions.includes("view") &&
+    Boolean(pageDefinition("Virtual keys"));
 
   useEffect(() => {
-    if (!session.Workspace || !permissions.includes("view")) return;
-    if (!pageDefinition("Virtual keys")) return;
+    if (!canListKeys) {
+      setKeyList({ loading: false });
+      return;
+    }
     const controller = new AbortController();
-    execute(session, "key.list", {}, controller.signal)
+    const { signal } = controller;
+    setKeyList(({ keys }) => ({ keys, loading: true }));
+    execute(session, "key.list", {}, signal)
       .then((res) => {
-        if (!controller.signal.aborted) setKeysList(asArray<Values>(res.data));
+        if (!signal.aborted)
+          setKeyList({ keys: asArray<Values>(res.data), loading: false });
       })
-      .catch(() => {
-        // Optional helper dropdown; manual key entry still works.
+      .catch((err: unknown) => {
+        if (!signal.aborted)
+          setKeyList(({ keys }) => ({
+            keys,
+            error: friendly(err),
+            loading: false,
+          }));
       });
     return () => controller.abort();
-  }, [session, permissions]);
+  }, [canListKeys, session, keyListRetry]);
 
   // Only the latest selection may set the panel, the error and the busy state.
   const policyRequest = useRef<AbortController | null>(null);
@@ -696,16 +721,22 @@ export function PoliciesPage({
           {scopeMode === "key" && (
             <select
               aria-label={t("policies.selectVirtualKeyToInspect")}
+              aria-describedby={
+                canListKeys && keyList.error
+                  ? "policy-key-list-error"
+                  : undefined
+              }
               className="toolbar-select"
               value={selectedKey}
               onChange={(e) => void inspectKeyPolicy(e.target.value)}
             >
               <option value="">{t("policies.chooseAVirtualKey")}</option>
-              {keysList.map((k) => (
-                <option key={String(k.ID)} value={String(k.ID)}>
-                  {String(k.Name || k.ID)} ({String(k.ID)})
-                </option>
-              ))}
+              {canListKeys &&
+                keyList.keys?.map((k) => (
+                  <option key={String(k.ID)} value={String(k.ID)}>
+                    {String(k.Name || k.ID)} ({String(k.ID)})
+                  </option>
+                ))}
             </select>
           )}
         </div>
@@ -728,6 +759,27 @@ export function PoliciesPage({
           </button>
         </div>
       </article>
+
+      {canListKeys && keyList.loading && (
+        <p className="caption" role="status">
+          {t("policies.loadingKeyList")}
+        </p>
+      )}
+      {canListKeys && keyList.error && (
+        <div className="notice row">
+          <span id="policy-key-list-error" role="alert">
+            {t("policies.keyListLoadFailed", { reason: keyList.error })}
+            {Boolean(keyList.keys?.length) && ` ${t("policies.keyListStale")}`}
+          </span>
+          <button
+            type="button"
+            className="ghost small"
+            onClick={() => setKeyListRetry((attempt) => attempt + 1)}
+          >
+            {t("policies.retryKeyList")}
+          </button>
+        </div>
+      )}
 
       {error && (
         <p className="notice" role="alert">

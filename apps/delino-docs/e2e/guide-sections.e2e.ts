@@ -27,6 +27,30 @@ describe("guide sections", () => {
     });
   }
 
+  for (const [prefix, history, directPaths] of [
+    [
+      "",
+      "keeps the working files and Git history",
+      "cannot download a Git config or hooks path directly",
+    ],
+    [
+      "/ko",
+      "작업 파일과 Git 기록을 유지",
+      "Git 설정이나 훅 경로를 직접 다운로드할 수는 없습니다",
+    ],
+  ] as const) {
+    test(`explains SandRun download Git metadata on ${prefix || "/"}`, async ({
+      app,
+      screen,
+    }) => {
+      await app.open(`${prefix}/guide/sandrun/dev-sessions`);
+      await expect(screen.getByText(history, { exact: false })).toBeVisible();
+      await expect(
+        screen.getByText(directPaths, { exact: false }),
+      ).toBeVisible();
+    });
+  }
+
   for (const { prefix, overview, prices } of [
     { prefix: "", overview: "Overview", prices: "Prices and usage" },
     { prefix: "/ko", overview: "개요", prices: "요금 및 사용량" },

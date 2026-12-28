@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { OperationDialog, type DialogView } from "./dialog";
+import { asArray } from "./format";
 import { language, type MessageKey, t, useLanguage } from "./i18n";
 import { LanguageSelect } from "./language";
 import {
@@ -26,12 +27,18 @@ import {
 import { PageContent } from "./page-content";
 import type { PageNavigateOptions } from "./pages/types";
 import { EmptyState } from "./ui";
+import {
+  loadUsageReport,
+  type UsageQuery,
+  type UsageReport,
+} from "./usage-report";
 import { Brand } from "./welcome";
 
 interface Snapshot {
   directory: Directory;
   session: Session;
   data?: unknown;
+  usageReport?: UsageReport;
   updated?: Date;
 }
 
@@ -192,6 +199,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const { page, tab } = route;
   const lang = useLanguage()?.lang;
   const [revision, setRevision] = useState(0);
+  const [usageQuery, setUsageQuery] = useState<UsageQuery>();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState("");
@@ -241,6 +249,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
 
   function loadPage(next: Route) {
     setRoute(next);
+    setUsageQuery(undefined);
     setSnapshot(undefined);
     setDialog(undefined);
     refresh();
@@ -278,9 +287,12 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     };
   }, []);
 
+  // A Usage reply can arrive while the operator is editing the next filter.
+  const focusOnLoad =
+    page === "Usage" ? Boolean(snapshot?.updated) : snapshot?.updated;
   useEffect(() => {
     document.getElementById("title")?.focus();
-  }, [page, snapshot?.updated]);
+  }, [page, focusOnLoad]);
 
   useEffect(() => {
     document.title = pageLabel(page) + " · Delino Gateway";
@@ -293,6 +305,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     setStale(false);
     setProblem("");
     async function load() {
+      let loadingUsageReport = false;
       try {
         const { data: directory } = await execute<Directory>(
           { ...session, Workspace: selection.current || session.Workspace },
@@ -320,8 +333,13 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
             ? { ...previous, directory }
             : { directory, session: current },
         );
-        const data =
-          method === "identity.list"
+        const query = page === "Usage" ? usageQuery : undefined;
+        loadingUsageReport = query !== undefined;
+        const usageReport =
+          query && (await loadUsageReport(current, query, signal));
+        const data = usageReport
+          ? undefined
+          : method === "identity.list"
             ? directory
             : (await execute(current, method, {}, signal)).data;
         if (!signal.aborted)
@@ -329,13 +347,16 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
             directory,
             session: current,
             data,
+            usageReport,
             updated: new Date(),
           });
       } catch (error) {
         if (signal.aborted) return;
         if (error instanceof ManagementError) {
           if (error.code === "unauthenticated") return reset(friendly(error));
-          if (error.code === "permission_denied") setSnapshot(undefined);
+          // A denied report can still be edited when the directory loaded.
+          if (error.code === "permission_denied" && !loadingUsageReport)
+            setSnapshot(undefined);
         }
         setStale(true);
         setProblem(friendly(error));
@@ -345,7 +366,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     }
     void load();
     return () => controller.abort();
-  }, [session, method, revision]);
+  }, [session, page, method, revision, usageQuery]);
 
   useEffect(() => {
     if (!isMobileNav) setMobileNavOpen(false);
@@ -705,6 +726,15 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
                 directory={directory}
                 permissions={permissions}
                 data={snapshot.data}
+                usage={
+                  page === "Usage"
+                    ? {
+                        report: snapshot.usageReport,
+                        loading,
+                        submit: setUsageQuery,
+                      }
+                    : undefined
+                }
                 initialOptions={route}
                 requestedTab={tab}
                 setTab={setTab}
@@ -772,6 +802,9 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
         <OperationDialog
           view={dialog}
           session={snapshot.session}
+          virtualKeys={
+            page === "Virtual keys" ? asArray(snapshot.data) : undefined
+          }
           permissions={permissions}
           onOpen={setDialog}
           onClose={() => setDialog(undefined)}

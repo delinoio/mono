@@ -4,24 +4,24 @@ package api
 
 import (
 	"context"
-	"encoding/json"
-	"log/slog"
 	"regexp"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
 )
 
-// AuditKind is the kind of a billing audit event. The values are stored, so
-// they never change.
-type AuditKind string
+type AuditKind = billing.AuditKind
+type auditEvent = billing.AuditEvent
+type auditLog = billing.AuditLog
 
 const (
 	AuditBillingAccountCreated AuditKind = "billing_account_created"
 	AuditBillingAccountRenamed AuditKind = "billing_account_renamed"
 	AuditBillingAccountDeleted AuditKind = "billing_account_deleted"
 	AuditInvitationCreated     AuditKind = "invitation_created"
-	AuditInvitationRevoked     AuditKind = "invitation_revoked"
+	AuditInvitationRevoked               = billing.AuditInvitationRevoked
 	AuditInvitationAccepted    AuditKind = "invitation_accepted"
 	AuditMemberRoleChanged     AuditKind = "member_role_changed"
 	AuditMemberRemoved         AuditKind = "member_removed"
@@ -38,17 +38,6 @@ const (
 	AuditOrganizationLinkRenamed AuditKind = "organization_link_renamed"
 	AuditOrganizationUnlinked    AuditKind = "organization_unlinked"
 )
-
-// auditEvent is one billing audit event. Details never hold secrets or email
-// addresses.
-type auditEvent struct {
-	BillingAccountID string
-	Kind             AuditKind
-	ActorUserID      string
-	TargetUserID     string
-	InvitationID     string
-	Details          map[string]string
-}
 
 // auditEmailPlaceholder replaces each email-shaped token of a name in the
 // details of an audit event.
@@ -72,68 +61,10 @@ func auditName(name string) string {
 	return auditEmailToken.ReplaceAllString(name, auditEmailPlaceholder)
 }
 
-// auditLog collects the billing audit events that a handler inserted in a
-// transaction, so that their log records are written only after that
-// transaction committed. A failed or rolled-back call then logs no
-// billing_audit_event record for a row that does not exist. The zero value is
-// ready to use. A collector belongs to one call and is never shared.
-type auditLog struct {
-	events []auditEvent
-}
-
-// recordAudit inserts the event in tx and adds it to audit. The log record is
-// written by flushAudit once the transaction has committed.
 func (s *Service) recordAudit(ctx context.Context, tx pgx.Tx, audit *auditLog, at time.Time, ev auditEvent) error {
-	id, err := newID()
-	if err != nil {
-		return err
-	}
-	details := ev.Details
-	if details == nil {
-		details = map[string]string{}
-	}
-	body, err := json.Marshal(details)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO billing_audit_events
-		(audit_event_id, billing_account_id, kind, actor_user_id, target_user_id, invitation_id, details, create_time)
-		VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, '')::uuid, $7, $8)`,
-		id, ev.BillingAccountID, string(ev.Kind), ev.ActorUserID, ev.TargetUserID, ev.InvitationID, body, at)
-	if err != nil {
-		return err
-	}
-	audit.events = append(audit.events, ev)
-	return nil
+	return audit.Record(ctx, tx, at, ev)
 }
 
-// auditLogReason returns the reason that the log record of ev carries. Only
-// the delivery_failed compensation revocation of an invitation has one, so an
-// ordinary revocation and every other kind keep the same log fields. The
-// stored row keeps all of Details.
-func auditLogReason(ev auditEvent) (string, bool) {
-	if ev.Kind != AuditInvitationRevoked {
-		return "", false
-	}
-	reason := ev.Details["reason"]
-	return reason, reason == revokeReasonDeliveryFailed
-}
-
-// flushAudit logs the events that audit collected and empties it. Call it
-// only after the transaction that inserted the events committed.
 func (s *Service) flushAudit(ctx context.Context, audit *auditLog) {
-	for _, ev := range audit.events {
-		attrs := []slog.Attr{
-			slog.String("kind", string(ev.Kind)),
-			slog.String("billing_account_id", ev.BillingAccountID),
-			slog.String("actor_user_id", ev.ActorUserID),
-			slog.String("target_user_id", ev.TargetUserID),
-			slog.String("invitation_id", ev.InvitationID),
-		}
-		if reason, ok := auditLogReason(ev); ok {
-			attrs = append(attrs, slog.String("reason", reason))
-		}
-		s.logger.LogAttrs(ctx, slog.LevelInfo, "billing_audit_event", attrs...)
-	}
-	audit.events = nil
+	audit.Flush(ctx, s.logger)
 }

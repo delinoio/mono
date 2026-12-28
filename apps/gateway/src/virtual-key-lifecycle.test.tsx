@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, expect, rs, test } from "@rstest/core";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { OperationDialog } from "./dialog";
+import type { Values } from "./operations";
+import { VirtualKeysPage } from "./pages/access-policy";
+import type { PageContext } from "./pages/types";
+
+const now = Date.parse("2026-12-28T00:00:00Z");
+const deadline = new Date(now + 3000).toISOString();
+const past = new Date(now - 1000).toISOString();
+const permissions = ["view", "manage", "use"];
+
+afterEach(() => {
+  cleanup();
+  rs.useRealTimers();
+});
+
+function useDeadlineTimers() {
+  rs.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
+}
+
+function renderKeys(rows: Values[]) {
+  const context = { permissions, data: rows, open: () => {} };
+  render(<VirtualKeysPage {...(context as unknown as PageContext)} />);
+}
+
+function key(name: string, fields: Values = {}) {
+  return {
+    ID: name,
+    Name: name,
+    Owner: "operator",
+    Versions: [{ ID: "v1" }],
+    ...fields,
+  };
+}
+
+function row(name: string) {
+  const inspect = screen.getByRole("button", { name: `Inspect ${name}` });
+  return within(inspect.closest("tr")!);
+}
+
+function activeCount() {
+  return screen
+    .getByText("Active keys")
+    .closest("article")
+    ?.querySelector("strong")?.textContent;
+}
+
+function renderInspector(
+  selected: Values,
+  virtualKeys: Values[] = [selected],
+  allowed = permissions,
+) {
+  const onOpen = rs.fn();
+  const view = { page: "Virtual keys", row: selected } as const;
+  const { rerender } = render(inspector(virtualKeys));
+
+  function inspector(keys: Values[]) {
+    return (
+      <OperationDialog
+        view={view}
+        session={{ ID: "local" }}
+        permissions={allowed}
+        virtualKeys={keys}
+        onOpen={onOpen}
+        onClose={() => {}}
+        onRefresh={() => {}}
+        onReset={() => {}}
+      />
+    );
+  }
+  return { onOpen, refresh: (keys: Values[]) => rerender(inspector(keys)) };
+}
+
+function expectPrimaryActions(offered: boolean) {
+  for (const name of [
+    "Issue ephemeral key",
+    "Change key limits",
+    "Rotate key",
+    "Schedule rotation",
+    "Cancel rotation",
+  ]) {
+    expect(Boolean(screen.queryByRole("button", { name }))).toBe(offered);
+  }
+}
+
+test("the row and Active filter change at expiry without reloading or changing the filter", () => {
+  useDeadlineTimers();
+  renderKeys([key("Direct", { ExpiresAt: deadline })]);
+
+  expect(row("Direct").getByText("Active")).toBeTruthy();
+  expect(row("Direct").getByRole("button", { name: "Rotate" })).toBeTruthy();
+  expect(activeCount()).toBe("1");
+
+  fireEvent.click(screen.getByRole("button", { name: "Active" }));
+  act(() => rs.advanceTimersByTime(2999));
+  expect(activeCount()).toBe("1");
+  act(() => rs.advanceTimersByTime(1));
+  expect(activeCount()).toBe("0");
+  expect(screen.queryByRole("button", { name: "Inspect Direct" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  expect(row("Direct").getByText("Expired")).toBeTruthy();
+  expect(row("Direct").getAllByRole("button")).toHaveLength(1);
+});
+
+test("revoking the last version and losing a parent exclude keys from the active count", () => {
+  useDeadlineTimers();
+  renderKeys([
+    key("Solo", { Versions: [{ ID: "v1", RevokedAt: past }] }),
+    key("Parent", { RevokedAt: past }),
+    key("Child", { ParentID: "Parent" }),
+    key("Missing parent", { ParentID: "missing" }),
+    key("Live parent", { ExpiresAt: deadline }),
+    key("Live child", { ParentID: "Live parent" }),
+  ]);
+
+  for (const name of ["Solo", "Parent"]) {
+    expect(row(name).getByText("Revoked")).toBeTruthy();
+    expect(row(name).getAllByRole("button")).toHaveLength(1);
+  }
+  expect(row("Child").getByText("Parent unavailable")).toBeTruthy();
+  expect(row("Missing parent").getByText("Parent unavailable")).toBeTruthy();
+  expect(row("Live child").getByText("Active")).toBeTruthy();
+  expect(activeCount()).toBe("2");
+
+  act(() => rs.advanceTimersByTime(3000));
+  expect(row("Live child").getByText("Parent unavailable")).toBeTruthy();
+  expect(activeCount()).toBe("0");
+});
+
+test("the active primary inspector loses lifecycle actions as the key expires while open", () => {
+  useDeadlineTimers();
+  renderInspector(key("Direct", { ExpiresAt: deadline }));
+  expectPrimaryActions(true);
+
+  act(() => rs.advanceTimersByTime(3000));
+  expectPrimaryActions(false);
+  expect(screen.getByRole("button", { name: "Inspect policy" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Revoke key" })).toBeTruthy();
+});
+
+test("a primary inspector follows the refreshed key even while open", () => {
+  useDeadlineTimers();
+  const selected = key("Direct");
+  const { refresh } = renderInspector(selected);
+  expectPrimaryActions(true);
+
+  refresh([{ ...selected, RevokedAt: past }]);
+  expectPrimaryActions(false);
+  expect(screen.getByRole("button", { name: "Inspect policy" })).toBeTruthy();
+});
+
+test("an inspector omits primary actions for a derived key with or without an active parent", () => {
+  useDeadlineTimers();
+  const child = key("Child", { ParentID: "Parent" });
+  const parent = key("Parent", { ExpiresAt: deadline });
+  const { onOpen } = renderInspector(child, [parent, child]);
+  expectPrimaryActions(false);
+  fireEvent.click(screen.getByRole("button", { name: "Inspect policy" }));
+  expect(onOpen).toHaveBeenCalledWith({
+    action: "policy.get",
+    initial: { KeyID: "Child", "Key?": "Child" },
+  });
+
+  act(() => rs.advanceTimersByTime(3000));
+  expectPrimaryActions(false);
+  expect(screen.getByRole("button", { name: "Revoke key" })).toBeTruthy();
+});
+
+test("an active primary inspector still requires management permissions", () => {
+  useDeadlineTimers();
+  const selected = key("Direct");
+  renderInspector(selected, [selected], ["view"]);
+  expectPrimaryActions(false);
+  expect(screen.getByRole("button", { name: "Inspect policy" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Revoke key" })).toBeNull();
+});
+
+test("only the previous version loses its immediate revoke action when grace ends", () => {
+  useDeadlineTimers();
+  const { onOpen } = renderInspector(
+    key("Overlap", {
+      Versions: [{ ID: "v1", RevokedAt: deadline }, { ID: "v2" }],
+    }),
+  );
+  const previous = within(screen.getByText("v1").closest(".version-row")!);
+  const current = within(screen.getByText("v2").closest(".version-row")!);
+
+  expect(previous.getByText("Active")).toBeTruthy();
+  fireEvent.click(previous.getByRole("button", { name: "Revoke version" }));
+  expect(onOpen).toHaveBeenCalledWith({
+    action: "key.revoke",
+    initial: { KeyID: "Overlap", "VersionID?": "v1" },
+  });
+
+  act(() => rs.advanceTimersByTime(3000));
+  expect(previous.getByText("Revoked")).toBeTruthy();
+  expect(previous.queryByRole("button", { name: "Revoke version" })).toBeNull();
+  expect(current.getByText("Active")).toBeTruthy();
+  expect(current.getByRole("button", { name: "Revoke version" })).toBeTruthy();
+  expectPrimaryActions(true);
+});

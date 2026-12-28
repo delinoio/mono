@@ -68,10 +68,9 @@ message RunnerProfile {
   // UNSPECIFIED on create means the default of the workload kind: HIGH for
   // GITHUB_JOB, NORMAL otherwise.
   Priority priority = 14;
-  // Greater than zero and at most 24 hours; at most 5 minutes for an
-  // OPENAI_CODEX integration. Must be whole milliseconds: create and masked
-  // update reject 1.000500s with invalid_argument, and 1.001s meets this
-  // precision rule.
+  // Required. Greater than zero and at most 24 hours.
+  // Must be whole milliseconds: create and masked update reject 1.000500s
+  // with invalid_argument, and 1.001s meets this precision rule.
   google.protobuf.Duration max_queue_wait = 15;
   // 0 to 10.
   int32 warm_count = 16;

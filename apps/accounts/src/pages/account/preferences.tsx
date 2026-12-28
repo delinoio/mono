@@ -27,6 +27,9 @@ import {
   appearanceFromValue,
   appearanceToValue,
   applyAppearance,
+  previewAppearance,
+  restoreSavedAppearance,
+  storeSavedAppearance,
 } from "../../theme.ts";
 
 const COMMON_TIME_ZONES: readonly { value: string; label: string }[] = [
@@ -72,11 +75,16 @@ export function PreferencesSection() {
     lastSyncedRef.current = syncKey;
 
     if (
-      draft.appearance === undefined &&
       saved.appearance !== undefined &&
       saved.appearance !== AccountAppearance.UNSPECIFIED
     ) {
-      applyAppearance(saved.appearance);
+      // An unsaved preview stays on screen, but leaving the page must restore
+      // the newest saved value.
+      if (draft.appearance === undefined) {
+        applyAppearance(saved.appearance);
+      } else {
+        storeSavedAppearance(saved.appearance);
+      }
     }
     if (
       draft.language === undefined &&
@@ -89,6 +97,14 @@ export function PreferencesSection() {
       });
     }
   }, [saved, draft.appearance, draft.language, currentI18n]);
+
+  // Leaving the page discards an unsaved appearance preview.
+  useEffect(
+    () => () => {
+      restoreSavedAppearance();
+    },
+    [],
+  );
 
   const selectedLanguage = draft.language ?? (saved?.language || lang);
   const selectedTimeZone = draft.timeZone ?? (saved?.timeZone || "UTC");
@@ -218,7 +234,7 @@ export function PreferencesSection() {
                 if (!value) return;
                 const next = appearanceFromValue(value);
                 setDraft((prev) => ({ ...prev, appearance: next }));
-                applyAppearance(next);
+                previewAppearance(next);
               }}
             >
               <SegmentedControlItem value="system">

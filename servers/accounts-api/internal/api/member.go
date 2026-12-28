@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 )
 
@@ -200,10 +201,16 @@ func (h *BillingAccountHandler) UpdateMemberRole(ctx context.Context, req *conne
 		oldRole := target.Role
 		target.Role = role
 		now := h.timestamp()
-		return h.recordAudit(ctx, tx, audit, now, auditEvent{
+		if err := h.recordAudit(ctx, tx, audit, now, auditEvent{
 			BillingAccountID: accountID, Kind: AuditMemberRoleChanged, ActorUserID: userID, TargetUserID: targetID,
 			Details: map[string]string{"old_role": string(oldRole), "new_role": string(role)},
-		})
+		}); err != nil {
+			return err
+		}
+		if !role.Allows(PermissionManage) {
+			return billing.RevokeInviterInvitations(ctx, tx, audit, accountID, targetID, userID, now)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, h.internal(ctx, "update_member_role", err)
@@ -253,10 +260,13 @@ func (h *BillingAccountHandler) RemoveMember(ctx context.Context, req *connect.R
 			return err
 		}
 		now := h.timestamp()
-		return h.recordAudit(ctx, tx, audit, now, auditEvent{
+		if err := h.recordAudit(ctx, tx, audit, now, auditEvent{
 			BillingAccountID: accountID, Kind: AuditMemberRemoved, ActorUserID: userID, TargetUserID: targetID,
 			Details: map[string]string{"role": string(target.Role)},
-		})
+		}); err != nil {
+			return err
+		}
+		return billing.RevokeInviterInvitations(ctx, tx, audit, accountID, targetID, userID, now)
 	})
 	if err != nil {
 		return nil, h.internal(ctx, "remove_member", err)

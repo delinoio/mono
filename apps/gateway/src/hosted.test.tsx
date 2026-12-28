@@ -78,9 +78,10 @@ beforeEach(() => {
       input: JSON.parse(inputJson),
       init: init!,
     });
-    return Response.json({
-      resultJson: JSON.stringify(results[action] ?? []),
-    });
+    const result = results[action];
+    return result instanceof Response
+      ? result
+      : Response.json({ resultJson: JSON.stringify(result ?? []) });
   });
 });
 
@@ -104,6 +105,108 @@ function open(hash = "") {
   );
   return { onReset, onSignOut };
 }
+
+test.each([
+  { stage: "initial load", code: "unavailable", status: 503 },
+  { stage: "refresh", code: "internal", status: 500 },
+  { stage: "refresh", code: "unavailable", status: 503 },
+])(
+  "a hosted Policies key list failure during $stage ($code) lets the operator retry",
+  async ({ stage, code, status }) => {
+    const refresh = stage === "refresh";
+    const onDirectoryFailure = rs.fn();
+    setHost({ ...getHost()!, onDirectoryFailure });
+    const failure = Response.json(
+      { code, requestId: "key-list-failure" },
+      { status },
+    );
+    results["policy.get"] = { Effective: { Models: ["workspace-model"] } };
+    results["key.list"] = refresh ? [{ ID: "old-key" }] : failure;
+    const { onReset } = open("#!/policies");
+    await screen.findByText("workspace-model");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Virtual key effective" }),
+    );
+    if (refresh) {
+      await screen.findByRole("option", { name: "old-key (old-key)" });
+      results["key.list"] = failure;
+      results["policy.get"] = {
+        Effective: { Models: ["refreshed-workspace-model"] },
+      };
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    }
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Could not load virtual keys.");
+    expect(alert.textContent).toContain("key-list-failure");
+    expect(
+      alert.textContent?.includes("The available choices may be stale."),
+    ).toBe(refresh);
+    expect(
+      Boolean(screen.queryByRole("option", { name: "old-key (old-key)" })),
+    ).toBe(refresh);
+    const model = refresh ? "refreshed-workspace-model" : "workspace-model";
+    expect(screen.getByText(model)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Look up by ID" })).toBeTruthy();
+
+    results["key.list"] = [{ ID: "current-key" }];
+    const beforeRetry = calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Retry key list" }));
+    await screen.findByRole("option", { name: "current-key (current-key)" });
+
+    expect(calls.slice(beforeRetry).map(({ action }) => action)).toEqual([
+      "key.list",
+    ]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.queryByRole("option", { name: "old-key (old-key)" }),
+    ).toBeNull();
+    expect(screen.getByText(model)).toBeTruthy();
+    expect(onDirectoryFailure).not.toHaveBeenCalled();
+    expect(onReset).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  {
+    code: "unavailable",
+    status: 503,
+    reason: "Could not verify the result.",
+  },
+  {
+    code: "internal",
+    status: 500,
+    reason: "Request failed. Check its status before retrying.",
+  },
+])(
+  "a hosted team creation failure ($code) keeps the dialog and request ID",
+  async ({ code, status, reason }) => {
+    const onDirectoryFailure = rs.fn();
+    setHost({ ...getHost()!, organizationId: "org-1", onDirectoryFailure });
+    results["team.create"] = Response.json(
+      { code, message: "state_unavailable" },
+      { status, headers: { "X-Request-ID": "team-request-1" } },
+    );
+    const { onReset } = open("#!/access/scopes");
+    fireEvent.click(await screen.findByRole("button", { name: "+ Team" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Create team" }));
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    fireEvent.change(name, { target: { value: "New team" } });
+    const create = dialog.getByRole("button", { name: "Create team" });
+    fireEvent.click(create);
+
+    const alert = await dialog.findByRole("alert");
+    expect(alert.textContent).toContain(reason);
+    expect(alert.textContent).toContain("team-request-1");
+    expect(name).toHaveProperty("value", "New team");
+    expect(create).toHaveProperty("disabled", false);
+    expect(calls.filter(({ action }) => action === "team.create")).toHaveLength(
+      1,
+    );
+    expect(onDirectoryFailure).not.toHaveBeenCalled();
+    expect(onReset).not.toHaveBeenCalled();
+  },
+);
 
 test("a shared console scopes all management calls to its organization", async () => {
   setHost({ ...getHost()!, organizationId: "studio" });

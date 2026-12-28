@@ -234,6 +234,7 @@
   "newSession.noProfile.goToSettings": "Ir a la configuración de la organización",
   "newSession.noProfile.member": "Pida a un propietario o administrador de la organización que autorice un perfil de ejecutor para las sesiones de SandCrew.",
   "common.done": "Listo",
+  "language.failed": "No se pudo cargar el idioma. Inténtelo de nuevo.",
   "chat.loadingSession": "Cargando la sesión",
   "chat.details.guestOs": "Sistema operativo invitado",
   "chat.details.created": "Creación",

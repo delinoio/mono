@@ -234,6 +234,7 @@
   "newSession.noProfile.goToSettings": "前往组织设置",
   "newSession.noProfile.member": "请联系组织所有者或管理员，允许 SandCrew 会话使用某个运行器配置。",
   "common.done": "完成",
+  "language.failed": "无法加载所选语言。请重试。",
   "chat.loadingSession": "正在加载会话",
   "chat.details.guestOs": "来宾操作系统",
   "chat.details.created": "创建时间",
