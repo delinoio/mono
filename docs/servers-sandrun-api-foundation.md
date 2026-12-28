@@ -689,7 +689,7 @@ The server reads these environment variables without a service prefix. It remove
 | `GITHUB_API_ORIGIN`                 | no       | `https://api.github.com`        | Origin of the GitHub REST API. Only tests change it (a fake GitHub API).                                                                                                                                                                                                    |
 | `GITHUB_WEB_ORIGIN`                 | no       | `https://github.com`            | Origin of the installation page and of `POST /login/oauth/access_token`. Only tests change it.                                                                                                                                                                              |
 
-The Logto endpoint URLs and the OwnSand, public and GitHub origins require a hostname. An explicit numeric port must be between 0 and 65535. A startup error for these checks names the variable and omits its value.
+The Logto endpoint URLs and the OwnSand, public and GitHub origins require a hostname. An explicit numeric port must be between 0 and 65535. `ACCOUNTS_API_URL`, `OWNSAND_API_ORIGIN`, `LOGTO_ISSUER`, `LOGTO_JWKS_URL` and the origins of an enabled GitHub App reject an explicit port separator with no port number, for example `https://example.test:` or `https://[::1]:`. A startup error for these checks names the variable and omits its value.
 
 `LOGTO_ISSUER`, `LOGTO_JWKS_URL`, `OWNSAND_API_ORIGIN`, `GITHUB_API_ORIGIN` and `GITHUB_WEB_ORIGIN` reject Unicode whitespace in the decoded hostname, including percent-encoded whitespace.
 

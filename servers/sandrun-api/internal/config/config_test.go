@@ -275,7 +275,6 @@ func TestLoadAcceptsValidEndpointPorts(t *testing.T) {
 		{"maximum", ":65535"},
 		{"zero", ":0"},
 		{"absent", ""},
-		{"empty", ":"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			origin := "http://127.0.0.1" + tc.port
@@ -296,6 +295,51 @@ func TestLoadAcceptsValidEndpointPorts(t *testing.T) {
 				t.Errorf("Logto URLs = %q and %q, want %q and %q", cfg.LogtoIssuer, cfg.LogtoJWKSURL, env[EnvLogtoIssuer], env[EnvLogtoJWKSURL])
 			}
 		})
+	}
+}
+
+func TestLoadEndpointPorts(t *testing.T) {
+	keyPEM, _ := testPEM(t, false)
+	for _, setting := range []struct {
+		name string
+		path string
+	}{
+		{EnvOwnSandAPIOrigin, "/"},
+		{EnvLogtoIssuer, "/oidc"},
+		{EnvLogtoJWKSURL, "/keys/jwks.json"},
+		{"ACCOUNTS_API_URL", "/"},
+		{EnvGitHubAPIOrigin, "/"},
+		{EnvGitHubWebOrigin, "/"},
+	} {
+		for _, authority := range []struct {
+			host      string
+			emptyPort bool
+		}{
+			{"example.test", false},
+			{"example.test:8443", false},
+			{"example.test:", true},
+			{"[::1]", false},
+			{"[::1]:8443", false},
+			{"[::1]:", true},
+		} {
+			t.Run(setting.name+"/"+authority.host, func(t *testing.T) {
+				env := gitHubEnv(t, keyPEM)
+				env["LOGTO_M2M_CLIENT_ID"] = "run"
+				env["LOGTO_M2M_CLIENT_SECRET"] = "test"
+				env["SANDCREW_CLIENT_ID"] = "crew"
+				env["LOGTO_TOKEN_ENDPOINT"] = "https://identity.example/token"
+				env[setting.name] = "https://" + authority.host + setting.path
+				_, err := Load(lookup(env))
+				if authority.emptyPort {
+					want := setting.name + " must use a port between 0 and 65535"
+					if err == nil || err.Error() != want {
+						t.Fatalf("Load error = %v, want %q", err, want)
+					}
+				} else if err != nil {
+					t.Fatalf("Load error = %v, want a valid endpoint", err)
+				}
+			})
+		}
 	}
 }
 
