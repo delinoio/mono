@@ -49,6 +49,7 @@ export function RequestsPage({
     busy: traceBusy,
     error: traceError,
     load: loadTrace,
+    selectWithoutFetch,
   } = useSelectedDetail<Values>(data, requestedId ?? "", async (id) =>
     asRecord((await execute(session, "request.get", { ID: id })).data),
   );
@@ -113,6 +114,12 @@ export function RequestsPage({
     selectedId === requestedId &&
     !query &&
     statusFilter === "all";
+
+  useEffect(() => {
+    if (directLookup || matches.length === 0 || selectedMatch) return;
+    selectWithoutFetch(String(matches[0].ID ?? ""));
+  }, [directLookup, matches, selectedMatch, selectWithoutFetch]);
+
   const showSelectedDetail = Boolean(selectedMatch) || directLookup;
   const selectedTrace =
     showSelectedDetail && trace && String(trace.ID ?? "") === selectedId

@@ -237,8 +237,74 @@ test("request filters keep the selected row and actions on a matching request", 
   expect(
     screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
   ).toBe("true");
-  expect(panel().textContent).toContain("Request trace · req-paid");
-  expect(selectedRow()).toContain("req-paid");
+  expect(panel().textContent).toContain("Request trace · req-unsettled");
+  expect(selectedRow()).toContain("req-unsettled");
+});
+
+test("request filter fallback persists without fetching a trace", async () => {
+  const completed = request("req-paid", { Unsettled: false });
+  const failed = request("req-failed", { Status: "503", Unsettled: true });
+  const calls = mockGateway({ "request.list": () => [completed, failed] });
+  await open("requests");
+
+  fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+  fireEvent.click(screen.getByRole("button", { name: "All" }));
+
+  expect(panel().textContent).toContain("Request trace · req-failed");
+  expect(selectedRow()).toContain("req-failed");
+  expect(calls.filter((call) => call.action === "request.get")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Settle charge" }));
+  expect(dialog().getByLabelText<HTMLInputElement>("Request ID").value).toBe(
+    "req-failed",
+  );
+});
+
+test("an inspected request filter fallback ignores delayed detail success", async () => {
+  const detail = held("ID");
+  const completed = request("req-paid", { Unsettled: false });
+  const failed = request("req-failed", { Status: "503", Unsettled: true });
+  const calls = mockGateway({
+    "request.list": () => [completed, failed],
+    "request.get": detail.reply,
+  });
+  await open("requests");
+
+  select("req-paid");
+  fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  expect(panel().textContent).toContain("Request trace · req-failed");
+  expect(selectedRow()).toContain("req-failed");
+
+  await detail.settle("req-paid", completed);
+  expect(panel().textContent).toContain("Request trace · req-failed");
+  expect(panel().textContent).not.toContain("Loading request trace…");
+  expect(calls.filter((call) => call.action === "request.get")).toEqual([
+    { action: "request.get", input: { ID: "req-paid" } },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Settle charge" }));
+  expect(dialog().getByLabelText<HTMLInputElement>("Request ID").value).toBe(
+    "req-failed",
+  );
+});
+
+test("an inspected request filter fallback ignores delayed detail failure", async () => {
+  const detail = held("ID");
+  const completed = request("req-paid", { Unsettled: false });
+  const failed = request("req-failed", { Status: "503", Unsettled: true });
+  mockGateway({
+    "request.list": () => [completed, failed],
+    "request.get": detail.reply,
+  });
+  await open("requests");
+
+  select("req-paid");
+  fireEvent.click(screen.getByRole("button", { name: "Failed" }));
+  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  await detail.settle("req-paid", new Error("failed"));
+
+  expect(panel().textContent).toContain("Request trace · req-failed");
+  expect(within(panel()).queryByRole("alert")).toBeNull();
+  expect(selectedRow()).toContain("req-failed");
 });
 
 test("a request excluded while loading cannot replace the matching trace", async () => {
