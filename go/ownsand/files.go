@@ -411,32 +411,7 @@ func (op *readOp) relayAttempt(ctx context.Context) readAttempt {
 			return at
 		}
 	}
-	if err := stream.Err(); err != nil {
-		at.err = streamErr(actx, err, op.rec)
-		return at
-	}
-	// The idle timer can cancel actx while the body still ends cleanly (the
-	// transport can finish a read that was already in progress). Such an end
-	// is a stalled stream, not a routine rotation: it must not reset the
-	// recovery state or reuse the grant. A canceled caller keeps precedence.
-	if err := lateStallErr(ctx, actx); err != nil {
-		at.err = err
-		return at
-	}
-	if !at.accepted {
-		// A clean end of a continuation that the agent never accepted is a
-		// frame like any other: when the recovery window ended before the
-		// local timer cancelled the attempt, the end belongs to the window
-		// and must not become a new failure. run would turn the EOF into
-		// errNotAccepted, and rec.fail would replace the failure that
-		// started the recovery with it. The deadline error wraps that first
-		// failure. A caller's cancellation also wins here.
-		if err := op.rec.checkStreamFrame(ctx, false); err != nil {
-			at.err = err
-			return at
-		}
-	}
-	at.err = io.EOF
+	at.err = relayStreamEndErr(ctx, actx, stream.Err(), op.rec, at.accepted)
 	return at
 }
 

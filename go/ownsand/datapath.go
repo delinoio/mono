@@ -5,6 +5,7 @@ package ownsand
 import (
 	"context"
 	"errors"
+	"io"
 	"net/url"
 	"strconv"
 	"strings"
@@ -787,6 +788,35 @@ func lateStallErr(ctx, actx context.Context) error {
 		return errStall
 	}
 	return nil
+}
+
+// relayStreamEndErr returns the error of a relay read attempt whose stream
+// stopped delivering events. err is the stream's error and accepted tells
+// whether the agent accepted the continuation. A clean end returns io.EOF.
+func relayStreamEndErr(ctx, actx context.Context, err error, rec *recovery, accepted bool) error {
+	if err != nil {
+		return streamErr(actx, err, rec)
+	}
+	// The idle timer can cancel actx while the body still ends cleanly (the
+	// transport can finish a read that was already in progress). Such an end
+	// is a stalled stream, not a routine rotation: it must not reset the
+	// recovery state or reuse the grant. A canceled caller keeps precedence.
+	if err := lateStallErr(ctx, actx); err != nil {
+		return err
+	}
+	if !accepted {
+		// A clean end of a continuation that the agent never accepted is a
+		// frame like any other: when the recovery window ended before the
+		// local timer cancelled the attempt, the end belongs to the window
+		// and must not become a new failure. run would turn the EOF into
+		// errNotAccepted, and rec.fail would replace the failure that
+		// started the recovery with it. The deadline error wraps that first
+		// failure. A caller's cancellation also wins here.
+		if err := rec.checkStreamFrame(ctx, false); err != nil {
+			return err
+		}
+	}
+	return io.EOF
 }
 
 // streamErr turns the error of a stream that the SDK cancelled into the
