@@ -44,6 +44,7 @@ An application can use any of the layers and combine them.
 - When `byoa` is missing, incompatible or stopped, the component shows this problem in place of the list. "Check again" opens the connection again.
 - The [application developer installs `byoa` and the agents](project-byoa.md#installation), so the installation commands are only a fallback for a missing program. The package itself never runs an installation, update or login command. It shows the command with a copy control. A copy control reports a copy only when it succeeded. When the copy fails, for example in an insecure context without the Clipboard API, the text stays visible for selection.
 - The logout needs a confirmation, because it also affects other programs.
+- If the user opens a setup guide or logout confirmation, it closes when the agent's state changes and stays closed until the user opens it again.
 - The names of the agents are plain text. The package has no vendor logo.
 
 ### RunView and useRun

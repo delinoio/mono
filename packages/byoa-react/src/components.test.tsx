@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import { TransportCloseReason } from "@delino/byoa-protocol/transport";
-import { Agent, LoginMethod } from "@delino/byoa-protocol/v1/agent_pb";
+import {
+  Agent,
+  AgentCapability,
+  LoginMethod,
+} from "@delino/byoa-protocol/v1/agent_pb";
 import {
   PermissionMode,
   PermissionOptionKind,
@@ -220,23 +224,124 @@ describe("AgentSetup", () => {
     );
   });
 
-  test("logs out only after a confirmation", async () => {
+  test.each([
+    {
+      agent: Agent.CODEX,
+      name: "Codex",
+      methods: [LoginMethod.BROWSER, LoginMethod.DEVICE_CODE],
+      step: { case: "browser", value: { url: "https://example.com/login" } },
+      progressText: "Complete the login in your browser.",
+    },
+    {
+      agent: Agent.GROK,
+      name: "Grok",
+      methods: [LoginMethod.DEVICE_CODE],
+      step: {
+        case: "deviceCode",
+        value: {
+          verificationUrl: "https://example.com/device",
+          userCode: "AB12-CD34",
+        },
+      },
+      progressText: "AB12-CD34",
+    },
+  ] as const)(
+    "keeps $name's logout confirmation closed after login",
+    async ({ agent, name, methods, step, progressText }) => {
+      const byoa = new FakeByoa();
+      const options = {
+        loginMethods: [...methods],
+        capabilities: [AgentCapability.LOGOUT],
+      };
+      const ready = readyAgent(agent, options);
+      byoa.agents = [ready];
+      show(byoa, <AgentSetup defaultValue={agent} />);
+
+      const current = await row(name);
+      const trigger = `Log out, ${name}`;
+      const hint = /also logs you out/;
+      const logoutRequests = () =>
+        byoa.requests.filter(({ request }) => request.case === "logout");
+
+      fireEvent.click(current.getByRole("button", { name: trigger }));
+      current.getByText(hint);
+      expect(logoutRequests()).toHaveLength(0);
+      fireEvent.click(
+        current.getByRole("button", { name: "Keep me logged in" }),
+      );
+      expect(current.queryByText(hint)).toBeNull();
+      expect(logoutRequests()).toHaveLength(0);
+      expect(current.getByRole<HTMLInputElement>("radio").checked).toBe(true);
+
+      fireEvent.click(current.getByRole("button", { name: trigger }));
+      fireEvent.click(current.getByRole("button", { name: "Log out" }));
+      expect(logoutRequests()).toHaveLength(1);
+      act(() =>
+        byoa.answer(lastRequest(byoa, "logout").id, {
+          case: "logout",
+          value: { status: loggedOutAgent(agent, options) },
+        }),
+      );
+      await current.findByText("Not logged in");
+      expect(current.getByRole<HTMLInputElement>("radio").checked).toBe(false);
+
+      fireEvent.click(current.getByRole("button", { name: `Log in, ${name}` }));
+      const login = lastRequest(byoa, "login");
+      expect(login.request.value).toMatchObject({ agent, method: methods[0] });
+      act(() =>
+        byoa.answer(login.id, {
+          case: "loginProgress",
+          value: { step },
+        }),
+      );
+      await current.findByText(progressText);
+      current.getByRole("button", { name: `Cancel, ${name}` });
+      act(() =>
+        byoa.answer(login.id, {
+          case: "login",
+          value: { status: ready },
+        }),
+      );
+      await current.findByText("Subscription");
+      expect(current.queryByText(hint)).toBeNull();
+      expect(
+        current.queryByRole("button", { name: "Keep me logged in" }),
+      ).toBeNull();
+      expect(current.queryByRole("button", { name: "Log out" })).toBeNull();
+
+      fireEvent.click(current.getByRole("button", { name: trigger }));
+      current.getByText(hint);
+      expect(logoutRequests()).toHaveLength(1);
+    },
+  );
+
+  test("discards open details when a refresh changes the agent state", async () => {
     const byoa = new FakeByoa();
-    byoa.onRequest = ({ id }) =>
-      byoa.answer(id, {
-        case: "logout",
-        value: { status: loggedOutAgent(Agent.CODEX) },
-      });
-    show(byoa, <AgentSetup defaultValue={Agent.CODEX} />);
+    const initial = byoa.agents;
+    show(byoa, <AgentSetup />);
     const codex = await row("Codex");
+    const openCode = await row("OpenCode");
+    const refresh = screen.getByRole("button", { name: "Check again" });
+    const install = "curl -fsSL https://opencode.ai/install | bash";
+
     fireEvent.click(codex.getByRole("button", { name: "Log out, Codex" }));
-    codex.getByText(/also logs you out of Codex in your terminal/);
-    expect(byoa.requests.some(({ request }) => request.case === "logout")).toBe(
-      false,
-    );
-    fireEvent.click(codex.getByRole("button", { name: "Log out" }));
+    codex.getByText(/also logs you out/);
+    fireEvent.click(openCode.getByRole("button", { name: "Set up, OpenCode" }));
+    openCode.getByText(install);
+    byoa.agents = [loggedOutAgent(Agent.CODEX), readyAgent(Agent.OPENCODE)];
+    fireEvent.click(refresh);
     await codex.findByText("Not logged in");
-    expect(codex.getByRole<HTMLInputElement>("radio").checked).toBe(false);
+    await openCode.findByText("Subscription");
+    expect(codex.queryByText(/also logs you out/)).toBeNull();
+    expect(openCode.queryByText(install)).toBeNull();
+
+    byoa.agents = initial;
+    fireEvent.click(refresh);
+    await codex.findByText("Plus plan, dana@example.com");
+    expect(codex.queryByText(/also logs you out/)).toBeNull();
+    expect(openCode.queryByText(install)).toBeNull();
+    codex.getByRole("button", { name: "Log out, Codex" });
+    openCode.getByRole("button", { name: "Set up, OpenCode" });
   });
 
   test("explains a problem of the command and recovers", async () => {
