@@ -1447,6 +1447,43 @@ describe("subscription checkout launch", () => {
     );
   });
 
+  for (const [action, pending] of [
+    [ptBR["subscription.start"], ""],
+    [ptBR["subscription.continueCheckout"], "&pending"],
+  ]) {
+    test(`opens checkout without URL.parse from ${action}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.addInitScript((origin) => {
+        if (location.origin === origin) {
+          Reflect.deleteProperty(URL, "parse");
+          localStorage.setItem("delino.language", "pt-BR");
+        }
+      }, new URL(app.baseUrl).origin);
+      const checkoutAddress = `${FIRST_CHECKOUT}?theme=dark&locale=en`;
+      await browser.route(`${FIRST_CHECKOUT}*`, (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: "<h1>Hosted checkout</h1>",
+        }),
+      );
+      await app.open(
+        `${FIXTURE}?checkout=hosted${pending}&checkout-url=${encodeURIComponent(checkoutAddress)}`,
+      );
+      await screen.getByRole("button", action).click();
+
+      await expect(
+        screen.getByRole("heading", "Hosted checkout"),
+      ).toBeVisible();
+      expect(await browser.evaluate(() => window.location.href)).toBe(
+        `${FIRST_CHECKOUT}?theme=dark&locale=pt`,
+      );
+    });
+  }
+
   test("drops a settled start error when payment access ends and not when it returns", async ({
     app,
     browser,
