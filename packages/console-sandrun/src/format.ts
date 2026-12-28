@@ -252,6 +252,14 @@ export function guestOsName(guestOs: GuestOs, t: Translate): string {
     : (GUEST_OS_NAMES[guestOs] ?? t(UNKNOWN));
 }
 
+/** Request states counted as running in the console summaries. */
+export const RUNNING_REQUEST_STATES: ReadonlySet<RequestState> = new Set([
+  RequestState.STARTING,
+  RequestState.RUNNING,
+  RequestState.PAUSING,
+  RequestState.RESUMING,
+]);
+
 /** Terminal request states. */
 export const TERMINAL_REQUEST_STATES: ReadonlySet<RequestState> = new Set([
   RequestState.ENDED,
