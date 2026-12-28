@@ -17,9 +17,10 @@ test("skip the server without a database before building", () => {
 
 test("run the Lino command and propagate its exit status", async () => {
   const env = { DATABASE_URL: "database" };
-  const status = await start(env, (target, args) => {
+  const status = await start(env, (target, args, buildFlags) => {
     assert.equal(target, "./servers/lino-api/cmd/lino-api");
     assert.deepEqual(args, ["-dev"]);
+    assert.deepEqual(buildFlags, ["-buildvcs=false"]);
     return 42;
   });
   assert.equal(status, 42);

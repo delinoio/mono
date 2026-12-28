@@ -19,9 +19,10 @@ test("run the SandFlow command and propagate its exit status", async () => {
   const env = { DATABASE_URL: "database" };
   const status = await start(
     env,
-    (target, args) => {
+    (target, args, buildFlags) => {
       assert.equal(target, "./servers/sandflow-api/cmd/sandflow-api");
       assert.deepEqual(args, ["-worker", "fixture-worker"]);
+      assert.deepEqual(buildFlags, ["-buildvcs=false"]);
       return 42;
     },
     () => "fixture-worker",
