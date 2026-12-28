@@ -8,6 +8,12 @@ import {
   BillingAccountRole,
   GetBillingAccountResponseSchema,
 } from "@delino/accounts-protos/v1/billing_account_pb";
+import {
+  BillingStatus,
+  BillingStatusReason,
+  ListLinkedOrganizationsResponseSchema,
+  ServiceId,
+} from "@delino/accounts-protos/v1/usage_pb";
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
@@ -47,6 +53,29 @@ async function intercept(
     GetPreferences: toBinary(
       GetPreferencesResponseSchema,
       create(GetPreferencesResponseSchema, { preferences: {} }),
+    ),
+    ListLinkedOrganizations: toBinary(
+      ListLinkedOrganizationsResponseSchema,
+      create(ListLinkedOrganizationsResponseSchema, {
+        linkedOrganizations: [
+          {
+            organizationId: "suspended-team-id",
+            organizationName: "Suspended team",
+            organizationSlug: "suspended-team",
+            service: ServiceId.OWNSAND,
+            status: {
+              status: BillingStatus.SUSPENDED,
+              reason: BillingStatusReason.NO_ACTIVE_SUBSCRIPTION,
+            },
+          },
+          {
+            organizationId: "active-team-id",
+            organizationName: "Active team",
+            service: ServiceId.SANDRUN,
+            status: { status: BillingStatus.ALLOWED },
+          },
+        ],
+      }),
     ),
   };
   await browser.route(`${API_ORIGIN}/**`, async (route) => {
@@ -100,6 +129,113 @@ describe("narrow account layouts", () => {
       await expect.poll(() => pageOverflow(browser)).toBe(0);
       await app.screenshot(`breadcrumb-${section}-320px`);
     });
+  }
+
+  for (const [language, widths, labels] of [
+    [
+      "ja",
+      [320, 360, 414],
+      {
+        list: "連携済みの組織",
+        status: "利用停止中：有効なサブスクリプションがありません",
+        ending: "ありません",
+        active: "有効",
+        link: "OwnSand で開く →",
+      },
+    ],
+    [
+      "en",
+      [320],
+      {
+        list: "Linked organizations",
+        status: "Suspended: No active subscription",
+        ending: "No active subscription",
+        active: "Active",
+        link: "Open in OwnSand →",
+      },
+    ],
+  ] as const) {
+    for (const width of widths) {
+      test(`shows the full ${language} organization suspension reason at ${width}px`, async ({
+        app,
+        browser,
+        screen,
+      }) => {
+        await intercept(browser, app.baseUrl);
+        await browser.setViewport({ width, height: 800 });
+        await browser.emulateMedia({ reducedMotion: "reduce" });
+        await app.open(`${ACCOUNT_PATH}/organizations`);
+        if (language === "ja") {
+          await screen.getByRole("combobox", "Language").first().click();
+          await screen.getByRole("option", "日本語").click();
+        }
+        const list = screen.getByRole("list", labels.list);
+        await expect(
+          list.getByText(labels.status, { exact: true }),
+        ).toBeVisible();
+        await expect(
+          list.getByText(labels.active, { exact: true }),
+        ).toHaveAttribute("data-variant", "success");
+        await expect(
+          list.getByText("OwnSand", { exact: true }),
+        ).toHaveAttribute("data-variant", "neutral");
+        await expect(
+          list.getByText("suspended-team", { exact: true }),
+        ).toBeVisible();
+        await expect(list.getByRole("link", labels.link)).toHaveAttribute(
+          "href",
+          "https://console.delino.io/orgs/suspended-team-id/ownsand/settings",
+        );
+
+        const listSelector = `ul.list[aria-label="${labels.list}"]`;
+        await scrollToCenter(browser, listSelector);
+        const overflow = await browser.evaluate(
+          async ({ listSelector, ending }) => {
+            await document.fonts.ready;
+            const list = document.querySelector(listSelector)!;
+            const badge = list.querySelector('[data-variant="danger-subtle"]')!;
+            const listRect = list.getBoundingClientRect();
+            const badgeRect = badge.getBoundingClientRect();
+            const left = Math.max(0, listRect.left, badgeRect.left);
+            const right = Math.min(innerWidth, listRect.right, badgeRect.right);
+            const top = Math.max(0, listRect.top, badgeRect.top);
+            const bottom = Math.min(
+              innerHeight,
+              listRect.bottom,
+              badgeRect.bottom,
+            );
+            const range = document.createRange();
+            range.selectNodeContents(badge);
+            const clippedPixels = () => {
+              const rects = [...range.getClientRects()];
+              if (rects.length === 0) throw new Error("Missing badge text");
+              return Math.max(
+                0,
+                ...rects.map((rect) =>
+                  Math.max(
+                    left - rect.left,
+                    rect.right - right,
+                    top - rect.top,
+                    rect.bottom - bottom,
+                  ),
+                ),
+              );
+            };
+            const fullText = clippedPixels();
+            const text = badge.firstChild as Text;
+            range.setStart(text, text.length - ending.length);
+            return { fullText, ending: clippedPixels() };
+          },
+          { listSelector, ending: labels.ending },
+        );
+        await app.screenshot(`organization-suspension-${language}-${width}px`);
+        await test.step(`Full label overflows by ${overflow.fullText} CSS px and the ending by ${overflow.ending} CSS px`, () => {
+          expect(overflow.fullText).toBeLessThanOrEqual(0.5);
+          expect(overflow.ending).toBeLessThanOrEqual(0.5);
+        });
+        await expect.poll(() => pageOverflow(browser)).toBe(0);
+      });
+    }
   }
 
   test("shows how to unlink personal billing before deletion", async ({

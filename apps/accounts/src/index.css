@@ -553,6 +553,15 @@ h1[tabindex="-1"]:focus {
   gap: 8px;
 }
 
+/* Let long localized billing reasons wrap inside the clipped list. */
+.linked-organization-status {
+  min-width: 0;
+  padding-block: 3px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .member-actions,
 .member-actions > .dui-text-field {
   min-width: 0;
