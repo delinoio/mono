@@ -3845,6 +3845,49 @@ describe("chat view", () => {
     ).toBeTruthy();
   });
 
+  test("replaces the chat with the not-found notice when the stream reports a missing session", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let caughtUp = false;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        // The session is gone once the stream reported it: a metadata read
+        // after that fails like the server does for a deleted session.
+        if (method.name === "GetSession" && caughtUp) {
+          throw new ConnectError("gone", Code.NotFound);
+        }
+        return base.unary(method, ...rest);
+      },
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              yield message;
+              if ((message as WatchSessionResponse).event.case === "caughtUp") {
+                caughtUp = true;
+                throw new ConnectError("gone", Code.NotFound);
+              }
+            }
+          })(),
+        };
+      },
+    };
+    renderConsole(chatPath, { transport });
+    expect(
+      await screen.findByText(
+        "This item was not found, or you no longer have access to it. (not_found)",
+      ),
+    ).toBeTruthy();
+    // No permission, Stop, Send or option action stays on the missing session.
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Options" })).toBeNull();
+  });
+
   test("shows every kind of transcript event", async () => {
     renderConsole(chatPath);
     const transcript = await screen.findByRole("region", {
@@ -6068,8 +6111,17 @@ describe("chat view", () => {
   describe("a delete whose reply is held after the session is gone", () => {
     // The mock removes the session, then holds the reply. A metadata read in
     // between reports not_found and unmounts the chat view.
-    async function startHeldDelete() {
+    async function startHeldDelete({
+      dismissBeforeRemoval = false,
+    }: { dismissBeforeRemoval?: boolean } = {}) {
       const base = createMockTransport({ agentStepMs: 5 });
+      // The live stream reports not_found as soon as the mock removes the
+      // session, which unmounts the chat like the metadata read below. A test
+      // that needs the open dialog after the removal dismisses it before.
+      let openRemoval: () => void = () => {};
+      const removalAllowed = new Promise<void>((resolve) => {
+        openRemoval = resolve;
+      });
       let release: () => void = () => {};
       const held = new Promise<void>((resolve) => {
         release = resolve;
@@ -6084,6 +6136,7 @@ describe("chat view", () => {
           if (method.name !== "DeleteSession") {
             return base.unary(method, ...rest);
           }
+          await removalAllowed;
           const response = await base.unary(method, ...rest);
           removed();
           await held;
@@ -6105,6 +6158,14 @@ describe("chat view", () => {
       await click(
         within(dialog).getByRole("button", { name: "Delete session" }),
       );
+      if (dismissBeforeRemoval) {
+        const open = screen.getByRole("alertdialog");
+        await act(async () => fireEvent.keyDown(open, { key: "Escape" }));
+        await waitFor(() =>
+          expect(screen.queryByRole("alertdialog")).toBeNull(),
+        );
+      }
+      openRemoval();
       await removedOnServer;
       return { calls, queryClient, sessionKey, release };
     }
@@ -6136,10 +6197,9 @@ describe("chat view", () => {
     });
 
     test("keeps the route when the confirmation was dismissed", async () => {
-      const { queryClient, sessionKey, release } = await startHeldDelete();
-      const dialog = screen.getByRole("alertdialog");
-      await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
-      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      const { queryClient, sessionKey, release } = await startHeldDelete({
+        dismissBeforeRemoval: true,
+      });
       await act(async () => release());
       await settle();
       await failMetadataRead(queryClient, sessionKey);
