@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import { timestampFromMs, timestampMs } from "@bufbuild/protobuf/wkt";
 import type { Transport } from "@connectrpc/connect";
 import {
   callUnaryMethod,
@@ -45,6 +45,7 @@ import {
   trimDisplayName,
   validateDisplayName,
 } from "../name.ts";
+import { useExpiryClock } from "../use-expiry-clock.ts";
 
 enum ApiKeyFilter {
   All = "all",
@@ -54,6 +55,20 @@ enum ApiKeyFilter {
 /** Expiry choices of a new key, in days; 0 means no expiry. */
 export const EXPIRY_DAYS = [30, 90, 365, 0] as const;
 const DAY_MS = 24 * 3600 * 1000;
+
+/**
+ * The state of a key at `now`. The server reports a key as expired only when
+ * the list is read, so a key whose expiry passes while the page is open
+ * counts as expired from that moment, as the server rule does: at or past
+ * its expiry.
+ */
+function effectiveKeyState(key: ApiKey, now: number): ApiKeyState {
+  return key.state === ApiKeyState.ACTIVE &&
+    key.expiresAt !== undefined &&
+    timestampMs(key.expiresAt) <= now
+    ? ApiKeyState.EXPIRED
+    : key.state;
+}
 
 function keyNameAndPrefix(key: ApiKey) {
   // Compare the name as the user sees it: the row text and the accessible
@@ -161,9 +176,16 @@ export function ApiKeysPage() {
   // open confirmation.
   const [revoking, setRevoking] = useState<ApiKey>();
   const keys = list.data?.pages.flatMap((p) => p.apiKeys) ?? [];
+  const now = useExpiryClock(
+    keys.flatMap((k) =>
+      k.state === ApiKeyState.ACTIVE && k.expiresAt !== undefined
+        ? [timestampMs(k.expiresAt)]
+        : [],
+    ),
+  );
   const visibleKeys =
     filter === ApiKeyFilter.Active
-      ? keys.filter((k) => k.state === ApiKeyState.ACTIVE)
+      ? keys.filter((k) => effectiveKeyState(k, now) === ApiKeyState.ACTIVE)
       : keys;
   const labelCounts = new Map<string, number>();
   for (const key of keys) {
@@ -228,16 +250,16 @@ export function ApiKeysPage() {
                 <ul className="list" aria-label={t("apiKeys.title")}>
                   {visibleKeys.map((k) => {
                     const showId = hasCollision(k);
+                    const state = effectiveKeyState(k, now);
                     return (
                       <li
                         key={k.apiKeyId}
                         className="list-row"
-                        data-key-state={k.state}
+                        data-key-state={state}
                       >
                         <div className="list-main">
                           <span className="list-title api-key-title">
-                            {k.name} ·{" "}
-                            {t(enumLabel(labels.apiKeyState, k.state))}
+                            {k.name} · {t(enumLabel(labels.apiKeyState, state))}
                           </span>
                           <span className="muted">
                             <code>{k.displayPrefix}…</code> ·{" "}
@@ -263,8 +285,8 @@ export function ApiKeysPage() {
                             </span>
                           ) : null}
                         </div>
-                        {k.state === ApiKeyState.ACTIVE ||
-                        k.state === ApiKeyState.EXPIRED ? (
+                        {state === ApiKeyState.ACTIVE ||
+                        state === ApiKeyState.EXPIRED ? (
                           <Button
                             aria-label={t("apiKeys.revokeAction", {
                               name: k.name,
