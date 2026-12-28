@@ -22,6 +22,7 @@ The [mobile share page](servers-lino-api-foundation.md#mobile-sharing) uses a se
 - Timestamps are protobuf timestamps. Messages distinguish user words and assistant responses. Memory fields separate original material, optional extracted text (up to 8192 UTF-8 bytes), editable notes, inferences and evidence for a search result.
 - The pending count includes turns with sessions. The running count reports turns with a SandCrew session ID. The blocked reason describes the first pending problem. The model and research counters report reservations since midnight UTC.
 - Invalid arguments, missing resources and conflicting request IDs use the Connect codes `invalid_argument`, `not_found` and `already_exists`. Unauthorized callers receive `unauthenticated` or `permission_denied`.
+- The [Lino request limits](servers-lino-api-foundation.md#request-limits) return `resource_exhausted` (HTTP 429 for unary Connect) with an empty `delino.lino.v1.RateLimitDetail`. Clients identify these rejections by the detail because other failures can use the same code.
 
 ## Storage
 

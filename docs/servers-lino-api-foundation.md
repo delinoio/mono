@@ -32,6 +32,14 @@ The public GET endpoint `/share/config.json` returns only the tenant origin and 
 - `SaveMemory`, `GetMemory`, `ListMemories`, `UpdateMemory` and `DeleteMemory` manage the owner's private evidence. A save alone requests no action. Update replaces the user note and related IDs while preserving the original. The client removes an unwanted link by omitting its ID.
 - New entities and idempotency keys use UUID v7. Invalid requests, absent records and reused IDs with a different payload return Connect errors. A missed check remains distinct from a successful check that found no change.
 
+### Request limits
+
+After authentication, all RPCs count against 120 requests per minute per Logto subject, with a burst of 60. The app and the share page share the same allowance for the same subject. Unauthenticated and unauthorized calls do not consume it.
+
+The service allows two large uploads and two large downloads per subject, and eight of each across the service. Uploads take a slot before the service reads a body larger than 1 MiB or a body with an unknown length or non-identity HTTP or gRPC encoding. A `GetMemory` download takes a slot if the owner's original exceeds 1 MiB. The service checks ownership and size before fetching the bytes. An absent or unowned item returns `not_found`.
+
+Transfers hold their slots until the handler finishes writing the response or returns on cancellation. These limits apply within the single API process. Requests that exceed a limit receive `resource_exhausted` with `delino.lino.v1.RateLimitDetail` immediately, with no queue or change to stored data.
+
 ## Storage
 
 PlanetScale Postgres stores the serialized assistant state in an owner row. A transaction locks the row before every change and records the next wake time with the new state. Receipts keep the request ID, payload digest and timestamp after messages leave the conversation window. Editing or deleting a memory and changing its dependent tasks happen in the same transaction.
@@ -48,7 +56,7 @@ Only a verified Logto user access token grants access. The subject comes from th
 
 ## Logging
 
-Structured logs record startup, shutdown, migration and worker failures. They omit secrets, user content, file names, prompts, model output, and database and RPC error text that could carry these values.
+Structured logs record startup, shutdown, migration and worker failures. Rate-limit logs identify only the limit kind. Logs omit secrets, user content, file names, prompts, model output, and database and RPC error text that could carry these values.
 
 ## Build and Test
 
