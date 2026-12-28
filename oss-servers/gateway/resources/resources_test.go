@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"testing"
@@ -289,6 +290,65 @@ func TestNoExpiryExtension(t *testing.T) {
 	result(t, &s, g, read, "a", `{"id":"raw","expires_at":1900000000}`)
 	if _, err := s.Prepare(g, "GET", "/v1/files/"+file, "", nil, alice.Expires); err != ErrUnavailable {
 		t.Fatal(err)
+	}
+}
+
+func TestMissingSubresourceKeepsParent(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, suffix string
+		kind                 Kind
+	}{
+		{"file content", http.MethodGet, "/content", File},
+		{"video content", http.MethodGet, "/content", Video},
+		{"response input items", http.MethodGet, "/input_items", Response},
+		{"response cancel", http.MethodPost, "/cancel", Response},
+		{"batch cancel", http.MethodPost, "/cancel", Batch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var s State
+			const account, upstream = "shared", "upstream-id"
+			body := "{}"
+			if tc.kind == Batch {
+				input := create(t, &s, alice, File, account, "input-file")
+				body = fmt.Sprintf(`{"input_file_id":%q}`, input)
+			}
+			q := prepare(t, &s, alice, http.MethodPost, string(tc.kind), body)
+			created := result(t, &s, alice, q, account, `{"id":"upstream-id","status":"completed"}`)
+			parent := string(tc.kind) + "/" + created["id"].(string)
+			upstreamParent := string(tc.kind) + "/" + upstream
+			for _, status := range []int{http.StatusNotFound, http.StatusGone} {
+				sub := prepare(t, &s, alice, tc.method, parent+tc.suffix, "")
+				s.Unavailable(sub, account, status)
+				get := prepare(t, &s, alice, http.MethodGet, parent, "")
+				if get.Path != upstreamParent || get.Account != account {
+					t.Fatalf("parent after child status %d: path %q, account %q", status, get.Path, get.Account)
+				}
+			}
+			if tc.kind == Response || tc.kind == File {
+				deletion := prepare(t, &s, alice, http.MethodDelete, parent, "")
+				result(t, &s, alice, deletion, account, `{"id":"upstream-id","deleted":true}`)
+				if _, err := s.Prepare(alice, http.MethodGet, parent, "", nil, now); err != ErrUnavailable {
+					t.Fatalf("parent lookup after successful DELETE: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestMissingDirectResourceRetiresMapping(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		for _, status := range []int{http.StatusNotFound, http.StatusGone} {
+			t.Run(fmt.Sprintf("%s/%d", method, status), func(t *testing.T) {
+				var s State
+				id := create(t, &s, alice, File, "shared", "upstream")
+				path := string(File) + "/" + id
+				q := prepare(t, &s, alice, method, path, "")
+				s.Unavailable(q, "shared", status)
+				if _, err := s.Prepare(alice, http.MethodGet, path, "", nil, now); err != ErrUnavailable {
+					t.Fatalf("parent lookup after %s %d: %v", method, status, err)
+				}
+			})
+		}
 	}
 }
 

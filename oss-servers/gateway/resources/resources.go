@@ -85,6 +85,7 @@ type Request struct {
 	kind           Kind
 	refs, cursors  []string
 	binary         bool
+	subresource    bool
 }
 
 func newID(k Kind, now time.Time) string {
@@ -374,6 +375,7 @@ func (s *State) Prepare(g Grant, method, path, query string, body []byte, now ti
 				default:
 					return Request{}, ErrInvalid
 				}
+				q.subresource = true
 				q.Path += "/" + sub
 			}
 		} else if method == http.MethodGet && (k == Batch || k == File) {
@@ -535,9 +537,11 @@ func (s *State) Revalidate(g Grant, q Request, account string, now time.Time) er
 }
 
 // Unavailable retires a direct mapping after its provider confirms it is
-// gone. A failed follow-up or empty page cannot invalidate an input resource.
+// gone. A failure on a subresource does not establish that its parent is gone.
 func (s *State) Unavailable(q Request, account string, status int) {
-	if q.id != "" && q.Account == account && (status == http.StatusNotFound || status == http.StatusGone) {
+	if q.id != "" && !q.subresource && q.Account == account &&
+		(q.method == http.MethodGet || q.method == http.MethodDelete) &&
+		(status == http.StatusNotFound || status == http.StatusGone) {
 		delete(s.Records, q.id)
 	}
 }
