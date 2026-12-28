@@ -56,6 +56,8 @@ export function browserTransport() {
     removedAgentMode: () => mockSetting("sandcrew.mock-removed-agent-mode"),
     disallowedRunnerProfile: () =>
       mockSetting("sandcrew.mock-disallowed-runner-profile"),
+    adminAllowedRunnerProfile: () =>
+      mockSetting("sandcrew.mock-admin-allowed-runner-profile"),
     removedSessionSecret: () =>
       mockSetting("sandcrew.mock-removed-session-secret"),
   });
