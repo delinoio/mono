@@ -383,8 +383,63 @@ test("invalid JSON names its field in the selected language", async () => {
       korean["policyForm.limitsJson"]!,
     ),
   );
+  form.type(korean["policyForm.limitsJson"]!, '{"Budget":9007199254740993}');
+  confirm();
+  expect(form.alert()).toBe(
+    korean["policyForm.enterSafeIntegersIn"]!.replace(
+      "{label}",
+      korean["policyForm.limitsJson"]!,
+    ).replace("{max}", "9007199254740991"),
+  );
   expect(form.reads.length).toBe(reads);
   expect(form.sent).toEqual([]);
+});
+
+test.each([
+  ['{"Tokens":9007199254740993}'],
+  ['{"Budget":9007199254740992}'],
+  ['{"Windows":[{"Amount":9007199254740993}]}'],
+])("an unsafe limit in %s cannot switch modes or submit", async (json) => {
+  const form = await openForm({ workspace: record() });
+  form.mode("Advanced JSON");
+  form.type("Limits (JSON)", json);
+  const reads = form.reads.length;
+  const error =
+    "Use whole numbers no larger than 9007199254740991 in Limits (JSON).";
+
+  form.mode("Guided");
+  expect(form.alert()).toBe(error);
+  expect(form.field("Limits (JSON)").value).toBe(json);
+
+  fireEvent.click(form.field("Replace the selected policy"));
+  fireEvent.click(form.dialog.getByRole("button", { name: "Replace policy" }));
+  expect(form.alert()).toBe(error);
+  expect(form.field("Limits (JSON)").value).toBe(json);
+  expect(form.reads.length).toBe(reads);
+  expect(form.sent).toEqual([]);
+});
+
+test("the largest safe limits survive mode switches and submit exactly", async () => {
+  const form = await openForm({ workspace: record() });
+  form.mode("Advanced JSON");
+  form.type("Limits (JSON)", '{"Budget":9007199254740993}');
+  form.mode("Guided");
+  expect(form.alert()).toBeDefined();
+
+  const max = Number.MAX_SAFE_INTEGER;
+  const limits = {
+    Tokens: max,
+    Budget: max,
+    Windows: [{ Period: "daily", Amount: max, Action: "block" }],
+  };
+  form.type("Limits (JSON)", JSON.stringify(limits));
+  form.mode("Guided");
+  expect(form.alert()).toBeUndefined();
+  expect(form.field("Budget (micro-USD)").value).toBe(String(max));
+  expect(form.field("Token cap (optional)").value).toBe(String(max));
+  form.mode("Advanced JSON");
+  expect(JSON.parse(form.field("Limits (JSON)").value)).toEqual(limits);
+  expect((await form.submit()).Limits).toEqual(limits);
 });
 
 test.each([
