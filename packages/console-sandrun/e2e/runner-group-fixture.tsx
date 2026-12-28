@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import "delino-ui/styles.css";
 import "../src/index.css";
-import { Code } from "@connectrpc/connect";
+import { Code, createClient } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import { StrictMode } from "react";
@@ -14,7 +14,8 @@ import { createMockTransport, MOCK_IDS } from "../src/mock/mock-api.ts";
 import { runnerGroupFixture } from "./runner-group-transport.ts";
 
 const queryClient = createQueryClient();
-const fixture = runnerGroupFixture(createMockTransport());
+const mock = createMockTransport();
+const fixture = runnerGroupFixture(mock);
 const queryKey = createConnectQueryKey({
   schema: GitHubService.method.listGitHubRunnerGroups,
   cardinality: undefined,
@@ -33,6 +34,12 @@ function holdRefresh() {
   };
 }
 
+/** Applies a change that another administrator made, then refreshes the page. */
+async function refreshAfter(change: () => Promise<unknown> | void) {
+  await change();
+  await queryClient.refetchQueries({ type: "active" });
+}
+
 declare global {
   interface Window {
     sandrunRunnerGroupFixture: {
@@ -41,6 +48,9 @@ declare global {
       holdRefresh: typeof holdRefresh;
       releaseRefresh?: ReturnType<typeof holdRefresh>;
       updates: typeof fixture.updates;
+      setGroups: (ids?: readonly bigint[]) => Promise<void>;
+      setCurrentGroup: (groupId: bigint) => Promise<void>;
+      renameLogin: (login: string) => Promise<void>;
     };
   }
 }
@@ -48,6 +58,22 @@ window.sandrunRunnerGroupFixture = {
   holdLists: fixture.holdLists,
   holdRefresh,
   updates: fixture.updates,
+  // The server no longer has these groups, but cached lists still offer them.
+  async setGroups(ids) {
+    fixture.setGroups(ids);
+  },
+  // Another administrator sets the installation's group, then the page refreshes.
+  setCurrentGroup: (groupId) =>
+    refreshAfter(() =>
+      createClient(GitHubService, mock).updateGitHubInstallation({
+        organizationId: MOCK_IDS.acme,
+        installationId: MOCK_IDS.installation,
+        githubRunnerGroupId: groupId,
+      }),
+    ),
+  // GitHub renames the organization, then the page refreshes.
+  renameLogin: (login) =>
+    refreshAfter(() => fixture.renameLogin(MOCK_IDS.installation, login)),
 };
 
 window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/integrations`);

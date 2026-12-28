@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import type {
+  ListGitHubInstallationsResponse,
   ListGitHubRunnerGroupsResponse,
   UpdateGitHubInstallationRequest,
 } from "@delino/sandrun-protos/v1/github_pb";
@@ -13,6 +14,7 @@ interface HeldListRequests {
 export function runnerGroupFixture(base: Transport) {
   let groupIds: readonly bigint[] | undefined;
   let failure: Code | undefined;
+  let renamedLogin: { installationId: string; login: string } | undefined;
   let heldLists: HeldListRequests | undefined;
   const updates: UpdateGitHubInstallationRequest[] = [];
 
@@ -32,6 +34,20 @@ export function runnerGroupFixture(base: Transport) {
             Code.InvalidArgument,
           );
         }
+      }
+      if (method.name === "ListGitHubInstallations") {
+        const response = await base.unary(method, ...args);
+        const rename = renamedLogin;
+        if (rename !== undefined) {
+          for (const installation of (
+            response.message as ListGitHubInstallationsResponse
+          ).installations) {
+            if (installation.installationId === rename.installationId) {
+              installation.githubAccountLogin = rename.login;
+            }
+          }
+        }
+        return response;
       }
       if (method.name !== "ListGitHubRunnerGroups") {
         return base.unary(method, ...args);
@@ -61,6 +77,9 @@ export function runnerGroupFixture(base: Transport) {
     updates,
     setGroups(ids?: readonly bigint[]) {
       groupIds = ids;
+    },
+    renameLogin(installationId: string, login: string) {
+      renamedLogin = { installationId, login };
     },
     fail(code?: Code) {
       failure = code;
