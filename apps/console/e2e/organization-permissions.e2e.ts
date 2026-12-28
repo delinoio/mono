@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, test } from "@e2e-dev/web";
+import { expect } from "e2e";
+import { waitForCompactTopBar } from "./compact-top-bar.ts";
+
+const path = "/acme/settings/permissions";
+
+describe("Organization permissions", () => {
+  test("keep horizontal overflow inside the permission matrix", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const matrix = screen.getByRole("region", "Permissions");
+    await browser.setViewport({ width: 901, height: 844 });
+    await app.open(path);
+    await expect(matrix.getByRole("combobox", "Gateway Cloud")).toBeVisible();
+
+    for (const width of [901, 900, 768, 761]) {
+      await browser.setViewport({ width, height: 844 });
+      if (width <= 900) await waitForCompactTopBar(browser);
+
+      const layout = await browser.evaluate(() => {
+        const region = document.querySelector<HTMLElement>(
+          ".console-permissions-region",
+        );
+        if (!region) throw new Error("Missing permission matrix");
+        window.scrollTo(10_000, 0);
+        region.scrollLeft = region.scrollWidth;
+        return {
+          viewport: document.documentElement.clientWidth,
+          document: document.documentElement.scrollWidth,
+          pageScroll: window.scrollX,
+          matrixScroll: region.scrollLeft,
+        };
+      });
+      expect(layout.viewport).toBe(width);
+      expect(layout.document, `${width}px document width`).toBe(width);
+      expect(layout.pageScroll, `${width}px page scroll`).toBe(0);
+      expect(layout.matrixScroll, `${width}px matrix scroll`).toBeGreaterThan(
+        0,
+      );
+    }
+
+    await browser.setViewport({ width: 760, height: 844 });
+    await expect(matrix).toHaveCount(0);
+    await expect(screen.getByRole("combobox", "Gateway Cloud")).toBeVisible();
+  });
+
+  test("reach the last permission control with the keyboard", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 901, height: 844 });
+    await app.open(path);
+    const matrix = screen.getByRole("region", "Permissions");
+    const lastRole = matrix.getByRole("combobox", "Gateway Cloud");
+    await expect(lastRole).toBeVisible();
+
+    await browser.evaluate(() => {
+      document
+        .querySelector<HTMLElement>(".console-permissions-region")
+        ?.focus();
+      return null;
+    });
+    await expect(matrix).toBeFocused();
+    for (let column = 0; column < 5; column++) {
+      await browser.keyboard.press("Tab");
+    }
+    await expect(lastRole).toBeFocused();
+    await browser.keyboard.press("Enter");
+    await expect(screen.getByRole("option", "Admin")).toBeVisible();
+  });
+});

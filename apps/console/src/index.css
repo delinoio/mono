@@ -742,6 +742,8 @@ a:where(:not(.dui-button)):focus-visible {
 
 /* Permissions Matrix Table */
 .console-permissions-region {
+  /* Keep the visually hidden select labels inside the table's scroll area. */
+  position: relative;
   padding: 0;
 }
 
