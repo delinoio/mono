@@ -78,11 +78,10 @@ func TestRunServersSkipsCanceledStartup(t *testing.T) {
 			if srv.BaseContext != nil {
 				t.Error("public server started after startup cancellation")
 			}
-			dialer := net.Dialer{Timeout: listenerProbeTimeout}
-			if refused, err := probeTCPRefusal(listener.Addr().String(), dialer.Dial); err != nil {
+			if closed, err := listenerClosed(listener); err != nil {
 				t.Error(err)
-			} else if !refused {
-				t.Error("public listener accepted a connection after canceled startup")
+			} else if !closed {
+				t.Error("public listener is open after canceled startup")
 			}
 			output := logs.String()
 			if tt.cancelOnStart {
@@ -279,7 +278,6 @@ func TestRunServersWaitsForBillingWorker(t *testing.T) {
 // worker stand-in and a metrics listener under the control of the test.
 type backgroundRig struct {
 	cancel        context.CancelFunc
-	publicAddr    string
 	logs          *syncBuffer
 	workerStarted chan struct{}
 	workerStopped atomic.Bool
@@ -301,7 +299,6 @@ func startBackgroundRigWithListener(t *testing.T, listener net.Listener, serveMe
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	rig := &backgroundRig{
 		cancel:        cancel,
-		publicAddr:    listener.Addr().String(),
 		logs:          logs,
 		workerStarted: make(chan struct{}),
 		result:        make(chan error, 1),
@@ -349,7 +346,8 @@ func permanentAcceptMetrics(t *testing.T) func(context.Context) error {
 // metrics listener that fails after a successful bind stops the public server
 // without any signal or public listener failure and reports the original error.
 func TestRunServersShutsDownOnTerminalMetricsListenerError(t *testing.T) {
-	rig := startBackgroundRig(t, permanentAcceptMetrics(t))
+	listener := newTestListener(t)
+	rig := startBackgroundRigWithListener(t, listener, permanentAcceptMetrics(t))
 
 	err := rig.await(t)
 	if !errors.Is(err, errMetricsAccept) {
@@ -358,12 +356,10 @@ func TestRunServersShutsDownOnTerminalMetricsListenerError(t *testing.T) {
 	if !rig.workerStopped.Load() {
 		t.Error("runServers returned before the billing worker finished its in-progress work")
 	}
-	dialer := net.Dialer{Timeout: listenerProbeTimeout}
-	refused, err := probeTCPRefusal(rig.publicAddr, dialer.Dial)
-	if err != nil {
+	if closed, err := listenerClosed(listener); err != nil {
 		t.Errorf("after runServers returned: %v", err)
-	} else if !refused {
-		t.Errorf("public listener at %s still accepts connections after runServers returned", rig.publicAddr)
+	} else if !closed {
+		t.Errorf("public listener at %s is open after runServers returned", listener.Addr())
 	}
 	logs := rig.logs.String()
 	for _, want := range []string{"metrics_listener_failed", "server_shutdown_started", "server_shutdown_completed", errMetricsAccept.Error()} {
