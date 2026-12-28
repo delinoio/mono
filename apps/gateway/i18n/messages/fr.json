@@ -678,6 +678,7 @@
   "usage.from": "Du",
   "usage.until": "Au",
   "usage.groupBy": "Grouper par",
+  "usage.groupNotRecorded": "Non renseigné",
   "usage.loading": "Chargement…",
   "usage.apply": "Appliquer",
   "usage.completeFrom": "Saisissez la date et l’heure de début complètes ou videz le champ.",

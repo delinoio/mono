@@ -678,6 +678,7 @@
   "usage.from": "Von",
   "usage.until": "Bis",
   "usage.groupBy": "Gruppieren nach",
+  "usage.groupNotRecorded": "Nicht erfasst",
   "usage.loading": "Wird geladen…",
   "usage.apply": "Anwenden",
   "usage.completeFrom": "Geben Sie das Startdatum und die Startzeit vollständig ein oder leeren Sie das Feld.",

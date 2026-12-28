@@ -678,6 +678,7 @@
   "usage.from": "From",
   "usage.until": "Until",
   "usage.groupBy": "Group by",
+  "usage.groupNotRecorded": "Not recorded",
   "usage.loading": "Loading…",
   "usage.apply": "Apply",
   "usage.completeFrom": "Enter a complete From date and time, or clear the field.",

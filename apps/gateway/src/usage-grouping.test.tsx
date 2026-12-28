@@ -112,14 +112,14 @@ test("the Usage breakdown groups loaded records by the selected dimension", asyn
   expectGroups("customer", [
     ["acme", "2", "40", "$0.004"],
     ["globex", "1", "20", "$0.002"],
-    ["unknown", "1", "5", "$0.0005"],
+    ["Not recorded", "1", "5", "$0.0005"],
   ]);
   expect(screen.getByText("Across 3 customers")).toBeTruthy();
   expectGroups("run", [
     ["run-3", "1", "30", "$0.003"],
     ["run-2", "1", "20", "$0.002"],
     ["run-1", "1", "10", "$0.001"],
-    ["unknown", "1", "5", "$0.0005"],
+    ["Not recorded", "1", "5", "$0.0005"],
   ]);
   expect(screen.getByText("Across 4 runs")).toBeTruthy();
   expectGroups("model", [
@@ -168,7 +168,7 @@ test("the rows follow Group by after Apply", async () => {
       .slice(1)
       .map((row) => within(row).getAllByRole("cell")[0].textContent);
   const expectProviders = () => {
-    expect(keys()).toEqual(["openai", "anthropic", "unknown"]);
+    expect(keys()).toEqual(["openai", "anthropic", "Not recorded"]);
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
       "Spend by provider",
     );
@@ -189,7 +189,74 @@ test("the rows follow Group by after Apply", async () => {
   expectProviders();
 
   select("customer");
-  expect(keys()).toEqual(["unknown"]);
+  expect(keys()).toEqual(["Not recorded"]);
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(keys()).toEqual(["from-report"]));
+});
+
+test("the Usage breakdown keeps missing values separate from a customer named unknown", async () => {
+  const records = [
+    { Model: "fixture", Usage: { Input: 2 }, MicroUSD: 300_000 },
+    { Model: "fixture", Customer: "", Usage: { Input: 3 }, MicroUSD: 200_000 },
+    {
+      Model: "fixture",
+      Customer: "unknown",
+      Provider: "local",
+      Usage: { Input: 1 },
+      MicroUSD: 100_000,
+    },
+  ];
+  const missing = { Requests: 2, Tokens: 5, MicroUSD: 500_000 };
+  const named = { Requests: 1, Tokens: 1, MicroUSD: 100_000 };
+  const report = rs.fn(() => ({
+    Requests: 3,
+    Tokens: 6,
+    MicroUSD: 600_000,
+    Groups: { "": missing, unknown: named },
+  }));
+  openUsage(records, report);
+
+  const select = (dimension: string) =>
+    fireEvent.change(screen.getByLabelText("Group by"), {
+      target: { value: dimension },
+    });
+  const expectRow = (
+    label: string,
+    share: string,
+    [requestCount, tokenCount, formattedCost]: [string, string, string],
+  ) => {
+    const row = screen.getByRole("cell", { name: label }).closest("tr")!;
+    const [name, requests, tokens, percentage, cost] = within(row)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent);
+    expect([name, requests, tokens, percentage, cost]).toEqual([
+      label,
+      requestCount,
+      tokenCount,
+      `${share}%`,
+      formattedCost,
+    ]);
+    expect(
+      within(row).getByRole("meter", { name: `${label} share ${share}%` }),
+    ).toBeTruthy();
+  };
+  const expectCustomerGroups = () => {
+    expectRow("Not recorded", "83.3", ["2", "5", "$0.50"]);
+    expectRow("unknown", "16.7", ["1", "1", "$0.10"]);
+  };
+
+  await screen.findByRole("region", { name: "Usage breakdown table" });
+  select("customer");
+  expectCustomerGroups();
+
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await screen.findByRole("button", { name: "Apply" });
+  expect(report).toHaveBeenCalledWith({ GroupBy: "customer" });
+  expectCustomerGroups();
+
+  select("provider");
+  expectRow("Not recorded", "83.3", ["2", "5", "$0.50"]);
+  expectRow("local", "16.7", ["1", "1", "$0.10"]);
+  select("customer");
+  expectCustomerGroups();
 });

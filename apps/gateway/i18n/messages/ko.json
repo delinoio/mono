@@ -678,6 +678,7 @@
   "usage.from": "시작",
   "usage.until": "종료",
   "usage.groupBy": "그룹 기준",
+  "usage.groupNotRecorded": "기록 없음",
   "usage.loading": "불러오는 중…",
   "usage.apply": "적용",
   "usage.completeFrom": "시작 날짜와 시간을 모두 입력하거나 필드를 비워 주세요.",
