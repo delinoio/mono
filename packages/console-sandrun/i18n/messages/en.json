@@ -2,6 +2,7 @@
   "common.language": "Language",
   "common.notifications": "Notifications",
   "common.cancel": "Cancel",
+  "common.offlineConfirm": "You are offline. Reconnect to confirm. This action is not sent while you are offline.",
   "common.done": "Done",
   "common.copy": "Copy",
   "common.copied": "Copied",

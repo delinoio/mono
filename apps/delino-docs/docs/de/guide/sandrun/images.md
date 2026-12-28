@@ -89,7 +89,7 @@ Um zwei macOS-Runner gleichzeitig auszuführen, verwenden Sie das Basis-Image al
 
 ## Image aktualisieren
 
-1. Erstellen Sie mit `delino ownsand sandbox create --template <template-id>` eine Sandbox aus der aktuellen Vorlage.
+1. Erstellen Sie mit `delino ownsand sandbox create --template <template-id> --idle-ttl 2h --vcpu 2 --memory 4096 --disk 20` eine Sandbox aus der aktuellen Vorlage. `--memory` wird in MiB und `--disk` in GiB angegeben.
 2. Aktualisieren Sie die Tools, speichern Sie einen neuen Snapshot und erstellen Sie eine neue Vorlage.
 3. Ändern Sie die **Vorlagen-ID** im Runner-Profil.
 

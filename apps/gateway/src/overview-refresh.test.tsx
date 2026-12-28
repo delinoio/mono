@@ -166,6 +166,29 @@ const configured: Values = {
   "key.list": [{ ID: "k", Versions: [{ ID: "v1" }] }],
 };
 
+const attempted = "2026-01-02T00:00:00Z";
+const credential = (ID: string, Verified: boolean): Values => ({
+  ID,
+  Provider: "openai",
+  Status: { LastAttempt: attempted, Verified },
+});
+
+test("a provider key that failed its last attempt is not an active credential", async () => {
+  const { results } = openOverview(new Set(), {
+    "credential.list": [credential("failed", false)],
+  });
+  expect(await screen.findByText("1 / 6 ready")).toBeTruthy();
+  expect(screen.queryByText(/active credential/)).toBeNull();
+
+  results["credential.list"] = [
+    credential("failed", false),
+    credential("verified", true),
+  ];
+  refresh();
+  expect(await screen.findByText("1 active credential")).toBeTruthy();
+  expect(screen.getByText("2 / 6 ready")).toBeTruthy();
+});
+
 test("one refresh checks readiness once and shows pending checks after usage updates", async () => {
   const { hold, release, requests, results } = openOverview(new Set(), {
     ...configured,

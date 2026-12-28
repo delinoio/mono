@@ -371,7 +371,7 @@ func (s *Service) failExportTx(ctx context.Context, tx pgx.Tx, orgID, snapshotID
 	if _, err := tx.Exec(ctx, "UPDATE snapshots SET export_state = $2 WHERE snapshot_id = $1", snapshotID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED)); err != nil {
 		return nil, err
 	}
-	if err := s.startCleanupJobTx(ctx, tx, orgID, exportedPartsPrefix(orgID, snapshotID, attemptID)); err != nil {
+	if err := s.startCleanupJobTx(ctx, tx, orgID, exportedPartsPrefix(orgID, snapshotID, attemptID), snapshotID); err != nil {
 		return nil, err
 	}
 	return &snapshotExportOutcome{snapshotID: snapshotID, commandID: attemptID, reason: reason}, nil
@@ -501,6 +501,7 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 			return refuse(ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "invalid operation")
 		}
 		var urls []*ownsandv1.SignedPartUrl
+		var latestExpiry time.Time
 		for _, n := range r.GetPartNumbers() {
 			if n < 1 || n > maxSnapshotParts {
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "invalid part number")
@@ -510,6 +511,17 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 				return refuse(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "signing failed")
 			}
 			urls = append(urls, &ownsandv1.SignedPartUrl{PartNumber: n, Url: u, ExpireTime: ts(exp)})
+			if exp.After(latestExpiry) {
+				latestExpiry = exp
+			}
+		}
+		if r.GetOperation() == ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD {
+			// The deletion that waits for this row's lock records its
+			// clean-up job after this commit and keeps its final sweep
+			// behind this expiry whatever its own clock reads.
+			if err := recordUploadExpiryTx(ctx, tx, conn.OrganizationID, sn.pb.GetSnapshotId(), latestExpiry); err != nil {
+				return err
+			}
 		}
 		grant.PartUrls = urls
 		return nil
@@ -690,4 +702,17 @@ func (h SnapshotHandler) pickExportOwner(ctx context.Context, tx pgx.Tx, sn *sna
 		return nil, errPrecondition("no device holds the snapshot")
 	}
 	return nil, errUnavailable("no device that holds the snapshot has a live agent channel")
+}
+
+// recordUploadExpiryTx records expiry as the latest expiry of the upload URLs
+// of the snapshot when it is later than the recorded one. The caller holds the
+// snapshot row with FOR SHARE, so a deletion of the snapshot or of its
+// organization, which waits for that lock, records its clean-up job after
+// this transaction commits.
+func recordUploadExpiryTx(ctx context.Context, tx pgx.Tx, orgID, snapshotID string, expiry time.Time) error {
+	_, err := tx.Exec(ctx, `INSERT INTO snapshot_upload_expiries (snapshot_id, organization_id, expire_time)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (snapshot_id) DO UPDATE SET expire_time = GREATEST(snapshot_upload_expiries.expire_time, EXCLUDED.expire_time)`,
+		snapshotID, orgID, expiry)
+	return err
 }

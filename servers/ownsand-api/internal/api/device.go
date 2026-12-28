@@ -644,7 +644,7 @@ func (s *Service) deleteSnapshotRecordTx(ctx context.Context, tx pgx.Tx, orgID, 
 		return err
 	}
 	if ownsandv1.SnapshotExportState(export) != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_NOT_EXPORTED {
-		if err := s.startCleanupJobTx(ctx, tx, orgID, snapshotPrefix(orgID, snapshotID)); err != nil {
+		if err := s.startCleanupJobTx(ctx, tx, orgID, snapshotPrefix(orgID, snapshotID), snapshotID); err != nil {
 			return err
 		}
 	}
