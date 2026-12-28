@@ -2,6 +2,7 @@
 import { AccountAppearance } from "@delino/accounts-protos/v1/account_pb";
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
@@ -145,6 +146,72 @@ describe("account management pages", () => {
     expect(
       screen.queryByText(korean["account.profile.usernameInvalid"]),
     ).toBeNull();
+  });
+
+  describe("Profile: copy account ID", () => {
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      "clipboard",
+    );
+
+    afterEach(() => {
+      if (clipboardDescriptor === undefined) {
+        Reflect.deleteProperty(navigator, "clipboard");
+      } else {
+        Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      }
+    });
+
+    function stubClipboard(clipboard: unknown) {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: clipboard,
+      });
+    }
+
+    async function clickCopy() {
+      renderApp("/account", { api: createFakeApi() });
+      await screen.findByLabelText("Display name");
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Copy account ID" }),
+        );
+      });
+    }
+
+    test("shows no success toast when the Clipboard API is unavailable", async () => {
+      stubClipboard(undefined);
+      await clickCopy();
+      expect(screen.queryByText("Account ID copied.")).toBeNull();
+    });
+
+    test("shows no success toast when the write is rejected", async () => {
+      const writeText = rs.fn(async () => {
+        throw new DOMException("denied", "NotAllowedError");
+      });
+      stubClipboard({ writeText });
+      await clickCopy();
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText("Account ID copied.")).toBeNull();
+    });
+
+    test("shows the success toast only after the write settles", async () => {
+      let finish: () => void = () => {};
+      const writeText = rs.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      stubClipboard({ writeText });
+      await clickCopy();
+      expect(writeText).toHaveBeenCalledWith(OWNER);
+      expect(screen.queryByText("Account ID copied.")).toBeNull();
+      await act(async () => {
+        finish();
+      });
+      expect(await screen.findByText("Account ID copied.")).toBeTruthy();
+    });
   });
 
   test("Profile: the Upload photo button opens the picker and the file input is not a tab stop", async () => {
