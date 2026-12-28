@@ -786,9 +786,27 @@ func (c *Control) runCleanup(ctx context.Context) {
 	}
 }
 
+// uploadExpiryRetention is how long the record of an issued upload URL expiry
+// outlives the expiry. A clean-up job needs the record only while the expiry
+// is later than the job's own deadline, which the clock of its process
+// computes; the margin covers a wall clock step of that size between signing
+// and the deletion that records the job. A record that survives its
+// snapshot is pruned here, so no deletion path has to remove it.
+const uploadExpiryRetention = 24 * time.Hour
+
+// pruneUploadExpiries deletes the records of upload URL expiries that ended
+// more than uploadExpiryRetention ago.
+func (c *Control) pruneUploadExpiries(ctx context.Context) {
+	s := c.S
+	if _, err := s.DB.Pool.Exec(ctx, "DELETE FROM snapshot_upload_expiries WHERE expire_time < $1", s.now().Add(-uploadExpiryRetention)); err != nil && ctx.Err() == nil {
+		s.Logger.Warn("upload_expiry_prune_failed", slog.Any("error", err))
+	}
+}
+
 // RunCleanupOnce processes the due clean-up jobs once.
 func (c *Control) RunCleanupOnce(ctx context.Context) {
 	s := c.S
+	c.pruneUploadExpiries(ctx)
 	// failedJobIDs holds jobs whose settlement transaction failed during this
 	// pass. They stay retryable in the database (the transaction rolled back),
 	// but the selection skips them so one persistently failing job cannot block
