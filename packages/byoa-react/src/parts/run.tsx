@@ -86,6 +86,9 @@ export function useToolTitle(call: ToolCallView): string {
 }
 
 export function relativePath(path: string, directory: string): string {
+  if (directory === "/" && path.length > 1 && path.startsWith("/")) {
+    return path.slice(1);
+  }
   const base = directory.replace(/[/\\]+$/, "");
   const separator = path.charAt(base.length);
   return base &&
