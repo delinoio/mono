@@ -111,7 +111,8 @@ func (g *gateway) connectAccount(s *state, actor, ws string, raw json.RawMessage
 			}
 		}
 	}
-	// register validates the credential against the providers of the workspace.
+	// Let register validate against the candidate providers. The caller keeps
+	// the original registry for the catalog reset when it commits the settings.
 	sp.Config = cfg
 	own, plan := true, in.Plan
 	if old := sp.Credentials[in.Name].Plan; plan == nil && old == nil {

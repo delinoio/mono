@@ -313,8 +313,6 @@ func restoreSettings(s *state, actor, ws, action string, raw json.RawMessage, de
 	}
 	s.Identity.Bindings = directory.Bindings
 	s.Audit = append(s.Audit, entries...)
-	sp.Config = cfg
-	sp.Epoch++
-	s.Privacy.Invalidate(ws)
+	s.commitSettings(ws, sp.Config, cfg)
 	return preview, nil
 }
