@@ -87,12 +87,19 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 		t.Status = "uncertain"
 		t.Unsettled = true
 	}
-	// A status read runs no model. The usage in its response belongs to the
-	// batch, and each read repeats it. An upload of batch input runs none either.
-	billable := !t.Mock && (!failed || uncertain) && (uncertain || !resource.ReadsBatch() && !resource.UploadsBatchInput())
+	usageMode := resource.UsageMode()
+	billable := !t.Mock && (uncertain || !failed && usageMode != resources.UsageNone)
 	var batch string
 	if billable && resource.CreatesBatch() {
 		batch = createdBatch(s, t, result.Body)
+	}
+	var u metering.Usage
+	var parsed bool
+	if billable && batch == "" && usageMode != resources.UsageNone {
+		u, parsed = metering.Parse(result.Body)
+		if !uncertain && (usageMode == resources.UsageReportedOnly && !parsed || parsed && !s.Resources.ClaimUsage(resource, c.ResourceAccount())) {
+			billable = false
+		}
 	}
 	attributed := attributionOf(tags, price)
 	rec := metering.Record{
@@ -113,8 +120,6 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 		t.Unsettled = true
 		slog.Info("batch usage pending", "request_id", id, "batch", batch, "model", c.Model)
 	} else if billable {
-		u, parsed := metering.Parse(result.Body)
-		parsed = parsed && !resource.ReadsBatch()
 		if !parsed {
 			u = quote.Usage
 			rec.Estimated = true

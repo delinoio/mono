@@ -213,7 +213,7 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 			t.Events = append(t.Events, events...)
 			if err == nil && len(b) > 0 && d.resource.Bound() {
 				var e error
-				b, e = s.Resources.Response(d.grant, d.resource, d.candidate.ResourceAccount(), b, now)
+				b, e = s.Resources.Response(d.grant, &d.resource, d.candidate.ResourceAccount(), b, now)
 				return e
 			}
 			return nil
@@ -363,10 +363,10 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 			replay(w, r, d)
 			return
 		}
-		last = d
 		attempts++
 		attemptCtx, cancel := context.WithDeadline(ctx, op.deadline)
 		result = g.dispatch(attemptCtx, w, r, op, &d)
+		last = d
 		cancel()
 		if !canFallBack(result) || ctx.Err() != nil || !time.Now().Before(op.deadline) {
 			break

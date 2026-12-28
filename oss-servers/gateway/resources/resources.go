@@ -59,6 +59,7 @@ type Record struct {
 	Expires                           time.Time
 	Status                            VideoStatus
 	CancellationRequested             bool
+	Metered                           bool `json:",omitempty"`
 	OutputFile, ErrorFile             string
 	// Input is set for a file that was uploaded as batch input. A batch can
 	// only start from such a file, because it names the model to authorize.
@@ -79,6 +80,7 @@ type Request struct {
 	// which a batch is created.
 	Input          *metering.Batch
 	method, id     string
+	createdID      string
 	workspace, key string
 	kind           Kind
 	refs, cursors  []string
@@ -457,6 +459,48 @@ func (q Request) ReadsBatch() bool { return q.kind == Batch && !q.CreatesBatch()
 // UploadsBatchInput reports whether q uploads a file with the batch purpose.
 func (q Request) UploadsBatchInput() bool {
 	return q.kind == File && q.id == "" && q.method == http.MethodPost && q.Input != nil
+}
+
+// UsageMode tells settlement whether the operation can produce provider usage.
+type UsageMode uint8
+
+const (
+	UsageNormal UsageMode = iota
+	UsageNone
+	UsageReportedOnly
+)
+
+func (q Request) UsageMode() UsageMode {
+	switch {
+	case q.binary, q.ReadsBatch(), q.UploadsBatchInput(), q.kind == File && q.method != http.MethodPost:
+		return UsageNone
+	case q.id != "" && (q.kind == Response || q.kind == Video):
+		if q.method == http.MethodDelete || strings.HasSuffix(q.Path, "/input_items") {
+			return UsageNone
+		}
+		return UsageReportedOnly
+	default:
+		return UsageNormal
+	}
+}
+
+// ClaimUsage marks the first usable report for a response or video. Call
+// within the same write transaction that records and settles that usage.
+func (s *State) ClaimUsage(q Request, account string) bool {
+	id := q.createdID
+	if q.UsageMode() == UsageReportedOnly {
+		id = q.id
+	}
+	if id == "" {
+		return true
+	}
+	r, ok := s.Records[id]
+	if !ok || r.Metered || r.Kind != q.kind || r.Account != account || r.Workspace != q.workspace || r.Key != q.key {
+		return false
+	}
+	r.Metered = true
+	s.Records[id] = r
+	return true
 }
 
 // Revalidate rechecks every grant that Prepare resolved for q, immediately

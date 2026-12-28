@@ -27,7 +27,7 @@ func prepare(t *testing.T, s *State, g Grant, method, path, body string) Request
 
 func result(t *testing.T, s *State, g Grant, q Request, account, raw string) map[string]any {
 	t.Helper()
-	b, err := s.Response(g, q, account, []byte(raw), now)
+	b, err := s.Response(g, &q, account, []byte(raw), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,15 +76,15 @@ func TestFileIsolation(t *testing.T) {
 		t.Fatal(content)
 	}
 	b := []byte{0, 255, 0}
-	if out, err := s.Response(alice, content, "shared", b, now); err != nil || !bytes.Equal(out, b) {
+	if out, err := s.Response(alice, &content, "shared", b, now); err != nil || !bytes.Equal(out, b) {
 		t.Fatal(out, err)
 	}
-	if _, err := s.Response(alice, content, "wrong", b, now); err != ErrUnavailable {
+	if _, err := s.Response(alice, &content, "wrong", b, now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	deletion := prepare(t, &s, alice, "DELETE", "/v1/files/"+id, "")
 	result(t, &s, alice, deletion, "shared", `{"id":"file-A","deleted":true}`)
-	if _, err := s.Response(alice, content, "shared", b, now); err != ErrUnavailable {
+	if _, err := s.Response(alice, &content, "shared", b, now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	if _, err := s.Prepare(alice, "GET", "/v1/files/"+id, "", nil, now); err != ErrUnavailable {
@@ -145,12 +145,12 @@ func TestBatchCompletionDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Response(alice, read, "a", []byte(raw), after); err != nil {
+	if _, err := s.Response(alice, &read, "a", []byte(raw), after); err != nil {
 		t.Fatal(err)
 	}
 	for _, stamp := range []string{`"1800000060"`, `1800000060.5`, `9223372036854775808`} {
 		raw := fmt.Sprintf(`{"id":"batch-1","expires_at":%s}`, stamp)
-		if _, err := s.Response(alice, read, "a", []byte(raw), after); err != ErrInvalid {
+		if _, err := s.Response(alice, &read, "a", []byte(raw), after); err != ErrInvalid {
 			t.Fatal(stamp, err)
 		}
 	}
@@ -166,7 +166,7 @@ func TestResponsesReplayAndCrossAccount(t *testing.T) {
 	var s State
 	q := prepare(t, &s, alice, "POST", "/v1/responses", `{"stream":true}`)
 	frame := "event: response.created\r\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"raw-response\",\"output\":\"private\"}}\r\n\r\n"
-	out, err := s.Response(alice, q, "provider", []byte(frame), now)
+	out, err := s.Response(alice, &q, "provider", []byte(frame), now)
 	if err != nil || bytes.Contains(out, []byte("raw-response")) || !bytes.HasSuffix(out, []byte("\r\n\r\n")) {
 		t.Fatal(string(out), err)
 	}
@@ -178,7 +178,7 @@ func TestResponsesReplayAndCrossAccount(t *testing.T) {
 	if err := json.Unmarshal(stored, &restored); err != nil {
 		t.Fatal(err)
 	}
-	again, err := restored.Response(alice, q, "provider", []byte(frame), now)
+	again, err := restored.Response(alice, &q, "provider", []byte(frame), now)
 	if err != nil || !bytes.Equal(out, again) {
 		t.Fatal(string(again), err)
 	}
@@ -221,7 +221,7 @@ func TestResponsesMultilineStreamData(t *testing.T) {
 		"data: {\"type\":\"response.completed\",\n" +
 		"data: \"response\":{\"id\":\"raw-response\",\"status\":\"completed\"}}\n\n" +
 		"data: [DONE]\n\n"
-	out, err := s.Response(alice, q, "provider", []byte(stream), now)
+	out, err := s.Response(alice, &q, "provider", []byte(stream), now)
 	if err != nil || bytes.Contains(out, []byte("raw-response")) {
 		t.Fatal(string(out), err)
 	}
@@ -265,7 +265,7 @@ func TestVideo(t *testing.T) {
 		t.Fatal(status)
 	}
 	content := prepare(t, &s, alice, "GET", path+"/content", "")
-	if _, err := s.Response(alice, content, "a", nil, now.Add(20*time.Second)); err != ErrUnavailable {
+	if _, err := s.Response(alice, &content, "a", nil, now.Add(20*time.Second)); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	if _, err := s.Prepare(bob, "GET", path+"/content", "", nil, now); err != ErrUnavailable {
@@ -295,7 +295,7 @@ func TestNoExpiryExtension(t *testing.T) {
 func TestAccountAndGrantChanges(t *testing.T) {
 	var s State
 	q := prepare(t, &s, alice, "POST", "/v1/files", "multipart body")
-	if _, err := s.Response(bob, q, "account", []byte(`{"id":"raw"}`), now); err != ErrUnavailable {
+	if _, err := s.Response(bob, &q, "account", []byte(`{"id":"raw"}`), now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	if len(s.Records) != 0 {
@@ -391,7 +391,7 @@ func TestResponsesReleasesProviderContainer(t *testing.T) {
 	q := prepare(t, &s, alice, "POST", "/v1/responses", auto)
 	for _, item := range items {
 		unary := `{"id":"raw-response","object":"response","status":"completed","output":[` + item + `]}`
-		out, err := s.Response(alice, q, "provider", []byte(unary), now)
+		out, err := s.Response(alice, &q, "provider", []byte(unary), now)
 		if err != nil {
 			t.Fatal(item, err)
 		}
@@ -400,7 +400,7 @@ func TestResponsesReleasesProviderContainer(t *testing.T) {
 			`{"type":"response.output_item.done","output_index":0,"item":` + item + `}`,
 			`{"type":"response.completed","response":` + unary + `}`,
 		} {
-			out, err = s.Response(alice, q, "provider", []byte("data: "+event+"\r\n\r\n"), now)
+			out, err = s.Response(alice, &q, "provider", []byte("data: "+event+"\r\n\r\n"), now)
 			if err != nil || !bytes.HasSuffix(out, []byte("\r\n\r\n")) {
 				t.Fatal(event, string(out), err)
 			}
@@ -416,7 +416,7 @@ func TestResponsesReleasesProviderContainer(t *testing.T) {
 		id = key
 	}
 	follow := prepare(t, &s, alice, "GET", "/v1/responses/"+id+"/input_items", "")
-	out, err := s.Response(alice, follow, "provider", []byte(`{"object":"list","data":[`+strings.Join(items, ",")+`]}`), now)
+	out, err := s.Response(alice, &follow, "provider", []byte(`{"object":"list","data":[`+strings.Join(items, ",")+`]}`), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,16 +442,16 @@ func TestResponsesContainerCitationKeepsFileGrants(t *testing.T) {
 	body := func(file string) []byte {
 		return []byte(`{"id":"raw-response","output":[{"type":"message","content":[{"annotations":[{"type":"container_file_citation","container_id":"cntr_up","file_id":"` + file + `"}]}]}]}`)
 	}
-	out, err := s.Response(alice, q, "provider", body("owned"), now)
+	out, err := s.Response(alice, &q, "provider", body("owned"), now)
 	if err != nil || !bytes.Contains(out, []byte(owned)) || bytes.Contains(out, []byte(`"owned"`)) {
 		t.Fatal(string(out), err)
 	}
-	if _, err := s.Response(alice, q, "provider", body("foreign"), now); err != ErrUnavailable {
+	if _, err := s.Response(alice, &q, "provider", body("foreign"), now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	// Only a container citation can name a file without a record.
 	other := `{"id":"raw-response","output":[{"type":"message","content":[{"annotations":[{"type":"file_citation","file_id":"unknown"}]}]}]}`
-	if _, err := s.Response(alice, q, "provider", []byte(other), now); err != ErrUnavailable {
+	if _, err := s.Response(alice, &q, "provider", []byte(other), now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 }
@@ -527,7 +527,7 @@ func TestFilteredPageContinuation(t *testing.T) {
 		}
 	}
 	later := now.Add(15 * time.Minute)
-	if _, err := s.Response(alice, next, "shared", []byte(`{"data":[]}`), later); err != ErrUnavailable {
+	if _, err := s.Response(alice, &next, "shared", []byte(`{"data":[]}`), later); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	s.Purge(later)
@@ -635,28 +635,28 @@ func TestUnmanagedResponseRechecksReferences(t *testing.T) {
 		t.Fatal(chat)
 	}
 	body := []byte(`{"id":"chatcmpl-1","choices":[]}`)
-	if out, err := s.Response(alice, chat, "shared", body, now); err != nil || !bytes.Equal(out, body) {
+	if out, err := s.Response(alice, &chat, "shared", body, now); err != nil || !bytes.Equal(out, body) {
 		t.Fatal(string(out), err)
 	}
-	if _, err := s.Response(alice, chat, "other", body, now); err != ErrUnavailable {
+	if _, err := s.Response(alice, &chat, "other", body, now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
-	if _, err := s.Response(bob, chat, "shared", body, now); err != ErrUnavailable {
+	if _, err := s.Response(bob, &chat, "shared", body, now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
-	if _, err := s.Response(alice, chat, "shared", body, now.Add(2*time.Hour)); err != ErrUnavailable {
+	if _, err := s.Response(alice, &chat, "shared", body, now.Add(2*time.Hour)); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	// The file mapping disappears while inference is in flight.
 	delete(s.Records, id)
-	if _, err := s.Response(alice, chat, "shared", body, now); err != ErrUnavailable {
+	if _, err := s.Response(alice, &chat, "shared", body, now); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	plain := prepare(t, &s, alice, "POST", "/v1/chat/completions", `{"messages":[]}`)
 	if plain.Bound() {
 		t.Fatal(plain)
 	}
-	if out, err := s.Response(alice, plain, "shared", body, now); err != nil || !bytes.Equal(out, body) {
+	if out, err := s.Response(alice, &plain, "shared", body, now); err != nil || !bytes.Equal(out, body) {
 		t.Fatal(string(out), err)
 	}
 }
@@ -754,7 +754,7 @@ func BenchmarkResponse(b *testing.B) {
 			body := []byte(tc.body)
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := s.Response(alice, tc.q, "a", body, now); err != nil {
+				if _, err := s.Response(alice, &tc.q, "a", body, now); err != nil {
 					b.Fatal(err)
 				}
 			}

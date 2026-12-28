@@ -41,9 +41,10 @@ type stateRewriter struct {
 	*State
 	// handles holds the record handle of each identity that this call found or
 	// granted. It holds every identity when indexed is true.
-	handles map[identity]string
-	indexed bool
-	scans   int
+	handles   map[identity]string
+	indexed   bool
+	scans     int
+	createdID string
 }
 
 func (s *stateRewriter) remember(of identity, id string) {
@@ -232,6 +233,9 @@ func (s *stateRewriter) item(g Grant, q Request, account string, data map[string
 		}
 	}
 	s.Records[id] = r
+	if create && (q.kind == Response || q.kind == Video) {
+		s.createdID = id
+	}
 	return s.references(g, q, account, data, now)
 }
 
@@ -327,8 +331,10 @@ func (q Request) Bound() bool {
 
 // Response runs before releasing a successful JSON body, binary chunk or
 // complete SSE event. Commit the record changes before forwarding the bytes.
+// Pass the same request to settlement so a streamed usage report can use the
+// newly granted handle even though the report still has the upstream ID.
 // Discard changes to State on error along with the rest of the transaction.
-func (s *State) Response(g Grant, q Request, account string, body []byte, now time.Time) ([]byte, error) {
+func (s *State) Response(g Grant, q *Request, account string, body []byte, now time.Time) ([]byte, error) {
 	if !q.Bound() {
 		return body, nil
 	}
@@ -356,10 +362,17 @@ func (s *State) Response(g Grant, q Request, account string, body []byte, now ti
 		return body, nil
 	}
 	rewriter := &stateRewriter{State: s}
+	var rewritten []byte
+	var err error
 	if q.kind != Response || bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
-		return rewriter.rewrite(g, q, account, body, now)
+		rewritten, err = rewriter.rewrite(g, *q, account, body, now)
+	} else {
+		rewritten, err = rewriter.rewriteStream(g, *q, account, body, now)
 	}
-	return rewriter.rewriteStream(g, q, account, body, now)
+	if err == nil && rewriter.createdID != "" {
+		q.createdID = rewriter.createdID
+	}
+	return rewritten, err
 }
 
 // rewriteStream rewrites each complete SSE event in body. One event can split

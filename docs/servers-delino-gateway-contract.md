@@ -24,7 +24,7 @@ With the queue enabled, a fallback takes capacity that it does not already hold 
 
 A native event stream is complete only after the terminal signal of its path: `[DONE]` for chat completions, `message_stop` for Messages, `response.completed` or `response.incomplete` for Responses, including `GET /v1/responses/{id}` with `stream=true`, and a finish or block reason for Gemini. Image generation ends with `image_generation.completed`, image editing with `image_edit.completed`, speech with `speech.audio.done` and transcription with `transcript.text.done` or `transcription.done`; these image and audio paths also accept `[DONE]`. Treat a stream that closes earlier as a committed, uncertain attempt.
 
-Never settle a completed event stream or a normally closed Realtime session without usage at the admission estimate. Record its usage as unknown, release its concurrency and keep its reservation until `usage.reconcile`, unless the route is free. The gateway does not add `stream_options.include_usage` to a chat completion, so a client must request the usage.
+Never settle a completed inference stream or a normally closed Realtime session without usage at the admission estimate. Record its usage as unknown, release its concurrency and keep its reservation until `usage.reconcile`, unless the route is free. The gateway does not add `stream_options.include_usage` to a chat completion, so a client must request the usage.
 
 A usage record that `usage.reconcile` creates must keep the customer, tags and price of the last dispatched attempt. Customer and tag queries and groupings then find it, and a free route keeps a charge of 0. Store these facts with the dispatch, keep them until the request settles and do not return them in `request.list` or `request.get`. A request that an earlier version dispatched has none of them.
 
@@ -91,6 +91,12 @@ A provider can require a bearer token for every operation (`Auth`), a conversati
 `action.describe` publishes the inputs of all management actions, and an input error locates its first problem. Follow the [API contract](protos-delino-gateway-contract.md#action-descriptions) for both. A validator returns a problem with its location and keeps its existing error, so the error code does not change.
 
 The limit of 512 for a setting name or a model ID counts UTF-8 bytes, not characters. This applies to the names of providers, pools, accounts, policies and aliases, to route, pool and catalog model IDs, and to the names of an imported configuration. A rejection that states this limit states it in bytes.
+
+### Stored response and video usage
+
+Record provider-reported usage of each stored response or video job once. Creation, retrieval, and response cancellation share this rule, including streamed Responses. When creation does not report usage, the first successful status read or cancellation that reports usage records it at that request's rates. A successful read without usage, or a read or cancellation that repeats usage, releases its reservation without a charge. Creation without reported usage follows the usual estimate or unknown-usage rules. A resource created before this rule may record its reported usage once more on the first read that reports it.
+
+File metadata, file contents, and video content downloads never count as provider usage. A successful request for one of these operations releases its reservation without a charge.
 
 ### Batch input
 
