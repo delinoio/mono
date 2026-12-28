@@ -75,6 +75,8 @@ export function createSetup(
   let pendingInitialization = "";
   let tested = "";
   let returnStep: SetupState["step"] = "idle";
+  let refreshRecovery:
+    { step: "ready" | "vendor"; deviceId: string } | undefined;
   const storageKey = userId
     ? JSON.stringify(["lino.computer", userId])
     : undefined;
@@ -169,6 +171,7 @@ export function createSetup(
 
   async function action(work: () => Promise<void>) {
     if (state.busy || closed) return;
+    refreshRecovery = undefined;
     update({ busy: true, error: undefined });
     try {
       await work();
@@ -401,44 +404,56 @@ export function createSetup(
 
   let refreshing = false;
   async function refresh() {
+    const before = state;
+    const { step, organizationId } = before;
     if (
       closed ||
       refreshing ||
-      state.busy ||
-      state.mode === "chat" ||
-      !state.organizationId ||
-      !["ready", "checking", "vendor"].includes(state.step)
+      before.busy ||
+      before.mode === "chat" ||
+      !organizationId
     )
       return;
-    const before = state;
+    let target = refreshRecovery;
+    if (step === "ready" || step === "checking" || step === "vendor") {
+      target = {
+        step: step === "vendor" ? "vendor" : "ready",
+        deviceId: before.device?.deviceId || savedDeviceId,
+      };
+    } else if (step !== "error" || !target) {
+      return;
+    }
     refreshing = true;
     try {
       const current = await local({ action: "status" });
-      if (state !== before) return;
-      checkOrganization(current, state.organizationId);
+      if (closed || state !== before) return;
+      checkOrganization(current, organizationId);
       if (!current.installed || current.needsRepair || !current.deviceId)
         throw "install_failed";
       if (!current.supported) throw "unsupported";
       if (!current.linuxReady) throw "image_failed";
       if (
-        current.organizationId !== state.organizationId ||
-        current.deviceId !== (before.device?.deviceId || savedDeviceId)
+        current.organizationId !== organizationId ||
+        current.deviceId !== target.deviceId
       )
         throw "organization_conflict";
-      update({
-        device: current,
-        step: state.step === "checking" ? "ready" : state.step,
-      });
+      refreshRecovery = undefined;
+      update({ device: current, step: target.step, error: undefined });
     } catch (error) {
-      if (state !== before) return;
-      if (error === "organization_conflict" || error === "unsupported")
+      if (closed || state !== before) return;
+      if (error === "organization_conflict" || error === "unsupported") {
+        refreshRecovery = undefined;
         update({
           mode: "chat",
           step: error === "unsupported" ? "unsupported" : "conflict",
           device: undefined,
           organizationId: "",
+          error: undefined,
         });
-      else update({ step: "error", error: classify(error), device: undefined });
+      } else {
+        refreshRecovery = target;
+        update({ step: "error", error: classify(error), device: undefined });
+      }
     } finally {
       refreshing = false;
     }
