@@ -1,6 +1,6 @@
 # Läufe überprüfen und wiederherstellen
 
-Öffnen Sie **Läufe**, wählen Sie den Lauf aus und klappen Sie unter **Zeitachse des Laufs** den betroffenen Schritt auf. Vergleichen Sie Versuche, Zeiten, Geräte, Fehler und Ergebnisse. Überprüfen Sie zugehörige parallele Schritte und Teilschritte. Mit **Unterhaltung öffnen** öffnen Sie die SandCrew-Sitzung in der Organisation, die für diesen Versuch verwendet wurde.
+Öffnen Sie **Läufe**, wählen Sie den Lauf aus und klappen Sie unter **Zeitachse** den betroffenen Schritt auf. Vergleichen Sie Versuche, Zeiten, Geräte, Fehler und Ergebnisse. Überprüfen Sie zugehörige parallele Schritte und Teilschritte. Mit **Unterhaltung öffnen** öffnen Sie die SandCrew-Sitzung in der Organisation, die für diesen Versuch verwendet wurde.
 
 ## Warten auf Eingaben oder freie Kapazitäten
 

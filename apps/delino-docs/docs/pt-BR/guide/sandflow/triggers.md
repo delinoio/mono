@@ -4,8 +4,8 @@
 
 Edite um fluxo de trabalho e confira a organização, o perfil do Linux e o agente. Deixe os dois campos de gatilho em branco para permitir apenas inicializações manuais. Mesmo com os gatilhos ativados, você ainda pode iniciar uma execução manualmente.
 
-- **Repetir a cada:** Informe um intervalo de 60 a 31.536.000 segundos (365 dias). Em caso de atraso, os intervalos perdidos geram uma única execução, sem acumular execuções pendentes.
-- **Iniciar com evento:** Informe um nome. Uma solicitação autenticada de `StartRun` deve corresponder a esse nome. Use um ID de solicitação exclusivo para cada entrega e reutilize-o ao tentar novamente a mesma entrega. Isso inicia uma execução. Já a opção **Enviar evento** na [linha do tempo](/pt-BR/guide/sandflow/runs) responde a uma etapa de uma execução existente.
+- **Intervalo em segundos:** Informe um intervalo de 60 a 31.536.000 segundos (365 dias). Em caso de atraso, os intervalos perdidos geram uma única execução, sem acumular execuções pendentes.
+- **Evento de início:** Informe um nome. Uma solicitação autenticada de `StartRun` deve corresponder a esse nome. Use um ID de solicitação exclusivo para cada entrega e reutilize-o ao tentar novamente a mesma entrega. Isso inicia uma execução. Já a opção **Enviar evento** na [linha do tempo](/pt-BR/guide/sandflow/runs) responde a uma etapa de uma execução existente.
 
 Um agendamento não concede permissão para executar comandos. O gerenciador de um objetivo tem acesso somente para leitura e pede autorização antes de enviar comandos ou acionar agentes, a menos que você habilite explicitamente a delegação sem supervisão. Antes disso, revise as restrições e as permissões do trabalho delegado. No caso de um script, adicione [chamadas de aprovação](/pt-BR/guide/sandflow/typescript) sempre que precisar de uma decisão.
 
