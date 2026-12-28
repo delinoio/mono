@@ -37,7 +37,6 @@
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "ai": "7.0.188",
     "e2e": "0.26.1",
     "happy-dom": "21.0.4",
     "typescript": "6.0.3"
