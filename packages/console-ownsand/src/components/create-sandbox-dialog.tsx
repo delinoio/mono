@@ -447,10 +447,12 @@ export function CreateSandboxDialog({
       !Number.isSafeInteger(shown.disk) ||
       BigInt(shown.disk!) !== memoryRestore.disk ||
       Number(shown.network) !== memoryRestore.network ||
-      // Without a chosen device, the scheduler prefers the snapshot's device.
-      (shown.device !== ALL &&
-        memorySnapshot!.deviceId !== "" &&
-        shown.device !== memorySnapshot!.deviceId));
+      // The scheduler restores memory state only on the device that took the
+      // snapshot, and it prefers that device when none is chosen. A snapshot
+      // whose device was removed has an empty device ID and matches no device,
+      // so it always boots cold.
+      memorySnapshot!.deviceId === "" ||
+      (shown.device !== ALL && shown.device !== memorySnapshot!.deviceId));
   // Each option shows the name and the state. Devices with the same text also
   // show their ID.
   const deviceOptionLabels = useMemo(

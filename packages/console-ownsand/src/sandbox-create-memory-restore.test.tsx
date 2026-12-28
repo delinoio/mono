@@ -137,3 +137,28 @@ test("a memory snapshot that matches the form shows the settings without a warni
   ).toBeTruthy();
   expect(dialog.queryByText(MISMATCH)).toBeNull();
 });
+
+test("a memory snapshot whose device was removed always warns, even when the settings match", async () => {
+  const mock = createMockTransport();
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...rest) {
+      const reply = await mock.unary(method, ...rest);
+      if (method.name === "ListSnapshots") {
+        const message = reply.message as unknown as ListSnapshotsResponse;
+        // The control plane clears the device ID of a snapshot when its device
+        // is removed, so the snapshot has no device that can restore it.
+        for (const snapshot of message.snapshots) snapshot.deviceId = "";
+      }
+      return reply;
+    },
+  };
+  const dialog = await openForm(transport);
+  await chooseSnapshot(dialog);
+  expect(
+    dialog.getByText(
+      `${REQUIRES}2 vCPUs, 4096 MiB memory, 20 GiB disk, network: Outbound.`,
+    ),
+  ).toBeTruthy();
+  expect(dialog.getByText(MISMATCH)).toBeTruthy();
+});
