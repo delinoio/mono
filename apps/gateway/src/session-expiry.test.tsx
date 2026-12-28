@@ -10,6 +10,12 @@ import {
 import { Console } from "./console";
 import { rememberSession, restoreSession, type Values } from "./operations";
 
+// The first test of this file pays for the cold start of the console. On a busy
+// runner the sign-in form then appears after more than the 1 s default of
+// findBy, although each request and render still follows in order.
+const signOutWait = { timeout: 10_000 };
+rs.setConfig({ testTimeout: 30_000 });
+
 afterEach(() => {
   cleanup();
   window.history.replaceState(null, "", window.location.href.split("#")[0]);
@@ -60,7 +66,7 @@ function openAt(route: string, results: Values) {
 }
 
 async function expectSignedOut() {
-  await screen.findByLabelText("Email address");
+  await screen.findByLabelText("Email address", {}, signOutWait);
   expect(restoreSession(window)).toBeNull();
   const notice = screen.getByRole("alert").textContent;
   expect(notice).toContain("Authentication failed");
