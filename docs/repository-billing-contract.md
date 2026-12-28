@@ -53,3 +53,7 @@ The [Delino Accounts API server contract](servers-accounts-api-foundation.md) an
 - [Delino Accounts project index](project-accounts.md)
 - [Delino Accounts API server contract](servers-accounts-api-foundation.md)
 - [Delino Accounts protos contract](protos-accounts-api-contract.md)
+
+## Shared product billing
+
+The organization owner can link SandRun, SandFlow, Gateway Cloud and Files to one billing account in Delino Accounts. OwnSand retains its separate link. The user must manage the billing account to link it. Unlink before transferring or deleting a team. The shared directory identifies organizations by UUID. Legacy installations outside the shared directory retain their previous pricing.

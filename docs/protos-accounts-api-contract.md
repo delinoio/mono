@@ -213,16 +213,16 @@ The server is the Logto API resource `https://accounts.api.delino.io`. Each serv
 
 ### Enums
 
-| Enum                  | Values (without the enum prefix)                                                                          |
-| --------------------- | --------------------------------------------------------------------------------------------------------- |
-| `BillingAccountRole`  | `OWNER`, `ADMIN`, `VIEWER`                                                                                |
-| `InvitationState`     | `PENDING`, `ACCEPTED`, `REVOKED`, `EXPIRED`                                                               |
-| `SubscriptionStatus`  | `NONE`, `PENDING`, `ACTIVE`, `PAST_DUE`, `CANCELED`                                                       |
-| `LedgerEntryKind`     | `SUBSCRIPTION_CREDIT`, `MANUAL_TOP_UP`, `AUTO_TOP_UP`, `USAGE`, `EXPIRY`, `REFUND`, `CHARGEBACK_REVERSAL` |
-| `BillingStatus`       | `ALLOWED`, `BLOCKED`, `SUSPENDED`                                                                         |
-| `BillingStatusReason` | `NONE`, `NO_ACTIVE_SUBSCRIPTION`, `NON_POSITIVE_BALANCE`                                                  |
-| `ServiceId`           | `OWNSAND`                                                                                                 |
-| `Meter`               | `OWNSAND_RELAY_EGRESS`, `OWNSAND_R2_STORAGE`, `OWNSAND_CLASS_A_RPC`, `OWNSAND_CLASS_B_RPC`                |
+| Enum                  | Values (without the enum prefix)                                                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BillingAccountRole`  | `OWNER`, `ADMIN`, `VIEWER`                                                                                                                                                |
+| `InvitationState`     | `PENDING`, `ACCEPTED`, `REVOKED`, `EXPIRED`                                                                                                                               |
+| `SubscriptionStatus`  | `NONE`, `PENDING`, `ACTIVE`, `PAST_DUE`, `CANCELED`                                                                                                                       |
+| `LedgerEntryKind`     | `SUBSCRIPTION_CREDIT`, `MANUAL_TOP_UP`, `AUTO_TOP_UP`, `USAGE`, `EXPIRY`, `REFUND`, `CHARGEBACK_REVERSAL`                                                                 |
+| `BillingStatus`       | `ALLOWED`, `BLOCKED`, `SUSPENDED`                                                                                                                                         |
+| `BillingStatusReason` | `NONE`, `NO_ACTIVE_SUBSCRIPTION`, `NON_POSITIVE_BALANCE`                                                                                                                  |
+| `ServiceId`           | `OWNSAND`, `SANDRUN`, `SANDFLOW`, `GATEWAY`                                                                                                                               |
+| `Meter`               | `OWNSAND_RELAY_EGRESS`, `OWNSAND_R2_STORAGE`, `OWNSAND_CLASS_A_RPC`, `OWNSAND_CLASS_B_RPC`, `SANDRUN_CI_JOB`, `SANDFLOW_STEP`, `GATEWAY_INFERENCE`, `SANDFLOW_R2_STORAGE` |
 
 - Stable identifiers: the stable identifier of a `ServiceId` value is its name without the prefix, in lowercase (`ownsand`); `LedgerEntry.service` and the database store it. The stable identifier of a meter is `<service>.<meter>` in lowercase: `ownsand.relay_egress`, `ownsand.r2_storage`, `ownsand.class_a_rpc` and `ownsand.class_b_rpc`; `LedgerEntry.meter` and the database store it. Each `Meter` value starts with the name of its `ServiceId` value. A stable identifier holds only the bytes `a-z`, `0-9` and `_` (a meter identifier has exactly one `.` between two such parts); the parsers match it exactly and reject any other byte, including non-ASCII characters that Unicode case mapping would fold to ASCII letters, such as `ſ` (U+017F) for `s`.
 - Quantity units: bytes for relay egress, byte-seconds for R2 storage and calls for the RPC meters. The [OwnSand project index](project-ownsand.md#billing) owns the prices.
@@ -276,3 +276,7 @@ The schemas define no logging. Components log RPC names, identifiers, enum value
 - [repository-billing-contract.md](repository-billing-contract.md)
 - [repository-auth-contract.md](repository-auth-contract.md)
 - [Connect protocol](https://connectrpc.com/docs/protocol)
+
+## Shared product billing
+
+`BillingUsageService.SetProductBilling` accepts a billing account ID, directory slug and explicit link or unlink operation. The caller needs `accounts:billing`, the owner or admin role on the billing account and, when linking, ownership of the directory organization. A payer can unlink even after losing directory access. Repeating the same operation is safe. A conflicting account fails. The three links change together. The stable meter IDs are `sandrun.ci_job` (jobs), `sandflow.step` (steps), `gateway.inference` (requests) and `sandflow.r2_storage` (byte-seconds).

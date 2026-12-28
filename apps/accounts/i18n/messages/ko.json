@@ -507,5 +507,20 @@
   "account.danger.deleted": "Delino 계정이 삭제되었습니다.",
   "billing.credits.one": "{count}크레딧",
   "billing.credits.other": "{count}크레딧",
-  "topUp.payment": "세전 결제 금액: {price}."
+  "topUp.payment": "세전 결제 금액: {price}.",
+  "products.slug": "조직 슬러그",
+  "products.help": "조직 소유자만 SandRun, SandFlow 및 Gateway Cloud에 결제 계정을 연결할 수 있습니다. 연결하면 해당 서비스에서 이 계정의 크레딧을 사용할 수 있습니다.",
+  "products.link": "서비스 연결",
+  "products.unlink": "서비스 연결 해제",
+  "products.saved": "제품 결제 설정을 업데이트했습니다.",
+  "meter.job": "CI 작업",
+  "meter.step": "워크플로 단계",
+  "meter.inference": "추론 요청",
+  "quantity.jobs.one": "작업 {count}개",
+  "quantity.jobs.other": "작업 {count}개",
+  "quantity.steps.one": "{count}단계",
+  "quantity.steps.other": "{count}단계",
+  "quantity.requests.one": "요청 {count}건",
+  "quantity.requests.other": "요청 {count}건",
+  "meter.runStorage": "실행 기록 저장 공간"
 }

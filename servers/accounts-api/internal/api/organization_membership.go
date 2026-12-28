@@ -74,6 +74,11 @@ func changeOrganization[Response any](ctx context.Context, handler *Organization
 			}
 			change.details["membership_id"] = targetID
 		}
+		if (operation == "organization_deleted" || operation == "organization_ownership_transferred") && org.Membership.Role == orgOwner {
+			if err := requireProductsUnlinked(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		if err := apply(change, out); err != nil {
 			return err
 		}
@@ -268,6 +273,16 @@ func removeAccountOrganizations(ctx context.Context, tx pgx.Tx, user string, now
 	}
 	if blocked {
 		return failedPrecondition("transfer or delete owned teams before deleting the account")
+	}
+	var personal string
+	err = tx.QueryRow(ctx, "SELECT organization_id::text FROM organizations WHERE personal_user_id=$1 AND delete_time IS NULL", user).Scan(&personal)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if personal != "" {
+		if err := requireProductsUnlinked(ctx, tx, personal); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE organizations SET delete_time=$2 WHERE personal_user_id=$1 AND delete_time IS NULL`, user, now); err != nil {
 		return err

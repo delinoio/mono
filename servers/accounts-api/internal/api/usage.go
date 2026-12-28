@@ -296,6 +296,9 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, err
 	}
+	if slices.Contains(sharedServices, service) {
+		return nil, permissionDenied("use product billing in Accounts")
+	}
 	orgID, err := organizationIDField("organization_id", m.GetOrganizationId())
 	if err != nil {
 		return nil, err
@@ -368,7 +371,7 @@ func (h *UsageHandler) LinkOrganization(ctx context.Context, req *connect.Reques
 // tx holds locked, or changes the name of an existing link to it. A link to
 // another billing account is already_exists. The bool reports whether link
 // inserted a new row; then the time is the link time of that row.
-func (h *UsageHandler) link(ctx context.Context, tx pgx.Tx, audit *auditLog, service, orgID, accountID, userID, name string) (bool, time.Time, error) {
+func (h *Service) link(ctx context.Context, tx pgx.Tx, audit *auditLog, service, orgID, accountID, userID, name string) (bool, time.Time, error) {
 	var linkID, linkedAccount, oldName string
 	err := tx.QueryRow(ctx, `SELECT organization_link_id::text, billing_account_id::text, organization_name
 		FROM organization_links WHERE service = $1 AND organization_id = $2 AND unlink_time IS NULL FOR UPDATE`,
@@ -434,6 +437,9 @@ func (h *UsageHandler) UnlinkOrganization(ctx context.Context, req *connect.Requ
 	service, err := serviceField("service", req.Msg.GetService())
 	if err != nil {
 		return nil, err
+	}
+	if slices.Contains(sharedServices, service) {
+		return nil, permissionDenied("use product billing in Accounts")
 	}
 	orgID, err := organizationIDField("organization_id", req.Msg.GetOrganizationId())
 	if err != nil {

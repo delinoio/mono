@@ -183,3 +183,7 @@ The fake keeps a creation time for each billing account and returns it as `creat
 - [Rsbuild documentation](https://rsbuild.rs/)
 - [Rstest documentation](https://rstest.rs/)
 - [Connect-Query](https://github.com/connectrpc/connect-query-es)
+
+## Shared product billing
+
+In Organizations, billing account managers can enter a shared organization slug to link or unlink the four hosted services together. Explain the owner requirement and the scope. Display job, step, inference request and file storage quantities in the usage summary and ledger.

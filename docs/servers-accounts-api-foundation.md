@@ -592,3 +592,7 @@ CI runs the repository Go checks in the root Go module when Go sources or Go mod
 - [Polar: off-session charges](https://polar.sh/docs/features/off-session-charges)
 - [Polar: webhook events](https://polar.sh/docs/integrate/webhooks/events)
 - [Polar fees](https://polar.sh/docs/merchant-of-record/fees)
+
+## Shared product billing
+
+Register the SandRun, SandFlow and Gateway Cloud machine clients for `ReportUsage` and `GetOrganizationBilling` with `accounts:report-usage`. Map each application to its permitted service IDs in `USAGE_SERVICE_CLIENTS`. Shared links are managed only through `SetProductBilling`. Reject machine link and unlink calls for these services. Lock the directory organization before changing its links, check both roles and commit all links and audit events together. Require an unlink before team transfer or deletion.

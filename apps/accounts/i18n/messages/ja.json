@@ -507,5 +507,20 @@
   "account.danger.deleted": "Delino アカウントが削除されました。",
   "billing.credits.one": "{count} クレジット",
   "billing.credits.other": "{count} クレジット",
-  "topUp.payment": "税抜きの支払額：{price}。"
+  "topUp.payment": "税抜きの支払額：{price}。",
+  "products.slug": "組織のスラッグ",
+  "products.help": "SandRun、SandFlow、Gateway Cloud に請求先アカウントをリンクできるのは、組織のオーナーのみです。リンクすると、これらのサービスでこのアカウントのクレジットを使用できるようになります。",
+  "products.link": "サービスをリンク",
+  "products.unlink": "サービスのリンクを解除",
+  "products.saved": "製品の請求設定を更新しました。",
+  "meter.job": "CI ジョブ",
+  "meter.step": "ワークフローのステップ",
+  "meter.inference": "推論リクエスト",
+  "quantity.jobs.one": "{count} 件のジョブ",
+  "quantity.jobs.other": "{count} 件のジョブ",
+  "quantity.steps.one": "{count} ステップ",
+  "quantity.steps.other": "{count} ステップ",
+  "quantity.requests.one": "{count} 件のリクエスト",
+  "quantity.requests.other": "{count} 件のリクエスト",
+  "meter.runStorage": "実行履歴のストレージ"
 }

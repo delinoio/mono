@@ -507,5 +507,20 @@
   "account.danger.deleted": "Se ha eliminado su cuenta de Delino.",
   "billing.credits.one": "{count} crédito",
   "billing.credits.other": "{count} créditos",
-  "topUp.payment": "Pago antes de impuestos: {price}."
+  "topUp.payment": "Pago antes de impuestos: {price}.",
+  "products.slug": "Slug de la organización",
+  "products.help": "Solo el propietario de la organización puede vincular la facturación de SandRun, SandFlow y Gateway Cloud. La vinculación permite que estos servicios consuman los créditos de esta cuenta.",
+  "products.link": "Vincular servicios",
+  "products.unlink": "Desvincular servicios",
+  "products.saved": "Se ha actualizado la facturación de los productos.",
+  "meter.job": "Trabajos de CI",
+  "meter.step": "Pasos del flujo de trabajo",
+  "meter.inference": "Solicitudes de inferencia",
+  "quantity.jobs.one": "{count} trabajo",
+  "quantity.jobs.other": "{count} trabajos",
+  "quantity.steps.one": "{count} paso",
+  "quantity.steps.other": "{count} pasos",
+  "quantity.requests.one": "{count} solicitud",
+  "quantity.requests.other": "{count} solicitudes",
+  "meter.runStorage": "Almacenamiento del historial de ejecuciones"
 }
