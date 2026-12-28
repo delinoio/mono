@@ -977,11 +977,17 @@ describe("focus after browser Back and Forward", () => {
   const sidebarLink = async (name: string) =>
     within(await sidebar()).getByRole("link", { name });
 
-  /** Opens a sidebar link the way the keyboard does, which focuses it first. */
+  /**
+   * Opens a sidebar link the way the keyboard does, which focuses it first. The
+   * navigation moves the focus to the page heading, so the user then tabs back
+   * to the link, which is the focus that Back or Forward has to deal with.
+   */
   async function follow(name: string) {
     const link = await sidebarLink(name);
     act(() => link.focus());
     await click(link);
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    act(() => link.focus());
   }
 
   async function traverse(direction: "back" | "forward") {
@@ -995,7 +1001,6 @@ describe("focus after browser Back and Forward", () => {
     renderConsole(organizationPath);
     await screen.findByRole("heading", { name: "Organization settings" });
     await follow("Settings");
-    // An in-console navigation keeps the focus on the clicked link.
     expect(document.activeElement).toBe(await sidebarLink("Settings"));
 
     await traverse("back");
@@ -1036,6 +1041,79 @@ describe("focus after browser Back and Forward", () => {
     await traverse("back");
 
     expect(document.activeElement).toBe(account);
+  });
+});
+
+describe("focus after in-console navigation", () => {
+  const sidebar = () =>
+    screen.findByRole("navigation", { name: "Organization" });
+  const sidebarLink = async (name: string) =>
+    within(await sidebar()).getByRole("link", { name });
+  const activeHeading = () => {
+    const active = document.activeElement;
+    return active instanceof HTMLHeadingElement && active.tagName === "H1"
+      ? active.textContent
+      : (active?.tagName ?? null);
+  };
+
+  test("moves the focus from the activated sidebar link to the page heading", async () => {
+    renderConsole(`/orgs/${ACME}/sessions`);
+    await screen.findByRole("heading", { level: 1, name: "Sessions" });
+    const link = await sidebarLink("Organization settings");
+    act(() => link.focus());
+    expect(document.activeElement).toBe(link);
+
+    await click(link);
+
+    await waitFor(() => expect(activeHeading()).toBe("Organization settings"));
+  });
+
+  test("moves the focus from a link in the old page to the new page heading", async () => {
+    // Globex has no session secret, so the form links to the settings.
+    renderConsole(`/orgs/${MOCK_IDS.globex}/sessions/new`);
+    const add = await screen.findByRole("link", {
+      name: "Add one in your settings",
+    });
+    act(() => add.focus());
+
+    await click(add);
+
+    await waitFor(() => expect(activeHeading()).toBe("Settings"));
+  });
+
+  test("keeps a field that the new page focused itself", async () => {
+    renderConsole(`/orgs/${ACME}/sessions`);
+    await screen.findByRole("heading", { level: 1, name: "Sessions" });
+    const link = await sidebarLink("New session");
+    act(() => link.focus());
+
+    await click(link);
+
+    const message = await screen.findByLabelText(/first message/i);
+    await waitFor(() => expect(document.activeElement).toBe(message));
+  });
+
+  test("does not take the focus when the page loads", async () => {
+    renderConsole(`/orgs/${ACME}/sessions`);
+    await screen.findByRole("heading", { level: 1, name: "Sessions" });
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("leaves the focus alone when the user moved it before the heading appeared", async () => {
+    renderConsole(`/orgs/${ACME}/sessions`);
+    await screen.findByRole("heading", { level: 1, name: "Sessions" });
+    const link = await sidebarLink("Organization settings");
+    act(() => link.focus());
+    await click(link);
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Organization settings",
+    });
+    const other = await sidebarLink("Sessions");
+    act(() => other.focus());
+    await settle();
+    expect(document.activeElement).toBe(other);
   });
 });
 

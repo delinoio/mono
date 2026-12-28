@@ -10,6 +10,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { AppShellNavProvider } from "delino-ui/app-shell";
@@ -263,6 +264,39 @@ describe("mobile navigation drawer focus", () => {
     // The shared shell can close the drawer on Back, so the test does not
     // require a particular new target.
     expect(document.activeElement).not.toBe(left);
+  });
+});
+
+describe("mobile navigation drawer navigation focus", () => {
+  test("focuses the page heading after a drawer link opens another page", async () => {
+    stubMatchMedia((query) => query === "(max-width: 900px)");
+    window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/settings`);
+    renderConsoleAt(window.location.pathname, AppShellNavProvider);
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open navigation menu" }),
+      );
+    });
+    const drawer = await screen.findByRole("dialog", { name: "Organization" });
+    const link = within(drawer).getByRole("link", {
+      name: "Organization settings",
+    });
+    act(() => link.focus());
+
+    await act(async () => {
+      fireEvent.click(link);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+
+    expect(window.location.pathname).toBe(
+      `/orgs/${MOCK_IDS.acme}/settings/organization`,
+    );
+    const heading = await screen.findByRole("heading", {
+      level: 1,
+      name: "Organization settings",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 });
 
