@@ -81,6 +81,12 @@ export interface ResourceInput {
   vcpu: number | null;
   memory: number | null;
   disk: number | null;
+  /**
+   * The smallest disk, in GiB, that the selected source accepts. A snapshot
+   * records the disk of its source sandbox, and a restore needs at least that
+   * much. Absent when the source has no minimum or the minimum is unknown.
+   */
+  minDisk?: number;
 }
 
 /**
@@ -128,6 +134,8 @@ export function resourceErrors(
     errors.disk = text.t("forms.resources.diskRange", { max: MAX_DISK_GIB });
   } else if (disk === null || disk <= 0) {
     errors.disk = text.t("forms.resources.diskRequired");
+  } else if (input.minDisk !== undefined && disk < input.minDisk) {
+    errors.disk = text.t("forms.resources.diskMinimum", { min: input.minDisk });
   }
   return errors;
 }
