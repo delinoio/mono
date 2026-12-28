@@ -211,6 +211,16 @@ func main() {
 	}
 }
 
+func (c config) recordInference(ctx context.Context, tx pgx.Tx, org string) error {
+	err := c.billing.Record(ctx, tx, org, 1, 100)
+	if errors.Is(err, usage.ErrWindowSealed) {
+		// A sealed window changed no rows. Re-read the database clock once
+		// within this settlement, without repeating the provider call.
+		return c.billing.Record(ctx, tx, org, 1, 100)
+	}
+	return err
+}
+
 func run(ctx context.Context, c config) error {
 	tel, err := telemetry.New(ctx, telemetry.Options{ServiceName: "gateway-api", Level: slog.LevelInfo})
 	if err != nil {
@@ -256,7 +266,7 @@ func run(ctx context.Context, c config) error {
 	workerCtx, cancel := context.WithCancel(ctx)
 	if c.billing != nil {
 		api.allowUsage = c.billing.Allow
-		engine.SetHostedInference(api.infer, api.canStartInference, func(ctx context.Context, tx pgx.Tx, org string) error { return c.billing.Record(ctx, tx, org, 1, 100) })
+		engine.SetHostedInference(api.infer, api.canStartInference, c.recordInference)
 		done := make(chan struct{})
 		go func() { defer close(done); _ = c.billing.Run(workerCtx, control.pool) }()
 		defer func() { cancel(); <-done }()

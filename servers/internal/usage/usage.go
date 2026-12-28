@@ -49,6 +49,10 @@ func New(origin, endpoint, id, secret string, service v1.ServiceId, meter v1.Met
 var ErrBlocked = errors.New("link an active billing account with credits in Delino Accounts")
 var ErrUnavailable = errors.New("billing status unavailable")
 
+// ErrWindowSealed means the worker claimed the window before this write.
+// No usage was added and the transaction remains usable.
+var ErrWindowSealed = errors.New("billing window already sealed")
+
 func (c *Client) Allow(ctx context.Context, org string) error {
 	r, err := c.api.GetOrganizationBilling(ctx, connect.NewRequest(&v1.GetOrganizationBillingRequest{Service: c.service, OrganizationId: org}))
 	if connect.CodeOf(err) == connect.CodeNotFound {
@@ -73,7 +77,7 @@ type Writer interface {
 
 // Record must use the same transaction as the event's deduplication guard.
 // The database clock avoids stale windows after a long operation. A writer
-// that races a seal must retry the transaction instead of changing a report.
+// that races a seal can repeat this statement to select the new window.
 func (c *Client) Record(ctx context.Context, db Writer, org string, quantity, amount int64) error {
 	tag, err := db.Exec(ctx, `INSERT INTO product_usage (organization_id,meter,window_start,quantity,amount_usd_micros)
  VALUES ($1,$2,date_bin('5 minutes',clock_timestamp(),'epoch'),$3,$4)
@@ -81,7 +85,7 @@ func (c *Client) Record(ctx context.Context, db Writer, org string, quantity, am
  SET quantity=product_usage.quantity+excluded.quantity,amount_usd_micros=product_usage.amount_usd_micros+excluded.amount_usd_micros
  WHERE product_usage.attempts=0`, org, int32(c.meter), quantity, amount)
 	if err == nil && tag.RowsAffected() != 1 {
-		return errors.New("billing window already sealed")
+		return ErrWindowSealed
 	}
 	return err
 }
