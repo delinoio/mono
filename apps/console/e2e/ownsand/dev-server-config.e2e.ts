@@ -8,7 +8,8 @@ import { expect } from "e2e";
 import { rsbuildBin } from "../../../../packages/console-ownsand/e2e/rsbuild-bin.ts";
 
 describe("development server configuration", () => {
-  const authorityError = "must use an authority without @, tabs or line breaks";
+  const authorityError =
+    "must use an authority without @ or control characters";
   const portError = "must specify a port after the colon";
   for (const [name, value, message] of [
     ["PUBLIC_API_ORIGIN", "https://@api.invalid.test", authorityError],

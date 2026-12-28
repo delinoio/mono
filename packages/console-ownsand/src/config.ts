@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { resolveOrigin } from "delino-auth/origin";
+
 /** Production origin of the OwnSand control plane. */
 export const DEFAULT_API_ORIGIN = "https://ownsand.api.delino.io";
 
@@ -101,50 +103,6 @@ export interface ConsoleConfig {
   authMode: AuthMode;
   /** Undefined when the Logto registration is not configured. */
   logto: LogtoSettings | undefined;
-}
-
-/**
- * Validates an http or https origin without path, query, fragment, backslash
- * or credentials.
- */
-export function resolveOrigin(
-  name: string,
-  value: string | undefined,
-  fallback: string,
-): string {
-  const origin = value?.trim() || fallback;
-  let url: URL;
-  try {
-    url = new URL(origin);
-  } catch {
-    throw new Error(`${name} is not a valid URL`);
-  }
-  if (url.username !== "" || url.password !== "") {
-    throw new Error(`${name} must not contain credentials`);
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
-    throw new Error(`${name} must use http or https`);
-  }
-  // The URL parser can normalize extra or missing scheme slashes, backslashes
-  // and dot segments to a bare origin. Check the written shape as well.
-  const authority = /^https?:\/\/([^/?#\\]+)\/?$/i.exec(origin)?.[1];
-  if (url.pathname !== "/" || authority === undefined) {
-    throw new Error(
-      `${name} must be an origin without a path, query or fragment`,
-    );
-  }
-  // The URL parser drops empty user information and embedded ASCII tabs and
-  // line breaks. Reject them in the written authority.
-  if (/[@\t\r\n]/.test(authority)) {
-    throw new Error(
-      `${name} must use an authority without @, tabs or line breaks`,
-    );
-  }
-  // The URL parser also drops a colon with no port.
-  if (authority.endsWith(":")) {
-    throw new Error(`${name} must specify a port after the colon`);
-  }
-  return url.origin;
 }
 
 /**
