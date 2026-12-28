@@ -57,7 +57,7 @@ export function SettingsPage() {
 
 function DevSessionLimit() {
   const i18n = useI18n();
-  const { t } = i18n;
+  const { lang, t } = i18n;
   // The save can finish after the user left this page and changed the
   // language, so the provider holds the translator, not this component.
   const translateOnCompletion = useLatestTranslate();
@@ -173,6 +173,7 @@ function DevSessionLimit() {
           label={t("settings.devSessionLimit.label")}
           decrementLabel={t("common.decrease")}
           incrementLabel={t("common.increase")}
+          locale={lang}
           value={value}
           onValueChange={(v) => {
             setDraft({ value: v, invalid: false });
