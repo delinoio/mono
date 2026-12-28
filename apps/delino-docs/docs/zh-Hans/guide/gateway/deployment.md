@@ -106,7 +106,7 @@ WantedBy=multi-user.target
 2. 数据库每天备份，且已测试过[恢复](/zh-Hans/guide/gateway/backup-upgrade#disaster)操作。
 3. 已启用 TLS，且 `/metrics` 未对外开放。
 4. 工作区已设置[预算](/zh-Hans/guide/gateway/policies#budgets)，且每个虚拟密钥都已设置限制。
-5. 已启用[健康探测](/zh-Hans/guide/gateway/routing#health)，或已为不提供模型列表的提供商设置 `Failures`。
+5. 对提供模型列表的提供商，已启用[健康探测](/zh-Hans/guide/gateway/routing#health)。在 0.7.1 及更早版本中，还为其他提供商设置了 `Failures`。
 6. 团队能够收到预算和事件[告警](/zh-Hans/guide/gateway/monitoring#alerts)。
 7. 应用程序不会对结果不确定的请求自动[重试](/zh-Hans/guide/gateway/applications#retries)。
 

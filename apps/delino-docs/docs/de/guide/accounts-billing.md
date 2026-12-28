@@ -1,27 +1,28 @@
 # Konten und Abrechnung
 
-Sie verwenden für alle gehosteten Delino-Dienste ein einziges Delino-Konto und verwalten Ihre Abrechnungskonten, Ihr Guthaben und Ihre Rechnungen in [Delino Accounts](https://accounts.delino.io). Derzeit ist OwnSand der einzige Dienst, für dessen Nutzung Gebühren anfallen.
+Sie verwenden ein einziges Delino-Konto für alle gehosteten Delino-Dienste und verwalten Abrechnungskonten, Guthaben und Rechnungen in [Delino Accounts](https://accounts.delino.io).
 
 ## Grundbegriffe
 
 - Ein einziges Delino-Konto identifiziert Sie in [Delino Console](https://console.delino.io) und [Delino Accounts](https://accounts.delino.io).
 - Eine Organisation hat eine gemeinsame Mitgliederliste für alle Produkte. OwnSand verwaltet Geräte und Sandboxen. SandRun verwaltet Runner-Profile und Integrationen.
-- Ein **Abrechnungskonto** enthält im Voraus bezahltes Guthaben (für 1 USD erhalten Sie 1.000 Credits) und hat eigene Mitglieder. Es übernimmt die Kosten für die mit ihm verknüpften OwnSand-Organisationen.
+- Ein **Abrechnungskonto** enthält im Voraus bezahlte Credits (1 USD entspricht 1.000 Credits) und hat eigene Mitglieder. Es übernimmt die Kosten für die Organisationen, die Sie damit verknüpfen.
 - **Guthaben** ist Geld, das Sie im Voraus bezahlen. Die Nutzung durch die verknüpften Organisationen verringert das Guthaben.
 
 Ein Abrechnungskonto hat eigene Mitglieder und Rollen, die von denen der Organisationen unabhängig sind. Ein Teammitglied kann das Abrechnungskonto erst sehen, nachdem Sie es dazu eingeladen haben.
 
-Ein Abrechnungskonto kann die Kosten für mehrere Organisationen übernehmen, aber jede Organisation kann höchstens ein Abrechnungskonto haben.
+Ein Abrechnungskonto kann die Kosten für mehrere Organisationen übernehmen. Jede Organisation kann ein Abrechnungskonto für OwnSand und eines für die übrigen Dienste haben.
 
 ## Wofür Kosten anfallen
 
-| Produkt                         | Gebühren von Delino                                                                                                                    |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| OwnSand                         | Relay-Datenverkehr, Speicherung exportierter Snapshots und API-Aufrufe. Siehe [Preise und Nutzung](/de/guide/accounts-billing/prices). |
-| SandRun                         | Keine in dieser Version. OwnSand berechnet für die Sandboxen und API-Aufrufe von SandRun die üblichen Preise.                          |
-| SandCrew und SandFlow           | Arbeit auf Ihren Geräten zählt zur OwnSand-Nutzung. Für die Arbeit von Agenten kann auch Ihr Modellanbieter Gebühren erheben.          |
-| Gateway Cloud                   | Keine Gebühren von Delino während der [Vorschauphase](/de/guide/gateway/cloud). Sie bezahlen die Anbieter direkt.                      |
-| Delino Gateway, selbst gehostet | Keine. Ein Abrechnungskonto ist nicht erforderlich.                                                                                    |
+| Produkt                         | Gebühren von Delino                                                                                                                     |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| OwnSand                         | Relay-Datenverkehr, Speicherung exportierter Snapshots und API-Aufrufe. Siehe [Preise und Nutzung](/de/guide/accounts-billing/prices).  |
+| SandRun                         | 5 Credits pro CI-Job, der auf einem SandRun-Runner startet. OwnSand wird separat abgerechnet.                                           |
+| SandCrew und SandFlow           | 1 Credit pro erfolgreichem SandFlow-Befehl oder Agentenschritt. Zusätzlich können Gebühren für OwnSand und den Modellanbieter anfallen. |
+| Gateway Cloud                   | 0,1 Credits pro erfolgreicher [Modellanfrage](/de/guide/gateway/cloud). Sie bezahlen die Anbieter direkt.                               |
+| SandFlow-Ausführungsverlauf     | 30 Credits pro GiB und Monat für abgeschlossene und abgebrochene Ausführungen, die in R2 archiviert sind.                               |
+| Delino Gateway, selbst gehostet | Keine. Ein Abrechnungskonto ist nicht erforderlich.                                                                                     |
 
 [DeliDev](/de/guide/delidev) nutzt die Dienste der ausgewählten Organisation. Auch die [Einrichtung eines Computers für Lino](/de/guide/lino/computer) nutzt OwnSand. Prüfen Sie vor Arbeitsbeginn, welche Organisation ausgewählt ist. Sie benötigen nicht für jede App ein eigenes Abrechnungskonto.
 
@@ -31,14 +32,15 @@ Die Preise verstehen sich zuzüglich Steuern. Polar ist der eingetragene Verkäu
 
 ## Abrechnung einrichten {#set-up-billing}
 
-Sie benötigen ein Delino-Konto. Um eine Organisation zu verknüpfen, müssen Sie Inhaber der OwnSand-Organisation und Inhaber oder Administrator des Abrechnungskontos sein.
+Sie benötigen ein Delino-Konto. Um eine Organisation zu verknüpfen, müssen Sie Inhaber der Organisation sowie Inhaber oder Administrator des Abrechnungskontos sein.
 
 1. Melden Sie sich bei [Delino Accounts](https://accounts.delino.io) an und öffnen Sie **Abrechnung**.
 2. Wählen Sie **Abrechnungskonto erstellen**, geben Sie einen Namen ein und wählen Sie **Erstellen**. Die Seite des neuen Abrechnungskontos öffnet sich. Sie sind der Inhaber des Kontos.
 3. Wählen Sie unter **Übersicht** die Option **Abonnement starten**. Schließen Sie die Zahlung auf der Zahlungsseite von Polar ab.
 4. Warten Sie, bis das Abonnement den Status **Aktiv** hat. Die Seite wird aktualisiert, sobald Polar die Zahlung bestätigt. Das Guthaben erscheint unter **Kontostand**, manchmal erst kurz nach der Statusänderung.
-5. Öffnen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) die Organisation, dann **Einstellungen** und anschließend **Abrechnung und Nutzung**. Produktlinks öffnen Ihre persönliche Organisation. Um mit einem Team zu arbeiten, wählen Sie zuerst dessen Organisation in Delino Console aus und öffnen Sie dort das Produkt.
-6. Wählen Sie **Abrechnungskonto verknüpfen**, wählen Sie das Abrechnungskonto aus und klicken Sie auf **Verknüpfen**.
+5. Öffnen Sie für SandRun, SandFlow und Gateway Cloud im Abrechnungskonto den Bereich **Organisationen**. Geben Sie den Slug der Organisation ein und wählen Sie **Dienste verknüpfen**. Dadurch werden alle drei Dienste zusammen verknüpft. Für neue kostenpflichtige Vorgänge sind ein aktives Abonnement und Guthaben erforderlich.
+6. Verknüpfen Sie die Organisation für OwnSand separat. Öffnen Sie in der [OwnSand-Konsole](https://console.delino.io/products/ownsand) die Organisation, dann **Einstellungen** und anschließend **Abrechnung und Nutzung**. Produktlinks öffnen Ihre persönliche Organisation. Um mit einem Team zu arbeiten, wählen Sie zuerst dessen Organisation in Delino Console aus und öffnen Sie das Produkt dann dort.
+7. Wählen Sie **Abrechnungskonto verknüpfen**, wählen Sie das Abrechnungskonto aus und dann **Verknüpfen**.
 
 Unter **Abrechnung und Nutzung** sehen Sie jetzt den Status **Aktiv**, den Namen des Abrechnungskontos und den Kontostand. In Delino Accounts erscheint die Organisation unter **Organisationen**.
 
@@ -46,7 +48,9 @@ Wenn für die Organisation die Meldung **Diese Organisation ist gesperrt** angez
 
 ## Verknüpfung ändern oder entfernen
 
-Eine bereits verknüpfte Organisation kann nicht mit einem anderen Abrechnungskonto verknüpft werden. So wechseln Sie das Abrechnungskonto:
+Öffnen Sie für SandRun, SandFlow und Gateway Cloud den Bereich **Organisationen** in Delino Accounts. Geben Sie den Slug der Organisation ein und wählen Sie **Verknüpfung der Dienste aufheben**, bevor Sie ein Team übertragen oder löschen. Um das zahlende Abrechnungskonto zu wechseln, verknüpfen Sie die Dienste vom neuen Abrechnungskonto aus.
+
+So ändern Sie das Abrechnungskonto für OwnSand:
 
 1. Öffnen Sie in der OwnSand-Konsole **Einstellungen** und dann **Abrechnung und Nutzung**.
 2. Wählen Sie **Verknüpfung mit Abrechnungskonto aufheben** und bestätigen Sie den Vorgang. OwnSand sperrt die Organisation sofort.
@@ -54,7 +58,7 @@ Eine bereits verknüpfte Organisation kann nicht mit einem anderen Abrechnungsko
 
 Die Nutzung vor dem Wechsel wird weiterhin über das bisherige Abrechnungskonto abgerechnet.
 
-Auch bei einer Übertragung der Inhaberschaft der Organisation wird die Verknüpfung aufgehoben. Der neue Inhaber muss ein eigenes Abrechnungskonto oder ein Konto verknüpfen, bei dem er Administrator ist.
+Wenn Sie die Inhaberschaft der OwnSand-Organisation übertragen, wird die Verknüpfung ebenfalls aufgehoben. Der neue Inhaber muss ein eigenes Abrechnungskonto oder ein Abrechnungskonto verknüpfen, bei dem er Administrator ist.
 
 ## Seiten in diesem Abschnitt
 

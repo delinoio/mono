@@ -21,6 +21,12 @@ const services = ["accounts", ...products];
 const apps = ["console", "accounts"];
 const key = () => randomBytes(32).toString("base64");
 
+export function usageServiceClients(machines) {
+  return ["ownsand", "sandrun", "sandflow", "gateway"]
+    .map((name) => machines[name].id + "=" + name)
+    .join(",");
+}
+
 export function configure(dir, port) {
   const origin = (name) => `https://${name}.qa.test:${port}`;
   const api = (name) => origin(name + "-api");
@@ -104,7 +110,7 @@ export function configure(dir, port) {
       PRODUCT_ACCESS_CLIENTS: products
         .map((name) => machines[name].id + "=" + name)
         .join(","),
-      USAGE_SERVICE_CLIENTS: machines.ownsand.id + "=ownsand",
+      USAGE_SERVICE_CLIENTS: usageServiceClients(machines),
       RESEND_API_KEY: "fixture",
       EMAIL_FROM: "billing@example.test",
       POLAR_ENVIRONMENT: "sandbox",

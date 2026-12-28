@@ -85,7 +85,7 @@ Der Agent entscheidet, für welche Aktionen er eine Berechtigungsanfrage stellen
 - OpenCode wird immer als bereit angezeigt, da es Modelle bietet, die keine Anmeldung benötigen. Weitere Anbieter können Sie mit `opencode auth login` hinzufügen.
 - Bei einer Ausführung mit Rückfragen legt BYOA die allgemeinen Berechtigungsregeln von OpenCode fest. Für eine Aktion, die Sie in den allgemeinen Regeln abgelehnt haben, wird eine Berechtigungsanfrage gestellt. Die Regeln für einzelne OpenCode-Agenten bleiben aktiv.
 - BYOA kann OpenCode 1 und OpenCode 2 so konfigurieren, dass sie nachfragen. Bei einer anderen Hauptversion schlägt eine Ausführung mit Rückfragen wegen Inkompatibilität fehl.
-- Bei OpenCode 2 fügt BYOA seine Regeln der Umgebungsvariablen `OPENCODE_CONFIG_CONTENT` hinzu. Wenn der vorhandene Wert kein gültiges JSON ist, schlägt die Ausführung fehl. Bei OpenCode 1 ersetzt BYOA die Variable `OPENCODE_PERMISSION`.
+- Bei OpenCode 2 fügt BYOA seine Regeln der Umgebungsvariablen `OPENCODE_CONFIG_CONTENT` hinzu. Wenn der vorhandene Wert kein gültiges JSON ist, schlägt die Ausführung fehl. Bei OpenCode 1 ersetzt `byoa` 0.2.5 und älter die Variable `OPENCODE_PERMISSION`. Neuere Versionen fügen die BYOA-Regeln Ihrem Wert hinzu, ändern darin `allow` in `ask` und lassen die Ausführung fehlschlagen, wenn der Wert ungültig ist.
 - BYOA kann ein erreichtes Nutzungslimit nicht von anderen Fehlern unterscheiden.
 
 ## Bedingungen der Anbieter {#vendor-terms}

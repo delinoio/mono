@@ -45,7 +45,7 @@ Todo trabalho segue estas etapas:
 
 ## Custos
 
-O SandRun não cobra pelo uso nesta versão. O OwnSand cobra seus [preços de uso](/pt-BR/guide/accounts-billing/prices) habituais pelos sandboxes que o SandRun cria. O SandRun acessa os sandboxes por meio do relay do Delino. Por isso, a saída dos comandos e as transferências de arquivos das sessões de desenvolvimento são contabilizadas como dados do relay.
+O SandRun cobra 5 créditos por job de CI iniciado em um executor do SandRun. [Vincule uma conta de faturamento](/pt-BR/guide/accounts-billing#set-up-billing) antes de executar jobs. O OwnSand cobra os [preços de uso](/pt-BR/guide/accounts-billing/prices) habituais pelos sandboxes que o SandRun cria. O SandRun acessa os sandboxes por meio do relay da Delino, portanto a saída dos comandos e as transferências de arquivos das sessões de desenvolvimento contam como dados de relay.
 
 ## Encontre uma página
 

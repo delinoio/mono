@@ -1061,6 +1061,7 @@
   "action.modelReview": "待审核的价格变更",
   "action.modelResolve": "处理价格变更",
   "action.modelSet": "更新模型",
+  "action.modelEditHelp": "您正在编辑现有模型，而不是重命名或添加模型。提供商和上游模型 ID 用于标识该模型，因此无法更改。如需添加其他 ID 的模型，请关闭此表单并使用“+ 更新模型”。",
   "action.usageGet": "用量分组",
   "action.usageList": "筛选用量",
   "action.billingGet": "比对账单",

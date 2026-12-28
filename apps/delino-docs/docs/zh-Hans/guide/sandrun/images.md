@@ -100,7 +100,17 @@ SandRun 会在您保存配置时检查模板。如果模板不存在或客户机
 运行器启动失败时，SandRun 会将其删除，因此您无法检查它。请改在 OwnSand 中测试镜像。从模板创建一个资源配置与运行器配置相同的沙箱，然后运行工作所需的命令：
 
 ```sh
-delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c '
+  if command -v sha256sum >/dev/null; then
+    checksum=sha256sum
+  elif command -v shasum >/dev/null; then
+    checksum=shasum
+  else
+    printf "Install either sha256sum or shasum.\n" >&2
+    exit 1
+  fi
+  command -v curl bash git tar "$checksum" && uname -m && curl -fsSI https://github.com | head -n 1
+'
 ```
 
-该命令会输出各个工具的路径、系统架构以及 GitHub 的 HTTP 状态。如果某个工具的路径未显示，说明您需要安装该工具。
+此命令会输出工具路径、系统架构以及 GitHub 的 HTTP 状态。它需要 `sha256sum` 或 `shasum`。如果两个工具都不可用，请在镜像中安装其中一个。

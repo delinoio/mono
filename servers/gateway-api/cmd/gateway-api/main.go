@@ -20,6 +20,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/delinoio/mono/oss-servers/gateway"
 	"github.com/delinoio/mono/oss-servers/gateway/catalog"
 	"github.com/delinoio/mono/oss-servers/gateway/monitor"
@@ -28,6 +30,7 @@ import (
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/telemetry"
+	"github.com/delinoio/mono/servers/internal/usage"
 	"github.com/delinoio/mono/servers/internal/weborigin"
 )
 
@@ -60,6 +63,7 @@ type limits struct {
 }
 
 type config struct {
+	billing                *usage.Client
 	directory              accessDirectory
 	addr, database, issuer string
 	key                    []byte
@@ -145,6 +149,7 @@ func load(get func(string) string, dev bool) (config, error) {
 		if !validOrigin(origin) || client == "" || secret == "" {
 			return config{}, errors.New("invalid Accounts directory settings")
 		}
+		c.billing = usage.New(origin, c.issuer+"/token", client, secret, accounts.ServiceId_SERVICE_ID_GATEWAY, accounts.Meter_METER_GATEWAY_INFERENCE)
 		c.directory = productaccess.New(origin, c.issuer+"/token", client, secret, accounts.Product_PRODUCT_GATEWAY)
 	}
 	origins := get("PROVIDER_ORIGINS")
@@ -206,6 +211,16 @@ func main() {
 	}
 }
 
+func (c config) recordInference(ctx context.Context, tx pgx.Tx, org string) error {
+	err := c.billing.Record(ctx, tx, org, 1, 100)
+	if errors.Is(err, usage.ErrWindowSealed) {
+		// A sealed window changed no rows. Re-read the database clock once
+		// within this settlement, without repeating the provider call.
+		return c.billing.Record(ctx, tx, org, 1, 100)
+	}
+	return err
+}
+
 func run(ctx context.Context, c config) error {
 	tel, err := telemetry.New(ctx, telemetry.Options{ServiceName: "gateway-api", Level: slog.LevelInfo})
 	if err != nil {
@@ -249,6 +264,13 @@ func run(ctx context.Context, c config) error {
 		return errors.New("listen")
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
+	if c.billing != nil {
+		api.allowUsage = c.billing.Allow
+		engine.SetHostedInference(api.infer, api.canStartInference, c.recordInference)
+		done := make(chan struct{})
+		go func() { defer close(done); _ = c.billing.Run(workerCtx, control.pool) }()
+		defer func() { cancel(); <-done }()
+	}
 	if api.directory != nil {
 		done := make(chan struct{})
 		go func() { defer close(done); api.activations(workerCtx) }()

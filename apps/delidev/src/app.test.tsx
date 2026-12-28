@@ -115,6 +115,20 @@ test("starts at Sessions with no browser console links when sign-in is unavailab
   expect(backend.argsOf("sand_rpc")).toEqual([]);
 });
 
+test("cancel ignores a late browser sign-in", async () => {
+  const pending = Promise.withResolvers<string>();
+  const backend = new FakeBackend().on("sand_sign_in", () => pending.promise);
+  renderApp(backend);
+  fireEvent.click(await screen.findByText(source["auth.signIn"]));
+  await screen.findByText(source["auth.continueInBrowser"]);
+  expect(backend.argsOf("sand_sign_in")).toEqual([{}]);
+  fireEvent.click(screen.getByText(source["common.cancel"]));
+  await screen.findByText(source["auth.signIn"]);
+  await act(async () => pending.resolve("late"));
+  expect(screen.getByText(source["auth.signIn"])).toBeTruthy();
+  expect(backend.argsOf("sand_rpc")).toEqual([]);
+});
+
 test("pages through the caller's sessions and clears the workspace on sign-out", async () => {
   const backend = signedIn({
     ListSessions: (body) =>
@@ -333,7 +347,7 @@ test("reuses the sandbox idempotency key on failure and consumes it after succes
   });
   renderApp(backend, "#/environments/org");
   const openBtn = (
-    await screen.findAllByRole("button", { name: /Create Sandbox/ })
+    await screen.findAllByRole("button", { name: /Create sandbox/ })
   )[0]!;
   fireEvent.click(openBtn);
   const dialog = await screen.findByRole("dialog");
@@ -363,7 +377,7 @@ test("uses NONE networking when creating a Windows sandbox", async () => {
   });
   renderApp(backend, "#/environments/org");
   const openBtn = (
-    await screen.findAllByRole("button", { name: /Create Sandbox/ })
+    await screen.findAllByRole("button", { name: /Create sandbox/ })
   )[0]!;
   fireEvent.click(openBtn);
   const dialog = await screen.findByRole("dialog");
@@ -467,7 +481,7 @@ test("offers the Export action to retry a failed snapshot export", async () => {
   });
   renderApp(backend, "#/environments/org");
   fireEvent.click(
-    await screen.findByRole("tab", { name: "Snapshots & Templates" }),
+    await screen.findByRole("tab", { name: "Snapshots & templates" }),
   );
   fireEvent.click(await screen.findByRole("button", { name: "Export" }));
   await waitFor(() =>
@@ -522,7 +536,7 @@ test("displays an enrollment command that passes the token over stdin", async ()
   });
   renderApp(backend, "#/environments/org");
   fireEvent.click(
-    await screen.findByRole("button", { name: /Create Enrollment Token/ }),
+    await screen.findByRole("button", { name: /Create enrollment token/ }),
   );
   const cmd = await screen.findByText(/ownsand-agent enroll/);
   expect(cmd.textContent).toBe(
@@ -631,12 +645,12 @@ test("clears OwnSand secrets when switching organizations and ignores late respo
   renderApp(backend, "#/environments");
   fireEvent.click(
     (
-      await screen.findAllByRole("button", { name: /Create Enrollment Token/ })
+      await screen.findAllByRole("button", { name: /Create enrollment token/ })
     )[0]!,
   );
   expect(await screen.findByText(/ose_org1_token_secret/)).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("tab", { name: "API Keys" }));
+  fireEvent.click(screen.getByRole("tab", { name: "API keys" }));
   const keyInput = await screen.findByLabelText("Key name");
   fireEvent.input(keyInput, { target: { value: "Eng key" } });
   fireEvent.click(screen.getByRole("button", { name: "+ Create" }));
@@ -661,7 +675,7 @@ test("clears OwnSand secrets when switching organizations and ignores late respo
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(screen.queryByText("osk_org1_late_secret")).toBeNull();
 
-  fireEvent.click(screen.getByRole("tab", { name: "Enrollment Tokens" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Enrollment tokens" }));
   expect(screen.queryByText(/ose_org1_token_secret/)).toBeNull();
 });
 
@@ -674,7 +688,7 @@ test("creates a SandRun runner profile from the Compute workspace", async () => 
     }),
   });
   renderApp(backend, "#/compute/org");
-  fireEvent.click(await screen.findByRole("button", { name: /New Profile/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /New profile/ }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.input(within(dialog).getByLabelText("Profile name"), {
     target: { value: "Linux CI" },
@@ -754,7 +768,7 @@ test("omits unsupported Windows from the runner profile guest OS selector", asyn
     ListRequests: () => ({ requests: [] }),
   });
   renderApp(backend, "#/compute/org");
-  fireEvent.click(await screen.findByRole("button", { name: /New Profile/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /New profile/ }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("combobox", { name: "Guest OS" }));
   expect(await screen.findByRole("option", { name: "Linux" })).toBeTruthy();
@@ -771,7 +785,7 @@ test("supplies a valid maxTtl when creating a GitHub job runner profile", async 
     }),
   });
   renderApp(backend, "#/compute/org");
-  fireEvent.click(await screen.findByRole("button", { name: /New Profile/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /New profile/ }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.input(within(dialog).getByLabelText("Profile name"), {
     target: { value: "linux-gh" },
@@ -2074,11 +2088,11 @@ test("invites organization members and creates session secrets in Workspace Admi
     target: { value: "bob@delino.io" },
   });
   fireEvent.click(
-    within(inviteDialog).getByRole("button", { name: "Send invitation" }),
+    within(inviteDialog).getByRole("button", { name: "Create invitation" }),
   );
   expect(await screen.findByText("inv-123")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("tab", { name: "Credentials & Secrets" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Credentials & secrets" }));
   fireEvent.click(
     await screen.findByRole("button", { name: /Add session secret/ }),
   );
@@ -2126,7 +2140,7 @@ test("preserves unlimited paused-session retention when saving SandCrew settings
   });
 
   renderApp(backend, "#/admin");
-  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew Policy" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew policy" }));
   const unlimitedSwitch = await screen.findByRole("switch", {
     name: "Keep paused sessions indefinitely",
   });
@@ -2204,7 +2218,7 @@ test("uses CREATE writeMode and handles already_exists when adding a session sec
 
   renderApp(backend, "#/admin");
   fireEvent.click(
-    await screen.findByRole("tab", { name: "Credentials & Secrets" }),
+    await screen.findByRole("tab", { name: "Credentials & secrets" }),
   );
   fireEvent.click(
     await screen.findByRole("button", { name: /Add session secret/ }),
@@ -2544,7 +2558,7 @@ test("disables SandCrew settings Save until settings load for the current organi
     });
 
   renderApp(backend, "#/admin");
-  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew Policy" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew policy" }));
   const saveButton = (await screen.findByRole("button", {
     name: "Save",
   })) as HTMLButtonElement;
@@ -2634,7 +2648,7 @@ test("blocks selecting ineligible runner profiles while allowing existing ones t
   });
 
   renderApp(backend, "#/admin");
-  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew Policy" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew policy" }));
   const blocked = (await screen.findByRole("checkbox", {
     name: /Windows Ephemeral/,
   })) as HTMLButtonElement;
@@ -2685,7 +2699,7 @@ test("preserves sub-minute pause delay seconds unless explicitly edited", async 
   });
 
   renderApp(backend, "#/admin");
-  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew Policy" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "SandCrew policy" }));
   expect(await screen.findByText("90s")).toBeTruthy();
 
   // Toggle retention without editing pause delay.
@@ -3212,7 +3226,7 @@ test("waits for account preferences before enabling notification Save and preser
 
   renderApp(backend, "#/billing");
   fireEvent.click(
-    await screen.findByRole("tab", { name: "Account & Security" }),
+    await screen.findByRole("tab", { name: "Account & security" }),
   );
   const notifSection = (await screen.findByText("Email preferences")).closest(
     "section",
@@ -3335,7 +3349,7 @@ test("disables profile Save until GetProfile completes and preserves username an
 
   renderApp(backend, "#/billing");
   fireEvent.click(
-    await screen.findByRole("tab", { name: "Account & Security" }),
+    await screen.findByRole("tab", { name: "Account & security" }),
   );
   const profileSection = (
     await screen.findByText("Shared Delino profile")

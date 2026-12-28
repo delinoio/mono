@@ -85,7 +85,7 @@ O agente decide quais ações exigem uma solicitação de permissão. O BYOA ini
 - O OpenCode sempre aparece como pronto para uso, pois tem modelos que não exigem login. Adicione outros provedores com `opencode auth login`.
 - Em uma execução com solicitação de permissão, o BYOA define as regras gerais de permissão do OpenCode. Uma ação que você negou nas regras gerais passa a gerar uma solicitação de permissão. As regras específicas de cada agente do OpenCode continuam ativas.
 - O BYOA pode configurar o OpenCode 1 e o OpenCode 2 para pedir permissão. Com qualquer outra versão principal, uma execução com solicitação de permissão falha por incompatibilidade.
-- Com o OpenCode 2, o BYOA adiciona suas regras à variável de ambiente `OPENCODE_CONFIG_CONTENT`. Se o valor existente não for um JSON válido, a execução falhará. Com o OpenCode 1, o BYOA substitui a variável `OPENCODE_PERMISSION`.
+- Com o OpenCode 2, o BYOA adiciona suas regras à variável de ambiente `OPENCODE_CONFIG_CONTENT`. Se o valor existente não for um JSON válido, a execução falhará. Com o OpenCode 1, o `byoa` 0.2.5 e as versões anteriores substituem a variável `OPENCODE_PERMISSION`. As versões posteriores adicionam as regras do BYOA ao seu valor, trocam `allow` por `ask` nele e fazem a execução falhar se o valor não for válido.
 - O BYOA não consegue distinguir um limite de uso de outra falha.
 
 ## Termos dos fornecedores {#vendor-terms}

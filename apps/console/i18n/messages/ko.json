@@ -82,7 +82,7 @@
   "product.sandrun.description": "보유한 기기에서 GitHub Actions 작업과 개발 세션을 실행합니다.",
   "product.sandcrew.description": "보유한 기기의 샌드박스에서 AI 코딩 에이전트 세션을 실행합니다.",
   "product.sandflow.description": "예약 및 이벤트 기반 자동화 워크플로입니다.",
-  "product.gateway.description": "호스팅 LLM 게이트웨이, 라우팅 및 지출 예산 관리입니다.",
+  "product.gateway.description": "호스팅 LLM 게이트웨이에서 라우팅과 지출 예산을 관리합니다.",
   "membersDescription": "팀원을 초대하고 조직 역할을 관리하며 {name} 설정을 구성합니다.",
   "personalMembersDescription": "개인 조직은 본인 계정 전용입니다. 팀원과 협업하려면 팀 조직을 만드세요.",
   "inviteSectionTitle": "멤버 초대",

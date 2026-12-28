@@ -26,13 +26,15 @@ The home link in the top bar and the sign-in, loading and authentication error c
 
 Users can install Delino Console from the browser’s install or Add to Home Screen menu. All Console routes share one app identity and the Console logo. The home screen icon opens a standalone window at `/`, even when the user installed the app from a product or invitation link. The app requires a network connection and follows the usual sign-in and organization selection rules.
 
+When a product cannot load or render, Console keeps the top bar with its organization and product navigation. The content area shows a failure message with a retry action that loads the current page as a new document. A new document does not keep the GitHub installation parameters that `/github/setup` captured, so the user starts that setup again.
+
 `/` selects an accessible organization. `/{slug}/` shows its product catalog. Product roots are `/{slug}/ownsand`, `/{slug}/sandrun`, `/{slug}/sandcrew`, `/{slug}/sandflow` and `/{slug}/gateway`. Each has its own overview, navigation, settings and resource routes. Organization settings use `/{slug}/settings/{members,permissions,billing}`. Preserve the selected organization on product switches. Selecting the current product in the product switcher opens its root from any other path, including a missing page, and does nothing at the root. Resolve an incoming route against current membership before showing resource data. Do not redirect an inaccessible deep link to the same resource in a different organization.
 
 For clients without a slug, resolve `/products/{product}` in the personal organization and `/orgs/{id}/{product}/...` against the current directory. Check product access before redirecting to the canonical slug, and keep the query and fragment of the link so that the same product view opens. Reject unknown IDs and products.
 
 The catalog supplies route builders, navigation and lazy entry points. Product modules use these interfaces, not another product's internals. A link from a run to a session uses the organization recorded for that attempt. Keep invitation handoffs, GitHub installation callbacks and push notification targets distinct from sign-in.
 
-On compact viewports (`<= 900px`), the sticky top bar remains a single non-wrapping row with a navigation menu trigger that opens the active Console or embedded product sidebar inside a slide-in left `Drawer`, compact organization and product switchers, and on signed-in pages a bottom drawer for language selection, the Delino Accounts link and sign-out. On signed-out and invitation pages, the language menu stays directly in the top bar. Organization permissions switch from the horizontal matrix table to stacked per-member permission cards at `760px` and below. Role selects show the full role name in every language; the matrix table scrolls horizontally when its columns do not fit.
+On compact viewports (`<= 900px`), the sticky top bar remains a single non-wrapping row with a navigation menu trigger that opens the active Console or embedded product sidebar inside a slide-in left `Drawer`, compact organization and product switchers, and on signed-in pages a bottom drawer for language selection, the Delino Accounts link and sign-out. On signed-out and invitation pages, the language menu stays directly in the top bar. Organization permissions switch from the horizontal matrix table to stacked per-member permission cards at `760px` and below. Role selects show the full role name in every language; the matrix table scrolls horizontally when its columns do not fit. Page text and confirmation dialogs that repeat the organization name wrap it inside their containers, including a name with no spaces.
 
 A product module follows the Console language with its own catalogs. If a product cannot download its translation, the session, the organization workspace and unsaved input stay as they are, and the product keeps its current language. OwnSand, SandRun, SandCrew and Gateway Cloud show a message with a retry action above the workspace; SandFlow shows an error message. A failed translation download never ends the session.
 
@@ -52,7 +54,7 @@ Record the product and operation for failures. Never log tokens, invitation link
 
 ## Build and Test
 
-Validate the application with workspace type checks, builds, unit tests and browser tests. Cover direct links, identity and organization changes during a pending request, revoked roles, first use, retries and cross-product navigation. Test delegated work separately from direct API access.
+Validate the application with workspace type checks, builds, unit tests and browser tests. Cover direct links, a product download that fails, identity and organization changes during a pending request, revoked roles, first use, retries and cross-product navigation. Test delegated work separately from direct API access.
 
 ## Dependencies and Integrations
 

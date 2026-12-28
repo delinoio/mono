@@ -82,7 +82,7 @@ Run `go test -race ./servers/gateway-api/...` with `GATEWAY_API_TEST_DATABASE_UR
 
 ## Dependencies and Integrations
 
-Logto, PostgreSQL, the Gateway engine and customer-selected providers. [Delino Accounts](https://accounts.delino.io) owns account management. This preview does not report billable usage.
+Logto, PostgreSQL, the Gateway engine and customer-selected providers. [Delino Accounts](https://accounts.delino.io) owns account management. The hosted service reports successful model requests to Accounts in shared directory mode.
 
 ## Change Triggers
 
@@ -91,3 +91,7 @@ Update this document and the [project index](project-delino-gateway-cloud.md) wh
 ## References
 
 [Defaults](repository-defaults.md) · [Workflow](repository-workflow-contract.md) · [Authentication](repository-auth-contract.md)
+
+## Hosted usage
+
+In shared directory mode, grant the Gateway machine client `accounts:report-usage` and map it to `gateway`. Require an allowed account for the verified key owner's organization before dispatching new model work through the native API or Playground. Mock requests and cache or idempotency replays require no billing lookup. Deny unlinked, blocked and suspended organizations and fail closed when Accounts is unavailable. Keep authenticated reads and cleanup available even when billing denies new work or the status lookup fails. Management and Hybrid reporting remain available. Record 100 micro-USD once in the transaction that settles a successful model request. If a report closes the selected window before the usage write, retry just that write once in the same transaction using the current window. Exclude mock, shadow, failed, uncertain and replayed responses. File uploads, token counts, listings, polling, retrievals, downloads, cancellations and deletions run no model and incur no hosted fee. A batch submission counts as one request. A provider fallback stays part of its original request. The hosted server sends [usage reports](repository-billing-contract.md#usage-delivery).

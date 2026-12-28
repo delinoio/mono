@@ -4,7 +4,7 @@ Mit den Zugangsdaten eines Anbieters kann der Agent ein Modell verwenden. Sitzun
 
 ## Zugangsdaten für einen Anbieter auswählen
 
-Öffnen Sie in der richtigen Organisation **Einstellungen** → **Ihre Anbieterzugangsdaten**. Wählen Sie beim gewünschten Anbieter **Festlegen** aus, wählen Sie den Typ und speichern Sie den Wert.
+Öffnen Sie in der richtigen Organisation **Einstellungen** → **Ihre Anbieter-Zugangsdaten**. Wählen Sie beim gewünschten Anbieter **Hinterlegen** aus, wählen Sie den Typ und speichern Sie den Wert.
 
 - **Claude Code:** Geben Sie einen API-Schlüssel oder das Token aus `claude setup-token` an.
 - **OpenAI Codex:** Geben Sie einen API-Schlüssel an oder wählen Sie eine `auth.json`-Datei aus. Die Datei muss ein JSON-Objekt enthalten und darf höchstens 64 KiB groß sein. Gültiges JSON garantiert nicht, dass der Anbieter die Anmeldung akzeptiert.

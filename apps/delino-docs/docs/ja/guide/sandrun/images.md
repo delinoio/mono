@@ -100,7 +100,17 @@ SandRun はプロファイルの保存時にテンプレートを確認します
 SandRun は起動に失敗したランナーを削除するため、そのランナーは調査できません。代わりに OwnSand でイメージをテストしてください。プロファイルと同じリソース構成でテンプレートからサンドボックスを作成し、作業に必要なコマンドを実行します。
 
 ```sh
-delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c '
+  if command -v sha256sum >/dev/null; then
+    checksum=sha256sum
+  elif command -v shasum >/dev/null; then
+    checksum=shasum
+  else
+    printf "Install either sha256sum or shasum.\n" >&2
+    exit 1
+  fi
+  command -v curl bash git tar "$checksum" && uname -m && curl -fsSI https://github.com | head -n 1
+'
 ```
 
-このコマンドは、各ツールのパス、アーキテクチャ、GitHub の HTTP ステータスを出力します。パスが表示されないツールはインストールする必要があります。
+このコマンドは、ツールのパス、アーキテクチャ、GitHub の HTTP ステータスを出力します。`sha256sum` または `shasum` のどちらかが必要です。どちらも利用できない場合は、どちらか一方をイメージにインストールしてください。

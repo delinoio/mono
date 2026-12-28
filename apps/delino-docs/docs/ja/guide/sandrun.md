@@ -45,7 +45,7 @@ SandRun は、すでに複数のマシンを所有し、あらゆる作業にす
 
 ## 料金
 
-このバージョンでは、SandRun の利用料金はかかりません。SandRun が作成するサンドボックスには、OwnSand の通常の[従量料金](/ja/guide/accounts-billing/prices)が適用されます。SandRun は Delino リレー経由でサンドボックスに接続するため、開発セッションのコマンド出力とファイル転送はリレーのデータ通信量にカウントされます。
+SandRun では、SandRun のランナーで開始した CI ジョブ 1 件につき 5 クレジットが課金されます。ジョブを実行する前に[請求先アカウントをリンクしてください](/ja/guide/accounts-billing#set-up-billing)。SandRun が作成するサンドボックスには、OwnSand の通常の[利用料金](/ja/guide/accounts-billing/prices)が適用されます。SandRun は Delino リレー経由でサンドボックスに接続するため、開発セッションのコマンド出力とファイル転送はリレーのデータ通信量に含まれます。
 
 ## ページを探す
 

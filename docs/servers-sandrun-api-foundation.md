@@ -806,3 +806,9 @@ Each entry requires a host and permits an optional port. Startup fails if an ent
 - [repository-workflow-contract.md](repository-workflow-contract.md)
 - [GitHub REST API: self-hosted runners](https://docs.github.com/en/rest/actions/self-hosted-runners)
 - [GitHub webhook events: `workflow_job`](https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_job)
+
+## Job billing
+
+In shared directory mode the SandRun machine client needs `accounts:report-usage` and the `sandrun` mapping. Only an allowed billing status permits dispatch, creation of warm pools or new runner registrations. An unavailable status delays dispatch. Runners already registered can still accept jobs until they retire. Keep processing lifecycle webhooks during a block.
+
+Charge 5,000 micro-USD per job on the first confirmed assignment, including a matching completion when the start delivery was lost. If the queue sweep expires the request first, the matching completion still counts and leaves the request expired. Deduplicate by organization and GitHub job ID in the webhook transaction. Ignore a foreign runner and never charge a queue event. The lease holder delivers the [shared usage reports](repository-billing-contract.md#usage-delivery).

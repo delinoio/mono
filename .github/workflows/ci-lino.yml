@@ -39,7 +39,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       LINO_LOGTO_ENDPOINT: ${{ vars.LOGTO_ENDPOINT }}
-      LINO_LOGTO_APP_ID: ${{ vars.LINO_LOGTO_APP_ID }}
+      LINO_LOGTO_APP_ID: ${{ vars.LINO_LOGTO_PKCE_APP_ID || 't3pjoggdyj5pc0mcbehzm' }}
     steps:
       - if: matrix.platform == 'windows'
         run: git config --global core.autocrlf false

@@ -38,14 +38,14 @@ Every Delino-hosted service uses [Delino Accounts](project-accounts.md) for bill
 
 The [Delino Accounts API server contract](servers-accounts-api-foundation.md) and [protos contract](protos-accounts-api-contract.md) own the details. Billing accounts, prepaid credits, the Polar integration, the billing emails, usage reports, organization links and billing statuses are implemented in `accounts-api`.
 
-- Billing accounts: Delino Accounts keeps shared billing accounts with the roles `owner`, `admin` and `viewer`. Any Logto user can create one. One billing account can pay for organizations of several services. Each organization of a service links to at most one billing account. A user links an organization in the consuming service and must manage both the organization and the billing account.
+- Billing accounts: Delino Accounts keeps shared billing accounts with the roles `owner`, `admin` and `viewer`. Any Logto user can create one. One billing account can pay for organizations of several services. Each organization of a service links to at most one billing account. A user who manages both the organization and the billing account links OwnSand in its console and the other services in Delino Accounts.
 - Prepaid credits: services charge from prepaid credits in the billing account, never by a direct payment per charge. Usage is deducted also when the balance goes below zero, down to exactly -2^63 micro-USD; a negative balance is debt. A usage report whose exact result would be below that floor is rejected atomically with `failed_precondition` and retried later by the sender, as the [protos contract](protos-accounts-api-contract.md#usage-reports) describes.
 - Payment provider (recorded decision): [Polar](https://polar.sh/) is the payment provider and merchant of record. Charges are tax-exclusive: Polar adds the tax on top, and the balance receives the full purchased amount. Polar amounts are whole USD cents; Delino Accounts converts them to micro-USD by multiplying by 10,000, only at the payment boundary, which is exact and needs no rounding.
 - Credits come from a required $10/month subscription (up to 10,000 credits per payment, capped at the positive tax-exclusive amount paid after discounts), manual top-ups of 25,000 to 10,000,000 credits and optional automatic top-ups. Credit is added only by verified and deduplicated Polar webhooks. Credit grants expire 12 months after purchase and are consumed first-expiring first (FIFO); a new grant pays off debt first. Credits are non-refundable except by a manual refund in the Polar dashboard. When a dispute is decided for the seller, the credit that the chargeback removed is restored, at most what the purchase's chargebacks and refunds removed and not yet restored.
 - Usage reports: a service reports each usage aggregate with the amount that it computed from its own prices, with its documented rounding, and with the idempotency key (service, organization, meter, window start). A repeated key deducts nothing again. Services call the usage-report API with a Logto machine-to-machine access token and the scope `accounts:report-usage`, according to the [authentication contract](repository-auth-contract.md#service-to-service-calls).
 - Billing status: Delino Accounts returns the status `ALLOWED`, `BLOCKED` or `SUSPENDED` of each linked organization. Each service documents in its own contract how it enforces these statuses and how it treats organizations without a link.
 - Retention: usage records, the ledger, credit grants and billing audit events are kept for 7 years. Deleting a billing account or an organization keeps these records.
-- Consuming services: [`ownsand`](project-ownsand.md#billing).
+- Consuming services: [OwnSand](project-ownsand.md#billing), SandRun, SandFlow and Gateway Cloud.
 
 ## References
 
@@ -53,3 +53,13 @@ The [Delino Accounts API server contract](servers-accounts-api-foundation.md) an
 - [Delino Accounts project index](project-accounts.md)
 - [Delino Accounts API server contract](servers-accounts-api-foundation.md)
 - [Delino Accounts protos contract](protos-accounts-api-contract.md)
+
+## Shared product billing
+
+The organization owner can link SandRun, SandFlow and Gateway Cloud to one billing account in Delino Accounts. OwnSand retains its separate link. The user must manage the billing account to link it. Unlink before transferring or deleting a team. The shared directory identifies organizations by UUID. Legacy installations outside the shared directory retain their previous pricing.
+
+## Usage delivery
+
+For SandRun, SandFlow and Gateway Cloud, enable the shared directory only after granting each machine client `accounts:report-usage` and setting its service mapping in Accounts. Keep service credentials in Infisical. New paid work requires a linked account with status `ALLOWED`. Treat missing links, blocked and suspended accounts and status lookup failures as unavailable for new paid work. Keep reads, cleanup and account recovery available.
+
+Each service stores a counter and the exact amount in its database per organization, meter and aligned five-minute UTC window. A first report attempt freezes the window. Workers claim closed windows with row locks and send one report per call outside the transaction. Failed attempts and missing or mismatched acknowledgements retry after 30 seconds with exponential backoff capped at 16 minutes. A matching duplicate is a successful delivery. Log unattributed usage. Accounts keeps the ledger and the authoritative usage history.

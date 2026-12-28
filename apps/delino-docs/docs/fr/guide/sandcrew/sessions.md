@@ -4,7 +4,7 @@ Ouvrez **Sessions** → **Mes sessions** et sélectionnez un libellé. La vue **
 
 ## Superviser un tour
 
-Dans les options de la discussion, sous **Autorisations**, remplacez **Approuver automatiquement** par **Demander avant d’exécuter les outils** pour examiner les prochaines demandes. Vérifiez l’action proposée et choisissez l’une des réponses proposées par l’agent. La transcription consigne également les approbations automatiques. Une demande de confirmation ne constitue pas une barrière de sécurité : c’est le bac à sable qui limite les ressources auxquelles le code peut accéder.
+Dans les options de la discussion, sous **Autorisations**, remplacez **Autoriser automatiquement** par **Demander avant d’exécuter les outils** pour examiner les prochaines demandes. Vérifiez l’action proposée et choisissez l’une des réponses proposées par l’agent. La transcription consigne également les approbations automatiques. Une demande de confirmation ne constitue pas une barrière de sécurité : c’est le bac à sable qui limite les ressources auxquelles le code peut accéder.
 
 Utilisez les commandes de sélection du modèle et du mode de l’agent lorsqu’elles sont disponibles. Une session en lecture seule applique une politique fixe et ne permet pas de choisir les autorisations ni le mode. **Arrêter** interrompt le tour, mais pas la session. Cette action n’annule pas les modifications déjà effectuées.
 

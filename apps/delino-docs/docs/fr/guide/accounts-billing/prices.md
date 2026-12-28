@@ -7,7 +7,7 @@ OwnSand facture quatre types d’utilisation. Cette page présente les tarifs, e
 | Utilisation              | Tarif                              | Éléments comptabilisés                                                                                        |
 | ------------------------ | ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Trafic sortant du relais | 90 crédits par Gio                 | Données que le relais Delino envoie à votre ordinateur ou à un appareil                                       |
-| Stockage des instantanés | 30 crédits par Gio par mois        | Instantanés exportés, pendant toute la durée de leur stockage                                                 |
+| Stockage des instantanés | 30 crédits par Gio par mois        | Instantanés exportés, avec un minimum de 24 heures par exportation                                            |
 | Appels d’API de classe A | 4 500 crédits par million d’appels | Appels qui lancent une commande, lisent ou écrivent un fichier, ou créent ou modifient une ressource          |
 | Appels d’API de classe B | 360 crédits par million d’appels   | Appels qui servent uniquement à récupérer ou à lister des ressources, comme les appareils et les bacs à sable |
 
@@ -20,7 +20,14 @@ Les éléments suivants ne sont pas facturés :
 - Les disques des bacs à sable et les instantanés qui restent sur un appareil
 - La connexion entre l’agent d’un appareil et OwnSand
 
-Il n’existe ni offre gratuite ni période d’essai. SandRun ne vous facture rien dans cette version, mais ses appels à l’API OwnSand sont comptabilisés dans l’utilisation de l’organisation OwnSand associée. Delino ne vous facture rien pour un Delino Gateway que vous hébergez vous-même.
+### Services partagés de l’organisation
+
+- SandRun facture 5 crédits au démarrage d’une tâche CI sur un exécuteur SandRun, même si la tâche échoue. Les tâches en file d’attente et les exécuteurs inactifs ne consomment aucun crédit au titre des tâches. La consommation d’OwnSand reste comptabilisée séparément.
+- SandFlow facture 1 crédit pour chaque commande ou étape d’agent réussie. Les temps d’attente, les approbations, les tentatives infructueuses et les réexécutions sont gratuits.
+- Gateway Cloud facture 0,1 crédit par requête réussie auprès d’un modèle, soit 1 000 crédits pour 10 000 requêtes. Le recours à une solution de repli ne compte qu’une fois. Les requêtes simulées et les vérifications de l’état des lots sont gratuites. Vous payez les fournisseurs de modèles séparément. Delino ne facture pas les passerelles que vous hébergez vous-même.
+- SandFlow facture 30 crédits par Gio pour 730 heures de stockage des historiques d’exécution dans R2. Le stockage est comptabilisé toutes les 5 minutes à partir du moment où SandFlow vérifie l’archive d’une exécution réussie ou annulée. Le stockage des historiques encore dans la base de données et des transcriptions des conversations SandCrew est gratuit.
+
+Il n’existe ni offre gratuite ni période d’essai.
 
 Le compte de facturation nécessite également un [abonnement de 10 $ par mois](/fr/guide/accounts-billing/credit), qui ajoute jusqu’à 10 000 crédits à chaque paiement.
 
@@ -37,7 +44,7 @@ L’entrée d’une commande n’est pas comptabilisée. Une petite partie du vo
 
 ### Stockage des instantanés
 
-OwnSand mesure la taille des instantanés exportés une fois par période de 5 minutes. Lorsque vous supprimez un instantané exporté, il n’est plus comptabilisé à partir de la période suivante. Le stockage d’une organisation bloquée ou suspendue reste comptabilisé.
+Une fois l’exportation terminée, OwnSand facture les 24 premières heures de stockage à compter de la période de 5 minutes au cours de laquelle l’exportation a eu lieu. Supprimer l’instantané avant la fin de ces 24 heures ne réduit pas ce montant. Par exemple, l’exportation d’un instantané de 100 Gio coûte environ 99 crédits, même si vous le supprimez au bout d’une heure. Après les 24 premières heures, OwnSand mesure le volume stocké toutes les 5 minutes jusqu’à la suppression de l’instantané. Le stockage reste comptabilisé lorsqu’une organisation est bloquée ou suspendue.
 
 ### Appels d’API
 

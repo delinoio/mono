@@ -50,7 +50,7 @@ OwnSand는 컴퓨터를 제공하지 않습니다. 샌드박스를 생성하려�
 - [Linux 기기](/ko/guide/ownsand/linux-devices), [macOS 기기](/ko/guide/ownsand/macos-devices), [Windows 기기](/ko/guide/ownsand/windows-devices): 요구 사항과 설치 방법을 안내합니다.
 - [기본 이미지](/ko/guide/ownsand/base-images): 각 이미지의 구성과 이미지를 빌드하거나 교체하는 방법을 설명합니다.
 - [더 큰 Linux 이미지](/ko/guide/ownsand/larger-linux-image): 패키지 관리자가 포함된 Linux 배포판을 사용하는 방법을 안내합니다.
-- [기기 관리](/ko/guide/ownsand/manage-devices): 제한 설정, 드레이닝, 업데이트, 제거 방법을 안내합니다.
+- [기기 관리](/ko/guide/ownsand/manage-devices): 한도 설정, 기기 비우기, 업데이트, 제거 방법을 안내합니다.
 
 ## 샌드박스 사용
 

@@ -36,6 +36,7 @@
 | `a payment on the billing account is disputed; you can top up after the dispute is decided` | 之前某笔付款的拒付仍在处理中。                                 | 等待银行作出裁定，之后即可充值。                                                          |
 | `The payment result is unknown. Retry this top-up to check its result.`                     | Polar 未及时响应。                                             | 选择**重试充值**。此操作不会重复扣款。                                                    |
 | `The safe retry period has ended.`                                                          | 距首次尝试已超过 24 小时。                                     | 先查看**发票**。如果其中没有这笔付款，请选择**再充值一笔**。                              |
+| `This top-up can no longer be retried, and the retry started no charge.`                    | 首次请求从未送达 Delino，或重试请求在 24 小时期限之后才送达。  | 查看**发票**。如果其中没有这笔付款，请选择**再充值一笔**。                                |
 | 已开启自动充值，但该功能处于关闭状态                                                        | 自动充值连续两次失败。                                         | 修正付款方式，然后重新开启自动充值。                                                      |
 | 余额较低，但未自动充值                                                                      | 已达到每月上限、订阅未生效，或开启自动充值后尚未产生用量费用。 | 将**每月上限使用情况**与上限进行比较。现在请先手动充值以增加额度。                        |
 | `the transaction has no invoice yet`                                                        | Polar 尚未生成 PDF 文件。                                      | 请稍后重试。                                                                              |
@@ -47,7 +48,7 @@
 | --------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------- |
 | `the caller's role in the billing account does not allow this action` | 您的角色已变更，或当前角色不允许此操作。   | 请联系所有者或管理员。参阅[角色](/zh-Hans/guide/accounts-billing/members#roles)。 |
 | `This item was not found, or you no longer have access to it.`        | 结算账户已删除，或您已不再是该账户的成员。 | 请所有者或管理员向您发送邀请。                                                    |
-| `a billing account with a negative balance cannot be deleted`         | 结算账户有欠款。                           | 充值，直至余额达到或超过 0 点额度。                                               |
+| `a billing account that owes $0.01 or more cannot be deleted`         | 结算账户有欠款。                           | 充值，直至欠款少于 $0.01（10 点额度）。                                           |
 | `a billing account with linked organizations cannot be deleted`       | 仍有关联的组织。                           | 在 OwnSand 控制台中逐一解除各组织的关联。                                         |
 | `a top-up payment is still awaiting confirmation`                     | Polar 尚未确认一笔充值付款。               | 等待付款确认后重试。                                                              |
 

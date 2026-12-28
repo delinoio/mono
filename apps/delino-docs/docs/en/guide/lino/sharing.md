@@ -3,7 +3,7 @@
 ## Choose a destination
 
 - **iPhone with the Lino app:** Select Lino in the share sheet, then open Lino within 15 minutes. You can share up to 24 items, including text, links, photos and files. The share does not replace your Chat draft.
-- **Browser with installed share targets:** Open the [Lino share page](https://lino.api.delino.io/share/) and install it. In another app, share text, a link or up to 24 files to Lino. Keep the receiving tab open through sign-in. The browser draft expires after 15 minutes.
+- **A browser that can share to installed web apps:** Open the [Lino share page](https://lino.api.delino.io/share/) and install it. In another app, share text, a link or up to 24 files to Lino. Keep the receiving tab open through sign-in. The browser draft expires after 15 minutes.
 
 Both methods limit files to 16 MiB each and 32 MiB combined. Split a larger selection into separate shares.
 
@@ -13,4 +13,4 @@ Review the account and the items. Confirm only if both are correct. Otherwise di
 
 If some items fail, retry with the same account. Discarding a draft does not undo successful saves. If the tab closed or the draft expired, check **Memories** first and share only the missing items again.
 
-If Lino is not a share destination, check that the browser supports installed share targets. You can also paste the link or add the file in [Chat](/guide/lino/memories). The mobile app can manage tasks and briefings, but only desktop can set up a computer.
+If Lino is not a share destination, check that the browser supports sharing to installed web apps. You can also paste the link or add the file in [Chat](/guide/lino/memories). The mobile app can manage tasks and briefings, but only the macOS and Windows apps can set up a computer.

@@ -1061,6 +1061,7 @@
   "action.modelReview": "Zu prüfende Preisänderungen",
   "action.modelResolve": "Über Preisänderung entscheiden",
   "action.modelSet": "Modell aktualisieren",
+  "action.modelEditHelp": "Sie bearbeiten ein vorhandenes Modell; es wird weder umbenannt noch neu hinzugefügt. Anbieter und Upstream-Modell-ID identifizieren das Modell und können daher nicht geändert werden. Um ein Modell mit einer anderen ID hinzuzufügen, schließen Sie dieses Formular und verwenden Sie „+ Modell aktualisieren“.",
   "action.usageGet": "Nutzung gruppieren",
   "action.usageList": "Nutzung filtern",
   "action.billingGet": "Abrechnung vergleichen",

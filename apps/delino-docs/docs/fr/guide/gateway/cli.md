@@ -44,17 +44,17 @@ Après une commande, `-h`, `--help` et `--version` affichent uniquement l’aide
 
 ## Options
 
-| Option             | Valeur par défaut                                                                       | Signification                                                                                                                             |
-| ------------------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `--input <file>`   | `{}`                                                                                    | Fichier contenant un seul objet JSON de 32 Mio maximum. `-` lit l’entrée standard. Uniquement pour `rpc`, `cloud rpc` et `cloud publish`. |
-| `--save`           | Désactivée                                                                              | Enregistre la connexion. Uniquement pour `login` et `cloud login`.                                                                        |
-| `--token`          | Désactivée                                                                              | Lit le jeton d’un compte de service depuis l’entrée standard. Uniquement pour `login` et `cloud login`, avec `--save`.                    |
-| `--cloud`          | Désactivée                                                                              | Utilise Gateway Cloud et sa connexion. Uniquement pour `setup`, `account`, `mcp` et `mcp install`.                                        |
-| `--dry-run`        | Désactivée                                                                              | Affiche les modifications sans rien écrire. Uniquement pour `init`, `setup`, `mcp install` et `skill install`.                            |
-| `--undo`           | Désactivée                                                                              | Rétablit l’état précédent. Uniquement pour `setup`, `mcp install` et `skill install`.                                                     |
-| `--json`           | Désactivée                                                                              | Affiche le résultat et les erreurs au format JSON.                                                                                        |
-| `--url <url>`      | `DELINO_GATEWAY_URL`, le serveur de la connexion enregistrée ou `http://127.0.0.1:8080` | Adresse de la passerelle. Pour les commandes `cloud` et avec `--cloud`, la valeur par défaut est `https://gateway.api.delino.io`.         |
-| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE` ou l’espace de travail de la connexion enregistrée           | Espace de travail de l’action. Les commandes `cloud` n’utilisent pas la variable.                                                         |
+| Option             | Valeur par défaut                                                                       | Signification                                                                                                                                                                                              |
+| ------------------ | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--input <file>`   | `{}`                                                                                    | Fichier contenant un seul objet JSON de 64 Mio maximum. `-` lit l’entrée standard. Uniquement pour `rpc`, `cloud rpc` et `cloud publish`. La passerelle limite aussi la [requête](#api) qui le transporte. |
+| `--save`           | Désactivée                                                                              | Enregistre la connexion. Uniquement pour `login` et `cloud login`.                                                                                                                                         |
+| `--token`          | Désactivée                                                                              | Lit le jeton d’un compte de service depuis l’entrée standard. Uniquement pour `login` et `cloud login`, avec `--save`.                                                                                     |
+| `--cloud`          | Désactivée                                                                              | Utilise Gateway Cloud et sa connexion. Uniquement pour `setup`, `account`, `mcp` et `mcp install`.                                                                                                         |
+| `--dry-run`        | Désactivée                                                                              | Affiche les modifications sans rien écrire. Uniquement pour `init`, `setup`, `mcp install` et `skill install`.                                                                                             |
+| `--undo`           | Désactivée                                                                              | Rétablit l’état précédent. Uniquement pour `setup`, `mcp install` et `skill install`.                                                                                                                      |
+| `--json`           | Désactivée                                                                              | Affiche le résultat et les erreurs au format JSON.                                                                                                                                                         |
+| `--url <url>`      | `DELINO_GATEWAY_URL`, le serveur de la connexion enregistrée ou `http://127.0.0.1:8080` | Adresse de la passerelle. Pour les commandes `cloud` et avec `--cloud`, la valeur par défaut est `https://gateway.api.delino.io`.                                                                          |
+| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE` ou l’espace de travail de la connexion enregistrée           | Espace de travail de l’action. Les commandes `cloud` n’utilisent pas la variable.                                                                                                                          |
 
 L’adresse doit utiliser HTTPS. HTTP fonctionne uniquement avec une adresse IP de bouclage, telle que `127.0.0.1`. Le nom `localhost` est refusé.
 
@@ -262,18 +262,20 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
   -d '{"action":"request.get","workspace":"<workspace-id>","inputJson":"{\"ID\":\"<request-id>\"}"}'
 ```
 
-- `inputJson` est l’objet d’entrée sous forme de chaîne JSON. Un message peut atteindre 16 Mio.
+- `inputJson` est l’objet d’entrée sous forme de chaîne JSON. Un message peut atteindre 16 Mio. Un message `backup.restore` peut atteindre 64 Mio s’il n’est pas compressé et provient d’un appelant connecté.
 - Une réponse en cas de réussite contient `requestId` et `resultJson`. Décodez `resultJson` au format JSON.
 - En cas d’erreur, `code` contient un code [Connect](https://connectrpc.com/docs/protocol/#error-codes) et `message` contient le code de la passerelle. L’en-tête `X-Request-ID` contient l’identifiant de la requête.
 - Si une entrée est incorrecte, les détails de l’erreur contiennent un texte, le `field` et souvent un `hint`.
 
-| `code`                | `message`                 | Signification                                                                     |
-| --------------------- | ------------------------- | --------------------------------------------------------------------------------- |
-| `invalid_argument`    | `invalid_input`           | Action ou champ inconnu, ou valeur non autorisée.                                 |
-| `unauthenticated`     | `authentication_required` | Le jeton est manquant, incorrect ou expiré.                                       |
-| `permission_denied`   | `permission_denied`       | Le rôle ne permet pas l’action ou l’objet appartient à un autre périmètre.        |
-| `already_exists`      | `conflict`                | L’objet existe déjà ou son état ne permet pas la modification.                    |
-| `failed_precondition` | `preview_required`        | La confirmation ne correspond pas à l’état actuel.                                |
-| `not_found`           | `resource_unavailable`    | L’objet n’existe pas.                                                             |
-| `unavailable`         | `provider_unavailable`    | Impossible de lire la liste des modèles du fournisseur.                           |
-| `unavailable`         | `state_unavailable`       | La base de données est indisponible. La modification a peut-être été enregistrée. |
+| `code`                | `message`                 | Signification                                                                        |
+| --------------------- | ------------------------- | ------------------------------------------------------------------------------------ |
+| `invalid_argument`    | `invalid_input`           | Action ou champ inconnu, ou valeur non autorisée.                                    |
+| `unauthenticated`     | `authentication_required` | Le jeton est manquant, incorrect ou expiré.                                          |
+| `permission_denied`   | `permission_denied`       | Le rôle ne permet pas l’action ou l’objet appartient à un autre périmètre.           |
+| `already_exists`      | `conflict`                | L’objet existe déjà ou son état ne permet pas la modification.                       |
+| `failed_precondition` | `preview_required`        | La confirmation ne correspond pas à l’état actuel.                                   |
+| `resource_exhausted`  | `request_too_large`       | La requête dépasse sa limite de taille. Rien n’a été modifié.                        |
+| `resource_exhausted`  | `archive_too_large`       | `backup.create` ne peut pas renvoyer une archive qui respecte les limites de taille. |
+| `not_found`           | `resource_unavailable`    | L’objet n’existe pas.                                                                |
+| `unavailable`         | `provider_unavailable`    | Impossible de lire la liste des modèles du fournisseur.                              |
+| `unavailable`         | `state_unavailable`       | La base de données est indisponible. La modification a peut-être été enregistrée.    |

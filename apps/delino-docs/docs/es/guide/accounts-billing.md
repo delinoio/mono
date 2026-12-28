@@ -1,27 +1,28 @@
 # Cuentas y facturación
 
-Utilice una sola cuenta de Delino para todos los servicios alojados de Delino y gestione las cuentas de facturación, el crédito y las facturas en [Delino Accounts](https://accounts.delino.io). Actualmente, OwnSand es el único servicio que cobra por el uso.
+Utilice una sola cuenta de Delino para todos los servicios alojados de Delino y gestione las cuentas de facturación, el crédito y las facturas en [Delino Accounts](https://accounts.delino.io).
 
 ## Conceptos
 
 - Una sola cuenta de Delino le identifica en [Delino Console](https://console.delino.io) y [Delino Accounts](https://accounts.delino.io).
 - Cada organización tiene una lista de miembros común a todos los productos. OwnSand gestiona los dispositivos y los sandboxes. SandRun gestiona los perfiles de ejecutor y las integraciones.
-- Una **cuenta de facturación** contiene créditos prepagados (1 USD equivale a 1000 créditos) y tiene sus propios miembros. Cubre los gastos de las organizaciones de OwnSand vinculadas a ella.
+- Una **cuenta de facturación** contiene créditos de prepago (por 1 USD se obtienen 1.000 créditos) y tiene sus propios miembros. Cubre los gastos de las organizaciones que vincule a ella.
 - El **crédito** es dinero que se paga por adelantado. El uso de las organizaciones vinculadas reduce el crédito disponible.
 
 Cada cuenta de facturación tiene sus propios miembros y roles, independientes de los de las organizaciones. Los miembros de su equipo solo pueden ver la cuenta de facturación si usted los invita a ella.
 
-Una cuenta de facturación puede cubrir los gastos de varias organizaciones, pero cada organización puede tener como máximo una cuenta de facturación.
+Una cuenta de facturación puede cubrir los gastos de varias organizaciones y cada organización puede tener una cuenta de facturación para OwnSand y otra para los demás servicios.
 
 ## Qué servicios tienen coste
 
-| Producto                    | Cargos de Delino                                                                                                                                      |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OwnSand                     | Tráfico de retransmisión, almacenamiento de instantáneas exportadas y llamadas a la API. Consulte [Precios y uso](/es/guide/accounts-billing/prices). |
-| SandRun                     | Ninguno en esta versión. OwnSand aplica sus tarifas habituales a los sandboxes y las llamadas a la API de SandRun.                                    |
-| SandCrew y SandFlow         | El trabajo en sus dispositivos se contabiliza como uso de OwnSand. El trabajo de los agentes también puede generar cargos de su proveedor de modelos. |
-| Gateway Cloud               | Delino no cobra durante la [versión preliminar](/es/guide/gateway/cloud). Usted paga directamente a los proveedores.                                  |
-| Delino Gateway, autoalojado | Ninguno. No necesita una cuenta de facturación.                                                                                                       |
+| Producto                             | Cargos de Delino                                                                                                                                                 |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OwnSand                              | Tráfico de retransmisión, almacenamiento de instantáneas exportadas y llamadas a la API. Consulte [Precios y uso](/es/guide/accounts-billing/prices).            |
+| SandRun                              | 5 créditos por cada trabajo de CI que se inicie en un ejecutor de SandRun. OwnSand se cobra por separado.                                                        |
+| SandCrew y SandFlow                  | 1 crédito por cada comando de SandFlow o paso de un agente que se complete correctamente. También pueden aplicarse cargos de OwnSand y del proveedor de modelos. |
+| Gateway Cloud                        | 0,1 créditos por cada [solicitud a un modelo](/es/guide/gateway/cloud) que se complete correctamente. Usted paga directamente a los proveedores.                 |
+| Historial de ejecuciones de SandFlow | 30 créditos por GiB al mes por las ejecuciones completadas y canceladas que se archiven en R2.                                                                   |
+| Delino Gateway, autoalojado          | Ninguno. No necesita una cuenta de facturación.                                                                                                                  |
 
 [DeliDev](/es/guide/delidev) utiliza los servicios de la organización seleccionada. La [configuración del equipo de Lino](/es/guide/lino/computer) también utiliza OwnSand. Compruebe la organización antes de empezar a trabajar. No necesita una cuenta de facturación distinta para cada aplicación.
 
@@ -31,14 +32,15 @@ Los precios no incluyen impuestos. Polar es el vendedor oficial. Procesa los pag
 
 ## Configurar la facturación {#set-up-billing}
 
-Necesita una cuenta de Delino. Para vincular una organización, debe ser el propietario de la organización de OwnSand y propietario o administrador de la cuenta de facturación.
+Necesita una cuenta de Delino. Para vincular una organización, debe ser propietario de la organización y propietario o administrador de la cuenta de facturación.
 
 1. Inicie sesión en [Delino Accounts](https://accounts.delino.io) y abra **Facturación**.
 2. Seleccione **Crear cuenta de facturación**, introduzca un nombre y seleccione **Crear**. Se abrirá la página de la nueva cuenta de facturación y usted será su propietario.
 3. En **Resumen**, seleccione **Iniciar suscripción**. Complete el pago en la página de pago de Polar.
 4. Espere hasta que la suscripción muestre el estado **Activa**. La página se actualiza cuando Polar confirma el pago. El crédito aparece en **Saldo**, a veces poco después de que cambie el estado.
-5. En la [consola de OwnSand](https://console.delino.io/products/ownsand), abra la organización, luego **Configuración** y, a continuación, **Facturación y uso**. Los enlaces a los productos abren su organización personal. Para trabajar con un equipo, seleccione primero la organización del equipo en Delino Console y abra el producto desde allí.
-6. Seleccione **Vincular una cuenta de facturación**, elija la cuenta de facturación y seleccione **Vincular**.
+5. Para SandRun, SandFlow y Gateway Cloud, abra **Organizaciones** en la cuenta de facturación. Introduzca el slug de la organización y seleccione **Vincular servicios**. Esta acción vincula los tres servicios a la vez. Para iniciar nuevas tareas de pago, se necesita una suscripción activa y crédito disponible.
+6. Para OwnSand, vincule la organización por separado. En la [consola de OwnSand](https://console.delino.io/products/ownsand), abra la organización, luego **Configuración** y, a continuación, **Facturación y uso**. Los enlaces a los productos abren su organización personal. Para trabajar con un equipo, seleccione primero la organización del equipo en Delino Console y abra el producto desde allí.
+7. Seleccione **Vincular una cuenta de facturación**, elija la cuenta de facturación y seleccione **Vincular**.
 
 Ahora, en **Facturación y uso** se muestran el estado **Activa**, el nombre de la cuenta de facturación y el saldo. En Delino Accounts, la organización aparece en **Organizaciones**.
 
@@ -46,7 +48,9 @@ Si en la organización aparece el mensaje **Esta organización está bloqueada**
 
 ## Cambiar o eliminar la vinculación
 
-Una organización que ya está vinculada no se puede vincular a otra cuenta de facturación. Para cambiar la cuenta de facturación:
+Para SandRun, SandFlow y Gateway Cloud, abra **Organizaciones** en Delino Accounts. Introduzca el slug de la organización y seleccione **Desvincular servicios** antes de transferir o eliminar un equipo. Para cambiar la cuenta que cubre los gastos, vincule los servicios desde la nueva cuenta de facturación.
+
+Para cambiar la cuenta de facturación de OwnSand:
 
 1. En la consola de OwnSand, abra **Configuración** y, a continuación, **Facturación y uso**.
 2. Seleccione **Desvincular cuenta de facturación** y confirme. OwnSand bloquea la organización de inmediato.
@@ -54,7 +58,7 @@ Una organización que ya está vinculada no se puede vincular a otra cuenta de f
 
 El uso anterior al cambio sigue registrado en la cuenta de facturación anterior.
 
-Al transferir la propiedad de la organización, también se elimina la vinculación. El nuevo propietario debe vincular una cuenta de facturación propia o una de la que sea administrador.
+Al transferir la propiedad de la organización de OwnSand, también se elimina la vinculación. El nuevo propietario debe vincular una cuenta de facturación propia o una de la que sea administrador.
 
 ## Páginas de esta sección
 

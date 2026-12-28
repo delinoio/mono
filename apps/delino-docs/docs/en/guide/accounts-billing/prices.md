@@ -9,7 +9,7 @@ Usage draws from your prepaid balance. 1 USD buys 1,000 credits before tax.
 | Usage             | Price                           | What counts                                                                      |
 | ----------------- | ------------------------------- | -------------------------------------------------------------------------------- |
 | Relay egress      | 90 credits per GiB              | Data that the Delino relay sends to your computer or to a device                 |
-| Snapshot storage  | 30 credits per GiB each month   | Exported snapshots, for as long as they are stored                               |
+| Snapshot storage  | 30 credits per GiB each month   | Exported snapshots, with a 24-hour minimum per export                            |
 | Class A API calls | 4,500 credits per million calls | Calls that start a command, read or write a file, or create or change a resource |
 | Class B API calls | 360 credits per million calls   | Calls that only get or list resources, such as devices and sandboxes             |
 
@@ -22,7 +22,14 @@ These items are free of charge:
 - Sandbox disks, and snapshots that stay on a device
 - The connection between a device agent and OwnSand
 
-There is no free tier or trial. SandRun does not charge you in this version, but its OwnSand API calls count as usage of the linked OwnSand organization. Delino does not charge for a Delino Gateway that you host.
+### Shared organization services
+
+- SandRun charges 5 credits when a CI job starts on a SandRun runner, even if the job fails. Queued jobs and idle runners cost no job credits. OwnSand usage still counts separately.
+- SandFlow charges 1 credit for each successful command or agent step. Waiting, approvals, failed attempts and replay are free.
+- Gateway Cloud charges 0.1 credit per successful model request, or 1,000 credits for 10,000 requests. A fallback counts only once. Mock requests and batch status checks are free. You pay model providers separately. Delino does not charge for a gateway you host.
+- SandFlow charges 30 credits per GiB per 730 hours for run histories stored in R2. Storage counts every 5 minutes after SandFlow verifies the archive of a successful or cancelled run. Histories still in the database and SandCrew chat transcripts have no storage charge.
+
+There is no free tier or trial.
 
 The billing account also needs the [subscription](/guide/accounts-billing/credit), which costs $10 per month and adds up to 10,000 credits with each payment.
 
@@ -39,7 +46,7 @@ Command input is not counted. A small part of the count is protocol data. If you
 
 ### Snapshot storage
 
-OwnSand measures the size of the exported snapshots once in each 5-minute period. After you delete an exported snapshot, the next period does not count it. Storage still counts while an organization is blocked or suspended.
+When an export completes, OwnSand charges for the first 24 hours of storage, starting with the 5-minute period of the export. Deleting the snapshot early does not reduce this charge. For example, a 100 GiB export costs about 99 credits even if you delete it after an hour. After the first 24 hours, OwnSand measures the stored size every 5 minutes until deletion. Storage still counts while an organization is blocked or suspended.
 
 ### API calls
 

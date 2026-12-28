@@ -1,16 +1,16 @@
 # DeliDev
 
-DeliDev ist eine Desktop-App für [SandCrew](/de/guide/sandcrew), [SandRun](/de/guide/sandrun) und [OwnSand](/de/guide/ownsand). Damit können Sie einem Coding-Agenten antworten, einen Lauf in der Warteschlange überprüfen oder eine Sandbox fortsetzen, ohne den Browser-Tab wechseln zu müssen. Die Arbeit wird auf den Geräten Ihrer Organisation ausgeführt. Durch die Installation von DeliDev wird Ihr Computer nicht zum Gerätepool hinzugefügt.
+DeliDev ist eine Desktop-App, die [SandCrew](/de/guide/sandcrew), [SandRun](/de/guide/sandrun), [OwnSand](/de/guide/ownsand), [SandFlow](/de/guide/sandflow) und Ihre Einstellungen von [Delino Accounts](https://accounts.delino.io) zusammenführt. Damit können Sie einem Coding-Agenten antworten, einen Workflow-Schritt genehmigen, einen Lauf in der Warteschlange prüfen oder eine Sandbox fortsetzen, ohne den Browser-Tab zu wechseln. Cloud-Sitzungen und Jobs laufen auf den Geräten Ihrer Organisation. [Lokale Agenten](/de/guide/delidev/workspace#local-agents) laufen auf Ihrem eigenen Computer. Durch die Installation von DeliDev wird Ihr Computer nicht zum Gerätepool hinzugefügt.
 
 ## Konto verbinden
 
-1. [Installieren Sie DeliDev](/de/guide/delidev/installation) und wählen Sie **Anmelden**. Die App zeigt einen Code an und öffnet Ihren Browser.
-2. Überprüfen Sie den Code und das Konto, bevor Sie die Anfrage genehmigen. Kehren Sie zu DeliDev zurück. Wenn Sie den Vorgang abbrechen, die Anfrage ablehnen oder sie ablaufen lassen, starten Sie die Anmeldung erneut.
-3. Öffnen Sie **Sitzungen**, **Läufe** oder **Umgebungen**. Wählen Sie die Organisation aus, in der Sie arbeiten möchten. In jeder Ansicht werden nur Organisationen aufgeführt, in denen Sie das jeweilige Produkt verwenden können.
-4. Öffnen Sie [Ihren Arbeitsbereich](/de/guide/delidev/workspace). Um Zugriffsrechte zu verwalten oder ein Produkt zu konfigurieren, öffnen Sie Delino Console über die App.
+1. [Installieren Sie DeliDev](/de/guide/delidev/installation) und wählen Sie **Mit Delino anmelden**. Ihr Browser wird geöffnet.
+2. Schließen Sie die Anmeldung ab und kehren Sie zu DeliDev zurück. Um das Warten zu beenden, wählen Sie in der App **Abbrechen**. Version 0.3.8 und ältere Versionen zeigen zusätzlich einen Code an. Prüfen Sie, ob Code und Konto stimmen, bevor Sie die Anfrage genehmigen.
+3. Wählen Sie in der Seitenleiste eine Organisation aus. Sie gilt für alle Ansichten. Die Seitenleiste blendet die Ansichten der Produkte aus, die Sie in dieser Organisation nicht verwenden können.
+4. Öffnen Sie [Ihren Arbeitsbereich](/de/guide/delidev/workspace).
 
-Wenn Sie sich abmelden, endet die Sitzung in der App, nicht aber die Sitzung im Browser. DeliDev speichert Ihre Anmeldung im Arbeitsspeicher. Nachdem Sie die App beendet haben, müssen Sie sich erneut anmelden. Falls die Anmeldung in Ihrer Version nicht verfügbar ist, verwenden Sie [Delino Console](https://console.delino.io) im Browser.
+Wenn Sie sich abmelden, endet die Sitzung in der App, nicht aber die Sitzung im Browser. Die Desktop-App behält Ihre Anmeldung nur im Arbeitsspeicher. Melden Sie sich daher nach dem Beenden erneut an. Falls die Anmeldung in Ihrer Version nicht verfügbar ist, verwenden Sie [Delino Console](https://console.delino.io) im Browser.
 
 ## Einstellungen anpassen
 
-Öffnen Sie **Einstellungen**, um eine Sprache auszuwählen, die App-Version zu überprüfen und Ihre Datenschutzeinstellungen zu ändern. Sie können der Nutzungsanalyse und dem Versand von Fehlerberichten getrennt zustimmen.
+Beim ersten Start fragt DeliDev, ob es Nutzungsanalysen und Fehlerberichte senden darf. Sie können fortfahren, ohne einem davon zuzustimmen. Unter **Einstellungen** wählen Sie Sprache und Darstellung, ändern diese Datenschutzoptionen und prüfen die App-Version. **Einstellungen** funktioniert auch ohne Anmeldung.

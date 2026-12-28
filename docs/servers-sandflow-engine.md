@@ -25,7 +25,7 @@ The workflow owner starts runs, inspects attempts, supplies events, answers appr
 
 The Go API and Rust engine share the execution JSON format in `worker/testdata/continuation.txt`. Keep the Go field names, UTC timestamps, opaque continuation data and numeric precision. A missing result and a result of JSON `null` are distinct.
 
-The server stores run state as JSON, including step and attempt IDs, timestamps, opaque continuation data, device and session references, results and decision records. Delegated work files follow the SandRun and SandCrew session lifetimes. A subsequent run receives workflow memory only. A step that needs to keep work outside a session must explicitly export it to storage the owner controls.
+The server stores run state as JSON, including step and attempt IDs, timestamps, opaque continuation data, device and session references, results and decision records. The API moves the complete JSON of succeeded and cancelled runs to the [private R2 archive](servers-sandflow-api-foundation.md#completed-run-histories). The worker always recovers resumable runs from Postgres. Delegated work files follow the SandRun and SandCrew session lifetimes. A subsequent run receives workflow memory only. A step that needs to keep work outside a session must explicitly export it to storage the owner controls.
 
 ## Security
 
@@ -53,3 +53,7 @@ Update this contract, the service contract and the console when step kinds, inte
 - [SandRun](servers-sandrun-api-foundation.md)
 - [SandCrew](servers-sandcrew-api-foundation.md)
 - [Repository defaults](repository-defaults.md)
+
+## Execution billing
+
+Count only command and agent responses that finish their logical step successfully. The count belongs to the current turn. Never recount recorded successes, manual resolutions or pending polls. A stale lease cannot commit a charge.

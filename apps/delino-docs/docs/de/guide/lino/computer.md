@@ -1,10 +1,10 @@
 # Computer einrichten
 
-Verwenden Sie unter macOS oder Windows **Mein Computer**, um Aufgaben mit oder ohne Chat auszuführen. Wählen Sie den reinen Chatmodus nur, wenn Sie kein Linux-Gastsystem ausführen können oder dieser Computer bereits zu einer anderen Organisation gehört. Bei dieser Auswahl bleiben ein vorhandener OwnSand-Dienst und seine Aufträge unverändert.
+Verwenden Sie unter macOS oder Windows **Mein Computer**, um Aufgaben mit oder ohne Chat auszuführen. Wählen Sie den reinen Chatmodus nur, wenn Sie kein Linux-Gastsystem ausführen können oder dieser Computer bereits zu einer anderen Organisation gehört. Bei dieser Auswahl bleiben ein vorhandener OwnSand-Dienst und seine Aufträge unverändert. Die Linux-App hat kein **Mein Computer**. Sie bietet Chat, Erinnerungen, Aufgaben und Briefings, kann aber keinen Computer einrichten.
 
 ## Organisation vorbereiten
 
-1. Melden Sie sich bei der [Delino-Konsole](https://console.delino.io) an. Wählen Sie die Organisation aus, auf deren Geräten die Aufgaben ausgeführt werden sollen. Auch andere OwnSand-Mitglieder können diese Kapazität nutzen.
+1. Melden Sie sich bei [Delino Console](https://console.delino.io) an. Wählen Sie die Organisation aus, auf deren Geräten die Aufgaben ausgeführt werden sollen. Auch andere OwnSand-Mitglieder können diese Kapazität nutzen.
 2. Prüfen Sie den Zugriff auf OwnSand, SandRun und SandCrew sowie die [SandRun-Verbindung](/de/guide/sandrun/ownsand-link) mit derselben Organisation. Bei der Einrichtung wird weder ein Team noch eine Verbindung erstellt.
 3. Bitten Sie den Inhaber, [die Abrechnung zu verknüpfen](/de/guide/accounts-billing#set-up-billing). Prüfen Sie in [Delino Accounts](https://accounts.delino.io) das Abonnement und stellen Sie sicher, dass das Guthaben positiv ist. Ein OwnSand-Inhaber oder -Administrator muss das Gerät registrieren.
 

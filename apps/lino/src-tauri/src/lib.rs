@@ -32,7 +32,7 @@ pub fn run() {
     let builder = builder
         .runtime(tauri_runtime_cef::Cef::default())
         .plugin(tauri_plugin_notification::init());
-    builder
+    let app = builder
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
@@ -57,8 +57,17 @@ pub fn run() {
             #[cfg(target_os = "ios")]
             share::lino_finish_share
         ])
-        .run(tauri::generate_context!())
-        .expect("cannot run Lino");
+        .build(tauri::generate_context!())
+        .expect("cannot build Lino");
+    app.run(|_app, _event| {
+        #[cfg(mobile)]
+        if let tauri::RunEvent::Opened { urls, .. } = _event {
+            let auth = _app.state::<auth::Auth>();
+            for url in urls {
+                auth.login.opened(url);
+            }
+        }
+    });
 }
 
 #[cfg(any(target_os = "ios", all(test, desktop)))]

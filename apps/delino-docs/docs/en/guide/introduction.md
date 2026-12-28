@@ -78,7 +78,7 @@ At the end of the month, the billing account shows the OwnSand usage for all thi
 | Interactive OwnSand command output and files               | Sent directly between your computer and the device when the network allows it. Otherwise, a Delino relay forwards them and does not store them. |
 | SandCrew conversations and file changes shown in chat      | SandCrew keeps the [transcript](/guide/sandcrew/sessions) after the sandbox ends. The agent also sends context to the model provider.           |
 | SandFlow workflow definitions, memory and step results     | SandFlow keeps [run history](/guide/sandflow/runs) for the workflow owner.                                                                      |
-| Lino originals and generated documents                     | Lino stores them in your account. A model turn can send [excerpts](/guide/lino/memories) to the provider.                                       |
+| Lino originals and generated documents                     | Lino stores them in your account. A model request can send [excerpts](/guide/lino/memories) to the provider.                                    |
 | Organizations, members, devices and sandbox list           | Delino Accounts, OwnSand, SandRun                                                                                                               |
 | Billing accounts, usage, credit and invoices               | Delino Accounts. Polar processes payments and keeps the payment details.                                                                        |
 

@@ -46,7 +46,7 @@ La page confirme que Polar a accepté la recharge. Le crédit apparaît dans **S
 
 Si la page indique que votre banque vous demande de confirmer le paiement, rien n’a encore été débité. Sélectionnez **Confirmer le paiement**, puis confirmez-le sur la page Polar qui s’ouvre. Le crédit apparaît ensuite dans **Solde**. Le lien est valable une heure. S’il ne fonctionne plus, sélectionnez **Réessayer la recharge** pour en obtenir un nouveau.
 
-Si le résultat du paiement est inconnu, ouvrez de nouveau **Recharger** et sélectionnez **Réessayer la recharge**. Cette nouvelle tentative vérifie la même recharge sans vous débiter à nouveau. Cette option est disponible pendant 24 heures, et uniquement tant que vous restez sur la page. Ensuite, consultez **Factures** avant de sélectionner **Faire une autre recharge**, car une autre recharge entraîne un nouveau débit.
+Si le résultat du paiement est inconnu, ouvrez de nouveau **Recharger** et sélectionnez **Réessayer la recharge**. Cette nouvelle tentative vérifie la même recharge sans vous débiter à nouveau. Cette option est disponible pendant 24 heures, et uniquement tant que vous restez sur la page. Ensuite, consultez **Factures** avant de sélectionner **Faire une autre recharge**, car une autre recharge entraîne un nouveau débit. Il arrive qu’une nouvelle tentative indique que la recharge ne peut plus être réessayée. Cette tentative n’a lancé aucun paiement, mais consultez **Factures** avant de faire une autre recharge.
 
 ## Configurer la recharge automatique {#automatic-top-up}
 

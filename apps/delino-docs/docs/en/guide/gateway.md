@@ -53,7 +53,7 @@ An inference token and a management token are different. A virtual key cannot ch
 - The installation stores its state in one encrypted database row. Write operations run one at a time, and each one takes longer as the retained data grows. Test with your own load and retention before you use the gateway in production.
 - `GET /v1/models` returns one provider's model list, not your aliases.
 - A mock provider does not support Realtime connections.
-- After three consecutive failures, the gateway stops using a model. It uses the model again only after a successful health probe, and the probes are off by default. See [Health and recovery](/guide/gateway/routing#health).
+- In version 0.7.1 and earlier, after three consecutive failures the gateway uses a model again only after a successful health probe, and the probes are off by default. See [Health and recovery](/guide/gateway/routing#health).
 - Compatibility with earlier versions is not guaranteed.
 
 ## Find a page for your task

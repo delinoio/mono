@@ -11,20 +11,22 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
+
 	"github.com/delinoio/mono/oss-servers/gateway"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/productaccess"
-	"github.com/google/uuid"
 )
 
 type server struct {
-	directory accessDirectory
-	control   *controlPlane
-	engine    *gateway.Managed
-	validator *logtojwt.Validator
+	allowUsage func(context.Context, string) error
+	directory  accessDirectory
+	control    *controlPlane
+	engine     *gateway.Managed
+	validator  *logtojwt.Validator
 }
 
 func (s *server) handler() http.Handler {

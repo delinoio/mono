@@ -46,7 +46,7 @@ Die Seite bestätigt, dass Polar die Aufladung angenommen hat. Der Betrag ersche
 
 Wenn die Seite meldet, dass Ihre Bank eine Bestätigung der Zahlung verlangt, wurde noch nichts abgebucht. Wählen Sie **Zahlung bestätigen** und bestätigen Sie die Zahlung auf der Polar-Seite, die sich öffnet. Danach erscheint der Betrag unter **Guthaben**. Der Link ist eine Stunde lang gültig. Wenn er nicht mehr funktioniert, wählen Sie **Aufladung erneut versuchen**, um einen neuen Link zu erhalten.
 
-Wenn der Ausgang der Zahlung unbekannt ist, öffnen Sie erneut **Aufladen** und wählen Sie **Aufladung erneut versuchen**. Beim erneuten Versuch wird dieselbe Aufladung überprüft, ohne dass Sie erneut belastet werden. Diese Option steht 24 Stunden lang zur Verfügung, und nur solange Sie auf der Seite bleiben. Prüfen Sie danach die **Rechnungen**, bevor Sie **Weitere Aufladung vornehmen** wählen, da eine weitere Aufladung eine neue Zahlung auslöst.
+Wenn der Ausgang der Zahlung unbekannt ist, öffnen Sie erneut **Aufladen** und wählen Sie **Aufladung erneut versuchen**. Beim erneuten Versuch wird dieselbe Aufladung überprüft, ohne dass Sie erneut belastet werden. Diese Option steht 24 Stunden lang zur Verfügung, und nur solange Sie auf der Seite bleiben. Prüfen Sie danach die **Rechnungen**, bevor Sie **Weitere Aufladung vornehmen** wählen, da eine weitere Aufladung eine neue Zahlung auslöst. Manchmal meldet ein erneuter Versuch, dass die Aufladung nicht mehr erneut versucht werden kann. Dieser Versuch hat keine Zahlung ausgelöst. Prüfen Sie aber die **Rechnungen**, bevor Sie eine weitere Aufladung vornehmen.
 
 ## Automatische Aufladung einrichten {#automatic-top-up}
 

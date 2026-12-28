@@ -58,7 +58,7 @@ Para eliminar una sesión, use el agente.
 
 `byoa` escribe su registro únicamente en stderr. En una aplicación Tauri, el plugin envía las líneas al suscriptor de `tracing` de su aplicación.
 
-El registro contiene los ID de las solicitudes, los nombres de las solicitudes y de los agentes, los códigos de error, las duraciones, los ID de los procesos, los códigos de salida y el nombre y la versión de su aplicación. No contiene instrucciones, respuestas, comandos, rutas, nombres de cuentas, páginas de inicio de sesión ni credenciales.
+El registro contiene los ID de las solicitudes, los nombres de las solicitudes y de los agentes, los códigos de error, las duraciones, los ID de los procesos, los códigos de salida, las versiones de los agentes y el nombre y la versión de su aplicación. No contiene instrucciones, respuestas, comandos, rutas, nombres de cuentas, páginas de inicio de sesión ni credenciales.
 
 `byoa` descarta la salida stderr de los agentes porque puede contener instrucciones y rutas.
 

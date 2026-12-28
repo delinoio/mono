@@ -502,21 +502,6 @@ h2 {
   gap: 14px;
 }
 
-.lino-code-box {
-  padding: 16px;
-  border-radius: 14px;
-  background: var(--dui-color-accent-subtle);
-  display: grid;
-  gap: 6px;
-}
-
-.lino-code {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 1.6rem;
-  letter-spacing: 0.14em;
-  color: var(--dui-color-accent-text);
-}
-
 /* Workspace App Shell */
 .lino-workspace {
   height: 100vh;

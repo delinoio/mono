@@ -151,7 +151,7 @@ func TestReplicaDispatch(t *testing.T) {
 	}
 	if err := b.db.View(ctx, func(s *state) error {
 		id := w.Header().Get("X-Request-ID")
-		if s.Requests[id].MicroUSD != 5 || s.Requests[id].Tokens != 5 || len(s.Ledger.Active) != 0 || len(s.Usage.Records[owner.Workspace]) != 1 {
+		if s.Requests[id].MicroUSD != 5 || s.Requests[id].Tokens != 5 || len(s.Ledger.Active) != 0 || len(s.Usage.Records[owner.Workspace]) != 1 || len(s.Attribution) != 0 {
 			t.Error("settlement mismatch")
 		}
 		raw, _ := json.Marshal(s)

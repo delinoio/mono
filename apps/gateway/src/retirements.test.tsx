@@ -415,3 +415,25 @@ test("the model editor keeps or clears the saved retirement", async () => {
     Clear: ["RetiresAt"],
   });
 });
+
+test("the model editor cannot change the provider or ID of a model", async () => {
+  const requests = openRetirements({
+    "model.list": [{ Provider: "alpha", ID: "fixed-model", Context: 10_002 }],
+  });
+  await (await request(requests, 0)).release([]);
+  openTab(/^Catalog/);
+  const input = (name: RegExp) => screen.getByLabelText<HTMLInputElement>(name);
+
+  await editModel("fixed-model");
+  expect(input(/^Provider name/).readOnly).toBe(true);
+  expect(input(/^Upstream model ID/).readOnly).toBe(true);
+  expect(input(/^Context limit/).readOnly).toBe(false);
+  expect(document.activeElement).toBe(input(/^Input USD/));
+  expect(screen.getByText(/^You are editing an existing model/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "+ Update model" }));
+  expect(input(/^Provider name/).readOnly).toBe(false);
+  expect(input(/^Upstream model ID/).readOnly).toBe(false);
+  expect(screen.queryByText(/^You are editing an existing model/)).toBeNull();
+});

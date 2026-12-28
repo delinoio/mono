@@ -46,7 +46,7 @@
   "nav.privacy": "Datenschutz",
   "nav.about": "Über uns",
   "home.lino.badge": "Persönlicher Assistent",
-  "home.lino.summary": "Lino merkt sich Ihre Notizen, Links und Dateien, achtet auf Änderungen und zeigt zu jeder Erkenntnis die Belege. Lino läuft in einer Sandbox auf Ihrem eigenen Computer.",
+  "home.lino.summary": "Lino merkt sich Ihre Notizen, Links und Dateien, achtet auf Änderungen und zeigt zu jeder Erkenntnis die Belege. Delino speichert, was Sie ablegen, und KI-Aufgaben laufen in einer Sandbox mit reinem Lesezugriff auf einem der Geräte Ihrer Organisation.",
   "home.lino.point1": "Speichern, ohne eine Aufgabe zu starten",
   "home.lino.point2": "Mit einem Hinweis wiederfinden",
   "home.lino.point3": "Briefings mit Belegen",

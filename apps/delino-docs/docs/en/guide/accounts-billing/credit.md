@@ -46,7 +46,7 @@ The page confirms that Polar accepted the top-up. The credit appears in **Balanc
 
 If the page says that your bank wants you to confirm the payment, nothing has been charged yet. Select **Confirm payment**, and confirm on the Polar page that opens. The credit then appears in **Balance**. The link works for one hour. If it stops working, select **Retry top-up** to get a new one.
 
-If the result of the payment is unknown, open **Top up** again and select **Retry top-up**. The retry checks the same top-up and does not charge you again. You can retry for 24 hours, and only while you stay on the page. After that, check **Invoices** before you select **Make another top-up**, because another top-up is a new charge.
+If the result of the payment is unknown, open **Top up** again and select **Retry top-up**. The retry checks the same top-up and does not charge you again. You can retry for 24 hours, and only while you stay on the page. After that, check **Invoices** before you select **Make another top-up**, because another top-up is a new charge. Sometimes a retry says that the top-up can no longer be retried. That retry started no charge, but check **Invoices** before you make another top-up.
 
 ## Set up automatic top-up {#automatic-top-up}
 

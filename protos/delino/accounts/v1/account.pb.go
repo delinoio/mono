@@ -879,9 +879,11 @@ type GetAccountDeletionStatusResponse struct {
 	// Live billing accounts where the caller is the owner.
 	BlockingBillingAccounts []*BlockingBillingAccount `protobuf:"bytes,2,rep,name=blocking_billing_accounts,json=blockingBillingAccounts,proto3" json:"blocking_billing_accounts,omitempty"`
 	// Most recent personal data export request, if any.
-	LatestExport  *AccountDataExport `protobuf:"bytes,3,opt,name=latest_export,json=latestExport,proto3" json:"latest_export,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	LatestExport *AccountDataExport `protobuf:"bytes,3,opt,name=latest_export,json=latestExport,proto3" json:"latest_export,omitempty"`
+	// The personal organization must be unlinked before account deletion.
+	PersonalBillingLinked bool `protobuf:"varint,4,opt,name=personal_billing_linked,json=personalBillingLinked,proto3" json:"personal_billing_linked,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *GetAccountDeletionStatusResponse) Reset() {
@@ -933,6 +935,13 @@ func (x *GetAccountDeletionStatusResponse) GetLatestExport() *AccountDataExport 
 		return x.LatestExport
 	}
 	return nil
+}
+
+func (x *GetAccountDeletionStatusResponse) GetPersonalBillingLinked() bool {
+	if x != nil {
+		return x.PersonalBillingLinked
+	}
+	return false
 }
 
 type RequestDataExportRequest struct {
@@ -1145,12 +1154,13 @@ const file_delino_accounts_v1_account_proto_rawDesc = "" +
 	"\x17product_updates_enabled\x18\x05 \x01(\bR\x15productUpdatesEnabled\"e\n" +
 	"\x19UpdatePreferencesResponse\x12H\n" +
 	"\vpreferences\x18\x01 \x01(\v2&.delino.accounts.v1.AccountPreferencesR\vpreferences\"!\n" +
-	"\x1fGetAccountDeletionStatusRequest\"\xf5\x01\n" +
+	"\x1fGetAccountDeletionStatusRequest\"\xad\x02\n" +
 	" GetAccountDeletionStatusResponse\x12\x1d\n" +
 	"\n" +
 	"can_delete\x18\x01 \x01(\bR\tcanDelete\x12f\n" +
 	"\x19blocking_billing_accounts\x18\x02 \x03(\v2*.delino.accounts.v1.BlockingBillingAccountR\x17blockingBillingAccounts\x12J\n" +
-	"\rlatest_export\x18\x03 \x01(\v2%.delino.accounts.v1.AccountDataExportR\flatestExport\"\x1a\n" +
+	"\rlatest_export\x18\x03 \x01(\v2%.delino.accounts.v1.AccountDataExportR\flatestExport\x126\n" +
+	"\x17personal_billing_linked\x18\x04 \x01(\bR\x15personalBillingLinked\"\x1a\n" +
 	"\x18RequestDataExportRequest\"Z\n" +
 	"\x19RequestDataExportResponse\x12=\n" +
 	"\x06export\x18\x01 \x01(\v2%.delino.accounts.v1.AccountDataExportR\x06export\"\x16\n" +

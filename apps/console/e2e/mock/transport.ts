@@ -42,7 +42,8 @@ function directory() {
   const acme = {
     organizationId: shared.acme,
     slug: "acme",
-    name: "Acme Robotics",
+    // Tests replace the name to check how pages lay it out.
+    name: sessionStorage.getItem("console.organizationName") ?? "Acme Robotics",
     kind: OrganizationKind.TEAM,
     membership: {
       ...membership,
@@ -62,6 +63,16 @@ function directory() {
   return createRouterTransport((router) =>
     router.service(OrganizationService, {
       ensurePersonalOrganization: () => ({ organization: personal }),
+      listOrganizationMembers: () => ({
+        members: [
+          membership,
+          {
+            membershipId: "member",
+            userId: "mock-user-member",
+            role: OrganizationRole.MEMBER,
+          },
+        ],
+      }),
       listOrganizations: () => ({
         organizations: [
           personal,

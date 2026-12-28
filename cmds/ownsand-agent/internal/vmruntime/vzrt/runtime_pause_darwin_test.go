@@ -102,9 +102,13 @@ func TestPauseFlushCanceledByCommandContextLeavesVMRunning(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	// The flush ends with an error because the command was canceled while it
 	// ran, as a real guest sync does.
-	r, v, calls := newPauseTestRuntime(t, false, func(ctx context.Context, _ *vm) error {
+	r, v, calls := newPauseTestRuntime(t, false, func(flushCtx context.Context, _ *vm) error {
 		cancel()
-		return ctx.Err()
+		err := flushCtx.Err()
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("flush context error = %v, want context.Canceled", err)
+		}
+		return err
 	})
 	if err := r.Pause(ctx, v); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Pause = %v, want context.Canceled", err)

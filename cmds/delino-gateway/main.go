@@ -316,10 +316,12 @@ func readInput(path string, in io.Reader) ([]byte, error) {
 		defer f.Close()
 		in = f
 	}
-	const limit = 32 << 20
-	b, err := io.ReadAll(io.LimitReader(in, limit+1))
-	if err != nil || len(b) > limit {
-		return nil, errors.New("cannot read input within the 32 MiB limit")
+	b, err := io.ReadAll(io.LimitReader(in, inputLimit+1))
+	if len(b) > inputLimit {
+		return nil, &rpcFailure{code: "resource_exhausted", requestID: "unavailable", reason: "the input is larger than the 64 MiB limit of --input"}
+	}
+	if err != nil {
+		return nil, errors.New("cannot read input within the 64 MiB limit")
 	}
 	b = bytes.TrimSpace(b)
 	if !utf8.Valid(b) || !json.Valid(b) || b[0] != '{' {

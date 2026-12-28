@@ -44,6 +44,8 @@ targets:
     info:
       path: lino_iOS/Info.plist
       properties:
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [io.delino.lino]
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Take a photo or video to attach to a message in Lino.
         NSMicrophoneUsageDescription: Record audio when you take a video to attach to a message in Lino.

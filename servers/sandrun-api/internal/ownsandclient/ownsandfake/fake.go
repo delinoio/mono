@@ -699,25 +699,29 @@ func (c *client) pauseOrResume(ctx context.Context, sandboxID string, pause bool
 	return proto.Clone(s.sb).(*ownsandv1.Sandbox), nil
 }
 
-// running checks that a sandbox can serve a data path operation.
-func (c *client) running(rpc, id string) error {
+// requireDataPathState checks that a sandbox can serve a data path operation.
+func (c *client) requireDataPathState(rpc, id string, allowedStates ...ownsandv1.SandboxState) error {
 	_, s, err := c.sandbox(rpc, id)
 	if err != nil {
 		return err
 	}
 	defer c.f.mu.Unlock()
-	return s.requireRunning()
+	return s.requireDataPathState(allowedStates...)
 }
 
-func (s *fakeSandbox) requireRunning() error {
-	if s.sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+func (s *fakeSandbox) requireDataPathState(allowedStates ...ownsandv1.SandboxState) error {
+	state := s.sb.GetState()
+	if state == ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE {
+		return connect.NewWireError(connect.CodeUnavailable, errors.New("the sandbox is UNREACHABLE"))
+	}
+	if !slices.Contains(allowedStates, state) {
 		return connect.NewWireError(connect.CodeFailedPrecondition, errors.New("sandbox is not running"))
 	}
 	return nil
 }
 
 func (c *client) Exec(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
-	if err := c.running("Exec", sandboxID); err != nil {
+	if err := c.requireDataPathState("Exec", sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING); err != nil {
 		return nil, err
 	}
 	if fn := c.f.execFunc(); fn != nil {
@@ -728,7 +732,7 @@ func (c *client) Exec(ctx context.Context, sandboxID string, p ownsand.ExecParam
 }
 
 func (c *client) AttachExec(ctx context.Context, sandboxID, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
-	if err := c.running("AttachExec", sandboxID); err != nil {
+	if err := c.requireDataPathState("AttachExec", sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED); err != nil {
 		return nil, err
 	}
 	c.f.mu.Lock()
@@ -757,7 +761,7 @@ func (f *Fake) SetExec(exec ExecFunc, attach AttachFunc) {
 const readChunk = 1000
 
 func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileReadParams, w io.Writer) (int64, error) {
-	if err := c.running("ReadFile", sandboxID); err != nil {
+	if err := c.requireDataPathState("ReadFile", sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING); err != nil {
 		// An admission error sends no bytes, so the next undelivered offset stays
 		// at the requested one, like the SDK's ReadFileFrom. A negative offset
 		// resumes from the start.
@@ -893,7 +897,7 @@ func (w *fileWrite) writeTarget(ctx context.Context, offset int64, length int) (
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if err := s.requireRunning(); err != nil {
+	if err := s.requireDataPathState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING); err != nil {
 		return nil, nil, nil, err
 	}
 	if err := org.FileError; err != nil {
