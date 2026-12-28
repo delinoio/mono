@@ -72,6 +72,7 @@ import { type MessageKey, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId, sessionPath, useRouter } from "../router.tsx";
 import {
   type SessionAction,
+  type SessionSnapshot,
   useSessionTranscript,
 } from "../session-transcript.ts";
 import { StreamStatus } from "../streams.ts";
@@ -398,6 +399,7 @@ function OwnerChat({ session }: { session: Session }) {
           ref={composerRef}
           session={session}
           transcript={transcript}
+          snapshotSession={transcriptState.snapshotSession}
           runSessionAction={runSessionAction}
           runDirectAction={runDirectAction}
         />
@@ -662,13 +664,18 @@ function Composer({
   ref,
   session,
   transcript,
+  snapshotSession,
   runSessionAction,
   runDirectAction,
 }: {
   ref: RefObject<HTMLFormElement | null>;
   session: Session;
   transcript: Transcript;
-  runSessionAction: (action: SessionAction) => Promise<void>;
+  snapshotSession: () => SessionSnapshot;
+  runSessionAction: (
+    action: SessionAction,
+    since?: SessionSnapshot,
+  ) => Promise<void>;
   runDirectAction: (action: SessionAction) => Promise<void>;
 }) {
   const { organizationId } = useOrg();
@@ -680,8 +687,12 @@ function Composer({
   // pending after its send fails, even when another message is sent next. A
   // retry of the same text reuses its ID, so the API deduplicates a message
   // whose response was lost; an interleaved send of another text must not
-  // make this retry start a duplicate.
-  const unconfirmed = useRef(new Map<string, string>());
+  // make this retry start a duplicate. The entry also keeps the session
+  // snapshot of the first attempt: the API answers a retry with the stored
+  // first result, which a session update in between has superseded.
+  const unconfirmed = useRef(
+    new Map<string, { clientMessageId: string; since: SessionSnapshot }>(),
+  );
   // Counts the user's edits of the field. A send that succeeds compares it to
   // the count at submission, because a new draft can repeat the sent text.
   const draftRevision = useRef(0);
@@ -703,17 +714,23 @@ function Composer({
       setError("chat.composer.error");
       return;
     }
-    const clientMessageId = unconfirmed.current.get(message) ?? uuidV7();
-    unconfirmed.current.set(message, clientMessageId);
+    const attempt = unconfirmed.current.get(message) ?? {
+      clientMessageId: uuidV7(),
+      since: snapshotSession(),
+    };
+    unconfirmed.current.set(message, attempt);
+    const { clientMessageId, since } = attempt;
     const submittedRevision = draftRevision.current;
     try {
-      await runSessionAction(() =>
-        send.mutateAsync({
-          organizationId,
-          sessionId: session.sessionId,
-          clientMessageId,
-          text: message,
-        }),
+      await runSessionAction(
+        () =>
+          send.mutateAsync({
+            organizationId,
+            sessionId: session.sessionId,
+            clientMessageId,
+            text: message,
+          }),
+        since,
       );
       unconfirmed.current.delete(message);
       // The textarea stays editable while the message sends; clear only the
