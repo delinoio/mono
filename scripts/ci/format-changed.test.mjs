@@ -1105,6 +1105,31 @@ test("explicit comparison ignores an untracked file for a path the range added",
   assert.deepEqual(changedFormatFiles(f.cwd, head, head, true), ["added.ts"]);
 });
 
+test("explicit comparison reads an untracked file only when asked to", (t) => {
+  const f = fixture(t);
+  const base = f.base;
+  f.write("added.ts", "const added = 1;\n");
+  const head = f.commit();
+  // The comparison head is a snapshot of the working tree that holds the
+  // untracked file, as in `pnpm check:changed`; the index does not track it.
+  f.git("checkout", "--quiet", "--detach", base);
+  f.write("added.ts", "const   untracked = 2;\n");
+  assert.ok(f.git("status", "--porcelain").includes("?? added.ts"));
+  assert.deepEqual(changedFormatFiles(f.cwd, base, head), []);
+  assert.deepEqual(
+    changedFormatFiles(
+      f.cwd,
+      base,
+      head,
+      false,
+      NonUtf8Policy.Fail,
+      UnavailablePathPolicy.Fail,
+      true,
+    ),
+    ["added.ts"],
+  );
+});
+
 test("explicit comparison silently skips a range-deleted non-UTF-8 path re-created untracked", (t) => {
   const raw = latin1Name(".ts");
   const f = rawNameFixture(t, [[raw]]);

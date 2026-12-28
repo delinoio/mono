@@ -104,6 +104,7 @@ test("repository rules always run, other steps follow the planner", () => {
     "b",
     "--head",
     "h",
+    "--include-untracked",
   ]);
   assert.deepEqual(steps.find((s) => s.step === Step.GoTest).command, [
     "go",

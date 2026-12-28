@@ -579,6 +579,7 @@ function* changedFormatSelection(
   local = false,
   nonUtf8 = NonUtf8Policy.Fail,
   unavailable = UnavailablePathPolicy.Fail,
+  untracked = false,
 ) {
   if (base !== emptyTreeSha(cwd)) assertCommit(cwd, base);
   assertCommit(cwd, head);
@@ -612,11 +613,14 @@ function* changedFormatSelection(
   // The index alone defines that tree in explicit mode: an untracked file is
   // working-tree state, so one that shares its name with a path the range
   // deleted (or never added to the index) must not make the path a candidate.
-  // Only the local selection reads untracked files.
+  // Only the local selection reads untracked files. `untracked` is the
+  // exception for `pnpm check:changed`: its snapshot commit contains the
+  // untracked files of the working tree, and the files are not in the index
+  // before `git add`. The CI comparison never sets it.
   const present = new Set(
     gitPaths(
       cwd,
-      local
+      local || untracked
         ? ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]
         : ["ls-files", "--cached", "-z"],
     ),
@@ -659,11 +663,20 @@ export function changedFormatFiles(
   local,
   nonUtf8,
   unavailable,
+  untracked,
 ) {
   const cwd = repositoryRoot(start);
   return selectSynchronously(
     cwd,
-    changedFormatSelection(cwd, base, head, local, nonUtf8, unavailable),
+    changedFormatSelection(
+      cwd,
+      base,
+      head,
+      local,
+      nonUtf8,
+      unavailable,
+      untracked,
+    ),
   );
 }
 
@@ -916,6 +929,7 @@ export async function main(env = process.env) {
       staged: { type: "boolean" },
       base: { type: "string" },
       head: { type: "string" },
+      "include-untracked": { type: "boolean" },
     },
   });
   // Let Git inherit the OS working directory before Node decodes its path.
@@ -944,6 +958,10 @@ export async function main(env = process.env) {
       : explicit
         ? (values.base ?? env.TURBO_SCM_BASE)
         : git(cwd, ["merge-base", "origin/main", head]).trim();
+  if (values["include-untracked"] && (ci || !explicit))
+    throw new Error(
+      "--include-untracked requires a local comparison with --base or --head",
+    );
   if (values.all && ci) throw new Error("CI formatting must use changed files");
   // `--all` selects every tracked file and never reads the comparison, so
   // honoring it would silently drop the requested range and skip revision
@@ -959,7 +977,15 @@ export async function main(env = process.env) {
         ? allFormatFiles(cwd)
         : await selectWithRstack(
             cwd,
-            changedFormatSelection(cwd, base, head, !explicit),
+            changedFormatSelection(
+              cwd,
+              base,
+              head,
+              !explicit,
+              NonUtf8Policy.Fail,
+              UnavailablePathPolicy.Fail,
+              values["include-untracked"] ?? false,
+            ),
             rstack,
           );
     if (rstack.signal) return signalExitCode(rstack.signal);

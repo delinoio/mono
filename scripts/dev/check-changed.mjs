@@ -369,7 +369,16 @@ export function selectSteps(
   if (selection.format) {
     steps.push({
       step: Step.Format,
-      command: ["pnpm", "format:check", "--base", base, "--head", head],
+      command: [
+        "pnpm",
+        "format:check",
+        "--base",
+        base,
+        "--head",
+        head,
+        // The snapshot head holds the untracked files, which the index lacks.
+        "--include-untracked",
+      ],
     });
   }
   if (selection.fixtures) {
@@ -514,7 +523,7 @@ export function main(argv, { stdout = process.stdout } = {}) {
     : defaultBase(root);
   const head = snapshotCommit(root);
   const paths = changedPaths(root, base, head);
-  const selection = plan(root, base, head);
+  const selection = plan(root, base, head, { includeUntracked: true });
   const hasGoFiles = (directory) =>
     git(root, ["ls-tree", "--name-only", head, `${directory}/`])
       .split("\n")
