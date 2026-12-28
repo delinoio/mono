@@ -31,7 +31,7 @@ import { Select, SelectOption } from "delino-ui/select";
 import { Skeleton } from "delino-ui/skeleton";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { access, products } from "./catalog.ts";
 import { useChange } from "./changes.ts";
 import { useI18n } from "./i18n.ts";
@@ -57,6 +57,33 @@ type PendingConfirmation =
   | { kind: ConfirmKind.Remove; member: OrganizationMember }
   | { kind: ConfirmKind.Leave; member: OrganizationMember }
   | { kind: ConfirmKind.Delete };
+
+// Whether the action that a pending confirmation offers is still available
+// from the current roster and the viewer's current membership. The roster and
+// the membership refresh while a confirmation is open, and another client can
+// remove the target or change the viewer's role in between.
+function confirmationAvailable(
+  confirmation: PendingConfirmation,
+  roster: OrganizationMember[],
+  membership: OrganizationMember,
+  isTeam: boolean,
+) {
+  const isOwner = membership.role === OrganizationRole.OWNER;
+  const isAdmin = membership.role === OrganizationRole.ADMIN;
+  if (confirmation.kind === ConfirmKind.Delete) return isOwner && isTeam;
+  const target = roster.find(
+    (item) => item.membershipId === confirmation.member.membershipId,
+  );
+  if (!target || target.role === OrganizationRole.OWNER) return false;
+  if (confirmation.kind === ConfirmKind.Transfer) return isOwner;
+  const isSelf = target.membershipId === membership.membershipId;
+  if (confirmation.kind === ConfirmKind.Leave) return isSelf && isTeam;
+  return (
+    isTeam &&
+    !isSelf &&
+    (isOwner || (isAdmin && target.role === OrganizationRole.MEMBER))
+  );
+}
 
 interface ActiveInvitation {
   id: string;
@@ -124,6 +151,12 @@ export function Settings({
   // Set when the confirmed request failed. The dialog stays open over the page
   // banner, so it shows its own error and the person can retry or cancel.
   const [confirmationFailed, setConfirmationFailed] = useState(false);
+  // Set when a refresh made the open confirmation unavailable and closed it.
+  const [confirmationClosed, setConfirmationClosed] = useState(false);
+  // True from the click on the confirm action until its result is applied. The
+  // action's own success refreshes the roster and the membership, and that
+  // refresh is not an outside change to the confirmation.
+  const [confirmationExecuting, setConfirmationExecuting] = useState(false);
   const change = useChange();
 
   const members = useQuery({
@@ -143,6 +176,29 @@ export function Settings({
       return result;
     },
   });
+
+  const roster = members.data;
+  const confirmationStale =
+    confirmation !== null &&
+    !confirmationExecuting &&
+    roster !== undefined &&
+    membership !== undefined &&
+    !confirmationAvailable(
+      confirmation,
+      roster,
+      membership,
+      org.kind === OrganizationKind.TEAM,
+    );
+  useEffect(() => {
+    if (confirmation === null) return;
+    if (confirmationStale) {
+      setConfirmation(null);
+      setConfirmationFailed(false);
+      setConfirmationClosed(true);
+    } else {
+      setConfirmationClosed(false);
+    }
+  }, [confirmation, confirmationStale]);
 
   if (page === "billing") {
     return (
@@ -249,16 +305,20 @@ export function Settings({
   }
 
   async function executeConfirmation() {
-    if (!confirmation) return;
+    // A click can reach the action before the effect closes a stale dialog.
+    if (!confirmation || confirmationStale) return;
     setConfirmationFailed(false);
+    setConfirmationExecuting(true);
     try {
       await runConfirmation(confirmation);
+      setConfirmation(null);
     } catch (error) {
       setConfirmationFailed(true);
       // Rejecting keeps the dialog open for a retry or a cancellation.
       throw error;
+    } finally {
+      setConfirmationExecuting(false);
     }
-    setConfirmation(null);
   }
 
   async function runConfirmation(confirmation: PendingConfirmation) {
@@ -661,6 +721,12 @@ export function Settings({
         </Banner>
       ) : null}
 
+      {confirmationClosed ? (
+        <Banner variant={BannerVariant.Warning} role="alert">
+          {t("confirmationClosed")}
+        </Banner>
+      ) : null}
+
       {!isTeam ? (
         <Banner
           variant={BannerVariant.Info}
@@ -1014,7 +1080,7 @@ export function Settings({
       ) : null}
 
       <AlertDialog
-        open={confirmation !== null}
+        open={confirmation !== null && !confirmationStale}
         onOpenChange={(next) => {
           if (!next) {
             setConfirmation(null);

@@ -21,6 +21,7 @@
   "organization": "Organisation",
   "profile": "Profil d’exécuteur Linux",
   "profileRequired": "Sélectionnez un profil d’exécuteur Linux pour enregistrer.",
+  "entryMissing": "Commencez le module par un export par défaut async, par exemple export default async function. Sans lui, une exécution ne peut pas démarrer.",
   "profileUnavailable": "Ce profil d’exécuteur Linux n’est plus disponible. Sélectionnez un autre profil d’exécuteur Linux pour enregistrer.",
   "vendor": "Agent",
   "profileHint": "Autorisez le profil dans SandCrew pour utiliser des agents. TypeScript nécessite SJE dans le bac à sable.",

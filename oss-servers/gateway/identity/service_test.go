@@ -72,6 +72,31 @@ func TestServiceLimitedToWorkspace(t *testing.T) {
 	run(t, s, owner.Actor, "role.bind", input{User: issued.ID, Scope: team, Role: Owner}, ErrDenied)
 }
 
+// A service reaches only a team, an organization or one workspace, so a
+// person's own account ID is not a valid scope even though it passes the
+// grant check for that person.
+func TestServiceRejectsPersonalScope(t *testing.T) {
+	s, owner := setup(t)
+	team := s.Workspaces[owner.Workspace].Team
+	org := s.Teams[team].Organization
+	ticket := run(t, s, owner.Actor, "invite", input{Scope: team, Role: Viewer, Email: "viewer@example.test"}, nil).(Ticket)
+	viewer := run(t, s, "", "accept", input{Token: ticket.Token, Password: password}, nil).(Session)
+	services, tokens := len(s.Services), len(s.ServiceTokens)
+	for _, actor := range []string{owner.Actor, viewer.Actor} {
+		run(t, s, actor, "service.create", input{Scope: actor, Name: "agent", Role: Viewer, Permissions: []Permission{View}}, ErrInvalid)
+	}
+	if len(s.Services) != services || len(s.ServiceTokens) != tokens {
+		t.Fatal("a refused service left a record or a token")
+	}
+	for scope, want := range map[string]string{team: team, org: org} {
+		in := input{Scope: scope, Name: "agent", Role: Viewer, Permissions: []Permission{View}}
+		issued := run(t, s, owner.Actor, "service.create", in, nil).(IssuedService)
+		if issued.Scope != want || issued.Workspace != "" {
+			t.Fatalf("scope %s stored as %+v", scope, issued.Service)
+		}
+	}
+}
+
 // A service never manages an identity, whatever its role and permissions are.
 func TestServiceCannotManageIdentities(t *testing.T) {
 	s, owner := setup(t)

@@ -82,10 +82,13 @@ func TestServiceAccess(t *testing.T) {
 		return issued
 	}
 	grant := object{"Name": "agent", "Role": "viewer", "Permissions": []string{"view"}}
-	for _, scope := range []string{mine.Organizations[0].ID, theirs.Teams[0].ID, theirs.Workspaces[0].ID, mine.Actor, "", "unknown"} {
+	for _, scope := range []string{mine.Organizations[0].ID, theirs.Teams[0].ID, theirs.Workspaces[0].ID, "", "unknown"} {
 		grant["Scope"] = scope
 		call(alice, "", "service.create", grant, denied)
 	}
+	// A person's own account ID is not a scope a service can have.
+	grant["Scope"] = mine.Actor
+	call(alice, "", "service.create", grant, connect.CodeInvalidArgument)
 	grant["Scope"], grant["ExpiresAt"] = team, time.Now().Add(-time.Minute)
 	call(alice, "", "service.create", grant, connect.CodeInvalidArgument)
 	agent := issue(ws, time.Now().Add(time.Hour))

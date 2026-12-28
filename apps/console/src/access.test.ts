@@ -2,62 +2,43 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { expect, test } from "@rstest/core";
 import { blocksProduct } from "./access.ts";
-import { gatewayResource, sandflowResource } from "./config.ts";
 
-test("keeps a lost SandFlow delivery mounted but hides it on a failed access check", () => {
-  const startRun = "delino.sandflow.v1.WorkflowService/StartRun";
+test("hides a product on a denied request and on a failed access check of any product", () => {
+  expect(blocksProduct(new ConnectError("denied", Code.PermissionDenied))).toBe(
+    true,
+  );
   expect(
     blocksProduct(
-      sandflowResource,
-      startRun,
-      new ConnectError("response lost", Code.Unavailable),
-    ),
-  ).toBe(false);
-  expect(
-    blocksProduct(
-      sandflowResource,
-      startRun,
       new ConnectError("organization directory unavailable", Code.Unavailable),
     ),
   ).toBe(true);
   expect(
     blocksProduct(
-      sandflowResource,
-      startRun,
-      new ConnectError("denied", Code.PermissionDenied),
+      new ConnectError(
+        "The membership cannot be checked right now. Try again in a moment.",
+        Code.Unavailable,
+      ),
     ),
   ).toBe(true);
 });
 
-test("preserves a Gateway policy draft on an unavailable publication and hides it on a failed access check", () => {
-  const publish = "delino.gateway.v1.CloudService/PublishPolicy";
-  const unavailable = new ConnectError(
-    "installation state unavailable",
-    Code.Unavailable,
+test.each([
+  ["SandCrew GetAgentOptions", "agent options unavailable"],
+  ["SandCrew SendMessage", "response lost"],
+  ["SandCrew WatchSession", "stream unavailable"],
+  ["Gateway ListInstallations", "installation state unavailable"],
+  ["SandFlow StartRun", "response lost"],
+  ["token refresh", "Token refresh unavailable"],
+])("keeps the product mounted on a transient %s failure", (_name, message) => {
+  expect(blocksProduct(new ConnectError(message, Code.Unavailable))).toBe(
+    false,
   );
-  expect(blocksProduct(gatewayResource, publish, unavailable)).toBe(false);
-  expect(
-    blocksProduct(
-      gatewayResource,
-      publish,
-      new ConnectError("organization directory unavailable", Code.Unavailable),
-    ),
-  ).toBe(true);
-  expect(
-    blocksProduct(
-      gatewayResource,
-      publish,
-      new ConnectError(
-        "Gateway organization access required",
-        Code.PermissionDenied,
-      ),
-    ),
-  ).toBe(true);
-  expect(
-    blocksProduct(
-      gatewayResource,
-      "delino.gateway.v1.CloudService/ListInstallations",
-      unavailable,
-    ),
-  ).toBe(true);
+});
+
+test("keeps the product mounted on other failures", () => {
+  expect(blocksProduct(new ConnectError("slow", Code.DeadlineExceeded))).toBe(
+    false,
+  );
+  expect(blocksProduct(new ConnectError("bad", Code.Internal))).toBe(false);
+  expect(blocksProduct(new Error("network"))).toBe(false);
 });

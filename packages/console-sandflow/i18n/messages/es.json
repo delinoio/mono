@@ -21,6 +21,7 @@
   "organization": "Organización",
   "profile": "Perfil de ejecutor Linux",
   "profileRequired": "Seleccione un perfil de ejecutor Linux para guardar.",
+  "entryMissing": "Inicie el módulo con una exportación predeterminada async, por ejemplo export default async function. Sin ella, no se puede iniciar una ejecución.",
   "profileUnavailable": "Este perfil de ejecutor Linux ya no está disponible. Seleccione otro perfil de ejecutor Linux para guardar.",
   "vendor": "Agente",
   "profileHint": "Autorice el perfil en SandCrew para usar agentes. TypeScript requiere SJE en el sandbox.",
