@@ -41,9 +41,13 @@ printf '%s' "$backup_password" | jq -Rs '{Password: .}' |
 
 文件以 Base64 文本形式保存归档，不包含密码。归档中的提供商密钥还使用安装实例密钥进行了加密，恢复时绝不会使用这些密钥。
 
+归档的 Base64 文本上限为 63 MiB。如果工作区的数据超出此范围，`backup.create` 会失败，返回代码 `resource_exhausted` 和消息 `archive_too_large`。请改为进行[数据库备份](#database)。
+
 ## 恢复工作区 {#restore}
 
 恢复需要 `manage` 和 `manage_keys` 权限。恢复分为两步：预览和确认。
+
+`backup.restore` 请求的大小上限为 64 MiB，可以容纳 `backup.create` 返回的任何归档。网关会以代码 `resource_exhausted` 拒绝更大的请求，并且不做任何更改。
 
 在控制台中，打开**导入与备份**选项卡，选择**预览恢复**。输入密码和归档内容，检查更改，然后选择**恢复备份**。
 

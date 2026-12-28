@@ -41,9 +41,13 @@ printf '%s' "$backup_password" | jq -Rs '{Password: .}' |
 
 Le fichier contient l’archive sous forme de texte encodé en Base64. Il ne contient pas le mot de passe. Les clés de fournisseur présentes dans l’archive sont également chiffrées avec la clé d’installation et ne sont jamais utilisées lors d’une restauration.
 
+Une archive peut contenir jusqu’à 63 Mio de texte Base64. Pour un espace de travail contenant davantage de données, `backup.create` échoue avec le code `resource_exhausted` et le message `archive_too_large`. Faites plutôt une [sauvegarde de la base de données](#database).
+
 ## Restaurer un espace de travail {#restore}
 
 Une restauration nécessite les autorisations `manage` et `manage_keys`. Elle se déroule en deux étapes : un aperçu et une confirmation.
+
+Une requête `backup.restore` peut atteindre 64 Mio, ce qui permet de transmettre toute archive renvoyée par `backup.create`. La passerelle refuse une requête plus grande avec le code `resource_exhausted` et ne modifie rien.
 
 Dans la console, ouvrez l’onglet **Import et sauvegardes** et sélectionnez **Prévisualiser la restauration**. Saisissez le mot de passe et l’archive, examinez les modifications, puis sélectionnez **Restaurer la sauvegarde**.
 

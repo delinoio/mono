@@ -44,17 +44,17 @@
 
 ## 选项
 
-| 选项               | 默认值                                                                     | 含义                                                                                                                   |
-| ------------------ | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `--input <file>`   | `{}`                                                                       | 包含一个 JSON 对象的文件，大小上限为 32 MiB。使用 `-` 从标准输入读取。仅适用于 `rpc`、`cloud rpc` 和 `cloud publish`。 |
-| `--save`           | 关闭                                                                       | 保存登录信息。仅适用于 `login` 和 `cloud login`。                                                                      |
-| `--token`          | 关闭                                                                       | 从标准输入读取服务账号的令牌。仅适用于 `login` 和 `cloud login`，且须与 `--save` 一起使用。                            |
-| `--cloud`          | 关闭                                                                       | 使用 Gateway Cloud 及其登录信息。仅适用于 `setup`、`account`、`mcp` 和 `mcp install`。                                 |
-| `--dry-run`        | 关闭                                                                       | 显示更改，但不写入任何内容。仅适用于 `init`、`setup`、`mcp install` 和 `skill install`。                               |
-| `--undo`           | 关闭                                                                       | 恢复以前的状态。仅适用于 `setup`、`mcp install` 和 `skill install`。                                                   |
-| `--json`           | 关闭                                                                       | 以 JSON 格式输出结果和错误信息。                                                                                       |
-| `--url <url>`      | `DELINO_GATEWAY_URL`、已保存登录信息中的服务器，或 `http://127.0.0.1:8080` | 网关地址。对于 `cloud` 命令以及使用 `--cloud` 时，默认值为 `https://gateway.api.delino.io`。                           |
-| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`，或已保存登录信息中的工作区                     | 执行操作的工作区。`cloud` 命令不使用该变量。                                                                           |
+| 选项               | 默认值                                                                     | 含义                                                                                                                                                           |
+| ------------------ | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--input <file>`   | `{}`                                                                       | 包含一个 JSON 对象的文件，大小上限为 64 MiB。使用 `-` 从标准输入读取。仅适用于 `rpc`、`cloud rpc` 和 `cloud publish`。网关还会限制承载它的[请求](#api)的大小。 |
+| `--save`           | 关闭                                                                       | 保存登录信息。仅适用于 `login` 和 `cloud login`。                                                                                                              |
+| `--token`          | 关闭                                                                       | 从标准输入读取服务账号的令牌。仅适用于 `login` 和 `cloud login`，且须与 `--save` 一起使用。                                                                    |
+| `--cloud`          | 关闭                                                                       | 使用 Gateway Cloud 及其登录信息。仅适用于 `setup`、`account`、`mcp` 和 `mcp install`。                                                                         |
+| `--dry-run`        | 关闭                                                                       | 显示更改，但不写入任何内容。仅适用于 `init`、`setup`、`mcp install` 和 `skill install`。                                                                       |
+| `--undo`           | 关闭                                                                       | 恢复以前的状态。仅适用于 `setup`、`mcp install` 和 `skill install`。                                                                                           |
+| `--json`           | 关闭                                                                       | 以 JSON 格式输出结果和错误信息。                                                                                                                               |
+| `--url <url>`      | `DELINO_GATEWAY_URL`、已保存登录信息中的服务器，或 `http://127.0.0.1:8080` | 网关地址。对于 `cloud` 命令以及使用 `--cloud` 时，默认值为 `https://gateway.api.delino.io`。                                                                   |
+| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`，或已保存登录信息中的工作区                     | 执行操作的工作区。`cloud` 命令不使用该变量。                                                                                                                   |
 
 地址必须使用 HTTPS。只有使用环回 IP 地址（例如 `127.0.0.1`）时才能使用 HTTP。不接受主机名 `localhost`。
 
@@ -262,7 +262,7 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
   -d '{"action":"request.get","workspace":"<workspace-id>","inputJson":"{\"ID\":\"<request-id>\"}"}'
 ```
 
-- `inputJson` 是以 JSON 字符串表示的输入对象。每条消息的大小上限为 16 MiB。
+- `inputJson` 是以 JSON 字符串表示的输入对象。每条消息的大小上限为 16 MiB。`backup.restore` 消息如果未压缩且来自已登录的调用方，大小上限为 64 MiB。
 - 成功响应包含 `requestId` 和 `resultJson`。请将 `resultJson` 解码为 JSON。
 - 发生错误时，`code` 包含 [Connect](https://connectrpc.com/docs/protocol/#error-codes) 错误码，`message` 包含网关错误码。`X-Request-ID` 响应头包含请求 ID。
 - 如果输入不正确，错误详情中会包含说明和 `field`，通常还有 `hint`。
@@ -274,6 +274,8 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 | `permission_denied`   | `permission_denied`       | 当前角色不允许执行该操作，或对象属于其他范围。 |
 | `already_exists`      | `conflict`                | 对象已存在，或其当前状态不允许该更改。         |
 | `failed_precondition` | `preview_required`        | 确认值与当前状态不匹配。                       |
+| `resource_exhausted`  | `request_too_large`       | 请求超出了大小上限。没有任何更改。             |
+| `resource_exhausted`  | `archive_too_large`       | `backup.create` 无法返回符合大小上限的归档。   |
 | `not_found`           | `resource_unavailable`    | 对象不存在。                                   |
 | `unavailable`         | `provider_unavailable`    | 无法读取提供商的模型列表。                     |
 | `unavailable`         | `state_unavailable`       | 数据库不可用。更改可能已保存。                 |

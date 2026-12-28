@@ -44,17 +44,17 @@
 
 ## オプション
 
-| オプション         | デフォルト                                                                           | 説明                                                                                                                                                    |
-| ------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--input <file>`   | `{}`                                                                                 | 最大 32 MiB の JSON オブジェクトを 1 つ含むファイル。`-` を指定すると標準入力から読み取ります。`rpc`、`cloud rpc`、`cloud publish` でのみ使用できます。 |
-| `--save`           | オフ                                                                                 | ログイン情報を保存します。`login` と `cloud login` でのみ使用できます。                                                                                 |
-| `--token`          | オフ                                                                                 | サービスアカウントのトークンを標準入力から読み取ります。`login` と `cloud login` で `--save` と併用する場合にのみ使用できます。                         |
-| `--cloud`          | オフ                                                                                 | Gateway Cloud とそのログイン情報を使用します。`setup`、`account`、`mcp`、`mcp install` でのみ使用できます。                                             |
-| `--dry-run`        | オフ                                                                                 | 変更内容を表示するだけで、何も書き込みません。`init`、`setup`、`mcp install`、`skill install` でのみ使用できます。                                      |
-| `--undo`           | オフ                                                                                 | 以前の状態を復元します。`setup`、`mcp install`、`skill install` でのみ使用できます。                                                                    |
-| `--json`           | オフ                                                                                 | 結果とエラーを JSON 形式で出力します。                                                                                                                  |
-| `--url <url>`      | `DELINO_GATEWAY_URL`、保存したログイン情報のサーバー、または `http://127.0.0.1:8080` | ゲートウェイのアドレス。`cloud` コマンドと `--cloud` を指定した場合のデフォルトは `https://gateway.api.delino.io` です。                                |
-| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`、または保存したログイン情報のワークスペース               | アクションの対象となるワークスペース。`cloud` コマンドはこの変数を使用しません。                                                                        |
+| オプション         | デフォルト                                                                           | 説明                                                                                                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--input <file>`   | `{}`                                                                                 | 最大 64 MiB の JSON オブジェクトを 1 つ含むファイル。`-` を指定すると標準入力から読み取ります。`rpc`、`cloud rpc`、`cloud publish` でのみ使用できます。これを送る[リクエスト](#api)のサイズもゲートウェイが制限します。 |
+| `--save`           | オフ                                                                                 | ログイン情報を保存します。`login` と `cloud login` でのみ使用できます。                                                                                                                                                 |
+| `--token`          | オフ                                                                                 | サービスアカウントのトークンを標準入力から読み取ります。`login` と `cloud login` で `--save` と併用する場合にのみ使用できます。                                                                                         |
+| `--cloud`          | オフ                                                                                 | Gateway Cloud とそのログイン情報を使用します。`setup`、`account`、`mcp`、`mcp install` でのみ使用できます。                                                                                                             |
+| `--dry-run`        | オフ                                                                                 | 変更内容を表示するだけで、何も書き込みません。`init`、`setup`、`mcp install`、`skill install` でのみ使用できます。                                                                                                      |
+| `--undo`           | オフ                                                                                 | 以前の状態を復元します。`setup`、`mcp install`、`skill install` でのみ使用できます。                                                                                                                                    |
+| `--json`           | オフ                                                                                 | 結果とエラーを JSON 形式で出力します。                                                                                                                                                                                  |
+| `--url <url>`      | `DELINO_GATEWAY_URL`、保存したログイン情報のサーバー、または `http://127.0.0.1:8080` | ゲートウェイのアドレス。`cloud` コマンドと `--cloud` を指定した場合のデフォルトは `https://gateway.api.delino.io` です。                                                                                                |
+| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`、または保存したログイン情報のワークスペース               | アクションの対象となるワークスペース。`cloud` コマンドはこの変数を使用しません。                                                                                                                                        |
 
 アドレスには HTTPS を使用する必要があります。HTTP は `127.0.0.1` などのループバック IP アドレスでのみ使用できます。`localhost` という名前は使用できません。
 
@@ -262,7 +262,7 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
   -d '{"action":"request.get","workspace":"<workspace-id>","inputJson":"{\"ID\":\"<request-id>\"}"}'
 ```
 
-- `inputJson` は、入力オブジェクトを JSON 文字列として表したものです。メッセージのサイズは最大 16 MiB です。
+- `inputJson` は、入力オブジェクトを JSON 文字列として表したものです。メッセージのサイズは最大 16 MiB です。`backup.restore` のメッセージは、圧縮されておらず、ログイン済みの呼び出し元が送る場合、最大 64 MiB です。
 - 成功時のレスポンスには `requestId` と `resultJson` が含まれます。`resultJson` は JSON としてデコードしてください。
 - エラーの場合、`code` には [Connect](https://connectrpc.com/docs/protocol/#error-codes) のコードが、`message` にはゲートウェイのコードが含まれます。`X-Request-ID` ヘッダーにはリクエスト ID が含まれます。
 - 入力が正しくない場合、エラーの詳細には説明と `field` が含まれ、多くの場合 `hint` も含まれます。
@@ -274,6 +274,8 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 | `permission_denied`   | `permission_denied`       | ロールでアクションが許可されていないか、オブジェクトが別のスコープに属しています。 |
 | `already_exists`      | `conflict`                | オブジェクトがすでに存在するか、現在の状態では変更できません。                     |
 | `failed_precondition` | `preview_required`        | 確認用の値が現在の状態と一致しません。                                             |
+| `resource_exhausted`  | `request_too_large`       | リクエストがサイズの上限を超えています。何も変更されていません。                   |
+| `resource_exhausted`  | `archive_too_large`       | `backup.create` は、サイズの上限に収まるアーカイブを返せません。                   |
 | `not_found`           | `resource_unavailable`    | オブジェクトが存在しません。                                                       |
 | `unavailable`         | `provider_unavailable`    | プロバイダーのモデル一覧を読み取れませんでした。                                   |
 | `unavailable`         | `state_unavailable`       | データベースを利用できません。変更が保存された可能性があります。                   |

@@ -269,3 +269,20 @@ func TestHelpAndInputDiagnostics(t *testing.T) {
 		t.Fatalf("error %v", err)
 	}
 }
+
+func TestSizeLimitFailures(t *testing.T) {
+	var refused *rpcFailure
+	_, err := readInput("-", strings.NewReader(`{"A":"`+strings.Repeat("a", inputLimit)+`"}`))
+	if !errors.As(err, &refused) || refused.code != "resource_exhausted" || !strings.Contains(err.Error(), "64 MiB") {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Request-ID", "large")
+		_, _ = w.Write(bytes.Repeat([]byte(" "), responseLimit+1))
+	}))
+	defer server.Close()
+	output, err := command(t, "", nil, "rpc", "backup.create", "--url", server.URL)
+	if output != "" || !errors.As(err, &refused) || refused.code != "out_of_range" || refused.requestID != "large" || !strings.Contains(err.Error(), "64 MiB response limit") {
+		t.Fatal(err)
+	}
+}

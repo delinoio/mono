@@ -41,9 +41,13 @@ printf '%s' "$backup_password" | jq -Rs '{Password: .}' |
 
 El archivo JSON contiene el archivo del espacio de trabajo como texto en Base64. No contiene la contraseña. Las claves de proveedor del archivo también están cifradas con la clave de instalación y nunca se usan durante una restauración.
 
+Un archivo puede tener hasta 63 MiB de texto Base64. Si el espacio de trabajo tiene más datos, `backup.create` falla con el código `resource_exhausted` y el mensaje `archive_too_large`. Haga en su lugar una [copia de seguridad de la base de datos](#database).
+
 ## Restaurar un espacio de trabajo {#restore}
 
 La restauración requiere los permisos `manage` y `manage_keys`. Consta de dos pasos: una vista previa y una confirmación.
+
+Una solicitud de `backup.restore` puede tener hasta 64 MiB, lo que admite cualquier archivo que devuelva `backup.create`. La puerta de enlace rechaza una solicitud mayor con el código `resource_exhausted` y no cambia nada.
 
 En la consola, abra la pestaña **Importación y copias de seguridad** y seleccione **Previsualizar restauración**. Introduzca la contraseña y el archivo, revise los cambios y seleccione **Restaurar copia de seguridad**.
 

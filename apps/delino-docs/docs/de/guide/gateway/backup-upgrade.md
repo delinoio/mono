@@ -41,9 +41,13 @@ printf '%s' "$backup_password" | jq -Rs '{Password: .}' |
 
 Die Datei enthält das Archiv als Base64-Text. Sie enthält nicht das Passwort. Die Anbieterschlüssel im Archiv sind zusätzlich mit dem Installationsschlüssel verschlüsselt und werden bei einer Wiederherstellung niemals verwendet.
 
+Ein Archiv darf bis zu 63 MiB Base64-Text umfassen. Bei einem Arbeitsbereich mit mehr Daten schlägt `backup.create` mit dem Code `resource_exhausted` und der Meldung `archive_too_large` fehl. Erstellen Sie stattdessen ein [Datenbank-Backup](#database).
+
 ## Arbeitsbereich wiederherstellen {#restore}
 
 Für eine Wiederherstellung benötigen Sie die Berechtigungen `manage` und `manage_keys`. Die Wiederherstellung erfolgt in zwei Schritten: Vorschau und Bestätigung.
+
+Eine Anfrage für `backup.restore` darf bis zu 64 MiB groß sein. Damit passt jedes Archiv hinein, das `backup.create` zurückgibt. Das Gateway lehnt eine größere Anfrage mit dem Code `resource_exhausted` ab und ändert nichts.
 
 Öffnen Sie in der Konsole die Registerkarte **Import & Backups** und wählen Sie **Wiederherstellungsvorschau**. Geben Sie das Passwort und das Archiv ein, prüfen Sie die Änderungen und wählen Sie **Backup wiederherstellen**.
 
