@@ -43,6 +43,7 @@ import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
 import { updateSessionPages } from "./pages/session-list.tsx";
 import {
   draftFromSettings,
+  mergeDraft,
   settingsUpdate,
   validateDraft,
 } from "./pages/settings-organization.tsx";
@@ -1269,6 +1270,58 @@ describe("organization settings", () => {
     ]);
     expect(unlimited?.settings.pausedSessionRetention).toEqual({
       retention: { case: "unlimited", value: true },
+    });
+  });
+
+  describe("merging the allowed runner profiles", () => {
+    const profiles = (...ids: string[]) => ({
+      ...saved,
+      allowedRunnerProfileIds: ids,
+    });
+    const none = { pauseDelay: false, retentionDays: false };
+    const merged = (draft: string[], incoming: string[], base = ["a"]) =>
+      mergeDraft(
+        profiles(...base),
+        profiles(...draft),
+        profiles(...incoming),
+        none,
+      ).allowedRunnerProfileIds;
+
+    test("keeps a profile that another admin added next to a local addition", () => {
+      expect(merged(["a", "b"], ["a", "c"])).toEqual(["a", "c", "b"]);
+    });
+
+    test("follows the incoming list when the local list is unedited", () => {
+      expect(merged(["a"], ["a", "c"])).toEqual(["a", "c"]);
+      expect(merged(["a"], [])).toEqual([]);
+    });
+
+    test("applies a removal by another admin and keeps a local addition", () => {
+      expect(merged(["a", "b", "x"], ["a", "b"], ["a", "b"])).toEqual([
+        "a",
+        "b",
+        "x",
+      ]);
+      expect(merged(["a", "b", "c"], ["a", "c"], ["a", "b", "c"])).toEqual([
+        "a",
+        "c",
+      ]);
+    });
+
+    test("keeps a local removal while another admin adds a profile", () => {
+      expect(merged([], ["a", "c"])).toEqual(["c"]);
+    });
+
+    test("does not duplicate a profile that both sides added", () => {
+      expect(merged(["a", "b"], ["a", "b", "c"])).toEqual(["a", "b", "c"]);
+    });
+
+    test("sends the merged list after the merge", () => {
+      const incoming = profiles("a", "c");
+      const draft = mergeDraft(saved, profiles("a", "b"), incoming, none);
+      expect(
+        settingsUpdate(incoming, draft)?.settings.allowedRunnerProfileIds,
+      ).toEqual(["a", "c", "b"]);
     });
   });
 
