@@ -2,10 +2,15 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 
 /**
- * The message that every product API sends when it cannot reach the
- * organization directory to check the access of the caller.
+ * The messages that the product APIs send with `unavailable` when they cannot
+ * check the access of the caller: the organization directory answer of
+ * SandRun, OwnSand, SandFlow and Gateway, and the membership check of SandCrew
+ * (`membership.ErrUnavailable`). Keep them equal to the server messages.
  */
-const DIRECTORY_UNAVAILABLE_MESSAGE = "organization directory unavailable";
+const ACCESS_CHECK_UNAVAILABLE_MESSAGES: ReadonlySet<string> = new Set([
+  "organization directory unavailable",
+  "The membership cannot be checked right now. Try again in a moment.",
+]);
 
 /**
  * Tells whether a failed product request means that the user has no access, so
@@ -20,6 +25,6 @@ export function blocksProduct(error: unknown) {
   if (error.code === Code.PermissionDenied) return true;
   return (
     error.code === Code.Unavailable &&
-    error.rawMessage === DIRECTORY_UNAVAILABLE_MESSAGE
+    ACCESS_CHECK_UNAVAILABLE_MESSAGES.has(error.rawMessage)
   );
 }
