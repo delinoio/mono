@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+//go:build linux || darwin
+
 package guestlisten
 
 import (
@@ -16,10 +18,11 @@ func TestAcceptAdmitsOnlyHostPeers(t *testing.T) {
 		peer unix.Sockaddr
 		cid  uint32
 	}{
-		// The loopback transport reports VMADDR_CID_LOCAL for every
-		// guest-local client.
-		{peer: &unix.SockaddrVM{CID: unix.VMADDR_CID_LOCAL, Port: 5000}, cid: unix.VMADDR_CID_LOCAL},
-		// Another guest.
+		// The Linux loopback transport reports VMADDR_CID_LOCAL (1) for
+		// every guest-local client. macOS has no such constant.
+		{peer: &unix.SockaddrVM{CID: 1, Port: 5000}, cid: 1},
+		// A guest CID: another guest, or on macOS, a guest process that
+		// connects to its own guest.
 		{peer: &unix.SockaddrVM{CID: 3, Port: 5000}, cid: 3},
 		{peer: &unix.SockaddrVM{CID: unix.VMADDR_CID_HYPERVISOR, Port: 5000}, cid: unix.VMADDR_CID_HYPERVISOR},
 		// Unidentified peers.

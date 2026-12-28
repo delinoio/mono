@@ -35,6 +35,10 @@ func acceptNonblockOS(fd int) (int, unix.Sockaddr, error) {
 	return nfd, sa, nil
 }
 
-// admitVsockPeer admits every peer on a macOS guest. The listener restricts
-// peers on Linux guests only.
-var admitVsockPeer = func(uint32) bool { return true }
+// admitVsockPeer reports whether the peer with this CID can connect. The
+// helper serves only the host, whose CID is VMADDR_CID_HOST on the
+// Virtualization.framework virtio socket. XNU also lets a guest process
+// connect to the guest's own CID and delivers that connection locally, so
+// such a peer must not pass. It is a variable so that a test can carry data
+// over another transport.
+var admitVsockPeer = func(cid uint32) bool { return cid == unix.VMADDR_CID_HOST }
