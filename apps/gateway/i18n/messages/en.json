@@ -458,6 +458,8 @@
   "models.useCheckProviderOrSync": "Select “Sync models” to import a provider’s model list. “Check provider” shows the status of its last sync.",
   "models.lastSyncFailed": "Last sync failed",
   "models.synced": "Synced",
+  "models.neverSynced": "Never synced",
+  "models.statusCheckFailed": "Status check failed",
   "models.pending": "Pending",
   "models.lastSuccessLastAttempt": "Last success: {lastSuccess} · Last attempt: {lastAttempt}",
   "models.loadingStatus": "Loading status…",

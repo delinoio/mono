@@ -458,6 +458,8 @@
   "models.useCheckProviderOrSync": "选择“同步模型”导入提供商的模型列表。“检查提供商”显示其上次同步的状态。",
   "models.lastSyncFailed": "上次同步失败",
   "models.synced": "已同步",
+  "models.neverSynced": "从未同步",
+  "models.statusCheckFailed": "状态检查失败",
   "models.pending": "待处理",
   "models.lastSuccessLastAttempt": "上次成功：{lastSuccess} · 上次尝试：{lastAttempt}",
   "models.loadingStatus": "正在加载状态…",

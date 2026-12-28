@@ -25,6 +25,44 @@ import { PriceReviewCard } from "./price-review";
 import type { PageContext } from "./types";
 import { ALL_PROVIDERS } from "./provider-filter";
 
+enum SyncStatusKind {
+  Pending = "models.pending",
+  LookupFailed = "models.statusCheckFailed",
+  NeverSynced = "models.neverSynced",
+  Synced = "models.synced",
+  SyncFailed = "models.lastSyncFailed",
+}
+
+type SyncStatus =
+  | { kind: SyncStatusKind.Pending }
+  | { kind: SyncStatusKind.LookupFailed; error: unknown }
+  | {
+      kind:
+        | SyncStatusKind.NeverSynced
+        | SyncStatusKind.Synced
+        | SyncStatusKind.SyncFailed;
+      lastSuccess: unknown;
+      lastAttempt: unknown;
+    };
+
+function recordedSyncStatus(data: unknown): SyncStatus {
+  const { Failed, LastSuccess, LastAttempt } = asRecord(data);
+  const hasSuccess =
+    typeof LastSuccess === "string" &&
+    !isZeroTime(LastSuccess) &&
+    Number.isFinite(Date.parse(LastSuccess));
+  return {
+    kind:
+      Failed === true
+        ? SyncStatusKind.SyncFailed
+        : hasSuccess
+          ? SyncStatusKind.Synced
+          : SyncStatusKind.NeverSynced,
+    lastSuccess: LastSuccess,
+    lastAttempt: LastAttempt,
+  };
+}
+
 /* ==========================================================================
    Models Page (Redesigned)
    ========================================================================== */
@@ -53,20 +91,18 @@ export function ModelsPage({
   // state above, so that a reply for an earlier window cannot replace it.
   const retireRequest = useRef(0);
 
-  // Sync status state. A provider has an entry once its request settled and is
-  // pending while a request is in flight.
   const [syncStatuses, setSyncStatuses] = useState<
-    Record<string, Values | string>
-  >({});
-  const [syncPending, setSyncPending] = useState<ReadonlySet<string>>(
-    new Set(),
-  );
-  const syncBusy = syncPending.size > 0;
+    ReadonlyMap<string, SyncStatus>
+  >(() => new Map());
+  const currentSyncStatuses = useRef(syncStatuses);
 
   const rows = asArray<Values>(data);
   const providers = Array.from(
     new Set(rows.map((r) => String(r.Provider ?? "")).filter(Boolean)),
   ).sort();
+  const syncBusy = providers.some(
+    (provider) => syncStatuses.get(provider)?.kind === SyncStatusKind.Pending,
+  );
 
   // The catalog and `model.retirements` also return retirements that already
   // happened, so count and list only the later ones.
@@ -132,25 +168,29 @@ export function ModelsPage({
     }
   }
 
-  async function loadSyncStatus(targets = providers) {
-    setSyncPending((prev) => new Set([...prev, ...targets]));
-    const next: Record<string, Values | string> = {};
-    const results = await Promise.allSettled(
-      targets.map((Provider) => execute(session, "model.status", { Provider })),
-    );
-    results.forEach((res, idx) => {
-      const p = targets[idx];
-      if (res.status === "fulfilled") {
-        next[p] = asRecord(res.value.data);
-      } else {
-        next[p] = friendly(res.reason);
+  function updateSyncStatuses(next: ReadonlyMap<string, SyncStatus>) {
+    currentSyncStatuses.current = next;
+    setSyncStatuses(next);
+  }
+
+  function loadSyncStatus(targets = providers) {
+    const pending = { kind: SyncStatusKind.Pending } as const;
+    const next = new Map(currentSyncStatuses.current);
+    for (const provider of targets) next.set(provider, pending);
+    updateSyncStatuses(next);
+    async function loadProvider(Provider: string) {
+      let status: SyncStatus;
+      try {
+        const result = await execute(session, "model.status", { Provider });
+        status = recordedSyncStatus(result.data);
+      } catch (error) {
+        status = { kind: SyncStatusKind.LookupFailed, error };
       }
-    });
-    // Merge, because requests for other providers can settle separately.
-    setSyncStatuses((prev) => ({ ...prev, ...next }));
-    setSyncPending(
-      (prev) => new Set([...prev].filter((p) => !targets.includes(p))),
-    );
+      const current = currentSyncStatuses.current;
+      if (current.get(Provider) !== pending) return;
+      updateSyncStatuses(new Map(current).set(Provider, status));
+    }
+    for (const provider of targets) void loadProvider(provider);
   }
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
@@ -174,11 +214,15 @@ export function ModelsPage({
   // A workspace refresh can add providers while this page stays open.
   const providerSet = providers.join("\0");
   useEffect(() => {
-    if (tab !== "sync") return;
-    const missing = providers.filter(
-      (p) => !Object.hasOwn(syncStatuses, p) && !syncPending.has(p),
+    const visible = new Set(providers);
+    const current = currentSyncStatuses.current;
+    const next = new Map(
+      [...current].filter(([provider]) => visible.has(provider)),
     );
-    if (missing.length > 0) void loadSyncStatus(missing);
+    if (next.size !== current.size) updateSyncStatuses(next);
+    if (tab !== "sync") return;
+    const missing = providers.filter((provider) => !next.has(provider));
+    if (missing.length > 0) loadSyncStatus(missing);
   }, [tab, providerSet]);
 
   const query = filter.trim().toLowerCase();
@@ -630,7 +674,7 @@ export function ModelsPage({
                     type="button"
                     className="small"
                     disabled={syncBusy}
-                    onClick={() => void loadSyncStatus()}
+                    onClick={() => loadSyncStatus()}
                   >
                     {syncBusy
                       ? t("models.checking")
@@ -647,43 +691,38 @@ export function ModelsPage({
             ) : (
               <div className="inset-list">
                 {providers.map((provider) => {
-                  const entry = syncStatuses[provider];
-                  const record = typeof entry === "object" ? entry : null;
-                  const failed = Boolean(record?.Failed);
+                  const entry = syncStatuses.get(provider);
+                  const kind = entry?.kind ?? SyncStatusKind.Pending;
+                  const tone =
+                    kind === SyncStatusKind.Synced
+                      ? BadgeTone.Success
+                      : kind === SyncStatusKind.SyncFailed ||
+                          kind === SyncStatusKind.LookupFailed
+                        ? BadgeTone.Danger
+                        : undefined;
                   return (
                     <div className="inset-row" key={provider}>
                       <div className="cell-stack">
                         <div className="row">
                           <span className="cell-strong">{provider}</span>
-                          {record ? (
-                            <Badge
-                              tone={
-                                failed ? BadgeTone.Danger : BadgeTone.Success
-                              }
-                              dot
-                            >
-                              {failed
-                                ? t("models.lastSyncFailed")
-                                : t("models.synced")}
-                            </Badge>
-                          ) : (
-                            <Badge>{t("models.pending")}</Badge>
-                          )}
+                          <Badge tone={tone} dot={tone !== undefined}>
+                            {t(kind)}
+                          </Badge>
                         </div>
                         <span className="caption">
-                          {typeof entry === "string"
-                            ? entry
-                            : record
-                              ? t("models.lastSuccessLastAttempt", {
-                                  lastSuccess: formatDateTime(
-                                    record.LastSuccess,
-                                  ),
-                                  lastAttempt: formatDateTime(
-                                    record.LastAttempt,
-                                  ),
-                                })
-                              : syncPending.has(provider)
-                                ? t("models.loadingStatus")
+                          {entry?.kind === SyncStatusKind.LookupFailed
+                            ? friendly(entry.error)
+                            : entry?.kind === SyncStatusKind.Pending
+                              ? t("models.loadingStatus")
+                              : entry
+                                ? t("models.lastSuccessLastAttempt", {
+                                    lastSuccess: formatDateTime(
+                                      entry.lastSuccess,
+                                    ),
+                                    lastAttempt: formatDateTime(
+                                      entry.lastAttempt,
+                                    ),
+                                  })
                                 : null}
                         </span>
                       </div>
