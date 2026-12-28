@@ -54,6 +54,44 @@ function activeCount() {
     ?.querySelector("strong")?.textContent;
 }
 
+function renderInspector(
+  selected: Values,
+  virtualKeys: Values[] = [selected],
+  allowed = permissions,
+) {
+  const onOpen = rs.fn();
+  const view = { page: "Virtual keys", row: selected } as const;
+  const { rerender } = render(inspector(virtualKeys));
+
+  function inspector(keys: Values[]) {
+    return (
+      <OperationDialog
+        view={view}
+        session={{ ID: "local" }}
+        permissions={allowed}
+        virtualKeys={keys}
+        onOpen={onOpen}
+        onClose={() => {}}
+        onRefresh={() => {}}
+        onReset={() => {}}
+      />
+    );
+  }
+  return { onOpen, refresh: (keys: Values[]) => rerender(inspector(keys)) };
+}
+
+function expectPrimaryActions(offered: boolean) {
+  for (const name of [
+    "Issue ephemeral key",
+    "Change key limits",
+    "Rotate key",
+    "Schedule rotation",
+    "Cancel rotation",
+  ]) {
+    expect(Boolean(screen.queryByRole("button", { name }))).toBe(offered);
+  }
+}
+
 test("the row and Active filter change at expiry without reloading or changing the filter", () => {
   useDeadlineTimers();
   renderKeys([key("Direct", { ExpiresAt: deadline })]);
@@ -99,24 +137,60 @@ test("revoking the last version and losing a parent exclude keys from the active
   expect(activeCount()).toBe("0");
 });
 
+test("the active primary inspector loses lifecycle actions as the key expires while open", () => {
+  useDeadlineTimers();
+  renderInspector(key("Direct", { ExpiresAt: deadline }));
+  expectPrimaryActions(true);
+
+  act(() => rs.advanceTimersByTime(3000));
+  expectPrimaryActions(false);
+  expect(screen.getByRole("button", { name: "Inspect policy" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Revoke key" })).toBeTruthy();
+});
+
+test("a primary inspector follows the refreshed key even while open", () => {
+  useDeadlineTimers();
+  const selected = key("Direct");
+  const { refresh } = renderInspector(selected);
+  expectPrimaryActions(true);
+
+  refresh([{ ...selected, RevokedAt: past }]);
+  expectPrimaryActions(false);
+  expect(screen.getByRole("button", { name: "Inspect policy" })).toBeTruthy();
+});
+
+test("an inspector omits primary actions for a derived key with or without an active parent", () => {
+  useDeadlineTimers();
+  const child = key("Child", { ParentID: "Parent" });
+  const parent = key("Parent", { ExpiresAt: deadline });
+  const { onOpen } = renderInspector(child, [parent, child]);
+  expectPrimaryActions(false);
+  fireEvent.click(screen.getByRole("button", { name: "Inspect policy" }));
+  expect(onOpen).toHaveBeenCalledWith({
+    action: "policy.get",
+    initial: { KeyID: "Child", "Key?": "Child" },
+  });
+
+  act(() => rs.advanceTimersByTime(3000));
+  expectPrimaryActions(false);
+  expect(screen.getByRole("button", { name: "Revoke key" })).toBeTruthy();
+});
+
+test("an active primary inspector still requires management permissions", () => {
+  useDeadlineTimers();
+  const selected = key("Direct");
+  renderInspector(selected, [selected], ["view"]);
+  expectPrimaryActions(false);
+  expect(screen.getByRole("button", { name: "Inspect policy" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Revoke key" })).toBeNull();
+});
+
 test("only the previous version loses its immediate revoke action when grace ends", () => {
   useDeadlineTimers();
-  const onOpen = rs.fn();
-  render(
-    <OperationDialog
-      view={{
-        page: "Virtual keys",
-        row: key("Overlap", {
-          Versions: [{ ID: "v1", RevokedAt: deadline }, { ID: "v2" }],
-        }),
-      }}
-      session={{ ID: "local" }}
-      permissions={permissions}
-      onOpen={onOpen}
-      onClose={() => {}}
-      onRefresh={() => {}}
-      onReset={() => {}}
-    />,
+  const { onOpen } = renderInspector(
+    key("Overlap", {
+      Versions: [{ ID: "v1", RevokedAt: deadline }, { ID: "v2" }],
+    }),
   );
   const previous = within(screen.getByText("v1").closest(".version-row")!);
   const current = within(screen.getByText("v2").closest(".version-row")!);
@@ -133,4 +207,5 @@ test("only the previous version loses its immediate revoke action when grace end
   expect(previous.queryByRole("button", { name: "Revoke version" })).toBeNull();
   expect(current.getByText("Active")).toBeTruthy();
   expect(current.getByRole("button", { name: "Revoke version" })).toBeTruthy();
+  expectPrimaryActions(true);
 });

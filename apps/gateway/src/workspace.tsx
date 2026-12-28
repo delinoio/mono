@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { OperationDialog, type DialogView } from "./dialog";
+import { asArray } from "./format";
 import { language, type MessageKey, t, useLanguage } from "./i18n";
 import { LanguageSelect } from "./language";
 import {
@@ -772,6 +773,9 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
         <OperationDialog
           view={dialog}
           session={snapshot.session}
+          virtualKeys={
+            page === "Virtual keys" ? asArray(snapshot.data) : undefined
+          }
           permissions={permissions}
           onOpen={setDialog}
           onClose={() => setDialog(undefined)}

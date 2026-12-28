@@ -41,6 +41,9 @@ import { Badge, RawJsonDetails } from "./ui";
 import {
   isKeyVersionActive,
   useVirtualKeyClock,
+  virtualKeysById,
+  virtualKeyStatus,
+  VirtualKeyStatus,
 } from "./virtual-key-lifecycle";
 
 type Method = Action | "config.apply";
@@ -66,14 +69,14 @@ export type DialogView =
       applied?: boolean;
     };
 
-const keyActions: Action[] = [
-  "policy.get",
-  "key.derive",
-  "key.update",
-  "key.rotate",
-  "key.schedule",
-  "key.cancel",
-  "key.revoke",
+const keyActions: { action: Action; requiresActivePrimary?: boolean }[] = [
+  { action: "policy.get" },
+  { action: "key.derive", requiresActivePrimary: true },
+  { action: "key.update", requiresActivePrimary: true },
+  { action: "key.rotate", requiresActivePrimary: true },
+  { action: "key.schedule", requiresActivePrimary: true },
+  { action: "key.cancel", requiresActivePrimary: true },
+  { action: "key.revoke" },
 ];
 
 const confirmLabels = {
@@ -1313,44 +1316,43 @@ function PolicyForm({
 function RowInspector({
   row,
   page,
+  virtualKeys,
   permissions,
   onOpen,
 }: {
   row: Values;
   page: Page;
+  virtualKeys?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
 }) {
-  const safe = redactValue(row);
+  const keys = page === "Virtual keys" ? (virtualKeys ?? [row]) : [];
+  const byId = virtualKeysById(keys);
+  const key = byId.get(String(row.ID ?? ""));
+  const keyTime = useVirtualKeyClock(keys);
+  const activePrimary =
+    key &&
+    !key.ParentID &&
+    virtualKeyStatus(key, byId, keyTime) === VirtualKeyStatus.Active;
+  const inspected = key ?? row;
+  const safe = redactValue(inspected);
   const scalars = Object.entries(safe).filter(
     ([, v]) => v === null || typeof v !== "object",
   );
   const versions =
     page === "Virtual keys" ? asArray<Values>(safe.Versions) : [];
-  const keyTime = useVirtualKeyClock(page === "Virtual keys" ? [row] : []);
-  const isChildKey = Boolean(safe.ParentID);
 
   return (
     <div className="section-stack">
       {page === "Virtual keys" && (
         <div className="row">
           {keyActions
-            .filter((action) => {
-              if (!canOperate(action, permissions)) return false;
-              if (
-                isChildKey &&
-                [
-                  "key.update",
-                  "key.rotate",
-                  "key.schedule",
-                  "key.cancel",
-                ].includes(action)
-              ) {
-                return false;
-              }
-              return true;
-            })
-            .map((action) => (
+            .filter(
+              ({ action, requiresActivePrimary }) =>
+                (!requiresActivePrimary || activePrimary) &&
+                canOperate(action, permissions),
+            )
+            .map(({ action }) => (
               <button
                 key={action}
                 type="button"
@@ -1422,7 +1424,7 @@ function RowInspector({
           </div>
         </div>
       )}
-      <RawJsonDetails value={row} summary={t("dialog.viewRawJson")} />
+      <RawJsonDetails value={inspected} summary={t("dialog.viewRawJson")} />
     </div>
   );
 }
@@ -1474,6 +1476,7 @@ function title(view: DialogView) {
 interface Props {
   view: DialogView;
   session: Session;
+  virtualKeys?: readonly Values[];
   permissions: string[];
   onOpen: (view: DialogView) => void;
   onClose: () => void;
@@ -1484,6 +1487,7 @@ interface Props {
 export function OperationDialog({
   view,
   session,
+  virtualKeys,
   permissions,
   onOpen,
   onClose,
@@ -1610,6 +1614,7 @@ export function OperationDialog({
           <RowInspector
             row={view.row}
             page={view.page}
+            virtualKeys={virtualKeys}
             permissions={permissions}
             onOpen={onOpen}
           />
