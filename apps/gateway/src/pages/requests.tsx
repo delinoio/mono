@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import {
   asArray,
   asRecord,
@@ -69,8 +69,8 @@ export function RequestsPage({
   } | null>(null);
 
   // Shadow comparison state
-  const [shadowFrom, setShadowFrom] = useState("");
-  const [shadowTo, setShadowTo] = useState("");
+  const [shadowRange, setShadowRange] = useState({ from: "", to: "" });
+  const shadowRangeVersion = useRef(0);
   const [shadowBusy, setShadowBusy] = useState(false);
   const [shadowError, setShadowError] = useState("");
   const [shadowResult, setShadowResult] = useState<unknown>(null);
@@ -150,20 +150,34 @@ export function RequestsPage({
     }
   }
 
+  function updateShadowRange(range: typeof shadowRange) {
+    if (range.from === shadowRange.from && range.to === shadowRange.to) return;
+    shadowRangeVersion.current++;
+    setShadowRange(range);
+    setShadowError("");
+    setShadowResult(null);
+  }
+
   async function runShadowCompare(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    const submittedVersion = shadowRangeVersion.current;
     setShadowBusy(true);
     setShadowError("");
     // A report of an earlier date range must not stay under a failed one.
     setShadowResult(null);
     try {
       const input: Values = {};
-      if (shadowFrom) input.From = new Date(shadowFrom).toISOString();
-      if (shadowTo) input.To = new Date(shadowTo).toISOString();
+      if (shadowRange.from)
+        input.From = new Date(shadowRange.from).toISOString();
+      if (shadowRange.to) input.To = new Date(shadowRange.to).toISOString();
       const res = await execute(session, "shadow.compare", input);
-      setShadowResult(res.data);
+      if (submittedVersion === shadowRangeVersion.current) {
+        setShadowResult(res.data);
+      }
     } catch (err) {
-      setShadowError(friendly(err));
+      if (submittedVersion === shadowRangeVersion.current) {
+        setShadowError(friendly(err));
+      }
     } finally {
       setShadowBusy(false);
     }
@@ -596,16 +610,20 @@ export function RequestsPage({
                 <span>{t("requests.fromOptional")}</span>
                 <input
                   type="datetime-local"
-                  value={shadowFrom}
-                  onChange={(e) => setShadowFrom(e.target.value)}
+                  value={shadowRange.from}
+                  onChange={(e) =>
+                    updateShadowRange({ ...shadowRange, from: e.target.value })
+                  }
                 />
               </label>
               <label className="compact-field">
                 <span>{t("requests.untilOptional")}</span>
                 <input
                   type="datetime-local"
-                  value={shadowTo}
-                  onChange={(e) => setShadowTo(e.target.value)}
+                  value={shadowRange.to}
+                  onChange={(e) =>
+                    updateShadowRange({ ...shadowRange, to: e.target.value })
+                  }
                 />
               </label>
               <button
