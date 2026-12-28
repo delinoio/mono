@@ -39,7 +39,7 @@ Das Gateway verwendet den Preis, der zum Zeitpunkt der Anfrage galt. Eine späte
 | `free`      | Die Route ist kostenlos.                                                                                                                              |
 | `unknown`   | Der Preis oder eine Mengenangabe fehlt. `Unpriced` zählt diese Anfragen. Ihre Kosten sind nicht in der Gesamtsumme enthalten.                         |
 
-Eine Schätzung geht von 4 Byte pro Eingabetoken und höchstens 256 Ausgabetokens aus. Bei einer langen Antwort kann sie daher viel zu niedrig ausfallen. OpenAI-kompatible Streams melden Tokenzahlen nur, wenn sie in der Anfrage angefordert werden. Senden Sie dieses Feld bei jeder Streaming-Chat-Anfrage mit:
+Für die Eingabe verwendet die Schätzung den Routenwert `BytesPerToken` (standardmäßig 4 Byte pro Token). Für die Ausgabe gilt der kleinere Wert aus `ExpectedOutput` der Route (standardmäßig 256 Token) und dem Ausgabelimit der Operation, das sich bei unterstützten Operationen in der Anfrage festlegen lässt. Bei einer langen Antwort kann die Schätzung viel zu niedrig ausfallen. OpenAI-kompatible Streams melden Tokenzahlen nur, wenn sie in der Anfrage angefordert werden. Senden Sie dieses Feld bei jeder Streaming-Chat-Anfrage mit:
 
 ```json
 { "stream": true, "stream_options": { "include_usage": true } }

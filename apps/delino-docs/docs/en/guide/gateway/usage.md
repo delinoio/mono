@@ -39,7 +39,7 @@ The gateway uses the price that was valid when the request ran. A later price ch
 | `free`      | The route is free.                                                                                                               |
 | `unknown`   | The price or a quantity is missing. `Unpriced` counts these requests, and their cost is not in the total.                        |
 
-An estimate uses 4 bytes per input token and at most 256 output tokens, so it can be much too low for a long answer. OpenAI-compatible streams report token counts only if the request asks for them. Send this field in each streaming chat request:
+The estimate uses the route’s `BytesPerToken` for input (4 bytes per token by default). For output, it takes the smaller of the route’s `ExpectedOutput` (256 tokens by default) and the output limit for the operation, which the request can set where supported. The estimate can be much too low for a long answer. OpenAI-compatible streams report token counts only if the request asks for them. Send this field in each streaming chat request:
 
 ```json
 { "stream": true, "stream_options": { "include_usage": true } }
