@@ -195,6 +195,10 @@ function OwnerChat({ session }: { session: Session }) {
   // ends, and the restart field of the ended panel starts from this text, so
   // the draft stays available to copy or to start the new session with.
   const composerDraft = useRef("");
+  // The last message that the composer sent, which can succeed after the
+  // session ended and the composer unmounted. The ended panel drops a draft
+  // that it took from the composer when that draft turns out to be sent.
+  const [sentDraft, setSentDraft] = useState<{ text: string }>();
   // Whether the restart field takes focus when the ended panel mounts. Direct
   // entry to an ended session focuses it on fine-pointer desktops. A live
   // ENDED transition keeps the focus and the scroll position of a user who
@@ -397,6 +401,7 @@ function OwnerChat({ session }: { session: Session }) {
           session={session}
           transcript={transcript}
           initialText={composerDraft.current}
+          sentDraft={sentDraft}
           autoFocus={restartFocus.current === true}
         />
       ) : (
@@ -406,6 +411,7 @@ function OwnerChat({ session }: { session: Session }) {
           transcript={transcript}
           snapshotSession={transcriptState.snapshotSession}
           draftRef={composerDraft}
+          onDraftSent={setSentDraft}
           runSessionAction={runSessionAction}
           runDirectAction={runDirectAction}
         />
@@ -672,6 +678,7 @@ function Composer({
   transcript,
   snapshotSession,
   draftRef,
+  onDraftSent,
   runSessionAction,
   runDirectAction,
 }: {
@@ -681,6 +688,8 @@ function Composer({
   snapshotSession: () => SessionSnapshot;
   /** Receives the text of the field, for the ended panel to start from. */
   draftRef: RefObject<string>;
+  /** Receives the text of a sent draft, also after the composer unmounted. */
+  onDraftSent: (sent: { text: string }) => void;
   runSessionAction: (
     action: SessionAction,
     since?: SessionSnapshot,
@@ -746,6 +755,7 @@ function Composer({
       // submitted draft, and keep one the user entered after submitting it.
       if (draftRevision.current === submittedRevision) {
         draftRef.current = "";
+        onDraftSent({ text });
         setText("");
       }
     } catch {
@@ -824,12 +834,18 @@ function EndedPanel({
   session,
   transcript,
   initialText,
+  sentDraft,
   autoFocus,
 }: {
   session: Session;
   transcript: Transcript;
   /** The first message at mount, for example the draft of the composer. */
   initialText: string;
+  /**
+   * The last draft that the composer sent. The send can finish after this
+   * panel mounted with that text, which then is no longer a draft.
+   */
+  sentDraft: { text: string } | undefined;
   /** Whether the first-message field takes focus when the panel mounts. */
   autoFocus: boolean;
 }) {
@@ -839,6 +855,14 @@ function EndedPanel({
   const queryClient = useQueryClient();
   const [text, setText] = useState(initialText);
   const [error, setError] = useState<MessageKey>();
+  // Clear the field when it still holds the sent draft; an edited field is
+  // not that draft any more and stays. A send that finished before this panel
+  // mounted already cleared the draft that the panel started from.
+  const sentAtMount = useRef(sentDraft);
+  useEffect(() => {
+    if (sentDraft === undefined || sentDraft === sentAtMount.current) return;
+    setText((current) => (current === sentDraft.text ? "" : current));
+  }, [sentDraft]);
   // A reply without a session id is not a request error, so the mutation
   // has no error to show for it.
   const [incompleteReply, setIncompleteReply] = useState(false);
