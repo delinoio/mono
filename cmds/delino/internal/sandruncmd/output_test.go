@@ -188,6 +188,18 @@ func TestPrintTableAlignsDisplayCells(t *testing.T) {
 				"2   \u1112\u1161\u11ab\u1100\u116e\u11a8\u110b\u1165  member\n" +
 				"3   \u1112\u1161      admin\n",
 		},
+		{
+			// Lone vowel and trailing jamo with no leading jamo or syllable
+			// before them take one cell each, so the next column lines up.
+			name: "lone Hangul vowel and trailing jamo",
+			rows: [][]string{
+				{"1", "ab", "owner"},
+				{"2", "\u1161\u11a8", "member"},
+			},
+			want: "ID  NAME  ROLE\n" +
+				"1   ab    owner\n" +
+				"2   \u1161\u11a8    member\n",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
@@ -347,6 +359,11 @@ func TestDisplayWidth(t *testing.T) {
 		{"syllable with trailing jamo", "한\u11a8", 2},
 		{"lone vowel jamo", "\u1161", 1},
 		{"lone trailing jamo", "\u11ab", 1},
+		{"lone vowel then trailing jamo", "\u1161\u11a8", 2},
+		{"two lone trailing jamo", "\u11a8\u11a8", 2},
+		{"two lone vowel jamo", "\u1161\u1161", 2},
+		{"two lone extended jamo", "\ud7b0\ud7b1", 2},
+		{"trailing jamo after ASCII", "a\u11a8\u11a8", 3},
 		{"extended leading jamo", "\ua960\u1161", 2},
 		{"extended vowel jamo", "\u1100\ud7b0", 2},
 		{"empty", "", 0},

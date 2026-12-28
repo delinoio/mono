@@ -454,6 +454,11 @@ export function CreateSandboxDialog({
   const replayAuthError = retryAttempt?.replayAuthError;
   const replayRefusal = attempt?.replayRefusal;
   const fieldsLocked = attempt !== undefined;
+  // The source picker waits for its lists. Until it shows, the person cannot
+  // see or change the source, so the form must not send the default one.
+  const sourcesPending =
+    !fieldsLocked &&
+    (templates.boundary.isPending || snapshots.boundary.isPending);
   // Requests of earlier openings that the draft offers to recover.
   const earlier = fieldsLocked
     ? []
@@ -524,7 +529,8 @@ export function CreateSandboxDialog({
         attempt?.status === CreateStatus.Pending ||
         expired ||
         replayAuthError !== undefined ||
-        (!fieldsLocked && (!selectedSource || deviceUnavailable))
+        (!fieldsLocked &&
+          (sourcesPending || !selectedSource || deviceUnavailable))
       }
       onOpenChange={(next) => {
         onOpenChange(next);
@@ -547,7 +553,7 @@ export function CreateSandboxDialog({
             return;
           }
         } else {
-          if (!selectedSource || deviceUnavailable) return;
+          if (sourcesPending || !selectedSource || deviceUnavailable) return;
           // The render above can predate an inventory update that landed in
           // the same batch as this click, so check the live cache too.
           if (
@@ -757,8 +763,7 @@ export function CreateSandboxDialog({
           })}
         </div>
       )}
-      {!fieldsLocked &&
-      (templates.boundary.isPending || snapshots.boundary.isPending) ? (
+      {sourcesPending ? (
         // Render the source picker once its options are known, so the
         // trigger shows the selected option's name from the start.
         <Loading label={t("sandboxes.createDialog.loadingSources")} />

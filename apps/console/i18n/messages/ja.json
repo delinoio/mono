@@ -97,7 +97,7 @@
   "you": "自分",
   "leave": "退出",
   "confirmLeave": "{name} から退出しますか？",
-  "transferDescription": "ご自身は管理者になり、{user} が {name} のオーナーになります。",
+  "transferDescription": "ご自身は管理者になり、{user} が {name} のオーナーになります。譲渡するとお二人のプロダクトへのアクセス権が削除されるため、新しいオーナーが再度付与するまで、管理者となるご自身はどのプロダクトにもアクセスできません。",
   "removeDescription": "{user} は {name} およびこの組織内のすべての製品アクセス権を失います。",
   "leaveDescription": "{name} およびこの組織内のすべての製品アクセス権を失います。",
   "deleteDescription": "この組織を完全に削除し、すべてのメンバーのアクセス権を取り消します。",

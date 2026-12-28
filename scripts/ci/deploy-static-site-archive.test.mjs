@@ -248,3 +248,41 @@ test("deploy.yml packs and unpacks the site archive with deploy-targets.sh", () 
     /needs:\n +\[\n(?: +[\w-]+,\n)* +build-static-sites,/,
   );
 });
+
+test("deploy.yml passes the site build only the mapped repository variables", () => {
+  const workflow = readFileSync(
+    join(root, ".github/workflows/deploy.yml"),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  const build = workflowJob(workflow, "build-static-sites");
+  // The whole `vars` context can exceed the 128 KiB limit of one Linux
+  // environment string, so the step must not receive it.
+  assert.doesNotMatch(build, /toJSON\(vars\)\s*\}\}/u);
+  const expression = build.match(
+    /^ {10}BUILD_VARIABLES: >-\n((?: {12}.*\n)+)/mu,
+  )?.[1];
+  assert.ok(expression, "Expected the BUILD_VARIABLES expression");
+  const passed = [...expression.matchAll(/vars\.([A-Z0-9_]+) \|\| ''/gu)]
+    .map((match) => match[1])
+    .sort();
+  const listed = [...expression.matchAll(/"([A-Z0-9_]+)":\{\d+\}/gu)]
+    .map((match) => match[1])
+    .sort();
+  assert.deepEqual(passed, listed);
+
+  const mapped = new Set();
+  const files = execFileSync("git", ["ls-files", "--", "*package.json"], {
+    cwd: root,
+    encoding: "utf8",
+  })
+    .split("\n")
+    .filter(Boolean);
+  for (const file of files) {
+    const pkg = JSON.parse(readFileSync(join(root, file), "utf8"));
+    for (const variable of Object.values(pkg.deploy?.buildEnv ?? {})) {
+      mapped.add(variable.toUpperCase());
+    }
+  }
+  assert.ok(mapped.size > 0, "Expected mapped build variables");
+  assert.deepEqual(passed, [...mapped].sort());
+});

@@ -113,7 +113,7 @@ jobs:
             gateway,
           ]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     outputs:
       result: ${{ job.status }}
     # Gateway runs first with disposable installation IDs in the default
@@ -236,6 +236,9 @@ jobs:
           OWNSAND_E2E: "1"
         # -count=1 bypasses cached test results, so every run executes the
         # tests; the restored build cache only skips recompilation.
+        # -timeout=15m raises the 10-minute per-binary default: the ownsand-api
+        # `internal/api` package runs 335-574 s on a normal runner, so a slower
+        # runner would otherwise panic with a timeout while no test is stuck.
         run: |
           set -euo pipefail
           # Capture go list separately so an error cannot leave a partial suite.
@@ -260,7 +263,7 @@ jobs:
             exit 1
           fi
           echo "Testing ${#packages[@]} packages in $SHARD"
-          go test -count=1 "${packages[@]}"
+          go test -count=1 -timeout=15m "${packages[@]}"
       - name: Save Go module and build caches
         # Only core saves the shared key, and only gateway saves the race
         # build key. Their keys differ, so the two jobs cannot race to save.
@@ -285,7 +288,7 @@ jobs:
               if [[ "$SHARD" == ownsand ]]; then
                 echo 'OwnSand SDK setup: pnpm install --frozen-lockfile --ignore-scripts'
               fi
-              echo "Shard: $SHARD. Commands: go list ./...; go test -count=1 for the selected packages with Postgres and OWNSAND_E2E=1"
+              echo "Shard: $SHARD. Commands: go list ./...; go test -count=1 -timeout=15m for the selected packages with Postgres and OWNSAND_E2E=1"
             fi
             echo "Result: $RESULT"
             echo 'Runtime, deployment and release acceptance: not performed. The OwnSand end-to-end suite uses the process test runtime, not a hypervisor. The go-fmt and go-vet jobs check formatting and vet findings, and the protos job checks the protobuf schemas and bindings.'

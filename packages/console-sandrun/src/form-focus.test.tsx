@@ -223,4 +223,19 @@ describe.each(PAGES)("$page form focus", (form) => {
       screen.getByRole("heading", { level: 1 }),
     );
   });
+
+  test("focuses the page heading after a deleted record removes its delete button", async () => {
+    renderPage(form.page);
+    const rows = await screen.findByRole("list", { name: form.list });
+    const opener = within(rows).getAllByRole("button", { name: "Delete" })[0]!;
+    await press(opener);
+    const dialog = await screen.findByRole("alertdialog");
+    await press(within(dialog).getByRole("button", { name: "Delete profile" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await settle();
+    expect(opener.isConnected).toBe(false);
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 1 }),
+    );
+  });
 });

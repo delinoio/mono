@@ -4,7 +4,7 @@
 
 运行器配置有两种可选的来源：
 
-- **OwnSand 客户机操作系统基础镜像：** 您在设备上安装的镜像。
+- **客户机操作系统的 OwnSand 基础镜像：** 您在设备上安装的镜像。
 - **OwnSand 模板：** 您在沙箱中安装工具后保存的沙箱磁盘。
 
 您为 OwnSand 构建的 Linux 基础镜像仅包含 BusyBox。它足以用于测试开发会话，但无法满足 GitHub Actions 作业或常规构建的需求。请先[提供更完整的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)，例如 Debian 或 Ubuntu 镜像。然后用模板添加所需的工具。
@@ -89,7 +89,7 @@ SandRun 会在您保存配置时检查模板。如果模板不存在或客户机
 
 ## 更新镜像
 
-1. 使用 `delino ownsand sandbox create --template <template-id>` 从当前模板创建沙箱。
+1. 使用 `delino ownsand sandbox create --template <template-id> --idle-ttl 2h --vcpu 2 --memory 4096 --disk 20` 从当前模板创建沙箱。`--memory` 的单位是 MiB，`--disk` 的单位是 GiB。
 2. 更新工具，保存新快照并创建新模板。
 3. 更改运行器配置中的**模板 ID**。
 

@@ -37,9 +37,11 @@
 #   DEPLOY_GUARD         stale-plan check command
 #                        (default scripts/ci/check-pending-changesets.sh).
 #   DEPLOY_PROVIDER      provider helper (default scripts/ci/deploy-provider.sh).
-#   BUILD_VARIABLES      JSON object of the GitHub repository variables
-#                        (`toJSON(vars)`) for `build-static-sites`. Each site
-#                        gets the variables that its `deploy.buildEnv` maps.
+#   BUILD_VARIABLES      JSON object of the mapped GitHub repository
+#                        variables (not the whole `vars` context, which can
+#                        exceed the limit of one environment string) for
+#                        `build-static-sites`. Each site gets the variables
+#                        that its `deploy.buildEnv` maps.
 #   SITES_ROOT           directory that holds the site outputs for
 #                        `static-sites` (default: the working directory). The
 #                        workflow unpacks the build artifact outside the
