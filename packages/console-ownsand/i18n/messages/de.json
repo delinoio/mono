@@ -275,6 +275,7 @@
   "sandboxes.createDialog.network": "Netzwerk",
   "sandboxes.createDialog.networkOutbound": "Ausgehende Verbindungen",
   "sandboxes.createDialog.networkNone": "Kein Netzwerk",
+  "sandboxes.createDialog.networkWindows": "Windows-Sandboxes können das Netzwerk nicht nutzen, daher wird „Kein Netzwerk“ ausgewählt.",
   "sandboxes.createDialog.device": "Gerät",
   "sandboxes.createDialog.chooseDevice": "Gerät auswählen",
   "sandboxes.createDialog.deviceUnavailable": "Das ausgewählte Gerät ist nicht verfügbar. Wählen Sie ein anderes Gerät oder die Option „{anyDevice}“.",

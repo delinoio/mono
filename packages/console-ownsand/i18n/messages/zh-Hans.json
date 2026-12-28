@@ -275,6 +275,7 @@
   "sandboxes.createDialog.network": "网络",
   "sandboxes.createDialog.networkOutbound": "允许出站访问",
   "sandboxes.createDialog.networkNone": "无网络",
+  "sandboxes.createDialog.networkWindows": "Windows 沙箱无法使用网络，因此会选择“无网络”。",
   "sandboxes.createDialog.device": "设备",
   "sandboxes.createDialog.chooseDevice": "选择设备",
   "sandboxes.createDialog.deviceUnavailable": "所选设备不可用。请选择其他设备，或选择“{anyDevice}”。",

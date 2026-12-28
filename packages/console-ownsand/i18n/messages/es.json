@@ -275,6 +275,7 @@
   "sandboxes.createDialog.network": "Red",
   "sandboxes.createDialog.networkOutbound": "Acceso saliente",
   "sandboxes.createDialog.networkNone": "Sin red",
+  "sandboxes.createDialog.networkWindows": "Los sandboxes de Windows no pueden usar la red, así que se selecciona «Sin red».",
   "sandboxes.createDialog.device": "Dispositivo",
   "sandboxes.createDialog.chooseDevice": "Elija un dispositivo",
   "sandboxes.createDialog.deviceUnavailable": "El dispositivo seleccionado no está disponible. Elija un dispositivo o seleccione {anyDevice}.",
