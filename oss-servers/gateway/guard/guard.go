@@ -430,13 +430,13 @@ func readValue(d *json.Decoder, depth int) (any, error) {
 }
 
 func (g *inspector) walk(v any) error {
-	return g.walkValue(v, "", g.inspectTools)
+	return g.walkValue(v, "", "", g.inspectTools, false)
 }
 
-// Only follow protocol envelopes for tool checks. Application data, including
-// schemas and argument objects, still passes through every content rule.
-// envelope is the field that holds v.
-func (g *inspector) walkValue(v any, envelope string, inspectTools bool) error {
+// Tool checks follow protocol envelopes. Content rules also check keys and
+// literals inside application JSON. Arrays keep the field names of their
+// containing value so protocol lookups work in both objects and array items.
+func (g *inspector) walkValue(v any, parent, envelope string, inspectTools, application bool) error {
 	switch obj := v.(type) {
 	case map[string]any:
 		if inspectTools {
@@ -445,6 +445,11 @@ func (g *inspector) walkValue(v any, envelope string, inspectTools bool) error {
 			}
 		}
 		for k, child := range obj {
+			if application {
+				if _, err := g.filter(k, true); err != nil {
+					return err
+				}
+			}
 			if str, ok := child.(string); ok {
 				// Redacting an identifier can change the action or resource being
 				// addressed. Block instead of rewriting those fields.
@@ -460,14 +465,17 @@ func (g *inspector) walkValue(v any, envelope string, inspectTools bool) error {
 					return err
 				}
 				obj[k] = value
-			} else if child != nil && len(g.rules) > 0 && holdsArguments(envelope, obj, k) {
+			} else if !application && child != nil && len(g.rules) > 0 && holdsArguments(envelope, obj, k) {
 				value, err := g.filterArguments(child)
 				if err != nil {
 					return err
 				}
 				obj[k] = value
-			} else if err := g.walkValue(child, k, inspectTools && toolEnvelope(obj, k)); err != nil {
-				return err
+			} else {
+				inspectApplication := application || (len(g.rules) > 0 && applicationField(parent, envelope, k))
+				if err := g.walkValue(child, envelope, k, inspectTools && toolEnvelope(obj, k), inspectApplication); err != nil {
+					return err
+				}
 			}
 		}
 	case []any:
@@ -478,10 +486,40 @@ func (g *inspector) walkValue(v any, envelope string, inspectTools bool) error {
 					return err
 				}
 				obj[i] = value
-			} else if err := g.walkValue(child, envelope, inspectTools); err != nil {
+			} else if err := g.walkValue(child, parent, envelope, inspectTools, application); err != nil {
 				return err
 			}
 		}
+	case json.Number, bool, nil:
+		if application {
+			literal := "null"
+			if obj != nil {
+				literal = fmt.Sprint(obj)
+			}
+			_, err := g.filter(literal, true)
+			return err
+		}
 	}
 	return nil
+}
+
+// applicationField reports where the protocol gives way to application JSON.
+// The field that introduces it is still part of the protocol.
+func applicationField(parent, envelope, key string) bool {
+	switch key {
+	case "metadata", "parameters", "input_schema", "inputSchema",
+		"parametersJsonSchema", "parameters_json_schema",
+		"responseSchema", "response_schema", "responseJsonSchema", "response_json_schema":
+		return true
+	case "response":
+		return envelope == "functionResponse" || envelope == "function_response"
+	case "schema":
+		switch envelope {
+		case "json_schema", "jsonSchema":
+			return parent == "response_format" || parent == "responseFormat"
+		case "format":
+			return parent == "text" || parent == "output_config" || parent == "outputConfig"
+		}
+	}
+	return false
 }
