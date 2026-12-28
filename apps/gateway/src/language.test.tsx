@@ -146,13 +146,15 @@ test("numbers, amounts and times use the selected language", async () => {
   expect(formatCompactTokens(12_345)).toBe("12K");
 });
 
-test("the customer count caption uses the singular for one customer", async () => {
+test("the customer count caption is grammatical for one customer", async () => {
+  // German "Über" takes the accusative here, and "Kunde" is a weak noun, so its
+  // accusative singular is "Kunden". The text for 1 is not the plural by mistake.
   const captions = () =>
     [0, 1, 2].map((count) => plural("usage.acrossCustomer", count));
   await open(["de"]);
   expect(captions()).toEqual([
     "Über 0 Kunden",
-    "Über 1 Kunde",
+    "Über 1 Kunden",
     "Über 2 Kunden",
   ]);
   cleanup();
