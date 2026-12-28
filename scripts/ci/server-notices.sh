@@ -52,7 +52,11 @@ if ! go list -mod=readonly -deps -buildvcs=false \
   exit 1
 fi
 
-cut -f 1-3 "$listed" > "$modules"
+# Bash `read` merges consecutive IFS whitespace characters, and a tab is IFS
+# whitespace, so a module row with an empty version would shift the directory
+# into the version field. Separate the fields of the module rows with the unit
+# separator (0x1f), which is not IFS whitespace, before the loop reads them.
+cut -f 1-3 "$listed" | tr '\t' '\037' > "$modules"
 cut -f 1,4 "$listed" > "$packages"
 
 if ! sort -u "$modules" > "$sorted_modules"; then
@@ -67,7 +71,7 @@ fi
 } > "$bundle"
 
 count=0
-while IFS=$'\t' read -r -u 3 module version module_dir; do
+while IFS=$'\037' read -r -u 3 module version module_dir; do
   [[ -n "$module" ]] || continue
   if [[ -z "$module_dir" || ! -d "$module_dir" ]]; then
     echo "::error::Module $module $version that $service links has no source directory; download the modules before you generate the notices." >&2

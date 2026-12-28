@@ -202,7 +202,10 @@ write_notices() (
     GOOS="${platform%-*}" GOARCH="${platform#*-}" CGO_ENABLED="$cgo" \
       go list -deps -buildvcs=false -f '{{with .Module}}{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{"\t"}}{{$.Dir}}{{end}}{{end}}' "./$dir" < /dev/null
   done 3< "$work/platforms" > "$work/listed"
-  cut -f 1-3 "$work/listed" > "$work/modules"
+  # Bash `read` merges consecutive tabs, which are IFS whitespace, so a module
+  # row with an empty version would shift the directory into the version
+  # field. Separate the fields with the unit separator (0x1f) instead.
+  cut -f 1-3 "$work/listed" | tr '\t' '\037' > "$work/modules"
   cut -f 1,4 "$work/listed" > "$work/packages"
   if ! sort -u "$work/modules" > "$work/sorted-modules"; then
     echo "::error::Could not sort the linked modules for $name." >&2
@@ -214,7 +217,7 @@ write_notices() (
     echo
     echo "This file holds the license files of every Go module that a release executable of $name links."
   } > "$work/THIRD-PARTY-LICENSES.txt"
-  while IFS=$'\t' read -r -u 3 module version module_dir; do
+  while IFS=$'\037' read -r -u 3 module version module_dir; do
     [[ -n "$module" ]] || continue
     # Keep the module directory out of the find patterns so its name is literal.
     if ! (
