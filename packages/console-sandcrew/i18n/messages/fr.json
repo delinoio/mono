@@ -287,7 +287,7 @@
   "orgSettings.error.pauseDelay": "Saisissez un nombre entier de minutes compris entre {minMinutes} et {maxMinutes}.",
   "orgSettings.error.retentionDays": "Saisissez un nombre entier de jours compris entre {minDays} et {maxDays}.",
   "orgSettings.description": "Paramètres SandCrew de l’organisation. Les membres et les rôles sont gérés dans Delino Console, et les profils d’exécuteur dans SandRun.",
-  "orgSettings.credentialsHelp": "Les sessions des membres sans identifiant propre utilisent ces identifiants. Le code exécuté dans le bac à sable d’une session peut lire l’identifiant du fournisseur utilisé par cette session.",
+  "orgSettings.credentialsHelp": "Les membres qui n’ont pas leur propre identifiant utilisent ces identifiants dans leurs sessions. L’identifiant OpenAI Codex partagé doit être une clé API. Le code exécuté dans le bac à sable d’une session peut lire l’identifiant de cette session.",
   "orgSettings.loading": "Chargement des paramètres de l’organisation",
   "orgSettings.saved": "Paramètres enregistrés",
   "orgSettings.profiles": "Profils d’exécuteur autorisés",
@@ -377,5 +377,8 @@
   "browser.open": "Ouvrir dans le navigateur",
   "browser.continue": "Continuer ici",
   "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application.",
-  "chat.actions": "Actions de la session"
+  "chat.actions": "Actions de la session",
+  "credentials.addPersonalCodex": "Le fichier auth.json de l’organisation pour Codex n’est plus utilisé. Ajoutez votre propre identifiant Codex.",
+  "credentials.legacyOrganizationCodex": "N’est plus utilisé dans les nouvelles sessions. Remplacez-le par une clé API ou supprimez-le.",
+  "credentials.deleteLegacyCodexDescription": "Les nouvelles sessions nécessitent déjà un autre identifiant Codex. Les sessions déjà démarrées conservent le fichier qu’elles ont reçu."
 }

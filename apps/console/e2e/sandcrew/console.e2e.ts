@@ -3040,110 +3040,228 @@ describe("settings", () => {
     ).toEqual({ page: false, storage: false });
   });
 
-  for (const { scope, path, listLabel, dialogTitle } of [
-    {
-      scope: "personal",
-      path: "settings",
-      listLabel: "Your vendor credentials",
-      dialogTitle: "Your OpenAI Codex credential",
-    },
-    {
-      scope: "organization",
-      path: "settings/organization",
-      listLabel: "Organization vendor credentials",
-      dialogTitle: "Organization OpenAI Codex credential",
-    },
-  ]) {
-    test(`recovers from Codex file errors in ${scope} settings`, async ({
-      app,
-      browser,
-      screen,
-    }) => {
-      await openConsole({ app, screen }, `/acme/sandcrew/${path}`);
-      await screen.getByRole("button", "Set the OpenAI Codex credential").tap();
-      await expect(screen.getByRole("dialog", dialogTitle)).toBeVisible();
-      await screen.getByRole("combobox", "Kind").tap();
-      await screen.getByRole("option", "Codex auth.json").tap();
+  test("recovers from Codex file errors in personal settings", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openConsole({ app, screen }, "/acme/sandcrew/settings");
+    await screen.getByRole("button", "Set the OpenAI Codex credential").tap();
+    await expect(
+      screen.getByRole("dialog", "Your OpenAI Codex credential"),
+    ).toBeVisible();
+    await screen.getByRole("combobox", "Kind").tap();
+    await screen.getByRole("option", "Codex auth.json").tap();
 
-      const selectFile = (
-        mode: "oversized" | "unreadable" | "malformed" | "pending",
-      ) =>
-        browser.evaluate((selection) => {
-          const input =
-            document.querySelector<HTMLInputElement>("#codex-auth-json")!;
-          const parts =
-            selection === "malformed"
-              ? ['{"account":"', new Uint8Array([0xff]), '"}']
-              : [selection === "oversized" ? "{}".padEnd(65_537) : "{}"];
-          const file = new File(parts, "fixture.json", {
-            type: "application/json",
-          });
-          const read = file.arrayBuffer.bind(file);
-          let reads = 0;
-          file.arrayBuffer = async () => {
-            reads++;
-            if (selection === "unreadable") {
-              throw new DOMException(
-                "Synthetic read failure",
-                "NotReadableError",
+    const selectFile = (
+      mode: "oversized" | "unreadable" | "malformed" | "pending",
+    ) =>
+      browser.evaluate((selection) => {
+        const input =
+          document.querySelector<HTMLInputElement>("#codex-auth-json")!;
+        const parts =
+          selection === "malformed"
+            ? ['{"account":"', new Uint8Array([0xff]), '"}']
+            : [selection === "oversized" ? "{}".padEnd(65_537) : "{}"];
+        const file = new File(parts, "fixture.json", {
+          type: "application/json",
+        });
+        const read = file.arrayBuffer.bind(file);
+        let reads = 0;
+        file.arrayBuffer = async () => {
+          reads++;
+          if (selection === "unreadable") {
+            throw new DOMException(
+              "Synthetic read failure",
+              "NotReadableError",
+            );
+          }
+          if (selection === "pending") {
+            await new Promise<void>((resolve) => {
+              document.addEventListener(
+                "release-fixture-read",
+                () => resolve(),
+                { once: true },
               );
-            }
-            if (selection === "pending") {
-              await new Promise<void>((resolve) => {
-                document.addEventListener(
-                  "release-fixture-read",
-                  () => resolve(),
-                  { once: true },
-                );
-              });
-            }
-            return read();
-          };
-          const transfer = new DataTransfer();
-          transfer.items.add(file);
-          input.files = transfer.files;
-          input.dispatchEvent(new Event("change", { bubbles: true }));
-          return reads;
-        }, mode);
+            });
+          }
+          return read();
+        };
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return reads;
+      }, mode);
 
-      const save = screen.getByRole("button", "Save credential");
-      expect(await selectFile("oversized")).toBe(0);
-      const oversized = screen.getByText("The file is larger than 64 KiB.");
-      await expect(oversized).toBeVisible();
-      await save.tap();
-      await expect(oversized).toBeVisible();
+    const save = screen.getByRole("button", "Save credential");
+    expect(await selectFile("oversized")).toBe(0);
+    const oversized = screen.getByText("The file is larger than 64 KiB.");
+    await expect(oversized).toBeVisible();
+    await save.tap();
+    await expect(oversized).toBeVisible();
 
-      await selectFile("unreadable");
-      const unreadable = screen.getByText("Could not read the file.");
-      await expect(unreadable).toBeVisible();
-      await save.tap();
-      await expect(unreadable).toBeVisible();
-      await app.screenshot(`codex-read-error-${scope}`);
+    await selectFile("unreadable");
+    const unreadable = screen.getByText("Could not read the file.");
+    await expect(unreadable).toBeVisible();
+    await save.tap();
+    await expect(unreadable).toBeVisible();
+    await app.screenshot("codex-read-error-personal");
 
-      await selectFile("malformed");
-      await expect(screen.getByText("Selected: fixture.json")).toBeVisible();
-      await save.tap();
-      const invalidJson = screen.getByText("The file is not valid JSON.");
-      await expect(invalidJson).toBeVisible();
-      await app.screenshot(`codex-invalid-utf8-${scope}`);
+    await selectFile("malformed");
+    await expect(screen.getByText("Selected: fixture.json")).toBeVisible();
+    await save.tap();
+    const invalidJson = screen.getByText("The file is not valid JSON.");
+    await expect(invalidJson).toBeVisible();
+    await app.screenshot("codex-invalid-utf8-personal");
 
-      await selectFile("pending");
-      await save.tap();
-      const chooseFile = screen.getByText("Choose the auth.json file.");
-      await expect(chooseFile).toBeVisible();
-      await browser.evaluate(() =>
-        document.dispatchEvent(new Event("release-fixture-read")),
-      );
-      await expect(screen.getByText("Selected: fixture.json")).toBeVisible();
-      await expect(chooseFile).not.toBeVisible();
-      await app.screenshot(`codex-file-ready-${scope}`);
+    await selectFile("pending");
+    await save.tap();
+    const chooseFile = screen.getByText("Choose the auth.json file.");
+    await expect(chooseFile).toBeVisible();
+    await browser.evaluate(() =>
+      document.dispatchEvent(new Event("release-fixture-read")),
+    );
+    await expect(screen.getByText("Selected: fixture.json")).toBeVisible();
+    await expect(chooseFile).not.toBeVisible();
+    await app.screenshot("codex-file-ready-personal");
 
-      await save.tap();
-      await expect(screen.getByRole("list", listLabel)).toContainText(
-        "Codex auth.json · set",
-      );
+    await save.tap();
+    await expect(
+      screen.getByRole("list", "Your vendor credentials"),
+    ).toContainText("Codex auth.json · set");
+  });
+
+  async function openWithLegacyCodex(
+    { app, browser }: Pick<TestFixtures & WebFixtures, "app" | "browser">,
+    path: string,
+  ) {
+    await app.open("/");
+    await browser.evaluate(() => {
+      sessionStorage.setItem("sandcrew.mock-legacy-organization-codex", "true");
+      return null;
     });
+    await app.open(path);
   }
+
+  test("guides a new Codex session to personal setup and preserves its draft", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openWithLegacyCodex({ app, browser }, "/acme/sandcrew/sessions/new");
+    const picker = screen.getByRole("combobox", "Agent");
+    const message = screen.getByLabel("First message");
+    const start = screen.getByRole("button", "Start session");
+    await picker.tap();
+    await screen.getByRole("option", "OpenAI Codex").tap();
+    await message.tap();
+    await browser.keyboard.type("Keep my Codex prompt");
+    const guidance = screen.getByText(
+      "The organization Codex auth.json is no longer used. Add your own Codex credential.",
+    );
+    await expect(guidance).toBeVisible();
+    await expect(start).toBeDisabled();
+    await app.screenshot("legacy-codex-new-session-guidance");
+
+    await screen.getByRole("link", "Add a credential in your settings").tap();
+    await expect(guidance).toBeVisible();
+    await app.screenshot("legacy-codex-personal-settings-guidance");
+    await screen.getByRole("button", "Set the OpenAI Codex credential").tap();
+    await screen.getByRole("combobox", "Kind").tap();
+    await screen.getByRole("option", "Codex auth.json").tap();
+    await browser.evaluate(() => {
+      const input =
+        document.querySelector<HTMLInputElement>("#codex-auth-json")!;
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(["{}"], "fixture.json"));
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      return null;
+    });
+    await expect(screen.getByText("Selected: fixture.json")).toBeVisible();
+    await screen.getByRole("button", "Save credential").tap();
+    await expect(
+      screen.getByRole("list", "Your vendor credentials"),
+    ).toContainText("Codex auth.json · set");
+    await waitForDialogExit(browser);
+    await screen.getByRole("link", "New session").tap();
+    await expect(picker).toContainText("OpenAI Codex");
+    await expect(message).toHaveValue("Keep my Codex prompt");
+    await expect(start).toBeEnabled();
+    await start.tap();
+    await expect(screen.getByRole("region", "Transcript")).toBeVisible();
+  });
+
+  test("replaces a legacy organization Codex file with an API key", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openWithLegacyCodex(
+      { app, browser },
+      "/acme/sandcrew/settings/organization",
+    );
+    const legacy = screen.getByText(
+      "No longer used in new sessions. Replace it with an API key or delete it.",
+    );
+    await expect(legacy).toBeVisible();
+    await expect(
+      screen.getByRole("button", "Delete the OpenAI Codex credential"),
+    ).toBeVisible();
+    await app.screenshot("legacy-codex-organization-row");
+
+    await screen
+      .getByRole("button", "Replace the OpenAI Codex credential")
+      .tap();
+    const dialog = screen.getByRole(
+      "dialog",
+      "Organization OpenAI Codex credential",
+    );
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("combobox", "Kind")).toHaveCount(0);
+    await expect(dialog.getByLabel("API key")).toBeFocused();
+    await app.screenshot("legacy-codex-replacement-dialog");
+    await browser.keyboard.type("fixture-organization-key");
+    await dialog.getByRole("button", "Save credential").tap();
+    await expect(legacy).toBeHidden();
+    await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
+
+    await screen.getByRole("link", "New session").tap();
+    await screen.getByRole("combobox", "Agent").tap();
+    await screen.getByRole("option", "OpenAI Codex").tap();
+    await screen.getByLabel("First message").tap();
+    await browser.keyboard.type("Use the shared Codex key");
+    await expect(screen.getByRole("button", "Start session")).toBeEnabled();
+  });
+
+  test("deletes a stored legacy organization Codex file", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openWithLegacyCodex(
+      { app, browser },
+      "/acme/sandcrew/settings/organization",
+    );
+    await screen
+      .getByRole("button", "Delete the OpenAI Codex credential")
+      .tap();
+    await expect(
+      screen.getByText(
+        "New sessions already require another Codex credential. Sessions that already started keep the file they received.",
+      ),
+    ).toBeVisible();
+    await app.screenshot("legacy-codex-deletion-dialog");
+    await screen.getByRole("button", "Delete credential").tap();
+    await expect(
+      screen.getByRole("button", "Set the OpenAI Codex credential"),
+    ).toBeVisible();
+    await expect(
+      screen.getByRole("button", "Delete the OpenAI Codex credential"),
+    ).toHaveCount(0);
+  });
 
   test("rejects a reserved name and saves an ordinary session secret", async ({
     app,

@@ -7,9 +7,12 @@ import {
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
+  CredentialScope,
   PermissionMode,
   SessionState,
+  VendorCredentialKind,
 } from "@delino/sandcrew-protos/v1/common_pb";
+import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
 import {
   SessionService,
   TranscriptEventSchema,
@@ -333,4 +336,97 @@ test("keeps the running sessions of another member in the owner organization", a
     expect(session?.ownerUserId).toBe(MOCK_OTHER_USER);
     expect(session?.state).toBe(SessionState.RUNNING);
   }
+});
+
+test("rejects new organization Codex files after the manager check", async () => {
+  const client = createClient(
+    CredentialService,
+    createMockTransport({ legacyOrganizationCodexCredential: true }),
+  );
+  const request = {
+    organizationId: MOCK_IDS.acme,
+    vendor: AgentVendor.OPENAI_CODEX,
+    scope: CredentialScope.ORGANIZATION,
+    kind: VendorCredentialKind.CODEX_AUTH_JSON,
+    value: new TextEncoder().encode("{}"),
+  };
+  const codexCredential = async () =>
+    (
+      await client.listVendorCredentials({ organizationId: MOCK_IDS.acme })
+    ).credentials.find(
+      (credential) => credential.vendor === AgentVendor.OPENAI_CODEX,
+    );
+  const legacy = await codexCredential();
+  expect(legacy?.kind).toBe(VendorCredentialKind.CODEX_AUTH_JSON);
+  await expect(client.setVendorCredential(request)).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "Codex auth.json can only be saved as a personal credential.",
+  });
+  expect(await codexCredential()).toEqual(legacy);
+  await expect(
+    client.setVendorCredential({
+      ...request,
+      organizationId: MOCK_IDS.northwind,
+    }),
+  ).rejects.toMatchObject({ code: Code.PermissionDenied });
+});
+
+test("requires a personal Codex credential or a shared API key when a legacy file is stored", async () => {
+  const transport = createMockTransport({
+    legacyOrganizationCodexCredential: true,
+    agentStepMs: 1,
+  });
+  const credentials = createClient(CredentialService, transport);
+  const sessions = createClient(SessionService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const vendor = AgentVendor.OPENAI_CODEX;
+  const start = {
+    organizationId,
+    vendor,
+    firstMessage: "Start Codex",
+    runnerProfileId: MOCK_IDS.linuxProfile,
+    clientRequestId: uuidV7(),
+  };
+  const listCodex = async () =>
+    (
+      await credentials.listVendorCredentials({ organizationId })
+    ).credentials.filter((credential) => credential.vendor === vendor);
+  const [legacy] = await listCodex();
+
+  await expect(
+    sessions.createSession({
+      ...start,
+      runnerProfileId: MOCK_IDS.deletedProfile,
+    }),
+  ).rejects.toMatchObject({
+    code: Code.FailedPrecondition,
+    rawMessage: expect.stringContaining("Add your own Codex credential"),
+  });
+
+  const { credential: personal } = await credentials.setVendorCredential({
+    organizationId,
+    vendor,
+    scope: CredentialScope.USER,
+    kind: VendorCredentialKind.CODEX_AUTH_JSON,
+    value: new TextEncoder().encode("{}"),
+  });
+  expect((await sessions.createSession(start)).session?.vendor).toBe(vendor);
+  await credentials.deleteVendorCredential({
+    organizationId,
+    vendorCredentialId: personal!.vendorCredentialId,
+  });
+  expect(await listCodex()).toEqual([legacy]);
+
+  const { credential: replacement } = await credentials.setVendorCredential({
+    organizationId,
+    vendor,
+    scope: CredentialScope.ORGANIZATION,
+    kind: VendorCredentialKind.API_KEY,
+    value: new TextEncoder().encode("fixture-key"),
+  });
+  expect(await listCodex()).toEqual([replacement]);
+  expect(
+    (await sessions.createSession({ ...start, clientRequestId: uuidV7() }))
+      .session?.vendor,
+  ).toBe(vendor);
 });

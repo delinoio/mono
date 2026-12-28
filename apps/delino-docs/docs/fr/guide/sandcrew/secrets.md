@@ -9,7 +9,9 @@ Dans l’organisation concernée, ouvrez **Paramètres** → **Vos identifiants 
 - **Claude Code :** fournissez une clé API ou le jeton obtenu avec `claude setup-token`.
 - **OpenAI Codex :** fournissez une clé API ou choisissez un fichier `auth.json`. Le fichier doit contenir un objet JSON de 64 Kio maximum. Un JSON valide ne garantit pas que le fournisseur acceptera la connexion.
 
-Votre identifiant est prioritaire sur celui de l’organisation pour ce fournisseur. Si vous supprimez le vôtre, les nouvelles sessions utilisent l’identifiant partagé, s’il existe. Les propriétaires et les administrateurs de SandCrew peuvent définir un identifiant par fournisseur dans **Paramètres de l’organisation**. Ne partagez un identifiant que si vous faites confiance à tous les membres qui peuvent l’utiliser.
+Votre identifiant est prioritaire sur celui de l’organisation pour ce fournisseur. Si vous supprimez le vôtre, les nouvelles sessions utilisent l’identifiant partagé s’il est utilisable. Les propriétaires et les administrateurs de SandCrew peuvent définir un identifiant par fournisseur dans **Paramètres de l’organisation**. Ne partagez un identifiant que si vous faites confiance à tous les membres qui peuvent l’utiliser.
+
+Pour OpenAI Codex, une organisation peut partager une clé API. Vous pouvez utiliser un fichier de connexion `auth.json` dans **Vos identifiants de fournisseurs**. Si votre organisation partageait auparavant un fichier `auth.json`, ajoutez votre propre identifiant Codex avant de démarrer une nouvelle session. Les propriétaires et les administrateurs de SandCrew peuvent supprimer l’ancien fichier dans **Paramètres de l’organisation** ou le remplacer par une clé API. Les sessions déjà démarrées conservent le fichier qu’elles ont reçu.
 
 SandCrew n’affiche plus les valeurs une fois enregistrées. Utilisez **Remplacer** pour modifier une valeur. La modification d’un identifiant de fournisseur ne révoque pas celui qu’une session en cours a reçu. En cas de fuite, révoquez-le auprès du fournisseur et remplacez-le avant de démarrer une nouvelle session.
 
