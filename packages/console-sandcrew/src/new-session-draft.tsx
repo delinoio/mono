@@ -44,6 +44,12 @@ export function newSessionDraftKey(
   return JSON.stringify([organizationId, userId]);
 }
 
+/** A stored draft and the form that wrote it, identified by one value per form. */
+interface StoredDraft {
+  draft: NewSessionDraft;
+  writer: symbol;
+}
+
 /**
  * The unfinished new-session forms. The form asks the user to leave it to add a
  * missing vendor credential or session secret, so the store lives above the
@@ -51,14 +57,14 @@ export function newSessionDraftKey(
  * because it holds the text of a prompt.
  */
 class NewSessionDraftStore {
-  private readonly drafts = new Map<string, NewSessionDraft>();
+  private readonly drafts = new Map<string, StoredDraft>();
 
   read(key: string): NewSessionDraft | undefined {
-    return this.drafts.get(key);
+    return this.drafts.get(key)?.draft;
   }
 
-  write(key: string, draft: NewSessionDraft): void {
-    this.drafts.set(key, draft);
+  write(key: string, draft: NewSessionDraft, writer: symbol): void {
+    this.drafts.set(key, { draft, writer });
   }
 
   /**
@@ -66,25 +72,27 @@ class NewSessionDraftStore {
    * opened meanwhile cannot start the same session a second time. The returned
    * callbacks settle the request, also after the form is gone.
    */
-  beginCreation(key: string, submitted: NewSessionDraft) {
+  beginCreation(key: string, submitted: NewSessionDraft, writer: symbol) {
     this.drafts.delete(key);
     return {
       /**
-       * Drops a copy of the sent text that a change of the form wrote back
-       * meanwhile. A draft with a newer text stays.
+       * Drops a copy of the sent text that a change of the submitting form
+       * wrote back meanwhile. A draft with a newer text stays, and so does a
+       * draft that another form wrote, also with the sent text.
        */
       created: (): void => {
-        const draft = this.drafts.get(key);
+        const stored = this.drafts.get(key);
         if (
-          draft?.message === submitted.message &&
-          draft.label === submitted.label
+          stored?.writer === writer &&
+          stored.draft.message === submitted.message &&
+          stored.draft.label === submitted.label
         ) {
           this.drafts.delete(key);
         }
       },
       /** Puts the sent draft back, unless the user typed a newer one. */
       failed: (): void => {
-        if (!this.drafts.has(key)) this.drafts.set(key, submitted);
+        if (!this.drafts.has(key)) this.write(key, submitted, writer);
       },
     };
   }
@@ -125,17 +133,18 @@ export function useNewSessionDraft(key: string) {
   if (store === undefined) {
     throw new Error("useNewSessionDraft needs a NewSessionDraftProvider");
   }
+  const [form] = useState(() => Symbol("new-session-form"));
   const [initial] = useState(() => store.read(key) ?? emptyDraft());
   const [draft, setDraft] = useState(initial);
   useEffect(() => {
     // An untouched form stores nothing, so it cannot replace a draft that a
     // failed creation puts back.
-    if (draft !== initial) store.write(key, draft);
-  }, [store, key, draft, initial]);
+    if (draft !== initial) store.write(key, draft, form);
+  }, [store, key, draft, initial, form]);
   return {
     draft,
     setDraft,
     /** Call when a creation request for the current draft starts. */
-    beginCreation: () => store.beginCreation(key, draft),
+    beginCreation: () => store.beginCreation(key, draft, form),
   };
 }

@@ -3274,6 +3274,59 @@ describe("new-session draft", () => {
     expect(value(await messageField())).toBe("Typed later");
   });
 
+  /** A console whose `CreateSession` reply waits for the test. */
+  function renderHeldCreation() {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const held = holdResponse();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "CreateSession") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(newSessionPath, { transport });
+    return held;
+  }
+
+  test("keeps a newer draft with the sent text when an earlier creation succeeds", async () => {
+    const held = renderHeldCreation();
+    await type(await messageField(), "Build");
+    await click(startButton());
+    await click(screen.getByRole("link", { name: "Settings" }));
+    await visit(newSessionPath);
+    await type(await messageField(), "Build");
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "OpenAI Codex",
+    );
+
+    await act(async () => held.resolve());
+    await settle();
+    await click(screen.getByRole("link", { name: "Settings" }));
+    await visit(newSessionPath);
+    expect(value(await messageField())).toBe("Build");
+    expect(
+      screen.getByRole("combobox", { name: "Agent" }).textContent,
+    ).toContain("OpenAI Codex");
+  });
+
+  test("drops the sent text that the submitting form stored again", async () => {
+    const held = renderHeldCreation();
+    await type(await messageField(), "Build");
+    await click(startButton());
+    await choose(
+      screen.getByRole("combobox", { name: "Agent" }),
+      "OpenAI Codex",
+    );
+    await click(screen.getByRole("link", { name: "Settings" }));
+
+    await act(async () => held.resolve());
+    await settle();
+    await visit(newSessionPath);
+    expect(value(await messageField())).toBe("");
+  });
+
   test("waits for the secrets before it starts a restored selection", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     let held: ReturnType<typeof holdResponse> | undefined;
