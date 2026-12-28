@@ -76,18 +76,22 @@ type Limits struct {
 	// are namespaced ("accept-invitation:", "ownsand-link:").
 	PerUser *ratelimit.Limiter
 	// PerClient is the one bucket per client address (120 per minute, burst
-	// 60) that delegated calls and the limits above share when there is a client
-	// address. API key validation reserves a token and returns it after a
-	// valid key or a storage error.
+	// 60) shared by invitation acceptance, OwnSand link validation and API key
+	// validation when there is a client address. API key validation reserves
+	// a token and returns it after a valid key or a storage error.
 	PerClient *ratelimit.Limiter
+	// PerDelegated limits calls per verified service client and acting user
+	// (120 per minute, burst 60), regardless of the client address.
+	PerDelegated *ratelimit.Limiter
 }
 
 // DefaultLimits returns the recorded limits.
 func DefaultLimits(now func() time.Time) Limits {
 	return Limits{
-		PerPrefix: ratelimit.New(10.0/60, 10, now),
-		PerUser:   ratelimit.New(10.0/60, 10, now),
-		PerClient: ratelimit.New(2, 60, now),
+		PerPrefix:    ratelimit.New(10.0/60, 10, now),
+		PerUser:      ratelimit.New(10.0/60, 10, now),
+		PerClient:    ratelimit.New(2, 60, now),
+		PerDelegated: ratelimit.New(2, 60, now),
 	}
 }
 

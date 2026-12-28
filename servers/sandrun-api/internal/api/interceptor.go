@@ -162,10 +162,11 @@ func (a *authInterceptor) authenticate(ctx context.Context, procedure string, he
 		if !authz.DelegationAcceptedForProcedure(procedure) {
 			return ctx, ErrPermission("this RPC does not accept delegated calls")
 		}
-		if addr := ClientAddr(ctx); addr != "" {
-			if ok, retry := a.authn.Service.Limits.PerClient.Allow(addr, 1); !ok {
-				return ctx, ErrRateLimited(retry)
-			}
+		// The validated acting user cannot contain NUL, so the last NUL
+		// unambiguously separates the service client ID from the user ID.
+		key := p.ClientID + "\x00" + p.UserID
+		if ok, retry := a.authn.Service.Limits.PerDelegated.Allow(key, 1); !ok {
+			return ctx, ErrRateLimited(retry)
 		}
 	}
 	return auth.WithPrincipal(ctx, p), nil

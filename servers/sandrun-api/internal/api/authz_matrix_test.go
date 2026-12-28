@@ -152,9 +152,10 @@ func TestAuthorizationMatrix(t *testing.T) {
 
 func tightLimits(now func() time.Time) api.Limits {
 	return api.Limits{
-		PerPrefix: ratelimit.New(10.0/60, 10, now),
-		PerUser:   ratelimit.New(10.0/60, 10, now),
-		PerClient: ratelimit.New(1000, 1000, now),
+		PerPrefix:    ratelimit.New(10.0/60, 10, now),
+		PerUser:      ratelimit.New(10.0/60, 10, now),
+		PerClient:    ratelimit.New(1000, 1000, now),
+		PerDelegated: ratelimit.New(1000, 1000, now),
 	}
 }
 
