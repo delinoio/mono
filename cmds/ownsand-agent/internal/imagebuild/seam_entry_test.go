@@ -12,27 +12,28 @@ import (
 // to enter a held native call seam.
 const seamEntryTimeout = 5 * time.Second
 
-// waitSeamEntered waits until a held call seam signals started. It
+// waitSeamEntered waits for and returns the entry signal from a held call seam. It
 // returns an error, instead of blocking forever, when the worker returns
 // before it enters the seam (for example a preflight failure whose result is
 // already buffered in errc) or when the seam is not entered within timeout.
 // A worker result consumed here is part of the returned error.
-func waitSeamEntered(started <-chan struct{}, errc <-chan error, timeout time.Duration) error {
+func waitSeamEntered[T any](started <-chan T, errc <-chan error, timeout time.Duration) (T, error) {
 	// Prefer the readiness signal when both channels are ready.
 	select {
-	case <-started:
-		return nil
+	case entry := <-started:
+		return entry, nil
 	default:
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
+	var zero T
 	select {
-	case <-started:
-		return nil
+	case entry := <-started:
+		return entry, nil
 	case err := <-errc:
-		return fmt.Errorf("the worker returned before it entered the held seam: %w", errorOrNilResult(err))
+		return zero, fmt.Errorf("the worker returned before it entered the held seam: %w", errorOrNilResult(err))
 	case <-timer.C:
-		return fmt.Errorf("the worker did not enter the held seam within %s", timeout)
+		return zero, fmt.Errorf("the worker did not enter the held seam within %s", timeout)
 	}
 }
 
