@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -274,6 +275,88 @@ func TestToolPolicyIgnoresInertData(t *testing.T) {
 	}
 	if _, _, err := Request([]byte(`{"input":[{"type":"function_call","name":"erase"}]}`), denied); err != ErrBlocked {
 		t.Fatal(err)
+	}
+}
+
+func TestApplicationJSONKeysAndLiterals(t *testing.T) {
+	regions := []struct {
+		name, body string
+	}{
+		{"metadata", `{"metadata":%s}`},
+		{"parameters", `{"tools":[{"type":"function","function":{"name":"lookup","parameters":%s}}]}`},
+		{"input_schema", `{"tools":[{"name":"lookup","input_schema":%s}]}`},
+		{"inputSchema", `{"tools":[{"name":"lookup","inputSchema":%s}]}`},
+		{"parametersJsonSchema", `{"tools":[{"functionDeclarations":[{"name":"lookup","parametersJsonSchema":%s}]}]}`},
+		{"parameters_json_schema", `{"tools":[{"function_declarations":[{"name":"lookup","parameters_json_schema":%s}]}]}`},
+		{"responseSchema", `{"generationConfig":{"responseSchema":%s}}`},
+		{"response_schema", `{"generation_config":{"response_schema":%s}}`},
+		{"responseJsonSchema", `{"generationConfig":{"responseJsonSchema":%s}}`},
+		{"response_json_schema", `{"generation_config":{"response_json_schema":%s}}`},
+		{"response_format.json_schema.schema", `{"response_format":{"type":"json_schema","json_schema":{"schema":%s}}}`},
+		{"responseFormat.jsonSchema.schema", `{"responseFormat":{"type":"json_schema","jsonSchema":{"schema":%s}}}`},
+		{"text.format.schema", `{"text":{"format":{"type":"json_schema","schema":%s}}}`},
+		{"output_config.format.schema", `{"output_config":{"format":{"type":"json_schema","schema":%s}}}`},
+		{"outputConfig.format.schema", `{"outputConfig":{"format":{"type":"json_schema","schema":%s}}}`},
+		{"functionResponse.response", `{"contents":[{"parts":[{"functionResponse":{"name":"lookup","response":%s}}]}]}`},
+		{"function_response.response", `{"contents":[{"parts":[{"function_response":{"name":"lookup","response":%s}}]}]}`},
+	}
+	cases := []struct {
+		name, value, pattern string
+	}{
+		{"decoded key", `{"properties":[{"\u0074ag":"safe"}]}`, `^tag$`},
+		{"number spelling", `{"properties":[-12.50E+03]}`, `^-12\.50E\+03$`},
+		{"true literal", `{"default":true}`, `^true$`},
+		{"false literal", `{"examples":[false]}`, `^false$`},
+		{"null literal", `{"default":null}`, `^null$`},
+	}
+	for _, region := range regions {
+		t.Run(region.name, func(t *testing.T) {
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					p := Policy{Rules: []Rule{{ID: "sample", Pattern: tc.pattern, Action: Mask}}}
+					out, events, err := Request([]byte(fmt.Sprintf(region.body, tc.value)), p)
+					if err != ErrBlocked || out != nil || !slices.Equal(events, []Event{{Rule: "sample", Outcome: "blocked"}}) {
+						t.Fatalf("%s %v %v", out, events, err)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestApplicationJSONDoesNotMatchEnvelope(t *testing.T) {
+	p := Policy{Rules: []Rule{{ID: "protocol", Pattern: `^(messages|metadata|response_format|json_schema|schema|format|text|output_config|functionResponse|response|tag|451)$`, Action: Block}}}
+	body := `{"messages":[{"role":"user","content":"ping"}],"metadata":{"safe":"ping"},"response_format":{"json_schema":{"schema":{}}},"text":{"format":{"schema":{}}},"output_config":{"format":{"schema":{}}},"contents":[{"parts":[{"functionResponse":{"response":{}}}]}],"other":{"format":{"schema":{"tag":451}},"json_schema":{"schema":{"tag":451}},"schema":{"tag":451},"response":{"tag":451}},"seed":451}`
+	out, events, err := Request([]byte(body), p)
+	if err != nil || string(out) != body || len(events) != 0 {
+		t.Fatalf("%s %v %v", out, events, err)
+	}
+}
+
+func TestApplicationJSONStringMasking(t *testing.T) {
+	out, events, err := Request([]byte(`{"metadata":{"note":"mail x@example.com","labels":["y@example.com"]}}`), email)
+	if err != nil || string(out) != `{"metadata":{"labels":["[REDACTED]"],"note":"mail [REDACTED]"}}` || !slices.Equal(events, []Event{{Rule: "email", Outcome: "masked"}}) {
+		t.Fatalf("%s %v %v", out, events, err)
+	}
+}
+
+func TestApplicationJSONOnResponse(t *testing.T) {
+	p := Policy{Rules: []Rule{{ID: "sample", Pattern: `^tag$`, Action: Block}}}
+	body := `{"type":"response.completed","response":{"metadata":{"tag":"safe"}}}`
+	for _, response := range []string{body, "data: " + body + "\n\n"} {
+		out, events, err := Response([]byte(response), p)
+		if err != ErrBlocked || out != nil || !slices.Equal(events, []Event{{Rule: "sample", Outcome: "blocked"}}) {
+			t.Fatalf("%s %v %v", out, events, err)
+		}
+	}
+}
+
+func TestApplicationJSONInsideToolArguments(t *testing.T) {
+	p := Policy{Rules: []Rule{{ID: "sample", Pattern: `^tag$`, Action: Mask}}}
+	body := `{"contents":[{"parts":[{"functionCall":{"args":{"metadata":{"tag":"safe"}}}}]}]}`
+	out, events, err := Request([]byte(body), p)
+	if err != nil || string(out) != strings.Replace(body, `"tag"`, `"[REDACTED]"`, 1) || !slices.Equal(events, []Event{{Rule: "sample", Outcome: "masked"}}) {
+		t.Fatalf("%s %v %v", out, events, err)
 	}
 }
 
