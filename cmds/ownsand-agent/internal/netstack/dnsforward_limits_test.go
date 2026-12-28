@@ -96,8 +96,8 @@ func TestGatewayDNSDefaultLimits(t *testing.T) {
 	}
 }
 
-// Forwarded UDP queries beyond the limit are dropped without upstream work,
-// typed lookups keep working, and finished queries return their slots.
+// UDP queries beyond the limit are dropped without upstream work, forwarded
+// and typed queries share the limit, and finished queries return their slots.
 func TestGatewayDNSBoundsForwardedUDPQueries(t *testing.T) {
 	t.Parallel()
 	servers, started, release := heldNameservers(t)
@@ -118,12 +118,10 @@ func TestGatewayDNSBoundsForwardedUDPQueries(t *testing.T) {
 	for id := range uint16(5) {
 		send(packQuery(t, id+1, "example.test.", dnsmessage.TypeSOA, 0))
 	}
-	// One goroutine reads the datagrams in order, so the answer to a typed
-	// lookup shows that it handled every query above.
+	// A typed lookup at the limit is dropped like the forwarded queries: the
+	// DNS service answers it through the same limit.
 	send(packQuery(t, 0x100, "fast.test.", dnsmessage.TypeA, 0))
-	if reply := readUDPReply(t, c); reply.ID != 0x100 || len(reply.Answers) != 1 {
-		t.Fatalf("typed lookup at the limit = %+v", reply)
-	}
+	expectNoReply(t, c, 500*time.Millisecond)
 	waitFor(t, "two admitted exchanges", func() bool { return started.Load() == 2 })
 	if got := n.dnsFwd.limits.inUse(TransportUDP); got != 2 {
 		t.Fatalf("UDP queries in use = %d, want 2", got)
@@ -145,6 +143,10 @@ func TestGatewayDNSBoundsForwardedUDPQueries(t *testing.T) {
 	send(packQuery(t, 6, "example.test.", dnsmessage.TypeSOA, 0))
 	if reply := readUDPReply(t, c); reply.ID != 6 {
 		t.Fatalf("answer after release = %+v, want id 6", reply)
+	}
+	send(packQuery(t, 0x101, "fast.test.", dnsmessage.TypeA, 0))
+	if reply := readUDPReply(t, c); reply.ID != 0x101 || len(reply.Answers) != 1 {
+		t.Fatalf("typed lookup after release = %+v", reply)
 	}
 	if got := started.Load(); got != 3 {
 		t.Errorf("exchanges = %d, want 3", got)
