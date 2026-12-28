@@ -2,7 +2,7 @@
 
 ## Scope
 
-`packages/delino-auth/` coordinates initial sign-in and the return from shared sign-out in Delino web apps, reads the pending sign-in session on the callback route, checks that the stored session can be read, classifies failed access token refreshes, and attaches the access token to Connect requests.
+`packages/delino-auth/` coordinates initial sign-in and the return from shared sign-out in Delino web apps, reads the pending sign-in session on the callback route, checks that the stored session can be read, classifies failed access token refreshes, attaches the access token to Connect requests, and validates the configured API and Logto origins.
 
 ## Runtime and Language
 
@@ -28,6 +28,8 @@ An app's `getAccessToken` rejects with `TokenRefreshError` when a refresh failed
 
 `createAccessTokenInterceptor` from `delino-auth/connect` is the Connect interceptor that sends the access token to one API origin. It rejects a request for another origin with `PermissionDenied` before it asks for a token. A `TokenRefreshError` becomes `Unavailable` with that error as its cause, another error of the token source passes unchanged, and a missing token becomes `Unauthenticated`. A request that fails in these ways is not sent. An app can pass a check that runs after the token is in the request header, with no `await` before the send; the check throws to stop the request. [Accounts](apps-accounts-foundation.md), [OwnSand](apps-ownsand-console-foundation.md), [SandRun](apps-sandrun-console-foundation.md) and [SandCrew](apps-sandcrew-console-foundation.md) use it. [Gateway Cloud](apps-delino-gateway-cloud-foundation.md) reports an ended session from its own interceptor, so it does not use it.
 
+`resolveOrigin` from `delino-auth/origin` validates a build-time origin setting of a console and returns the normalized origin. It trims surrounding whitespace and uses the given default for an unset or blank value. It accepts an HTTP or HTTPS origin written as `scheme://host[:port][/]`. It rejects credentials, a path, a query, a fragment, a backslash, another count of slashes after the scheme, an `@` or ASCII control character in the authority, and a colon with no port. An error names the setting and omits its value. [OwnSand](apps-ownsand-console-foundation.md), [SandRun](apps-sandrun-console-foundation.md), [SandCrew](apps-sandcrew-console-foundation.md) and [Gateway Cloud](apps-delino-gateway-cloud-foundation.md) use it. The module imports nothing, so the Rsbuild configuration of an app can load it.
+
 ## Storage
 
 For the automatic sign-in check, the tab's `sessionStorage` holds only a flag named `delino.sign-out-return`. The callback reader only reads the SDK's session record and writes nothing. The session read check reads the SDK's ID token key in `localStorage` and writes nothing. If the browser denies access, leave sign-in to the user. The marker never blocks sign-out.
@@ -42,7 +44,7 @@ The package emits no logs. Apps keep their existing error reporting and never lo
 
 ## Build and Test
 
-Run `pnpm exec turbo run typecheck test --filter=delino-auth`. Test session restoration, repeated renders, excluded routes, storage failures, sign-out returns, each stored sign-in session shape, a denied session read, each token refresh error shape and each outcome of the access token interceptor.
+Run `pnpm exec turbo run typecheck test --filter=delino-auth`. Test session restoration, repeated renders, excluded routes, storage failures, sign-out returns, each stored sign-in session shape, a denied session read, each token refresh error shape, each outcome of the access token interceptor and each accepted and rejected origin form.
 
 ## Dependencies and Integrations
 

@@ -208,7 +208,7 @@ describe("console configuration", () => {
       readConsoleConfig({ PUBLIC_API_ORIGIN: value }, options),
     ).toThrow(
       new Error(
-        "PUBLIC_API_ORIGIN must use an authority without @, tabs or line breaks",
+        "PUBLIC_API_ORIGIN must use an authority without @ or control characters",
       ),
     );
     for (const appId of [undefined, "app123"]) {
@@ -219,7 +219,7 @@ describe("console configuration", () => {
         ),
       ).toThrow(
         new Error(
-          "PUBLIC_LOGTO_ENDPOINT must use an authority without @, tabs or line breaks",
+          "PUBLIC_LOGTO_ENDPOINT must use an authority without @ or control characters",
         ),
       );
     }
