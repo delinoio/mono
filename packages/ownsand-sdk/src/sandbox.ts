@@ -12,6 +12,7 @@ import type { Snapshot } from "@delino/ownsand-protos/v1/snapshot_pb";
 import type { Client } from "@connectrpc/connect";
 import type { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { ConsumerHold } from "./relay/stream.ts";
+import { abortable } from "./operations/common.ts";
 import {
   ExecHandle,
   type ExecResult,
@@ -36,7 +37,12 @@ import {
   validateOffset,
   validatePollMs,
 } from "./validate.ts";
-import { MissingSandboxError, OwnSandError } from "./errors.ts";
+import {
+  classifyFailure,
+  FailureClass,
+  MissingSandboxError,
+  OwnSandError,
+} from "./errors.ts";
 
 /**
  * The iterator of a `Sandbox.readFile` stream. `throw` and `return` are
@@ -175,7 +181,8 @@ export class Sandbox {
 
   /**
    * Polls `GetSandbox` until the sandbox is `RUNNING`, `PAUSED`, `DELETED`
-   * or `FAILED`.
+   * or `FAILED`. Retries transient errors at the poll interval. A terminal
+   * error or caller cancellation ends the wait. There is no default timeout.
    */
   async waitUntilStable(
     options: { pollMs?: number; signal?: AbortSignal } = {},
@@ -188,8 +195,17 @@ export class Sandbox {
     // that this wait honors.
     const signal = options.signal;
     for (;;) {
-      const sandbox = await this.get(signal);
-      if (STABLE_STATES.has(sandbox.state)) {
+      signal?.throwIfAborted();
+      let sandbox: SandboxMessage | undefined;
+      try {
+        sandbox = await abortable(this.get(signal), signal);
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (classifyFailure(error) === FailureClass.Terminal) {
+          throw error;
+        }
+      }
+      if (sandbox !== undefined && STABLE_STATES.has(sandbox.state)) {
         return sandbox;
       }
       await this.#ctx.clock.sleep(pollMs, signal);
