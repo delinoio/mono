@@ -100,6 +100,10 @@ export function Workflows({
   useEffect(() => {
     if (!selected && !creating && first) select(first);
   }, [selected, creating, first]);
+  // A failed first read leaves nothing to show. The main content then carries
+  // the error and the retry action, because a compact viewport hides the
+  // sidebar behind a drawer.
+  const readFailed = list.isError && !list.data;
   const active = creating
     ? undefined
     : selected
@@ -139,11 +143,15 @@ export function Workflows({
           >
             <div className="sandflow-root">
               <div className="stack">
-                <Problem error={list.error} />
-                {list.error && (
-                  <button type="button" onClick={() => void list.refetch()}>
-                    {t("retry")}
-                  </button>
+                {!readFailed && (
+                  <>
+                    <Problem error={list.error} />
+                    {list.error && (
+                      <button type="button" onClick={() => void list.refetch()}>
+                        {t("retry")}
+                      </button>
+                    )}
+                  </>
                 )}
                 <div className="choices">
                   {items.map((w) => {
@@ -228,7 +236,7 @@ export function Workflows({
                 }
               </Views>
             </>
-          ) : creating || list.isSuccess ? (
+          ) : creating || list.data ? (
             <>
               <h1>{t("newWorkflow")}</h1>
               <Editor
@@ -239,6 +247,13 @@ export function Workflows({
                 organizationId={organizationId}
               />
             </>
+          ) : readFailed ? (
+            <div className="stack">
+              <Problem error={list.error} />
+              <button type="button" onClick={() => void list.refetch()}>
+                {t("retry")}
+              </button>
+            </div>
           ) : list.isPending ? (
             <p role="status">{t("loading")}</p>
           ) : null}

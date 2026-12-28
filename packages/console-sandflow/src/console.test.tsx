@@ -1230,6 +1230,48 @@ test("closes the compact navigation drawer for New and for a workflow", async ()
   expect(screen.getByRole("heading", { name: "Old check" })).toBeTruthy();
 });
 
+test.each([true, false])(
+  "shows a failed first workflow list read with a retry action in the content area (compact: %s)",
+  async (compact) => {
+    if (compact) stubMatchMedia((query) => query === "(max-width: 900px)");
+    let offline = true;
+    mount(
+      // The closed drawer hides the sidebar on a compact viewport.
+      <AppShellNavProvider>
+        <AppTopBar />
+        <Workflows organizationId="studio" />
+      </AppShellNavProvider>,
+      {
+        listWorkflows: () => {
+          if (offline) throw new ConnectError("list offline", Code.Unavailable);
+          return { workflows: [savedWorkflow("one", "Check")] };
+        },
+        listRunnerProfiles: () => ({ profiles: [] }),
+        listRuns: () => ({ runs: [] }),
+      },
+    );
+    const main = () => document.querySelector("section.main") as HTMLElement;
+    await waitFor(() =>
+      expect(within(main()).getByRole("alert").textContent).toContain(
+        "list offline",
+      ),
+    );
+    // One copy of the error and of the action, wherever the sidebar shows.
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(
+      screen.getAllByRole("button", { name: messages.retry }),
+    ).toHaveLength(1);
+    expect(screen.queryByRole("status")).toBeNull();
+
+    offline = false;
+    fireEvent.click(
+      within(main()).getByRole("button", { name: messages.retry }),
+    );
+    await screen.findByRole("heading", { name: "Check" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
 test("confirms run cancellation with AlertDialog instead of window.confirm", async () => {
   let confirmCalled = false;
   window.confirm = () => {
