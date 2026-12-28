@@ -124,6 +124,20 @@ const showRecords = () =>
   fireEvent.click(screen.getByRole("tab", { name: /^Usage records/ }));
 const unapplied = "The filter changes are not applied to these results.";
 
+function setPeriod(from: string, until: string) {
+  fireEvent.change(screen.getByLabelText("From"), {
+    target: { value: from },
+  });
+  fireEvent.change(screen.getByLabelText("Until"), {
+    target: { value: until },
+  });
+}
+
+function openAdvanced() {
+  fireEvent.click(screen.getByRole("button", { name: "Advanced" }));
+  return within(screen.getByRole("dialog", { name: "Group usage" }));
+}
+
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
@@ -143,12 +157,7 @@ test("refresh replaces only the applied Usage scope when both replies arrive", a
   ]);
   await screen.findByRole("region", { name: "Usage records table" });
 
-  fireEvent.change(screen.getByLabelText("From"), {
-    target: { value: "2026-11-01T00:00" },
-  });
-  fireEvent.change(screen.getByLabelText("Until"), {
-    target: { value: "2026-11-02T00:00" },
-  });
+  setPeriod("2026-11-01T00:00", "2026-11-02T00:00");
   applyProvider("openai");
   await waitFor(() => expect(rows()).toEqual([["openai", "unknown"]]));
 
@@ -238,6 +247,67 @@ test("refresh retries the failed Usage scope and clears the error on success", a
   await waitFor(() => expect(rows()).toEqual([["anthropic", "unknown"]]));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByText(unapplied)).toBeNull();
+});
+
+test("Advanced refines the displayed Usage scope and preserves its request boundaries", async () => {
+  const fixture = openUsage([
+    record("r1", "openai"),
+    record("r2", "anthropic"),
+  ]);
+  await screen.findByRole("region", { name: "Usage records table" });
+
+  const from = "2026-11-01T00:30";
+  const until = "2026-11-02T00:30";
+  setPeriod(from, until);
+  applyProvider(" openai ");
+  await waitFor(() => expect(rows()).toEqual([["openai", "provider"]]));
+
+  setPeriod("2026-12-01T03:00", "2026-12-02T03:00");
+  setProvider("anthropic");
+  expect(screen.getByText(unapplied)).toBeTruthy();
+
+  const dialog = openAdvanced();
+  expect(dialog.getByLabelText<HTMLInputElement>("From (optional)").value).toBe(
+    from,
+  );
+  expect(
+    dialog.getByLabelText<HTMLInputElement>("Until (exclusive) (optional)")
+      .value,
+  ).toBe(until);
+  expect(
+    dialog.getByLabelText<HTMLInputElement>("Provider name (optional)").value,
+  ).toBe("openai");
+  fireEvent.change(dialog.getByLabelText("Model (optional)"), {
+    target: { value: "openai-model" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Group usage" }));
+  await dialog.findByText(/^Request ID/);
+
+  expect(fixture.reads.at(-1)).toEqual({
+    action: "usage.get",
+    input: {
+      From: new Date(from).toISOString(),
+      To: new Date(until).toISOString(),
+      Provider: "openai",
+      Model: "openai-model",
+    },
+  });
+});
+
+test("Advanced starts with empty filters when Usage is unfiltered", async () => {
+  openUsage([record("r1", "openai")]);
+  await screen.findByRole("region", { name: "Usage records table" });
+  setPeriod("2026-11-01T00:30", "2026-11-02T00:30");
+  setProvider("openai");
+
+  const dialog = openAdvanced();
+  for (const label of [
+    "From (optional)",
+    "Until (exclusive) (optional)",
+    "Provider name (optional)",
+  ]) {
+    expect(dialog.getByLabelText<HTMLInputElement>(label).value).toBe("");
+  }
 });
 
 test("a delayed reply keeps edits unapplied and refresh uses the submitted scope", async () => {
