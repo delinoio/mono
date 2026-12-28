@@ -430,6 +430,7 @@
   "profiles.form.maxQueueWaitRequired": "Saisissez une durée maximale en file d’attente supérieure à zéro.",
   "profiles.form.maxQueueWaitTooLong": "La durée maximale en file d’attente ne peut pas dépasser 24 heures (1 440 minutes).",
   "profiles.form.warmCountRange": "Saisissez un nombre d’exécuteurs préchauffés compris entre 0 et {max}.",
+  "profiles.form.warmCountWholeNumber": "Saisissez un nombre entier d’exécuteurs préchauffés.",
   "common.saveChanges": "Enregistrer les modifications",
   "profiles.title": "Profils d’exécuteur",
   "profiles.description": "Un profil d’exécuteur décrit un type d’exécuteur. Les tâches GitHub sélectionnent un profil à l’aide de son étiquette {label} ; les sessions de développement indiquent le nom d’un profil.",

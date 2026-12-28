@@ -435,6 +435,7 @@
   "profiles.form.maxQueueWaitRequired": "Enter a maximum queue wait greater than zero.",
   "profiles.form.maxQueueWaitTooLong": "The maximum queue wait cannot exceed 24 hours (1440 minutes).",
   "profiles.form.warmCountRange": "Enter a warm count from 0 to {max}.",
+  "profiles.form.warmCountWholeNumber": "Enter a whole number for the warm count.",
   "common.saveChanges": "Save changes",
   "profiles.title": "Runner profiles",
   "profiles.description": "A runner profile describes one kind of runner. GitHub jobs select a profile with its {label} label and dev sessions name a profile.",

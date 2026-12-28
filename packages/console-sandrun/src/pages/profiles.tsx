@@ -518,7 +518,10 @@ function ProfileDialog({
         creating ? t("profiles.dialog.createSubmit") : t("common.saveChanges")
       }
       validate={() => {
-        const found = profileErrors(submittedValues());
+        const found = profileErrors(
+          submittedValues(),
+          warmCountDraft.current?.hasFraction(),
+        );
         if (Object.keys(found).length === 0) return true;
         setErrors(found);
         return false;

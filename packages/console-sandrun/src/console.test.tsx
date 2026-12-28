@@ -5741,14 +5741,22 @@ describe("runner profiles", () => {
         name: creating ? "Create profile" : "Save changes",
       });
 
-      for (const draft of ["1.5", "11", ""]) {
+      for (const [draft, message] of [
+        ["1.5", "Enter a whole number for the warm count."],
+        ["11", "Enter a warm count from 0 to 10."],
+        ["", "Enter a warm count from 0 to 10."],
+      ]) {
         await type(warmCount, draft);
         await act(async () => fireEvent.blur(warmCount));
         await click(submit);
 
         expect(warmCount.value).toBe(draft);
         expect(warmCount.getAttribute("aria-invalid")).toBe("true");
-        expect(form.getByText("Enter a warm count from 0 to 10.")).toBeTruthy();
+        const error = form.getByText(message);
+        expect(error.id).not.toBe("");
+        expect(
+          warmCount.getAttribute("aria-describedby")?.split(" "),
+        ).toContain(error.id);
         expect(screen.getByRole("dialog")).toBe(dialog);
         expect(saves).toHaveLength(0);
       }

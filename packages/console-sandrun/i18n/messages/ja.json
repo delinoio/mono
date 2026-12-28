@@ -430,6 +430,7 @@
   "profiles.form.maxQueueWaitRequired": "キューの最大待機時間には0より大きい値を入力してください。",
   "profiles.form.maxQueueWaitTooLong": "キューの最大待機時間は24時間（1,440分）以内にしてください。",
   "profiles.form.warmCountRange": "起動済みランナー数を0〜{max}の範囲で入力してください。",
+  "profiles.form.warmCountWholeNumber": "起動済みランナー数は整数で入力してください。",
   "common.saveChanges": "変更を保存",
   "profiles.title": "ランナープロファイル",
   "profiles.description": "ランナープロファイルは、ランナーの種類ごとの設定です。GitHubのジョブは{label}ラベルでプロファイルを選択します。開発セッションではプロファイル名を指定します。",

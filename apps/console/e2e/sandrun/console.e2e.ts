@@ -6245,13 +6245,16 @@ describe("runner profiles", () => {
         creating ? "Create profile" : "Save changes",
       );
       const warmCount = dialog.getByLabel("Warm count");
-      const error = dialog.getByText("Enter a warm count from 0 to 10.");
+      const rangeError = dialog.getByText("Enter a warm count from 0 to 10.");
+      const wholeNumberError = dialog.getByText(
+        "Enter a whole number for the warm count.",
+      );
 
-      for (const [draft, action] of [
-        ["11", "tab"],
-        ["11", "click"],
-        ["1.5", "enter"],
-        ["", "enter"],
+      for (const [draft, action, error] of [
+        ["11", "tab", rangeError],
+        ["11", "click", rangeError],
+        ["1.5", "enter", wholeNumberError],
+        ["", "enter", rangeError],
       ] as const) {
         await warmCount.fill(draft);
         if (action === "tab") {
@@ -6280,7 +6283,8 @@ describe("runner profiles", () => {
       await warmCount.tap();
       await browser.keyboard.press(outwardArrow);
       await expect(warmCount).toHaveValue(boundary);
-      await expect(error).toBeHidden();
+      await expect(rangeError).toBeHidden();
+      await expect(wholeNumberError).toBeHidden();
 
       await submit.tap();
       await expect(dialog).toBeHidden();

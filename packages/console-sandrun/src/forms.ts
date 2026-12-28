@@ -488,7 +488,10 @@ export function recheckedTtlErrors(
  * Returns the field errors of a runner profile form as untranslated
  * descriptors, or an empty object.
  */
-export function profileErrors(values: ProfileFormValues): ProfileErrors {
+export function profileErrors(
+  values: ProfileFormValues,
+  warmCountDraftHasFraction = false,
+): ProfileErrors {
   const WHOLE_MILLISECONDS: ProfileError = ["profiles.form.wholeMilliseconds"];
   const errors: ProfileErrors = {};
   if (
@@ -576,11 +579,19 @@ export function profileErrors(values: ProfileFormValues): ProfileErrors {
   } else if (!Number.isInteger(maxQueueWaitMs)) {
     errors.maxQueueWaitMinutes = WHOLE_MILLISECONDS;
   }
+  const { warmCount } = values;
   if (
-    values.warmCount === null ||
-    !Number.isInteger(values.warmCount) ||
-    values.warmCount < 0 ||
-    values.warmCount > MAX_WARM_COUNT
+    warmCountDraftHasFraction ||
+    (warmCount !== null &&
+      Number.isFinite(warmCount) &&
+      !Number.isInteger(warmCount))
+  ) {
+    errors.warmCount = ["profiles.form.warmCountWholeNumber"];
+  } else if (
+    warmCount === null ||
+    !Number.isFinite(warmCount) ||
+    warmCount < 0 ||
+    warmCount > MAX_WARM_COUNT
   ) {
     errors.warmCount = [
       "profiles.form.warmCountRange",

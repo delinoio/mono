@@ -430,6 +430,7 @@
   "profiles.form.maxQueueWaitRequired": "请输入大于零的最长排队等待时间。",
   "profiles.form.maxQueueWaitTooLong": "最长排队等待时间不得超过 24 小时（1440 分钟）。",
   "profiles.form.warmCountRange": "请输入 0 至 {max} 之间的预热实例数量。",
+  "profiles.form.warmCountWholeNumber": "请输入整数作为预热实例数量。",
   "common.saveChanges": "保存更改",
   "profiles.title": "运行器配置",
   "profiles.description": "每个运行器配置定义一种运行器。GitHub 作业通过配置的 {label} 标签选择配置；开发会话按名称指定配置。",
