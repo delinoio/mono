@@ -5612,6 +5612,105 @@ describe("chat view", () => {
     },
   );
 
+  test("keeps a newer session update when a send retry replays the first result", async () => {
+    const base = createMockTransport();
+    const watchUpdate = holdResponse();
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.pausedSession,
+    };
+    const { session: paused } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const resumed: Session = {
+      ...paused!,
+      state: SessionState.RESUME_QUEUED,
+      resumeWaitExpired: false,
+      scheduledDeletionTime: undefined,
+    };
+    const running: Session = { ...resumed, state: SessionState.RUNNING };
+    let current: Session = paused!;
+    const sent: { clientMessageId: string }[] = [];
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        async getSession() {
+          return { session: current };
+        },
+        async sendMessage(request) {
+          sent.push(request);
+          // The first attempt reaches the server, but its reply is lost. The
+          // retry gets the stored first result, as the API replays it.
+          if (sent.length === 1) {
+            throw new ConnectError("connection reset", Code.Unavailable);
+          }
+          return { session: resumed };
+        },
+        async *watchSession(_request, { signal }) {
+          await watchUpdate.promise;
+          if (signal.aborted) return;
+          current = running;
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "session", value: running },
+          });
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+          }
+        },
+      }),
+    );
+    const queryClient = testQueryClient();
+    const transport: Transport = {
+      unary(method, ...args) {
+        return method.name === "SendMessage" || method.name === "GetSession"
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream(method, ...args) {
+        return method.name === "WatchSession"
+          ? fixture.stream(method, ...args)
+          : base.stream(method, ...args);
+      },
+    };
+    const key = createConnectQueryKey({
+      schema: SessionService.method.getSession,
+      input: target,
+      transport,
+      cardinality: "finite",
+    });
+    const state = () =>
+      queryClient.getQueryData<GetSessionResponse>(key)?.session?.state;
+
+    try {
+      renderConsole(`/orgs/${ACME}/sessions/${target.sessionId}`, {
+        transport,
+        queryClient,
+      });
+      const message = await screen.findByRole("textbox", { name: "Message" });
+      await type(message, "Continue");
+      await click(screen.getByRole("button", { name: "Send and resume" }));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      // A stream update marks the session running before the retry.
+      await act(async () => watchUpdate.resolve());
+      await waitFor(() => expect(state()).toBe(SessionState.RUNNING));
+      await click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent[1]!.clientMessageId).toBe(sent[0]!.clientMessageId);
+      await settle();
+      // The replayed first result does not revert the newer state.
+      expect(state()).toBe(SessionState.RUNNING);
+      expect(
+        screen.queryByText(/waiting in the SandRun queue to resume/),
+      ).toBeNull();
+    } finally {
+      watchUpdate.resolve();
+    }
+  });
+
   test.each([
     { kind: "mode", intervening: true },
     { kind: "option", intervening: true },
