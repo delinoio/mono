@@ -202,9 +202,10 @@ const reconnectNeeded = "reconnect_needed"
 
 func (k *Connector) reconnect(name string) Step {
 	return Step{
-		Code:    StepReconnect,
-		Text:    "The provider refused the key, or the account needs your confirmation again. Create a new key and replace it.",
-		Command: k.Commands.account("reconnect", quote(name), "--own-account"),
+		Code: StepReconnect,
+		Text: "The provider refused the key, or the account needs your confirmation again. Replace the key. " +
+			"If the gateway asks you to confirm the account again, read the provider's policy and add --own-account yourself only if the account is yours and the provider's terms allow this use.",
+		Command: k.Commands.account("reconnect", quote(name)),
 	}
 }
 
