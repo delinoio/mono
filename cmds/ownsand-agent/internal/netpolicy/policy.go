@@ -261,6 +261,10 @@ func sourceGuardRules(assignments []TapGateway) string {
 // interface (for example a LAN peer that routes the guest subnet through the
 // host); the rule follows every accept and precedes the final tap drop.
 func Ruleset(v4, v6 []netip.Prefix, assignments []TapGateway) string {
+	return ruleset(v4, v6, assignments, "")
+}
+
+func ruleset(v4, v6 []netip.Prefix, assignments []TapGateway, forwardingGuard string) string {
 	tap := TapPrefix + "*"
 	return fmt.Sprintf(`table inet %[1]s
 delete table inet %[1]s
@@ -289,13 +293,13 @@ table inet %[1]s {
 		iifname "%[4]s" ip6 daddr @blocked6 drop
 		oifname "%[4]s" ct state established,related accept
 		oifname "%[4]s" drop
-	}
+%[9]s	}
 	chain postrouting {
 		type nat hook postrouting priority srcnat; policy accept;
 		ip saddr %[5]s oifname != "%[4]s" masquerade
 	}
 }
-`, TableName, joinPrefixes(v4), joinPrefixes(v6), tap, GuestSubnet, dnsAcceptRules(assignments), sourceGuardRules(assignments), linkAcceptRules(assignments))
+`, TableName, joinPrefixes(v4), joinPrefixes(v6), tap, GuestSubnet, dnsAcceptRules(assignments), sourceGuardRules(assignments), linkAcceptRules(assignments), forwardingGuard)
 }
 
 // Link is the /30 link of one sandbox.
