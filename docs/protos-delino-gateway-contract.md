@@ -22,6 +22,8 @@ Use `delino.gateway.v1` for authenticated operations and error details. Preserve
 
 The management service exposes `Execute` at `/delino.gateway.v1.ManagementService/Execute`. The `ManagementAction` enum owns the command names and minimum grants. Set exactly one selector, either the typed `operation` or its `action_spec.name` in `action`. Supply the workspace and one JSON object encoded in `input_json`. Action handlers decode the object into concrete types. Keep the [operation reference](../oss-servers/gateway/OPERATIONS.md), server permission table, CLI examples and console inputs synchronized. Return `Failure` details on application errors. The Hybrid service uses independent messages and installation credentials.
 
+`request.get`, `request.list` and `usage.list` return `ReconciliationEligible` on each request or usage record. It is true only when that request is unsettled and retains an uncertain hold in the workspace. It describes the request, not the caller's grant. `usage.reconcile` rechecks both the grant and the request's eligibility when called.
+
 ### Action descriptions
 
 `action.describe` needs only an authenticated identity. The input `{}` returns an array of all actions, ordered by name. `{"Action":"alias.set"}` returns one object. Each action has these fields:

@@ -295,6 +295,15 @@ type reconcileInput struct {
 
 const invalidCharge = "The charge must be a nonnegative decimal string in USD, such as 0.0125."
 
+func (s *state) reconcilableRequest(ws, id string) *trace {
+	t := s.Requests[id]
+	hold := s.Ledger.Active[id]
+	if t == nil || t.Workspace != ws || !t.Unsettled || hold.Workspace != ws || !hold.Uncertain {
+		return nil
+	}
+	return t
+}
+
 // reconcile accepts a confirmed provider amount, including explicit zero.
 // A crash after dispatch can leave only a trace, a reservation and the stored
 // attribution. Reconstruct the usage record from them without resending the
@@ -305,16 +314,16 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 		return nil, err
 	}
 	if in.ID == "" {
-		return nil, invalid("/ID", "Select the request to reconcile.", "Call request.list and use the ID of a request with Unsettled set to true.")
+		return nil, invalid("/ID", "Select the request to reconcile.", "Call request.list and use the ID of a request with ReconciliationEligible set to true.")
 	}
 	if in.ChargeUSD == "" {
 		return nil, invalid("/ChargeUSD", invalidCharge, "")
 	}
-	t := s.Requests[in.ID]
-	hold := s.Ledger.Active[in.ID]
-	if t == nil || t.Workspace != ws || !t.Unsettled || hold.Workspace != ws || !hold.Uncertain {
+	t := s.reconcilableRequest(ws, in.ID)
+	if t == nil {
 		return nil, errDenied
 	}
+	hold := s.Ledger.Active[in.ID]
 	r, exists := s.Usage.Records[ws][in.ID]
 	batch, waiting, isBatch := s.pendingBatch(in.ID)
 	switch {

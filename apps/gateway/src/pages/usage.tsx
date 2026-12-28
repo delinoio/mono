@@ -534,20 +534,22 @@ export function UsagePage({
                           </td>
                           <td className="cell-actions">
                             <div className="row row-end">
-                              {canReconcile && reqId && (
-                                <button
-                                  type="button"
-                                  className="link"
-                                  onClick={() =>
-                                    open({
-                                      action: "usage.reconcile",
-                                      initial: { ID: reqId },
-                                    })
-                                  }
-                                >
-                                  {t("usage.settle")}
-                                </button>
-                              )}
+                              {canReconcile &&
+                                reqId &&
+                                row.ReconciliationEligible === true && (
+                                  <button
+                                    type="button"
+                                    className="link"
+                                    onClick={() =>
+                                      open({
+                                        action: "usage.reconcile",
+                                        initial: { ID: reqId },
+                                      })
+                                    }
+                                  >
+                                    {t("usage.settle")}
+                                  </button>
+                                )}
                               <button
                                 type="button"
                                 className="link"

@@ -429,6 +429,16 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 	return response, nil
 }
 
+type requestDetail struct {
+	*trace
+	ReconciliationEligible bool
+}
+
+type usageDetail struct {
+	metering.Record
+	ReconciliationEligible bool
+}
+
 func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw json.RawMessage, prepared preparation, now time.Time) (any, error) {
 	if g.cloud != nil && hybridManaged(action) {
 		return nil, schema.New(errDenied, "", "Gateway Cloud manages this setting for the installation.", "Publish the change from Gateway Cloud.")
@@ -455,15 +465,15 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 		if tr == nil || tr.Workspace != ws {
 			return nil, resources.ErrUnavailable
 		}
-		return tr, nil
+		return requestDetail{tr, s.reconcilableRequest(ws, in.ID) != nil}, nil
 	case "request.list":
-		out := []*trace{}
+		out := []requestDetail{}
 		for _, tr := range s.Requests {
 			if tr.Workspace == ws {
-				out = append(out, tr)
+				out = append(out, requestDetail{tr, s.reconcilableRequest(ws, tr.ID) != nil})
 			}
 		}
-		slices.SortFunc(out, func(a, b *trace) int { return b.At.Compare(a.At) })
+		slices.SortFunc(out, func(a, b requestDetail) int { return b.At.Compare(a.At) })
 		return out, nil
 	case "audit.list":
 		out := []audit{}
@@ -504,7 +514,18 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 			s.Privacy.Invalidate(ws)
 		}
 		return result, err
-	case "usage.get", "usage.list", "billing.get", "billing.set":
+	case "usage.list":
+		result, err := s.Usage.Execute(ws, "usage.list", raw, now)
+		if err != nil {
+			return nil, err
+		}
+		rows := result.([]metering.Record)
+		out := make([]usageDetail, len(rows))
+		for index, row := range rows {
+			out[index] = usageDetail{row, s.reconcilableRequest(ws, row.ID) != nil}
+		}
+		return out, nil
+	case "usage.get", "billing.get", "billing.set":
 		return s.Usage.Execute(ws, action, raw, now)
 	case "account.usage":
 		return s.accountUsage(actor, ws, now), nil

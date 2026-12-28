@@ -28,7 +28,7 @@ const record = (ID: string, Provider: string, Basis = "provider") => ({
   MicroUSD: 1000,
 });
 
-function openUsage(records: Values[]) {
+function openUsage(records: Values[], permissions = ["manage", "view"]) {
   const reads: { action: string; input: Values }[] = [];
   let beforeRead:
     ((action: string, input: Values) => Promise<Response | void>) | undefined;
@@ -42,7 +42,7 @@ function openUsage(records: Values[]) {
       Workspaces: [{ ID: "w", Name: "Workspace one" }],
       Services: [],
       Bindings: [],
-      Permissions: { w: ["manage", "view"] },
+      Permissions: { w: permissions },
     },
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
@@ -89,6 +89,50 @@ function openUsage(records: Values[]) {
     },
   };
 }
+
+test("only eligible Usage records open a prefilled settlement form", async () => {
+  openUsage([
+    ...["free", "provider", "estimated", "unknown"].map((basis) => ({
+      ...record(`req-${basis}`, basis, basis),
+      ReconciliationEligible: false,
+    })),
+    {
+      ...record("req-awaiting-charge", "awaiting-charge", "unknown"),
+      ReconciliationEligible: true,
+    },
+  ]);
+  const table = await screen.findByRole("region", {
+    name: "Usage records table",
+  });
+  const actions = within(table).getAllByRole("button", { name: "Settle" });
+  expect(actions).toHaveLength(1);
+  fireEvent.click(actions[0]);
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByLabelText<HTMLInputElement>("Request ID").value).toBe(
+    "req-awaiting-charge",
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Settle a request" }));
+  expect(
+    within(screen.getByRole("dialog")).getByLabelText<HTMLInputElement>(
+      "Request ID",
+    ).value,
+  ).toBe("");
+});
+
+test("a Usage viewer cannot settle an eligible request", async () => {
+  openUsage(
+    [
+      {
+        ...record("req-awaiting-charge", "awaiting-charge", "unknown"),
+        ReconciliationEligible: true,
+      },
+    ],
+    ["view"],
+  );
+  await screen.findByRole("region", { name: "Usage records table" });
+  expect(screen.queryByRole("button", { name: /settle/i })).toBeNull();
+});
 
 // Each row as [provider, basis].
 const rows = () =>

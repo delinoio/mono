@@ -111,6 +111,7 @@ function request(id: string, patch: Values = {}) {
     Key: "key-" + id,
     MicroUSD: 0,
     Unsettled: true,
+    ReconciliationEligible: true,
     DurationMS: 5,
     Attempts: [{ Provider: "provider-" + id, Model: "m", Status: 200 }],
     ...patch,
@@ -195,28 +196,39 @@ test("a late successful request reply keeps the newer request error", async () =
 });
 
 test("request filters keep the selected row and actions on a matching request", async () => {
-  const completed = request("req-paid", { Unsettled: false });
+  const completed = request("req-paid", {
+    Unsettled: false,
+    ReconciliationEligible: false,
+  });
   const unsettled = request("req-unsettled");
-  const failed = request("req-failed", { Status: "503", Unsettled: false });
+  const failed = request("req-failed", {
+    Status: "503",
+    ReconciliationEligible: false,
+  });
   mockGateway({ "request.list": () => [completed, unsettled, failed] });
   await open("requests");
 
   expect(panel().textContent).toContain("Request trace · req-paid");
   expect(selectedRow()).toContain("req-paid");
+  expect(screen.queryByRole("button", { name: "Settle charge" })).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Failed" }));
   expect(panel().textContent).toContain("Request trace · req-failed");
   expect(selectedRow()).toContain("req-failed");
   expect(screen.queryByRole("button", { name: "Inspect req-paid" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Settle charge" }));
-  expect(dialog().getByLabelText<HTMLInputElement>("Request ID").value).toBe(
-    "req-failed",
-  );
-  fireEvent.click(dialog().getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("button", { name: "Settle charge" })).toBeNull();
 
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "req-unsettled" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Unsettled" }));
   expect(panel().textContent).toContain("Request trace · req-unsettled");
   expect(selectedRow()).toContain("req-unsettled");
+  fireEvent.click(screen.getByRole("button", { name: "Settle charge" }));
+  expect(dialog().getByLabelText<HTMLInputElement>("Request ID").value).toBe(
+    "req-unsettled",
+  );
+  fireEvent.click(dialog().getByRole("button", { name: "Close" }));
 
   const search = screen.getByRole<HTMLInputElement>("searchbox");
   fireEvent.change(search, { target: { value: "req-missing" } });
@@ -413,7 +425,12 @@ test("Settle charge refreshes the selected request", async () => {
     "request.list": () => [current()],
     "request.get": current,
     "usage.reconcile": () => {
-      settled = { MicroUSD: 1200, Unsettled: false, Status: "settled" };
+      settled = {
+        MicroUSD: 1200,
+        Unsettled: false,
+        ReconciliationEligible: false,
+        Status: "settled",
+      };
       return {};
     },
   });
@@ -432,6 +449,9 @@ test("Settle charge refreshes the selected request", async () => {
 
   await waitFor(() => expect(panel().textContent).toContain("$0.0012"));
   expect(within(panel()).getByText("settled")).toBeTruthy();
+  expect(
+    within(panel()).queryByRole("button", { name: "Settle charge" }),
+  ).toBeNull();
   expect(selectedRow()).toContain("$0.0012");
   expect(selectedRow()).toContain("req-1");
 });
