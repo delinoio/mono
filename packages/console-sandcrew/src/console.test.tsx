@@ -3926,6 +3926,17 @@ describe("chat view", () => {
     ).toBeTruthy();
   });
 
+  test("heads the transcript so that message headings skip no level", async () => {
+    renderConsole(chatPath);
+    const transcript = await screen.findByRole("region", {
+      name: "Transcript",
+    });
+    expect(
+      within(transcript).getByRole("heading", { level: 2 }).textContent,
+    ).toBe("Transcript");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
   test("answers a permission request with one button per option", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),

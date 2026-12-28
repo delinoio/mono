@@ -72,6 +72,44 @@ function remarkUniqueFootnoteIdentifiers() {
   };
 }
 
+/** The part of a hast node that the heading plugin reads and writes. */
+interface HastNode {
+  tagName?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
+/**
+ * Places the headings of one message below the `h2` heading of the transcript
+ * without skipped levels. The first heading becomes `h3`, a heading that the
+ * source nests under an earlier one goes one level below it, and any other
+ * heading returns to the level of its source sibling or parent.
+ */
+function rehypeMessageHeadings() {
+  return (tree: HastNode) => {
+    // The source levels of the open headings, outermost first.
+    const open: number[] = [];
+    const walk = (node: HastNode) => {
+      // The footnote section is not part of the outline of the message text.
+      if (node.properties?.dataFootnotes !== undefined) {
+        open.length = 0;
+      }
+      const source = /^h([1-6])$/.exec(node.tagName ?? "")?.[1];
+      if (source !== undefined) {
+        while (open.length > 0 && open[open.length - 1] >= Number(source)) {
+          open.pop();
+        }
+        open.push(Number(source));
+        node.tagName = `h${Math.min(2 + open.length, 6)}`;
+      }
+      for (const child of node.children ?? []) {
+        walk(child);
+      }
+    };
+    walk(tree);
+  };
+}
+
 const FootnoteLabelIdContext = createContext("");
 
 const transformUrl: UrlTransform = (url, key, node) => {
@@ -105,8 +143,8 @@ function MessageLink({ node, ...props }: ComponentProps<"a"> & ExtraProps) {
   return <a {...props} target="_blank" rel="noopener noreferrer" />;
 }
 
-/** Message headings stay below the headings of the page. */
-function MessageHeading({
+/** The footnote heading of a message, always the top level of its outline. */
+function FootnoteHeading({
   node: _node,
   ...props
 }: ComponentProps<"h3"> & { node?: unknown }) {
@@ -120,13 +158,6 @@ function MessageHeading({
   );
 }
 
-function MessageSubheading({
-  node: _node,
-  ...props
-}: ComponentProps<"h4"> & { node?: unknown }) {
-  return <h4 {...props} />;
-}
-
 function CodeBlock({
   node: _node,
   ...props
@@ -136,12 +167,8 @@ function CodeBlock({
 
 const COMPONENTS: Components = {
   a: MessageLink,
-  h1: MessageHeading,
-  h2: MessageHeading,
-  h3: MessageSubheading,
-  h4: MessageSubheading,
-  h5: MessageSubheading,
-  h6: MessageSubheading,
+  // `rehypeMessageHeadings` leaves no `h1` or `h2`.
+  h3: FootnoteHeading,
   pre: CodeBlock,
 };
 
@@ -178,6 +205,7 @@ export function Markdown({ text }: { text: string }) {
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkUniqueFootnoteIdentifiers]}
           remarkRehypeOptions={remarkRehypeOptions}
+          rehypePlugins={[rehypeMessageHeadings]}
           skipHtml
           urlTransform={transformUrl}
           components={COMPONENTS}

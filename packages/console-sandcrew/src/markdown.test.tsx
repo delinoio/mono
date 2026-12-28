@@ -54,6 +54,26 @@ describe("Markdown", () => {
     );
   });
 
+  test.each([
+    ["## Plan\n\n### Test", ["H3 Plan", "H4 Test"]],
+    ["# Plan\n\n## Test\n\n# Next", ["H3 Plan", "H4 Test", "H3 Next"]],
+    ["### Plan\n\n# Test", ["H3 Plan", "H3 Test"]],
+    ["# Plan\n\n### Test\n\n## Next", ["H3 Plan", "H4 Test", "H4 Next"]],
+    [
+      "# a\n## b\n### c\n#### d\n##### e",
+      ["H3 a", "H4 b", "H5 c", "H6 d", "H6 e"],
+    ],
+    ["> ## Quoted", ["H3 Quoted"]],
+    ["# Plan\n\nText[^n].\n\n[^n]: Note.", ["H3 Plan", "H3 Footnotes"]],
+  ])("keeps the heading levels of %j unskipped", (text, expected) => {
+    const { container } = render(<Markdown text={text} />);
+    expect(
+      [...container.querySelectorAll("h1, h2, h3, h4, h5, h6")].map(
+        (heading) => `${heading.tagName} ${heading.textContent}`,
+      ),
+    ).toEqual(expected);
+  });
+
   test("scopes generated footnote links to each message", () => {
     const { container } = render(
       <>

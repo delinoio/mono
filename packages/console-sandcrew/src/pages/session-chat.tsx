@@ -645,6 +645,8 @@ export function TranscriptView({
       className="chat"
       aria-label={t("chat.transcript.label")}
     >
+      {/* Message headings start at `h3`, below this level of the outline. */}
+      <h2 className="dui-sr-only">{t("chat.transcript.label")}</h2>
       {count === 0 ? (
         <p className="muted">{t("chat.transcript.empty")}</p>
       ) : (
