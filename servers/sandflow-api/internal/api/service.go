@@ -24,6 +24,7 @@ import (
 const Audience = "https://sandflow.api.delino.io"
 
 type Service struct {
+	Archive  RunArchive
 	Access   Directory
 	DB       *db.DB
 	Profiles *Profiles

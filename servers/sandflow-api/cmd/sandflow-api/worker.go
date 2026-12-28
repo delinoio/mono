@@ -9,6 +9,8 @@ import (
 	"errors"
 	"log/slog"
 	"os/exec"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -49,6 +51,10 @@ func workerEvent(line []byte) bool {
 // An unexpected exit stops the service so the supervisor replaces the pair.
 func supervise(ctx context.Context, path string, stop context.CancelFunc) (<-chan error, error) {
 	cmd := exec.CommandContext(ctx, path)
+	// Only the API reads and writes archived runs.
+	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(value string) bool {
+		return strings.HasPrefix(value, "R2_")
+	})
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, errors.New("worker log pipe failed")

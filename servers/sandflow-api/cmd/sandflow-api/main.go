@@ -76,6 +76,10 @@ func allowedOrigins(raw string) ([]string, error) {
 }
 
 func run(ctx context.Context, worker string, apiOnly bool) error {
+	archive, err := runArchive()
+	if err != nil {
+		return err
+	}
 	origins, err := allowedOrigins(setting("CORS_ORIGINS", "https://console.delino.io"))
 	if err != nil {
 		return err
@@ -115,7 +119,7 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 		return errors.New("database migration failed")
 	}
 	tokens := logtomachine.New(tokenURL, clientID, secret, sandrun.DefaultBaseURL, "sandrun:act-for-user")
-	s := &api.Service{DB: database, Profiles: api.NewProfiles(origin, tokens)}
+	s := &api.Service{DB: database, Archive: archive, Profiles: api.NewProfiles(origin, tokens)}
 	if directory := setting("ACCOUNTS_API_URL", ""); directory != "" {
 		if !validURL(directory) {
 			return errors.New("invalid Accounts URL")
@@ -141,6 +145,11 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 		if err != nil {
 			return err
 		}
+	}
+	if s.Archive != nil {
+		go s.ArchiveRuns(service)
+	} else {
+		slog.WarnContext(service, "sandflow_archive_unconfigured")
 	}
 	if s.Access != nil {
 		go s.ActivateProducts(service)

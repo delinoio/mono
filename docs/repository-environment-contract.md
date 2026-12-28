@@ -97,7 +97,7 @@ An authorized production operator can explicitly invoke [`$setup-infisical-dev p
 
 ## Workflow and assistant credentials
 
-[SandFlow](servers-sandflow-api-foundation.md) and [Lino](servers-lino-api-foundation.md) each need their own Postgres database and Logto application. Store the service credentials in `/servers/sandflow-api` and `/servers/lino-api`, respectively. Give SandFlow the delegated SandRun and SandCrew scopes and give Lino only the read-only SandCrew scope from the [authentication contract](repository-auth-contract.md). Do not put the machine credentials in a console or desktop build. Keep telemetry settings in each server's own folder.
+[SandFlow](servers-sandflow-api-foundation.md) and [Lino](servers-lino-api-foundation.md) each need their own Postgres database and Logto application. Store the service credentials in `/servers/sandflow-api` and `/servers/lino-api`, respectively. Configure the [private R2 run archive](servers-sandflow-api-foundation.md#run-archive-configuration) in the SandFlow folder. Give SandFlow the delegated SandRun and SandCrew scopes and give Lino only the read-only SandCrew scope from the [authentication contract](repository-auth-contract.md). Do not put the machine credentials in a console or desktop build. Keep telemetry settings in each server's own folder.
 
 ## Billing integration credentials
 
