@@ -39,6 +39,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/internal/requesttrace"
+	"github.com/delinoio/mono/servers/internal/usage"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/jobs"
@@ -53,6 +54,7 @@ type Extension func(r *Registry) error
 
 // Options configures the control plane.
 type Options struct {
+	Billing          *usage.Client
 	Directory        api.Directory
 	SandCrewClientID string
 	DB               *db.DB
@@ -171,6 +173,9 @@ func (r *Registry) OnOrganizationDeletion(h api.OrganizationDeletionHook) {
 // registerCore mounts the services of the core layer and its daily job.
 func registerCore(r *Registry) error {
 	s := r.Service
+	if s.Billing != nil {
+		r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "usage", RunFunc: func(ctx context.Context) error { return s.Billing.Run(ctx, s.DB.Pool) }})
+	}
 	if s.Directory != nil {
 		r.AddLeaseComponent(lease.ComponentFunc{ComponentName: "directory", RunFunc: s.DirectoryWorker})
 	}
@@ -198,7 +203,7 @@ func New(opts Options) (*App, error) {
 		opts.InstanceID = api.NewID()
 	}
 	svc := &api.Service{
-		Directory: opts.Directory, SandCrewClientID: opts.SandCrewClientID,
+		Billing: opts.Billing, Directory: opts.Directory, SandCrewClientID: opts.SandCrewClientID,
 		DB:           opts.DB,
 		Logger:       opts.Logger,
 		Now:          opts.Now,

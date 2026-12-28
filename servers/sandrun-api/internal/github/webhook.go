@@ -408,7 +408,13 @@ func (l *Layer) workflowJob(ctx context.Context, tx pgx.Tx, body []byte, o *outc
 		}
 		return scheduleSurplusCheck(ctx, tx, inst, req.ProfileID, false)
 	case "in_progress":
-		return l.jobInProgress(ctx, tx, inst, &ev, o)
+		if err := l.jobInProgress(ctx, tx, inst, &ev, o); err != nil {
+			return err
+		}
+		if o.runnerID != "" && o.result == webhook.ResultProcessed {
+			return l.chargeJob(ctx, tx, org, ev.WorkflowJob.ID)
+		}
+		return nil
 	case "completed":
 		return l.jobCompleted(ctx, tx, inst, &ev, o)
 	}
@@ -577,6 +583,9 @@ func (l *Layer) jobCompleted(ctx context.Context, tx pgx.Tx, inst *Installation,
 			started = r != nil
 			if r != nil && r.ProfileID == req.ProfileID && r.PoolKey == req.PoolKey {
 				end.RunnerID = r.ID
+				if err := l.chargeJob(ctx, tx, inst.OrganizationID, ev.WorkflowJob.ID); err != nil {
+					return err
+				}
 			}
 		}
 		if !started {
@@ -707,4 +716,16 @@ func (l *Layer) installationEvent(ctx context.Context, tx pgx.Tx, body []byte, o
 		l.svc.WorkChanged(org)
 	})
 	return nil
+}
+
+// chargeJob guards against different webhook delivery IDs for the same job.
+func (l *Layer) chargeJob(ctx context.Context, tx pgx.Tx, org string, job int64) error {
+	if l.svc.Billing == nil {
+		return nil
+	}
+	tag, err := tx.Exec(ctx, "INSERT INTO billed_jobs (organization_id,job_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", org, job)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	return l.svc.Billing.Record(ctx, tx, org, 1, 5000)
 }
