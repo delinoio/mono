@@ -6,11 +6,11 @@ Le propriétaire et les [administrateurs](/fr/guide/ownsand/organizations#roles)
 
 La liste des appareils dans la console et la commande `delino ownsand device list` affichent les états suivants :
 
-| État       | Signification                                                                                                                      |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| En ligne   | L’agent est connecté. L’appareil peut recevoir des bacs à sable si ses limites le permettent                                       |
-| Hors ligne | L’agent n’est pas connecté. Ses bacs à sable s’affichent comme **Inaccessibles** et l’appareil ne reçoit aucun nouveau bac à sable |
-| Supprimé   | L’appareil a été supprimé de l’organisation                                                                                        |
+| État       | Signification                                                                                                                     |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| En ligne   | L’agent est connecté. L’appareil peut recevoir des bacs à sable si ses limites le permettent                                      |
+| Hors ligne | L’agent n’est pas connecté. Ses bacs à sable s’affichent comme **Inaccessible** et l’appareil ne reçoit aucun nouveau bac à sable |
+| Supprimé   | L’appareil a été supprimé de l’organisation                                                                                       |
 
 OwnSand marque un appareil comme hors ligne lorsque sa connexion se ferme ou 45 secondes après le dernier message de l’agent. La page de l’appareil indique également la capacité de l’hôte, les systèmes d’exploitation invités pris en charge et l’heure du dernier contact.
 
@@ -24,12 +24,12 @@ Les limites correspondent au total des ressources que les bacs à sable de l’a
 2. Dans **Limites**, modifiez les valeurs.
 3. Sélectionnez **Enregistrer les limites**.
 
-| Limite                      | Signification                                                                                      |
-| --------------------------- | -------------------------------------------------------------------------------------------------- |
-| **Limite de vCPU**          | Nombre total de vCPU. Un même bac à sable ne peut jamais disposer de plus de vCPU que cette valeur |
-| **Limite de mémoire (Mio)** | Quantité totale de mémoire                                                                         |
-| **Limite de disque (Gio)**  | Taille totale des disques des bacs à sable                                                         |
-| **Surallocation de vCPU**   | De 100 % à 400 % par pas de 25 %. OwnSand peut allouer ce pourcentage de la limite de vCPU         |
+| Limite                           | Signification                                                                                      |
+| -------------------------------- | -------------------------------------------------------------------------------------------------- |
+| **Limite de vCPU**               | Nombre total de vCPU. Un même bac à sable ne peut jamais disposer de plus de vCPU que cette valeur |
+| **Limite de mémoire (Mio)**      | Quantité totale de mémoire                                                                         |
+| **Limite d’espace disque (Gio)** | Taille totale des disques des bacs à sable                                                         |
+| **Surallocation de vCPU**        | De 100 % à 400 % par pas de 25 %. OwnSand peut allouer ce pourcentage de la limite de vCPU         |
 
 - Choisissez des limites qui laissent suffisamment de mémoire et d’espace disque au système d’exploitation de l’appareil. OwnSand ne compare pas vos limites à la capacité de l’hôte.
 - Les instantanés et les images de base ne sont pas pris en compte dans la limite de disque, mais ils occupent de l’espace disque. En plus de la limite, OwnSand vérifie l’espace disque disponible indiqué par l’appareil.
@@ -58,7 +58,7 @@ La politique de l’organisation détermine la version que reçoivent les appare
 | Mode de mise à jour              | Effet                                                                                                                                        |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Suivre la version par défaut** | Les appareils installent la version par défaut choisie par OwnSand. Ce mode est celui par défaut. Il n’installe jamais de version antérieure |
-| **Imposer une version**          | Les appareils installent la version que vous indiquez, même si elle est antérieure                                                           |
+| **Épingler une version**         | Les appareils installent la version que vous indiquez, même si elle est antérieure                                                           |
 | **Suspendre les mises à jour**   | Les appareils conservent leur version actuelle                                                                                               |
 
 La version par défaut peut être antérieure à la dernière version publiée sur GitHub. Si une version est révoquée pour des raisons de sécurité, les appareils qui l’utilisent reçoivent la version par défaut, quel que soit le mode choisi.
@@ -100,12 +100,12 @@ Si vous utilisez les [variables d’environnement](/fr/guide/ownsand/agent#envir
 ## Supprimer un appareil {#remove}
 
 1. Dans la console, ouvrez **Appareils** et sélectionnez l’appareil.
-2. Dans **Supprimer l’appareil**, sélectionnez **Supprimer l’appareil**, puis confirmez.
+2. Dans **Retirer l’appareil**, sélectionnez **Retirer l’appareil**, puis confirmez.
 
 La suppression d’un appareil :
 
 - révoque ses identifiants ;
-- met fin à ses bacs à sable avec le motif **Appareil supprimé** ;
+- met fin à ses bacs à sable avec le motif **Appareil retiré** ;
 - supprime ses instantanés et les modèles qui les utilisent. Les instantanés exportés sont conservés, de même que ceux dont un autre appareil possède une copie ;
 - demande à l’agent de supprimer toutes ses données locales, y compris les images de base. Si l’appareil est hors ligne, l’agent effectue cette opération si l’appareil se reconnecte dans un délai d’un an.
 

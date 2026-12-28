@@ -122,6 +122,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `program interpreter is not available`                                                                        | 程序需要镜像中没有的共享库或解释器。请使用[更大的镜像](/zh-Hans/guide/ownsand/larger-linux-image) |
 | `the command could not start (permission-denied)`                                                             | 文件不可执行。请使用 `file write --mode 0755` 设置文件权限                                        |
 | `sandbox is not in a state that allows this request`                                                          | 沙箱已暂停或正在结束。如果已暂停，请恢复沙箱                                                      |
+| `Sandbox <id> is paused; waiting until it resumes. ...`                                                       | `sandbox exec` 正在等待已暂停的沙箱。请恢复沙箱，或按 Ctrl+C                                      |
 | `operation expired, or the caller's clock may be behind`、`operation ID is more than 5 minutes in the future` | 您的计算机与设备的时钟不同步。您的计算机时钟最多可以慢 15 分钟或快 5 分钟。请校正两者的时间       |
 | `write: parent directory does not exist`                                                                      | 先运行命令创建目录                                                                                |
 | `write: target is a directory`                                                                                | 提供文件的完整路径，而不是目录的路径                                                              |

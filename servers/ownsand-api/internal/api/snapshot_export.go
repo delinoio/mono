@@ -15,6 +15,7 @@ import (
 	"github.com/delinoio/mono/internal/backoff"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 )
@@ -164,8 +165,13 @@ func (s *Service) applyExportResult(ctx context.Context, info commandInfo, comma
 		// The snapshot is importable and billed from the reported sizes at
 		// once; the export verifier checks them against R2 after the upload
 		// URLs of the attempt expired (see export_verify.go).
-		if _, err := tx.Exec(ctx, "UPDATE snapshots SET export_state = $2, export_verified = false, export_verify_after = $3 WHERE snapshot_id = $1",
-			info.snapshotID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED), s.now().Add(s.exportVerifyDelay())); err != nil {
+		now := s.now()
+		resume, err := billing.ChargeExport(ctx, tx, info.orgID, now, sizes)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE snapshots SET export_state = $2, export_verified = false, export_verify_after = $3, storage_resume_at = $4 WHERE snapshot_id = $1",
+			info.snapshotID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED), now.Add(s.exportVerifyDelay()), resume); err != nil {
 			return err
 		}
 		outcome = &snapshotExportOutcome{snapshotID: info.snapshotID, commandID: commandID, parts: len(parts)}

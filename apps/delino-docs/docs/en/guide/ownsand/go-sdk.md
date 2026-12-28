@@ -157,6 +157,7 @@ One handle can run several commands and file operations at the same time.
 - An exit code other than 0 is a result, not an error.
 - If `Incomplete` is true, part of the output was lost.
 - If you cancel the context, or if `OnEvent` returns an error, `Exec` ends, but the command keeps running in the sandbox. Use `Timeout` to stop a command.
+- If the sandbox is paused, `Exec` waits until it resumes, your context ends or the sandbox ends. So does `AttachExec` for a command that has not ended. Set `OnPaused` to find out when the wait starts.
 
 To continue a command from another process, set `ExecID` to a UUID version 7 that you store. Then call `AttachExec` with this ID and the number of bytes that you already have. The device keeps the result and the last 8 MiB of each output stream for 10 minutes after the command ends.
 
