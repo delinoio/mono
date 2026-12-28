@@ -5,7 +5,7 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
 - **托管推理：** 由 Delino 运行网关。您的应用向 `https://gateway.api.delino.io` 发送请求，您提供自己的提供商密钥。
 - **Hybrid：** 由您自己的安装实例处理请求。您在 Gateway Cloud 中发布实例的策略，Gateway Cloud 接收实例的状态和总用量。
 
-您直接向模型提供商付费。预览期间，Gateway Cloud 不收取任何额外费用，也不需要结算账户。
+您直接向模型提供商付费。Gateway Cloud 对每次成功的模型请求收取 0.1 个积分。请在发送请求前[关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)。
 
 您需要一个 [Delino 账号](/zh-Hans/guide/accounts-billing/account)。
 

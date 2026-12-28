@@ -45,7 +45,7 @@ SandRun은 이미 기기를 여러 대 보유하고 있고 모든 기기를 모�
 
 ## 비용
 
-현재 버전의 SandRun은 무료입니다. SandRun이 만드는 샌드박스에는 OwnSand의 일반 [사용 요금](/ko/guide/accounts-billing/prices)이 부과됩니다. SandRun은 Delino 릴레이를 통해 샌드박스에 연결하므로 개발 세션의 명령어 출력과 파일 전송은 릴레이 데이터로 집계됩니다.
+SandRun은 SandRun 러너에서 시작하는 CI 작업당 5크레딧을 부과합니다. 작업을 실행하기 전에 [결제 계정을 연결하세요](/ko/guide/accounts-billing#set-up-billing). OwnSand는 SandRun이 만드는 샌드박스에 일반 [사용 요금](/ko/guide/accounts-billing/prices)을 적용합니다. SandRun은 Delino 릴레이를 통해 샌드박스에 연결하므로 개발 세션의 명령 출력과 파일 전송은 릴레이 데이터로 집계됩니다.
 
 ## 페이지 찾기
 

@@ -79,7 +79,7 @@ Die Person wird sofort zum Inhaber und Sie werden zum Administrator. Nur der neu
 Nur der Inhaber kann ein Abrechnungskonto löschen. Alle folgenden Bedingungen müssen erfüllt sein:
 
 - Die Schulden des Kontos betragen weniger als 0,01 USD (10 Credits).
-- Es ist keine Organisation verknüpft. Heben Sie die Verknüpfung für jede Organisation in der OwnSand-Konsole auf: Öffnen Sie **Einstellungen**, dann **Abrechnung & Nutzung** und wählen Sie **Verknüpfung mit Abrechnungskonto aufheben** aus. OwnSand sperrt Organisationen ohne Abrechnungskonto.
+- Es ist keine Organisation verknüpft. Geben Sie unter **Organisationen** für jede Organisation den jeweiligen Slug ein und wählen Sie **Verknüpfung mit Diensten aufheben**. Heben Sie die Verknüpfung mit OwnSand separat in der OwnSand-Konsole auf: Öffnen Sie **Einstellungen**, dann **Abrechnung und Nutzung** und wählen Sie **Verknüpfung mit Abrechnungskonto aufheben**. OwnSand sperrt Organisationen, die kein Abrechnungskonto haben.
 - Keine Aufladung wartet noch auf die Zahlungsbestätigung.
 
 Um das Abrechnungskonto zu löschen, öffnen Sie **Einstellungen**, wählen Sie **Abrechnungskonto löschen** aus und bestätigen Sie den Vorgang. Alle Mitglieder verlieren den Zugriff und die ausstehenden Einladungen werden ungültig. Laden Sie die benötigten Rechnungen herunter, bevor Sie das Abrechnungskonto löschen, da die Seiten des Kontos danach nicht mehr verfügbar sind.

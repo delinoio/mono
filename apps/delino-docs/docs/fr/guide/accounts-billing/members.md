@@ -79,7 +79,7 @@ La personne devient immédiatement propriétaire et vous devenez administrateur.
 Seul le propriétaire peut supprimer un compte de facturation. Toutes les conditions suivantes doivent être remplies :
 
 - La dette du compte est inférieure à 0,01 USD (10 crédits).
-- Aucune organisation n’est associée au compte. Dissociez chaque organisation dans la console OwnSand : ouvrez **Paramètres**, puis **Facturation et consommation**, et sélectionnez **Dissocier le compte de facturation**. OwnSand bloque toute organisation qui n’a pas de compte de facturation.
+- Aucune organisation n’est associée au compte. Dans **Organisations**, saisissez le slug de chaque organisation et sélectionnez **Dissocier les services**. Dissociez OwnSand séparément dans la console OwnSand : ouvrez **Paramètres**, puis **Facturation et utilisation**, et sélectionnez **Dissocier le compte de facturation**. OwnSand bloque toute organisation sans compte de facturation.
 - Aucune recharge n’est en attente de confirmation de paiement.
 
 Pour supprimer le compte de facturation, ouvrez **Paramètres**, sélectionnez **Supprimer le compte de facturation** et confirmez. Tous les membres perdent l’accès au compte et les invitations en attente cessent de fonctionner. Téléchargez les factures dont vous avez besoin avant de supprimer le compte de facturation, car ses pages ne seront plus accessibles après la suppression.

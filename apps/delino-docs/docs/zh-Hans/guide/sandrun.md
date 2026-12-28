@@ -45,7 +45,7 @@ SandRun 适合已经拥有几台机器、希望将所有机器用于各类工作
 
 ## 费用
 
-当前版本的 SandRun 不收取费用。对于 SandRun 创建的沙箱，OwnSand 按其常规[用量价格](/zh-Hans/guide/accounts-billing/prices)收费。SandRun 通过 Delino 中继访问沙箱，因此开发会话的命令输出和文件传输都计入中继流量。
+每个在 SandRun 运行器上启动的 CI 作业，SandRun 收取 5 个积分。请在运行作业前[关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)。对于 SandRun 创建的沙箱，OwnSand 按其常规[用量价格](/zh-Hans/guide/accounts-billing/prices)收费。SandRun 通过 Delino 中继访问沙箱，因此开发会话中的命令输出和文件传输均计入中继流量。
 
 ## 查找页面
 
