@@ -60,6 +60,8 @@ import {
 import {
   GitHubInstallOrganizationMismatchSchema,
   GitHubService,
+  type ListGitHubInstallationsResponse,
+  type UnlinkGitHubInstallationRequest,
 } from "@delino/sandrun-protos/v1/github_pb";
 import {
   AcceptInvitationResponseSchema,
@@ -3651,6 +3653,63 @@ describe("integrations", () => {
       }
     },
   );
+
+  test("names the current GitHub login in the unlink confirmation after a rename", async () => {
+    const mock = createMockTransport();
+    let login = "acme-robotics";
+    const unlinks: UnlinkGitHubInstallationRequest[] = [];
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const response = await mock.unary(method, ...args);
+        if (method.name === GitHubService.method.listGitHubInstallations.name) {
+          for (const installation of (
+            response.message as ListGitHubInstallationsResponse
+          ).installations) {
+            if (installation.installationId === MOCK_IDS.installation) {
+              installation.githubAccountLogin = login;
+            }
+          }
+        }
+        if (
+          method.name === GitHubService.method.unlinkGitHubInstallation.name
+        ) {
+          unlinks.push(args[3] as UnlinkGitHubInstallationRequest);
+        }
+        return response;
+      },
+    };
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport,
+    });
+    const installation = (
+      await screen.findByText("acme-robotics · Active")
+    ).closest("li")!;
+    await click(within(installation).getByRole("button", { name: "Unlink" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Unlink acme-robotics?",
+    });
+
+    login = "acme-renamed";
+    await refetch(queryClient);
+
+    const renamed = await screen.findByRole("alertdialog", {
+      name: "Unlink acme-renamed?",
+    });
+    expect(screen.queryByText("Unlink acme-robotics?")).toBeNull();
+    await click(
+      within(renamed).getByRole("button", {
+        name: "Unlink",
+      }),
+    );
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(unlinks).toEqual([
+      expect.objectContaining({
+        organizationId: MOCK_IDS.acme,
+        installationId: MOCK_IDS.installation,
+      }),
+    ]);
+  });
 
   function renderIntegrationPermissionFixture(unlinked = false) {
     const fixture = integrationPermissionFixture(

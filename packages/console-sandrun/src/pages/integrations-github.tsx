@@ -111,11 +111,14 @@ export function GitHubSection({
     data?.pages
       .flatMap((page) => page.installations)
       .findLast((installation) => installation.installationId === id);
-  const canUnlink =
-    admin &&
-    unlinking !== undefined &&
-    findInstallation(availableInstallations, unlinking.installationId) !==
-      undefined;
+  // The confirmation names the installation as the latest loaded list shows
+  // it, not the row snapshot taken at click time, so a renamed GitHub
+  // organization never appears under its former login.
+  const currentUnlinking =
+    unlinking === undefined
+      ? undefined
+      : findInstallation(availableInstallations, unlinking.installationId);
+  const canUnlink = admin && currentUnlinking !== undefined;
   const canChangeGroup =
     admin &&
     grouping !== undefined &&
@@ -267,10 +270,10 @@ export function GitHubSection({
         open={canUnlink}
         onOpenChange={(open) => !open && setUnlinking(undefined)}
         title={
-          unlinking === undefined
+          currentUnlinking === undefined
             ? t("integrations.github.unlinkDialog.titleUnnamed")
             : t("integrations.github.unlinkDialog.title", {
-                name: unlinking.githubAccountLogin,
+                name: currentUnlinking.githubAccountLogin,
               })
         }
         description={t("integrations.github.unlinkDialog.description")}
