@@ -102,7 +102,7 @@
   "setup.workerHint": "关闭此窗口后，任务仍会继续运行。",
   "setup.checking": "正在检查这台计算机…",
   "setup.organization": "选择工作区",
-  "setup.warning": "登录 Delino Console 即可获得个人组织。如需使用团队组织，请向所有者申请 OwnSand、SandRun 和 SandCrew 的访问权限。其他 OwnSand 成员也可以访问共享沙箱。",
+  "setup.warning": "登录 Delino Console 后，系统会创建您的个人组织。如需使用团队组织，请向该组织的所有者申请 OwnSand、SandRun 和 SandCrew 的访问权限。该组织的其他 OwnSand 成员也可以使用其沙箱。",
   "setup.billing": "关联结算账户",
   "setup.billingHelp": "使用 OwnSand 需要在 Delino Accounts 中拥有有效订阅，且账户余额大于零。",
   "setup.installing": "正在安装 OwnSand…",

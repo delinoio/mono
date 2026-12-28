@@ -6,7 +6,7 @@ Después de [configurar el equipo](/es/guide/lino/computer), seleccione una fuen
 
 En **Tareas**, confirme la condición y la próxima comprobación. Compare la última comprobación satisfactoria con los posibles vacíos del historial. Una comprobación fallida no demuestra que nada haya cambiado. Si una comprobación se retrasa, revise la conectividad del dispositivo y los límites diarios. Durante una interrupción del servicio, es posible que siga apareciendo un resultado anterior.
 
-Abra **Resumen informativo** para examinar las pruebas de los cambios relevantes. Marcar un elemento como leído no elimina las pruebas ni autoriza ninguna acción. Los elementos urgentes pueden generar notificaciones de escritorio. Configure el horario de silencio en hora local en **Configuración**.
+Abra **Resumen** para examinar las pruebas de los cambios relevantes. Marcar un elemento como leído no elimina las pruebas ni autoriza ninguna acción. Los elementos urgentes pueden generar notificaciones de escritorio. Configure el horario de silencio en hora local en **Configuración**.
 
 ## Controlar el trabajo
 

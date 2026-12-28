@@ -4,7 +4,7 @@ Open [DeliDev releases](https://github.com/delinoio/mono/releases?q=delidev&expa
 
 ## Choose a desktop installer
 
-- **macOS:** Choose the `arm64` disk image for Apple silicon or `x64` for Intel. Open the `.dmg`, copy DeliDev to Applications and open the copy. The `.app.tar.gz` archive is for updates.
+- **macOS:** Choose the `arm64` disk image for Apple silicon or `x64` for Intel. Open the `.dmg`, copy DeliDev to Applications and open the copy. The `.app.tar.gz` archive is for updates. DeliDev needs macOS 13 or later.
 - **Windows x64:** Run the installer ending in `setup.exe`. It installs for your user account without administrator rights.
 - **Linux x64:** Open the `.deb` or `.rpm` with your package manager. For a standalone copy, download the AppImage, mark it executable in the file properties and open it.
 

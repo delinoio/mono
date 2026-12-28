@@ -102,7 +102,7 @@
   "setup.workerHint": "Les tâches continuent de s’exécuter après la fermeture de cette fenêtre.",
   "setup.checking": "Vérification de cet ordinateur…",
   "setup.organization": "Choisir un espace de travail",
-  "setup.warning": "Connectez-vous à Delino Console pour accéder à votre organisation personnelle. Pour travailler en équipe, demandez au propriétaire de vous donner accès à OwnSand, SandRun et SandCrew. Les autres membres de OwnSand peuvent accéder aux bacs à sable partagés.",
+  "setup.warning": "Delino Console crée votre organisation personnelle lorsque vous vous connectez. Pour utiliser une organisation d’équipe, demandez à son propriétaire l’accès à OwnSand, SandRun et SandCrew. Les autres membres OwnSand de l’organisation peuvent utiliser ses bacs à sable.",
   "setup.billing": "Associer un compte de facturation",
   "setup.billingHelp": "OwnSand nécessite un abonnement actif et un solde positif dans Delino Accounts.",
   "setup.installing": "Installation d’OwnSand…",

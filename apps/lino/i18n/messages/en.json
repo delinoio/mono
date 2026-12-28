@@ -23,7 +23,7 @@
   "auth.welcome": "Meet Lino",
   "auth.intro": "Save something for later, find it from a clue or ask Lino to keep an eye on it.",
   "auth.signIn": "Sign in with Delino",
-  "auth.continueInBrowser": "Complete the login in your browser.",
+  "auth.continueInBrowser": "Complete sign-in in your browser.",
   "auth.signOut": "Sign out",
   "auth.disabled": "Sign-in is unavailable in this build. Install a configured version of Lino.",
   "auth.failed": "Sign-in failed. Please try again.",

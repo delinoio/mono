@@ -1,6 +1,6 @@
 # Tâches et synthèses
 
-Après avoir [configuré votre ordinateur](/fr/guide/lino/computer), sélectionnez une source enregistrée dans **Chat**. Demandez un rappel en précisant la date et l’heure, ou indiquez à Lino une condition, un intervalle de vérification et une date de fin. Par exemple : « Consulte la page publique de l’événement chaque matin jusqu’à vendredi. Préviens-moi si le lieu change. » Pour obtenir des informations à jour, vous devez utiliser un fournisseur disposant d’outils de lecture. Lorsqu’un rappel se déclenche, aucun tour de modèle supplémentaire n’est nécessaire.
+Après avoir [configuré votre ordinateur](/fr/guide/lino/computer), sélectionnez une source enregistrée dans **Discussion**. Demandez un rappel en précisant la date et l’heure, ou indiquez à Lino une condition, un intervalle de vérification et une date de fin. Par exemple : « Consulte la page publique de l’événement chaque matin jusqu’à vendredi. Préviens-moi si le lieu change. » Pour obtenir des informations à jour, vous devez utiliser un fournisseur disposant d’outils de lecture. Lorsqu’un rappel se déclenche, aucun tour de modèle supplémentaire n’est nécessaire.
 
 ## Vérifier ce qui s’est passé
 
