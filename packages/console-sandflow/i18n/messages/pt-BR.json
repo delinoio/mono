@@ -21,6 +21,7 @@
   "organization": "Organização",
   "profile": "Perfil de executor Linux",
   "profileRequired": "Selecione um perfil de executor Linux para salvar.",
+  "profileUnavailable": "Este perfil de executor Linux não está mais disponível. Selecione outro perfil de executor Linux para salvar.",
   "vendor": "Agente",
   "profileHint": "Permita o perfil no SandCrew para usar agentes. O TypeScript requer SJE no sandbox.",
   "triggers": "Gatilhos",

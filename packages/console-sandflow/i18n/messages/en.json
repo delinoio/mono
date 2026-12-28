@@ -21,6 +21,7 @@
   "organization": "Organization",
   "profile": "Linux runner profile",
   "profileRequired": "Select a Linux runner profile to save.",
+  "profileUnavailable": "This Linux runner profile is no longer available. Select another Linux runner profile to save.",
   "vendor": "Agent",
   "profileHint": "Allow the profile in SandCrew for agent work. TypeScript requires SJE in the sandbox.",
   "triggers": "Triggers",

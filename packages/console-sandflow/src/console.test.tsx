@@ -313,6 +313,92 @@ test.each([
   },
 );
 
+test("requires a listed profile when the saved profile is no longer available", async () => {
+  const saved: string[] = [];
+  const workflow = create(WorkflowSchema, {
+    ...savedWorkflow("one", "Check"),
+    runnerProfileId: "removed",
+  });
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [workflow] }),
+    listRunnerProfiles: () => ({
+      profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+    }),
+    listRuns: () => ({ runs: [] }),
+    saveWorkflow: ({ workflow: next }) => {
+      saved.push(next?.runnerProfileId ?? "");
+      return {
+        workflow: create(WorkflowSchema, {
+          ...workflow,
+          runnerProfileId: next?.runnerProfileId ?? "",
+          revision: 2,
+        }),
+      };
+    },
+  });
+  await screen.findByRole("heading", { name: "Check" });
+  fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+  const select = (await screen.findByLabelText(
+    messages.profile,
+  )) as HTMLSelectElement;
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  const message = await screen.findByText(messages.profileUnavailable);
+  // The removed ID is not offered as a valid selection.
+  expect(select.value).toBe("");
+  expect(
+    Array.from(select.options).some((option) => option.value === "removed"),
+  ).toBe(false);
+  expect(select.getAttribute("aria-invalid")).toBe("true");
+  expect(select.getAttribute("aria-describedby")).toBe(message.id);
+  expect(save.disabled).toBe(true);
+  expect(save.getAttribute("aria-describedby")).toBe(message.id);
+  fireEvent.submit(save.closest("form") as HTMLFormElement);
+  await act(async () => {});
+  expect(saved).toEqual([]);
+
+  enter(messages.profile, "linux");
+  expect(screen.queryByText(messages.profileUnavailable)).toBeNull();
+  expect(save.disabled).toBe(false);
+  fireEvent.click(save);
+  await waitFor(() => expect(saved).toEqual(["linux"]));
+});
+
+test.each(["more pages", "failed read"])(
+  "keeps the saved profile ID while its absence is unproven (%s)",
+  async (reason) => {
+    const workflow = create(WorkflowSchema, {
+      ...savedWorkflow("one", "Check"),
+      runnerProfileId: "later-page",
+    });
+    mount(<Workflows organizationId="studio" />, {
+      listWorkflows: () => ({ workflows: [workflow] }),
+      listRunnerProfiles: () => {
+        if (reason === "failed read")
+          throw new ConnectError("profiles offline", Code.Unavailable);
+        return {
+          profiles: [{ runnerProfileId: "linux", name: "Linux dev" }],
+          nextPageToken: "next",
+        };
+      },
+      listRuns: () => ({ runs: [] }),
+    });
+    await screen.findByRole("heading", { name: "Check" });
+    fireEvent.click(screen.getByRole("button", { name: messages.edit }));
+    await screen.findByText(
+      reason === "failed read" ? /profiles offline/ : "Linux dev",
+    );
+    const select = screen.getByLabelText(messages.profile) as HTMLSelectElement;
+    expect(select.value).toBe("later-page");
+    expect(screen.queryByText(messages.profileUnavailable)).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: messages.save }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  },
+);
+
 test("brings a blank name or a failed save into view", async () => {
   const revealed: Element[] = [];
   const original = Element.prototype.scrollIntoView;

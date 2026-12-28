@@ -354,8 +354,21 @@ function Editor({
   const eventNameField = useRef<HTMLDivElement>(null);
   const eventNameInput = useRef<HTMLInputElement>(null);
   const profileRequiredId = useId();
+  // The server checks only the syntax of a profile ID, so a removed profile
+  // would save. When every page of the list has loaded and the draft's profile
+  // is absent, the profile is gone. Until then, and after a failed read, the
+  // absence is unproven and the ID stays selectable.
+  const profiles = useContextOptions(draft.organizationId);
+  const profileUnavailable = Boolean(
+    draft.organizationId &&
+    draft.runnerProfileId &&
+    profiles.list.isSuccess &&
+    !profiles.list.hasNextPage &&
+    !profiles.options.some(([id]) => id === draft.runnerProfileId),
+  );
+  const profileUnavailableId = useId();
   // Save stays disabled without a profile, so the form says why.
-  const profileMissing = !draft.runnerProfileId;
+  const profileMissing = !draft.runnerProfileId || profileUnavailable;
   const nameField = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const saveError = useRef<HTMLDivElement>(null);
@@ -429,7 +442,7 @@ function Editor({
       className="stack"
       onSubmit={(event) => {
         event.preventDefault();
-        if (save.isPending || conflicted) return;
+        if (save.isPending || conflicted || profileMissing) return;
         if (nameTooLong || nameBlank) {
           // An error from an earlier attempt does not describe this draft.
           save.reset();
@@ -540,6 +553,8 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
           <ContextPicker
             organizationId={draft.organizationId}
             value={draft.runnerProfileId}
+            unavailable={profileUnavailable}
+            unavailableId={profileUnavailableId}
             onChange={(runnerProfileId) => update({ runnerProfileId })}
           />
           <label>
@@ -615,14 +630,20 @@ options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
         </div>
       )}
       <div className="stack compact">
-        {profileMissing && (
+        {!draft.runnerProfileId && (
           <small id={profileRequiredId}>{t("profileRequired")}</small>
         )}
         <div>
           <Button
             type="submit"
             disabled={save.isPending || profileMissing || conflicted}
-            aria-describedby={profileMissing ? profileRequiredId : undefined}
+            aria-describedby={
+              profileUnavailable
+                ? profileUnavailableId
+                : profileMissing
+                  ? profileRequiredId
+                  : undefined
+            }
           >
             {t("save")}
           </Button>
@@ -666,16 +687,8 @@ function reveal(target: HTMLElement | null, content: HTMLElement | null) {
   content?.scrollIntoView({ block: "nearest" });
 }
 
-function ContextPicker({
-  organizationId,
-  value,
-  onChange,
-}: {
-  organizationId?: string;
-  value: string;
-  onChange(id: string): void;
-}) {
-  const { t } = useI18n();
+// Lists the organizations, or the runner profiles of one organization.
+function useContextOptions(organizationId?: string) {
   const disabled = organizationId === "";
   const list = useInfiniteQuery(
     methods.listRunnerProfiles,
@@ -692,20 +705,41 @@ function ContextPicker({
           ? page.profiles.map((p) => [p.runnerProfileId, p.name])
           : page.organizations.map((o) => [o.organizationId, o.name]),
       ) ?? []);
+  return { disabled, list, options };
+}
+
+function ContextPicker({
+  organizationId,
+  value,
+  unavailable = false,
+  unavailableId,
+  onChange,
+}: {
+  organizationId?: string;
+  value: string;
+  // The value names a profile that the loaded list no longer has.
+  unavailable?: boolean;
+  unavailableId?: string;
+  onChange(id: string): void;
+}) {
+  const { t } = useI18n();
+  const { disabled, list, options } = useContextOptions(organizationId);
   return (
     <div className="stack compact">
       <label>
         {t(organizationId === undefined ? "organization" : "profile")}
         <select
           disabled={disabled}
-          value={value}
+          value={unavailable ? "" : value}
           required
+          aria-invalid={unavailable ? true : undefined}
+          aria-describedby={unavailable ? unavailableId : undefined}
           onChange={(e) => onChange(e.target.value)}
         >
           <option value="">
             {t(!disabled && list.isLoading ? "loading" : "select")}
           </option>
-          {value && !options.some(([id]) => id === value) && (
+          {value && !unavailable && !options.some(([id]) => id === value) && (
             <option value={value}>{value}</option>
           )}
           {options.map(([id, name]) => (
@@ -715,6 +749,11 @@ function ContextPicker({
           ))}
         </select>
       </label>
+      {unavailable && (
+        <small id={unavailableId} className="field-error" role="status">
+          {t("profileUnavailable")}
+        </small>
+      )}
       {!disabled && (
         <>
           <Problem error={list.error} />
