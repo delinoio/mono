@@ -24,6 +24,10 @@ import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { createQueryClient, PAGE_SIZE } from "../src/api.ts";
 import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 import {
+  API_KEY_DISPLAY_FIXTURE,
+  apiKeyDisplayFixtures,
+} from "./api-key-display-fixture.ts";
+import {
   API_KEY_REVOKE_FIXTURE,
   apiKeyRevokeFixtures,
   withApiKeyCollision,
@@ -212,6 +216,13 @@ export function createMockQueryClient() {
 }
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
+  if (sessionStorage.getItem(API_KEY_DISPLAY_FIXTURE) === "enabled") {
+    return createSettingsMock({
+      ...options,
+      apiKeyFixtures: apiKeyDisplayFixtures(),
+    });
+  }
+
   if (sessionStorage.getItem(API_KEY_REVOKE_FIXTURE) === "enabled") {
     return withApiKeyCollision(
       createSettingsMock({
