@@ -525,6 +525,56 @@ describe("transcript", () => {
     expect(isTurnRunning(t)).toBe(true);
   });
 
+  test("keeps the tool calls of a previous bridge when an ID is reused", () => {
+    const t = buildTranscript(
+      events(
+        {
+          case: "toolCall",
+          value: {
+            toolCallId: "t1",
+            title: "Read file",
+            kind: ToolKind.READ,
+            status: ToolCallStatus.COMPLETED,
+            rawOutput: "old output",
+          },
+        },
+        {
+          case: "turnEnded",
+          value: { stopReason: StopReason.END_TURN },
+        },
+        { case: "hello", value: {} },
+        {
+          case: "toolCall",
+          value: {
+            toolCallId: "t1",
+            title: "Next file",
+            kind: ToolKind.READ,
+            status: ToolCallStatus.PENDING,
+          },
+        },
+        {
+          case: "toolCallUpdate",
+          value: { toolCallId: "t1", status: ToolCallStatus.IN_PROGRESS },
+        },
+      ),
+    );
+    expect(t.items.map((i) => i.kind)).toEqual([
+      ChatItemKind.ToolCall,
+      ChatItemKind.TurnEnded,
+      ChatItemKind.ToolCall,
+    ]);
+    expect(t.items[0]).toMatchObject({
+      title: "Read file",
+      status: ToolCallStatus.COMPLETED,
+      rawOutput: "old output",
+    });
+    expect(t.items[2]).toMatchObject({
+      title: "Next file",
+      status: ToolCallStatus.IN_PROGRESS,
+      rawOutput: "",
+    });
+  });
+
   test("closes the permission requests of a previous bridge at hello", () => {
     const t = buildTranscript(
       events(

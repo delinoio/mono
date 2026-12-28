@@ -462,6 +462,10 @@ export function buildTranscript(
         // requests that the previous process left open, so the API rejects an
         // answer to them: close each one as cancelled instead of leaving its
         // buttons actionable. A request that follows the hello is not affected.
+        // Tool call IDs are scoped to one bridge process, so a later tool call
+        // that reuses an ID must add a new item and must not overwrite or
+        // inherit the output of the earlier process's tool call.
+        toolCalls.clear();
         for (const [id, item] of permissions) {
           if (item.response !== undefined) continue;
           const next: PermissionItem = {
