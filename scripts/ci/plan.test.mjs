@@ -366,6 +366,7 @@ test("files that tooling tests read select those tests", async (t) => {
   const delidevRelease = "scripts/ci/delidev-release.test.mjs";
   const workspaceNode = "scripts/ci/workspace-node.test.mjs";
   const qaMobile = "scripts/dev/qa-mobile.test.mjs";
+  const planner = "scripts/ci/plan.test.mjs";
   for (const [path, expected] of [
     [
       ".github/workflows/lino-desktop.yml",
@@ -382,6 +383,10 @@ test("files that tooling tests read select those tests", async (t) => {
       [workflows, "scripts/ci/e2e-summary-cache-outcome.test.mjs"],
     ],
     [".github/workflows/ci-delidev.yml", [workflows, delidevRelease]],
+    [".github/workflows/ci-rust.yml", [workflows, planner]],
+    ["servers/sandflow-api/worker/build.rs", [planner]],
+    ["oss-servers/gateway/packaging/dependencies.test.mjs", [planner]],
+    ["cmds/ownsand-agent/images/linux/kernelcache_test.go", [planner]],
     [
       "apps/delidev/src-tauri/tauri.conf.json",
       [
@@ -398,14 +403,16 @@ test("files that tooling tests read select those tests", async (t) => {
       "apps/lino/src-tauri/tauri.conf.json",
       ["scripts/ci/native-version.test.mjs"],
     ],
-    ["servers/accounts-api/scripts/dev.mjs", [workspaceNode]],
-    ["servers/lino-api/scripts/dev.mjs", [workspaceNode]],
-    ["servers/sandflow-api/scripts/dev.mjs", [workspaceNode]],
-    ["servers/sandflow-api/scripts/worker.mjs", [workspaceNode]],
-    ["apps/delidev/third-party-licenses.mjs", [workspaceNode]],
-    ["servers/ownsand-api/scripts/dev.mjs", [workspaceNode]],
-    ["servers/sandrun-api/scripts/dev.mjs", [workspaceNode]],
-    ["oss-servers/gateway/dev/dev.mjs", [workspaceNode]],
+    ["servers/accounts-api/scripts/dev.mjs", [planner, workspaceNode]],
+    ["servers/lino-api/scripts/dev.mjs", [planner, workspaceNode]],
+    ["servers/sandflow-api/scripts/dev.mjs", [planner, workspaceNode]],
+    ["servers/sandcrew-api/scripts/dev.mjs", [planner]],
+    ["servers/sandflow-api/scripts/worker.mjs", [planner, workspaceNode]],
+    ["apps/delidev/third-party-licenses.mjs", [planner, workspaceNode]],
+    ["servers/ownsand-api/scripts/dev.mjs", [planner, workspaceNode]],
+    ["servers/sandrun-api/scripts/dev.mjs", [planner, workspaceNode]],
+    ["oss-servers/gateway/dev/dev.mjs", [planner, workspaceNode]],
+    ["servers/internal/devlauncher/launcher.mjs", [planner, workspaceNode]],
     ["apps/delidev/src-tauri/entitlements/helper.plist", [delidevRelease]],
     ["apps/console/e2e/mobile/delidev.mjs", [qaMobile]],
     ["apps/console/e2e/mobile/lino.mjs", [qaMobile]],
@@ -489,12 +496,12 @@ test("the modules that the server launchers import select their tests", (t) => {
   for (const path of new Set(shared)) {
     const f = fixture(t);
     f.write(path);
-    assert.ok(
-      plan(f.cwd, f.base, f.commit()).fixtureTests.includes(
-        "scripts/ci/workspace-node.test.mjs",
-      ),
-      path,
-    );
+    const selected = plan(f.cwd, f.base, f.commit()).fixtureTests;
+    for (const test of [
+      "scripts/ci/plan.test.mjs",
+      "scripts/ci/workspace-node.test.mjs",
+    ])
+      assert.ok(selected.includes(test), `${path}: ${test}`);
   }
 });
 
@@ -2315,6 +2322,9 @@ test("CI workflow changes select only their own suites and wiring tests", (t) =>
           "scripts/ci/e2e-summary-cache-outcome.test.mjs",
         );
       }
+      // The planner tests check the Go test command of this workflow.
+      if (suite === "rust")
+        expected.fixtureTests.push("scripts/ci/plan.test.mjs");
       if (name === "ci-tooling") expected.fixtureTests = [];
       assert.deepEqual(plan(f.cwd, base, head), expected, path);
       base = head;

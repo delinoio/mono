@@ -79,6 +79,10 @@ const changesetInputs = new Set([
 // Files that select fixed tooling tests in addition to what the rules of
 // `planFixtures` select, because those tests read them.
 const workspaceNodeTest = "scripts/ci/workspace-node.test.mjs";
+// The planner tests compare the hand-written input lists of this module with
+// the files that they mirror, so a change to one of those files runs them.
+const plannerTest = "scripts/ci/plan.test.mjs";
+const launcherTests = [plannerTest, workspaceNodeTest];
 const fixtureTestInputs = new Map([
   [".github/workflows/lino-desktop.yml", ["scripts/ci/lino-release.test.mjs"]],
   [".github/workflows/ci-lino.yml", ["scripts/ci/lino-release.test.mjs"]],
@@ -93,6 +97,12 @@ const fixtureTestInputs = new Map([
     ["scripts/ci/e2e-summary-cache-outcome.test.mjs"],
   ],
   [".github/workflows/ci-delidev.yml", ["scripts/ci/delidev-release.test.mjs"]],
+  // The Go test command of the SandFlow worker job.
+  [".github/workflows/ci-rust.yml", [plannerTest]],
+  // The schemas that the SandFlow worker compiles.
+  ["servers/sandflow-api/worker/build.rs", [plannerTest]],
+  // The modules that the Gateway dependency test imports.
+  ["oss-servers/gateway/packaging/dependencies.test.mjs", [plannerTest]],
   [
     "apps/delidev/src-tauri/tauri.conf.json",
     [
@@ -107,19 +117,21 @@ const fixtureTestInputs = new Map([
   ],
   // The Node.js version guard test runs these entry points.
   ["scripts/ci/imported-skills.mjs", [workspaceNodeTest]],
-  ["servers/accounts-api/scripts/dev.mjs", [workspaceNodeTest]],
-  ["servers/lino-api/scripts/dev.mjs", [workspaceNodeTest]],
-  ["servers/sandflow-api/scripts/dev.mjs", [workspaceNodeTest]],
-  ["servers/sandflow-api/scripts/worker.mjs", [workspaceNodeTest]],
-  ["apps/delidev/third-party-licenses.mjs", [workspaceNodeTest]],
-  ["servers/ownsand-api/scripts/dev.mjs", [workspaceNodeTest]],
-  ["servers/sandrun-api/scripts/dev.mjs", [workspaceNodeTest]],
+  ["servers/accounts-api/scripts/dev.mjs", launcherTests],
+  ["servers/lino-api/scripts/dev.mjs", launcherTests],
+  ["servers/sandflow-api/scripts/dev.mjs", launcherTests],
+  // The Node.js version guard test does not run this launcher.
+  ["servers/sandcrew-api/scripts/dev.mjs", [plannerTest]],
+  ["servers/sandflow-api/scripts/worker.mjs", launcherTests],
+  ["apps/delidev/third-party-licenses.mjs", launcherTests],
+  ["servers/ownsand-api/scripts/dev.mjs", launcherTests],
+  ["servers/sandrun-api/scripts/dev.mjs", launcherTests],
   // The modules that the Go server entry points import.
-  ["servers/internal/devlauncher/env.mjs", [workspaceNodeTest]],
-  ["servers/internal/devlauncher/group.mjs", [workspaceNodeTest]],
-  ["servers/internal/devlauncher/launcher.mjs", [workspaceNodeTest]],
+  ["servers/internal/devlauncher/env.mjs", launcherTests],
+  ["servers/internal/devlauncher/group.mjs", launcherTests],
+  ["servers/internal/devlauncher/launcher.mjs", launcherTests],
   // The launcher that the lino-api and sandflow-api entry points import.
-  ["oss-servers/gateway/dev/dev.mjs", [workspaceNodeTest]],
+  ["oss-servers/gateway/dev/dev.mjs", launcherTests],
   // The DeliDev release tests require this file.
   [
     "apps/delidev/src-tauri/entitlements/helper.plist",
@@ -156,6 +168,10 @@ const realApiSuiteInput =
 const envLoaderInput =
   /^servers\/(?:accounts|ownsand)-api\/internal\/config\/(?![^/]*_test\.go$)[^/]+\.go$/;
 
+// The Go tests of the OwnSand image scripts. The planner tests check that the
+// scripts that they run select the Go checks.
+const imageScriptTest = /^cmds\/ownsand-agent\/images\/linux\/[^/]+_test\.go$/;
+
 // Publish only fixed test paths. A shared or unknown tooling input selects
 // the complete suite, even if another file selected a narrower set.
 function planFixtures(paths) {
@@ -164,6 +180,7 @@ function planFixtures(paths) {
     for (const test of fixtureTestInputs.get(path) ?? []) tests.add(test);
     if (nativeVersionInput.test(path))
       tests.add("scripts/ci/native-version.test.mjs");
+    if (imageScriptTest.test(path)) tests.add(plannerTest);
     if (realApiSuiteInput.test(path) || envLoaderInput.test(path))
       tests.add("scripts/ci/turbo-env.test.mjs");
     if (
