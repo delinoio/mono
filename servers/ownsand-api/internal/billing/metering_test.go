@@ -1855,3 +1855,35 @@ func eventuallyWithin(t testing.TB, budget time.Duration, what string, cond func
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestStorageMinimumSamplingBoundary(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0)
+	ctx := t.Context()
+	const id = "0190f3a4-0000-7000-8000-0000000000a1"
+	insertSnapshot(t, f.db, org1, id, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED, gib, gib)
+	if err := f.db.InTx(ctx, func(tx pgx.Tx) error {
+		resume, err := billing.ChargeExport(ctx, tx, org1, t0.Add(4*time.Minute), []int64{gib, gib})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "UPDATE snapshots SET storage_resume_at=$2 WHERE snapshot_id=$1", id, resume)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m := f.metering(nil)
+	for _, tc := range []struct {
+		delta time.Duration
+		want  int64
+	}{{0, 2 * gib * 86400}, {24*time.Hour - billing.WindowLength, 0}, {24 * time.Hour, 2 * gib * 300}} {
+		at := t0.Add(tc.delta)
+		f.clock.Set(at)
+		if ok, err := m.SampleStorage(ctx); !ok || err != nil {
+			t.Fatalf("sample: %v %v", ok, err)
+		}
+		if got := f.counter(t, org1, r2, at); got != tc.want {
+			t.Fatalf("at %s got %d want %d", at, got, tc.want)
+		}
+	}
+}

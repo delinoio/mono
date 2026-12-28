@@ -274,6 +274,8 @@ Status: the control plane meters calls with this classification, serves `Billing
 
 Automatic pause and resume run under the control plane lease. After a handover, the worker selects targets again from current billing and sandbox state. See [Suspension and resume](servers-ownsand-api-foundation.md#suspension-and-resume).
 
+The R2 storage quantity includes the first 24 hours of a new export in its completion window. Later samples exclude those windows.
+
 RPC classification: the control plane counts each public RPC that is authenticated and ends with an OK status in its class. Rejected calls are never billed.
 
 | Service               | Class A (4,500 credits / million calls)                                                                                                   | Class B (360 credits / million calls)                                       | Not billed                                                     |
