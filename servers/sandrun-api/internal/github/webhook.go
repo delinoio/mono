@@ -568,26 +568,25 @@ func (l *Layer) jobCompleted(ctx context.Context, tx pgx.Tx, inst *Installation,
 		}
 	}
 	o.requestID = req.ID
-	if !work.RequestTerminal(req.State) {
-		// GitHub documents no field that tells that a job never started, so
-		// SandRun decides: the job started when SandRun bound it to a runner, or
-		// when the completed event names a SandRun runner of the pool (the
-		// in_progress delivery was lost or came late).
-		started := req.State == sandrunv1.RequestState_REQUEST_STATE_RUNNING
-		end := work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_ENDED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED}
-		if !started {
-			r, err := l.sandRunRunner(ctx, tx, inst, ev.WorkflowJob.RunnerName)
-			if err != nil {
+	terminal := work.RequestTerminal(req.State)
+	// A completion can confirm a missed start even after the queue sweep
+	// expired the request. Bill that assignment without reopening the request.
+	started := req.State == sandrunv1.RequestState_REQUEST_STATE_RUNNING
+	end := work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_ENDED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED}
+	if !started && (!terminal || l.svc.Billing != nil) {
+		r, err := l.sandRunRunner(ctx, tx, inst, ev.WorkflowJob.RunnerName)
+		if err != nil {
+			return err
+		}
+		started = r != nil
+		if r != nil && r.ProfileID == req.ProfileID && r.PoolKey == req.PoolKey {
+			end.RunnerID = r.ID
+			if err := l.chargeJob(ctx, tx, inst.OrganizationID, ev.WorkflowJob.ID); err != nil {
 				return err
 			}
-			started = r != nil
-			if r != nil && r.ProfileID == req.ProfileID && r.PoolKey == req.PoolKey {
-				end.RunnerID = r.ID
-				if err := l.chargeJob(ctx, tx, inst.OrganizationID, ev.WorkflowJob.ID); err != nil {
-					return err
-				}
-			}
 		}
+	}
+	if !terminal {
 		if !started {
 			end = work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_CANCELED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE}
 		}
