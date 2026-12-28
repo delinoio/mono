@@ -51,6 +51,7 @@
   "input": "Eingabe (JSON)",
   "invalidJson": "Geben Sie gültiges JSON ein.",
   "inputTooLarge": "Die Eingabe ist in UTF-8 länger als 65.536 Byte. Kürzen Sie sie, um eine Ausführung zu starten.",
+  "eventInputTooLarge": "Die Ereignisdaten sind in UTF-8 länger als 65.536 Byte. Kürzen Sie sie, um sie zu senden.",
   "start": "Ausführung starten",
   "noRuns": "Noch keine Ausführungen.",
   "timeline": "Zeitachse",

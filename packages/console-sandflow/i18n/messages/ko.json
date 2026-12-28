@@ -51,6 +51,7 @@
   "input": "입력(JSON)",
   "invalidJson": "올바른 JSON을 입력하세요.",
   "inputTooLarge": "입력이 UTF-8 기준 65,536바이트를 초과했습니다. 실행하려면 입력을 줄이세요.",
+  "eventInputTooLarge": "이벤트 데이터가 UTF-8 기준 65,536바이트를 초과했습니다. 전송하려면 데이터를 줄이세요.",
   "start": "실행 시작",
   "noRuns": "아직 실행 기록이 없습니다.",
   "timeline": "실행 타임라인",

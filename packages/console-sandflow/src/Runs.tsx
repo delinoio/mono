@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
+  createConnectQueryKey,
   useInfiniteQuery,
   useMutation,
   useQuery,
+  useTransport,
 } from "@connectrpc/connect-query";
 import {
   Action,
@@ -11,6 +13,7 @@ import {
   Status,
   WorkflowService,
   type Attempt,
+  type GetRunResponse,
   type Step,
   type Workflow,
 } from "@delino/sandflow-protos/v1/sandflow_pb";
@@ -23,6 +26,7 @@ import {
   AlertDialogTitle,
 } from "delino-ui/alert-dialog";
 import { Button, ButtonVariant } from "delino-ui/button";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import {
@@ -192,7 +196,12 @@ function Start({
   const { t } = useI18n();
   const refresh = useRefresh();
   const start = useMutation(methods.startRun, { onSuccess: refresh });
-  const [event, setEvent] = useState(false);
+  // Keep the event name that the owner chose, not only the choice. The
+  // workflow can change while this form stays mounted, and a choice must not
+  // move to another trigger. A changed or removed event resets to Manual.
+  const [chosen, setChosen] = useState<string>();
+  if (chosen !== undefined && chosen !== eventName) setChosen(undefined);
+  const event = chosen !== undefined;
   const [input, setInput] = useState("{}");
   const tooLarge = exceedsJsonLimit(input);
   const valid = !tooLarge && isJson(input);
@@ -235,7 +244,9 @@ function Start({
             <select
               disabled={start.isPending}
               value={event ? "event" : "manual"}
-              onChange={(e) => setEvent(e.target.value === "event")}
+              onChange={(e) =>
+                setChosen(e.target.value === "event" ? eventName : undefined)
+              }
             >
               <option value="manual">{t("manual")}</option>
               <option value="event">
@@ -292,7 +303,6 @@ export function Timeline({
   visible?: boolean;
 }) {
   const { t } = useI18n();
-  const refresh = useRefresh();
   const [confirmCancel, setConfirmCancel] = useState(false);
   const query = useQuery(
     methods.getRun,
@@ -303,7 +313,26 @@ export function Timeline({
     },
   );
   useResume(visible, query.refetch);
-  const action = useMutation(methods.intervene, { onSuccess: refresh });
+  const client = useQueryClient();
+  const transport = useTransport();
+  const action = useMutation(methods.intervene, {
+    onSuccess: async ({ run }) => {
+      // Show the run that the server acknowledged even if the following read
+      // fails, so a cancelled run does not keep its actions.
+      await client.cancelQueries();
+      if (run)
+        client.setQueryData<GetRunResponse>(
+          createConnectQueryKey({
+            schema: methods.getRun,
+            input: { runId },
+            cardinality: "finite",
+            transport,
+          }),
+          (data) => data && { ...data, run },
+        );
+      await client.invalidateQueries();
+    },
+  });
   const run = query.data?.run;
   if (!run)
     return query.isPending ? (
@@ -448,7 +477,8 @@ function StepItem({ node, controls }: { node: Branch; controls: Controls }) {
   const { send, pending, status } = controls;
   const [input, setInput] = useState("");
   const waiting = step.status === Status.WAITING && !terminal(status);
-  const valid = isJson(input);
+  const tooLarge = exceedsJsonLimit(input);
+  const valid = !tooLarge && isJson(input);
   return (
     <article className="step">
       <details open={waiting || step.status === Status.PAUSED}>
@@ -514,7 +544,7 @@ function StepItem({ node, controls }: { node: Branch; controls: Controls }) {
               </div>
               {!valid && input && (
                 <small className="field-error" role="status">
-                  {t("invalidJson")}
+                  {t(tooLarge ? "eventInputTooLarge" : "invalidJson")}
                 </small>
               )}
             </div>
@@ -612,6 +642,14 @@ function AttemptRow({
   );
 }
 
+function hasOnlyKeys<K extends string>(
+  value: object,
+  keys: readonly K[],
+): value is Record<K, unknown> {
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => key in value);
+}
+
 function Output({ json }: { json: string }) {
   let value: unknown;
   try {
@@ -619,12 +657,13 @@ function Output({ json }: { json: string }) {
   } catch {
     return <pre>{json}</pre>;
   }
+  // The compact views show only the fields of their shape. Any other key
+  // would be hidden from the owner, so such a value falls through to the
+  // full JSON view.
   if (
     typeof value === "object" &&
     value !== null &&
-    "stdout" in value &&
-    "stderr" in value &&
-    "exitCode" in value &&
+    hasOnlyKeys(value, ["stdout", "stderr", "exitCode"]) &&
     typeof value.stdout === "string" &&
     typeof value.stderr === "string" &&
     typeof value.exitCode === "number"
@@ -642,17 +681,72 @@ function Output({ json }: { json: string }) {
   if (
     typeof value === "object" &&
     value !== null &&
-    "sessionId" in value &&
-    "text" in value &&
+    hasOnlyKeys(value, ["sessionId", "text"]) &&
     typeof value.text === "string"
   ) {
     return <pre>{value.text}</pre>;
   }
-  return (
-    <pre>
-      {typeof value === "string" ? value : JSON.stringify(value, null, 2)}
-    </pre>
-  );
+  // Print the stored text, not a re-serialized value. A JavaScript number
+  // rounds an integer above 2^53, which would hide the identifier that the
+  // service stored.
+  return <pre>{typeof value === "string" ? value : formatJson(json)}</pre>;
+}
+
+// Indents valid JSON text like JSON.stringify(value, null, 2) while it copies
+// every token as stored, so a number keeps all of its digits.
+export function formatJson(text: string) {
+  const space = (depth: number) => "  ".repeat(depth);
+  let out = "";
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (inString) {
+      out += char;
+      if (char === "\\") out += text[++i] ?? "";
+      else if (char === '"') inString = false;
+      continue;
+    }
+    switch (char) {
+      case '"':
+        inString = true;
+        out += char;
+        break;
+      case "{":
+      case "[": {
+        let next = i + 1;
+        while (/\s/.test(text[next] ?? "")) next++;
+        if (text[next] === (char === "{" ? "}" : "]")) {
+          // An empty container stays on one line.
+          out += char + text[next];
+          i = next;
+        } else {
+          depth++;
+          out += char + "\n" + space(depth);
+        }
+        break;
+      }
+      case "}":
+      case "]":
+        depth--;
+        out += "\n" + space(depth) + char;
+        break;
+      case ",":
+        out += ",\n" + space(depth);
+        break;
+      case ":":
+        out += ": ";
+        break;
+      case " ":
+      case "\t":
+      case "\n":
+      case "\r":
+        break;
+      default:
+        out += char;
+    }
+  }
+  return out;
 }
 
 function Resolve({ step, controls }: { step: Step; controls: Controls }) {

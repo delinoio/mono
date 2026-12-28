@@ -51,6 +51,7 @@
   "input": "输入 (JSON)",
   "invalidJson": "请输入有效的 JSON。",
   "inputTooLarge": "输入超过 65,536 个 UTF-8 字节。请缩短后再开始运行。",
+  "eventInputTooLarge": "事件数据超过 65,536 个 UTF-8 字节。请缩短后再发送。",
   "start": "开始运行",
   "noRuns": "尚无运行记录。",
   "timeline": "运行时间线",

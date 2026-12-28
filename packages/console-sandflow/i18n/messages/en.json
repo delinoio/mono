@@ -51,6 +51,7 @@
   "input": "Input (JSON)",
   "invalidJson": "Enter valid JSON.",
   "inputTooLarge": "The input is longer than 65,536 UTF-8 bytes. Shorten it to start a run.",
+  "eventInputTooLarge": "The event data is longer than 65,536 UTF-8 bytes. Shorten it to send it.",
   "start": "Start run",
   "noRuns": "No runs yet.",
   "timeline": "Run timeline",

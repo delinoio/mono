@@ -37,7 +37,7 @@ import { App } from "./App.tsx";
 import { readConfig } from "./config.ts";
 import { Workflows } from "./Workflows.tsx";
 import { MemoryPanel } from "./Memory.tsx";
-import { Timeline } from "./Runs.tsx";
+import { formatJson, Timeline } from "./Runs.tsx";
 import { I18nProvider } from "./i18n.ts";
 import messages from "../i18n/messages/en.json";
 import registry from "../i18n/locales.json";
@@ -1951,4 +1951,282 @@ test.each([
   } finally {
     Element.prototype.scrollIntoView = original;
   }
+});
+
+test("shows every field of a step result instead of only its compact shape", async () => {
+  mount(<Timeline runId="run" organizationId="org" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.SUCCEEDED,
+        steps: [
+          {
+            stepId: "exact-command",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            resultJson: '{"exitCode":0,"stdout":"built","stderr":""}',
+          },
+          {
+            stepId: "extra-command",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            resultJson:
+              '{"exitCode":0,"stdout":"built","stderr":"","artifact":"dist.tgz"}',
+          },
+          {
+            stepId: "exact-agent",
+            kind: Kind.AGENT,
+            status: Status.SUCCEEDED,
+            resultJson: '{"sessionId":"s1","text":"all good"}',
+          },
+          {
+            stepId: "extra-agent",
+            kind: Kind.AGENT,
+            status: Status.SUCCEEDED,
+            resultJson: '{"sessionId":"s2","text":"reviewed","score":"A+"}',
+          },
+        ],
+      },
+    }),
+  });
+  // An exact shape keeps its compact view.
+  const exactCommand = (await screen.findByText(/exitCode 0/)).closest("pre");
+  expect(exactCommand?.textContent).toContain("built");
+  expect(screen.getByText("all good").tagName).toBe("PRE");
+  // Any other key switches to the complete JSON, so no field is hidden.
+  const extraCommand = screen.getByText(/dist\.tgz/);
+  expect(extraCommand.textContent).toContain('"stdout": "built"');
+  const extraAgent = screen.getByText(/"score": "A\+"/);
+  expect(extraAgent.textContent).toContain('"sessionId": "s2"');
+  expect(extraAgent.textContent).toContain('"text": "reviewed"');
+});
+
+test("indents stored JSON like JSON.stringify and keeps every number token", () => {
+  for (const value of [
+    {},
+    [],
+    { a: [], b: {}, c: [[], [1, [2, {}]]] },
+    { quote: 'say "hi"', brace: "}{][,:", slash: "\\", escaped: '\\"]' },
+    { nested: { list: [1, -2.5, 3e10, true, false, null, "é\n"] } },
+    [{ a: 1 }, { b: [] }],
+    "text",
+    -12,
+    null,
+  ]) {
+    expect(formatJson(JSON.stringify(value))).toBe(
+      JSON.stringify(value, null, 2),
+    );
+  }
+  // Whitespace of the stored text does not matter.
+  expect(formatJson(' {\n "a" :\t[ 1 , { } ] }\r\n')).toBe(
+    '{\n  "a": [\n    1,\n    {}\n  ]\n}',
+  );
+  // A number keeps the digits that a JavaScript number cannot hold.
+  expect(formatJson('{"order":9007199254740993,"x":[1.0,1e400,-0]}')).toBe(
+    '{\n  "order": 9007199254740993,\n  "x": [\n    1.0,\n    1e400,\n    -0\n  ]\n}',
+  );
+});
+
+test("shows an integer above 2^53 in a run result exactly as stored", async () => {
+  mount(<Timeline runId="run" organizationId="org" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.SUCCEEDED,
+        outputJson: '{"order":9007199254740993,"ids":[1.0,1e400]}',
+        steps: [
+          {
+            stepId: "build",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            payloadJson: '{"id":18446744073709551615}',
+            resultJson: '{"number":9007199254740993,"extra":true}',
+          },
+        ],
+      },
+    }),
+  });
+  const output = await screen.findByText(/"ids"/);
+  expect(output.textContent).toContain('"order": 9007199254740993');
+  expect(output.textContent).toContain("1.0,");
+  expect(output.textContent).toContain("1e400");
+  expect(output.textContent).not.toContain("9007199254740992");
+  expect(screen.getByText(/"number"/).textContent).toContain(
+    '"number": 9007199254740993',
+  );
+  expect(screen.getByText(/"id"/).textContent).toContain(
+    "18446744073709551615",
+  );
+});
+
+test("keeps an acknowledged cancellation visible when the following read fails", async () => {
+  let acknowledged = false;
+  const actions: InterveneRequest[] = [];
+  mount(<Timeline runId="run" organizationId="org" />, {
+    getRun: () => {
+      if (acknowledged) throw new ConnectError("offline", Code.Unavailable);
+      return {
+        run: {
+          runId: "run",
+          status: Status.WAITING,
+          steps: [
+            {
+              stepId: "gate",
+              kind: Kind.APPROVAL,
+              name: "Gate",
+              status: Status.WAITING,
+            },
+          ],
+        },
+      };
+    },
+    intervene: (request) => {
+      actions.push(request);
+      acknowledged = true;
+      return {
+        run: {
+          runId: "run",
+          status: Status.CANCELLED,
+          steps: [
+            {
+              stepId: "gate",
+              kind: Kind.APPROVAL,
+              name: "Gate",
+              status: Status.CANCELLED,
+            },
+          ],
+        },
+      };
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: messages.cancel }));
+  const dialog = await screen.findByRole("alertdialog");
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.cancel }),
+    );
+  });
+  await waitFor(() => expect(actions).toHaveLength(1));
+  // The read after the action failed, and its error is visible.
+  await screen.findByText(/offline/);
+  const buttons = screen.queryAllByRole("button").map((b) => b.textContent);
+  expect(buttons).not.toContain(messages.cancel);
+  expect(buttons).not.toContain(messages.approve);
+  expect(buttons).not.toContain(messages.reject);
+  expect(screen.getAllByText(messages.cancelled).length).toBeGreaterThan(0);
+  expect(screen.queryByText(messages.waiting)).toBeNull();
+});
+
+test("resets the trigger to Manual when the workflow changes its event", async () => {
+  let workflow = {
+    ...savedWorkflow("one", "Check"),
+    eventName: "publish",
+  };
+  const starts: string[] = [];
+  mount(<Workflows organizationId="studio" />, {
+    listWorkflows: () => ({ workflows: [workflow] }),
+    listRuns: () => ({ runs: [] }),
+    startRun: (request) => {
+      starts.push(request.eventName);
+      return {};
+    },
+  });
+  await screen.findByText(messages.noRuns);
+  const trigger = () =>
+    screen.getByLabelText(messages.triggers) as HTMLSelectElement;
+  const change = async (eventName: string) => {
+    // Another tab saves a newer revision of the workflow.
+    workflow = create(WorkflowSchema, {
+      ...workflow,
+      eventName,
+      revision: workflow.revision + 1,
+    });
+    const [client] = clients;
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+  };
+  fireEvent.change(trigger(), { target: { value: "event" } });
+  expect(trigger().value).toBe("event");
+  await change("another-event");
+  await waitFor(() =>
+    expect(
+      [...trigger().options].map((option) => option.textContent),
+    ).toContain(messages.eventOption.replace("{name}", "another-event")),
+  );
+  expect(trigger().value).toBe("manual");
+  fireEvent.submit(
+    screen.getByRole("button", { name: messages.start }).closest("form")!,
+  );
+  await waitFor(() => expect(starts).toEqual([""]));
+  // Removing the event and adding one again never restores the choice.
+  fireEvent.change(trigger(), { target: { value: "event" } });
+  await change("");
+  await waitFor(() =>
+    expect(screen.queryByLabelText(messages.triggers)).toBeNull(),
+  );
+  await change("new-event");
+  await waitFor(() => expect(trigger().value).toBe("manual"));
+  // The owner can still choose the event deliberately.
+  fireEvent.change(trigger(), { target: { value: "event" } });
+  fireEvent.submit(
+    screen.getByRole("button", { name: messages.start }).closest("form")!,
+  );
+  await waitFor(() => expect(starts).toEqual(["", "new-event"]));
+});
+
+test("does not deliver event data over 64 KiB of UTF-8", async () => {
+  const actions: InterveneRequest[] = [];
+  mount(<Timeline runId="run" organizationId="org" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.WAITING,
+        steps: [
+          {
+            stepId: "wait",
+            kind: Kind.EVENT,
+            status: Status.WAITING,
+            payloadJson: '{"event":"build"}',
+          },
+        ],
+      },
+    }),
+    intervene: (request) => {
+      actions.push(request);
+      return {};
+    },
+  });
+  const input = await screen.findByLabelText(messages.input);
+  const send = screen.getByRole("button", {
+    name: messages.send,
+  }) as HTMLButtonElement;
+  // The quotes of a JSON string take two of the bytes.
+  for (const value of [`"${"a".repeat(65534)}"`, `"${"é".repeat(32767)}"`]) {
+    enter(messages.input, value);
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(send.disabled).toBe(false);
+    expect(screen.queryByText(messages.eventInputTooLarge)).toBeNull();
+  }
+  for (const value of [`"${"a".repeat(65535)}"`, `"${"é".repeat(32768)}"`]) {
+    enter(messages.input, value);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(send.disabled).toBe(true);
+    screen.getByText(messages.eventInputTooLarge);
+    fireEvent.click(send);
+  }
+  await act(async () => {});
+  expect(actions).toHaveLength(0);
+  // Valid data of an allowed size still goes through.
+  enter(messages.input, '{"ok":true}');
+  fireEvent.click(send);
+  await waitFor(() =>
+    expect(actions).toEqual([
+      expect.objectContaining({
+        action: Action.EVENT,
+        stepId: "wait",
+        valueJson: '{"ok":true}',
+      }),
+    ]),
+  );
 });
