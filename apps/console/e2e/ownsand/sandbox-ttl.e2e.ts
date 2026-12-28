@@ -228,14 +228,14 @@ describe("sandbox create memory", () => {
             scratch.select();
             return true;
           });
-          await browser.keyboard.press("Control+C");
+          await browser.keyboard.press("ControlOrMeta+C");
           await browser.evaluate(() => {
             document.getElementById("ownsand-e2e-clipboard-source")?.remove();
             return true;
           });
           await memory.focus();
-          await browser.keyboard.press("Control+A");
-          await browser.keyboard.press("Control+V");
+          await browser.keyboard.press("ControlOrMeta+A");
+          await browser.keyboard.press("ControlOrMeta+V");
           expect(
             await browser.evaluate(
               () =>
