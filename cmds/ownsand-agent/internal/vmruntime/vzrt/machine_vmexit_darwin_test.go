@@ -13,13 +13,9 @@ import (
 func TestVMExitReleaseEndsWatcherWithoutTerminalState(t *testing.T) {
 	states := make(chan vz.VirtualMachineState)
 	exit := WatchVMExit(states)
-	exit.Release()
-	exit.Release() // Safe to repeat.
-	select {
-	case <-exit.watcher.done:
-	default:
-		t.Fatal("Release returned while the watcher goroutine was still active")
-	}
+	t.Cleanup(exit.watcher.cancel)
+	releaseVMExitWithinDeadline(t, exit, "Release")
+	releaseVMExitWithinDeadline(t, exit, "repeated Release")
 	select {
 	case <-exit.Done():
 		t.Fatal("Release was reported as a VM exit")
@@ -30,16 +26,31 @@ func TestVMExitReleaseEndsWatcherWithoutTerminalState(t *testing.T) {
 func TestVMExitReleaseAfterNotificationDrivenExit(t *testing.T) {
 	states := make(chan vz.VirtualMachineState, 2)
 	exit := WatchVMExit(states)
+	t.Cleanup(exit.watcher.cancel)
 	states <- vz.VirtualMachineStateRunning
 	states <- vz.VirtualMachineStateStopped
-	if got := exit.State(); got != vz.VirtualMachineStateStopped {
+
+	var got vz.VirtualMachineState
+	_ = returnsWithinDeadline(t, "State after a terminal notification", func() error {
+		got = exit.State()
+		return nil
+	})
+	if got != vz.VirtualMachineStateStopped {
 		t.Fatalf("state = %v, want stopped", got)
 	}
-	exit.Release()
+	releaseVMExitWithinDeadline(t, exit, "Release after VM exit")
+}
+
+func releaseVMExitWithinDeadline(t *testing.T, exit *VMExit, step string) {
+	t.Helper()
+	_ = returnsWithinDeadline(t, step, func() error {
+		exit.Release()
+		return nil
+	})
 	select {
 	case <-exit.watcher.done:
 	default:
-		t.Fatal("Release returned while the watcher goroutine was still active")
+		t.Fatalf("%s returned while the watcher goroutine was still active", step)
 	}
 }
 
