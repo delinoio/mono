@@ -24,6 +24,8 @@ const (
 	// SuspendAfter is how long non-payment lasts before the organization is
 	// suspended.
 	SuspendAfter = 3 * 24 * time.Hour
+	// An unlink during this period after the last unlink suspends immediately.
+	unlinkGraceInterval = 30 * 24 * time.Hour
 	// StaleAfter is the age of the sync time of a linked organization after
 	// which the RPC gates fail open.
 	StaleAfter = time.Hour
@@ -66,6 +68,8 @@ type Status struct {
 	// block start is applied. mergeRemote compares it with the next
 	// reported start to tell a new non-payment interval from the same one.
 	RemoteBlockedSince *time.Time
+	// LastUnlinkTime records the last removal of a cached link, if any.
+	LastUnlinkTime *time.Time
 }
 
 // Linked reports whether the organization has a billing account link.
@@ -159,13 +163,13 @@ func unlinkedStatus(orgID string, start time.Time, sequence int64, now time.Time
 	return st
 }
 
-const statusSelect = `SELECT organization_id::text, COALESCE(billing_account_id::text, ''), phase, blocked_since, status_sync_time, status_sequence, remote_blocked_since
+const statusSelect = `SELECT organization_id::text, COALESCE(billing_account_id::text, ''), phase, blocked_since, status_sync_time, status_sequence, remote_blocked_since, last_unlink_time
 	FROM organization_billing`
 
 func scanStatus(row pgx.Row) (Status, error) {
 	var st Status
 	var phase int16
-	if err := row.Scan(&st.OrganizationID, &st.BillingAccountID, &phase, &st.BlockedSince, &st.SyncTime, &st.Sequence, &st.RemoteBlockedSince); err != nil {
+	if err := row.Scan(&st.OrganizationID, &st.BillingAccountID, &phase, &st.BlockedSince, &st.SyncTime, &st.Sequence, &st.RemoteBlockedSince, &st.LastUnlinkTime); err != nil {
 		return Status{}, err
 	}
 	st.Phase = ownsandv1.BillingPhase(phase)
@@ -211,10 +215,12 @@ func statusArgs(st Status, now time.Time) []any {
 	return []any{st.OrganizationID, st.BillingAccountID, int16(st.Phase), int16(ReasonOf(st.Phase, st.Linked())), st.BlockedSince, suspend, st.SyncTime, st.Sequence, now, st.RemoteBlockedSince}
 }
 
-// writeStatus replaces the status row of st.OrganizationID.
-func writeStatus(ctx context.Context, q db.Querier, st Status, now time.Time) error {
+// writeStatus replaces the status of st.OrganizationID. Only a real unlink
+// supplies a new lastUnlinkTime.
+func writeStatus(ctx context.Context, q db.Querier, st Status, now time.Time, lastUnlinkTime *time.Time) error {
 	_, err := q.Exec(ctx, `UPDATE organization_billing SET billing_account_id = NULLIF($2, '')::uuid, phase = $3, reason = $4, blocked_since = $5,
-		suspend_time = $6, status_sync_time = $7, status_sequence = $8, update_time = $9, remote_blocked_since = $10 WHERE organization_id = $1`, statusArgs(st, now)...)
+		suspend_time = $6, status_sync_time = $7, status_sequence = $8, update_time = $9, remote_blocked_since = $10,
+		last_unlink_time = COALESCE($11, last_unlink_time) WHERE organization_id = $1`, append(statusArgs(st, now), lastUnlinkTime)...)
 	return err
 }
 
@@ -395,7 +401,7 @@ func applyRemoteTx(ctx context.Context, tx pgx.Tx, r *accountsv1.OrganizationBil
 	if !ok {
 		return Change{}, false, nil
 	}
-	if err := writeStatus(ctx, tx, next, now); err != nil {
+	if err := writeStatus(ctx, tx, next, now, nil); err != nil {
 		return Change{}, false, err
 	}
 	return Change{OrganizationID: orgID, BillingAccountID: next.BillingAccountID, From: st.Confirmed(now), To: next.Confirmed(now),
@@ -430,21 +436,18 @@ func LinkTx(ctx context.Context, tx pgx.Tx, orgID, billingAccountID string, r *a
 			next.SyncTime = syncTimeAt(next.SyncTime, now)
 		}
 	}
-	if err := writeStatus(ctx, tx, next, now); err != nil {
+	if err := writeStatus(ctx, tx, next, now, nil); err != nil {
 		return Status{}, Change{}, err
 	}
 	return next, Change{OrganizationID: orgID, BillingAccountID: billingAccountID, From: from, To: next.Confirmed(now), Linked: true,
 		BlockedSince: next.BlockedSince, Source: SourceLink}, nil
 }
 
-// UnlinkTx removes the link of the organization in tx. The organization is
-// BLOCKED (ACCOUNT_REQUIRED, no link) during the 3-day grace period, or
-// SUSPENDED once its non-payment start is 3 days old or more. The block
-// starts now unless the organization was already in non-payment, which
-// retains the earlier start, so the grace period does not restart. It
-// returns the status after the unlink, the former billing account ID (empty
-// when the organization had no link or does not exist, and nothing changed)
-// and the change.
+// UnlinkTx removes the cached billing link. The block starts at the unlink
+// or keeps the earlier non-payment start. An unlink less than 30 days after
+// the previous removal moves that start back as needed to suspend at once.
+// It returns the resulting status, the former billing account ID (empty if
+// there was no link to remove) and the change.
 func UnlinkTx(ctx context.Context, tx pgx.Tx, orgID, source string, now time.Time) (Status, string, Change, error) {
 	st, ok, err := LoadStatus(ctx, tx, orgID, true)
 	if err != nil || !ok {
@@ -457,8 +460,14 @@ func UnlinkTx(ctx context.Context, tx pgx.Tx, orgID, source string, now time.Tim
 	if st.Phase != PhaseAllowed && st.BlockedSince != nil && st.BlockedSince.Before(now) {
 		start = *st.BlockedSince
 	}
+	if st.LastUnlinkTime != nil && now.Sub(*st.LastUnlinkTime) < unlinkGraceInterval {
+		if immediateStart := now.Add(-SuspendAfter); immediateStart.Before(start) {
+			start = immediateStart
+		}
+	}
 	next := unlinkedStatus(orgID, start, st.Sequence, now)
-	if err := writeStatus(ctx, tx, next, now); err != nil {
+	next.LastUnlinkTime = &now
+	if err := writeStatus(ctx, tx, next, now, next.LastUnlinkTime); err != nil {
 		return Status{}, "", Change{}, err
 	}
 	return next, st.BillingAccountID, Change{OrganizationID: orgID, BillingAccountID: st.BillingAccountID, From: st.Confirmed(now), To: next.Confirmed(now),

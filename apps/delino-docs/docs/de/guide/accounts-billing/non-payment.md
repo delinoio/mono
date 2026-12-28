@@ -4,10 +4,10 @@ Eine OwnSand-Organisation benötigt ein verknüpftes Abrechnungskonto mit einem 
 
 ## Phasen
 
-| Phase          | Beginn                        | Auswirkung                                                                                         |
-| -------------- | ----------------------------- | -------------------------------------------------------------------------------------------------- |
-| **Gesperrt**   | Sofort                        | OwnSand lehnt neue Sandboxes, Snapshots, Vorlagen und Geräte ab. Laufende Sandboxes laufen weiter. |
-| **Ausgesetzt** | 3 Tage nach Beginn der Sperre | OwnSand pausiert zusätzlich die laufenden Sandboxes und lehnt Befehle und Dateiübertragungen ab.   |
+| Phase          | Beginn                                                                                  | Auswirkung                                                                                         |
+| -------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| **Gesperrt**   | Sofort                                                                                  | OwnSand lehnt neue Sandboxes, Snapshots, Vorlagen und Geräte ab. Laufende Sandboxes laufen weiter. |
+| **Ausgesetzt** | 3 Tage nach Beginn der Sperre oder sofort bei erneuter Aufhebung innerhalb von 30 Tagen | OwnSand pausiert zusätzlich die laufenden Sandboxes und lehnt Befehle und Dateiübertragungen ab.   |
 
 Diese Tabelle zeigt, welche Aktionen in den einzelnen Phasen möglich sind:
 
@@ -23,6 +23,7 @@ Diese Tabelle zeigt, welche Aktionen in den einzelnen Phasen möglich sind:
 | Die Verknüpfung mit dem Abrechnungskonto ändern, die Organisation übertragen oder löschen | Ja       | Ja         |
 
 - Eine neue Organisation ohne Abrechnungskonto ist ab ihrer Erstellung gesperrt und wird 3 Tage später ausgesetzt.
+- Wird die Verknüpfung mit einem Abrechnungskonto weniger als 30 Tage nach der letzten Aufhebung erneut aufgehoben, wird die Organisation sofort ausgesetzt. Andernfalls hat eine Organisation mit aktiver Abrechnung 72 Stunden Zeit, bevor sie ausgesetzt wird.
 - Wenn Sie die Verknüpfung mit dem Abrechnungskonto aufheben oder ein anderes Konto verknüpfen, das ebenfalls kein Guthaben hat, beginnt die Frist von 3 Tagen nicht von vorn.
 - Eine pausierte Sandbox behält ihren Datenträger. Wenn sie eine maximale Lebensdauer hat, läuft diese weiter, und OwnSand löscht die Sandbox, sobald sie abgelaufen ist.
 - OwnSand löscht exportierte Snapshots nicht wegen ausbleibender Zahlungen. Für ihre Speicherung fallen weiterhin Kosten an, die den ausstehenden Betrag erhöhen. Löschen Sie die Snapshots, die Sie nicht benötigen.

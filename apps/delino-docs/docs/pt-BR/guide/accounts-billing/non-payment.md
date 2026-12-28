@@ -4,10 +4,10 @@ Uma organização do OwnSand precisa de uma conta de faturamento vinculada com u
 
 ## Fases
 
-| Fase          | Início                           | Efeito                                                                                                                |
-| ------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| **Bloqueada** | Imediatamente                    | O OwnSand rejeita novos sandboxes, snapshots, modelos e dispositivos. Os sandboxes em execução continuam funcionando. |
-| **Suspensa**  | 3 dias após o início do bloqueio | O OwnSand também pausa os sandboxes em execução e rejeita comandos e transferências de arquivos.                      |
+| Fase          | Início                                                                                       | Efeito                                                                                                                |
+| ------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **Bloqueada** | Imediatamente                                                                                | O OwnSand rejeita novos sandboxes, snapshots, modelos e dispositivos. Os sandboxes em execução continuam funcionando. |
+| **Suspensa**  | 3 dias após o início do bloqueio ou imediatamente ao desvincular de novo em menos de 30 dias | O OwnSand também pausa os sandboxes em execução e rejeita comandos e transferências de arquivos.                      |
 
 Esta tabela mostra o que você pode fazer em cada fase:
 
@@ -23,6 +23,7 @@ Esta tabela mostra o que você pode fazer em cada fase:
 | Alterar o vínculo da conta de faturamento, transferir ou excluir a organização | Sim       | Sim      |
 
 - Uma nova organização sem conta de faturamento é bloqueada no momento da criação e suspensa 3 dias depois.
+- Se uma conta de faturamento for desvinculada antes de se completarem 30 dias desde a última desvinculação, a organização será suspensa imediatamente. Nos demais casos, uma organização com o faturamento em dia tem 72 horas antes da suspensão.
 - Se você desvincular a conta de faturamento ou vincular outra que também não tenha crédito, a contagem dos 3 dias não recomeça.
 - Um sandbox pausado mantém seu disco. Se ele tiver um tempo máximo de vida, a contagem desse tempo continua, e o OwnSand exclui o sandbox quando o prazo termina.
 - O OwnSand não exclui snapshots exportados por falta de pagamento. O armazenamento deles continua gerando custos e aumenta a dívida. Exclua os snapshots de que você não precisa.

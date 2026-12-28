@@ -17,8 +17,8 @@ enum BillingPhase {
   BILLING_PHASE_ALLOWED = 1;
   // Non-payment: the control plane rejects resource creation.
   BILLING_PHASE_BLOCKED = 2;
-  // Non-payment for 3 days: running sandboxes are paused, and the data path
-  // is rejected too.
+  // Running sandboxes are paused and data-path requests are rejected.
+  // Suspension follows 72 hours of non-payment or a repeated unlink.
   BILLING_PHASE_SUSPENDED = 3;
 }
 
@@ -80,12 +80,12 @@ service BillingService {
   // link or a link to a different account returns `failed_precondition`
   // before any call to Accounts. If the request omits the field, unlink
   // succeeds after Accounts confirms removal or absence of the link.
-  // On success, the organization has no billing link and is BLOCKED with
-  // ACCOUNT_REQUIRED during the 3-day grace period, or SUSPENDED when its
-  // non-payment start is 3 days old or more. The block starts at the
-  // unlink, unless the organization was already in non-payment: then the
-  // earlier non-payment start is retained and the grace period does not
-  // restart. Usage of earlier windows stays on the former billing account.
+  // A first unlink, or an unlink at least 30 days after the last removal,
+  // blocks an ALLOWED organization for 72 hours before suspension. Any
+  // earlier non-payment start is retained. An unlink less than 30 days
+  // after the last removal suspends immediately. Ownership transfers and
+  // repairs that remove a cached link count. Retrying without a cached
+  // link leaves the timing intact. Earlier usage stays on the former account.
   rpc UnlinkBillingAccount(UnlinkBillingAccountRequest) returns (UnlinkBillingAccountResponse);
 }
 
@@ -102,12 +102,11 @@ message OrganizationBilling {
   BillingReason reason = 2;
   // True when the organization is linked to a billing account.
   bool linked = 3;
-  // Start of the non-payment. Set for BLOCKED and SUSPENDED. For an
-  // organization without a link, the time when the link went missing: its
-  // creation, its unlink or ownership transfer, or the billing launch for an
-  // organization that existed before. When the organization was already in
-  // non-payment at that time, the earlier start is kept, so unlinking or
-  // relinking never restarts the 3-day period.
+  // Start of the block, set for BLOCKED and SUSPENDED. For an organization
+  // without a billing link, this starts at creation, billing launch for a
+  // preexisting organization, or link removal. An earlier non-payment start
+  // is retained. On a repeat unlink within 30 days, the start moves back
+  // as needed to place the suspension deadline at the unlink time.
   google.protobuf.Timestamp blocked_since = 4;
   // blocked_since plus 3 days: when a BLOCKED organization becomes
   // SUSPENDED, or became SUSPENDED. Set for BLOCKED and SUSPENDED.

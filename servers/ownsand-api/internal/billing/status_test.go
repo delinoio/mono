@@ -631,6 +631,65 @@ func (f *statusFixture) removeLink(t *testing.T, org, source string) string {
 	return former
 }
 
+func TestRepeatedUnlinkGrace(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC)
+	f := newStatusFixture(t, t0)
+	f.addOrg(t, org1)
+	check := func(phase ownsandv1.BillingPhase, lastUnlink, start time.Time) {
+		t.Helper()
+		got := f.load(t, org1)
+		if got.Phase != phase || !equalTime(got.LastUnlinkTime, lastUnlink) {
+			t.Fatalf("got phase %v and last removal %v, want %v at %v", got.Phase, got.LastUnlinkTime, phase, lastUnlink)
+		}
+		if got.Linked() || !equalTime(got.BlockedSince, start) || !got.SuspendTime().Equal(start.Add(72*time.Hour)) {
+			t.Fatalf("unlinked status = %+v, want block from %v", got, start)
+		}
+	}
+	relink := func() {
+		t.Helper()
+		got := f.link(t, org1, accountA)
+		if got.Phase != billing.PhaseAllowed || got.BlockedSince != nil {
+			t.Fatalf("paying relink = %+v", got)
+		}
+	}
+
+	relink()
+	if got := f.load(t, org1).LastUnlinkTime; got != nil {
+		t.Fatalf("initial link created unlink history: %v", got)
+	}
+	f.removeLink(t, org1, billing.SourceUnlink)
+	check(billing.PhaseBlocked, t0, t0)
+	// Both paying relink and a status update must retain unlink history.
+	relink()
+	f.fake.SetAccountStatus(accountA, remoteAllowed, time.Time{})
+	f.poll(t)
+	repeatAt := t0.Add(30*24*time.Hour - time.Microsecond)
+	f.clock.Set(repeatAt)
+	f.removeLink(t, org1, billing.SourceTransfer)
+	check(billing.PhaseSuspended, repeatAt, repeatAt.Add(-72*time.Hour))
+
+	f.clock.Advance(time.Hour)
+	if former := f.removeLink(t, org1, billing.SourceUnlink); former != "" {
+		t.Fatalf("retry removed account %q", former)
+	}
+	check(billing.PhaseSuspended, repeatAt, repeatAt.Add(-72*time.Hour))
+
+	boundary := repeatAt.Add(30 * 24 * time.Hour)
+	f.clock.Set(boundary)
+	relink()
+	f.removeLink(t, org1, billing.SourceUnlink)
+	check(billing.PhaseBlocked, boundary, boundary)
+
+	relink()
+	f.fake.SetAccountStatus(accountA, remoteBlocked, boundary)
+	f.poll(t)
+	afterBlock := boundary.Add(4 * 24 * time.Hour)
+	f.clock.Set(afterBlock)
+	f.removeLink(t, org1, billing.SourceUnlink)
+	check(billing.PhaseSuspended, afterBlock, boundary)
+}
+
 // TestLinkRemovalIsLogged checks that every removal of a link writes one
 // billing_status_changed record and runs the change hooks once, also when
 // the phase stays BLOCKED or SUSPENDED, and that an organization without a

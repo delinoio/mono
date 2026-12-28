@@ -527,6 +527,8 @@ interface OrgState {
     billingAccountId: string | undefined;
     /** Start of the non-payment in ms, if the organization is in one. */
     blockedSinceMs: number | undefined;
+    /** Time of the last billing link removal, if any. */
+    lastUnlinkMs?: number;
     /** Usage of the month below, one entry per meter in BillingMeter order. */
     usage: BillingMeterUsage[];
     /** Start of the UTC month, in ms, that `usage` belongs to. */
@@ -1688,14 +1690,19 @@ function createMockTransportFor(
       },
     ]);
   };
-  /** Removes the billing link; the block starts now unless it started earlier. */
+  /** Removes the billing link and applies the same grace period as the API. */
   const unlink = (org: OrgState) => {
     if (org.billing.billingAccountId === undefined) return;
     const wasPaying = billingOf(org).phase === BillingPhase.ALLOWED;
     org.billing.billingAccountId = undefined;
-    if (wasPaying || org.billing.blockedSinceMs === undefined) {
-      org.billing.blockedSinceMs = now();
-    }
+    const unlinkTime = now();
+    const { lastUnlinkMs, blockedSinceMs } = org.billing;
+    const blockStart = wasPaying ? unlinkTime : (blockedSinceMs ?? unlinkTime);
+    org.billing.blockedSinceMs =
+      lastUnlinkMs !== undefined && unlinkTime - lastUnlinkMs < 30 * DAY_MS
+        ? Math.min(blockStart, unlinkTime - SUSPEND_AFTER_MS)
+        : blockStart;
+    org.billing.lastUnlinkMs = unlinkTime;
   };
 
   // Organization IDs are stored in canonical lowercase; like the server, match

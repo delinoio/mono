@@ -75,7 +75,7 @@ No puede restaurar una clave revocada.
 
 En **Configuración** → **Miembros**, el propietario puede transferir el equipo a otro miembro. El propietario anterior pasa a ser administrador de la organización. Compruebe los permisos de los productos tras la transferencia.
 
-**Advertencia:** Al transferir la propiedad, se desvincula la cuenta de facturación. La organización queda bloqueada hasta que el nuevo propietario vincule una cuenta de facturación. Si pasan 3 días sin que se vincule una cuenta, OwnSand pausa los sandboxes en ejecución.
+**Advertencia:** Al transferir la propiedad, se desvincula la cuenta de facturación. La organización queda bloqueada hasta que el nuevo propietario vincule una cuenta de facturación. Si se vuelve a desvincular una cuenta de facturación antes de que pasen 30 días desde la última desvinculación, la organización se suspende de inmediato. En los demás casos, una organización al día con sus pagos dispone de 72 horas antes de la suspensión. Cuando OwnSand suspende la organización, pone en pausa los sandboxes en ejecución y rechaza los comandos y las transferencias de archivos.
 
 ### Eliminar la organización
 
