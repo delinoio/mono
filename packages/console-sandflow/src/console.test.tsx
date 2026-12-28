@@ -1750,6 +1750,47 @@ test("keeps the memory deletion prompt closed after its document disappears and 
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
 
+test("closes the memory deletion prompt when another client saves a newer revision", async () => {
+  let head = { revision: 2, markdown: "Reviewed notes" };
+  const saved: SaveMemoryRequest[] = [];
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [head] }),
+    saveMemory: (request) => {
+      saved.push(request);
+      return {};
+    },
+  });
+  await screen.findByDisplayValue("Reviewed notes");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: messages.delete }));
+  });
+  screen.getByRole("alertdialog", { name: messages.delete });
+  // Another tab saves revision 3 while the prompt is open.
+  head = { revision: 3, markdown: "Unreviewed notes" };
+  await act(async () => {
+    fireEvent(window, new Event("visibilitychange"));
+  });
+  await screen.findByDisplayValue("Unreviewed notes");
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(saved).toHaveLength(0);
+  // A new prompt reviews the newer revision.
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: messages.delete }));
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: messages.delete,
+      }),
+    );
+  });
+  await waitFor(() =>
+    expect(saved).toEqual([
+      expect.objectContaining({ revision: 3, markdown: "" }),
+    ]),
+  );
+});
+
 test("does not save a memory document over 64 KiB of UTF-8", async () => {
   const saved: SaveMemoryRequest[] = [];
   mount(<MemoryPanel workflowId="workflow" />, {
