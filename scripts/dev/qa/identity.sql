@@ -40,7 +40,8 @@ SELECT 'default',role||scope,role,scope FROM (VALUES
  ('person','org'),('person','billing'),('person','ownsand'),('person','sandrun'),
  ('person','sandcrew'),('person','sandflow'),('person','gateway'),
  ('ownsand','access'),('sandrun','access'),('sandcrew','access'),('sandflow','access'),('gateway','access'),
- ('ownsand','usage'),('sandrun','sandbox'),('sandcrew','delegate'),('sandflow','delegate')
+ ('ownsand','usage'),('sandrun','usage'),('sandflow','usage'),('gateway','usage'),
+ ('sandrun','sandbox'),('sandcrew','delegate'),('sandflow','delegate')
 ) AS grants(role,scope);
 
 INSERT INTO users (tenant_id,id,username,name,primary_email,password_encryption_method,password_encrypted)
