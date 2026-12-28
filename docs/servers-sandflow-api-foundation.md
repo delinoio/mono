@@ -60,7 +60,7 @@ Every user query filters by the authenticated subject. No workflow may supply a 
 
 ## Logging
 
-Log RPC names, request IDs, statuses, worker failures and run IDs through the shared OpenTelemetry log bridge. Keep bearer tokens, prompts, outputs, memory and database connection details out of logs.
+Log RPC names, request IDs, statuses, worker failures and run IDs through the shared OpenTelemetry log bridge. If metric collection fails during an internal scrape, `GET /metrics` returns HTTP 500. The service logs exposition errors at error level through the same bridge. Keep bearer tokens, prompts, outputs, memory and database connection details out of logs.
 
 ## Build and Test
 

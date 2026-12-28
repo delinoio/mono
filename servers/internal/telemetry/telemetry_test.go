@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/common/expfmt"
 	"github.com/prometheus/common/model"
 	"go.opentelemetry.io/otel"
@@ -243,6 +244,49 @@ func checkPrometheusFamilies(exposition string) error {
 		errs = append(errs, fmt.Errorf("test_lag_seconds samples = %v, want one unlabeled value 1.5", m))
 	}
 	return errors.Join(errs...)
+}
+
+type invalidMetricCollector struct {
+	desc *prometheus.Desc
+	err  error
+}
+
+func (c invalidMetricCollector) Describe(out chan<- *prometheus.Desc) {
+	out <- c.desc
+}
+
+func (c invalidMetricCollector) Collect(out chan<- prometheus.Metric) {
+	out <- prometheus.NewInvalidMetric(c.desc, c.err)
+}
+
+func TestMetricsHandlerGatherError(t *testing.T) {
+	const failure = "test metric collection failed"
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(invalidMetricCollector{
+		desc: prometheus.NewDesc("test_invalid_metric", "Test invalid metric.", nil, nil),
+		err:  errors.New(failure),
+	})
+	tel := &Telemetry{registry: registry}
+
+	var logs bytes.Buffer
+	for _, tc := range []struct {
+		name   string
+		logger *log.Logger
+	}{
+		{name: "without logger"},
+		{name: "with logger", logger: log.New(&logs, "", 0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			tel.MetricsHandler(tc.logger).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+			if recorder.Code != http.StatusInternalServerError || !strings.Contains(recorder.Body.String(), failure) {
+				t.Errorf("GET /metrics = %d, %q; want 500 with collection error", recorder.Code, recorder.Body.String())
+			}
+			if tc.logger != nil && strings.Count(logs.String(), failure) != 1 {
+				t.Errorf("logged %q; want one collection error", logs.String())
+			}
+		})
+	}
 }
 
 // TestPrometheusNames checks that the exposition keeps Prometheus names: a

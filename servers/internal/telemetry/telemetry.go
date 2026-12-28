@@ -322,10 +322,15 @@ func awaitShutdown(ctx context.Context, shutdown func(context.Context) error) er
 }
 
 // MetricsHandler serves GET /metrics in the Prometheus text format. Mount it
-// only on the internal metrics listener. errorLog receives exposition errors.
+// only on the internal metrics listener. A non-nil errorLog receives
+// exposition errors.
 func (t *Telemetry) MetricsHandler(errorLog *log.Logger) http.Handler {
+	opts := promhttp.HandlerOpts{}
+	if errorLog != nil {
+		opts.ErrorLog = errorLog
+	}
 	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", promhttp.HandlerFor(t.registry, promhttp.HandlerOpts{ErrorLog: errorLog}))
+	mux.Handle("GET /metrics", promhttp.HandlerFor(t.registry, opts))
 	return mux
 }
 

@@ -314,7 +314,7 @@ Postgres tables (UUID v7 primary keys unless stated):
 
 ### Metrics and alerts
 
-Metrics in the Prometheus format, exported through OpenTelemetry to self-hosted Grafana. Labels use enum identifiers only.
+Metrics in the Prometheus format, exported through OpenTelemetry to self-hosted Grafana. Labels use enum identifiers only. If metric collection fails during an internal scrape, `GET /metrics` returns HTTP 500. The service logs exposition errors at error level through the shared telemetry logger.
 
 - `sandcrew_sessions` (gauge by `state` and `vendor`).
 - `sandcrew_queue_wait_seconds` (histogram by `phase`: `CREATE` or `RESUME`).

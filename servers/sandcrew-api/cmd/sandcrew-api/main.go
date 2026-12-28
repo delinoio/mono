@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -74,11 +75,15 @@ func run(ctx context.Context) error {
 	context.AfterFunc(ctx, control.Drain)
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); control.Run(background) }()
-	err = consolehttp.Run(ctx, c.Addr, c.MetricsAddr, flyproxy.Wrap(control.Handler()), tel.MetricsHandler(nil))
+	err = consolehttp.Run(ctx, c.Addr, c.MetricsAddr, flyproxy.Wrap(control.Handler()), newMetricsHandler(tel))
 	stop()
 	<-stopped
 	if err != nil {
 		return errors.New("HTTP listener failed")
 	}
 	return nil
+}
+
+func newMetricsHandler(tel *telemetry.Telemetry) http.Handler {
+	return tel.MetricsHandler(slog.NewLogLogger(tel.Logger.Handler(), slog.LevelError))
 }
