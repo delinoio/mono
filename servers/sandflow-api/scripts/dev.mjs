@@ -17,7 +17,13 @@ export async function start(env, serve, build = buildWorker) {
       "http://console.delino.localhost",
     ].join(",");
   }
-  return serve("./servers/sandflow-api/cmd/sandflow-api", ["-worker", build()]);
+  // Go 1.26 ignores linked-worktree .git files when stamping builds. Keep this
+  // dev flag until the repository toolchain recognizes those files.
+  return serve(
+    "./servers/sandflow-api/cmd/sandflow-api",
+    ["-worker", build()],
+    ["-buildvcs=false"],
+  );
 }
 
 if (isWorkspaceCli(import.meta)) {

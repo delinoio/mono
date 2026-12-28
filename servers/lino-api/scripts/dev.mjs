@@ -12,7 +12,13 @@ export async function start(env, serve) {
     );
     return 0;
   }
-  return serve("./servers/lino-api/cmd/lino-api", ["-dev"]);
+  // Go 1.26 ignores linked-worktree .git files when stamping builds. Keep this
+  // dev flag until the repository toolchain recognizes those files.
+  return serve(
+    "./servers/lino-api/cmd/lino-api",
+    ["-dev"],
+    ["-buildvcs=false"],
+  );
 }
 
 if (isWorkspaceCli(import.meta)) {
