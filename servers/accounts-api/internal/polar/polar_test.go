@@ -138,12 +138,12 @@ func TestClientEnsureCustomer(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	client, fake := newClient(t)
-	first, err := client.EnsureCustomer(ctx, accountID, "Acme", "owner@example.com")
-	if err != nil {
-		t.Fatal(err)
+	first, created, err := client.EnsureCustomer(ctx, accountID, "Acme", "owner@example.com", true)
+	if err != nil || !created {
+		t.Fatalf("first customer = %+v, created %v, %v", first, created, err)
 	}
-	second, err := client.EnsureCustomer(ctx, accountID, "Acme", "owner@example.com")
-	if err != nil || second != first {
+	second, created, err := client.EnsureCustomer(ctx, accountID, "Acme", "owner@example.com", true)
+	if err != nil || created || second != first {
 		t.Fatalf("second = %+v, %v, want %+v", second, err, first)
 	}
 
@@ -153,19 +153,19 @@ func TestClientEnsureCustomer(t *testing.T) {
 	racing := polar.New(polar.Config{BaseURL: fake.URL, AccessToken: polartest.AccessToken, Client: &http.Client{
 		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			if r.Method == http.MethodPost {
-				if _, err := client.EnsureCustomer(ctx, raced, "Acme", "owner@example.com"); err != nil {
+				if _, _, err := client.EnsureCustomer(ctx, raced, "Acme", "owner@example.com", true); err != nil {
 					return nil, err
 				}
 			}
 			return http.DefaultTransport.RoundTrip(r)
 		}),
 	}})
-	if customer, err := racing.EnsureCustomer(ctx, raced, "Acme", "owner@example.com"); err != nil || customer.ExternalID != raced {
+	if customer, created, err := racing.EnsureCustomer(ctx, raced, "Acme", "owner@example.com", true); err != nil || created || customer.ExternalID != raced {
 		t.Fatalf("raced customer = %+v, %v", customer, err)
 	}
 
 	// A rejection of the values stays a rejection.
-	if _, err := client.EnsureCustomer(ctx, "0197f2c0-0000-7000-8000-000000000003", "Acme", ""); polar.Classify(err) != polar.OutcomeRejected {
+	if _, _, err := client.EnsureCustomer(ctx, "0197f2c0-0000-7000-8000-000000000003", "Acme", "", true); polar.Classify(err) != polar.OutcomeRejected {
 		t.Fatalf("customer without an email = %v, want a rejection", err)
 	}
 	if err := client.DeleteCustomer(ctx, accountID); err != nil {

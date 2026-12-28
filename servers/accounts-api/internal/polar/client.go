@@ -270,11 +270,12 @@ type errorEnvelope struct {
 
 // do sends one request and decodes a 2xx answer into out.
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
-	return c.send(ctx, c.http, method, path, body, out)
+	return c.send(ctx, c.http, method, path, body, out, 0)
 }
 
-// send is do with the HTTP client of the caller.
-func (c *Client) send(ctx context.Context, client *http.Client, method, path string, body any, out any) error {
+// send is do with the HTTP client of the caller. expectedStatus can require
+// an exact success status; zero accepts any 2xx response.
+func (c *Client) send(ctx context.Context, client *http.Client, method, path string, body any, out any, expectedStatus int) error {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -338,6 +339,9 @@ func (c *Client) send(ctx context.Context, client *http.Client, method, path str
 	if len(raw) > maxResponseBytes {
 		return invalidResponse("polar response too large")
 	}
+	if expectedStatus != 0 && resp.StatusCode != expectedStatus {
+		return invalidResponse("polar response has an unexpected success status")
+	}
 	if out == nil {
 		return nil
 	}
@@ -359,38 +363,39 @@ func redactPath(path string) string {
 }
 
 // EnsureCustomer returns the Polar customer of a billing account and creates
-// it when it does not exist. The external ID is the billing account ID.
+// it when it does not exist and createIfMissing is true. created confirms
+// that this call created the customer. The external ID is the billing account ID.
 //
 // The customer is a team customer, because Polar requires that the email of an
 // individual customer is unique in the organization, while one person can own
 // several billing accounts. A team customer keeps the email on its owner.
-func (c *Client) EnsureCustomer(ctx context.Context, externalID, name, ownerEmail string) (Customer, error) {
+func (c *Client) EnsureCustomer(ctx context.Context, externalID, name, ownerEmail string, createIfMissing bool) (customer Customer, created bool, err error) {
 	existing, err := c.GetCustomer(ctx, externalID)
-	if err == nil || !IsNotFound(err) {
-		return existing, err
+	if err == nil || !IsNotFound(err) || !createIfMissing {
+		return existing, false, err
 	}
-	var created Customer
-	err = c.do(ctx, http.MethodPost, "/v1/customers/", map[string]any{
+	var newCustomer Customer
+	err = c.send(ctx, c.http, http.MethodPost, "/v1/customers/", map[string]any{
 		"type":        "team",
 		"name":        name,
 		"external_id": externalID,
 		"owner":       map[string]any{"email": ownerEmail},
 		"metadata":    Metadata{MetadataBillingAccountID: externalID},
-	}, &created)
+	}, &newCustomer, http.StatusCreated)
 	if Classify(err) == OutcomeRejected {
 		// A concurrent request can have created the customer. Keep the
 		// rejection when the customer still does not exist.
 		if existing, getErr := c.GetCustomer(ctx, externalID); getErr == nil {
-			return existing, nil
+			return existing, false, nil
 		}
 	}
 	if err != nil {
-		return Customer{}, err
+		return Customer{}, false, err
 	}
-	if created.ID == "" || created.ExternalID != externalID {
-		return Customer{}, invalidResponse("polar response does not identify the requested customer")
+	if newCustomer.ID == "" || newCustomer.ExternalID != externalID {
+		return Customer{}, false, invalidResponse("polar response does not identify the requested customer")
 	}
-	return created, nil
+	return newCustomer, true, nil
 }
 
 // GetCustomer reads the customer of a billing account
@@ -554,7 +559,7 @@ func (c *Client) GetOrder(ctx context.Context, id string) (Order, error) {
 // with the status 402, and the order stays a draft.
 func (c *Client) FinalizeOrder(ctx context.Context, id string) (Order, error) {
 	var out Order
-	if err := c.send(ctx, c.chargeHTTP, http.MethodPost, "/v1/orders/"+url.PathEscape(id)+"/finalize", map[string]any{}, &out); err != nil {
+	if err := c.send(ctx, c.chargeHTTP, http.MethodPost, "/v1/orders/"+url.PathEscape(id)+"/finalize", map[string]any{}, &out, 0); err != nil {
 		return Order{}, err
 	}
 	if out.ID != id || (out.Status != OrderStatusPaid && out.Status != OrderStatusPending) {

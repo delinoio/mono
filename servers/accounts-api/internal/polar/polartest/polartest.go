@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package polartest is a fake Polar API for tests, and builders of signed
-// webhook deliveries. The fake keeps customers, checkouts, subscriptions and
+// webhook deliveries. The fake keeps customer members, checkouts, subscriptions and
 // orders in memory, records every request and can be told to fail charges and
 // other calls. Its answers follow the behavior of the Polar sandbox.
 package polartest
@@ -43,6 +43,7 @@ const (
 type Request struct {
 	Method string
 	Path   string
+	Query  string
 	Body   map[string]any
 }
 
@@ -78,7 +79,8 @@ type Server struct {
 
 	mu            sync.Mutex
 	requests      []Request
-	customers     map[string]polar.Customer // by external ID
+	customers     map[string]polar.Customer          // by external ID
+	members       map[string]map[string]polar.Member // customer ID, then member ID
 	checkouts     map[string]polar.Checkout
 	subscriptions map[string]*polar.Subscription
 	orders        map[string]*polar.Order
@@ -105,6 +107,7 @@ func newServer(t testing.TB, now func() time.Time) *Server {
 	s := &Server{
 		now:           now,
 		customers:     map[string]polar.Customer{},
+		members:       map[string]map[string]polar.Member{},
 		checkouts:     map[string]polar.Checkout{},
 		subscriptions: map[string]*polar.Subscription{},
 		orders:        map[string]*polar.Order{},
@@ -492,7 +495,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	body, bodyErr := readJSONBody(r.Body)
 	_, isCharge := chargeRoute(r.Method, r.URL.Path)
 	s.mu.Lock()
-	s.requests = append(s.requests, Request{Method: r.Method, Path: r.URL.Path, Body: body})
+	s.requests = append(s.requests, Request{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Body: body})
 	if !authorized {
 		// The history has the rejected request, but no failure rule or route
 		// sees it.
@@ -535,6 +538,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := strings.Split(strings.TrimSuffix(path, "/"), "/")
 	switch {
+	case len(parts) >= 3 && parts[0] == "customers" && parts[2] == "members":
+		s.serveCustomerMembers(w, r, parts[1], parts[3:], body)
 	case parts[0] == "customers":
 		s.serveCustomer(w, r.Method, parts, body)
 	case parts[0] == "checkouts":
@@ -566,6 +571,8 @@ func (s *Server) serveCustomer(w http.ResponseWriter, method string, parts []str
 		}
 		customer := polar.Customer{ID: s.NewID(), ExternalID: externalID}
 		s.customers[externalID] = customer
+		s.members[customer.ID] = make(map[string]polar.Member)
+		s.addCustomerMember(customer.ID, email, polar.MemberRoleOwner)
 		writeJSON(w, http.StatusCreated, customer)
 		return
 	}
@@ -581,6 +588,7 @@ func (s *Server) serveCustomer(w http.ResponseWriter, method string, parts []str
 		writeJSON(w, http.StatusOK, customer)
 	case method == http.MethodDelete:
 		delete(s.customers, parts[2])
+		delete(s.members, customer.ID)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		writeNotFound(w)

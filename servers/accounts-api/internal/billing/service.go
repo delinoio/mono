@@ -105,6 +105,8 @@ type Service struct {
 
 	// wake asks the worker to charge queued automatic top-ups at once.
 	wake chan struct{}
+	// polarOwnerWake asks the worker to process committed owner sync requests.
+	polarOwnerWake chan struct{}
 
 	// manualCharges tracks the manual top-ups that run on a public handler,
 	// so that shutdown can wait for a charge that may already be committed
@@ -144,6 +146,7 @@ func New(cfg Config) *Service {
 		notificationDeliveryBudget:  notificationDeliveryBudget,
 		notificationDeliveryContext: context.WithTimeout,
 		wake:                        make(chan struct{}, 1),
+		polarOwnerWake:              make(chan struct{}, 1),
 
 		pendingReconcileRun: make(chan struct{}, 1),
 
@@ -161,6 +164,15 @@ func New(cfg Config) *Service {
 func (s *Service) Wake() {
 	select {
 	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// WakePolarOwnerSync asks the worker to reconcile Polar customer owners.
+// Call it only after the transaction that queued the request committed.
+func (s *Service) WakePolarOwnerSync() {
+	select {
+	case s.polarOwnerWake <- struct{}{}:
 	default:
 	}
 }
