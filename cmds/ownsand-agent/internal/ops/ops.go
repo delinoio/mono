@@ -43,6 +43,13 @@ const (
 // exec record is needed only until 20 minutes after its exec_id time.
 const persistedExecRetention = datapath.OperationIDMaxAge + datapath.OperationIDMaxFuture
 
+// execStartRetryWindow bounds how long the agent sends the start request of an
+// exec again while no guest stream has shown the exec. The guest helper keeps
+// the record that deduplicates a start request for execlog.Retention after the
+// exec ended, so a later start request could run the command twice. One minute
+// is the margin for the helper's sweep interval and clock rounding.
+const execStartRetryWindow = execlog.Retention - time.Minute
+
 // KeepaliveInterval is how often an exec stream without output gets a
 // keepalive event; the contract requires at least one every 60 seconds.
 const KeepaliveInterval = 30 * time.Second

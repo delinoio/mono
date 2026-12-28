@@ -9,6 +9,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -92,5 +93,61 @@ func TestExecSendsTheStartRequestAgainUntilTheGuestShowsTheExec(t *testing.T) {
 		if !proto.Equal(got, req) {
 			t.Fatalf("stream %d start request %v, want the original %v", i, got, req)
 		}
+	}
+}
+
+// TestExecStopsSendingTheStartRequestAfterTheGuestDeduplicationWindow checks
+// that an exec whose guest streams keep failing before any event does not send
+// the start request for ever: the guest helper forgets the exec after
+// execlog.Retention, and a later start request could run the command again.
+// The exec ends with a failure and the helper sees no start request after the
+// window.
+func TestExecStopsSendingTheStartRequestAfterTheGuestDeduplicationWindow(t *testing.T) {
+	guest := &silentFirstStreamGuest{silentStreams: 1 << 30}
+	e := newEnvWith(t, envOptions{frozenClock: true, wrap: func(m *sandboxes.Manager) ops.Sandboxes {
+		return &faultySandboxes{Manager: m, wrap: func(guestclient.Dialer) guestclient.Dialer {
+			return serveScriptedGuest(t, guest)
+		}}
+	}})
+	req := e.execReq("/bin/true")
+	type result struct {
+		out    ops.Outcome
+		frames []*ownsandv1.DataFrame
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, frames, _ := e.handle(req, nil)
+		done <- result{out, frames}
+	}()
+	// The exec keeps sending the start request while the window is open.
+	deadline := time.Now().Add(20 * time.Second)
+	for len(guest.firstFrames()) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("the start request was not sent again")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case r := <-done:
+		t.Fatalf("the exec ended inside the window: %+v", r.out)
+	default:
+	}
+	e.clk.Advance(10 * time.Minute)
+	var r result
+	select {
+	case r = <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the exec did not end after the window")
+	}
+	if !r.out.Finished {
+		t.Fatalf("outcome %+v", r.out)
+	}
+	if failed := last(r.frames).GetExecEvent().GetFailed(); failed == nil {
+		t.Fatalf("last frame %v, want an exec failure", last(r.frames))
+	}
+	sent := len(guest.firstFrames())
+	time.Sleep(1500 * time.Millisecond)
+	if got := len(guest.firstFrames()); got != sent {
+		t.Fatalf("the guest saw %d streams after the failure, want %d", got, sent)
 	}
 }

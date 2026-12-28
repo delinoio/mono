@@ -421,8 +421,17 @@ func (h *handler) streamExec(ctx context.Context, op *execOp, stdoutOff, stderrO
 // After the helper showed the exec, every later attempt is an attach from the
 // kept offsets. An attach to an exec that the helper does not know ends the
 // exec with a failure and never starts the command.
+//
+// The helper deduplicates only for a limited time: it forgets an exec, and
+// its admission record, execlog.Retention after the exec ended. A start
+// request that arrives after that time could start the command a second time.
+// So the repeated start requests stop execStartRetryWindow after the first
+// attempt, and the exec ends with a failure. The first attempt is not later
+// than the first start of the command, so the helper still holds its record
+// for every repeated request inside the window.
 func (d *Dispatcher) forwardExec(ctx context.Context, op *execOp, req *ownsandv1.ExecRequest) {
 	logger := d.logger.With("exec_id", req.GetExecId(), "sandbox_id", op.sandboxID)
+	firstAttempt := d.now()
 	for attempt := 0; ; attempt++ {
 		if op.log.Final() != nil || ctx.Err() != nil {
 			return
@@ -432,6 +441,15 @@ func (d *Dispatcher) forwardExec(ctx context.Context, op *execOp, req *ownsandv1
 			case <-ctx.Done():
 				return
 			case <-time.After(time.Second):
+			}
+			if !op.guestRegistered.Load() && d.now().Sub(firstAttempt) >= execStartRetryWindow {
+				logger.Warn("guest never showed the exec; ending it instead of sending the start request after the helper may have forgotten it", "attempt", attempt, "window", execStartRetryWindow)
+				d.sb.Touch(op.sandboxID)
+				op.log.Finish(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Failed{Failed: &ownsandv1.ExecFailed{
+					Reason:  ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER,
+					Message: "guest helper did not show the exec in time; the outcome of the command is unknown",
+				}}}, d.now())
+				return
 			}
 		}
 		guest, ok := d.sb.Guest(op.sandboxID)
