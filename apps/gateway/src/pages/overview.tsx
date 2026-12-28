@@ -31,15 +31,21 @@ interface ReadinessSummary {
   statuses?: Values[];
 }
 
+// How the latest settled request of a readiness check ended.
+enum ReadOutcome {
+  Succeeded = "succeeded",
+  Failed = "failed",
+}
+
 interface Readiness {
   workspace?: string;
   // The last successful result of each check in this workspace.
   summary: ReadinessSummary;
-  // The checks whose latest request failed.
-  failed: (keyof ReadinessSummary)[];
+  // A check without an entry has no settled request yet.
+  outcomes: Partial<Record<keyof ReadinessSummary, ReadOutcome>>;
 }
 
-const noReadiness: Readiness = { summary: {}, failed: [] };
+const noReadiness: Readiness = { summary: {}, outcomes: {} };
 
 // The `status.get` health values that the summary counts by name.
 enum ServiceHealth {
@@ -83,8 +89,14 @@ export function OverviewPage({
   const { state: copyState, copy } = useCopyState();
   const [readiness, setReadiness] = useState(noReadiness);
   // Never show the results of one workspace in another one.
-  const { summary, failed } =
+  const { summary, outcomes } =
     readiness.workspace === session.Workspace ? readiness : noReadiness;
+  const readable = Boolean(session.Workspace) && permissions.includes("view");
+  // Until the first request of a check settles, it has no result to show.
+  const isPending = (check: keyof ReadinessSummary) =>
+    readable && !outcomes[check];
+  const isFailed = (check: keyof ReadinessSummary) =>
+    outcomes[check] === ReadOutcome.Failed;
   const usage = asRecord(data);
   const endpoint = (getHost()?.origin ?? location.origin) + "/v1";
   const showHealth = pageDefinition("Health") !== undefined;
@@ -93,51 +105,62 @@ export function OverviewPage({
     if (!session.Workspace || !permissions.includes("view")) return;
     const controller = new AbortController();
     const { signal } = controller;
-    async function loadReadiness() {
-      const queries = (
-        [
-          ["providers", "provider.list", "Providers"],
-          ["credentials", "credential.list", "Provider keys"],
-          ["aliases", "alias.list", "Aliases"],
-          ["keys", "key.list", "Virtual keys"],
-          ["statuses", "status.get", "Health"],
-        ] as const
-      ).filter(([, , page]) => pageDefinition(page));
-      const results = await Promise.allSettled(
-        queries.map(([, action]) => execute(session, action, {}, signal)),
-      );
+    function settle(
+      check: keyof ReadinessSummary,
+      outcome: ReadOutcome,
+      rows?: Values[],
+    ) {
       if (signal.aborted) return;
       setReadiness((previous) => {
-        // A failed request says nothing about the setup, so it keeps the
-        // earlier result of the same workspace.
-        const next: ReadinessSummary =
-          previous.workspace === session.Workspace
-            ? { ...previous.summary }
-            : {};
-        const failed: (keyof ReadinessSummary)[] = [];
-        results.forEach((res, idx) => {
-          const check = queries[idx][0];
-          if (res.status === "rejected") failed.push(check);
-          else
-            next[check] = Array.isArray(res.value.data)
-              ? asArray(res.value.data)
-              : undefined;
-        });
-        return { workspace: session.Workspace, summary: next, failed };
+        const current =
+          previous.workspace === session.Workspace ? previous : noReadiness;
+        return {
+          workspace: session.Workspace,
+          // A failed request says nothing about the setup, so it keeps the
+          // earlier result of the same workspace.
+          summary:
+            outcome === ReadOutcome.Failed
+              ? current.summary
+              : { ...current.summary, [check]: rows },
+          outcomes: { ...current.outcomes, [check]: outcome },
+        };
       });
     }
-    void loadReadiness();
+    const queries = (
+      [
+        ["providers", "provider.list", "Providers"],
+        ["credentials", "credential.list", "Provider keys"],
+        ["aliases", "alias.list", "Aliases"],
+        ["keys", "key.list", "Virtual keys"],
+        ["statuses", "status.get", "Health"],
+      ] as const
+    ).filter(([, , page]) => pageDefinition(page));
+    // Each request settles on its own, so a slow one hides no other result.
+    for (const [check, action] of queries) {
+      void execute(session, action, {}, signal).then(
+        ({ data }) =>
+          settle(
+            check,
+            ReadOutcome.Succeeded,
+            Array.isArray(data) ? asArray(data) : undefined,
+          ),
+        () => settle(check, ReadOutcome.Failed),
+      );
+    }
     return () => controller.abort();
   }, [session, permissions]);
 
   function stepStatus(step: (typeof setupSteps)[number]): {
     done: boolean;
     unknown?: boolean;
+    pending?: boolean;
     hint: string;
   } {
     const { check } = step;
+    if (check && isPending(check))
+      return { done: false, pending: true, hint: t("models.loadingStatus") };
     const info = lastKnownStatus(step);
-    if (!check || !failed.includes(check)) return info;
+    if (!check || !isFailed(check)) return info;
     if (!summary[check])
       return { done: false, unknown: true, hint: t("overview.statusUnknown") };
     return {
@@ -239,9 +262,11 @@ export function OverviewPage({
   const readyCount = stepStatuses.filter((item) => item.info.done).length;
   const unknownSteps = stepStatuses.filter((item) => item.info.unknown).length;
   const setupFailed = stepStatuses.some(
-    ({ step }) => step.check && failed.includes(step.check),
+    ({ step }) => step.check && isFailed(step.check),
   );
-  const healthFailed = failed.includes("statuses");
+  const setupPending = stepStatuses.some((item) => item.info.pending);
+  const healthPending = isPending("statuses");
+  const healthFailed = isFailed("statuses");
 
   return (
     <>
@@ -314,21 +339,24 @@ export function OverviewPage({
               tone={
                 setupFailed
                   ? BadgeTone.Warning
-                  : readyCount > 0
+                  : !setupPending && readyCount > 0
                     ? BadgeTone.Success
                     : BadgeTone.Neutral
               }
             >
-              {[
-                t("overview.ready", {
-                  readyCount,
-                  count: stepStatuses.length,
-                }),
-                unknownSteps > 0 &&
-                  t("overview.unknownCount", { count: unknownSteps }),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              {/* A count would report a pending step as not ready. */}
+              {setupPending
+                ? t("models.loadingStatus")
+                : [
+                    t("overview.ready", {
+                      readyCount,
+                      count: stepStatuses.length,
+                    }),
+                    unknownSteps > 0 &&
+                      t("overview.unknownCount", { count: unknownSteps }),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
             </Badge>
           </div>
           {setupFailed && (
@@ -353,7 +381,13 @@ export function OverviewPage({
                       }
                       aria-hidden="true"
                     >
-                      {info.done ? "✓" : info.unknown ? "?" : index + 1}
+                      {info.done
+                        ? "✓"
+                        : info.unknown
+                          ? "?"
+                          : info.pending
+                            ? "…"
+                            : index + 1}
                     </span>
                     <span className="setup-tile-copy">
                       <span className="setup-tile-title">
@@ -423,7 +457,11 @@ export function OverviewPage({
                 </p>
               )}
               <div className="health-summary-row">
-                {healthFailed && !summary.statuses ? (
+                {healthPending ? (
+                  <Badge tone={BadgeTone.Neutral}>
+                    {t("models.loadingStatus")}
+                  </Badge>
+                ) : healthFailed && !summary.statuses ? (
                   <Badge tone={BadgeTone.Neutral}>
                     {t("overview.healthUnknown")}
                   </Badge>
@@ -465,6 +503,7 @@ export function OverviewPage({
                     })}
                   </span>
                 ) : (
+                  !healthPending &&
                   !healthFailed && (
                     <span className="caption">
                       {t("overview.sendTrafficOrConfigureMonitoring")}
