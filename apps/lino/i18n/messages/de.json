@@ -102,7 +102,7 @@
   "setup.workerHint": "Aufgaben werden auch nach dem Schließen dieses Fensters weiter ausgeführt.",
   "setup.checking": "Dieser Computer wird überprüft…",
   "setup.organization": "Arbeitsbereich auswählen",
-  "setup.warning": "Melden Sie sich für Ihre persönliche Organisation bei Delino Console an. Bitten Sie für ein Team den Inhaber um Zugriff auf OwnSand, SandRun und SandCrew. Andere OwnSand-Mitglieder können auf gemeinsame Sandboxes zugreifen.",
+  "setup.warning": "Delino Console erstellt Ihre persönliche Organisation, wenn Sie sich anmelden. Um eine Team-Organisation zu verwenden, bitten Sie deren Inhaber um Zugriff auf OwnSand, SandRun und SandCrew. Andere OwnSand-Mitglieder der Organisation können deren Sandboxes verwenden.",
   "setup.billing": "Abrechnungskonto verbinden",
   "setup.billingHelp": "OwnSand benötigt ein aktives Abonnement und ein positives Guthaben in Delino Accounts.",
   "setup.installing": "OwnSand wird installiert…",
