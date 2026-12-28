@@ -15,7 +15,7 @@ Enregistrez un élément pour plus tard, retrouvez-le à partir d’un indice ou
 
 ### Enregistrer sans lancer de tâche
 
-Déposez un fichier, collez un lien ou rédigez une note dans le chat. Choisissez **Enregistrer uniquement** lorsque vous souhaitez conserver un élément pour plus tard sans lancer de tâche d’IA. Votre fichier ou texte d’origine reste intact et vous pouvez le télécharger à tout moment.
+Déposez un fichier, collez un lien ou rédigez une note dans Discussion. Choisissez **Enregistrer uniquement** lorsque vous souhaitez conserver un élément pour plus tard sans lancer de tâche d’IA. Votre fichier ou texte d’origine reste intact et vous pouvez le télécharger à tout moment.
 
 ### Tout retrouver à partir d’un indice
 
@@ -31,23 +31,25 @@ Activez la fonction de recherche facultative et choisissez un sujet, par exemple
 
 ### Utiliser Lino sur votre téléphone
 
-Les applications iOS et Android vous permettent de discuter avec Lino, de rechercher des souvenirs, de gérer vos tâches et de lire vos synthèses. La configuration de l’ordinateur qui exécute les tâches se fait depuis Lino Desktop, et non depuis votre téléphone.
+Les applications iOS et Android vous permettent de discuter avec Lino, de rechercher des souvenirs, de gérer vos tâches et de lire vos synthèses. La configuration de l’ordinateur qui exécute les tâches se fait depuis Lino Desktop sous macOS ou Windows, et non depuis votre téléphone.
 
 Pour enregistrer un élément directement depuis une autre application, installez la [page de partage de Lino](https://lino.api.delino.io/share/) dans un navigateur qui prend en charge le partage vers les applications web installées. Partagez un lien, du texte ou des fichiers, puis vérifiez le compte et confirmez les éléments à enregistrer. Le partage ne lance jamais de tâche et n’ouvre jamais de lien automatiquement.
 
-## Lino fonctionne sur votre ordinateur sans en prendre le contrôle
+## Lino travaille dans un bac à sable, pas sur votre bureau
 
-Lino Desktop fonctionne sous macOS et Windows. Lorsque vous vous connectez avec votre compte Delino, vous choisissez le rôle de chaque ordinateur : chat uniquement, exécution de tâches en arrière-plan uniquement ou les deux.
+Lino Desktop fonctionne sous macOS, Windows et Linux. Sous macOS et Windows, vous choisissez le rôle de chaque ordinateur : discussion uniquement, exécution de tâches en arrière-plan uniquement ou les deux. L’application Linux propose la discussion, les souvenirs, les tâches et les synthèses, sans configuration de l’ordinateur.
 
-- **Bac à sable en lecture seule :** les tâches en arrière-plan s’exécutent dans un bac à sable isolé sur votre ordinateur et utilisent uniquement les fichiers et le contexte que vous partagez. Lino ne peut pas prendre le contrôle de votre bureau, cliquer dans vos applications, envoyer des messages, effectuer des paiements ou apporter des modifications à des systèmes externes en votre nom.
+- **Bac à sable en lecture seule :** les tâches en arrière-plan s’exécutent dans un bac à sable isolé sur l’un des appareils de votre organisation, par exemple votre propre ordinateur, et utilisent uniquement les fichiers et le contexte que vous partagez. Lino ne peut pas prendre le contrôle de votre bureau, cliquer dans vos applications, envoyer des messages, effectuer des paiements ou apporter des modifications à des systèmes externes en votre nom.
 - **Heures de tranquillité et limites quotidiennes :** définissez des heures de tranquillité dans votre fuseau horaire local, contrôlez le nombre de tâches qui s’exécutent simultanément et fixez des budgets quotidiens de tours de conversation. Réglez une limite quotidienne sur zéro pour suspendre immédiatement le type d’activité correspondant.
 - **Vos originaux vous appartiennent :** vous pouvez à tout moment modifier vos notes, créer ou supprimer des liens entre des souvenirs associés, télécharger des fichiers d’origine d’une taille maximale de 16 Mio ou supprimer définitivement un souvenir et son fichier d’origine.
 
 ## Premiers pas avec Lino
 
+Les applications Lino ne sont pas encore proposées en téléchargement public : vous devez avoir accès à une version de Lino pour les utiliser. La [page de partage](https://lino.api.delino.io/share/) fonctionne déjà dans un navigateur.
+
 1. Créez votre compte et gérez-le ainsi que votre solde dans [Delino Accounts](https://accounts.delino.io).
-2. Installez Lino Desktop sur macOS ou Windows et connectez-vous via votre navigateur.
-3. Choisissez **Chat uniquement** pour enregistrer et rechercher des souvenirs sans installer OwnSand. Pour exécuter des tâches, choisissez **Mon ordinateur** et suivez les étapes de configuration. Vous devez disposer d’un abonnement actif et d’un solde positif dans Delino Accounts.
-4. Pour les tâches en arrière-plan, choisissez dans [Delino Console](https://console.delino.io) une organisation ayant accès à OwnSand, SandRun et SandCrew. Vérifiez que SandRun est lié à OwnSand et connectez votre fournisseur d’IA dans SandCrew. Votre ordinateur peut continuer à effectuer des vérifications après la fermeture de Lino Desktop si le service OwnSand reste en ligne.
+2. Installez Lino Desktop sur macOS, Windows ou Linux et connectez-vous via votre navigateur.
+3. Sous macOS ou Windows, choisissez **Discuter uniquement** pour enregistrer et rechercher des souvenirs sans installer OwnSand. Pour exécuter des tâches, choisissez **Mon ordinateur** et suivez les étapes de configuration. Vous devez disposer d’un abonnement actif et d’un solde positif dans Delino Accounts.
+4. Pour les tâches en arrière-plan, choisissez dans [Delino Console](https://console.delino.io) une organisation ayant accès à OwnSand, SandRun et SandCrew. Vérifiez que SandRun est lié à OwnSand et connectez votre fournisseur d’IA dans SandCrew. Les vérifications peuvent se poursuivre après la fermeture de Lino Desktop tant qu’un appareil de cette organisation reste en ligne avec le service OwnSand.
 
 Vous souhaitez savoir comment Delino gère vos fichiers, vos appareils et vos autorisations ? Consultez la page [Confidentialité et matériel](/fr/privacy) ou explorez les [Outils de développement](/fr/developers) si vous recherchez des passerelles, des bacs à sable et des exécuteurs d’intégration continue.
