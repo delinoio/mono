@@ -24,6 +24,8 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"github.com/delinoio/mono/servers/internal/acceptlistener"
 )
 
 // meterName is the instrumentation scope of the accounts-api metrics.
@@ -140,35 +142,6 @@ func (m *Metrics) LinkedOrganizations(status string, n int64) {
 // shutdownTimeout bounds the drain of the metrics listener.
 const shutdownTimeout = 5 * time.Second
 
-type acceptErrorListener struct {
-	net.Listener
-	mu       sync.Mutex
-	firstErr error
-}
-
-func (l *acceptErrorListener) Accept() (net.Conn, error) {
-	conn, err := l.Listener.Accept()
-	if err == nil || errors.Is(err, net.ErrClosed) || errors.Is(err, http.ErrServerClosed) {
-		return conn, err
-	}
-	// Match the temporary-error check in net/http's Accept retry loop.
-	if ne, ok := err.(net.Error); ok && ne.Temporary() {
-		return conn, err
-	}
-	l.mu.Lock()
-	if l.firstErr == nil {
-		l.firstErr = err
-	}
-	l.mu.Unlock()
-	return conn, err
-}
-
-func (l *acceptErrorListener) acceptErr() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.firstErr
-}
-
 // newConnTracker records connections that have not yet sent a request.
 // net/http treats a StateNew connection as idle only after it is more than
 // five seconds old, so Shutdown would wait for it until the drain deadline.
@@ -220,7 +193,7 @@ func Serve(ctx context.Context, listener net.Listener, handler http.Handler, log
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
-	wrapped := &acceptErrorListener{Listener: listener}
+	wrapped := &acceptlistener.Listener{Listener: listener}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(wrapped) }()
 	logger.Info("metrics_listener_started", slog.String("addr", listener.Addr().String()))
@@ -255,7 +228,10 @@ drain:
 	if errors.Is(serveErr, http.ErrServerClosed) {
 		// net/http can replace a permanent Accept error with ErrServerClosed
 		// when Shutdown closes the listener before Accept returns.
-		serveErr = wrapped.acceptErr()
+		serveErr = wrapped.Err()
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			serveErr = nil
+		}
 	}
 	return errors.Join(err, serveErr)
 }

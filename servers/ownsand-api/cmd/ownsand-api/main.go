@@ -21,6 +21,7 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
+	"github.com/delinoio/mono/servers/internal/acceptlistener"
 	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts"
@@ -329,15 +330,15 @@ func runServers(ctx context.Context, stopSignal func(), srv *http.Server, listen
 	defer cancel()
 
 	var metricsDone chan error
-	var metrics *acceptErrorListener
+	var metrics *closeOnceListener
 	if metricsSrv != nil {
 		metricsDone = make(chan error, 1)
-		metrics = &acceptErrorListener{Listener: metricsListener}
+		metrics = newCloseOnceListener(metricsListener)
 		go func() {
 			err := metricsSrv.Serve(metrics)
 			// Close can make Serve hide the listener's pending Accept error.
 			if errors.Is(err, http.ErrServerClosed) {
-				err = metrics.terminalErr
+				err = metrics.Err()
 			}
 			if err != nil {
 				logger.Error("metrics_server_failed", slog.Any("error", err))
@@ -424,14 +425,14 @@ func newServer(handler http.Handler, logger *slog.Logger) *http.Server {
 // timeout. beforeDrain runs first, so the background workers release the
 // instance lease and close agent connections before the drain.
 func serve(ctx context.Context, stop func(), srv *http.Server, listener net.Listener, logger *slog.Logger, timeout time.Duration, beforeDrain func()) error {
-	public := &acceptErrorListener{Listener: listener}
+	public := newCloseOnceListener(listener)
 	serveDone := make(chan error, 1)
 	go func() {
 		err := srv.Serve(public)
 		// Shutdown can make Serve return ErrServerClosed before it classifies
 		// the listener's pending Accept error.
 		if err == http.ErrServerClosed {
-			err = public.terminalErr
+			err = public.Err()
 		}
 		serveDone <- err
 	}()
@@ -476,31 +477,23 @@ func joinDistinct(errs ...error) error {
 	return errors.Join(kept...)
 }
 
-type acceptErrorListener struct {
-	net.Listener
-	// Serve calls Accept serially and stops on the first permanent error.
-	// The serving goroutine reads terminalErr after Serve returns.
-	terminalErr error
+// closeOnceListener keeps the permanent Accept error and the Close result of a
+// listener.
+type closeOnceListener struct {
+	*acceptlistener.Listener
 
 	closeOnce sync.Once
 	closeErr  error
 }
 
+func newCloseOnceListener(listener net.Listener) *closeOnceListener {
+	return &closeOnceListener{Listener: &acceptlistener.Listener{Listener: listener}}
+}
+
 // Close closes the listener once and returns the same result to every caller.
 // net/http closes a listener from Serve, Shutdown and Close and keeps only some
 // of those results; the caller reads the stored result after Serve returns.
-func (l *acceptErrorListener) Close() error {
+func (l *closeOnceListener) Close() error {
 	l.closeOnce.Do(func() { l.closeErr = l.Listener.Close() })
 	return l.closeErr
-}
-
-func (l *acceptErrorListener) Accept() (net.Conn, error) {
-	conn, err := l.Listener.Accept()
-	if err != nil && !errors.Is(err, net.ErrClosed) {
-		// Match net/http's retry rule for the error returned directly by Accept.
-		if temporary, ok := err.(net.Error); !ok || !temporary.Temporary() {
-			l.terminalErr = err
-		}
-	}
-	return conn, err
 }
