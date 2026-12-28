@@ -882,7 +882,7 @@ func TestSignalBetweenWorkerLaunchAndRegistrationReapsWorker(t *testing.T) {
 			// keeps the test about the job table: a real wrapper would also end
 			// by itself once the image wrapper removed the stage it writes to.
 			held := "#!/usr/bin/env bash\nexec sleep 600\n"
-			if err := os.WriteFile(filepath.Join(filepath.Dir(b.script), "build-kernel.sh"), []byte(held), 0o755); err != nil {
+			if err := writeFixtureScript(filepath.Join(filepath.Dir(b.script), "build-kernel.sh"), []byte(held), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			// The guest build and the rootfs container come first; the third

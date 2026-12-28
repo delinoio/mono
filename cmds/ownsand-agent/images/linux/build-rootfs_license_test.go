@@ -38,7 +38,7 @@ fi
 // that receives the license copy.
 func (b *rootfsBuild) withStubMkfs() string {
 	b.t.Helper()
-	if err := os.WriteFile(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(stubMkfsRecordsTree), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(stubMkfsRecordsTree), 0o755); err != nil {
 		b.t.Fatal(err)
 	}
 	if _, err := exec.LookPath("stat"); err != nil {

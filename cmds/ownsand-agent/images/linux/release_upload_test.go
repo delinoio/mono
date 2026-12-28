@@ -24,7 +24,7 @@ func TestPublishManifestLast(t *testing.T) {
 	}
 	fixture := t.TempDir()
 	write := func(name, data string) {
-		if err := os.WriteFile(filepath.Join(fixture, name), []byte(data), 0o700); err != nil {
+		if err := writeFixtureScript(filepath.Join(fixture, name), []byte(data), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}

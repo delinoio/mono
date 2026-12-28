@@ -159,7 +159,7 @@ func newKernelBuild(t *testing.T) *kernelBuild {
 		}
 	}
 	for name, body := range map[string]string{"docker": withDockerLifecycle(stubKernelDocker), "shasum": stubShasum} {
-		if err := os.WriteFile(filepath.Join(b.stub, name), []byte(body), 0o755); err != nil {
+		if err := writeFixtureScript(filepath.Join(b.stub, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -865,7 +865,7 @@ func (b *kernelBuild) stubMove() string {
 	if err := os.Remove(path); err != nil {
 		b.t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(stubKernelMove), 0o755); err != nil {
+	if err := writeFixtureScript(path, []byte(stubKernelMove), 0o755); err != nil {
 		b.t.Fatal(err)
 	}
 	return "STUB_REAL_MV=" + realMV
@@ -1104,7 +1104,7 @@ func (b *kernelBuild) stubFailingStageRemoval() string {
 	if err := os.Remove(path); err != nil {
 		b.t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(stubFailingStageRemoval), 0o755); err != nil {
+	if err := writeFixtureScript(path, []byte(stubFailingStageRemoval), 0o755); err != nil {
 		b.t.Fatal(err)
 	}
 	return "STUB_REAL_RM=" + realRM
@@ -1199,11 +1199,11 @@ func TestBuildKernelChecksumTools(t *testing.T) {
 					if err := os.Remove(path); err != nil {
 						t.Fatal(err)
 					}
-				} else if err := os.WriteFile(path, []byte(tc.shasum), 0o755); err != nil {
+				} else if err := writeFixtureScript(path, []byte(tc.shasum), 0o755); err != nil {
 					t.Fatal(err)
 				}
 				if tc.fallback {
-					if err := os.WriteFile(filepath.Join(b.stub, "sha256sum"), []byte(stubSha256sum), 0o755); err != nil {
+					if err := writeFixtureScript(filepath.Join(b.stub, "sha256sum"), []byte(stubSha256sum), 0o755); err != nil {
 						t.Fatal(err)
 					}
 				}

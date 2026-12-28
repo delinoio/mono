@@ -89,7 +89,7 @@ func TestCancellationSignalsTheFormatterOnlyThroughItsJob(t *testing.T) {
 				if err := os.WriteFile(b.out, []byte(earlier), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(p.mkfs), 0o755); err != nil {
+				if err := writeFixtureScript(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(p.mkfs), 0o755); err != nil {
 					t.Fatal(err)
 				}
 				hook := filepath.Join(b.dir, "signal.env")

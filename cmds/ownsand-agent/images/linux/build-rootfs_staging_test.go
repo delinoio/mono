@@ -96,7 +96,7 @@ func (b *rootfsBuild) requireToolFailure(failTool string) {
 	}
 	bin := filepath.Join(b.dir, "bin")
 	for _, tool := range rollbackTools {
-		if err := os.WriteFile(filepath.Join(bin, tool), []byte(stubRollbackTool), 0o755); err != nil {
+		if err := writeFixtureScript(filepath.Join(bin, tool), []byte(stubRollbackTool), 0o755); err != nil {
 			b.t.Fatal(err)
 		}
 	}
@@ -248,7 +248,7 @@ printf '%s' '` + formatted + `' > "${!#}"
 			if err := os.WriteFile(b.out, []byte("an earlier image"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(mkfs), 0o755); err != nil {
+			if err := writeFixtureScript(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(mkfs), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			if out, err := b.run(stubApplets); err != nil {
@@ -300,7 +300,7 @@ set -eu
 mkdir -- "$STUB_OUTPUT"
 printf 'keep this file\n' > "$STUB_OUTPUT/sentinel"
 `
-	if err := os.WriteFile(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(mkfs), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(mkfs), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -362,7 +362,7 @@ func TestTerminationDuringFormattingReapsTheFormatterBeforeCleanup(t *testing.T)
 	if err := os.WriteFile(b.out, []byte(earlier), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(stubSlowMkfs), 0o755); err != nil {
+	if err := writeFixtureScript(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(stubSlowMkfs), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	ready := filepath.Join(b.dir, "ready")
@@ -539,7 +539,7 @@ func TestTerminationAroundTheFormatterLaunchSignalsOnlyTheFormatter(t *testing.T
 							t.Fatal(err)
 						}
 					}
-					if err := os.WriteFile(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(p.mkfs), 0o755); err != nil {
+					if err := writeFixtureScript(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(p.mkfs), 0o755); err != nil {
 						t.Fatal(err)
 					}
 					hook := filepath.Join(b.dir, "signal.env")
