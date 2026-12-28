@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -20,20 +21,27 @@ afterEach(() => {
 /**
  * Opens Overview for workspaces with two mock providers and a healthy model.
  * The actions in `failing` fail until the test removes them. The actions in
- * `held` do not settle until the test calls the returned release function.
+ * `held` do not settle until the test calls `release`.
  */
 function openOverview(
   failing: Set<string>,
   overrides: Values = {},
   held: string[] = [],
 ) {
+  const gates = new Map<string, Promise<void>>();
   const releases = new Map<string, () => void>();
-  const gates = new Map(
-    held.map((action) => [
+  function hold(action: string) {
+    gates.set(
       action,
-      new Promise<void>((resolve) => releases.set(action, resolve)),
-    ]),
-  );
+      new Promise<void>((resolve) =>
+        releases.set(action, () => {
+          gates.delete(action);
+          resolve();
+        }),
+      ),
+    );
+  }
+  held.forEach(hold);
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -53,19 +61,32 @@ function openOverview(
     "status.get": [{ Provider: "a", Model: "m", Health: "healthy" }],
     ...overrides,
   };
+  const requests: {
+    action: string;
+    workspace: string;
+    signal?: AbortSignal | null;
+  }[] = [];
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
-    const { action } = JSON.parse(String(options?.body));
-    await gates.get(action);
-    if (failing.has(action)) {
+    const { action, workspace } = JSON.parse(String(options?.body));
+    requests.push({ action, workspace, signal: options?.signal });
+    const failed = failing.has(action);
+    const result = results[action];
+    if (workspace === "w") await gates.get(action);
+    if (failed) {
       return Response.json({ code: "internal" }, { status: 500 });
     }
     return Response.json({
-      resultJson: JSON.stringify(results[action] ?? null),
+      resultJson: JSON.stringify(result ?? null),
     });
   });
   rememberSession(window, { ID: "local" });
   render(<Console />);
-  return (action: string) => releases.get(action)!();
+  return {
+    hold,
+    release: (action: string) => releases.get(action)!(),
+    requests,
+    results,
+  };
 }
 
 const setupAlert = "Could not load some setup checks. Refresh to try again.";
@@ -145,8 +166,81 @@ const configured: Values = {
   "key.list": [{ ID: "k", Versions: [{ ID: "v1" }] }],
 };
 
+test("one refresh checks readiness once and shows pending checks after usage updates", async () => {
+  const { hold, release, requests, results } = openOverview(
+    new Set(),
+    configured,
+  );
+  expect(await screen.findByText("4 / 6 ready")).toBeTruthy();
+  expect(await screen.findByText("1 model healthy")).toBeTruthy();
+
+  requests.length = 0;
+  results["usage.get"] = { Requests: 42 };
+  hold("usage.get");
+  hold("provider.list");
+  hold("credential.list");
+  refresh();
+  await waitFor(() =>
+    expect(screen.getAllByText("Loading status…")).toHaveLength(3),
+  );
+  release("usage.get");
+  expect(await screen.findByText("42")).toBeTruthy();
+  expect(screen.getAllByText("Loading status…")).toHaveLength(3);
+  expect(screen.queryByText(/\/ 6 ready/)).toBeNull();
+  expect(screen.queryByText("2 configured · 2 mock")).toBeNull();
+  expect(screen.queryByText("1 active credential")).toBeNull();
+  expect(screen.getByText("1 model route")).toBeTruthy();
+  expect(screen.getByText("1 active key")).toBeTruthy();
+
+  release("provider.list");
+  expect(await screen.findByText("2 configured · 2 mock")).toBeTruthy();
+  expect(screen.getAllByText("Loading status…")).toHaveLength(2);
+  expect(screen.queryByText(/\/ 6 ready/)).toBeNull();
+  release("credential.list");
+  expect(await screen.findByText("5 / 6 ready")).toBeTruthy();
+  expect(screen.queryByText("Loading status…")).toBeNull();
+  expect(requests.map(({ action }) => action).sort()).toEqual([
+    "alias.list",
+    "credential.list",
+    "identity.list",
+    "key.list",
+    "provider.list",
+    "status.get",
+    "usage.get",
+  ]);
+});
+
+test("a workspace switch aborts refresh checks and ignores a late result", async () => {
+  const failing = new Set<string>();
+  const { hold, release, requests } = openOverview(failing);
+  await screen.findByText("2 configured · 2 mock");
+
+  requests.length = 0;
+  hold("provider.list");
+  refresh();
+  const pending = await waitFor(() => {
+    const request = requests.find(
+      ({ action, workspace }) =>
+        action === "provider.list" && workspace === "w",
+    );
+    expect(request).toBeDefined();
+    return request!;
+  });
+  failing.add("provider.list");
+  fireEvent.change(screen.getByRole("combobox", { name: "Workspace" }), {
+    target: { value: "x" },
+  });
+  expect(await screen.findByText("Status unknown")).toBeTruthy();
+  expect(pending.signal?.aborted).toBe(true);
+  await act(async () => release("provider.list"));
+  expect(screen.getByText("Status unknown")).toBeTruthy();
+  expect(
+    screen.queryByText("2 configured · 2 mock", { exact: false }),
+  ).toBeNull();
+});
+
 test("a pending check is not shown as incomplete or empty", async () => {
-  const release = openOverview(new Set(), configured, [
+  const { release } = openOverview(new Set(), configured, [
     "provider.list",
     "status.get",
   ]);
