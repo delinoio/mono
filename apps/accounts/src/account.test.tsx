@@ -2,6 +2,7 @@
 import { AccountAppearance } from "@delino/accounts-protos/v1/account_pb";
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
@@ -14,6 +15,7 @@ import {
   createFakeLogtoAccountClient,
   renderApp,
   renderAppWithI18n,
+  settle,
 } from "./testing/render.tsx";
 
 describe("account management pages", () => {
@@ -161,6 +163,51 @@ describe("account management pages", () => {
     });
     fireEvent.click(upload);
     expect(opened).toBe(1);
+  });
+
+  test("Profile: keeps a name typed while the save is pending for the next save", async () => {
+    const api = createFakeApi();
+    let release: () => void = () => {};
+    api.gates.set(
+      "UpdateProfile",
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    renderApp("/account", { api });
+
+    const nameInput = (await screen.findByLabelText(
+      "Display name",
+    )) as HTMLInputElement;
+    const usernameInput = screen.getByLabelText("Username") as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: "First" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.calls.some((c) => c.method === "UpdateProfile")).toBe(true);
+    });
+    fireEvent.change(nameInput, { target: { value: "Later" } });
+    expect(nameInput.value).toBe("Later");
+
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => {
+      expect(api.calls.filter((c) => c.method === "GetProfile")).toHaveLength(
+        2,
+      );
+    });
+    await settle();
+    expect(api.accountProfile.displayName).toBe("First");
+    // The edit made during the request stays; the unchanged field shows the
+    // saved value.
+    expect(nameInput.value).toBe("Later");
+    expect(usernameInput.value).toBe("alexkim");
+
+    api.gates.delete("UpdateProfile");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      expect(api.accountProfile.displayName).toBe("Later");
+    });
   });
 
   test("Security: renders passkeys as recommended, renames and removes a passkey, and guards last sign-in method", async () => {
