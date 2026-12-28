@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   createInfiniteQueryOptions,
   createQueryOptions,
@@ -111,18 +112,26 @@ export function GitHubSection({
     data?.pages
       .flatMap((page) => page.installations)
       .findLast((installation) => installation.installationId === id);
-  const canUnlink =
-    admin &&
-    unlinking !== undefined &&
-    findInstallation(availableInstallations, unlinking.installationId) !==
-      undefined;
+  // The confirmation names the installation as the latest loaded list shows
+  // it, not the row snapshot taken at click time, so a renamed GitHub
+  // organization never appears under its former login.
+  const currentUnlinking =
+    unlinking === undefined
+      ? undefined
+      : findInstallation(availableInstallations, unlinking.installationId);
+  const canUnlink = admin && currentUnlinking !== undefined;
+  // The runner group dialog receives the installation as the latest loaded
+  // list shows it, not the row snapshot taken at click time, so a group that
+  // another administrator set stays visible to an untouched picker.
+  const currentGrouping =
+    grouping === undefined
+      ? undefined
+      : findInstallation(
+          availableInstallations,
+          grouping.installation.installationId,
+        );
   const canChangeGroup =
-    admin &&
-    grouping !== undefined &&
-    findInstallation(
-      availableInstallations,
-      grouping.installation.installationId,
-    )?.state === GitHubInstallationState.ACTIVE;
+    admin && currentGrouping?.state === GitHubInstallationState.ACTIVE;
   if (unlinking !== undefined && !canUnlink) {
     setUnlinking(undefined);
   }
@@ -243,9 +252,11 @@ export function GitHubSection({
         }}
       </QueryBoundary>
       <ListPagination query={list} />
-      {canChangeGroup && grouping !== undefined ? (
+      {canChangeGroup &&
+      grouping !== undefined &&
+      currentGrouping !== undefined ? (
         <RunnerGroupDialog
-          installation={grouping.installation}
+          installation={currentGrouping}
           canSubmit={() =>
             admin &&
             currentInstallation(grouping.installation.installationId)?.state ===
@@ -267,10 +278,10 @@ export function GitHubSection({
         open={canUnlink}
         onOpenChange={(open) => !open && setUnlinking(undefined)}
         title={
-          unlinking === undefined
+          currentUnlinking === undefined
             ? t("integrations.github.unlinkDialog.titleUnnamed")
             : t("integrations.github.unlinkDialog.title", {
-                name: unlinking.githubAccountLogin,
+                name: currentUnlinking.githubAccountLogin,
               })
         }
         description={t("integrations.github.unlinkDialog.description")}
@@ -321,10 +332,25 @@ function RunnerGroupDialog({
   );
   const update = useMutation(GitHubService.method.updateGitHubInstallation, {
     onSuccess: () => invalidateServices(queryClient, GitHubService),
+    onError: (error) => {
+      // The server rejects a group that no longer exists in the GitHub
+      // organization as invalid_argument. The cached group list is then stale
+      // for up to its stale time and still offers the dead group, so Save
+      // would send it again. Refresh it without waiting: the render-time
+      // check below clears the selection when the new list omits the group,
+      // and the form dialog shows the rejection meanwhile.
+      if (ConnectError.from(error).code === Code.InvalidArgument) {
+        void invalidateServices(queryClient, GitHubService);
+      }
+    },
   });
-  const [groupId, setGroupId] = useState<string | null>(
-    String(installation.githubRunnerGroupId),
-  );
+  // `undefined` means the user has not touched the picker: it then follows the
+  // installation's current group, so a refresh that reveals another
+  // administrator's change is shown instead of being overwritten by Save. An
+  // explicit choice, or `null` after the chosen group left the list, is kept.
+  const [picked, setPicked] = useState<string | null>();
+  const groupId =
+    picked === undefined ? String(installation.githubRunnerGroupId) : picked;
   const hasFocusedPicker = useRef(false);
   const focusPicker = useCallback((field: HTMLDivElement | null) => {
     if (field === null || hasFocusedPicker.current) return;
@@ -345,7 +371,7 @@ function RunnerGroupDialog({
     groups.data !== undefined &&
     selectedGroup === undefined
   ) {
-    setGroupId(null);
+    setPicked(null);
   }
 
   return (
@@ -399,7 +425,7 @@ function RunnerGroupDialog({
               label={t("integrations.github.groupDialog.label")}
               placeholder={t("integrations.github.groupDialog.placeholder")}
               value={selectedGroup === undefined ? null : groupId}
-              onValueChange={setGroupId}
+              onValueChange={setPicked}
             >
               {data.runnerGroups.map((g) => (
                 <SelectOption

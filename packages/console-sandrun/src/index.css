@@ -1117,6 +1117,11 @@ h2 {
   white-space: nowrap;
 }
 
+/* A full Logto client ID has no break points, so it wraps anywhere. */
+.client-id {
+  overflow-wrap: anywhere;
+}
+
 .role {
   color: var(--dui-color-text-muted);
   font-weight: 500;

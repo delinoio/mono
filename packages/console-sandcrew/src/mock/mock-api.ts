@@ -246,6 +246,11 @@ export interface MockTransportOptions {
   removedAgentMode?: () => string | null;
   /** Simulates an administrator disallowing a profile outside the current page. */
   disallowedRunnerProfile?: () => string | null;
+  /**
+   * Simulates another administrator allowing a runner profile. The next
+   * settings read adds the profile to the allowed list once.
+   */
+  adminAllowedRunnerProfile?: () => string | null;
   /** Simulates a secret removed outside the current page. */
   removedSessionSecret?: () => string | null;
   /** Simulates a lost SendMessage response after the mock accepts the input. */
@@ -528,6 +533,7 @@ export function createMockTransport(
     deleteBeforeRegistration = resolve;
   });
   const now = () => Date.now();
+  let adminAllowedApplied: string | null = null;
   const orgs = new Map<string, OrgState>();
   const credentials: VendorCredential[] = [];
   const secrets: {
@@ -2449,7 +2455,31 @@ export function createMockTransport(
       },
       async getOrganizationSettings(req) {
         await respond();
-        return { settings: orgFor(req.organizationId).settings };
+        const org = orgFor(req.organizationId);
+        const allowed = options.adminAllowedRunnerProfile?.();
+        if (
+          allowed !== undefined &&
+          allowed !== null &&
+          allowed !== adminAllowedApplied &&
+          !org.settings.allowedRunnerProfileIds.includes(allowed)
+        ) {
+          adminAllowedApplied = allowed;
+          org.settings = create(OrganizationSettingsSchema, {
+            ...org.settings,
+            allowedRunnerProfileIds: [
+              ...org.settings.allowedRunnerProfileIds,
+              allowed,
+            ],
+            // One millisecond after the last update: a browser test that
+            // fakes the clock must not date the change in the future.
+            updateTime: timestampFromMs(
+              Number(org.settings.updateTime?.seconds ?? 0n) * 1000 +
+                (org.settings.updateTime?.nanos ?? 0) / 1e6 +
+                1,
+            ),
+          });
+        }
+        return { settings: org.settings };
       },
       async updateOrganizationSettings(req) {
         await respond();

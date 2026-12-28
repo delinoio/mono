@@ -42,8 +42,8 @@ const (
 	// every limit the parent test waits for, so an exit that waits for the drain
 	// to time out is distinguishable from a prompt one.
 	helperDrainTimeout = 30 * time.Second
-	// publicListenerClosedLine is the helper line printed after its public
-	// listener closed.
+	// publicListenerClosedLine is the helper line printed after it closed its
+	// public listener and confirmed that the socket is closed.
 	publicListenerClosedLine = "public_listener_closed"
 	// signalObservedLine is the helper line printed after its signal context
 	// was cancelled. A signal that the parent sent is delivered to the helper
@@ -75,12 +75,17 @@ func TestSignalHelperProcess(t *testing.T) {
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	// The innermost public listener reports its closure, so the parent probes
-	// the port only after the close and never races it (see
-	// waitForListenerClosure). The other wrappers close through it.
-	closing := &closeNotifyingListener{Listener: newTestListener(t), closed: make(chan struct{})}
+	// The innermost public listener reports its closure. The helper checks the
+	// socket itself, because the parent cannot see it (see listenerClosed). The
+	// other wrappers close through it.
+	public := newTestListener(t)
+	closing := &closeNotifyingListener{Listener: public, closed: make(chan struct{})}
 	go func() {
 		<-closing.closed
+		if closed, err := listenerClosed(public); err != nil || !closed {
+			fmt.Println("public_listener_check_failed", closed, err)
+			return
+		}
 		fmt.Println(publicListenerClosedLine)
 	}()
 	var listener net.Listener = closing
@@ -385,23 +390,12 @@ func (h *helperProcess) finished() bool {
 	}
 }
 
-// waitForListenerClosure waits until the helper closed its public listener and
-// checks that the port then refuses connections. Shutdown logs
-// server_shutdown_started before it closes the listeners. A probe that polled
-// the port in that window could complete its handshake into the accept queue
-// of the listener just before the close, and the close then resets that
-// connection, so the probe dials only after the helper reported the close.
+// waitForListenerClosure waits until the helper reports that its public
+// listener is closed. Shutdown logs server_shutdown_started before it closes
+// the listeners, so that record does not show the closure.
 func (h *helperProcess) waitForListenerClosure() {
 	h.t.Helper()
 	h.waitForLine(publicListenerClosedLine)
-	dialer := net.Dialer{Timeout: listenerProbeTimeout}
-	refused, err := probeTCPRefusal(h.addr, dialer.Dial)
-	if err != nil {
-		h.t.Fatalf("%v; helper output:\n%s", err, h.out.String())
-	}
-	if !refused {
-		h.t.Fatalf("helper listener at %s still accepts connections after it closed; output:\n%s", h.addr, h.out.String())
-	}
 }
 
 // heldResponseBody is the exact body the /hold handler writes when the test

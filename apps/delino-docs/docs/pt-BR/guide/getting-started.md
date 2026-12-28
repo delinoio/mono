@@ -18,17 +18,17 @@ Selecione o produto para sua tarefa, prepare sua conta e seu hardware e, em segu
 
 ## Verifique os requisitos
 
-| Produto        | Conta Delino | Conta de faturamento | Outros requisitos                                                                                                                 |
-| -------------- | ------------ | -------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Delino Gateway | Não          | Não                  | Um host Linux e um banco de dados PostgreSQL                                                                                      |
-| Gateway Cloud  | Sim          | Não                  | Suas próprias credenciais de provedor para inferência hospedada ou um gateway local para o modo híbrido                           |
-| OwnSand        | Sim          | Sim                  | Um computador com Linux, macOS ou Windows que ofereça suporte à virtualização de hardware                                         |
-| SandRun        | Sim          | Via OwnSand          | Uma organização do OwnSand com pelo menos um dispositivo. Os trabalhos do GitHub Actions também exigem uma organização do GitHub. |
-| SandCrew       | Sim          | Via OwnSand          | Um perfil de sessão de desenvolvimento do SandRun permitido e uma credencial de fornecedor                                        |
-| SandFlow       | Sim          | Via OwnSand          | Um perfil de executor Linux, SJE para scripts e o SandCrew configurado para tarefas com agentes                                   |
-| DeliDev        | Sim          | Depende do produto   | Um instalador para desktop e acesso aos produtos que você usa                                                                     |
-| Lino           | Sim          | Depende da tarefa    | Uma versão do Lino. A configuração do computador para interações com modelos exige faturamento do OwnSand.                        |
-| BYOA           | Não          | Não                  | Um agente de programação instalado. Para criar um aplicativo, também são necessários Rust, Node.js e Tauri 3.                     |
+| Produto        | Conta Delino | Conta de faturamento      | Outros requisitos                                                                                                                 |
+| -------------- | ------------ | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Delino Gateway | Não          | Não                       | Um host Linux e um banco de dados PostgreSQL                                                                                      |
+| Gateway Cloud  | Sim          | Para inferência hospedada | Suas próprias credenciais de provedor para inferência hospedada ou um gateway local para o modo híbrido                           |
+| OwnSand        | Sim          | Sim                       | Um computador com Linux, macOS ou Windows que ofereça suporte à virtualização de hardware                                         |
+| SandRun        | Sim          | Via OwnSand               | Uma organização do OwnSand com pelo menos um dispositivo. Os trabalhos do GitHub Actions também exigem uma organização do GitHub. |
+| SandCrew       | Sim          | Via OwnSand               | Um perfil de sessão de desenvolvimento do SandRun permitido e uma credencial de fornecedor                                        |
+| SandFlow       | Sim          | Via OwnSand               | Um perfil de executor Linux, SJE para scripts e o SandCrew configurado para tarefas com agentes                                   |
+| DeliDev        | Sim          | Depende do produto        | Um instalador para desktop e acesso aos produtos que você usa                                                                     |
+| Lino           | Sim          | Depende da tarefa         | Uma versão do Lino. A configuração do computador para interações com modelos exige faturamento do OwnSand.                        |
+| BYOA           | Não          | Não                       | Um agente de programação instalado. Para criar um aplicativo, também são necessários Rust, Node.js e Tauri 3.                     |
 
 Uma conta de faturamento exige uma assinatura de US$ 10 por mês. [Contas e faturamento](/pt-BR/guide/accounts-billing) descreve a conta de faturamento, e [Preços e uso](/pt-BR/guide/accounts-billing/prices) lista os preços.
 

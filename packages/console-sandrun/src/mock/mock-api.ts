@@ -2077,7 +2077,10 @@ export function createMockTransport(
               ? "sandrun-private"
               : undefined;
         if (name === undefined)
-          throw new ConnectError("runner group not found", Code.NotFound);
+          throw new ConnectError(
+            "invalid github_runner_group_id: the GitHub organization has no such runner group",
+            Code.InvalidArgument,
+          );
         i.githubRunnerGroupId = req.githubRunnerGroupId;
         i.runnerGroupName = name;
         audit(

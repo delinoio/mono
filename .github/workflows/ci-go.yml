@@ -133,7 +133,12 @@ jobs:
           POSTGRES_INITDB_ARGS: -c max_connections=300
         ports:
           - 5432:5432
+        # The data lives in memory, because the databases are disposable. Each
+        # DROP DATABASE of a test forces a checkpoint, and on the runner disk
+        # one took up to 35 seconds, which stalled the commits and drops of
+        # the parallel tests past their deadlines.
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd "pg_isready -U postgres"
           --health-interval 2s
           --health-timeout 5s

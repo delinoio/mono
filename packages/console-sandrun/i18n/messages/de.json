@@ -225,6 +225,7 @@
   "audit.column.target": "Ziel",
   "audit.column.subject": "Betroffener Benutzer",
   "audit.withApiKey": "mit API-Schlüssel {key}",
+  "audit.viaService": "über Dienst {client}",
   "apiKeys.title": "Persönliche API-Schlüssel",
   "apiKeys.description": "Mit einem persönlichen API-Schlüssel kann ein Coding-Agent oder ein anderes Programm in Ihrem Namen Entwicklungssitzungen nutzen, zum Beispiel mit {command}. Der Schlüssel gilt nur für Entwicklungssitzungen, und nur Sie können Ihre Schlüssel sehen.",
   "apiKeys.create": "API-Schlüssel erstellen",

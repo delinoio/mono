@@ -34,6 +34,7 @@ import { useAuth } from "../auth.tsx";
 import { errorMessageWithCode } from "../format.ts";
 import { type Translate, useI18n, useLatestTranslate } from "../i18n.ts";
 import { useRouter } from "../router.tsx";
+import { shouldAutoFocus } from "../viewport.ts";
 
 export function PageHeader({
   title,
@@ -567,6 +568,7 @@ export function FormDialog({
     setError(undefined);
   }
   const dialogOpening = useDialogOpening(open);
+  const panelRef = useRef<HTMLDivElement>(null);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!open || pending || submitDisabled) return;
@@ -593,7 +595,15 @@ export function FormDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className={wide ? "dialog-wide" : undefined}>
+      <DialogContent
+        className={wide ? "dialog-wide" : undefined}
+        ref={panelRef}
+        // With no marked field, the default initial focus lands on the first
+        // tabbable element, which is usually a text input and would open the
+        // soft keyboard. On compact viewports and coarse pointers, focus the
+        // panel itself so the dialog still holds focus without a keyboard.
+        initialFocus={shouldAutoFocus() ? "auto" : () => panelRef.current}
+      >
         <DialogTitle>{title}</DialogTitle>
         {description ? (
           <DialogDescription>{description}</DialogDescription>

@@ -16,6 +16,10 @@ import {
   EXPIRED_KEY_ID,
   SHARED_PREFIX_KEY_ID,
 } from "../../../../packages/console-sandrun/e2e/api-key-revoke-fixture.ts";
+import {
+  AUDIT_DELEGATED_FIXTURE,
+  AUDIT_SERVICE_CLIENT_ID,
+} from "../../../../packages/console-sandrun/e2e/audit-delegated-fixture.ts";
 import { Code } from "@connectrpc/connect";
 import { AuditAction } from "@delino/sandrun-protos/v1/audit_pb";
 import { Role } from "@delino/sandrun-protos/v1/common_pb";
@@ -2610,6 +2614,58 @@ describe("audit", () => {
     ).toBe(true);
     await app.screenshot("audit-full-target-ids-narrow");
   });
+
+  for (const layout of [
+    {
+      name: "wide",
+      width: 1280,
+      rows: 'table[aria-label="Audit events"] tbody tr',
+    },
+    { name: "narrow", width: 375, rows: 'ul[aria-label="Audit events"] > li' },
+  ]) {
+    test(`names the service of a delegated event on a ${layout.name} screen`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await app.open("/");
+      await browser.evaluate((key: string) => {
+        sessionStorage.setItem(key, "enabled");
+        return null;
+      }, AUDIT_DELEGATED_FIXTURE);
+      await browser.setViewport({ width: layout.width, height: 800 });
+      await app.open("/acme/sandrun/audit");
+
+      await expect(
+        screen.getByText(AUDIT_SERVICE_CLIENT_ID, { exact: true }),
+      ).toBeVisible();
+      // Only the delegated event names a service. The event with an API key
+      // keeps its own suffix, and the direct events show the user alone.
+      const actors = await browser.evaluate((selector: string) => {
+        return Array.from(document.querySelectorAll(selector), (row) => ({
+          service: row.textContent?.includes("via service") ?? false,
+          key: row.textContent?.includes("with API key") ?? false,
+          serviceText:
+            Array.from(row.querySelectorAll("span.muted"), (span) => {
+              return span.textContent?.trim();
+            }).find((text) => text?.startsWith("via service")) ?? null,
+        }));
+      }, layout.rows);
+      expect(actors.filter((row) => row.service)).toHaveLength(1);
+      expect(actors.filter((row) => row.key)).toHaveLength(1);
+      expect(actors.find((row) => row.service)?.serviceText).toBe(
+        `via service ${AUDIT_SERVICE_CLIENT_ID}`,
+      );
+      expect(
+        await browser.evaluate(
+          () =>
+            document.documentElement.scrollWidth <=
+            document.documentElement.clientWidth,
+        ),
+      ).toBe(true);
+      await app.screenshot(`audit-delegated-service-${layout.name}`);
+    });
+  }
 });
 
 describe("Dev session deletion", () => {
@@ -5227,6 +5283,95 @@ describe("integrations", () => {
       ]);
     });
   }
+
+  async function openRunnerGroupFixture({
+    app,
+    browser,
+    screen,
+  }: Pick<WebFixtures & TestFixtures, "app" | "browser" | "screen">) {
+    await mountModule(browser, "sandrun");
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open("/runner-group-fixture.html");
+    return screen
+      .getByRole("list", "GitHub installations")
+      .getByRole("listitem")
+      .filter({ hasText: "acme-robotics · Active" });
+  }
+
+  test("refreshes the runner group list after the server rejects a vanished group", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const installation = await openRunnerGroupFixture({ app, browser, screen });
+    await installation.getByRole("button", "Change runner group").tap();
+    const dialog = screen.getByRole("dialog", "Change the runner group");
+    const group = dialog.getByRole("combobox", "Runner group");
+    const save = dialog.getByRole("button", "Save");
+    await group.tap();
+    await screen.getByRole("option", "sandrun-private · selected").tap();
+
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.setGroups([1n]);
+      return null;
+    });
+    await save.tap();
+
+    await expect(dialog.getByRole("alert")).toContainText(
+      "has no such runner group",
+    );
+    await expect(group).toHaveText("Choose a runner group");
+    await expect(save).toBeDisabled();
+    await app.screenshot("runner-group-rejected-refreshed");
+    await group.tap();
+    await expect(
+      screen.getByRole("option", "sandrun-private · selected"),
+    ).toBeHidden();
+  });
+
+  test("shows another administrator's runner group in an untouched picker", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const installation = await openRunnerGroupFixture({ app, browser, screen });
+    await installation.getByRole("button", "Change runner group").tap();
+    const dialog = screen.getByRole("dialog", "Change the runner group");
+    const group = dialog.getByRole("combobox", "Runner group");
+    await expect(group).toHaveText("Default (default) · all");
+
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.setCurrentGroup(7n);
+      return null;
+    });
+
+    await expect(group).toHaveText("sandrun-private · selected");
+    await expect(dialog.getByRole("button", "Save")).toBeEnabled();
+    await app.screenshot("runner-group-follows-current");
+  });
+
+  test("names the renamed GitHub organization in the unlink confirmation", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const installation = await openRunnerGroupFixture({ app, browser, screen });
+    await installation.getByRole("button", "Unlink").tap();
+    await expect(
+      screen.getByRole("alertdialog", "Unlink acme-robotics?"),
+    ).toBeVisible();
+
+    await browser.evaluate(async () => {
+      await window.sandrunRunnerGroupFixture.renameLogin("acme-renamed");
+      return null;
+    });
+
+    await expect(
+      screen.getByRole("alertdialog", "Unlink acme-renamed?"),
+    ).toBeVisible();
+    await app.screenshot("unlink-renamed-login");
+  });
 
   test("a member can read a later page and switch to another organization's list", async ({
     app,

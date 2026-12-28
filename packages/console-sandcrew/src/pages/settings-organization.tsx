@@ -145,7 +145,35 @@ function sameRetention(saved: SettingsDraft, draft: SettingsDraft): boolean {
   );
 }
 
-function mergeDraft(
+/**
+ * Merges the allow list as a set of three versions. The local edit is the
+ * difference between the saved and the draft list: profiles the user added
+ * and profiles the user removed. The result is the incoming list without the
+ * local removals, followed by the local additions, so a change of another
+ * admin to a profile that the user did not touch survives. An unedited list
+ * follows the incoming list.
+ */
+function mergeAllowedProfiles(
+  saved: SettingsDraft,
+  draft: SettingsDraft,
+  incoming: SettingsDraft,
+): string[] {
+  if (sameProfiles(saved, draft)) {
+    return incoming.allowedRunnerProfileIds;
+  }
+  const savedIds = new Set(saved.allowedRunnerProfileIds);
+  const draftIds = new Set(draft.allowedRunnerProfileIds);
+  const incomingIds = new Set(incoming.allowedRunnerProfileIds);
+  const added = draft.allowedRunnerProfileIds.filter(
+    (id) => !savedIds.has(id) && !incomingIds.has(id),
+  );
+  const kept = incoming.allowedRunnerProfileIds.filter(
+    (id) => !savedIds.has(id) || draftIds.has(id),
+  );
+  return [...kept, ...added];
+}
+
+export function mergeDraft(
   saved: SettingsDraft,
   draft: SettingsDraft,
   incoming: SettingsDraft,
@@ -156,9 +184,7 @@ function mergeDraft(
       ? incoming
       : draft;
   return {
-    allowedRunnerProfileIds: sameProfiles(saved, draft)
-      ? incoming.allowedRunnerProfileIds
-      : draft.allowedRunnerProfileIds,
+    allowedRunnerProfileIds: mergeAllowedProfiles(saved, draft, incoming),
     pauseDelayMinutes:
       !invalidDurations.pauseDelay &&
       saved.pauseDelayMinutes === draft.pauseDelayMinutes

@@ -10,6 +10,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { AppShellNavProvider } from "delino-ui/app-shell";
@@ -266,6 +267,39 @@ describe("mobile navigation drawer focus", () => {
   });
 });
 
+describe("mobile navigation drawer navigation focus", () => {
+  test("focuses the page heading after a drawer link opens another page", async () => {
+    stubMatchMedia((query) => query === "(max-width: 900px)");
+    window.history.replaceState(null, "", `/orgs/${MOCK_IDS.acme}/settings`);
+    renderConsoleAt(window.location.pathname, AppShellNavProvider);
+    await screen.findByRole("heading", { level: 1, name: "Settings" });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Open navigation menu" }),
+      );
+    });
+    const drawer = await screen.findByRole("dialog", { name: "Organization" });
+    const link = within(drawer).getByRole("link", {
+      name: "Organization settings",
+    });
+    act(() => link.focus());
+
+    await act(async () => {
+      fireEvent.click(link);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+
+    expect(window.location.pathname).toBe(
+      `/orgs/${MOCK_IDS.acme}/settings/organization`,
+    );
+    const heading = await screen.findByRole("heading", {
+      level: 1,
+      name: "Organization settings",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+});
+
 describe("mobile autoFocus suppression", () => {
   test("does not auto-focus the chat composer on mobile or coarse pointers", async () => {
     stubMatchMedia((query) => query === COARSE_OR_COMPACT_QUERY);
@@ -305,6 +339,68 @@ describe("mobile autoFocus suppression", () => {
       name: "First message",
     });
     expect(document.activeElement).toBe(firstMessage);
+  });
+
+  test("does not auto-focus the credential dialog value on mobile or coarse pointers", async () => {
+    stubMatchMedia((query) => query === COARSE_OR_COMPACT_QUERY);
+    renderConsoleAt(`/orgs/${MOCK_IDS.acme}/settings`);
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Set the Claude Code credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const value = within(dialog).getByLabelText("API key");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(document.activeElement).not.toBe(value);
+  });
+
+  test("focuses the credential dialog value on fine-pointer desktops", async () => {
+    stubMatchMedia(() => false);
+    renderConsoleAt(`/orgs/${MOCK_IDS.acme}/settings`);
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Set the Claude Code credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const value = within(dialog).getByLabelText("API key");
+    await waitFor(() => expect(document.activeElement).toBe(value));
+  });
+
+  test("does not auto-focus the secret name on mobile or coarse pointers", async () => {
+    stubMatchMedia((query) => query === COARSE_OR_COMPACT_QUERY);
+    renderConsoleAt(`/orgs/${MOCK_IDS.acme}/settings`);
+
+    const add = await screen.findByRole("button", { name: "Add secret" });
+    await waitFor(() =>
+      expect((add as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(add);
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(document.activeElement).not.toBe(name);
+  });
+
+  test("focuses the secret name on fine-pointer desktops", async () => {
+    stubMatchMedia(() => false);
+    renderConsoleAt(`/orgs/${MOCK_IDS.acme}/settings`);
+
+    const add = await screen.findByRole("button", { name: "Add secret" });
+    await waitFor(() =>
+      expect((add as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(add);
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await waitFor(() => expect(document.activeElement).toBe(name));
   });
 });
 

@@ -340,6 +340,31 @@ function focusRestoredPage(route: RouteId, mount: Mount | undefined) {
   else focused.blur();
 }
 
+/**
+ * Moves the keyboard focus to the heading of the page that an in-console
+ * navigation opened. A navigation leaves the focus on the link that was
+ * activated, which sits in the sidebar or in the page that is gone, so the
+ * next Tab would start from the old place. A focus that already lies inside
+ * `main`, such as an automatically focused field of the new page, is kept.
+ * Returns false while the page has no heading yet, because a page that loads
+ * its data renders the heading later.
+ */
+function focusPageHeading(): boolean {
+  const main = document.querySelector("main");
+  if (main === null) return false;
+  const focused = document.activeElement;
+  if (focused !== null && focused !== document.body && main.contains(focused)) {
+    return true;
+  }
+  const heading = main.querySelector<HTMLElement>("h1");
+  if (heading === null) return false;
+  heading.focus({ preventScroll: true });
+  return true;
+}
+
+/** How long a page may take to render its heading before the focus stays put. */
+const PAGE_HEADING_WAIT_MS = 5000;
+
 /** The layout of every organization page. */
 export function OrgShell({
   organizationId,
@@ -444,6 +469,36 @@ export function OrgShell({
   useLayoutEffect(() => {
     if (restoredVisit) focusRestoredPage(route.id, mount);
   }, [restoredVisit, route.id, mount]);
+
+  // An in-console navigation moves the focus to the new page's heading. The
+  // first route is the page load, which keeps the browser's own focus, and a
+  // restored visit is handled above.
+  const shownRoute = useRef(route);
+  useLayoutEffect(() => {
+    if (shownRoute.current === route) return;
+    shownRoute.current = route;
+    if (restoredVisit) return;
+    if (focusPageHeading()) return;
+    const main = document.querySelector("main");
+    if (main === null) return;
+    // The page renders its heading after its data loads. Wait for it, and stop
+    // as soon as the user or the page moved the focus.
+    const leftFocus = document.activeElement;
+    const observer = new MutationObserver(() => {
+      if (document.activeElement !== leftFocus || focusPageHeading()) {
+        observer.disconnect();
+      }
+    });
+    observer.observe(main, { childList: true, subtree: true });
+    const timer = window.setTimeout(
+      () => observer.disconnect(),
+      PAGE_HEADING_WAIT_MS,
+    );
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [route, restoredVisit]);
 
   const value = useMemo(
     () =>

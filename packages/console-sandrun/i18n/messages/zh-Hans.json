@@ -225,6 +225,7 @@
   "audit.column.target": "目标",
   "audit.column.subject": "受影响用户",
   "audit.withApiKey": "使用 API 密钥 {key}",
+  "audit.viaService": "通过服务 {client}",
   "apiKeys.title": "个人 API 密钥",
   "apiKeys.description": "个人 API 密钥可让编程智能体或其他程序以您的身份使用开发会话，例如通过 {command}。密钥仅适用于开发会话，且只有您能看到自己的密钥。",
   "apiKeys.create": "创建 API 密钥",

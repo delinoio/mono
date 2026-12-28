@@ -62,15 +62,27 @@ func message(c *pb.ContentChunk) string {
 	return c.GetContent().GetText()
 }
 
+type tool struct {
+	title  string
+	status pb.ToolCallStatus
+}
+
+// merge applies the fields that an update sets and keeps the others.
+func (t tool) merge(update *pb.ToolCallUpdate) tool {
+	if update.Title != nil {
+		t.title = update.GetTitle()
+	}
+	if update.Status != nil {
+		t.status = update.GetStatus()
+	}
+	return t
+}
+
 // Markdown only renders the fields intended for the next session. Avoid
 // serializing the entire event, including thoughts and raw tool payloads.
 func Markdown(events []*pb.TranscriptEvent) string {
 	var out strings.Builder
 	out.WriteString("# Previous session\n")
-	type tool struct {
-		title  string
-		status pb.ToolCallStatus
-	}
 	tools := map[string]tool{}
 	lastRole := ""
 	for _, e := range events {
@@ -93,22 +105,12 @@ func Markdown(events []*pb.TranscriptEvent) string {
 			t := tool{call.GetTitle(), call.GetStatus()}
 			if update := e.GetToolCallUpdate(); update != nil {
 				id = update.ToolCallId
-				t = tools[id]
-				if update.Title != nil {
-					t.title = update.GetTitle()
-				}
-				if update.Status != nil {
-					t.status = update.GetStatus()
-				}
+				t = tools[id].merge(update)
 				content = update.GetContent().GetItems()
 			}
 			tools[id] = t
 			fmt.Fprintf(&out, "\n\n### Tool %s (%s)\n", t.title, strings.TrimPrefix(t.status.String(), "TOOL_CALL_STATUS_"))
-			for _, item := range content {
-				if d := item.GetDiff(); d != nil {
-					unified(&out, d)
-				}
-			}
+			unifiedItems(&out, content)
 		case *pb.TranscriptEvent_Plan:
 			out.WriteString("\n\n### Plan\n")
 			for _, entry := range v.Plan.GetEntries() {
@@ -117,6 +119,17 @@ func Markdown(events []*pb.TranscriptEvent) string {
 		case *pb.TranscriptEvent_PermissionRequest:
 			p := v.PermissionRequest
 			fmt.Fprintf(&out, "\n\nPermission requested (%s) for %s %s\n", p.PermissionRequestId, p.ToolCallId, p.GetToolCall().GetTitle())
+			// The request carries the details of the tool call, such as the
+			// proposed edit. A later update that only has a status needs the
+			// title, and the diff may be the only record of the edit.
+			if update := p.GetToolCall(); update != nil {
+				id := p.ToolCallId
+				if id == "" {
+					id = update.ToolCallId
+				}
+				tools[id] = tools[id].merge(update)
+				unifiedItems(&out, update.GetContent().GetItems())
+			}
 			for _, opt := range p.Options {
 				fmt.Fprintf(&out, "- %s (%s)\n", opt.Name, opt.OptionId)
 			}
@@ -127,6 +140,14 @@ func Markdown(events []*pb.TranscriptEvent) string {
 		lastRole = role
 	}
 	return out.String() + "\n"
+}
+
+func unifiedItems(out *strings.Builder, items []*pb.ToolCallContent) {
+	for _, item := range items {
+		if d := item.GetDiff(); d != nil {
+			unified(out, d)
+		}
+	}
 }
 
 // A single replacement hunk bounds work linearly even for large guest files.

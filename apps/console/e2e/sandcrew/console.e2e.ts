@@ -3166,6 +3166,14 @@ describe("settings", () => {
 
     await screen.getByRole("link", "Add a credential in your settings").tap();
     await expect(guidance).toBeVisible();
+    // The link left the page that it was in, so the focus is on the heading.
+    expect(
+      await browser.evaluate(() =>
+        document.activeElement?.tagName === "H1"
+          ? document.activeElement.textContent
+          : (document.activeElement?.tagName ?? null),
+      ),
+    ).toBe("Settings");
     await app.screenshot("legacy-codex-personal-settings-guidance");
     await screen.getByRole("button", "Set the OpenAI Codex credential").tap();
     await screen.getByRole("combobox", "Kind").tap();
@@ -3634,6 +3642,49 @@ describe("settings", () => {
     ).toBeVisible();
   });
 
+  test("keeps a profile that another admin allowed while the allow list has unsaved edits", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openConsole({ app, screen }, "/acme/sandcrew/settings/organization");
+    const linux = screen.getByRole("checkbox", "Linux 4 vCPU");
+    const macos = screen.getByRole("checkbox", "macOS 4 vCPU");
+    await expect(linux).toBeChecked();
+    await expect(macos).toBeChecked();
+    await linux.tap();
+    await macos.tap();
+    await screen.getByRole("button", "Save settings").tap();
+    await expect(
+      screen.getByRole("region", "Notifications").getByText("Settings saved"),
+    ).toBeVisible();
+    await expect(linux).not.toBeChecked();
+
+    await linux.tap();
+    await expect(linux).toBeChecked();
+    await browser.evaluate(async (id) => {
+      sessionStorage.setItem("sandcrew.mock-admin-allowed-runner-profile", id);
+      // Age the query before simulating a return to the tab.
+      const now = Date.now;
+      Date.now = () => now() + 11_000;
+      try {
+        window.dispatchEvent(new Event("visibilitychange"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      } finally {
+        Date.now = now;
+      }
+      return null;
+    }, MACOS_PROFILE);
+    await expect(macos).toBeChecked();
+    await expect(linux).toBeChecked();
+    await app.screenshot("organization-settings-allow-list-merged");
+
+    await screen.getByRole("button", "Save settings").tap();
+    await expect(screen.getByRole("button", "Save settings")).toBeDisabled();
+    await expect(linux).toBeChecked();
+    await expect(macos).toBeChecked();
+  });
+
   test("saves the organization settings", async ({ app, browser, screen }) => {
     await openWithSingleRowPages(
       { app, browser, screen },
@@ -3681,6 +3732,14 @@ describe("settings", () => {
     await expect(
       screen.getByRole("heading", { name: "Settings", exact: true }),
     ).toBeVisible();
+    // The navigation moved the focus to the page heading, so the user tabs
+    // back to the link that left the page.
+    await browser.evaluate(() => {
+      document
+        .querySelector<HTMLElement>('nav a[href="/acme/sandcrew/settings"]')
+        ?.focus();
+      return null;
+    });
 
     await browser.back();
     await expect(heading).toBeVisible();
@@ -3696,6 +3755,88 @@ describe("settings", () => {
       "/acme/sandcrew/settings/organization",
     );
     await app.screenshot("organization-settings-after-back");
+  });
+
+  test("moves the focus to the page heading after an in-console navigation", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await expect(
+      screen.getByRole("heading", { name: "Sessions", level: 1 }),
+    ).toBeVisible();
+    const focusedHeading = () =>
+      browser.evaluate(() =>
+        document.activeElement?.tagName === "H1"
+          ? document.activeElement.textContent
+          : (document.activeElement?.tagName ?? null),
+      );
+
+    await screen
+      .getByRole("navigation", { name: "Organization" })
+      .getByRole("link", { name: "Organization settings", exact: true })
+      .press("Enter");
+
+    await expect(
+      screen.getByRole("heading", { name: "Organization settings", level: 1 }),
+    ).toBeVisible();
+    expect(await focusedHeading()).toBe("Organization settings");
+    await app.screenshot("heading-focused-after-navigation");
+  });
+
+  test("moves the focus to the page heading after a link in the navigation drawer", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 375, height: 720 });
+    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    await expect(
+      screen.getByRole("heading", { name: "Sessions", level: 1 }),
+    ).toBeVisible();
+    await screen.getByRole("button", "Open navigation menu").tap();
+    await screen
+      .getByRole("navigation", "Organization", { exact: true })
+      .getByRole("link", { name: "Organization settings", exact: true })
+      .tap();
+
+    await expect(
+      screen.getByRole("heading", { name: "Organization settings", level: 1 }),
+    ).toBeVisible();
+    await expect(
+      screen.getByRole("navigation", "Organization", { exact: true }),
+    ).toBeHidden();
+    expect(
+      await browser.evaluate(() => document.activeElement?.textContent ?? null),
+    ).toBe("Organization settings");
+    await app.screenshot("heading-focused-after-drawer-navigation");
+  });
+
+  test("adds no history entry when the active link is activated again", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await openConsole({ app, screen }, "/acme/sandcrew/sessions");
+    const link = screen
+      .getByRole("navigation", { name: "Organization" })
+      .getByRole("link", { name: "Settings", exact: true });
+    await link.tap();
+    await expect(
+      screen.getByRole("heading", { name: "Settings", level: 1, exact: true }),
+    ).toBeVisible();
+    const length = () => browser.evaluate(() => window.history.length);
+    const before = await length();
+
+    await link.tap();
+    await link.tap();
+
+    expect(await length()).toBe(before);
+    await browser.back();
+    await expect(
+      screen.getByRole("heading", { name: "Sessions", level: 1 }),
+    ).toBeVisible();
   });
 });
 

@@ -225,6 +225,7 @@
   "audit.column.target": "Cible",
   "audit.column.subject": "Utilisateur concerné",
   "audit.withApiKey": "avec la clé API {key}",
+  "audit.viaService": "via le service {client}",
   "apiKeys.title": "Clés API personnelles",
   "apiKeys.description": "Une clé API personnelle permet à un agent de codage ou à un autre programme d’utiliser des sessions de développement en votre nom, par exemple avec {command}. Elle ne fonctionne que pour les sessions de développement, et vous seul pouvez voir vos clés.",
   "apiKeys.create": "Créer une clé API",

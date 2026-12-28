@@ -222,6 +222,98 @@ describe("dev session pause and resume", () => {
     ]);
   });
 
+  test("keeps the pending guard after leaving and returning to the route", async () => {
+    const mock = pauseMock(RequestState.RUNNING);
+    let calls = 0;
+    let releasePause!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releasePause = resolve;
+    });
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name !== "PauseDevSession") {
+          return mock.unary(method, ...args);
+        }
+        calls++;
+        await gate;
+        return mock.unary(method, ...args);
+      },
+    };
+    await renderSessions(transport);
+    const pauseButton = () =>
+      row(/own session/).getByRole("button", {
+        name: "Pause",
+      }) as HTMLButtonElement;
+    await click(pauseButton());
+    expect(calls).toBe(1);
+    expect(pauseButton().disabled).toBe(true);
+
+    // Leaving the route unmounts the page while the request is still pending.
+    await click(screen.getByRole("link", { name: "Requests" }));
+    await screen.findByRole("table", { name: "Requests" });
+    await click(screen.getByRole("link", { name: "Dev sessions" }));
+    await screen.findByRole("row", { name: /own session/ });
+    expect(pauseButton().disabled).toBe(true);
+    await click(pauseButton());
+    expect(calls).toBe(1);
+
+    await act(async () => {
+      releasePause();
+    });
+    await waitFor(() =>
+      expect(row(/own session/).getByText("Pausing")).toBeTruthy(),
+    );
+    expect(calls).toBe(1);
+  });
+
+  test("shows the state after a pause on a Requests read that started earlier", async () => {
+    const mock = pauseMock(RequestState.RUNNING);
+    let releasePause!: () => void;
+    const pauseGate = new Promise<void>((resolve) => {
+      releasePause = resolve;
+    });
+    let releaseOldRead!: () => void;
+    const oldReadGate = new Promise<void>((resolve) => {
+      releaseOldRead = resolve;
+    });
+    let listCalls = 0;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name === "PauseDevSession") {
+          await pauseGate;
+        }
+        if (method.name === "ListRequests" && (listCalls += 1) === 1) {
+          // The first read answers with the state from before the pause, but
+          // only after the pause response arrived.
+          const before = await mock.unary(method, ...args);
+          await oldReadGate;
+          return before;
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    await renderSessions(transport);
+    await click(row(/own session/).getByRole("button", { name: "Pause" }));
+    await click(screen.getByRole("link", { name: "Requests" }));
+    await waitFor(() => expect(listCalls).toBe(1));
+
+    await act(async () => {
+      releasePause();
+    });
+    // The pause restarts the first read that has no cached data.
+    await waitFor(() => expect(listCalls).toBe(2));
+    await act(async () => {
+      releaseOldRead();
+    });
+    const requests = await screen.findByRole("table", { name: "Requests" });
+    const ownRequest = () =>
+      within(within(requests).getByRole("row", { name: /0193b000…00e7/ }));
+    await waitFor(() => expect(ownRequest().getByText("Pausing")).toBeTruthy());
+    expect(ownRequest().queryByText("Running")).toBeNull();
+  });
+
   test("shows a rejected pause and the current state", async () => {
     const mock = pauseMock(RequestState.RUNNING);
     let rejected = 0;

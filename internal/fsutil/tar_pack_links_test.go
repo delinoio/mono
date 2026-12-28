@@ -4,6 +4,7 @@ package fsutil
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,7 +24,7 @@ func packLinks(t *testing.T, links [][2]string) (*bytes.Buffer, string, error) {
 		}
 	}
 	var buf bytes.Buffer
-	return &buf, src, WriteTar(&buf, src)
+	return &buf, src, WriteTarContext(context.Background(), &buf, src)
 }
 
 func TestWriteTarRejectsLinksThatImportCannotResolve(t *testing.T) {
@@ -48,11 +49,11 @@ func TestWriteTarRejectsLinksThatImportCannotResolve(t *testing.T) {
 			if err == nil {
 				// Windows cleans ".." lexically, so os.Root can accept a
 				// link there. A pack that succeeds must still import.
-				if rerr := ReadTar(buf, t.TempDir()); rerr != nil {
-					t.Fatalf("WriteTar packed an archive that ReadTar rejects: %v", rerr)
+				if rerr := ReadTarContext(context.Background(), buf, t.TempDir()); rerr != nil {
+					t.Fatalf("WriteTarContext packed an archive that ReadTarContext rejects: %v", rerr)
 				}
 				if runtime.GOOS != "windows" {
-					t.Fatal("WriteTar packed a link that does not resolve inside the source")
+					t.Fatal("WriteTarContext packed a link that does not resolve inside the source")
 				}
 				return
 			}
@@ -89,11 +90,11 @@ func TestWriteTarKeepsLinksThatImportAccepts(t *testing.T) {
 		}
 	}
 	var buf bytes.Buffer
-	if err := WriteTar(&buf, src); err != nil {
+	if err := WriteTarContext(context.Background(), &buf, src); err != nil {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	if err := ReadTar(&buf, dst); err != nil {
+	if err := ReadTarContext(context.Background(), &buf, dst); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range links {
@@ -141,10 +142,10 @@ func TestWriteTarResolvesLinksThroughADirectoryWithoutSearchPermission(t *testin
 				t.Fatal(err)
 			}
 			var buf bytes.Buffer
-			err := WriteTar(&buf, src)
+			err := WriteTarContext(context.Background(), &buf, src)
 			if tt.rejected != "" {
 				if err == nil || !strings.Contains(err.Error(), `"`+tt.rejected+`"`) {
-					t.Fatalf("WriteTar = %v, want an error that names %q", err, tt.rejected)
+					t.Fatalf("WriteTarContext = %v, want an error that names %q", err, tt.rejected)
 				}
 				return
 			}
@@ -152,7 +153,7 @@ func TestWriteTarResolvesLinksThroughADirectoryWithoutSearchPermission(t *testin
 				t.Fatal(err)
 			}
 			dst := t.TempDir()
-			if err := ReadTar(&buf, dst); err != nil {
+			if err := ReadTarContext(context.Background(), &buf, dst); err != nil {
 				t.Fatal(err)
 			}
 			for name, want := range tt.links {

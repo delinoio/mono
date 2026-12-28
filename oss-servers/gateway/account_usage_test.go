@@ -93,6 +93,46 @@ func TestResetSoonest(t *testing.T) {
 	}
 }
 
+func TestResetSoonestIgnoresWindowsWithoutAllowance(t *testing.T) {
+	t.Parallel()
+	p := newPeople(t)
+	for _, name := range []string{"mixed", "allowance", "unlimited"} {
+		p.account(p.alice, name)
+	}
+	p.must(p.alice, "pool.set", pool{Name: "mine", Models: map[string][]string{"m": {"m", "vendor/m"}},
+		Members: members("unlimited", "mixed", "allowance")})
+	p.alias(route{Pool: "mine", Model: "m"})
+	key := p.issue(p.alice, "").Token
+	// An estimate of a window without allowance has a reset and no percentage.
+	unbounded := func(kind plans.Kind, resets time.Time) plans.Reading {
+		return plans.Reading{Kind: kind, ResetsAt: &resets, Source: plans.Estimated, ObservedAt: p.now}
+	}
+	estimated := func(kind plans.Kind, percent float64, resets time.Time) plans.Reading {
+		r := reading(kind, percent, resets, p.now)
+		r.Source = plans.Estimated
+		return r
+	}
+	p.edit("mixed", func(c *credential) {
+		c.Usage.Estimates = []plans.Reading{
+			unbounded(plans.FiveHour, p.now.Add(time.Hour)),
+			estimated(plans.Weekly, 10, p.now.Add(72*time.Hour)),
+		}
+	})
+	p.edit("allowance", func(c *credential) {
+		c.Usage.Estimates = []plans.Reading{estimated(plans.Weekly, 10, p.now.Add(48*time.Hour))}
+	})
+	p.edit("unlimited", func(c *credential) {
+		c.Usage.Estimates = []plans.Reading{unbounded(plans.FiveHour, p.now.Add(30*time.Minute))}
+	})
+	d, err := p.planToken(key, chatOp, nil)
+	// The 1h reset of "mixed" has no allowance, so its 72h window orders it. An
+	// account with only windows without allowance has no usable reset.
+	want := []string{"allowance", "mixed", "unlimited"}
+	if err != nil || !slices.Equal(names(d), want) {
+		t.Fatal(err, names(d), reasons(d))
+	}
+}
+
 func TestPlanSettings(t *testing.T) {
 	t.Parallel()
 	p := newPeople(t)
