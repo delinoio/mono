@@ -237,6 +237,19 @@ func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any
 // from a notification or session/new.
 func (b *Bridge) replaceConfigOptionsLocked(options []normalize.ConfigOption, sequence acp.Sequence, changedOptionID string, emitMode bool) {
 	if sequence <= b.configSequence {
+		// Config snapshots can arrive after an explicit MODE reply but before
+		// its caller reacquires the lock. Keep the newer options, while still
+		// applying the reply's mode confirmation unless a later mode update won.
+		if b.configReady && len(b.availableModes) > 0 && changedOptionID != "" && sequence > b.modeUpdateSequence {
+			if option, ok := modeConfigOption(options); ok && option.Option.GetConfigOptionId() == changedOptionID {
+				previousModeID := b.currentModeID
+				b.currentModeID = option.Option.GetCurrentValueId()
+				b.modeUpdateSequence = sequence
+				if b.currentModeID != previousModeID && emitMode {
+					b.emitModeChangedLocked()
+				}
+			}
+		}
 		return
 	}
 	previousOptions := b.configOptions
