@@ -39,6 +39,7 @@
   "edit": "Editar",
   "memory": "Memória",
   "memoryHint": "O gerente lê este documento no início de cada execução. Não inclua segredos.",
+  "memoryTooLarge": "O documento excede 65.536 bytes em UTF-8. Reduza-o para salvá-lo.",
   "history": "Histórico de revisões",
   "search": "Pesquisar revisões",
   "searchTooLong": "A pesquisa excede 512 bytes. Reduza o texto e pesquise novamente.",

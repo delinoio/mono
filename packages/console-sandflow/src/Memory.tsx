@@ -36,6 +36,8 @@ import {
 const methods = WorkflowService.method;
 // ListMemory limits a query to 512 UTF-8 bytes, not characters.
 const queryByteLimit = 512;
+// SaveMemory rejects a document of more than 64 KiB of UTF-8.
+const documentByteLimit = 64 * 1024;
 
 // Adds a revision that the server confirmed to the cached history.
 function withRevision(
@@ -56,6 +58,14 @@ function withRevision(
     ...data,
     pages: [{ ...first, memories: [saved, ...first.memories] }, ...rest],
   };
+}
+
+// Tells whether a cached listMemory result belongs to a search of the
+// workflow. Query keys omit default input values, so only a search has a query.
+function isSearchOf(key: readonly unknown[], workflowId: string): boolean {
+  const input = (key[1] as { input?: { workflowId?: string; query?: string } })
+    ?.input;
+  return input?.workflowId === workflowId && !!input.query;
 }
 
 export function MemoryPanel({
@@ -93,8 +103,13 @@ export function MemoryPanel({
     revisions.data?.pages
       .flatMap((p) => p.memories)
       .filter((m) => m.markdown) ?? [];
+  // The prompt belongs to the document that it asked about. Cancel it for good
+  // when that document disappears, so a recreated document cannot reopen it.
+  if (confirmDelete && current.data && !latest?.markdown)
+    setConfirmDelete(false);
   const text = draft?.markdown ?? latest?.markdown ?? "";
   const revision = draft?.revision ?? latest?.revision ?? 0;
+  const tooLarge = new TextEncoder().encode(text).length > documentByteLimit;
   const refresh = useRefresh();
   const client = useQueryClient();
   const transport = useTransport();
@@ -113,6 +128,18 @@ export function MemoryPanel({
           }),
           (data) => data && withRevision(data, memory),
         );
+      // A deletion removes every earlier revision. Invalidation keeps the
+      // data of an inactive search, which would show the deleted revisions
+      // again when the owner repeats that search before its read finishes.
+      if (memory && !memory.markdown)
+        await client.resetQueries({
+          queryKey: createConnectQueryKey({
+            schema: methods.listMemory,
+            cardinality: "infinite",
+            transport,
+          }),
+          predicate: (query) => isSearchOf(query.queryKey, workflowId),
+        });
       edit(undefined);
       await client.invalidateQueries();
     },
@@ -154,6 +181,7 @@ export function MemoryPanel({
             <textarea
               autoFocus={autoFocus}
               rows={9}
+              aria-invalid={tooLarge}
               value={text}
               disabled={save.isPending}
               onChange={(e) => edit({ revision, markdown: e.target.value })}
@@ -162,9 +190,10 @@ export function MemoryPanel({
           {draft && revision !== (latest?.revision ?? 0) && (
             <p role="alert">{t("changed")}</p>
           )}
+          {tooLarge && <p role="alert">{t("memoryTooLarge")}</p>}
           <div className="row">
             <Button
-              disabled={!draft || save.isPending || !text.trim()}
+              disabled={!draft || save.isPending || !text.trim() || tooLarge}
               onClick={() => submit(text)}
             >
               {t("save")}
@@ -189,7 +218,7 @@ export function MemoryPanel({
             )}
           </div>
           <AlertDialog
-            open={confirmDelete && !!latest?.markdown}
+            open={confirmDelete}
             onOpenChange={(next) => {
               if (!next) setConfirmDelete(false);
             }}

@@ -1677,6 +1677,116 @@ test("confirms memory deletion with AlertDialog instead of window.confirm", asyn
   expect(confirmCalled).toBe(false);
 });
 
+test("drops the cached results of earlier searches when the memory is deleted", async () => {
+  let head = { revision: 2, markdown: "Current notes" };
+  let deleted = false;
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: ({ query }) => {
+      // After the deletion, a search read fails like a slow or lost request.
+      if (query && deleted) throw new ConnectError("offline", Code.Unavailable);
+      return {
+        memories: query ? [{ revision: 1, markdown: "Prior content" }] : [head],
+      };
+    },
+    saveMemory: (request) => {
+      deleted = !request.markdown;
+      head = { revision: 3, markdown: request.markdown };
+      return { memory: head };
+    },
+  });
+  await screen.findByDisplayValue("Current notes");
+  const search = (value: string) => {
+    enter(messages.search, value);
+    fireEvent.click(screen.getByRole("button", { name: messages.search }));
+  };
+  search("Prior");
+  await screen.findByText("Prior content", { selector: "pre" });
+  // Clearing the query makes the search inactive but keeps its result cached.
+  enter(messages.search, "");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: messages.delete }));
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: messages.delete,
+      }),
+    );
+  });
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText("Markdown") as HTMLTextAreaElement).value,
+    ).toBe(""),
+  );
+  search("Prior");
+  await screen.findByText(/offline/);
+  expect(screen.queryByText("Prior content")).toBeNull();
+  expect(screen.queryByText(messages.empty)).toBeNull();
+});
+
+test("keeps the memory deletion prompt closed after its document disappears and returns", async () => {
+  let head = { revision: 1, markdown: "Notes" };
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [head] }),
+  });
+  await screen.findByDisplayValue("Notes");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: messages.delete }));
+  });
+  screen.getByRole("alertdialog", { name: messages.delete });
+  // Another client deletes the document, then writes a new one.
+  const refresh = async () => {
+    await act(async () => {
+      // React Query reads again when the page becomes visible.
+      fireEvent(window, new Event("visibilitychange"));
+    });
+  };
+  head = { revision: 2, markdown: "" };
+  await refresh();
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  head = { revision: 3, markdown: "Recreated" };
+  await refresh();
+  await screen.findByDisplayValue("Recreated");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+test("does not save a memory document over 64 KiB of UTF-8", async () => {
+  const saved: SaveMemoryRequest[] = [];
+  mount(<MemoryPanel workflowId="workflow" />, {
+    listMemory: () => ({ memories: [{ revision: 1, markdown: "Notes" }] }),
+    saveMemory: (request) => {
+      saved.push(request);
+      return {};
+    },
+  });
+  await screen.findByDisplayValue("Notes");
+  const editor = screen.getByLabelText("Markdown");
+  const save = screen.getByRole("button", {
+    name: messages.save,
+  }) as HTMLButtonElement;
+  for (const value of ["a".repeat(65536), "é".repeat(32768)]) {
+    enter("Markdown", value);
+    expect(editor.getAttribute("aria-invalid")).toBe("false");
+    expect(save.disabled).toBe(false);
+    expect(screen.queryByText(messages.memoryTooLarge)).toBeNull();
+  }
+  // The server counts bytes, so 32,769 two-byte characters are too long.
+  for (const value of ["a".repeat(65537), "é".repeat(32769)]) {
+    enter("Markdown", value);
+    expect(editor.getAttribute("aria-invalid")).toBe("true");
+    expect(save.disabled).toBe(true);
+    screen.getByText(messages.memoryTooLarge);
+    fireEvent.click(save);
+    fireEvent.submit(save.form ?? editor);
+  }
+  expect(saved).toHaveLength(0);
+  enter("Markdown", "Shorter");
+  expect(save.disabled).toBe(false);
+  expect(screen.queryByText(messages.memoryTooLarge)).toBeNull();
+  fireEvent.click(save);
+  await waitFor(() => expect(saved).toHaveLength(1));
+});
+
 test("suppresses autoFocus on compact or coarse-pointer viewports in Editor and MemoryPanel", async () => {
   stubMatchMedia((query) => query.includes("pointer: coarse"));
   mount(<Workflows />, {
