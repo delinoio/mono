@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import {
   asArray,
   BadgeTone,
+  formatExactUSD,
   formatNumber,
   formatPerMillionUSD,
   formatRelativeTime,
@@ -53,27 +54,49 @@ function pair({ InputUSD, OutputUSD }: CacheRates) {
   return `${formatPerMillionUSD(InputUSD)} / ${formatPerMillionUSD(OutputUSD)}`;
 }
 
+function exactPerMillion(rate = "") {
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d{1,2}))?$/i.exec(rate);
+  if (!match) return rate;
+  const [, whole, fraction = "", exponent = "0"] = match;
+  const digits = whole + fraction;
+  const point = whole.length + Number(exponent) + 6;
+  const scaledWhole = digits
+    .slice(0, Math.max(0, point))
+    .padEnd(Math.max(0, point), "0")
+    .replace(/^0+/, "");
+  const scaledFraction = (
+    "0".repeat(Math.max(0, -point)) + digits.slice(Math.max(0, point))
+  ).replace(/0+$/, "");
+  return `${scaledWhole || "0"}.${scaledFraction}`;
+}
+
+function exactPrice(amount: string) {
+  const match = /^(\d+)\.(\d*)$/.exec(amount);
+  return match ? formatExactUSD(match[1], match[2]) : amount || "—";
+}
+
 /** The rates beyond input and output, one line for each. */
 function furtherRates(rates: Rates) {
-  const lines = new Map<string, string>();
+  const lines = new Map<string, string[]>();
   function cache(label: string, item: CacheRates) {
     if (item.CachedUSD)
-      lines.set(
-        label + t("priceReview.cached"),
-        formatPerMillionUSD(item.CachedUSD),
-      );
+      lines.set(label + t("priceReview.cached"), [
+        exactPerMillion(item.CachedUSD),
+      ]);
     if (item.CacheWriteUSD)
-      lines.set(
-        label + t("priceReview.cacheWrite"),
-        formatPerMillionUSD(item.CacheWriteUSD),
-      );
+      lines.set(label + t("priceReview.cacheWrite"), [
+        exactPerMillion(item.CacheWriteUSD),
+      ]);
   }
   cache("", rates);
   for (const tier of rates.Tiers ?? []) {
     const label = t("priceReview.tier", {
       tokens: formatNumber(tier.AboveInput),
     });
-    lines.set(label, pair(tier));
+    lines.set(label, [
+      exactPerMillion(tier.InputUSD),
+      exactPerMillion(tier.OutputUSD),
+    ]);
     cache(`${label} · `, tier);
   }
   return lines;
@@ -83,9 +106,17 @@ function furtherRates(rates: Rates) {
 function changedRates(rates: Rates, other: Rates) {
   const mine = furtherRates(rates);
   const theirs = furtherRates(other);
-  return [...new Set([...mine.keys(), ...theirs.keys()])]
-    .filter((label) => mine.get(label) !== theirs.get(label))
-    .map((label) => `${label}: ${mine.get(label) ?? "—"}`);
+  return [...new Set([...mine.keys(), ...theirs.keys()])].flatMap((label) => {
+    const current = mine.get(label);
+    const proposed = theirs.get(label);
+    if (
+      current &&
+      proposed &&
+      current.every((amount, index) => amount === proposed[index])
+    )
+      return [];
+    return `${label}: ${current?.map(exactPrice).join(" / ") ?? "—"}`;
+  });
 }
 
 function Price({ rates, other }: { rates: Rates; other: Rates }) {

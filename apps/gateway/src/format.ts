@@ -27,6 +27,25 @@ export function formatUSD(
   }).format(amount);
 }
 
+export function formatExactUSD(whole: string, fraction: string): string {
+  const digits = numberFormat({ useGrouping: false });
+  return numberFormat({
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+    .formatToParts(BigInt(whole))
+    .map(({ type, value }) =>
+      type === "fraction"
+        ? fraction
+            .padEnd(2, "0")
+            .replace(/\d/g, (digit) => digits.format(+digit))
+        : value,
+    )
+    .join("");
+}
+
 export enum BadgeTone {
   Neutral = "neutral",
   Accent = "accent",
