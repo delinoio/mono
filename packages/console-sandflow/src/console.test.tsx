@@ -32,6 +32,7 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { AppShellNavProvider, AppTopBar } from "delino-ui/app-shell";
 import { App } from "./App.tsx";
 import { readConfig } from "./config.ts";
 import { Workflows } from "./Workflows.tsx";
@@ -1179,6 +1180,54 @@ test("uses AppSidebar and replaces the run sidebar with a Run selector on compac
   await waitFor(() => expect(picker.options).toHaveLength(2));
   fireEvent.change(picker, { target: { value: "run-older-1234" } });
   await screen.findByText("result of run-older-1234");
+});
+
+test("closes the compact navigation drawer for New and for a workflow", async () => {
+  stubMatchMedia((query) => query === "(max-width: 900px)");
+  mount(
+    // Console supplies the drawer state and its opener around this module.
+    <AppShellNavProvider>
+      <AppTopBar />
+      <Workflows organizationId="studio" />
+    </AppShellNavProvider>,
+    {
+      listWorkflows: () => ({
+        workflows: [savedWorkflow("old", "Old check")],
+      }),
+      listRunnerProfiles: () => ({ profiles: [] }),
+      listRuns: () => ({ runs: [] }),
+    },
+  );
+  await screen.findByRole("heading", { name: "Old check" });
+  const trigger = screen.getByRole("button", { name: "Open navigation menu" });
+  const openDrawer = async () => {
+    fireEvent.click(trigger);
+    return within(
+      await screen.findByRole("dialog", { name: messages.workflows }),
+    );
+  };
+  const closed = async () => {
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  };
+
+  fireEvent.click(
+    (await openDrawer()).getByRole("button", { name: `+ ${messages.new}` }),
+  );
+  await closed();
+  expect(
+    screen.getByRole("heading", { name: messages.newWorkflow }),
+  ).toBeTruthy();
+  enter(messages.name, "Release check");
+  expect((screen.getByLabelText(messages.name) as HTMLInputElement).value).toBe(
+    "Release check",
+  );
+
+  fireEvent.click(
+    (await openDrawer()).getByRole("button", { name: /Old check/ }),
+  );
+  await closed();
+  expect(screen.getByRole("heading", { name: "Old check" })).toBeTruthy();
 });
 
 test("confirms run cancellation with AlertDialog instead of window.confirm", async () => {
