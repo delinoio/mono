@@ -18,7 +18,7 @@ repositories {
 
 dependencies {
     compileOnly(gradleApi())
-    implementation("com.android.tools.build:gradle:9.3.1")
+    implementation("com.android.tools.build:gradle:9.5.2")
     // The Android Gradle plugin brings an older Kotlin Gradle plugin, and the
     // classes of buildSrc take precedence over the build script classpath of
     // the root project. Declare the version of the root project here too.
