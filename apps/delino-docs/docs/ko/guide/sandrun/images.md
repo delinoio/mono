@@ -100,7 +100,17 @@ macOS 러너 두 개를 동시에 실행하려면 기본 이미지를 소스로 
 SandRun은 시작에 실패한 러너를 삭제하므로 그 러너를 살펴볼 수 없습니다. 대신 OwnSand에서 이미지를 테스트하세요. 프로필과 같은 리소스로 템플릿에서 샌드박스를 만들고 작업에 필요한 명령어를 실행하세요.
 
 ```sh
-delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c '
+  if command -v sha256sum >/dev/null; then
+    checksum=sha256sum
+  elif command -v shasum >/dev/null; then
+    checksum=shasum
+  else
+    printf "Install either sha256sum or shasum.\n" >&2
+    exit 1
+  fi
+  command -v curl bash git tar "$checksum" && uname -m && curl -fsSI https://github.com | head -n 1
+'
 ```
 
-이 명령어는 각 도구의 경로, 아키텍처, GitHub의 HTTP 상태를 출력합니다. 경로가 나오지 않는 도구는 설치하세요.
+이 명령어는 도구 경로, 아키텍처, GitHub의 HTTP 상태를 출력합니다. `sha256sum` 또는 `shasum`이 필요합니다. 둘 다 없다면 이미지에 하나를 설치하세요.
