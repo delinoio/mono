@@ -120,15 +120,15 @@ API キーを使用する場合は、そのキーを作成した組織を指定�
 
 ## 環境変数
 
-| 変数                | 用途                                 |
-| ------------------- | ------------------------------------ |
-| `SANDRUN_API_KEY`   | 個人用 API キー                      |
-| `SANDRUN_ORG`       | 組織 ID                              |
-| `SANDRUN_API_URL`   | API アドレス。`--api-url` と同じです |
-| `DELINO_CONFIG_DIR` | 設定の保存先ディレクトリ             |
-| `NO_COLOR`          | 色付き表示を無効にします             |
+| 変数                | 用途                                        |
+| ------------------- | ------------------------------------------- |
+| `SANDRUN_API_KEY`   | 個人用 API キー                             |
+| `SANDRUN_ORG`       | 組織 ID                                     |
+| `SANDRUN_API_URL`   | API アドレス。`--api-url` と同じです        |
+| `DELINO_CONFIG_DIR` | Delino 共通の設定ディレクトリを上書きします |
+| `NO_COLOR`          | 色付き表示を無効にします                    |
 
-設定のデフォルトの保存先ディレクトリは、Linux では `~/.config/delino`、macOS では `~/Library/Application Support/delino`、Windows では `%AppData%\delino` です。このディレクトリには、選択した組織が保存されます。CLI は API キーを保存しません。
+CLI は、選択した組織をデフォルトで Linux では `~/.config/delino/sandrun/config.json`、macOS では `~/Library/Application Support/delino/sandrun/config.json`、Windows では `%AppData%\delino\sandrun\config.json` に保存します。`DELINO_CONFIG_DIR` を設定すると、`$DELINO_CONFIG_DIR/sandrun/config.json` に保存します。 CLI は API キーを保存しません。
 
 ## 終了コード
 

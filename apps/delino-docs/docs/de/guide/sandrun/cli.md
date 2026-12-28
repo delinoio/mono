@@ -120,15 +120,15 @@ Unter [Entwicklungssitzungen](/de/guide/sandrun/dev-sessions) erfahren Sie, wie 
 
 ## Umgebungsvariablen
 
-| Variable            | Verwendung                                     |
-| ------------------- | ---------------------------------------------- |
-| `SANDRUN_API_KEY`   | Der persönliche API-Schlüssel                  |
-| `SANDRUN_ORG`       | Die Organisations-ID                           |
-| `SANDRUN_API_URL`   | Die API-Adresse, entspricht `--api-url`        |
-| `DELINO_CONFIG_DIR` | Das Verzeichnis für gespeicherte Einstellungen |
-| `NO_COLOR`          | Deaktiviert die Farbausgabe                    |
+| Variable            | Verwendung                                                       |
+| ------------------- | ---------------------------------------------------------------- |
+| `SANDRUN_API_KEY`   | Der persönliche API-Schlüssel                                    |
+| `SANDRUN_ORG`       | Die Organisations-ID                                             |
+| `SANDRUN_API_URL`   | Die API-Adresse, entspricht `--api-url`                          |
+| `DELINO_CONFIG_DIR` | Überschreibt das gemeinsame Konfigurationsverzeichnis von Delino |
+| `NO_COLOR`          | Deaktiviert die Farbausgabe                                      |
 
-Das Standardverzeichnis für gespeicherte Einstellungen ist `~/.config/delino` unter Linux, `~/Library/Application Support/delino` unter macOS und `%AppData%\delino` unter Windows. Es enthält die gespeicherte Organisation. Die CLI speichert den API-Schlüssel nicht.
+Standardmäßig speichert die CLI die ausgewählte Organisation unter Linux in `~/.config/delino/sandrun/config.json`, unter macOS in `~/Library/Application Support/delino/sandrun/config.json` und unter Windows in `%AppData%\delino\sandrun\config.json`. Wenn Sie `DELINO_CONFIG_DIR` festlegen, speichert die CLI die Organisation in `$DELINO_CONFIG_DIR/sandrun/config.json`. Die CLI speichert den API-Schlüssel nicht.
 
 ## Exit-Codes
 

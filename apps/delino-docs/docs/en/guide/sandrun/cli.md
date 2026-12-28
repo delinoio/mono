@@ -120,15 +120,15 @@ A duration is a number with a unit, such as `30s`, `10m`, `2h` or `1h30m`. For d
 
 ## Environment variables
 
-| Variable            | Use                                      |
-| ------------------- | ---------------------------------------- |
-| `SANDRUN_API_KEY`   | The personal API key                     |
-| `SANDRUN_ORG`       | The organization ID                      |
-| `SANDRUN_API_URL`   | The API address, the same as `--api-url` |
-| `DELINO_CONFIG_DIR` | The directory for saved settings         |
-| `NO_COLOR`          | Turns off colors                         |
+| Variable            | Use                                                 |
+| ------------------- | --------------------------------------------------- |
+| `SANDRUN_API_KEY`   | The personal API key                                |
+| `SANDRUN_ORG`       | The organization ID                                 |
+| `SANDRUN_API_URL`   | The API address, the same as `--api-url`            |
+| `DELINO_CONFIG_DIR` | Overrides the shared Delino configuration directory |
+| `NO_COLOR`          | Turns off colors                                    |
 
-The default directory for saved settings is `~/.config/delino` on Linux, `~/Library/Application Support/delino` on macOS and `%AppData%\delino` on Windows. It contains the saved organization. The CLI does not save the API key.
+By default, the CLI saves the selected organization in `~/.config/delino/sandrun/config.json` on Linux, `~/Library/Application Support/delino/sandrun/config.json` on macOS, and `%AppData%\delino\sandrun\config.json` on Windows. If you set `DELINO_CONFIG_DIR`, the CLI saves it in `$DELINO_CONFIG_DIR/sandrun/config.json`. The CLI does not save the API key.
 
 ## Exit codes
 

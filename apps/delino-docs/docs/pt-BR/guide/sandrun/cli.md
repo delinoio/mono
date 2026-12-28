@@ -120,15 +120,15 @@ A página [Sessões de desenvolvimento](/pt-BR/guide/sandrun/dev-sessions) expli
 
 ## Variáveis de ambiente
 
-| Variável            | Uso                                          |
-| ------------------- | -------------------------------------------- |
-| `SANDRUN_API_KEY`   | A chave de API pessoal                       |
-| `SANDRUN_ORG`       | O ID da organização                          |
-| `SANDRUN_API_URL`   | O endereço da API, equivalente a `--api-url` |
-| `DELINO_CONFIG_DIR` | O diretório das configurações salvas         |
-| `NO_COLOR`          | Desativa as cores                            |
+| Variável            | Uso                                                           |
+| ------------------- | ------------------------------------------------------------- |
+| `SANDRUN_API_KEY`   | A chave de API pessoal                                        |
+| `SANDRUN_ORG`       | O ID da organização                                           |
+| `SANDRUN_API_URL`   | O endereço da API, equivalente a `--api-url`                  |
+| `DELINO_CONFIG_DIR` | Substitui o diretório de configuração compartilhado do Delino |
+| `NO_COLOR`          | Desativa as cores                                             |
 
-O diretório padrão das configurações salvas é `~/.config/delino` no Linux, `~/Library/Application Support/delino` no macOS e `%AppData%\delino` no Windows. Ele contém a organização salva. A CLI não salva a chave de API.
+Por padrão, a CLI salva a organização selecionada em `~/.config/delino/sandrun/config.json` no Linux, `~/Library/Application Support/delino/sandrun/config.json` no macOS e `%AppData%\delino\sandrun\config.json` no Windows. Se você definir `DELINO_CONFIG_DIR`, a CLI salva a organização em `$DELINO_CONFIG_DIR/sandrun/config.json`. A CLI não salva a chave de API.
 
 ## Códigos de saída
 
