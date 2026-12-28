@@ -656,11 +656,67 @@ function Output({ json }: { json: string }) {
   ) {
     return <pre>{value.text}</pre>;
   }
-  return (
-    <pre>
-      {typeof value === "string" ? value : JSON.stringify(value, null, 2)}
-    </pre>
-  );
+  // Print the stored text, not a re-serialized value. A JavaScript number
+  // rounds an integer above 2^53, which would hide the identifier that the
+  // service stored.
+  return <pre>{typeof value === "string" ? value : formatJson(json)}</pre>;
+}
+
+// Indents valid JSON text like JSON.stringify(value, null, 2) while it copies
+// every token as stored, so a number keeps all of its digits.
+export function formatJson(text: string) {
+  const space = (depth: number) => "  ".repeat(depth);
+  let out = "";
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (inString) {
+      out += char;
+      if (char === "\\") out += text[++i] ?? "";
+      else if (char === '"') inString = false;
+      continue;
+    }
+    switch (char) {
+      case '"':
+        inString = true;
+        out += char;
+        break;
+      case "{":
+      case "[": {
+        let next = i + 1;
+        while (/\s/.test(text[next] ?? "")) next++;
+        if (text[next] === (char === "{" ? "}" : "]")) {
+          // An empty container stays on one line.
+          out += char + text[next];
+          i = next;
+        } else {
+          depth++;
+          out += char + "\n" + space(depth);
+        }
+        break;
+      }
+      case "}":
+      case "]":
+        depth--;
+        out += "\n" + space(depth) + char;
+        break;
+      case ",":
+        out += ",\n" + space(depth);
+        break;
+      case ":":
+        out += ": ";
+        break;
+      case " ":
+      case "\t":
+      case "\n":
+      case "\r":
+        break;
+      default:
+        out += char;
+    }
+  }
+  return out;
 }
 
 function Resolve({ step, controls }: { step: Step; controls: Controls }) {

@@ -37,7 +37,7 @@ import { App } from "./App.tsx";
 import { readConfig } from "./config.ts";
 import { Workflows } from "./Workflows.tsx";
 import { MemoryPanel } from "./Memory.tsx";
-import { Timeline } from "./Runs.tsx";
+import { formatJson, Timeline } from "./Runs.tsx";
 import { I18nProvider } from "./i18n.ts";
 import messages from "../i18n/messages/en.json";
 import registry from "../i18n/locales.json";
@@ -1999,4 +1999,62 @@ test("shows every field of a step result instead of only its compact shape", asy
   const extraAgent = screen.getByText(/"score": "A\+"/);
   expect(extraAgent.textContent).toContain('"sessionId": "s2"');
   expect(extraAgent.textContent).toContain('"text": "reviewed"');
+});
+
+test("indents stored JSON like JSON.stringify and keeps every number token", () => {
+  for (const value of [
+    {},
+    [],
+    { a: [], b: {}, c: [[], [1, [2, {}]]] },
+    { quote: 'say "hi"', brace: "}{][,:", slash: "\\", escaped: '\\"]' },
+    { nested: { list: [1, -2.5, 3e10, true, false, null, "é\n"] } },
+    [{ a: 1 }, { b: [] }],
+    "text",
+    -12,
+    null,
+  ]) {
+    expect(formatJson(JSON.stringify(value))).toBe(
+      JSON.stringify(value, null, 2),
+    );
+  }
+  // Whitespace of the stored text does not matter.
+  expect(formatJson(' {\n "a" :\t[ 1 , { } ] }\r\n')).toBe(
+    '{\n  "a": [\n    1,\n    {}\n  ]\n}',
+  );
+  // A number keeps the digits that a JavaScript number cannot hold.
+  expect(formatJson('{"order":9007199254740993,"x":[1.0,1e400,-0]}')).toBe(
+    '{\n  "order": 9007199254740993,\n  "x": [\n    1.0,\n    1e400,\n    -0\n  ]\n}',
+  );
+});
+
+test("shows an integer above 2^53 in a run result exactly as stored", async () => {
+  mount(<Timeline runId="run" organizationId="org" />, {
+    getRun: () => ({
+      run: {
+        runId: "run",
+        status: Status.SUCCEEDED,
+        outputJson: '{"order":9007199254740993,"ids":[1.0,1e400]}',
+        steps: [
+          {
+            stepId: "build",
+            kind: Kind.COMMAND,
+            status: Status.SUCCEEDED,
+            payloadJson: '{"id":18446744073709551615}',
+            resultJson: '{"number":9007199254740993,"extra":true}',
+          },
+        ],
+      },
+    }),
+  });
+  const output = await screen.findByText(/"ids"/);
+  expect(output.textContent).toContain('"order": 9007199254740993');
+  expect(output.textContent).toContain("1.0,");
+  expect(output.textContent).toContain("1e400");
+  expect(output.textContent).not.toContain("9007199254740992");
+  expect(screen.getByText(/"number"/).textContent).toContain(
+    '"number": 9007199254740993',
+  );
+  expect(screen.getByText(/"id"/).textContent).toContain(
+    "18446744073709551615",
+  );
 });
