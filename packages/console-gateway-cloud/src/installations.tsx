@@ -37,7 +37,7 @@ import "./installations.css";
 /** One page of `GetInstallation` holds at most this many usage hours. */
 const USAGE_PAGE = 168;
 
-/** The largest policy that the API accepts, in bytes. */
+/** The largest policy that the API accepts, in UTF-8 bytes. */
 const POLICY_LIMIT = 2 << 20;
 
 /** The longest installation name that the API accepts, in UTF-8 bytes. */
@@ -561,10 +561,14 @@ export function checkPolicy(text: string): string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new FormError("cloud.policyNotObject");
   }
-  if (new TextEncoder().encode(text).length > POLICY_LIMIT) {
+  if (!fitsPolicyLimit(text)) {
     throw new FormError("cloud.policyTooLarge");
   }
   return text;
+}
+
+function fitsPolicyLimit(text: string): boolean {
+  return new TextEncoder().encode(text).length <= POLICY_LIMIT;
 }
 
 function PublishPolicy({
@@ -596,7 +600,11 @@ function PublishPolicy({
         {t("cloud.loadingPolicy")}
       </p>
     );
-  const { version } = data.installation;
+  const {
+    installation: { version },
+    configurationJson,
+  } = data;
+  const formatted = formatPolicy(configurationJson);
   return (
     <DialogForm
       submit={t("cloud.publishPolicy")}
@@ -618,7 +626,9 @@ function PublishPolicy({
           required
           rows={14}
           spellCheck={false}
-          defaultValue={formatPolicy(data.configurationJson)}
+          defaultValue={
+            fitsPolicyLimit(formatted) ? formatted : configurationJson
+          }
           placeholder={`{\n  "<${t("cloud.localWorkspaceId")}>": { … }\n}`}
         />
       </label>

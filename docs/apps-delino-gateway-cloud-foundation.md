@@ -33,7 +33,7 @@ On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in
 - Registration removes leading and trailing whitespace from the name and sends at most 128 UTF-8 bytes, the limit of the API. It does not send a longer name; it explains the limit and keeps the input.
 - Registration explains a name that is in use and a reached [installation limit](servers-gateway-api-contract.md#hybrid-management), and keeps the input.
 - Registration and rotation show the token, the base64 signing key and the matching `HYBRID` settings once. Show them also when the user closes the form before the reply arrives.
-- Publishing starts from the current policy and sends the version that the editor loaded. A newer version fails the request and keeps the input. Check that the input is one JSON object of at most 2 MiB. The API and the installation validate the rest.
+- Publishing starts from the current policy and sends the version that the editor loaded. The editor keeps the original text if formatting would exceed 2 MiB in UTF-8 or change the policy's numeric precision. A newer version fails the request and keeps the input. Check that the input is one JSON object of at most 2 MiB in UTF-8. The API and the installation validate the rest.
 - Rotation, revocation and publishing need an explicit confirmation.
 - Details show the last reported state, the published policy and the hourly usage. **Load older usage** continues from the oldest returned hour.
 

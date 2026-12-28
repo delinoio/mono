@@ -261,7 +261,7 @@ test("publishing replaces the version that the editor shows", async () => {
   );
   const editor =
     await screen.findByLabelText<HTMLTextAreaElement>(/replaces v5/);
-  expect(JSON.parse(editor.value)).toEqual({ w: { Aliases: {} } });
+  expect(editor.value).toBe(JSON.stringify({ w: { Aliases: {} } }, null, 2));
   fireEvent.click(screen.getByLabelText(/Replace the policy/));
 
   fireEvent.change(editor, { target: { value: "{" } });
@@ -282,6 +282,67 @@ test("publishing replaces the version that the editor shows", async () => {
     expectedVersion: 5n,
     configurationJson: '{"w":{}}',
   });
+});
+
+test.each([
+  ["formats a policy when the formatted text is exactly 2 MiB", 0, true],
+  ["keeps the compact policy when formatting adds a byte too many", 1, false],
+  ["keeps the compact policy when it is already exactly 2 MiB", 5, false],
+] as const)("%s", async (_name, bytesOverFormattedLimit, useFormatted) => {
+  const limit = 2 << 20;
+  const valueBytes =
+    limit -
+    Buffer.byteLength(JSON.stringify({ w: "" }, null, 2)) +
+    bytesOverFormattedLimit;
+  const policy = {
+    w: "é".repeat(Math.floor(valueBytes / 2)) + "a".repeat(valueBytes % 2),
+  };
+  const configurationJson = JSON.stringify(policy);
+  const formatted = JSON.stringify(policy, null, 2);
+  expect(Buffer.byteLength(formatted)).toBe(limit + bytesOverFormattedLimit);
+  const expected = useFormatted ? formatted : configurationJson;
+  const published: { configurationJson: string; expectedVersion: bigint }[] =
+    [];
+  open({
+    getInstallation: () => ({
+      installation: installation({ version: 5n }),
+      configurationJson,
+    }),
+    publishPolicy: ({ configurationJson, expectedVersion }) => {
+      published.push({ configurationJson, expectedVersion });
+      return { version: 6n };
+    },
+  });
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Publish policy edge-seoul" }),
+  );
+  const editor =
+    await screen.findByLabelText<HTMLTextAreaElement>(/replaces v5/);
+  expect(editor.value === expected).toBe(true);
+  fireEvent.click(screen.getByLabelText(/Replace the policy/));
+  click("Publish policy");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  expect(published).toHaveLength(1);
+  expect(published[0]?.configurationJson === expected).toBe(true);
+  expect(published[0]?.expectedVersion).toBe(5n);
+});
+
+test("the policy editor preserves numbers that cannot round-trip through JSON.parse", async () => {
+  const configurationJson = '{"w":{"BudgetUSDMicros":9007199254740993}}';
+  open({
+    getInstallation: () => ({
+      installation: installation({ version: 5n }),
+      configurationJson,
+    }),
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Publish policy edge-seoul" }),
+  );
+  const editor =
+    await screen.findByLabelText<HTMLTextAreaElement>(/replaces v5/);
+  expect(editor.value).toBe(configurationJson);
 });
 
 test("rotation and revocation act on the selected installation", async () => {
@@ -370,7 +431,11 @@ test("a policy must be one JSON object within the size limit", () => {
   expect(checkPolicy('{"w":{}}')).toBe('{"w":{}}');
   for (const text of ["", "[]", "null", '"text"', "1"])
     expect(() => checkPolicy(text)).toThrow();
-  expect(() => checkPolicy(JSON.stringify({ w: "é".repeat(1 << 20) }))).toThrow(
+  const value = "é".repeat((1 << 20) - 4);
+  const maximum = JSON.stringify({ w: value });
+  expect(Buffer.byteLength(maximum)).toBe(2 << 20);
+  expect(checkPolicy(maximum) === maximum).toBe(true);
+  expect(() => checkPolicy(JSON.stringify({ w: value + "a" }))).toThrow(
     new FormError("cloud.policyTooLarge"),
   );
 });
