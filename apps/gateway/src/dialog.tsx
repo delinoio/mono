@@ -188,6 +188,7 @@ const defaultContext: Record<RouteTarget, string> = {
 };
 
 interface RouteDraft {
+  id: number;
   Target: RouteTarget;
   Provider: string;
   Pool: string;
@@ -202,8 +203,9 @@ interface RouteDraft {
   hidden: Values;
 }
 
-function emptyRoute(): RouteDraft {
+function emptyRoute(id: number): RouteDraft {
   return {
+    id,
     Target: RouteTarget.Provider,
     Provider: "",
     Pool: "",
@@ -218,7 +220,7 @@ function emptyRoute(): RouteDraft {
   };
 }
 
-function routeDraft(route: Values): RouteDraft {
+function routeDraft(route: Values, id: number): RouteDraft {
   const {
     Provider,
     Pool,
@@ -232,6 +234,7 @@ function routeDraft(route: Values): RouteDraft {
     ...hidden
   } = route;
   return {
+    id,
     Target: Pool ? RouteTarget.Pool : RouteTarget.Provider,
     Provider: String(Provider ?? ""),
     Pool: String(Pool ?? ""),
@@ -283,6 +286,8 @@ function AliasRouteBuilder({
   onCancel: () => void;
   onSubmitParams: (params: Values) => void;
 }) {
+  const nextRouteId = useRef(0);
+  const submittedRouteIds = useRef<number[]>([]);
   const [name, setName] = useState(initial?.Name ?? "");
   // The alias as stored before this edit. alias.set replaces the whole alias, so
   // the submission carries every setting that the form does not show.
@@ -290,14 +295,25 @@ function AliasRouteBuilder({
     asRecord(initial?.Alias ? JSON.parse(initial.Alias) : {}),
   );
   const [routes, setRoutes] = useState<RouteDraft[]>(() => {
-    const drafts = asArray(stored.Routes).map(routeDraft);
-    return drafts.length ? drafts : [emptyRoute()];
+    const drafts = asArray(stored.Routes);
+    return drafts.length
+      ? drafts.map((route) => routeDraft(route, nextRouteId.current++))
+      : [emptyRoute(nextRouteId.current++)];
   });
   const [localError, setLocalError] = useState("");
   const routeField = validationField?.match(/^\/Routes\/(\d+)\/([^/]+)$/);
-  const usesPool =
-    routeField && routes[Number(routeField[1])]?.Target === RouteTarget.Pool;
-  const hidesProviderError = usesPool && providerFields.includes(routeField[2]);
+  const submittedRouteId = routeField
+    ? submittedRouteIds.current[Number(routeField[1])]
+    : undefined;
+  const validatedRoute = routes.find((route) => route.id === submittedRouteId);
+  const invalidField = routeField?.[2];
+  const hidesRouteError =
+    routeField &&
+    (!validatedRoute ||
+      (invalidField !== undefined &&
+        providerFields.includes(invalidField) &&
+        validatedRoute.Target !== RouteTarget.Provider) ||
+      (invalidField === "Pool" && validatedRoute.Target !== RouteTarget.Pool));
 
   function updateRoute(index: number, patch: Partial<RouteDraft>) {
     setRoutes((current) =>
@@ -390,6 +406,7 @@ function AliasRouteBuilder({
       );
       return;
     }
+    submittedRouteIds.current = routes.map((route) => route.id);
     onSubmitParams({ ...stored, Name: trimmedName, Routes: built });
   }
 
@@ -408,7 +425,7 @@ function AliasRouteBuilder({
       </label>
       <div className="route-builder-list">
         {routes.map((route, index) => (
-          <fieldset className="route-builder-card" key={index}>
+          <fieldset className="route-builder-card" key={route.id}>
             <div className="route-builder-head">
               <div className="row">
                 <Badge
@@ -589,7 +606,9 @@ function AliasRouteBuilder({
         <button
           type="button"
           className="secondary small"
-          onClick={() => setRoutes((curr) => [...curr, emptyRoute()])}
+          onClick={() =>
+            setRoutes((curr) => [...curr, emptyRoute(nextRouteId.current++)])
+          }
         >
           {t("aliasForm.addFallbackRoute")}
         </button>
@@ -599,7 +618,7 @@ function AliasRouteBuilder({
           {localError}
         </p>
       )}
-      {!hidesProviderError && statusFeedback}
+      {!hidesRouteError && statusFeedback}
       <div className="dialog-footer">
         <button
           type="button"
