@@ -120,11 +120,13 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 		return errors.New("database migration failed")
 	}
 	tokens := logtomachine.New(tokenURL, clientID, secret, sandrun.DefaultBaseURL, "sandrun:act-for-user")
+	var storage *usage.Client
 	s := &api.Service{DB: database, Archive: archive, Profiles: api.NewProfiles(origin, tokens)}
 	if directory := setting("ACCOUNTS_API_URL", ""); directory != "" {
 		if !validURL(directory) {
 			return errors.New("invalid Accounts URL")
 		}
+		storage = usage.New(directory, tokenURL, clientID, secret, accounts.ServiceId_SERVICE_ID_SANDFLOW, accounts.Meter_METER_SANDFLOW_R2_STORAGE)
 		s.Billing = usage.New(directory, tokenURL, clientID, secret, accounts.ServiceId_SERVICE_ID_SANDFLOW, accounts.Meter_METER_SANDFLOW_STEP)
 		s.Access = productaccess.New(directory, tokenURL, clientID, secret, accounts.Product_PRODUCT_SANDFLOW)
 	}
@@ -156,6 +158,8 @@ func run(ctx context.Context, worker string, apiOnly bool) error {
 	if s.Access != nil {
 		go s.ActivateProducts(service)
 		go s.Billing.Run(service, database.Pool)
+		go storage.Run(service, database.Pool)
+		go s.MeterArchives(service)
 	}
 	err = consolehttp.Run(service, setting("ADDR", "127.0.0.1:8095"), setting("METRICS_ADDR", ""), consolehttp.NewHandler(origins, s.Handler(auth)), tel.MetricsHandler(nil))
 	stop()

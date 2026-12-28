@@ -83,9 +83,16 @@ func (s *Service) archiveNext(ctx context.Context) error {
 		slog.WarnContext(ctx, "sandflow_archive_verification_failed", "run_id", id)
 		return errors.New("archive verification failed")
 	}
+	var org *string
+	if s.Access != nil {
+		if !validID(run.OrganizationId) {
+			return errors.New("invalid archive organization")
+		}
+		org = &run.OrganizationId
+	}
 	// Terminal runs are immutable. Fence late uploads against a newer claim.
-	result, err := s.DB.Pool.Exec(ctx, `UPDATE runs SET state=NULL, archive_sha256=$3, archive_size=$4, archive_after=NULL
- WHERE run_id=$1 AND archive_after=$2 AND due_at IS NULL AND lease_id IS NULL AND summary=$5`, id, retry, sum[:], len(state), summary)
+	result, err := s.DB.Pool.Exec(ctx, `UPDATE runs SET state=NULL, archive_sha256=$3, archive_size=$4, archive_after=NULL, archive_organization_id=$6
+ WHERE run_id=$1 AND archive_after=$2 AND due_at IS NULL AND lease_id IS NULL AND summary=$5`, id, retry, sum[:], len(state), summary, org)
 	if err == nil && result.RowsAffected() == 1 {
 		slog.InfoContext(ctx, "sandflow_run_archived", "run_id", id, "bytes", len(state))
 	}
