@@ -124,6 +124,8 @@ The first path is in the guest: an absolute path, or a path in the workspace. Th
 
 **Warning:** If the local path exists, the download replaces it. A local directory is replaced completely, not merged.
 
+When you download a directory, SandRun keeps the working files and Git history and removes guest Git settings and hooks. The command warns when it changes a Git directory. Guest remote URLs and branch tracking settings are removed. You cannot download a Git config or hooks path directly.
+
 The limits are 500 MiB for each file and 2 GiB in total. To download more, compress or split the files in the session.
 
 ## Pause and resume the session

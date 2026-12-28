@@ -51,11 +51,13 @@ type DownloadResult struct {
 	// Directory is true when the guest path is a directory.
 	Directory bool `json:"directory"`
 	// Files counts the regular files, symbolic links and hard links written.
+	// A download that removes Git metadata counts only the entries installed.
 	Files int `json:"files"`
-	// Bytes counts the regular-file bytes written, including hard-link fallback copies.
+	// Bytes counts regular-file bytes written, including hard-link fallback copies.
+	// A download that removes Git metadata counts only the bytes installed.
 	Bytes int64 `json:"bytes"`
 	// Warnings reports issues that did not prevent installation, including
-	// skipped archive entries, failures to remove the previous destination
+	// removed Git metadata, skipped archive entries, failures to remove the previous destination
 	// and failures to remove a temporary directory that the SDK left beside
 	// the destination.
 	Warnings []string `json:"warnings,omitempty"`
@@ -135,6 +137,20 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 		return nil, err
 	}
 	guestPath := guestResolve(s, p.GuestPath)
+	normalizedGuestPath := normalizedDownloadGuestPath(s.GetGuestOs(), guestPath)
+	if err := rejectDownloadGitControl(normalizedGuestPath); err != nil {
+		return nil, err
+	}
+	if err := rejectDownloadGitControl(filepath.Clean(p.LocalPath)); err != nil {
+		return nil, err
+	}
+	preflight, err := newDownloadPublication(p.LocalPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := rejectDownloadGitControl(preflight.path); err != nil {
+		return nil, err
+	}
 	id, err := uuidv7.NewString()
 	if err != nil {
 		return nil, err
@@ -184,6 +200,10 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 	}
 	// Deferred first, so it runs after the staging directory is removed.
 	defer reservation.release()
+	// Waiting for another download can change where a local alias leads.
+	if err := rejectDownloadGitControl(reservation.path); err != nil {
+		return nil, err
+	}
 	// Registered after the release, so it runs after the staging directory is
 	// removed and before the reservation ends. A probe that finishes later,
 	// because another download triggered it, is not reported.
@@ -274,7 +294,14 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 			}
 			return nil, wrapLimit(err)
 		}
-		res.Files, res.Bytes, res.Warnings = st.files, st.bytes, st.warnings
+		gitRoot := strings.EqualFold(filepath.Base(normalizedGuestPath), ".git") ||
+			strings.EqualFold(filepath.Base(reservation.path), ".git") ||
+			strings.EqualFold(filepath.Base(filepath.Clean(p.LocalPath)), ".git")
+		res.Files, res.Bytes, err = finishDownloadArchive(ctx, staged, gitRoot, st)
+		if err != nil {
+			return nil, err
+		}
+		res.Warnings = st.warnings
 	} else {
 		staged = filepath.Join(tmp, "result")
 		f, err := os.OpenFile(staged, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
