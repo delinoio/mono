@@ -140,7 +140,7 @@ Windows 샌드박스는 `LocalSystem` 계정으로 명령을 실행합니다. Wi
 
 서비스는 Windows가 시작될 때 함께 시작되며, 오류로 중단되면 5초 후에 다시 시작됩니다. 로그를 열 수 없는 경우 Windows 응용 프로그램 이벤트 로그에 `ownsand-agent`를 원본으로 하여 오류를 기록합니다.
 
-**경고:** 기본적으로 서비스를 중지하거나 다시 시작하면 [일시 중지된 샌드박스](/ko/guide/ownsand/sandboxes#pause)를 포함하여 기기의 모든 샌드박스가 종료됩니다. 예정된 작업을 시작하기 전에 [기기를 드레이닝하세요](/ko/guide/ownsand/manage-devices#drain).
+**경고:** 기본적으로 서비스를 중지하거나 다시 시작하면 [일시 중지된 샌드박스](/ko/guide/ownsand/sandboxes#pause)를 포함하여 기기의 모든 샌드박스가 종료됩니다. 예정된 작업을 시작하기 전에 [기기를 비우세요](/ko/guide/ownsand/manage-devices#drain).
 
 ## 제한 사항
 

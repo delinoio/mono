@@ -103,7 +103,7 @@ SandRun 绝不会为了处理其他请求而停止正在运行的任务。每当
 
 ## 设备池
 
-**概览**页面上的**设备池**显示每台设备的 vCPU、内存和磁盘空间的使用量及使用上限，以及各状态下的 SandRun 运行器数量。已用资源包括 OwnSand 组织中所有沙箱占用的资源。如果 vCPU 上限大于实际的 vCPU 数量，则该设备采用了超额分配。您可以在 [OwnSand 控制台](https://console.delino.io/products/ownsand)中更改这些限制。
+**概览**页面上的**设备池**显示每台设备的 vCPU、内存和磁盘空间的使用量及使用上限，以及各状态下的 SandRun 运行器数量。已用资源包括 OwnSand 组织中所有沙箱占用的资源。如果 vCPU 上限大于实际的 vCPU 数量，则该设备采用了超分配。您可以在 [OwnSand 控制台](https://console.delino.io/products/ownsand)中更改这些限制。
 
 ## 后续步骤
 
