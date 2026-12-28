@@ -152,6 +152,33 @@ function describeSheet<Props extends Record<string, unknown>>(
   };
 }
 
+/**
+ * Returns `elementProps` with the references of the caller `aria-describedby`
+ * first and the other references of `aria-describedby` after them, without
+ * repeats.
+ *
+ * Workaround: after the description binds in the browser, UI SDK merges its own
+ * `aria-describedby` after the caller props, so the reference of the caller
+ * would be lost. Remove it when UI SDK keeps a caller `aria-describedby` next
+ * to the reference of the description.
+ */
+function keepCallerDescribedBy<Props extends Record<string, unknown>>(
+  elementProps: Props,
+  caller: string,
+): Props {
+  const current = elementProps["aria-describedby"];
+  const references = new Set(caller.split(/\s+/u).filter(Boolean));
+  if (typeof current === "string") {
+    for (const reference of current.split(/\s+/u).filter(Boolean)) {
+      references.add(reference);
+    }
+  }
+  const merged = [...references].join(" ");
+  return merged === current
+    ? elementProps
+    : { ...elementProps, "aria-describedby": merged };
+}
+
 export type DrawerContentProps<Payload = unknown> = React.ComponentProps<
   typeof DrawerContentPart<Payload>
 >;
@@ -175,6 +202,11 @@ export function DrawerContent<Payload = unknown>({
   // A caller `id` on the content, or on a `render` element that the SDK merges
   // into the sheet, replaces the generated ID. Then the description ID cannot
   // be derived from it, so the wrapper leaves the reference to the SDK.
+  const callerDescribedBy =
+    typeof props["aria-describedby"] === "string" &&
+    props["aria-describedby"].trim() !== ""
+      ? props["aria-describedby"]
+      : undefined;
   const described =
     props.id === undefined &&
     !renderSetsId(render) &&
@@ -196,14 +228,20 @@ export function DrawerContent<Payload = unknown>({
           ref={focus.ref}
           initialFocus={focus.initialFocus}
           render={
-            described
-              ? (elementProps, state) =>
-                  renderElement(
+            described || callerDescribedBy
+              ? (elementProps, state) => {
+                  const props = described
+                    ? describeSheet(elementProps)
+                    : elementProps;
+                  return renderElement(
                     "div",
-                    describeSheet(elementProps),
+                    callerDescribedBy
+                      ? keepCallerDescribedBy(props, callerDescribedBy)
+                      : props,
                     render,
                     state,
-                  )
+                  );
+                }
               : render
           }
         />
